@@ -2569,6 +2569,7 @@ export function createPostgresSystemArchiveImportRepository(
           database: client,
           async insertLogicalDomains(records) {
             const pendingCast: { campaignId: string; cast: PortableCampaignCast }[] = [];
+            const pendingTurnPov: { turnId: string; campaignId: string; povCharacterId: string }[] = [];
             if (reportRecorded) {
               throw repositoryError("System Archive authority cannot change after its Import Report.", 409);
             }
@@ -2622,15 +2623,27 @@ export function createPostgresSystemArchiveImportRepository(
               if ("campaignId" in envelope.record && envelope.record.campaignId) {
                 campaignIds.add(envelope.record.campaignId);
               }
+              if (envelope.domain === "turns" && typeof envelope.record.povCharacterId === "string") {
+                pendingTurnPov.push({ turnId: envelope.record.sourceId, campaignId: envelope.record.campaignId,
+                  povCharacterId: envelope.record.povCharacterId });
+              }
               if (envelope.domain === "campaigns") {
                 campaignIds.add(envelope.record.sourceId);
                 if (envelope.record.cast) pendingCast.push({ campaignId: envelope.record.sourceId, cast: envelope.record.cast });
               }
             }
+            const castCharacterIds = new Map<string, ReadonlyMap<string, string>>();
             for (const entry of pendingCast) {
               const references = portableCastReferences(entry.cast);
-              await importCampaignCast(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.cast,
+              const imported = await importCampaignCast(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.cast,
                 { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])) });
+              castCharacterIds.set(entry.campaignId, imported.characterIds);
+            }
+            for (const entry of pendingTurnPov) {
+              const mappedCharacter = castCharacterIds.get(entry.campaignId)?.get(entry.povCharacterId);
+              if (!mappedCharacter) throw repositoryError("System Archive turn point-of-view character is not in the campaign cast.", 400);
+              await client.query("UPDATE turns SET pov_character_id=$1 WHERE id=$2 AND campaign_id=$3 AND owner_user_id=$4",
+                [mappedCharacter, entry.turnId, entry.campaignId, owner.ownerUserId]);
             }
             return Object.freeze({
               recordsByDomain: Object.freeze({ ...persistedCounts }),

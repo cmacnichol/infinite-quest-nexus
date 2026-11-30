@@ -381,7 +381,9 @@ export const SYSTEM_ARCHIVE_SOURCE_COLUMN_CLASSIFICATIONS = Object.freeze({
     // Runtime policy snapshots are deliberately reduced to accepted portable
     // provenance at the System Archive record boundary.
     portable_sanitized: ["model_metadata", "import_metadata", "generation_policy"],
-    owner_remapped: ["owner_user_id"]
+    owner_remapped: ["owner_user_id"],
+    // Remapped through the imported cast; the value is only read in R0.
+    portable_normalized: ["pov_character_id"]
   }),
   users: sourceColumns({
     portable_exact: ["display_name", "status", "created_at", "updated_at"],

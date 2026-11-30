@@ -62,6 +62,15 @@ describe("campaign archive policy projection", () => {
     expect(payload.world.content.playableCharacters[0]?.source).toEqual({ type: "campaign-promotion" });
     expect(JSON.stringify(payload)).not.toContain("private-campaign-id");
   });
+  it("export includes povCharacterId when the turn has one, omits it when null", () => {
+    const povCharacterId = "66666666-6666-4666-8666-666666666666";
+    const exportedTurn = (turn: CampaignArchiveExportSnapshot["turns"][number]) =>
+      (campaignArchivePayloads({ ...snapshot, turns: [turn] }).campaign as unknown as { turns: Record<string, unknown>[] }).turns[0]!;
+    expect(exportedTurn({ ...snapshot.turns[0]!, pov_character_id: povCharacterId })).toMatchObject({ povCharacterId });
+    for (const turn of [{ ...snapshot.turns[0]!, pov_character_id: null }, snapshot.turns[0]!]) {
+      expect(Object.hasOwn(exportedTurn(turn), "povCharacterId")).toBe(false);
+    }
+  });
   it("writes v5 with eligibility, the retained setting and safe accepted policy provenance", () => {
     const original = structuredClone(snapshot);
     const payload = campaignArchivePayloads(snapshot).campaign;

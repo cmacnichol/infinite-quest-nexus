@@ -1549,8 +1549,16 @@ async function commitRichPortableCampaign(
     database, input.owner.ownerUserId, input.destination.worldId, input.destination.worldVersionId,
     campaignId, maps, input.publishedAssets,
   );
-  await importCampaignCast(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.cast,
+  const { characterIds: castCharacterIds } = await importCampaignCast(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.cast,
     { turns: maps.turn, worlds: new Map([[String(worldPayload.sourceWorldVersionId), input.destination.worldVersionId]]) });
+  for (const turnValue of turns) {
+    const turn = unknownRecord(turnValue);
+    if (turn.povCharacterId === undefined || turn.povCharacterId === null) continue;
+    const mappedCharacter = typeof turn.povCharacterId === "string" ? castCharacterIds.get(turn.povCharacterId) : undefined;
+    if (!mappedCharacter) throw new Error("archive_format_invalid");
+    await database.query("UPDATE turns SET pov_character_id=$1 WHERE id=$2 AND campaign_id=$3 AND owner_user_id=$4",
+      [mappedCharacter, requireRichId(maps.turn, turn.id), campaignId, input.owner.ownerUserId]);
+  }
   if (input.createdWorld) {
     await database.query(
       "UPDATE world_versions SET content=$2::jsonb WHERE id=$1 AND owner_user_id=$3",

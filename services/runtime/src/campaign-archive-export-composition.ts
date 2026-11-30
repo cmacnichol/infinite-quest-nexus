@@ -135,6 +135,7 @@ function legacyPayload(snapshot: CampaignArchiveExportSnapshot, exportedAt: stri
           ? (turn.model_metadata as Record<string, unknown>).portableAcceptedGenerationPolicyProvenance ?? null
           : null
       ),
+      ...(typeof turn.pov_character_id === "string" ? { povCharacterId: turn.pov_character_id } : {}),
       createdAt: iso(turn.accepted_at),
     })),
     rpgStats: row.rpg_stats,

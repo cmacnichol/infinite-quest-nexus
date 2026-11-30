@@ -8,7 +8,7 @@ integration("fresh cast review baseline", () => {
   const pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 2);
   afterAll(async () => { await pool.end(); });
   it("installs the baseline and decision migration together", async () => {
-    expect(await migrateDatabase(pool, resolve("database/migrations"))).toEqual(["0133_baseline", "0134_cast_review_decisions", "0135_provider_routing_formats", "0136_cast_tracked_fields"]);
+    expect(await migrateDatabase(pool, resolve("database/migrations"))).toEqual(["0133_baseline", "0134_cast_review_decisions", "0135_provider_routing_formats", "0136_cast_tracked_fields", "0137_turn_pov_character"]);
     expect((await pool.query("SELECT to_regclass('campaign_cast_review_decisions') AS name")).rows[0].name).toBe("campaign_cast_review_decisions");
   });
 });

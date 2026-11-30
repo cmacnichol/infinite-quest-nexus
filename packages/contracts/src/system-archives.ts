@@ -612,6 +612,7 @@ const systemTurnRecordSchema = z.object({
   choices: z.array(shortTextSchema).max(100),
   imagePrompt: longTextSchema,
   stateSnapshotPrivate: systemHistoricalCampaignStateSnapshotSchema,
+  povCharacterId: z.string().uuid().nullable().optional(),
   acceptedAt: archiveTimestampSchema
 }).strict();
 

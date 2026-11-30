@@ -197,6 +197,74 @@ integration("campaign cast portable authority", () => {
       expect((await restoredRepository.detail(restoredScope, person.id)).observations).toEqual([]);
     } finally { await destination.end(); await pool.query(`DROP DATABASE ${databaseName}`); }
   });
+  async function povArchive() {
+    const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
+    story.world.title = `Cast pov ${randomUUID()}`;
+    const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "pov.story", story }));
+    const scope = { ownerUserId, campaignId: imported.campaignId };
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const initial = await repo.current(scope);
+    const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1 AND turn_number=1", [scope.campaignId, mara.character.id]);
+    const payload = JSON.parse(JSON.stringify(campaignArchivePayloads(await loadCampaignArchiveExportSnapshot(pool, ownerUserId, scope.campaignId))));
+    const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
+    const restore = (archive: unknown) => withTransaction(pool, client => mutations.commitCampaignZip(client, {
+      owner: { ownerUserId }, destination: { kind: "existing_world_version", worldId: imported.worldId, worldVersionId: imported.worldVersionId },
+      authorityFingerprint: sha256(randomUUID()), publishedAssets: [],
+      payload: { archiveFormat: "manifest_v1", sourceName: "pov.zip", ...(archive as object) }
+    }));
+    return { mara, payload, restore };
+  }
+  it("archive import remaps povCharacterId to the new cast character id", async () => {
+    const { mara, payload, restore } = await povArchive();
+    expect(payload.campaign.turns[0].povCharacterId).toBe(mara.character.id);
+    const restored = await restore(payload);
+    const cast = await createPostgresCampaignCastRepository(pool).current({ ownerUserId, campaignId: restored.campaignId! });
+    const copied = cast.characters.find(person => person.name === "Mara")!;
+    expect(copied.id).not.toBe(mara.character.id);
+    const rows = (await pool.query("SELECT turn_number,pov_character_id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [restored.campaignId])).rows;
+    expect(rows[0]).toMatchObject({ turn_number: 1, pov_character_id: copied.id });
+    expect(rows.slice(1).every(row => row.pov_character_id === null)).toBe(true);
+  });
+  it("archive import rejects povCharacterId absent from the cast", async () => {
+    const { payload, restore } = await povArchive();
+    payload.campaign.turns[0].povCharacterId = randomUUID();
+    await expect(restore(payload)).rejects.toThrow("archive_format_invalid");
+    const { validateCampaignArchiveTurnPov } = await import("../../packages/contracts/src/archives.js");
+    expect(() => validateCampaignArchiveTurnPov(payload.campaign.turns, payload.campaign.archiveRecords.cast)).toThrow("archive_format_invalid");
+  });
+  it("system archive import remaps a turn povCharacterId and rejects one absent from the cast", async () => {
+    const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
+    story.world.title = `Cast system pov ${randomUUID()}`;
+    const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "pov.story", story }));
+    const scope = { ownerUserId, campaignId: imported.campaignId };
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const initial = await repo.current(scope);
+    const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
+    const records: SystemRecordEnvelope[] = [];
+    await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot({ ownerUserId }, async snapshot => {
+      for (const domain of SYSTEM_ARCHIVE_DOMAINS) for await (const record of snapshot.streamDomain(domain)) records.push(record);
+    });
+    const firstTurn = records.find(record => record.domain === "turns" && record.record.campaignId === scope.campaignId && record.record.turnNumber === 1)!;
+    const restore = async (povCharacterId: string) => {
+      (firstTurn.record as { povCharacterId?: string }).povCharacterId = povCharacterId;
+      const databaseName = `cast_pov_${randomUUID().replaceAll("-", "")}`;
+      await pool.query(`CREATE DATABASE ${databaseName}`);
+      const url = new URL(process.env.TEST_DATABASE_URL!); url.pathname = `/${databaseName}`;
+      const destination = createDatabasePool(url.toString(), 4);
+      try {
+        await migrateDatabase(destination, resolve("database/migrations"));
+        const target = { ownerUserId: await initialOwnerId(destination) }, imports = createPostgresSystemArchiveImportRepository(destination);
+        await imports.withAtomicImport(target, { destination: await imports.destinationFingerprint(target, {}), ignore: {} }, transaction => transaction.insertLogicalDomains(records));
+        const copied = (await createPostgresCampaignCastRepository(destination).current({ ...target, campaignId: scope.campaignId })).characters.find(person => person.name === "Mara")!;
+        const turn = (await destination.query("SELECT pov_character_id FROM turns WHERE campaign_id=$1 AND turn_number=1", [scope.campaignId])).rows[0];
+        return { copiedId: copied.id, pov: turn.pov_character_id as string | null };
+      } finally { await destination.end(); await pool.query(`DROP DATABASE ${databaseName}`); }
+    };
+    const restored = await restore(mara.character.id);
+    expect(restored.pov).toBe(restored.copiedId);
+    await expect(restore(randomUUID())).rejects.toThrow(/point-of-view/u);
+  });
   it("selects v3 for a long ordinary goal and rejects an invalid v2 declaration atomically", async () => {
     const source = await fixture(), destination = await fixture(), repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const character = await repo.create(source, { expectedCastRevision: 0, expectedBoundary: { turnNumber: 0, timelineRevision: 0 },

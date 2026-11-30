@@ -55,7 +55,7 @@ import {
 } from "./canonical-fact-reference-remapping.js";
 import { readTurnPage } from "./play-loop-read-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
-import { applyCastBoundaryChange, copyCampaignCast } from "./campaign-cast-lifecycle.js";
+import { applyCastBoundaryChange, copyCampaignCast, copyTurnPovCharacters } from "./campaign-cast-lifecycle.js";
 import {
   createPostgresWorldCampaignTransactionPort,
   worldCampaignDatabaseClient
@@ -1183,8 +1183,11 @@ function createPostgresCampaignAuthorityRepository(
         [branchCampaignId, scope.campaignId, scope.ownerUserId]
       );
 
-      await copyCampaignCast(client, scope, { ownerUserId: scope.ownerUserId, campaignId: branchCampaignId },
-        parsed.targetTurnNumber, new Map(normalizedTurns.map((turn) => [turn.sourceId, turn.id])));
+      const branchTurnIds = new Map(normalizedTurns.map((turn) => [turn.sourceId, turn.id]));
+      const branchCast = { ownerUserId: scope.ownerUserId, campaignId: branchCampaignId };
+      const { characterIds: branchCharacterIds } = await copyCampaignCast(client, scope, branchCast,
+        parsed.targetTurnNumber, branchTurnIds);
+      await copyTurnPovCharacters(client, scope, branchCast, branchTurnIds, branchCharacterIds);
       const memoryScope = {
         ownerUserId: scope.ownerUserId,
         campaignId: branchCampaignId,

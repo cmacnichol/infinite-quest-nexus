@@ -1,5 +1,5 @@
 import { archivePolicySnapshotSchema, historicalArchivePolicy, requireCompatibleArchivePreview, stricterArchiveLimits, type ArchivePolicySnapshot, type ArchiveSafetyLimits } from "../../../packages/contracts/src/archive-policy.js";
-import { validateCampaignArchiveCast, validCampaignRosterAuthority } from "../../../packages/contracts/src/archives.js";
+import { validateCampaignArchiveCast, validateCampaignArchiveTurnPov, validCampaignRosterAuthority } from "../../../packages/contracts/src/archives.js";
 import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
@@ -819,6 +819,7 @@ async function campaignZip(
   const normalized = normalizeCurrentCampaign(rawCampaign, world);
   validateCampaignArchiveCast(recordValue(rawCampaign.archiveRecords).cast,
     new Set(rawCampaign.turns.map((turn) => String(recordValue(turn).id))));
+  validateCampaignArchiveTurnPov(rawCampaign.turns, recordValue(rawCampaign.archiveRecords).cast);
   const campaign = normalized.campaign;
   validateCurrentCampaignReferences(manifest, campaign, world);
   const grouped = new Map<string, ArchiveAssetRecord[]>();

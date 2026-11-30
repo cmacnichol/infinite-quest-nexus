@@ -61,8 +61,8 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
 }
 
 export async function importCampaignCast(client: DatabaseClient, scope: CastScope, raw: unknown,
-  maps: { turns: ReadonlyMap<string, string>; worlds: ReadonlyMap<string, string> }): Promise<void> {
-  if (raw === undefined || raw === null) return;
+  maps: { turns: ReadonlyMap<string, string>; worlds: ReadonlyMap<string, string> }): Promise<{ characterIds: ReadonlyMap<string, string> }> {
+  if (raw === undefined || raw === null) return { characterIds: new Map() };
   if (typeof raw === "object" && "formatVersion" in raw && !SUPPORTED_CAST_ARCHIVE_VERSIONS.includes(raw.formatVersion as number)) throw new Error("cast_archive_version_unsupported");
   const payload = portableCampaignCastSchema.parse(raw);
   const characterIds = new Map(payload.characters.map((person) => [person.id, randomUUID()]));
@@ -181,4 +181,5 @@ export async function importCampaignCast(client: DatabaseClient, scope: CastScop
     }
   }
   await rebuildCastWithClient(client, scope);
+  return { characterIds };
 }

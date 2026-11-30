@@ -17,6 +17,16 @@ export function validateCampaignArchiveCast(value: unknown, turns: ReadonlySet<s
   if (portableCastReferences(cast).turns.some((id) => !turns.has(id))) throw new Error("cast_archive_reference_invalid");
 }
 
+/** Every turn's optional Point-of-View Character id must be null or name a character in the archive cast. */
+export function validateCampaignArchiveTurnPov(turns: readonly unknown[], cast: unknown): void {
+  const castIds = new Set<string>(cast === undefined || cast === null ? [] : portableCampaignCastSchema.parse(cast).characters.map((person) => person.id));
+  for (const turn of turns) {
+    const pov = turn && typeof turn === "object" ? (turn as { povCharacterId?: unknown }).povCharacterId : undefined;
+    if (pov === undefined || pov === null) continue;
+    if (typeof pov !== "string" || !castIds.has(pov)) throw new Error("archive_format_invalid");
+  }
+}
+
 const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
 const SHA_256_PATTERN = /^[a-f0-9]{64}$/;
 const requiredCampaignPayloads = ["campaign.json", "world.json", "chronicle.json", "assets/assets.json"] as const;
