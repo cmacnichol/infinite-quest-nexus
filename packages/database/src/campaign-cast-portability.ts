@@ -1,6 +1,6 @@
 import { buildCastDiscoverySource } from "../../domain/src/campaign-cast-discovery.js";
 import { randomUUID } from "node:crypto";
-import { castBatchReceiptSchema, castStoredCommandSchema, portableCampaignCastSchema, type CastScope, type PortableCampaignCast,
+import { castBatchReceiptSchema, castStoredCommandSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS, type CastScope, type PortableCampaignCast,
   type CastBatchReceipt } from "../../contracts/src/campaign-cast.js";
 import type { DatabaseClient } from "./pool.js";
 import { rebuildCastWithClient } from "./campaign-cast-repository.js";
@@ -58,7 +58,7 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
 export async function importCampaignCast(client: DatabaseClient, scope: CastScope, raw: unknown,
   maps: { turns: ReadonlyMap<string, string>; worlds: ReadonlyMap<string, string> }): Promise<void> {
   if (raw === undefined || raw === null) return;
-  if (typeof raw === "object" && "formatVersion" in raw && raw.formatVersion !== 1 && raw.formatVersion !== 2 && raw.formatVersion !== 3 && raw.formatVersion !== 4 && raw.formatVersion !== 5) throw new Error("cast_archive_version_unsupported");
+  if (typeof raw === "object" && "formatVersion" in raw && !SUPPORTED_CAST_ARCHIVE_VERSIONS.includes(raw.formatVersion as number)) throw new Error("cast_archive_version_unsupported");
   const payload = portableCampaignCastSchema.parse(raw);
   const characterIds = new Map(payload.characters.map((person) => [person.id, randomUUID()]));
   const eventIds = new Map(payload.events.map((event) => [event.id, randomUUID()]));

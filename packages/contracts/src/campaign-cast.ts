@@ -238,6 +238,9 @@ export type CastWriteResult = z.infer<typeof castWriteResultSchema>;
 export type CastDetail = z.infer<typeof castDetailSchema>;
 export type CastListQuery = z.infer<typeof castListQuerySchema>;
 
+/** Cast archive format versions this build can read. Unknown newer versions fail with cast_archive_version_unsupported. */
+export const SUPPORTED_CAST_ARCHIVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5];
+
 export const castStoredCommandSchema = z.object({ command: castCommandSchema, characterId: z.uuid().optional(), observationId: z.uuid().optional() }).strict();
 export const portableCampaignCastSchema = z.object({
   formatVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]), revision: ordinal,

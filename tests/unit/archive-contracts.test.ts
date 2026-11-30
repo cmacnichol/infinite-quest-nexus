@@ -5,7 +5,8 @@ import {
   archivePathSchema,
   campaignArchivePreviewResponseSchema,
   canonicalArchiveJson,
-  sanitizePortableMetadata
+  sanitizePortableMetadata,
+  validateCampaignArchiveCast
 } from "../../packages/contracts/src/archives.js";
 import { calculateContentFingerprint } from "../../packages/contracts/src/archives-node.js";
 
@@ -357,5 +358,29 @@ describe("portable archive contracts", () => {
       destination: { kind: "embedded", operation: "reuse_world_version", worldId: worldId, worldVersionId: null }
     }).success).toBe(false);
     expect(campaignArchivePreviewResponseSchema.safeParse({ ...validPreview, providerDataIncluded: true }).success).toBe(false);
+  });
+
+  describe("cast archive versions", () => {
+    const characterId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const ids = ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"];
+    const turnId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const evidence = { kind: "turn", turnId, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: "Mara arrived." };
+    const origin = { kind: "manual" };
+    const cast = (formatVersion: number) => ({
+      formatVersion, revision: 3, characters: [{ id: characterId, origin, firstObservedTurn: 0 }],
+      events: [
+        { id: ids[0], effectiveTurnNumber: 0, revision: 1, commands: [{ characterId, command: { kind: "create", name: "Mara", aliases: [], origin } }] },
+        { id: ids[1], effectiveTurnNumber: 1, revision: 2, commands: [{ observationId: ids[3], command: { kind: "observe", characterId, field: "story.role", value: "guide", mode: "fact", speakerCharacterId: null, evidence, supersedesObservationId: null } }] },
+        { id: ids[2], effectiveTurnNumber: 1, revision: 3, commands: [{ command: { kind: "retract_observation", characterId, observationId: ids[3] } }] }
+      ]
+    });
+
+    it("validateCampaignArchiveCast accepts a v5 cast containing a retraction", () => {
+      expect(() => validateCampaignArchiveCast(cast(5), new Set([turnId]))).not.toThrow();
+    });
+
+    it("rejects formatVersion 7", () => {
+      expect(() => validateCampaignArchiveCast(cast(7), new Set([turnId]))).toThrow("cast_archive_version_unsupported");
+    });
   });
 });
