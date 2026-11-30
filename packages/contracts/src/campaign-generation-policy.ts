@@ -13,6 +13,9 @@ export const historicalCampaignTurnControlStyleSchema = z.enum([
   "flexible_scene"
 ]);
 
+/** v2 is read-only until the release that first writes it; every writer still emits v1. */
+export const storyOnlyProtocolVersionSchema = z.enum(["story-only-v1", "story-only-v2"]);
+
 export const storyOnlyPromptSnapshotSchema = z.object({
   systemSupplement: z.string(),
   systemSupplementHash: z.string(),
@@ -30,7 +33,7 @@ export const generationPolicySnapshotSchema = z.discriminatedUnion("playMode", [
     version: z.literal(1),
     playMode: z.literal("story_only"),
     turnControlStyle: z.literal("flexible_scene"),
-    protocolVersion: z.literal("story-only-v1"),
+    protocolVersion: storyOnlyProtocolVersionSchema,
     prompts: storyOnlyPromptSnapshotSchema
   }).strict()
 ]);
@@ -51,7 +54,7 @@ export const portableAcceptedGenerationPolicyProvenanceSchema = z.union([
     version: z.literal(1),
     playMode: z.literal("story_only"),
     turnControlStyle: z.literal("flexible_scene"),
-    protocolVersion: z.literal("story-only-v1")
+    protocolVersion: storyOnlyProtocolVersionSchema
   }).strict()
 ]);
 

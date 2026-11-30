@@ -243,6 +243,19 @@ describe("System Archive contracts", () => {
       }
     });
     expect(turn.formatVersion).toBe(3);
+    const v2Turn = {
+      ...turn,
+      record: {
+        ...turn.record,
+        authority: {
+          ...(turn.record as { authority: Record<string, unknown> }).authority,
+          portableAcceptedGenerationPolicyProvenance: {
+            version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2"
+          }
+        }
+      }
+    };
+    expect(systemRecordEnvelopeSchema.safeParse(v2Turn).success).toBe(true); // campaign archive import accepts a turn with story-only-v2 provenance
     const turnAuthority = (turn.record as { authority: Record<string, unknown> }).authority;
     expect(systemRecordEnvelopeSchema.safeParse({
       ...turn,

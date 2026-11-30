@@ -69,11 +69,18 @@ const asset = {
 };
 
 describe("portable accepted generation-policy provenance", () => {
+  it("portable provenance accepts story-only-v2", () => {
+    expect(portableAcceptedGenerationPolicyProvenanceSchema.parse({
+      version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2"
+    })).toMatchObject({ protocolVersion: "story-only-v2" });
+  });
+
   it.each([
     null,
     { version: 1, playMode: "legacy", turnControlStyle: "action_only", protocolVersion: null },
     { version: 1, playMode: "legacy", turnControlStyle: "flexible_action", protocolVersion: null },
-    { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v1" }
+    { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v1" },
+    { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2" }
   ])("accepts historical null or a known version-one policy record", (provenance) => {
     expect(portableAcceptedGenerationPolicyProvenanceSchema.safeParse(provenance).success).toBe(true);
   });
@@ -82,7 +89,7 @@ describe("portable accepted generation-policy provenance", () => {
     {},
     { version: 1, playMode: "legacy", turnControlStyle: "flexible_scene", protocolVersion: null },
     { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: null },
-    { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2" },
+    { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v3" },
     { version: 2, playMode: "legacy", turnControlStyle: "action_only", protocolVersion: null },
     { version: 1, playMode: "legacy", turnControlStyle: "action_only", protocolVersion: null, prompt: "private" }
   ])("rejects incomplete, inconsistent, unknown, and extended policy records", (provenance) => {

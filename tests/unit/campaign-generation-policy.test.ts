@@ -59,6 +59,18 @@ describe("campaign generation policy", () => {
     }).success).toBe(true);
   });
 
+  it("reads a story-only-v2 policy snapshot and rejects an unknown protocol", () => {
+    const policy = (protocolVersion: string) => ({
+      version: 1,
+      playMode: "story_only",
+      turnControlStyle: "flexible_scene",
+      protocolVersion,
+      prompts: { systemSupplement: "a", systemSupplementHash: "h1", choiceRepairSystem: "b", choiceRepairSystemHash: "h2" }
+    });
+    expect(generationPolicySnapshotSchema.safeParse(policy("story-only-v2")).success).toBe(true);
+    expect(generationPolicySnapshotSchema.safeParse(policy("story-only-v3")).success).toBe(false);
+  });
+
   it("keeps historical jobs without a policy readable without inventing one", () => {
     const job = generationJobStatusSchema.parse({
       id: "11111111-1111-4111-8111-111111111111",
