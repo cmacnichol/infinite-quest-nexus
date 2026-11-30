@@ -478,4 +478,23 @@ integration("campaign cast portable authority", () => {
     };
     expect(canonical(exported.events)).toBe(canonical(payload.events));
   });
+  it("keeps a legacy protagonist observe on a v5 field exporting as format 5", async () => {
+    const destination = await fixture(), turnId = randomUUID();
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);
+    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,'Mara arrives.')", [turnId, ownerUserId, destination.campaignId]);
+    const mara = randomUUID(), pov = randomUUID(), roleObservation = randomUUID(), retraction = randomUUID();
+    const evidence = { kind: "turn" as const, turnId, turnNumber: 1, narrationRevision: 0, sourceHash: sha256("Mara arrives."), paragraphId: "p1", quote: "Mara arrives." };
+    const observe = (observationId: string, characterId: string, field: "story.role" | "story.background", value: string) => ({ observationId,
+      command: { kind: "observe" as const, characterId, field, value, mode: "fact" as const, speakerCharacterId: null, evidence, supersedesObservationId: null } });
+    const payload: PortableCampaignCast = { formatVersion: 5, revision: 4,
+      characters: [{ id: mara, origin: { kind: "manual" }, firstObservedTurn: 0 }, { id: pov, origin: { kind: "protagonist", selectedCharacterId: null }, firstObservedTurn: 0 }],
+      events: [
+        { id: randomUUID(), effectiveTurnNumber: 0, revision: 1, commands: [{ characterId: mara, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } }] },
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 2, commands: [observe(roleObservation, mara, "story.role", "guide")] },
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 3, commands: [observe(randomUUID(), pov, "story.background", "orphan")] },
+        { id: retraction, effectiveTurnNumber: 1, revision: 4, commands: [{ command: { kind: "retract_observation", characterId: mara, observationId: roleObservation } }] }
+      ] };
+    await withTransaction(pool, client => importCampaignCast(client, destination, payload, { turns: new Map([[turnId, turnId]]), worlds: new Map<string, string>() }));
+    expect((await withTransaction(pool, client => exportCampaignCast(client, destination)))?.formatVersion).toBe(5);
+  });
 });

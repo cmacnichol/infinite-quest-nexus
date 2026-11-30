@@ -333,9 +333,8 @@ export const portableCampaignCastSchema = z.object({
     const command = item.command;
     if (command.kind === "set_automation" && value.formatVersion < 6) fail();
     if (command.kind === "observe") {
+      // The protagonist situation-field limit (CAST_POV_SITUATION_FIELDS) is a writer rule, not an archive rule.
       if (value.formatVersion < 6 && !castFieldSchema.safeParse(command.field).success) fail();
-      if (characters.get(command.characterId)?.origin.kind === "protagonist"
-        && !(CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field)) fail();
     }
     if (command.kind === "retract_observation" || command.kind === "restore_observation") {
       const observationSource = observationSources.get(command.observationId);

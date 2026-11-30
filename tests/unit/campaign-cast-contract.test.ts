@@ -191,11 +191,11 @@ describe("cast archive format v6", () => {
     expect(portableCampaignCastSchema.safeParse(archive(6, observation(manual, "appearance.hair", "red"))).success).toBe(true);
     expect(portableCampaignCastSchema.safeParse(archive(5, observation(manual, "appearance.hair", "red"))).success).toBe(false);
   });
-  it("accepts protagonist observe on a situation field and rejects other fields at every version", () => {
+  it("accepts protagonist observe on any legacy field at v5 and v6 (the situation-field limit is a writer rule)", () => {
     expect(portableCampaignCastSchema.safeParse(archive(5, observation(pov, "state.location", "harbor"))).success).toBe(true);
     expect(portableCampaignCastSchema.safeParse(archive(6, observation(pov, "state.status", "alive"))).success).toBe(true);
-    expect(portableCampaignCastSchema.safeParse(archive(5, observation(pov, "story.background", "orphan"))).success).toBe(false);
-    expect(portableCampaignCastSchema.safeParse(archive(6, observation(pov, "story.background", "orphan"))).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(5, observation(pov, "story.background", "orphan"))).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(6, observation(pov, "story.background", "orphan"))).success).toBe(true);
   });
   it("v6 accepts set_automation, v5 rejects it, and it needs at least one flag", () => {
     const set = { command: { kind: "set_automation", characterId: manual, autoFleshOut: true } };
