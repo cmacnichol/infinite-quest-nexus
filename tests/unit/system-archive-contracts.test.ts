@@ -1347,6 +1347,28 @@ describe("System Archive contracts", () => {
     expect(systemArchivePayloadSchema.safeParse({ ...validPayload, records }).success).toBe(false);
   });
 
+  it("system archive world version rejects a character photoAssetId not listed in that version's assets with role world_version_asset", () => {
+    const photoAssetId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const withPhoto = (assets: Array<{ assetId: string; role: "world_cover" | "world_version_asset" }>, id: string | null = photoAssetId) => {
+      const record = {
+        ...validPayload.records[3]!.record,
+        content: {
+          ...validWorldContent,
+          assets,
+          playableCharacters: [{ ...validWorldContent.playableCharacters[0]!, photoAssetId: id }]
+        }
+      };
+      return systemArchivePayloadSchema.safeParse({
+        ...validPayload,
+        records: validPayload.records.map((entry, index) => index === 3 ? { ...entry, record } : entry)
+      }).success;
+    };
+    expect(withPhoto([{ assetId: photoAssetId, role: "world_version_asset" }])).toBe(true);
+    expect(withPhoto([])).toBe(false);
+    expect(withPhoto([{ assetId: photoAssetId, role: "world_cover" }])).toBe(false);
+    expect(withPhoto([], null)).toBe(true);
+  });
+
   it("accepts a queued job view without leaking an operational capability", () => {
     const job = {
       id: "66666666-6666-4666-8666-666666666666",

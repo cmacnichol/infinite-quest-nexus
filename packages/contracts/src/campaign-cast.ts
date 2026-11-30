@@ -135,7 +135,8 @@ export const castAuthoredValuesSchema = z.partialRecord(castAuthoredPathSchema,
 });
 export const castSeedProfileSchema = z.object({ seedEventId: z.uuid(), worldVersionId: z.uuid(), entityId: name,
   rosterName: name, rosterAliases: z.array(name).max(20), legacyCharacterText: z.string().max(200_000),
-  profile: characterProfileSchema, evidence: z.discriminatedUnion("kind", [castEvidenceSchema.options[2], castEvidenceSchema.options[3]]) }).strict();
+  profile: characterProfileSchema, photoAssetId: z.uuid().nullable().optional(),
+  evidence: z.discriminatedUnion("kind", [castEvidenceSchema.options[2], castEvidenceSchema.options[3]]) }).strict();
 export const castCharacterSchema = z.object({
   id: z.uuid(), name, aliases: z.array(name).max(20), origin: castOriginSchema,
   profile: castDetailProfileSchema, originProfile: castSeedProfileSchema.optional(), campaignProfile: characterProfileSchema.optional(),

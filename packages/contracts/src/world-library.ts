@@ -92,6 +92,8 @@ export const playableCharacterSchema = z.object({
   campaignUse: z.enum(["playable", "supporting", "both"]).default("playable"),
   startingCastDefault: z.boolean().default(true),
   alwaysInContext: z.boolean().default(false),
+  /** Reference photo asset (read-only in R0; frozen per world version). */
+  photoAssetId: z.string().uuid().nullable().optional(),
   rpgStats: z.array(z.unknown()).max(MAX_CHARACTER_MECHANICS_ITEMS).default([]),
   defaultTriggers: z.array(z.unknown()).max(MAX_CHARACTER_MECHANICS_ITEMS).default([]),
   source: z.record(z.string(), z.unknown()).default({})
