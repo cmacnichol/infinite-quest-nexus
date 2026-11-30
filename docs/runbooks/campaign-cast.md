@@ -141,3 +141,22 @@ The first v4 lifecycle write is a rollback boundary. To restore an older binary,
 ## Deployment model for character presets
 
 Rolling deploys are not supported for this feature. Replace every API, worker and import node at once, so no older reader sees a settings snapshot, roster or cast event it cannot parse.
+
+## Character tracking R0 readers
+
+Release R0 of [character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) ships readers only. No API, worker or UI path creates any of the values below, so a deployment that runs R0 behaves as before for every campaign. See [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md) for the Point-of-View Character decision.
+
+**Migrations 0136-0139** are additive:
+
+- `0136_cast_tracked_fields` accepts cast archive format v6: the tracked-field list (`state.status` and structured `appearance.*` sub-paths), the `set_automation` command and an optional `automation` value on characters. Read schemas use the tracked fields; write schemas keep the earlier field list. The archive does not enforce which situation fields the Starting Character may record; that is a writer rule for R1.
+- `0137_turn_pov_character` adds `turns.pov_character_id` with no foreign key. It is carried through branch, transfer, Campaign Archive and System Archive. The System Archive emits it only when non-null.
+- `0138_cast_character_photos` adds `campaign_cast_character_photos`. Photos are read in cast `current` and `detail` views only. They are copied on branch and transfer, carried in the Campaign Archive and the System Archive campaign record, and remapped on import. `set_at` keeps microsecond precision.
+- `0139_campaign_character_settings` adds the campaign columns `character_tracking` (nullable; null means a legacy campaign), `auto_flesh_out_new_characters` and `auto_photo_new_characters`. They appear in the campaign summary and sync, and are copied on branch and transfer. Both archives emit them only when they differ from the defaults.
+
+**Other readers.** World content accepts an optional `photoAssetId` on playable characters and cast seed profiles; the System Archive checks that it is an asset of the same world version, but its export does not yet emit it. The story-only protocol schema accepts `story-only-v1` and `story-only-v2`; writers still emit v1 and the database CHECK constraints stay v1-only until R1. Campaign Archive validation accepts cast archive format v5 and v6 from one shared supported-version list.
+
+**Archive compatibility.** New blocks and keys are emitted only when non-default. An R0 archive of a campaign that uses none of the new data stays readable by pre-R0 importers. Archives that carry format v6 cast data, a turn Point-of-View Character id, photos or non-default settings need R0 readers. Unknown newer versions fail explicitly with a `*_version_unsupported` error.
+
+**Down migrations.** The down migrations for 0136-0139 refuse to run when data would be lost.
+
+**Rollback boundary.** No writer exists in R0. The first R1 writer is a rollback boundary: before enabling it, replace every API, worker and import node with R0 readers and verify none of the older images remain. Rolling deploys are not supported; see [Deployment and rollback](deployment.md#character-tracking-r0-reader-rollout-and-rollback).
