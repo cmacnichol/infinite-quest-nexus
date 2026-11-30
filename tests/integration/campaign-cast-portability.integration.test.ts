@@ -464,7 +464,7 @@ integration("campaign cast portable authority", () => {
       ] };
     const maps = { turns: new Map([[turnId, turnId]]), worlds: new Map<string, string>() };
     await withTransaction(pool, client => importCampaignCast(client, destination, payload, maps));
-    const repo = createPostgresCampaignCastRepository(pool);
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     expect((await repo.current(destination)).characters.find(person => person.name === "Mara")).toMatchObject({
       profile: { "state.status": "dead", "appearance.hair": "red" }, automation: { autoFleshOut: true, autoPhoto: false } });
     const exported = (await withTransaction(pool, client => exportCampaignCast(client, destination)))!;
@@ -477,6 +477,15 @@ integration("campaign cast portable authority", () => {
         .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu, id => ids.get(id) ?? (ids.set(id, `id${ids.size}`), `id${ids.size - 1}`));
     };
     expect(canonical(exported.events)).toBe(canonical(payload.events));
+    // The read-side decision preview must accept tracked-field observations after a v6 import.
+    const imported = (await repo.current(destination)).characters.find(person => person.name === "Mara")!;
+    const detail = await repo.detail(destination, imported.id);
+    for (const field of ["state.status", "appearance.hair"]) {
+      const observation = detail.observations.find(item => item.field === field)!;
+      const preview = await repo.previewObservationDecision!(destination, imported.id, observation.id, { action: "retract",
+        expectedCastRevision: detail.revision, expectedCharacterRevision: detail.character.revision, expectedBoundary: detail.boundary, idempotencyKey: `preview-${field}` });
+      expect(preview).toMatchObject({ field, source: { id: observation.id } });
+    }
   });
   it("keeps a legacy protagonist observe on a v5 field exporting as format 5", async () => {
     const destination = await fixture(), turnId = randomUUID();

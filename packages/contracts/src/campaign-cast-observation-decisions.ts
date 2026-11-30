@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { castBoundarySchema, castFieldSchema, castObservationSchema, castWriteBase, castWriteResultSchema } from "./campaign-cast.js";
+import { castBoundarySchema, castTrackedFieldSchema, castObservationSchema, castWriteBase, castWriteResultSchema } from "./campaign-cast.js";
 
 const decisionBase = { ...castWriteBase, expectedCharacterRevision: z.number().int().nonnegative() };
 export const observationDecisionRequestSchema = z.discriminatedUnion("action", [
@@ -7,7 +7,7 @@ export const observationDecisionRequestSchema = z.discriminatedUnion("action", [
   z.object({ ...decisionBase, action: z.literal("restore"), retractionEventId: z.uuid() }).strict()
 ]);
 export const observationDecisionPreviewSchema = z.object({
-  field: castFieldSchema, currentValue: z.string().nullable(), projectedValue: z.string().nullable(),
+  field: castTrackedFieldSchema, currentValue: z.string().nullable(), projectedValue: z.string().nullable(),
   currentConflict: z.boolean(), projectedConflict: z.boolean(), source: castObservationSchema,
   castRevision: z.number().int().nonnegative(), characterRevision: z.number().int().nonnegative(), boundary: castBoundarySchema
 }).strict();
