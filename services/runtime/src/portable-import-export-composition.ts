@@ -1,6 +1,7 @@
 import { archivePolicySnapshotSchema, historicalArchivePolicy, requireCompatibleArchivePreview, stricterArchiveLimits, type ArchivePolicySnapshot, type ArchiveSafetyLimits } from "../../../packages/contracts/src/archive-policy.js";
 import { validateCampaignArchiveCast, validateCampaignArchiveTurnPov, validCampaignRosterAuthority } from "../../../packages/contracts/src/archives.js";
 import { validateCampaignArchiveCastPhotos } from "../../../packages/contracts/src/campaign-cast-photos.js";
+import { parsePortableCampaignCharacterSettings } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { portableCampaignCastSchema } from "../../../packages/contracts/src/campaign-cast.js";
 import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
@@ -817,6 +818,8 @@ async function campaignZip(
         || !portableAcceptedGenerationPolicyProvenanceSchema.safeParse(recordValue(turn).portableAcceptedGenerationPolicyProvenance).success)) {
       throw new Error("archive_format_invalid");
     }
+    // Optional character settings: absent keys import as null/false, an unknown value is refused.
+    try { parsePortableCampaignCharacterSettings(settings); } catch { throw new Error("archive_format_invalid"); }
   }
   const normalized = normalizeCurrentCampaign(rawCampaign, world);
   validateCampaignArchiveCast(recordValue(rawCampaign.archiveRecords).cast,

@@ -41,6 +41,7 @@ import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
 import { importCastPhotos } from "./campaign-cast-photo-repository.js";
+import { CAMPAIGN_CHARACTER_SETTING_KEYS, parsePortableCampaignCharacterSettings } from "../../contracts/src/campaign-character-settings.js";
 import {
   preseedAcceptedTurnSnapshotFactIds,
   remapAcceptedTurnSnapshotFactReferences,
@@ -1294,13 +1295,18 @@ async function commitRichPortableCampaign(
   const settings: Record<string, unknown> = !hasGenerationPolicy && historicalTurnControlStyle === "flexible_auto"
     ? { ...sourceSettings, turnControlStyle: normalizeHistoricalTurnControlStyle(historicalTurnControlStyle) }
     : { ...sourceSettings };
+  let characterSettings: ReturnType<typeof parsePortableCampaignCharacterSettings>;
+  try { characterSettings = parsePortableCampaignCharacterSettings(sourceSettings); } catch { throw new Error("portable_import_payload_invalid"); }
+  // The three character settings live in columns, not in the free-form legacy settings.
+  for (const key of CAMPAIGN_CHARACTER_SETTING_KEYS) delete settings[key];
   const activeTurnNumber = Math.max(0, ...turns.map((turn) => Number(unknownRecord(turn).turnNumber ?? 0)));
   const campaignId = input.targetPlan?.campaignId ?? randomUUID();
   await database.query(
     `INSERT INTO campaigns (
        id,owner_user_id,world_version_id,title,active_turn_number,legacy_settings,story_length_profile,story_context_budget_tokens,
-       turn_control_style,selected_character_id,character_snapshot,character_profile,character_profile_revision,first_appearance_eligible,selected_character_world_id
-     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14,$15)`,
+       turn_control_style,selected_character_id,character_snapshot,character_profile,character_profile_revision,first_appearance_eligible,selected_character_world_id,
+       character_tracking,auto_flesh_out_new_characters,auto_photo_new_characters
+     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17,$18)`,
     [campaignId, input.owner.ownerUserId, input.destination.worldVersionId,
       typeof sourceCampaign.title === "string" && sourceCampaign.title.trim() ? sourceCampaign.title : "Imported campaign",
       activeTurnNumber, JSON.stringify(settings),
@@ -1313,7 +1319,8 @@ async function commitRichPortableCampaign(
       sourceCampaign.characterProfile == null ? null : JSON.stringify(sourceCampaign.characterProfile),
       Number(sourceCampaign.characterProfileRevision ?? 0), sourceCampaign.firstAppearanceEligible === true,
       sourceCampaign.selectedCharacterWorldId && sourceCampaign.selectedCharacterWorldId === worldPayload.sourceWorldId
-        ? input.destination.worldId : sourceCampaign.selectedCharacterWorldId ?? null]
+        ? input.destination.worldId : sourceCampaign.selectedCharacterWorldId ?? null,
+      characterSettings.characterTracking, characterSettings.autoFleshOutNewCharacters, characterSettings.autoPhotoNewCharacters]
   );
   const maps: RichIdMaps = {
     campaign: new Map([[String(sourceCampaign.sourceCampaignId ?? "source-campaign"), campaignId]]),

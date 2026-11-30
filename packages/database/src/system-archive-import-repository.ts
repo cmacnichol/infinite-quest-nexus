@@ -813,9 +813,10 @@ async function insertLogicalRecord(
              id,owner_user_id,world_version_id,title,status,active_turn_number,
              legacy_settings,text_provider_profile_id,image_provider_profile_id,
              story_length_profile,turn_control_style,selected_character_id,character_snapshot,
-             character_profile,character_profile_revision,created_at,updated_at,first_appearance_eligible,selected_character_world_id
+             character_profile,character_profile_revision,created_at,updated_at,first_appearance_eligible,selected_character_world_id,
+             character_tracking,auto_flesh_out_new_characters,auto_photo_new_characters
            ) VALUES (
-             $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16,$17,$18,$19
+             $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,$22
            )`,
           [
             record.sourceId,
@@ -836,7 +837,10 @@ async function insertLogicalRecord(
             record.createdAt,
             record.updatedAt,
             "firstAppearanceEligible" in record && record.firstAppearanceEligible === true,
-            "selectedCharacterWorldId" in record ? record.selectedCharacterWorldId : null
+            "selectedCharacterWorldId" in record ? record.selectedCharacterWorldId : null,
+            record.characterSettings?.characterTracking ?? null,
+            record.characterSettings?.autoFleshOutNewCharacters ?? false,
+            record.characterSettings?.autoPhotoNewCharacters ?? false
           ]
         ), envelope.domain);
         return true;

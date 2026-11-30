@@ -71,6 +71,13 @@ describe("campaign archive policy projection", () => {
       expect(Object.hasOwn(exportedTurn(turn), "povCharacterId")).toBe(false);
     }
   });
+  it("export writes the three character settings and defaults them for a legacy row", () => {
+    const settingsOf = (campaign: CampaignArchiveExportSnapshot["campaign"]) =>
+      (campaignArchivePayloads({ ...snapshot, campaign }).campaign as unknown as { settings: Record<string, unknown> }).settings;
+    expect(settingsOf({ ...snapshot.campaign, character_tracking: "track_and_use", auto_flesh_out_new_characters: true, auto_photo_new_characters: true }))
+      .toMatchObject({ characterTracking: "track_and_use", autoFleshOutNewCharacters: true, autoPhotoNewCharacters: true });
+    expect(settingsOf(snapshot.campaign)).toMatchObject({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false });
+  });
   it("writes v5 with eligibility, the retained setting and safe accepted policy provenance", () => {
     const original = structuredClone(snapshot);
     const payload = campaignArchivePayloads(snapshot).campaign;

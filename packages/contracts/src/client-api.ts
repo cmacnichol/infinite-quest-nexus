@@ -25,6 +25,7 @@ import { storyContextBudgetTokensSchema, storyLengthProfileSchema } from "./stor
 import { userProfileSchema, userProfileUpdateSchema } from "./users.js";
 import { campaignCharacterProfileSchema, campaignCreateSchema, playableCharacterSchema, worldCreateSchema } from "./world-library.js";
 import { campaignTurnControlStyleSchema } from "./campaign-generation-policy.js";
+import { campaignCharacterSettingsSchema } from "./campaign-character-settings.js";
 import { safeProviderProfileViewSchema } from "./provider-profile-view.js";
 
 const generationStatusSchema = generationJobStatusSchema.shape.status;
@@ -48,7 +49,7 @@ const campaignCostInformationSchema = z.object({
   memoryAmount: z.string()
 });
 
-export const campaignSummarySchema = z.object({
+export const campaignSummarySchema = campaignCharacterSettingsSchema.extend({
   id: z.uuid(),
   title: z.string().trim().min(1),
   status: z.enum(["active", "archived"]),
@@ -189,7 +190,7 @@ export { campaignBranchSchema, campaignRewindSchema } from "./generation.js";
 export { userProfileUpdateSchema } from "./users.js";
 export { campaignCreateSchema, worldCreateSchema } from "./world-library.js";
 
-const campaignSyncCampaignSchema = z.object({
+const campaignSyncCampaignSchema = campaignCharacterSettingsSchema.extend({
   id: z.uuid(),
   title: z.string().trim().min(1),
   activeTurnNumber: z.number().int().min(0),
