@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { projectCastProfile, validateCastFiction } from "../../packages/domain/src/campaign-cast.js";
+import { projectCastAutomation, projectCastProfile, validateCastFiction } from "../../packages/domain/src/campaign-cast.js";
 import type { CastObservation, CastOverride } from "../../packages/contracts/src/campaign-cast.js";
 
 const characterId = "11111111-1111-4111-8111-111111111111";
@@ -220,4 +220,27 @@ it("ADR 0045 keeps a seeded State Edit when its replacement predates restored go
   const later = observation(26, "Later", { field: "story.goals", supersedesObservationId: superseding.id });
   expect(resolveSeededCastProfile({ ...input, observations: [...input.observations, later] })).toMatchObject({ profile: { "story.goals": "Later" }, sources: { "story.goals": "observation" } });
   expect(resolveSeededCastProfile({ ...input, observations: [...input.observations, later], retractedObservationIds: new Set([later.id]) })).toMatchObject({ profile: { "story.goals": "Edited" }, sources: { "story.goals": "override" } });
+});
+
+describe("campaign cast tracked fields", () => {
+  it("projectCastProfile carries appearance.hair and state.status observations", () => {
+    expect(projectCastProfile({ observations: [observation(1, "red", { field: "appearance.hair" }), observation(2, "alive", { field: "state.status" })], overrides: [] }))
+      .toEqual({ "appearance.hair": "red", "state.status": "alive" });
+  });
+  it("lets a newer status replace an older one", () => {
+    expect(projectCastProfile({ observations: [observation(1, "alive", { field: "state.status" }), observation(2, "missing", { field: "state.status" })], overrides: [] }))
+      .toEqual({ "state.status": "missing" });
+  });
+  it("a later fact alive does not replace an earlier dead status", () => {
+    const field = "state.status" as const;
+    expect(projectCastProfile({ observations: [observation(1, "dead", { field }), observation(2, "alive", { field })], overrides: [] }))
+      .toEqual({ "state.status": "dead" });
+    expect(projectCastProfile({ observations: [observation(2, "alive", { field }), observation(1, "dead", { field })], overrides: [] }))
+      .toEqual({ "state.status": "dead" });
+  });
+  it("automation defaults to both false and follows the latest set_automation command", () => {
+    expect(projectCastAutomation([])).toEqual({ autoFleshOut: false, autoPhoto: false });
+    expect(projectCastAutomation([{ kind: "set_automation", characterId, autoFleshOut: true }, { kind: "set_automation", characterId, autoPhoto: true },
+      { kind: "set_automation", characterId, autoFleshOut: false }])).toEqual({ autoFleshOut: false, autoPhoto: true });
+  });
 });

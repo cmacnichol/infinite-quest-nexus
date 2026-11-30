@@ -1,7 +1,7 @@
 import {
   castObservationSchema, castOverrideSchema, castEvidenceOrder, isCastStateField, stateEditReplacement,
   type StateEditPrecedence,
-  type CastEvidence, type CastObservation, type CastOverride, type CastProfile
+  type CastCommand, type CastEvidence, type CastObservation, type CastOverride, type CastProfile
 } from "../../contracts/src/campaign-cast.js";
 import { containsMechanicsLanguage } from "./text.js";
 
@@ -51,6 +51,8 @@ export function projectCastProfile(input: ProjectCastProfileInput): CastProfile 
   const values = new Map<CastObservation["field"], Set<string>>();
   for (const observation of observations.sort((a, b) => compareEvidence(a.evidence, b.evidence))) {
     if (observation.mode !== "fact" || observation.evidence.kind === "turn" && observation.evidence.invalidated || superseded.has(observation.id) || input.retractedObservationIds?.has(observation.id)) continue;
+    // A recorded death is not reversed by a later automatic fact; reversal is a review decision.
+    if (observation.field === "state.status" && profile["state.status"] === "dead" && observation.value !== "dead") continue;
     const fieldValues = values.get(observation.field) ?? new Set<string>();
     fieldValues.add(observation.value);
     values.set(observation.field, fieldValues);
@@ -68,6 +70,19 @@ export function projectCastProfile(input: ProjectCastProfileInput): CastProfile 
     profile[override.field] = value;
   }
   return profile;
+}
+
+export type CastAutomation = { autoFleshOut: boolean; autoPhoto: boolean };
+
+/** The effective automation flags of one character: the latest `set_automation` per flag wins; both default to false. */
+export function projectCastAutomation(commands: readonly CastCommand[]): CastAutomation {
+  const automation: CastAutomation = { autoFleshOut: false, autoPhoto: false };
+  for (const command of commands) {
+    if (command.kind !== "set_automation") continue;
+    if (command.autoFleshOut !== undefined) automation.autoFleshOut = command.autoFleshOut;
+    if (command.autoPhoto !== undefined) automation.autoPhoto = command.autoPhoto;
+  }
+  return automation;
 }
 
 /** Resolve the effective cast fields of a seeded profile without changing its authored source. */

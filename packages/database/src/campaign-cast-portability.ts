@@ -1,6 +1,6 @@
 import { buildCastDiscoverySource } from "../../domain/src/campaign-cast-discovery.js";
 import { randomUUID } from "node:crypto";
-import { castBatchReceiptSchema, castStoredCommandSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS, type CastScope, type PortableCampaignCast,
+import { castBatchReceiptSchema, castFieldSchema, castStoredCommandSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS, type CastScope, type PortableCampaignCast,
   type CastBatchReceipt } from "../../contracts/src/campaign-cast.js";
 import type { DatabaseClient } from "./pool.js";
 import { rebuildCastWithClient } from "./campaign-cast-repository.js";
@@ -51,8 +51,14 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
   });
   const needsV4 = retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => ["merge", "unmerge", "remove", "restore"].includes(command.kind) || command.kind === "identity" && command.aliasChanges));
   const needsV5 = retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "retract_observation" || command.kind === "restore_observation"));
-  return portableCampaignCastSchema.parse({ formatVersion: needsV5 ? 5 : needsV4 ? 4 : needsV3 ? 3 : 2, revision: state.revision, characters,
-    events: needsV5 || needsV4 || needsV3 ? retained : retained.map(({ receipt, ...event }) => event) });
+  const protagonists = new Set(characters.filter(person => person.origin.kind === "protagonist").map(person => person.id));
+  const needsV6 = retained.some(event => {
+    const person = castBatchReceiptSchema.parse(event.receipt).result?.character;
+    return person?.automation !== undefined || Object.keys(person?.profile ?? {}).some(field => !castFieldSchema.safeParse(field).success);
+  }) || retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "set_automation"
+    || command.kind === "observe" && (!castFieldSchema.safeParse(command.field).success || protagonists.has(command.characterId))));
+  return portableCampaignCastSchema.parse({ formatVersion: needsV6 ? 6 : needsV5 ? 5 : needsV4 ? 4 : needsV3 ? 3 : 2, revision: state.revision, characters,
+    events: needsV6 || needsV5 || needsV4 || needsV3 ? retained : retained.map(({ receipt, ...event }) => event) });
 }
 
 export async function importCampaignCast(client: DatabaseClient, scope: CastScope, raw: unknown,

@@ -27,7 +27,7 @@ import {
 } from "../../contracts/src/campaign-cast.js";
 import { castLifecycleChangeSchema, castWriteResultSchema as lifecycleWriteResultSchema, createCastCharacterSchema, editCastCharacterSchema, type CreateCastCharacter, type EditCastCharacter, type CastWriteResult } from "../../contracts/src/campaign-cast.js";
 import { CampaignCastError, type CampaignCastRepositoryPort, type CampaignCastWritePort } from "../../application/src/campaign-cast/index.js";
-import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeededFixedCandidateHidden, projectCastProfile, resolveSeededCastProfile, validateCastFiction } from "../../domain/src/campaign-cast.js";
+import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeededFixedCandidateHidden, projectCastAutomation, projectCastProfile, resolveSeededCastProfile, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { characterProfileSchema, worldContentSchema, type PlayableCharacter } from "../../contracts/src/world-library.js";
 import { characterFictionAuthority, projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
@@ -260,6 +260,11 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
         : events.find(item => item.id === command.mergeEventId)?.payload.find(item => item.command.kind === "merge")?.command;
       const source = typeof sourceId === "string" ? sourceId : sourceId?.kind === "merge" ? sourceId.sourceCharacterId : undefined;
       if (source && people.has(source)) people.get(source)!.revision++;
+      person.revision++;
+      continue;
+    }
+    if (command.kind === "set_automation") {
+      person.automation = projectCastAutomation([{ kind: "set_automation", characterId: person.id, ...person.automation }, command]);
       person.revision++;
       continue;
     }

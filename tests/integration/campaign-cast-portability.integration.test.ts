@@ -18,6 +18,7 @@ import { createPostgresPortableFamilyMutationRepository } from "../../packages/d
 import { createPostgresWorldRepositoryAdapters } from "../../packages/database/src/world-repository.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import type { PortableCampaignCast } from "../../packages/contracts/src/campaign-cast.js";
 import { applyCastBoundaryChange, copyCampaignCast } from "../../packages/database/src/campaign-cast-lifecycle.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -442,5 +443,39 @@ integration("campaign cast portable authority", () => {
       }
       expect(found).toBe(true);
     });
+  });
+  it("imports and re-exports a v6 cast with status, structured appearance, protagonist situation and automation", async () => {
+    const destination = await fixture(), turnId = randomUUID();
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);
+    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,'Mara arrives.')", [turnId, ownerUserId, destination.campaignId]);
+    const mara = randomUUID(), pov = randomUUID();
+    const evidence = { kind: "turn" as const, turnId, turnNumber: 1, narrationRevision: 0, sourceHash: sha256("Mara arrives."), paragraphId: "p1", quote: "Mara arrives." };
+    const observe = (characterId: string, field: "state.status" | "appearance.hair" | "state.location", value: string) => ({ observationId: randomUUID(),
+      command: { kind: "observe" as const, characterId, field, value, mode: "fact" as const, speakerCharacterId: null, evidence, supersedesObservationId: null } });
+    const event = (revision: number, ...commands: PortableCampaignCast["events"][number]["commands"]) =>
+      ({ id: randomUUID(), effectiveTurnNumber: revision === 1 ? 0 : 1, revision, commands });
+    const payload: PortableCampaignCast = { formatVersion: 6, revision: 4,
+      characters: [{ id: mara, origin: { kind: "manual" }, firstObservedTurn: 0 }, { id: pov, origin: { kind: "protagonist", selectedCharacterId: null }, firstObservedTurn: 0 }],
+      events: [
+        event(1, { characterId: mara, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } }),
+        event(2, observe(mara, "state.status", "dead"), observe(mara, "appearance.hair", "red")),
+        event(3, observe(pov, "state.location", "harbor")),
+        event(4, { command: { kind: "set_automation", characterId: mara, autoFleshOut: true } })
+      ] };
+    const maps = { turns: new Map([[turnId, turnId]]), worlds: new Map<string, string>() };
+    await withTransaction(pool, client => importCampaignCast(client, destination, payload, maps));
+    const repo = createPostgresCampaignCastRepository(pool);
+    expect((await repo.current(destination)).characters.find(person => person.name === "Mara")).toMatchObject({
+      profile: { "state.status": "dead", "appearance.hair": "red" }, automation: { autoFleshOut: true, autoPhoto: false } });
+    const exported = (await withTransaction(pool, client => exportCampaignCast(client, destination)))!;
+    expect(exported.formatVersion).toBe(6);
+    const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted)
+      : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== "receipt").sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, sorted(item)])) : value;
+    const canonical = (value: unknown) => {
+      const ids = new Map<string, string>();
+      return JSON.stringify(sorted(value))
+        .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu, id => ids.get(id) ?? (ids.set(id, `id${ids.size}`), `id${ids.size - 1}`));
+    };
+    expect(canonical(exported.events)).toBe(canonical(payload.events));
   });
 });

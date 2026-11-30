@@ -80,6 +80,7 @@ export function createCastReferenceTranslator(maps: CastReferenceMaps, rules: Ca
       case "remove":
       case "restore":
       case "pin":
+      case "set_automation":
       case "ignore": return { ...source, characterId: characterId(source.characterId) };
     }
   }
