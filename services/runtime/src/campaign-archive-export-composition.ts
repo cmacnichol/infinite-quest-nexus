@@ -122,9 +122,12 @@ function legacyPayload(snapshot: CampaignArchiveExportSnapshot, exportedAt: stri
       storyLength: row.story_length_profile,
       storyContextBudgetTokens: row.story_context_budget_tokens,
       turnControlStyle: row.turn_control_style,
-      characterTracking: row.character_tracking ?? null,
-      autoFleshOutNewCharacters: row.auto_flesh_out_new_characters === true,
-      autoPhotoNewCharacters: row.auto_photo_new_characters === true,
+      // Written only when a value is non-default, so a legacy campaign's output is unchanged.
+      ...(row.character_tracking != null || row.auto_flesh_out_new_characters === true || row.auto_photo_new_characters === true ? {
+        characterTracking: row.character_tracking ?? null,
+        autoFleshOutNewCharacters: row.auto_flesh_out_new_characters === true,
+        autoPhotoNewCharacters: row.auto_photo_new_characters === true,
+      } : {}),
     },
     turns: snapshot.turns.map((turn) => ({
       id: turn.id, turnNumber: turn.turn_number, action: turn.action,

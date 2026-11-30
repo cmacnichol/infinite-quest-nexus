@@ -111,6 +111,17 @@ integration("campaign character settings", () => {
     await expect(restore(payload)).rejects.toThrow();
   });
 
+  it("exports omit the settings for a legacy campaign", async () => {
+    const { payload } = await archive();
+    for (const key of ["characterTracking", "autoFleshOutNewCharacters", "autoPhotoNewCharacters"]) expect(Object.hasOwn(payload.campaign.settings, key)).toBe(false);
+    const { scope } = await fixture();
+    let legacy: SystemRecordEnvelope | undefined;
+    await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot({ ownerUserId }, async snapshot => {
+      for await (const record of snapshot.streamDomain("campaigns")) if (record.sourceId === scope.campaignId) legacy = record;
+    });
+    expect(legacy).toBeDefined();
+    expect(Object.hasOwn(legacy!.record as object, "characterSettings")).toBe(false);
+  }, 60_000);
   it("system archive round-trips the settings", async () => {
     const { scope } = await fixture(SET);
     const records: SystemRecordEnvelope[] = [];

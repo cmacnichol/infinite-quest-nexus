@@ -698,11 +698,6 @@ const DOMAIN_SQL = {
                'characterProfileRevision',campaign.character_profile_revision,
                'campaignRecordVersion',4,'firstAppearanceEligible',campaign.first_appearance_eligible,
                'selectedCharacterWorldId',campaign.selected_character_world_id,
-               'characterSettings',jsonb_build_object(
-                 'characterTracking',campaign.character_tracking,
-                 'autoFleshOutNewCharacters',campaign.auto_flesh_out_new_characters,
-                 'autoPhotoNewCharacters',campaign.auto_photo_new_characters
-               ),
                'createdAt',campaign.created_at,'updatedAt',campaign.updated_at,
                'authority',jsonb_build_object(
                  'textProviderProfileId',campaign.text_provider_profile_id,
@@ -712,7 +707,14 @@ const DOMAIN_SQL = {
                  'generationPolicyVersion',1,
                  'legacySettings',campaign.legacy_settings
                )
-             )
+             ) || CASE
+               WHEN campaign.character_tracking IS NOT NULL OR campaign.auto_flesh_out_new_characters OR campaign.auto_photo_new_characters
+               THEN jsonb_build_object('characterSettings',jsonb_build_object(
+                 'characterTracking',campaign.character_tracking,
+                 'autoFleshOutNewCharacters',campaign.auto_flesh_out_new_characters,
+                 'autoPhotoNewCharacters',campaign.auto_photo_new_characters
+               ))
+               ELSE '{}'::jsonb END
            ) AS envelope
       FROM campaigns campaign
      WHERE campaign.owner_user_id=$1`,
