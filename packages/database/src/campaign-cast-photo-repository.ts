@@ -2,13 +2,14 @@ import type { CastScope } from "../../contracts/src/campaign-cast.js";
 import { castPhotoSourceSchema, parsePortableCastPhotos, type CastCharacterPhoto, type PortableCastPhotos } from "../../contracts/src/campaign-cast-photos.js";
 import type { DatabaseClient } from "./pool.js";
 
-type PhotoRow = { characterId: string; assetId: string; source: string; setAt: Date | string };
+type PhotoRow = { characterId: string; assetId: string; source: string; setAt: string };
 
-const photoColumns = `p.character_id AS "characterId",p.asset_id AS "assetId",p.source,p.set_at AS "setAt"`;
+const photoColumns = `p.character_id AS "characterId",p.asset_id AS "assetId",p.source,to_char(p.set_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "setAt"`;
 
 function toPhoto(row: PhotoRow): CastCharacterPhoto {
   return { characterId: row.characterId, assetId: row.assetId, source: castPhotoSourceSchema.parse(row.source),
-    setAt: new Date(row.setAt).toISOString() };
+    // Text keeps PostgreSQL's microseconds, which a Date cannot.
+    setAt: row.setAt };
 }
 
 /** Every stored photo link for the campaign. Callers decide which characters are visible; absent characters are ignored there. */

@@ -39,6 +39,10 @@ integration("campaign cast character photo links", () => {
     return { scope, imported, repo };
   }
   const photosOf = (scope: { ownerUserId: string; campaignId: string }) => withTransaction(pool, client => readCastPhotos(client, scope));
+  // PostgreSQL keeps microseconds; a round trip must not truncate them.
+  const MICRO = "2026-08-25T12:34:56.123456Z";
+  const setAtText = async (db: { query: DatabasePool["query"] }, campaignId: string) => (await db.query(
+    `SELECT to_char(set_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS text FROM campaign_cast_character_photos WHERE campaign_id=$1`, [campaignId])).rows.map(row => row.text as string);
   const contentHash = () => randomUUID().replaceAll("-", "").padEnd(64, "0");
   async function insertAsset(id: string = randomUUID(), client: { query: DatabasePool["query"] } = pool) {
     const hash = contentHash();
@@ -56,6 +60,7 @@ integration("campaign cast character photo links", () => {
     const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
     const asset = await insertAsset();
     await setPhoto(scope, mara.character.id, asset.id, "library");
+    await pool.query("UPDATE campaign_cast_character_photos SET set_at=$2 WHERE campaign_id=$1", [scope.campaignId, MICRO]);
     return { scope, imported, repo, mara, asset };
   }
 
@@ -131,7 +136,7 @@ integration("campaign cast character photo links", () => {
   it("campaign archive round-trips photos with remapped character and asset ids", async () => {
     const { repo, mara, asset, snapshot, payload, restore } = await photoArchive();
     expect(payload.campaign.archiveRecords.castPhotos).toEqual({ formatVersion: 1,
-      photos: [{ characterId: mara.character.id, assetId: asset.id, source: "library", setAt: expect.any(String) }] });
+      photos: [{ characterId: mara.character.id, assetId: asset.id, source: "library", setAt: MICRO }] });
     const record = snapshot.assets.records.find(candidate => candidate.sourceAssetId === asset.id);
     expect(record?.bindings).toContainEqual({ role: "campaign_asset", campaignId: payload.campaign.campaign.sourceCampaignId });
     const restoredAsset = await insertAsset();
@@ -141,6 +146,7 @@ integration("campaign cast character photo links", () => {
     const copied = (await repo.current({ ownerUserId, campaignId: restored.campaignId! })).characters.find(person => person.name === "Mara")!;
     expect(copied.id).not.toBe(mara.character.id);
     expect(copied.photo).toEqual({ assetId: restoredAsset.id, source: "library" });
+    expect(await setAtText(pool, restored.campaignId!)).toEqual([MICRO]);
     expect((await photosOf({ ownerUserId, campaignId: restored.campaignId! })).map(row => row.characterId)).toEqual([copied.id]);
   });
   it("archive photo referencing an asset missing from assets.json is rejected", async () => {
@@ -173,7 +179,7 @@ integration("campaign cast character photo links", () => {
       for (const domain of SYSTEM_ARCHIVE_DOMAINS) for await (const record of snapshot.streamDomain(domain)) records.push(record);
     });
     const campaign = records.find(record => record.domain === "campaigns" && record.sourceId === scope.campaignId)!;
-    expect((campaign.record as { castPhotos?: unknown }).castPhotos).toMatchObject({ formatVersion: 1, photos: [{ characterId: mara.character.id, assetId: asset.id, source: "library" }] });
+    expect((campaign.record as { castPhotos?: unknown }).castPhotos).toMatchObject({ formatVersion: 1, photos: [{ characterId: mara.character.id, assetId: asset.id, source: "library", setAt: MICRO }] });
     const restore = async (withAsset: boolean) => {
       const databaseName = `cast_photo_${randomUUID().replaceAll("-", "")}`;
       await pool.query(`CREATE DATABASE ${databaseName}`);
@@ -194,12 +200,13 @@ integration("campaign cast character photo links", () => {
           for (const domain of SYSTEM_ARCHIVE_DOMAINS) await transaction.insertLogicalDomains(records.filter(record => record.domain === domain));
         });
         const copied = (await createPostgresCampaignCastRepository(destination).current({ ...target, campaignId: scope.campaignId })).characters.find(person => person.name === "Mara")!;
-        return { copied };
+        return { copied, setAt: await setAtText(destination, scope.campaignId) };
       } finally { await destination.end(); await pool.query(`DROP DATABASE ${databaseName}`); }
     };
     const restored = await restore(true);
     expect(restored.copied.id).not.toBe(mara.character.id);
     expect(restored.copied.photo).toEqual({ assetId: asset.id, source: "library" });
+    expect(restored.setAt).toEqual([MICRO]);
     await expect(restore(false)).rejects.toThrow(/photo asset/u);
   });
 });

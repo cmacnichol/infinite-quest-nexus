@@ -10,6 +10,9 @@ describe("cast character photo contracts", () => {
     for (const source of ["uploaded", "generated", "library"]) expect(castCharacterPhotoSchema.parse(photo({ source })).source).toBe(source);
     expect(portableCastPhotosSchema.parse({ formatVersion: 1, photos: [] }).photos).toEqual([]);
   });
+  it("keeps microsecond timestamps", () => {
+    expect(castCharacterPhotoSchema.parse(photo({ setAt: "2026-08-25T12:34:56.123456Z" })).setAt).toBe("2026-08-25T12:34:56.123456Z");
+  });
   it("rejects duplicate characterId", () => {
     const characterId = randomUUID();
     expect(() => portableCastPhotosSchema.parse({ formatVersion: 1, photos: [photo({ characterId }), photo({ characterId })] })).toThrow();
