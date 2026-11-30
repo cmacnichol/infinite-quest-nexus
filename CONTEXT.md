@@ -87,15 +87,19 @@ _Avoid_: Replica, synchronized instance
 ## Characters and cast
 
 **Cast**:
-The set of characters a campaign tracks, made up of its Main Character and its Supporting Characters.
+The set of characters a campaign tracks, made up of its Starting Character and its Supporting Characters.
 _Avoid_: Roster (reserved for a world's character list), NPC list
 
-**Main Character**:
-The character the player plays in a campaign, selected from a world's playable characters when the campaign starts.
-_Avoid_: Protagonist, player character, PC
+**Starting Character**:
+The character a campaign began with, selected from a world's playable characters when the campaign starts. It never changes for that campaign.
+_Avoid_: Main Character, protagonist, player character, PC
+
+**Point-of-View Character**:
+The Cast member the player controls for a turn. It is the Starting Character unless the player has switched to another character.
+_Avoid_: Main Character, active character, POV (in prose)
 
 **Supporting Character**:
-Any Cast member other than the Main Character.
+Any Cast member other than the Starting Character. A Supporting Character remains one while serving as the Point-of-View Character.
 _Avoid_: NPC, side character
 
 **Starting Cast Character**:
@@ -111,7 +115,7 @@ A Supporting Character the user created directly in the campaign.
 _Avoid_: Manual character, custom character
 
 **Observation**:
-A fact or claim about a Supporting Character, recorded from one passage of accepted narration.
+A fact or claim about a Cast member, recorded from one passage of accepted narration. For the Starting Character, only current location, condition, clothing, goals and status are recorded as Observations.
 _Avoid_: Discovered value, detected fact
 
 **Correction**:
@@ -119,9 +123,39 @@ A user edit to a Supporting Character's stable field. It stays in force until th
 _Avoid_: Override, lock, manual correction
 
 **State Edit**:
-A user edit to a Supporting Character's current location, condition, clothing or goals. It stays in force until an Observation from a strictly later turn replaces it.
+A user edit to a Cast member's current location, condition, clothing or goals. It stays in force until an Observation from a strictly later turn replaces it.
 _Avoid_: Override, current-state correction
 
 **Retraction**:
 The user's ruling that one Observation is wrong, so it stops contributing to the character's profile while remaining in history.
 _Avoid_: Delete fact, dismissal (reserved for pending review proposals)
+
+**Character tracking**:
+Recording Observations and mentions of Cast members from accepted narration so their profiles stay current. It is fiction-only and applies in both Play Modes.
+_Avoid_: Trackers, cast discovery (in user-facing prose)
+
+**Game Tracker**:
+A named campaign value with update rules, such as gold or supplies, maintained by the story in Game mode only.
+_Avoid_: Tracker (unqualified), character tracking
+
+## Play
+
+**Play Mode**:
+Whether a campaign is played as a Game or as a Storyteller story. It is chosen when the campaign is set up and cannot change once the first turn is accepted.
+_Avoid_: Turn-control style (implementation term), story mode
+
+**Game**:
+The Play Mode in which turns may use stats, assessments, event triggers and Game Trackers.
+_Avoid_: RPG mode, legacy mode
+
+**Storyteller**:
+The Play Mode in which every turn is fiction-only: no stats, assessments, event triggers or Game Trackers are used.
+_Avoid_: Story-only, Story Direction (reserved for the input type)
+
+**Action**:
+A turn input describing what the Point-of-View Character attempts, eligible for game resolution in Game mode.
+_Avoid_: Move, command
+
+**Story Direction**:
+A turn input describing what should happen in the story, without game resolution. The only input in Storyteller mode.
+_Avoid_: Scene mode, Storyteller (reserved for the Play Mode)
