@@ -233,7 +233,7 @@ integration("campaign cast portable authority", () => {
     const { validateCampaignArchiveTurnPov } = await import("../../packages/contracts/src/archives.js");
     expect(() => validateCampaignArchiveTurnPov(payload.campaign.turns, payload.campaign.archiveRecords.cast)).toThrow("archive_format_invalid");
   });
-  it("system archive import remaps a turn povCharacterId and rejects one absent from the cast", async () => {
+  it("system archive round-trips a turn povCharacterId across per-domain calls and rejects one absent from the cast", async () => {
     const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
     story.world.title = `Cast system pov ${randomUUID()}`;
     const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "pov.story", story }));
@@ -241,13 +241,15 @@ integration("campaign cast portable authority", () => {
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const initial = await repo.current(scope);
     const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
+    // No production path writes the column yet, so set it directly.
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1 AND turn_number=1", [scope.campaignId, mara.character.id]);
     const records: SystemRecordEnvelope[] = [];
     await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot({ ownerUserId }, async snapshot => {
       for (const domain of SYSTEM_ARCHIVE_DOMAINS) for await (const record of snapshot.streamDomain(domain)) records.push(record);
     });
-    const firstTurn = records.find(record => record.domain === "turns" && record.record.campaignId === scope.campaignId && record.record.turnNumber === 1)!;
-    const restore = async (povCharacterId: string) => {
-      (firstTurn.record as { povCharacterId?: string }).povCharacterId = povCharacterId;
+    const turnRecords = records.filter(record => record.domain === "turns" && record.record.campaignId === scope.campaignId);
+    expect(turnRecords.map(record => (record.record as { povCharacterId?: string }).povCharacterId).filter(Boolean)).toEqual([mara.character.id]);
+    const restore = async (input: SystemRecordEnvelope[]) => {
       const databaseName = `cast_pov_${randomUUID().replaceAll("-", "")}`;
       await pool.query(`CREATE DATABASE ${databaseName}`);
       const url = new URL(process.env.TEST_DATABASE_URL!); url.pathname = `/${databaseName}`;
@@ -255,15 +257,21 @@ integration("campaign cast portable authority", () => {
       try {
         await migrateDatabase(destination, resolve("database/migrations"));
         const target = { ownerUserId: await initialOwnerId(destination) }, imports = createPostgresSystemArchiveImportRepository(destination);
-        await imports.withAtomicImport(target, { destination: await imports.destinationFingerprint(target, {}), ignore: {} }, transaction => transaction.insertLogicalDomains(records));
+        await imports.withAtomicImport(target, { destination: await imports.destinationFingerprint(target, {}), ignore: {} }, async transaction => {
+          // Mirror insertLogicalShards: one call per domain, in domain order.
+          for (const domain of SYSTEM_ARCHIVE_DOMAINS) await transaction.insertLogicalDomains(input.filter(record => record.domain === domain));
+        });
         const copied = (await createPostgresCampaignCastRepository(destination).current({ ...target, campaignId: scope.campaignId })).characters.find(person => person.name === "Mara")!;
         const turn = (await destination.query("SELECT pov_character_id FROM turns WHERE campaign_id=$1 AND turn_number=1", [scope.campaignId])).rows[0];
         return { copiedId: copied.id, pov: turn.pov_character_id as string | null };
       } finally { await destination.end(); await pool.query(`DROP DATABASE ${databaseName}`); }
     };
-    const restored = await restore(mara.character.id);
+    const restored = await restore(records);
     expect(restored.pov).toBe(restored.copiedId);
-    await expect(restore(randomUUID())).rejects.toThrow(/point-of-view/u);
+    expect(restored.pov).not.toBe(mara.character.id);
+    const forged = structuredClone(records);
+    (forged.find(record => record.domain === "turns" && (record.record as { povCharacterId?: string }).povCharacterId)!.record as { povCharacterId?: string }).povCharacterId = randomUUID();
+    await expect(restore(forged)).rejects.toThrow(/point-of-view/u);
   });
   it("selects v3 for a long ordinary goal and rejects an invalid v2 declaration atomically", async () => {
     const source = await fixture(), destination = await fixture(), repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });

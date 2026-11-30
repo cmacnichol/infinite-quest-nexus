@@ -2419,6 +2419,8 @@ export function createPostgresSystemArchiveImportRepository(
       const pendingIllustrations: SystemIllustrationEnvelope[] = [];
       const pendingWorldForks: PendingWorldFork[] = [];
       const pendingCanonicalSupersessions: PendingCanonicalSupersession[] = [];
+      const pendingCast: { campaignId: string; cast: PortableCampaignCast }[] = [];
+      const pendingTurnPov: { turnId: string; campaignId: string; povCharacterId: string }[] = [];
       const restoredPromptIds = new Set<string>();
       const restoredIllustrationIds = new Set<string>();
       const expectedCounts = emptyDomainCounts();
@@ -2553,6 +2555,20 @@ export function createPostgresSystemArchiveImportRepository(
               throw repositoryError("System Archive canonical-fact supersession did not restore exactly once.", 400);
             }
           }
+          // Cast needs every turn, and turn point-of-view ids need the cast id map, so both wait for all domains.
+          const castCharacterIds = new Map<string, ReadonlyMap<string, string>>();
+          for (const entry of pendingCast.splice(0)) {
+            const references = portableCastReferences(entry.cast);
+            const imported = await importCampaignCast(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.cast,
+              { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])) });
+            castCharacterIds.set(entry.campaignId, imported.characterIds);
+          }
+          for (const entry of pendingTurnPov.splice(0)) {
+            const mappedCharacter = castCharacterIds.get(entry.campaignId)?.get(entry.povCharacterId);
+            if (!mappedCharacter) throw repositoryError("System Archive turn point-of-view character is not in the campaign cast.", 400);
+            await client.query("UPDATE turns SET pov_character_id=$1 WHERE id=$2 AND campaign_id=$3 AND owner_user_id=$4",
+              [mappedCharacter, entry.turnId, entry.campaignId, owner.ownerUserId]);
+          }
         };
         const reconcileLogicalCounts = () => {
           for (const domain of SYSTEM_ARCHIVE_DOMAINS) {
@@ -2568,8 +2584,6 @@ export function createPostgresSystemArchiveImportRepository(
         const transaction: SystemArchiveAtomicImportTransaction = {
           database: client,
           async insertLogicalDomains(records) {
-            const pendingCast: { campaignId: string; cast: PortableCampaignCast }[] = [];
-            const pendingTurnPov: { turnId: string; campaignId: string; povCharacterId: string }[] = [];
             if (reportRecorded) {
               throw repositoryError("System Archive authority cannot change after its Import Report.", 409);
             }
@@ -2631,19 +2645,6 @@ export function createPostgresSystemArchiveImportRepository(
                 campaignIds.add(envelope.record.sourceId);
                 if (envelope.record.cast) pendingCast.push({ campaignId: envelope.record.sourceId, cast: envelope.record.cast });
               }
-            }
-            const castCharacterIds = new Map<string, ReadonlyMap<string, string>>();
-            for (const entry of pendingCast) {
-              const references = portableCastReferences(entry.cast);
-              const imported = await importCampaignCast(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.cast,
-                { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])) });
-              castCharacterIds.set(entry.campaignId, imported.characterIds);
-            }
-            for (const entry of pendingTurnPov) {
-              const mappedCharacter = castCharacterIds.get(entry.campaignId)?.get(entry.povCharacterId);
-              if (!mappedCharacter) throw repositoryError("System Archive turn point-of-view character is not in the campaign cast.", 400);
-              await client.query("UPDATE turns SET pov_character_id=$1 WHERE id=$2 AND campaign_id=$3 AND owner_user_id=$4",
-                [mappedCharacter, entry.turnId, entry.campaignId, owner.ownerUserId]);
             }
             return Object.freeze({
               recordsByDomain: Object.freeze({ ...persistedCounts }),

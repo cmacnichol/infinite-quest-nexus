@@ -730,7 +730,9 @@ const DOMAIN_SQL = {
                  'createdAt',turn_row.created_at,'inputMode',turn_row.input_mode,
                  'inputModeSource',turn_row.input_mode_source
                )
-             )
+             ) || CASE WHEN turn_row.pov_character_id IS NOT NULL
+                       THEN jsonb_build_object('povCharacterId',turn_row.pov_character_id)
+                       ELSE '{}'::jsonb END
            ) AS envelope
       FROM turns turn_row
      WHERE turn_row.owner_user_id=$1`,
