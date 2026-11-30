@@ -40,6 +40,7 @@ import {
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
+import { importCastPhotos } from "./campaign-cast-photo-repository.js";
 import {
   preseedAcceptedTurnSnapshotFactIds,
   remapAcceptedTurnSnapshotFactReferences,
@@ -1551,6 +1552,8 @@ async function commitRichPortableCampaign(
   );
   const { characterIds: castCharacterIds } = await importCampaignCast(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.cast,
     { turns: maps.turn, worlds: new Map([[String(worldPayload.sourceWorldVersionId), input.destination.worldVersionId]]) });
+  await importCastPhotos(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.castPhotos,
+    { characters: castCharacterIds, assets: restoredAssets.assetIds });
   for (const turnValue of turns) {
     const turn = unknownRecord(turnValue);
     if (turn.povCharacterId === undefined || turn.povCharacterId === null) continue;

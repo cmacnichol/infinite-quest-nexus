@@ -184,6 +184,7 @@ function payloads(snapshot: CampaignArchiveExportSnapshot) {
   const records = {
     formatVersion: 1,
     ...(snapshot.cast ? { cast: snapshot.cast } : {}),
+    ...(snapshot.castPhotos ? { castPhotos: snapshot.castPhotos } : {}),
     characterProfileEdits: snapshot.profileEdits,
     stateEdits: snapshot.stateEdits,
     narrationCorrections: snapshot.narrationCorrections,

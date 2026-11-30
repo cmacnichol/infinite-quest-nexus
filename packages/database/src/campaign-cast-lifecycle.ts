@@ -6,6 +6,7 @@ import { rebuildCastWithClient } from "./campaign-cast-repository.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import { reconcileCastDiscoveryBoundary } from "./campaign-cast-job-repository.js";
 import { cancelCastScansWithClient } from "./campaign-cast-backfill-repository.js";
+import { copyCastPhotos } from "./campaign-cast-photo-repository.js";
 
 export async function applyCastBoundaryChange(client: DatabaseClient, scope: CastScope,
   boundary: { turnNumber: number; changeKey: string }): Promise<void> {
@@ -137,6 +138,7 @@ export async function copyCampaignCast(client: DatabaseClient, source: CastScope
       mapped.speakerCharacterId, JSON.stringify(mapped.evidence), mapped.supersedesObservationId]);
   }
   await rebuildCastWithClient(client, destination);
+  await copyCastPhotos(client, source, destination, characterIds);
   return { characterIds };
 }
 

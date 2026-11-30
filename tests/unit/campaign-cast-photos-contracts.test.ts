@@ -1,0 +1,43 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { castCharacterSchema } from "../../packages/contracts/src/campaign-cast.js";
+import { castCharacterPhotoSchema, parsePortableCastPhotos, portableCastPhotosSchema, validateCampaignArchiveCastPhotos } from "../../packages/contracts/src/campaign-cast-photos.js";
+
+const photo = (overrides: Record<string, unknown> = {}) => ({ characterId: randomUUID(), assetId: randomUUID(), source: "uploaded", setAt: "2026-11-30T12:00:00.000Z", ...overrides });
+
+describe("cast character photo contracts", () => {
+  it("accepts every source and an empty block", () => {
+    for (const source of ["uploaded", "generated", "library"]) expect(castCharacterPhotoSchema.parse(photo({ source })).source).toBe(source);
+    expect(portableCastPhotosSchema.parse({ formatVersion: 1, photos: [] }).photos).toEqual([]);
+  });
+  it("rejects duplicate characterId", () => {
+    const characterId = randomUUID();
+    expect(() => portableCastPhotosSchema.parse({ formatVersion: 1, photos: [photo({ characterId }), photo({ characterId })] })).toThrow();
+  });
+  it('rejects source "ai"', () => {
+    expect(() => castCharacterPhotoSchema.parse(photo({ source: "ai" }))).toThrow();
+  });
+  it("rejects unknown keys", () => {
+    expect(() => castCharacterPhotoSchema.parse(photo({ extra: 1 }))).toThrow();
+  });
+  it("formatVersion 2 rejected", () => {
+    expect(() => portableCastPhotosSchema.parse({ formatVersion: 2, photos: [] })).toThrow();
+    expect(() => parsePortableCastPhotos({ formatVersion: 2, photos: [] })).toThrow("cast_photos_version_unsupported");
+  });
+  it("validates references against the archived cast and manifest assets", () => {
+    const entry = photo();
+    const block = { formatVersion: 1, photos: [entry] };
+    validateCampaignArchiveCastPhotos(undefined, new Set(), new Set());
+    validateCampaignArchiveCastPhotos(block, new Set([entry.characterId as string]), new Set([(entry.assetId as string).toUpperCase()]));
+    expect(() => validateCampaignArchiveCastPhotos(block, new Set([entry.characterId as string]), new Set())).toThrow("cast_photos_reference_invalid");
+    expect(() => validateCampaignArchiveCastPhotos(block, new Set(), new Set([entry.assetId as string]))).toThrow("cast_photos_reference_invalid");
+  });
+  it("lets castCharacterSchema carry an optional photo", () => {
+    const base = { id: randomUUID(), name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 1,
+      firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
+    expect(castCharacterSchema.parse(base).photo).toBeUndefined();
+    const withPhoto = castCharacterSchema.parse({ ...base, photo: { assetId: randomUUID(), source: "library" } });
+    expect(withPhoto.photo?.source).toBe("library");
+    expect(() => castCharacterSchema.parse({ ...base, photo: { assetId: randomUUID(), source: "ai" } })).toThrow();
+  });
+});

@@ -53,6 +53,7 @@ export const SYSTEM_ARCHIVE_TABLE_CLASSIFICATIONS = {
   campaign_cast_characters: "portable_authority",
   campaign_cast_promotion_receipts: "operational",
   campaign_cast_events: "portable_authority",
+  campaign_cast_character_photos: "portable_authority",
   campaign_cast_observations: "portable_authority",
   campaign_cast_profiles: "rebuildable",
   campaign_cast_discovery_jobs: "operational",
@@ -166,6 +167,11 @@ export const SYSTEM_ARCHIVE_SOURCE_COLUMN_CLASSIFICATIONS = Object.freeze({
   }),
   campaign_cast_characters: sourceColumns({
     portable_exact: ["id", "campaign_id", "origin", "world_version_id", "world_entity_id", "first_observed_turn", "created_at"],
+    owner_remapped: ["owner_user_id"]
+  }),
+  campaign_cast_character_photos: sourceColumns({
+    // Carried on the campaign record as castPhotos and restored after the cast and every asset exist.
+    portable_exact: ["campaign_id", "character_id", "asset_id", "source", "set_at"],
     owner_remapped: ["owner_user_id"]
   }),
   campaign_cast_events: sourceColumns({

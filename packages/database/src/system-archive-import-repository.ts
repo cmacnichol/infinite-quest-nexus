@@ -28,6 +28,7 @@ import { validateWorldSourceMaterialForContent } from "../../domain/src/source-a
 import { validateWorldCharacterLinks, worldContentSchema } from "../../contracts/src/world-library.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
+import { importCastPhotos } from "./campaign-cast-photo-repository.js";
 import { portableCastReferences, type PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
 
 export type SystemImportDestinationFingerprint = Readonly<{
@@ -2420,6 +2421,7 @@ export function createPostgresSystemArchiveImportRepository(
       const pendingWorldForks: PendingWorldFork[] = [];
       const pendingCanonicalSupersessions: PendingCanonicalSupersession[] = [];
       const pendingCast: { campaignId: string; cast: PortableCampaignCast }[] = [];
+      const pendingCastPhotos: { campaignId: string; photos: unknown }[] = [];
       const pendingTurnPov: { turnId: string; campaignId: string; povCharacterId: string }[] = [];
       const restoredPromptIds = new Set<string>();
       const restoredIllustrationIds = new Set<string>();
@@ -2563,6 +2565,14 @@ export function createPostgresSystemArchiveImportRepository(
               { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])) });
             castCharacterIds.set(entry.campaignId, imported.characterIds);
           }
+          for (const entry of pendingCastPhotos.splice(0)) {
+            const assetsToCheck = (entry.photos as { photos: { assetId: string }[] }).photos.map((photo) => photo.assetId);
+            const present = new Set((await client.query<{ id: string }>("SELECT id FROM assets WHERE owner_user_id=$1 AND id=ANY($2::uuid[])",
+              [owner.ownerUserId, assetsToCheck])).rows.map((row) => row.id));
+            if (assetsToCheck.some((id) => !present.has(id))) throw repositoryError("System Archive cast photo asset is not in the archive.", 400);
+            await importCastPhotos(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.photos,
+              { characters: castCharacterIds.get(entry.campaignId) ?? new Map(), assets: new Map(assetsToCheck.map((id) => [id, id])) });
+          }
           for (const entry of pendingTurnPov.splice(0)) {
             const mappedCharacter = castCharacterIds.get(entry.campaignId)?.get(entry.povCharacterId);
             if (!mappedCharacter) throw repositoryError("System Archive turn point-of-view character is not in the campaign cast.", 400);
@@ -2644,6 +2654,7 @@ export function createPostgresSystemArchiveImportRepository(
               if (envelope.domain === "campaigns") {
                 campaignIds.add(envelope.record.sourceId);
                 if (envelope.record.cast) pendingCast.push({ campaignId: envelope.record.sourceId, cast: envelope.record.cast });
+                if (envelope.record.castPhotos) pendingCastPhotos.push({ campaignId: envelope.record.sourceId, photos: envelope.record.castPhotos });
               }
             }
             return Object.freeze({

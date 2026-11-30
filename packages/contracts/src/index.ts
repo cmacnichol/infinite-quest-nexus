@@ -55,3 +55,4 @@ export * from "./campaign-cast-promotion.js";
 export * from "./campaign-cast-review-decisions.js";
 
 export * from "./campaign-cast-observation-decisions.js";
+export * from "./campaign-cast-photos.js";

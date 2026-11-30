@@ -1,5 +1,7 @@
 import { archivePolicySnapshotSchema, historicalArchivePolicy, requireCompatibleArchivePreview, stricterArchiveLimits, type ArchivePolicySnapshot, type ArchiveSafetyLimits } from "../../../packages/contracts/src/archive-policy.js";
 import { validateCampaignArchiveCast, validateCampaignArchiveTurnPov, validCampaignRosterAuthority } from "../../../packages/contracts/src/archives.js";
+import { validateCampaignArchiveCastPhotos } from "../../../packages/contracts/src/campaign-cast-photos.js";
+import { portableCampaignCastSchema } from "../../../packages/contracts/src/campaign-cast.js";
 import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
@@ -820,6 +822,12 @@ async function campaignZip(
   validateCampaignArchiveCast(recordValue(rawCampaign.archiveRecords).cast,
     new Set(rawCampaign.turns.map((turn) => String(recordValue(turn).id))));
   validateCampaignArchiveTurnPov(rawCampaign.turns, recordValue(rawCampaign.archiveRecords).cast);
+  {
+    const archivedCast = recordValue(rawCampaign.archiveRecords).cast;
+    validateCampaignArchiveCastPhotos(recordValue(rawCampaign.archiveRecords).castPhotos,
+      new Set(archivedCast === undefined || archivedCast === null ? [] : portableCampaignCastSchema.parse(archivedCast).characters.map((person) => person.id)),
+      new Set(manifest.assets.map((asset) => asset.sourceAssetId)));
+  }
   const campaign = normalized.campaign;
   validateCurrentCampaignReferences(manifest, campaign, world);
   const grouped = new Map<string, ArchiveAssetRecord[]>();

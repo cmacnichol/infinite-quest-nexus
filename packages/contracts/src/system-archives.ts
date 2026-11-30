@@ -556,6 +556,7 @@ const systemCampaignStateSnapshotSchema = z.object({
 
 const systemCampaignRecordSchema = z.object({
   cast: portableCampaignCastSchema.optional(),
+  castPhotos: portableCastPhotosSchema.optional(),
   sourceId: z.string().uuid(),
   worldVersionId: z.string().uuid(),
   title: identifierSchema,
@@ -1644,3 +1645,4 @@ export type SystemArchiveAssetRecord =
   | z.infer<typeof archiveAssetRecordSchema>
   | SystemArchiveAssetRecordV2;
 import { portableCampaignCastSchema } from "./campaign-cast.js";
+import { portableCastPhotosSchema } from "./campaign-cast-photos.js";

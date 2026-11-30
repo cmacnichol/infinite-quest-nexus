@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { characterProfileSchema } from "./world-library.js";
+import { castPhotoSourceSchema } from "./campaign-cast-photos.js";
 
 const ordinal = z.number().int().nonnegative();
 const name = z.string().trim().min(1).max(200);
@@ -139,6 +140,7 @@ export const castCharacterSchema = z.object({
   id: z.uuid(), name, aliases: z.array(name).max(20), origin: castOriginSchema,
   profile: castDetailProfileSchema, originProfile: castSeedProfileSchema.optional(), campaignProfile: characterProfileSchema.optional(),
   fieldSources: z.partialRecord(z.enum([...new Set([...castTrackedFieldSchema.options, ...castAuthoredPathSchema.options])]), z.enum(["authored", "campaign_edit", "observation", "override", "none"])).optional(),
+  photo: z.object({ assetId: z.uuid(), source: castPhotoSourceSchema }).strict().optional(),
   automation: z.object({ autoFleshOut: z.boolean(), autoPhoto: z.boolean() }).strict().optional(), pinned: z.boolean(), ignored: z.boolean(), removed: z.boolean().optional(), mergedIntoCharacterId: z.uuid().nullable().optional(), activeMerges: z.array(z.object({ mergeEventId: z.uuid(), sourceCharacterId: z.uuid(), sourceName: name, canUndo: z.boolean() }).strict()).optional(), revision: ordinal,
   firstObservedTurn: ordinal, lastObservedTurn: ordinal, lastMentionedTurn: ordinal.nullable().default(null)
 }).strict().refine((value) => value.lastObservedTurn >= value.firstObservedTurn, "Invalid character chronology.");

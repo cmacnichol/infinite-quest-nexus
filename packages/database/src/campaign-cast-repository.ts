@@ -17,6 +17,7 @@ import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { createCastReviewDecisionRepository, readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { currentCastReviewCandidates } from "./campaign-cast-current-review.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
+import { readCastPhotos } from "./campaign-cast-photo-repository.js";
 import { createCastCandidateRepository } from "./campaign-cast-candidate-repository.js";
 import { z } from "zod";
 import {
@@ -389,6 +390,16 @@ function reviewedUndoIdentity(target: CastCharacter, reviewed: string[] | undefi
 
 async function snapshot(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State | null, boundary: CastBoundary): Promise<CastSnapshot> {
   return (await snapshotProjection(client, scope, campaign, state, boundary)).snapshot;
+}
+
+/** Reader-only: photo links live outside the journal, so write receipts never carry them. A link whose character is absent is ignored. */
+async function withCastPhotos(client: DatabaseClient, scope: CastScope, value: CastSnapshot): Promise<CastSnapshot> {
+  const photos = new Map((await readCastPhotos(client, scope)).map(photo => [photo.characterId, photo]));
+  if (!photos.size) return value;
+  return { ...value, characters: value.characters.map(person => {
+    const photo = photos.get(person.id);
+    return photo ? { ...person, photo: { assetId: photo.assetId, source: photo.source } } : person;
+  }) };
 }
 
 function eligibleDraftObservations(observations: CastObservation[], retractedObservationIds: ReadonlySet<string>): CastObservation[] {
@@ -1544,7 +1555,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       const scope = castScopeSchema.parse(rawScope);
       return withTransaction(pool, async (client) => {
         const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
-        return snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision });
+        return withCastPhotos(client, scope, await snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision }));
       });
     },
     async detail(rawScope, rawId) {
@@ -1552,7 +1563,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       return withTransaction(pool, async (client) => {
         const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
         const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
-        const value = await snapshot(client, scope, campaign, state, boundary);
+        const value = await withCastPhotos(client, scope, await snapshot(client, scope, campaign, state, boundary));
         const character = value.characters.find((person) => person.id === id);
         if (!character) throw new CampaignCastError("cast_not_found");
         const projected = await snapshotProjection(client, scope, campaign, state, boundary);

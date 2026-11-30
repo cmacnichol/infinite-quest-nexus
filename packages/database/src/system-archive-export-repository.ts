@@ -26,6 +26,7 @@ import type {
 import type { OwnerScope } from "../../application/src/generation/types.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { exportCampaignCast } from "./campaign-cast-portability.js";
+import { exportCastPhotos } from "./campaign-cast-photo-repository.js";
 
 type ExportRepositoryOptions = Readonly<{
   pageSize?: number;
@@ -1136,7 +1137,8 @@ async function* streamDomain(
       if (domain === "campaigns") {
         const source = candidate as { sourceId: string; record: Record<string, unknown> };
         const cast = await exportCampaignCast(client, { ownerUserId, campaignId: source.sourceId });
-        if (cast) candidate = { ...source, record: { ...source.record, cast } };
+        const castPhotos = cast ? await exportCastPhotos(client, { ownerUserId, campaignId: source.sourceId }) : undefined;
+        if (cast) candidate = { ...source, record: { ...source.record, cast, ...(castPhotos ? { castPhotos } : {}) } };
       }
       const envelope = parseEnvelope(domain, candidate);
       if (skipping) {
