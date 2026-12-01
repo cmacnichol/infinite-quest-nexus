@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { castAuthoredValuesSchema, castBoundarySchema, castCharacterSchema, castEvidenceSchema, castObservationSchema, castProfileSchema, castScopeSchema, castCommandSchema, castDetailProfileSchema, castOverrideProfileSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS } from "../../packages/contracts/src/campaign-cast.js";
+import { castAuthoredValuesSchema, castBoundarySchema, castCharacterSchema, castEvidenceSchema, castObservationSchema, castProfileSchema, castScopeSchema, castCommandSchema, castDetailProfileSchema, castOverrideProfileSchema, castOverrideSchema, editCastCharacterSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS } from "../../packages/contracts/src/campaign-cast.js";
 import { validateCampaignArchiveCast } from "../../packages/contracts/src/archives.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -206,11 +206,31 @@ describe("cast archive format v6", () => {
   });
   it("keeps write schemas on the original fields and reads automation when present", () => {
     expect(castOverrideProfileSchema.safeParse({ "appearance.hair": "red" }).success).toBe(false);
-    expect(castCommandSchema.safeParse({ kind: "override", characterId: manual, field: "state.status", value: "dead" }).success).toBe(false);
+    expect(editCastCharacterSchema.safeParse({ expectedCastRevision: 0, expectedBoundary: { turnNumber: 0, timelineRevision: 0 }, idempotencyKey: "k",
+      expectedCharacterRevision: 0, setOverrides: { "state.status": "dead" } }).success).toBe(false);
+    expect(editCastCharacterSchema.safeParse({ expectedCastRevision: 0, expectedBoundary: { turnNumber: 0, timelineRevision: 0 }, idempotencyKey: "k",
+      expectedCharacterRevision: 0, clearOverrides: ["appearance.hair"] }).success).toBe(false);
     expect(castDetailProfileSchema.safeParse({ "state.status": "dead" }).success).toBe(true);
     const character = { id: manual, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 0 };
     expect(castCharacterSchema.parse(character).automation).toBeUndefined();
     expect(castCharacterSchema.parse({ ...character, automation: { autoFleshOut: true, autoPhoto: false } }).automation).toEqual({ autoFleshOut: true, autoPhoto: false });
+  });
+  it("reads stored override and clear_override commands on tracked fields, checking status values", () => {
+    expect(castCommandSchema.safeParse({ kind: "override", characterId: manual, field: "state.status", value: "dead" }).success).toBe(true);
+    expect(castCommandSchema.safeParse({ kind: "override", characterId: manual, field: "state.status", value: "asleep" }).success).toBe(false);
+    expect(castCommandSchema.safeParse({ kind: "override", characterId: manual, field: "appearance.hair", value: "x".repeat(2001) }).success).toBe(false);
+    expect(castCommandSchema.safeParse({ kind: "clear_override", characterId: manual, field: "appearance.hair" }).success).toBe(true);
+    const evidence = { kind: "user", editId: manual, effectiveTurnNumber: 1 };
+    expect(castOverrideSchema.safeParse({ field: "appearance.eyes", value: "grey", evidence }).success).toBe(true);
+    expect(castOverrideSchema.safeParse({ field: "state.status", value: "asleep", evidence }).success).toBe(false);
+  });
+  it("accepts tracked-field overrides only at format v6", () => {
+    const override = { command: { kind: "override", characterId: manual, field: "state.status", value: "missing" } };
+    const clear = { command: { kind: "clear_override", characterId: manual, field: "appearance.hair" } };
+    expect(portableCampaignCastSchema.safeParse(archive(6, override, clear)).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(5, override)).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(5, clear)).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(5, { command: { kind: "override", characterId: manual, field: "state.location", value: "dock" } })).success).toBe(true);
   });
   it("parses every supported cast archive version and no other", () => {
     for (const formatVersion of SUPPORTED_CAST_ARCHIVE_VERSIONS) {

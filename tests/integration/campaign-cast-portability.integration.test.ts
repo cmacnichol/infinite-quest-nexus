@@ -563,6 +563,31 @@ integration("campaign cast portable authority", () => {
       expect(preview).toMatchObject({ field, source: { id: observation.id } });
     }
   });
+  it("reads R1-shaped override journal rows on state.status and appearance fields, and refuses them below format 6", async () => {
+    const destination = await fixture();
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);
+    const mara = randomUUID();
+    const payload = (formatVersion: number): PortableCampaignCast => ({ formatVersion, revision: 2,
+      characters: [{ id: mara, origin: { kind: "manual" }, firstObservedTurn: 0 }],
+      events: [
+        { id: randomUUID(), effectiveTurnNumber: 0, revision: 1, commands: [{ characterId: mara, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } }] },
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 2, commands: [
+          { command: { kind: "override", characterId: mara, field: "state.status", value: "missing" } },
+          { command: { kind: "override", characterId: mara, field: "appearance.eyes", value: "grey" } }] }
+      ] });
+    const maps = { turns: new Map<string, string>(), worlds: new Map<string, string>() };
+    await expect(withTransaction(pool, client => importCampaignCast(client, destination, payload(5), maps))).rejects.toThrow();
+    await withTransaction(pool, client => importCampaignCast(client, destination, payload(6), maps));
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const imported = (await repo.current(destination)).characters.find(person => person.name === "Mara")!;
+    expect(imported.profile).toMatchObject({ "state.status": "missing", "appearance.eyes": "grey" });
+    const detail = await repo.detail(destination, imported.id);
+    expect(detail.overrides.map(item => item.field).sort()).toEqual(["appearance.eyes", "state.status"]);
+    expect((await withTransaction(pool, client => exportCampaignCast(client, destination)))?.formatVersion).toBe(6);
+    // The HTTP writer still refuses a State Edit on a tracked-only field.
+    await expect(repo.edit(destination, imported.id, { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary,
+      expectedCharacterRevision: detail.character.revision, idempotencyKey: "r0-status-edit", setOverrides: { "state.status": "dead" } } as never)).rejects.toThrow();
+  });
   it("keeps a legacy protagonist observe on a v5 field exporting as format 5", async () => {
     const destination = await fixture(), turnId = randomUUID();
     await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);

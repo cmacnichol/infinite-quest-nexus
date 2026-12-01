@@ -55,7 +55,7 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
     const person = castBatchReceiptSchema.parse(event.receipt).result?.character;
     return person?.automation !== undefined || Object.keys(person?.profile ?? {}).some(field => !castFieldSchema.safeParse(field).success);
   }) || retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "set_automation"
-    || command.kind === "observe" && !castFieldSchema.safeParse(command.field).success));
+    || (command.kind === "observe" || command.kind === "override" || command.kind === "clear_override") && !castFieldSchema.safeParse(command.field).success));
   return portableCampaignCastSchema.parse({ formatVersion: needsV6 ? 6 : needsV5 ? 5 : needsV4 ? 4 : needsV3 ? 3 : 2, revision: state.revision, characters,
     events: needsV6 || needsV5 || needsV4 || needsV3 ? retained : retained.map(({ receipt, ...event }) => event) });
 }

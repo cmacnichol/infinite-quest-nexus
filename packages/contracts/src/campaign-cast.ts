@@ -80,11 +80,13 @@ const castObservationBaseSchema = z.object({
 }).strict();
 export const castObservationSchema = castObservationBaseSchema
   .refine((value) => value.field !== "state.status" || isCastStatusValue(value.value), "Invalid character status.");
+/** Read side: stored overrides may target any tracked field (R1+ State Edits on status and appearance). HTTP writers use `castOverrideProfileSchema`. */
 export const castOverrideSchema = z.object({
-  field: castFieldSchema, value: z.string().max(20_000),
+  field: castTrackedFieldSchema, value: z.string().max(20_000),
   evidence: castEvidenceSchema
 }).strict().refine((value) => value.evidence.kind === "user", "Overrides require user evidence.")
-  .refine((value) => value.field === "story.goals" || value.value.length <= 2000, "Override exceeds field limit.");
+  .refine((value) => value.field === "story.goals" || value.value.length <= 2000, "Override exceeds field limit.")
+  .refine((value) => value.field !== "state.status" || isCastStatusValue(value.value), "Invalid character status.");
 export const CAST_STATE_FIELDS = ["state.location", "state.condition", "state.clothing", "story.goals"] as const;
 export function isCastStateField(path: string): boolean {
   return (CAST_STATE_FIELDS as readonly string[]).includes(path);
@@ -180,8 +182,10 @@ export const castCommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("retract_observation"), characterId: z.uuid(), observationId: z.uuid() }).strict(),
   z.object({ kind: z.literal("restore_observation"), characterId: z.uuid(), observationId: z.uuid(), retractionEventId: z.uuid() }).strict(),
   z.object({ kind: z.literal("detach"), characterId: z.uuid(), eventId: z.uuid() }).strict(),
-  z.object({ kind: z.literal("override"), characterId: z.uuid(), field: castFieldSchema, value: z.string().max(20_000) }).strict().refine((value) => value.field === "story.goals" || value.value.length <= 2000),
-  z.object({ kind: z.literal("clear_override"), characterId: z.uuid(), field: castFieldSchema }).strict(),
+  // Stored overrides read tracked fields (format v6); the HTTP writers that build them still accept only `castFieldSchema`.
+  z.object({ kind: z.literal("override"), characterId: z.uuid(), field: castTrackedFieldSchema, value: z.string().max(20_000) }).strict().refine((value) => value.field === "story.goals" || value.value.length <= 2000)
+    .refine((value) => value.field !== "state.status" || isCastStatusValue(value.value), "Invalid character status."),
+  z.object({ kind: z.literal("clear_override"), characterId: z.uuid(), field: castTrackedFieldSchema }).strict(),
   z.object({ kind: z.literal("identity"), characterId: z.uuid(), name, aliases: z.array(name).max(20), aliasChanges: z.object({ added: z.array(name).max(20), removed: z.array(name).max(20) }).strict().optional() }).strict(),
   z.object({ kind: z.literal("merge"), characterId: z.uuid(), sourceCharacterId: z.uuid(), reviewedAliases: z.array(name).max(20), choices: z.partialRecord(z.enum([...new Set([...castFieldSchema.options, ...castAuthoredPathSchema.options])]), z.enum(["source", "target"])), aliasChanges: z.object({ priorTargetAliases: z.array(name).max(20), added: z.array(name).max(20), removed: z.array(name).max(20) }).strict() }).strict().refine(value => value.characterId !== value.sourceCharacterId),
   z.object({ kind: z.literal("unmerge"), characterId: z.uuid(), mergeEventId: z.uuid() }).strict(),
@@ -335,6 +339,7 @@ export const portableCampaignCastSchema = z.object({
     for (const item of event.commands) {
     const command = item.command;
     if (command.kind === "set_automation" && value.formatVersion < 6) fail();
+    if ((command.kind === "override" || command.kind === "clear_override") && value.formatVersion < 6 && !castFieldSchema.safeParse(command.field).success) fail();
     if (command.kind === "observe") {
       // The protagonist situation-field limit (CAST_POV_SITUATION_FIELDS) is a writer rule, not an archive rule.
       if (value.formatVersion < 6 && !castFieldSchema.safeParse(command.field).success) fail();
