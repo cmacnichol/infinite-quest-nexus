@@ -18,6 +18,23 @@ DO $$ BEGIN
     'story.voiceAndMannerisms', 'appearance.description', 'state.location', 'state.condition', 'state.clothing')) THEN
     RAISE EXCEPTION 'cast tracked fields in use';
   END IF;
+  -- The journal (payload items {command, characterId?, observationId?}; receipts {.., result?: {character, ..}}) is parsed
+  -- by the strict pre-v6 castStoredCommandSchema and castCharacterSchema, so refuse any v6-only shape a cast import stored.
+  IF EXISTS (SELECT 1 FROM campaign_cast_events e
+    CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(e.receipt->'result'->'character') = 'object'
+      THEN e.receipt->'result'->'character' ELSE '{}'::jsonb END AS person) r
+    WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(e.payload) item WHERE item->'command'->>'kind' = 'set_automation'
+        OR item->'command'->>'kind' IN ('observe', 'override', 'clear_override') AND item->'command'->>'field' NOT IN (
+          'identity.pronouns', 'story.role', 'story.background', 'story.personality', 'story.motivations', 'story.goals',
+          'story.voiceAndMannerisms', 'appearance.description', 'state.location', 'state.condition', 'state.clothing'))
+      OR r.person ?| ARRAY['automation', 'photo']
+      OR jsonb_typeof(r.person->'originProfile') = 'object' AND r.person->'originProfile' ? 'photoAssetId'
+      OR jsonb_typeof(r.person->'fieldSources') = 'object' AND r.person->'fieldSources' ? 'state.status'
+      OR jsonb_typeof(r.person->'profile') = 'object' AND EXISTS (SELECT 1 FROM jsonb_object_keys(r.person->'profile') field WHERE field NOT IN (
+          'identity.pronouns', 'story.role', 'story.background', 'story.personality', 'story.motivations', 'story.goals',
+          'story.voiceAndMannerisms', 'appearance.description', 'state.location', 'state.condition', 'state.clothing'))) THEN
+    RAISE EXCEPTION 'cast tracked fields in use';
+  END IF;
 END $$;
 ALTER TABLE campaign_cast_observations DROP CONSTRAINT campaign_cast_observations_status_value_check;
 ALTER TABLE campaign_cast_observations DROP CONSTRAINT campaign_cast_observations_field_check;
