@@ -2,47 +2,63 @@ import type { CastScope } from "../../contracts/src/campaign-cast.js";
 import { castPhotoSourceSchema, parsePortableCastPhotos, type CastCharacterPhoto, type PortableCastPhotos } from "../../contracts/src/campaign-cast-photos.js";
 import type { DatabaseClient } from "./pool.js";
 
-type PhotoRow = { characterId: string; assetId: string; source: string; setAt: string };
+type PhotoRow = { characterId: string; assetId: string; source: string; setAt: string; supersededAt: string | null };
 
-const photoColumns = `p.character_id AS "characterId",p.asset_id AS "assetId",p.source,to_char(p.set_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "setAt"`;
+// Text keeps PostgreSQL's microseconds, which a Date cannot.
+const micro = (column: string) => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+const photoColumns = `p.character_id AS "characterId",p.asset_id AS "assetId",p.source,${micro("p.set_at")} AS "setAt",${micro("p.superseded_at")} AS "supersededAt"`;
 
+/** A current link keeps the original four-field shape; a historical link adds `supersededAt`. */
 function toPhoto(row: PhotoRow): CastCharacterPhoto {
-  return { characterId: row.characterId, assetId: row.assetId, source: castPhotoSourceSchema.parse(row.source),
-    // Text keeps PostgreSQL's microseconds, which a Date cannot.
-    setAt: row.setAt };
+  return { characterId: row.characterId, assetId: row.assetId, source: castPhotoSourceSchema.parse(row.source), setAt: row.setAt,
+    ...(row.supersededAt ? { supersededAt: row.supersededAt } : {}) };
 }
 
-/** Every stored photo link for the campaign. Callers decide which characters are visible; absent characters are ignored there. */
+/** The current photo link of every character in the campaign. Callers decide which characters are visible; absent characters are ignored there. */
 export async function readCastPhotos(client: DatabaseClient, scope: CastScope): Promise<CastCharacterPhoto[]> {
   const rows = (await client.query<PhotoRow>(`SELECT ${photoColumns} FROM campaign_cast_character_photos p
-    WHERE p.campaign_id=$1 AND p.owner_user_id=$2 ORDER BY p.character_id`, [scope.campaignId, scope.ownerUserId])).rows;
+    WHERE p.campaign_id=$1 AND p.owner_user_id=$2 AND p.superseded_at IS NULL ORDER BY p.character_id`, [scope.campaignId, scope.ownerUserId])).rows;
   return rows.map(toPhoto);
 }
 
-/** Copy links for characters that were copied; links for other characters, or to assets the destination owner lacks, stay behind. */
+/** Every link, current and superseded, ordered by character then set time; optionally for one character. */
+export async function readCastPhotoHistory(client: DatabaseClient, scope: CastScope, characterId?: string): Promise<CastCharacterPhoto[]> {
+  const rows = (await client.query<PhotoRow>(`SELECT ${photoColumns} FROM campaign_cast_character_photos p
+    WHERE p.campaign_id=$1 AND p.owner_user_id=$2 AND ($3::uuid IS NULL OR p.character_id=$3)
+    ORDER BY p.character_id, p.set_at`, [scope.campaignId, scope.ownerUserId, characterId ?? null])).rows;
+  return rows.map(toPhoto);
+}
+
+async function insertPhoto(client: DatabaseClient, destination: CastScope, characterId: string, photo: CastCharacterPhoto, assetId: string,
+  requireOwnedAsset: boolean): Promise<void> {
+  const values = [destination.ownerUserId, destination.campaignId, characterId, assetId, photo.source, photo.setAt, photo.supersededAt ?? null];
+  await client.query(requireOwnedAsset
+    ? `INSERT INTO campaign_cast_character_photos(owner_user_id,campaign_id,character_id,asset_id,source,set_at,superseded_at)
+      SELECT $1,$2,$3,a.id,$5,$6,$7 FROM assets a WHERE a.id=$4 AND a.owner_user_id=$1`
+    : `INSERT INTO campaign_cast_character_photos(owner_user_id,campaign_id,character_id,asset_id,source,set_at,superseded_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7)`, values);
+}
+
+/** Copy every link, with history, for characters that were copied; links for other characters, or to assets the destination owner lacks, stay behind. */
 export async function copyCastPhotos(client: DatabaseClient, source: CastScope, destination: CastScope,
   characterIds: ReadonlyMap<string, string>): Promise<void> {
   if (!characterIds.size) return;
-  const photos = await readCastPhotos(client, source);
-  for (const photo of photos) {
+  for (const photo of await readCastPhotoHistory(client, source)) {
     const mapped = characterIds.get(photo.characterId);
-    if (!mapped) continue;
-    await client.query(`INSERT INTO campaign_cast_character_photos(owner_user_id,campaign_id,character_id,asset_id,source,set_at)
-      SELECT $1,$2,$3,a.id,$5,$6 FROM assets a WHERE a.id=$4 AND a.owner_user_id=$1`,
-    [destination.ownerUserId, destination.campaignId, mapped, photo.assetId, photo.source, photo.setAt]);
+    if (mapped) await insertPhoto(client, destination, mapped, photo, photo.assetId, true);
   }
 }
 
-/** The portable block, or undefined when the campaign has no photo for a character that is still in its cast. */
+/** The portable block (current and historical links), or undefined when no character still in the cast has a link. */
 export async function exportCastPhotos(client: DatabaseClient, scope: CastScope): Promise<PortableCastPhotos | undefined> {
   const rows = (await client.query<PhotoRow>(`SELECT ${photoColumns} FROM campaign_cast_character_photos p
     JOIN campaign_cast_characters c ON c.id=p.character_id AND c.campaign_id=p.campaign_id AND c.owner_user_id=p.owner_user_id
-    WHERE p.campaign_id=$1 AND p.owner_user_id=$2 ORDER BY p.character_id`, [scope.campaignId, scope.ownerUserId])).rows;
+    WHERE p.campaign_id=$1 AND p.owner_user_id=$2 ORDER BY p.character_id, p.set_at`, [scope.campaignId, scope.ownerUserId])).rows;
   if (!rows.length) return undefined;
   return parsePortableCastPhotos({ formatVersion: 1, photos: rows.map(toPhoto) });
 }
 
-/** Restore archived links through the id maps built by the cast and asset imports. An unmapped reference rejects the archive. */
+/** Restore archived links, with history, through the id maps built by the cast and asset imports. An unmapped reference rejects the archive. */
 export async function importCastPhotos(client: DatabaseClient, scope: CastScope, raw: unknown,
   maps: { characters: ReadonlyMap<string, string>; assets: ReadonlyMap<string, string> }): Promise<void> {
   if (raw === undefined || raw === null) return;
@@ -51,7 +67,6 @@ export async function importCastPhotos(client: DatabaseClient, scope: CastScope,
   for (const photo of payload.photos) {
     const character = maps.characters.get(photo.characterId), asset = assets.get(photo.assetId.toLowerCase());
     if (!character || !asset) throw new Error("cast_photos_reference_invalid");
-    await client.query(`INSERT INTO campaign_cast_character_photos(owner_user_id,campaign_id,character_id,asset_id,source,set_at)
-      VALUES($1,$2,$3,$4,$5,$6)`, [scope.ownerUserId, scope.campaignId, character, asset, photo.source, photo.setAt]);
+    await insertPhoto(client, scope, character, photo, asset, false);
   }
 }

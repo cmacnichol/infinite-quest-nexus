@@ -13,9 +13,35 @@ describe("cast character photo contracts", () => {
   it("keeps microsecond timestamps", () => {
     expect(castCharacterPhotoSchema.parse(photo({ setAt: "2026-08-25T12:34:56.123456Z" })).setAt).toBe("2026-08-25T12:34:56.123456Z");
   });
-  it("rejects duplicate characterId", () => {
+  it("rejects two current photos for one character", () => {
     const characterId = randomUUID();
-    expect(() => portableCastPhotosSchema.parse({ formatVersion: 1, photos: [photo({ characterId }), photo({ characterId })] })).toThrow();
+    expect(() => portableCastPhotosSchema.parse({ formatVersion: 1, photos: [photo({ characterId }), photo({ characterId, setAt: "2026-11-30T13:00:00.000Z" })] })).toThrow();
+  });
+  it("accepts history: earlier links superseded in order, at most one current, which is the latest", () => {
+    const characterId = randomUUID();
+    const history = [
+      photo({ characterId, setAt: "2026-11-30T12:00:00.1Z", supersededAt: "2026-11-30T12:00:00.123456Z" }),
+      photo({ characterId, setAt: "2026-11-30T12:00:00.123456Z", supersededAt: "2026-11-30T14:00:00Z" }),
+      photo({ characterId, setAt: "2026-11-30T15:00:00.000001Z", supersededAt: null })
+    ];
+    expect(portableCastPhotosSchema.parse({ formatVersion: 1, photos: [...history].reverse() }).photos).toHaveLength(3);
+    // History with no current link (the photo was removed) is valid.
+    expect(portableCastPhotosSchema.safeParse({ formatVersion: 1, photos: [{ ...history[0], supersededAt: "2026-11-30T12:00:01Z" }] }).success).toBe(true);
+  });
+  it("rejects overlapping or out-of-order history", () => {
+    const characterId = randomUUID();
+    const parse = (photos: unknown[]) => portableCastPhotosSchema.safeParse({ formatVersion: 1, photos }).success;
+    // Superseded after the next link was set.
+    expect(parse([photo({ characterId, setAt: "2026-11-30T12:00:00Z", supersededAt: "2026-11-30T14:00:00Z" }),
+      photo({ characterId, setAt: "2026-11-30T13:00:00Z" })])).toBe(false);
+    // An earlier link that is still current while a later one exists.
+    expect(parse([photo({ characterId, setAt: "2026-11-30T12:00:00Z" }),
+      photo({ characterId, setAt: "2026-11-30T13:00:00Z", supersededAt: "2026-11-30T14:00:00Z" })])).toBe(false);
+    // Superseded before it was set.
+    expect(parse([photo({ characterId, setAt: "2026-11-30T12:00:00Z", supersededAt: "2026-11-30T11:00:00Z" })])).toBe(false);
+    // Two links set at the same instant, written at different precisions.
+    expect(parse([photo({ characterId, setAt: "2026-11-30T12:00:00Z", supersededAt: "2026-11-30T12:00:00Z" }),
+      photo({ characterId, setAt: "2026-11-30T12:00:00.000000Z" })])).toBe(false);
   });
   it('rejects source "ai"', () => {
     expect(() => castCharacterPhotoSchema.parse(photo({ source: "ai" }))).toThrow();

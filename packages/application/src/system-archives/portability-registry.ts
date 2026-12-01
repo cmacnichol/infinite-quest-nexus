@@ -170,8 +170,10 @@ export const SYSTEM_ARCHIVE_SOURCE_COLUMN_CLASSIFICATIONS = Object.freeze({
     owner_remapped: ["owner_user_id"]
   }),
   campaign_cast_character_photos: sourceColumns({
-    // Carried on the campaign record as castPhotos and restored after the cast and every asset exist.
-    portable_exact: ["campaign_id", "character_id", "asset_id", "source", "set_at"],
+    // Carried on the campaign record as castPhotos (current and superseded links) and restored after the cast and every asset exist.
+    portable_exact: ["campaign_id", "character_id", "asset_id", "source", "set_at", "superseded_at"],
+    // The link's surrogate key is not referenced anywhere; restore assigns a fresh one.
+    operational_excluded: ["id"],
     owner_remapped: ["owner_user_id"]
   }),
   campaign_cast_events: sourceColumns({

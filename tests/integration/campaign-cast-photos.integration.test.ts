@@ -18,7 +18,7 @@ import { importLegacyStory, branchCampaign, previewCampaignWorldTransfer, transf
 import { campaignTransferPreviewRequestSchema, campaignTransferCommitRequestSchema } from "../../packages/contracts/src/campaign-transfer.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { sha256 } from "../../packages/domain/src/text.js";
-import { readCastPhotos } from "../../packages/database/src/campaign-cast-photo-repository.js";
+import { readCastPhotoHistory, readCastPhotos } from "../../packages/database/src/campaign-cast-photo-repository.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("campaign cast character photo links", () => {
@@ -54,14 +54,19 @@ integration("campaign cast character photo links", () => {
     await pool.query("INSERT INTO campaign_cast_character_photos(owner_user_id,campaign_id,character_id,asset_id,source) VALUES($1,$2,$3,$4,$5)",
       [ownerUserId, scope.campaignId, characterId, assetId, source]);
   }
-  async function castWithPhoto() {
+  // An earlier link, superseded exactly when the current one was set (how an R4 writer replaces a photo).
+  const EARLIER = "2026-08-20T08:00:00.654321Z";
+  async function castWithPhoto(options: { history?: boolean } = {}) {
     const { scope, imported, repo } = await fixture();
     const initial = await repo.current(scope);
     const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
     const asset = await insertAsset();
     await setPhoto(scope, mara.character.id, asset.id, "library");
     await pool.query("UPDATE campaign_cast_character_photos SET set_at=$2 WHERE campaign_id=$1", [scope.campaignId, MICRO]);
-    return { scope, imported, repo, mara, asset };
+    const earlier = options.history ? await insertAsset() : undefined;
+    if (earlier) await pool.query(`INSERT INTO campaign_cast_character_photos(owner_user_id,campaign_id,character_id,asset_id,source,set_at,superseded_at)
+      VALUES($1,$2,$3,$4,'uploaded',$5,$6)`, [ownerUserId, scope.campaignId, mara.character.id, earlier.id, EARLIER, MICRO]);
+    return { scope, imported, repo, mara, asset, earlier };
   }
 
   it("projection exposes photo on castCharacter", async () => {
@@ -82,6 +87,50 @@ integration("campaign cast character photo links", () => {
     expect(current.characters.some(person => person.id === ghost)).toBe(false);
     expect(current.characters.find(person => person.id === mara.character.id)?.photo?.assetId).toBe(asset.id);
     expect((await photosOf(scope)).length).toBe(2);
+  });
+  it("reads the current link and lists history; the database refuses a second current link", async () => {
+    const { scope, repo, mara, asset, earlier } = await castWithPhoto({ history: true });
+    expect((await repo.current(scope)).characters.find(person => person.id === mara.character.id)?.photo).toEqual({ assetId: asset.id, source: "library" });
+    expect(await photosOf(scope)).toEqual([{ characterId: mara.character.id, assetId: asset.id, source: "library", setAt: MICRO }]);
+    expect(await withTransaction(pool, client => readCastPhotoHistory(client, scope, mara.character.id))).toEqual([
+      { characterId: mara.character.id, assetId: earlier!.id, source: "uploaded", setAt: EARLIER, supersededAt: MICRO },
+      { characterId: mara.character.id, assetId: asset.id, source: "library", setAt: MICRO }]);
+    await expect(setPhoto(scope, mara.character.id, earlier!.id)).rejects.toThrow(/campaign_cast_character_photos_current_idx/u);
+  });
+  it("branch and campaign archive carry photo history; an archive with two current links is refused", async () => {
+    const { scope, imported, repo, mara, asset, earlier } = await castWithPhoto({ history: true });
+    const history = (campaignId: string) => withTransaction(pool, client => readCastPhotoHistory(client, { ownerUserId, campaignId }));
+    const branch = await branchCampaign(pool, scope.campaignId, { targetTurnNumber: mara.boundary.turnNumber, title: "Photo history branch" });
+    const branched = (await repo.current({ ownerUserId, campaignId: branch.id })).characters.find(person => person.name === "Mara")!;
+    expect((await history(branch.id)).map(({ characterId, ...link }) => [characterId, link])).toEqual([
+      [branched.id, { assetId: earlier!.id, source: "uploaded", setAt: EARLIER, supersededAt: MICRO }],
+      [branched.id, { assetId: asset.id, source: "library", setAt: MICRO }]]);
+    const snapshot = await loadCampaignArchiveExportSnapshot(pool, ownerUserId, scope.campaignId);
+    const payload = JSON.parse(JSON.stringify(campaignArchivePayloads(snapshot)));
+    expect(payload.campaign.archiveRecords.castPhotos.photos).toEqual([
+      { characterId: mara.character.id, assetId: earlier!.id, source: "uploaded", setAt: EARLIER, supersededAt: MICRO },
+      { characterId: mara.character.id, assetId: asset.id, source: "library", setAt: MICRO }]);
+    const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
+    const published = await Promise.all([earlier!.id, asset.id].map(async id => {
+      const record = snapshot.assets.records.find(candidate => candidate.sourceAssetId === id)!;
+      const restored = await insertAsset();
+      return { restored: restored.id, entry: { sourceAssetIds: [id], records: [{ ...record, archivePath: undefined }], result: { assetId: restored.id,
+        contentHash: record.contentHash, byteLength: record.byteLength, mimeType: record.mimeType } } };
+    }));
+    const restore = (archive: unknown) => withTransaction(pool, client => mutations.commitCampaignZip(client, {
+      owner: { ownerUserId }, destination: { kind: "existing_world_version", worldId: imported.worldId, worldVersionId: imported.worldVersionId },
+      authorityFingerprint: sha256(randomUUID()), publishedAssets: published.map(item => item.entry) as never,
+      payload: { archiveFormat: "manifest_v1", sourceName: "photos.zip", ...(archive as object) }
+    }));
+    const twoCurrent = structuredClone(payload);
+    delete twoCurrent.campaign.archiveRecords.castPhotos.photos[0].supersededAt;
+    await expect(restore(twoCurrent)).rejects.toThrow();
+    const restored = await restore(payload);
+    const copied = (await repo.current({ ownerUserId, campaignId: restored.campaignId! })).characters.find(person => person.name === "Mara")!;
+    expect(copied.photo).toEqual({ assetId: published[1]!.restored, source: "library" });
+    expect((await history(restored.campaignId!)).map(({ characterId, ...link }) => [characterId, link])).toEqual([
+      [copied.id, { assetId: published[0]!.restored, source: "uploaded", setAt: EARLIER, supersededAt: MICRO }],
+      [copied.id, { assetId: published[1]!.restored, source: "library", setAt: MICRO }]]);
   });
   it("characters without a photo keep today's shape", async () => {
     const { scope, repo } = await fixture();
@@ -195,14 +244,16 @@ integration("campaign cast character photo links", () => {
     expect(snapshot.castPhotos?.photos.length).toBe(1);
   });
 
-  it("system archive round-trips photos across per-domain calls and rejects a photo whose asset is absent", async () => {
-    const { scope, mara, asset } = await castWithPhoto();
+  it("system archive round-trips photos with history across per-domain calls and rejects a photo whose asset is absent", async () => {
+    const { scope, mara, asset, earlier } = await castWithPhoto({ history: true });
     const records: SystemRecordEnvelope[] = [];
     await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot({ ownerUserId }, async snapshot => {
       for (const domain of SYSTEM_ARCHIVE_DOMAINS) for await (const record of snapshot.streamDomain(domain)) records.push(record);
     });
     const campaign = records.find(record => record.domain === "campaigns" && record.sourceId === scope.campaignId)!;
-    expect((campaign.record as { castPhotos?: unknown }).castPhotos).toMatchObject({ formatVersion: 1, photos: [{ characterId: mara.character.id, assetId: asset.id, source: "library", setAt: MICRO }] });
+    expect((campaign.record as { castPhotos?: unknown }).castPhotos).toEqual({ formatVersion: 1, photos: [
+      { characterId: mara.character.id, assetId: earlier!.id, source: "uploaded", setAt: EARLIER, supersededAt: MICRO },
+      { characterId: mara.character.id, assetId: asset.id, source: "library", setAt: MICRO }] });
     const restore = async (withAsset: boolean) => {
       const databaseName = `cast_photo_${randomUUID().replaceAll("-", "")}`;
       await pool.query(`CREATE DATABASE ${databaseName}`);
@@ -223,13 +274,17 @@ integration("campaign cast character photo links", () => {
           for (const domain of SYSTEM_ARCHIVE_DOMAINS) await transaction.insertLogicalDomains(records.filter(record => record.domain === domain));
         });
         const copied = (await createPostgresCampaignCastRepository(destination).current({ ...target, campaignId: scope.campaignId })).characters.find(person => person.name === "Mara")!;
-        return { copied, setAt: await setAtText(destination, scope.campaignId) };
+        return { copied, setAt: await setAtText(destination, scope.campaignId),
+          history: await withTransaction(destination, client => readCastPhotoHistory(client, { ...target, campaignId: scope.campaignId })) };
       } finally { await destination.end(); await pool.query(`DROP DATABASE ${databaseName}`); }
     };
     const restored = await restore(true);
     expect(restored.copied.id).not.toBe(mara.character.id);
     expect(restored.copied.photo).toEqual({ assetId: asset.id, source: "library" });
-    expect(restored.setAt).toEqual([MICRO]);
+    expect(restored.setAt.sort()).toEqual([EARLIER, MICRO]);
+    expect(restored.history.map(({ characterId, ...link }) => [characterId, link])).toEqual([
+      [restored.copied.id, { assetId: earlier!.id, source: "uploaded", setAt: EARLIER, supersededAt: MICRO }],
+      [restored.copied.id, { assetId: asset.id, source: "library", setAt: MICRO }]]);
     await expect(restore(false)).rejects.toThrow(/photo asset/u);
   });
 });

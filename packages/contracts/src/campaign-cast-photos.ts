@@ -1,15 +1,47 @@
 import { z } from "zod";
 
 export const castPhotoSourceSchema = z.enum(["uploaded", "generated", "library"]);
+/** One photo link. `supersededAt` absent or null marks the character's current photo; earlier links are its history. */
 export const castCharacterPhotoSchema = z.object({
-  characterId: z.uuid(), assetId: z.uuid(), source: castPhotoSourceSchema, setAt: z.iso.datetime()
+  characterId: z.uuid(), assetId: z.uuid(), source: castPhotoSourceSchema, setAt: z.iso.datetime(),
+  supersededAt: z.iso.datetime().nullable().optional()
 }).strict();
 export const SUPPORTED_CAST_PHOTOS_ARCHIVE_VERSIONS: readonly number[] = [1];
+
+/** Sortable key for a `Z` ISO timestamp of any fractional precision (PostgreSQL keeps microseconds). */
+function instantKey(value: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?(?:\.(\d+))?Z$/u.exec(value);
+  return match ? `${match[1]}${match[2] ?? ":00"}.${(match[3] ?? "").padEnd(9, "0")}` : value;
+}
+
+/**
+ * Per character: at most one current link; set times strictly increasing; every earlier link superseded no earlier
+ * than it was set and no later than the next link was set. The current link, if any, is therefore the latest.
+ */
+export function castPhotoHistoryIssue(photos: readonly { characterId: string; setAt: string; supersededAt?: string | null | undefined }[]): string | null {
+  const byCharacter = new Map<string, typeof photos[number][]>();
+  for (const photo of photos) byCharacter.set(photo.characterId, [...byCharacter.get(photo.characterId) ?? [], photo]);
+  for (const history of byCharacter.values()) {
+    const ordered = [...history].sort((a, b) => instantKey(a.setAt).localeCompare(instantKey(b.setAt)));
+    if (ordered.filter(photo => !photo.supersededAt).length > 1) return "More than one current cast photo for a character.";
+    for (const [index, photo] of ordered.entries()) {
+      if (photo.supersededAt && instantKey(photo.supersededAt) < instantKey(photo.setAt)) return "Cast photo superseded before it was set.";
+      const next = ordered[index + 1];
+      if (!next) continue;
+      if (instantKey(next.setAt) === instantKey(photo.setAt)) return "Cast photo history has two links set at the same time.";
+      if (!photo.supersededAt || instantKey(photo.supersededAt) > instantKey(next.setAt)) return "Cast photo history overlaps.";
+    }
+  }
+  return null;
+}
+
 export const portableCastPhotosSchema = z.object({
   formatVersion: z.literal(1),
   photos: z.array(castCharacterPhotoSchema).max(10000)
-}).strict().refine((value) => new Set(value.photos.map((photo) => photo.characterId)).size === value.photos.length,
-  "Duplicate cast photo character.");
+}).strict().superRefine((value, context) => {
+  const issue = castPhotoHistoryIssue(value.photos);
+  if (issue) context.addIssue({ code: "custom", message: issue });
+});
 
 export type CastPhotoSource = z.infer<typeof castPhotoSourceSchema>;
 export type CastCharacterPhoto = z.infer<typeof castCharacterPhotoSchema>;
