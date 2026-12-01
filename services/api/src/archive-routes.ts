@@ -64,6 +64,18 @@ function archiveUploadError(message: string): ArchiveError {
 
 function portableArchivePreviewError(error: unknown): ArchiveError | null {
   if (error instanceof ArchiveError) return error;
+  const unsupported = error && typeof error === "object" && "archiveVersionUnsupported" in error
+    && typeof error.archiveVersionUnsupported === "string" && /^[a-z0-9_]+_version_unsupported$/u.test(error.archiveVersionUnsupported)
+    ? error.archiveVersionUnsupported
+    : null;
+  if (unsupported) {
+    return new ArchiveError(
+      "archive-version-unsupported",
+      `The archive uses a newer format version than this server can read (${unsupported}).`,
+      400,
+      { diagnostic: unsupported },
+    );
+  }
   const diagnostic = error && typeof error === "object" && "code" in error
     && typeof error.code === "string"
     ? error.code
@@ -486,6 +498,8 @@ export async function registerArchiveRoutes(app: FastifyInstance, options: Archi
           || error.message === "archive_unavailable")) {
         throw new ArchiveError("archive-preview-stale", "The Campaign Archive preview is no longer valid.");
       }
+      // Format and unsupported-version failures found while re-reading the archive are 400s, as on preview.
+      if (error instanceof Error && error.message === "archive_format_invalid") throw portableArchivePreviewError(error)!;
       throw error;
     }
     return reply.code(result.duplicate ? 200 : 201).send(result.result);

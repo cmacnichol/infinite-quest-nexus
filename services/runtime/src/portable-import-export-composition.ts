@@ -585,6 +585,33 @@ async function verifyCurrentAsset(
   return inspected.pixelCount;
 }
 
+/**
+ * A Campaign Archive extension (cast, cast photos) declares a newer version than this build reads. The message stays
+ * the stored-safe `archive_format_invalid` diagnostic; the route exposes `archiveVersionUnsupported` as a 400.
+ */
+export class CampaignArchiveVersionUnsupportedError extends Error {
+  readonly archiveVersionUnsupported: string;
+  constructor(code: string) {
+    super("archive_format_invalid");
+    this.name = "CampaignArchiveVersionUnsupportedError";
+    this.archiveVersionUnsupported = code;
+  }
+}
+
+/** Maps extension validator failures (codes and ZodErrors) to archive diagnostics on both preview and commit. */
+function validateCampaignArchiveExtensions(validate: () => void): void {
+  try {
+    validate();
+  } catch (error) {
+    if (error instanceof z.ZodError) throw new Error("archive_format_invalid");
+    if (error instanceof Error && /^[a-z0-9_]+_version_unsupported$/u.test(error.message)) {
+      throw new CampaignArchiveVersionUnsupportedError(error.message);
+    }
+    if (error instanceof Error && /^[a-z0-9_]+_reference_invalid$/u.test(error.message)) throw new Error("archive_format_invalid");
+    throw error;
+  }
+}
+
 async function campaignZip(
   source: AsyncIterable<Uint8Array>,
   includeAssetBytes: boolean,
@@ -822,15 +849,16 @@ async function campaignZip(
     try { parsePortableCampaignCharacterSettings(settings); } catch { throw new Error("archive_format_invalid"); }
   }
   const normalized = normalizeCurrentCampaign(rawCampaign, world);
-  validateCampaignArchiveCast(recordValue(rawCampaign.archiveRecords).cast,
-    new Set(rawCampaign.turns.map((turn) => String(recordValue(turn).id))));
-  validateCampaignArchiveTurnPov(rawCampaign.turns, recordValue(rawCampaign.archiveRecords).cast);
-  {
+  const turnList = rawCampaign.turns as readonly unknown[];
+  validateCampaignArchiveExtensions(() => {
+    validateCampaignArchiveCast(recordValue(rawCampaign.archiveRecords).cast,
+      new Set(turnList.map((turn) => String(recordValue(turn).id))));
+    validateCampaignArchiveTurnPov(turnList, recordValue(rawCampaign.archiveRecords).cast);
     const archivedCast = recordValue(rawCampaign.archiveRecords).cast;
     validateCampaignArchiveCastPhotos(recordValue(rawCampaign.archiveRecords).castPhotos,
       new Set(archivedCast === undefined || archivedCast === null ? [] : portableCampaignCastSchema.parse(archivedCast).characters.map((person) => person.id)),
       new Set(manifest.assets.map((asset) => asset.sourceAssetId)));
-  }
+  });
   const campaign = normalized.campaign;
   validateCurrentCampaignReferences(manifest, campaign, world);
   const grouped = new Map<string, ArchiveAssetRecord[]>();
@@ -2207,7 +2235,8 @@ export async function createPortableImportExportComposition(
           owner(command.ownerUserId),
           command.previewHandle.token,
         ).catch(() => undefined);
-        throw new Error(safeDiagnostic(error));
+        // Keep the unsupported-version detail; its message is already the safe archive_format_invalid diagnostic.
+        throw error instanceof CampaignArchiveVersionUnsupportedError ? error : new Error(safeDiagnostic(error));
       }
     }
     const commitIdempotencyKeyHash = sha256(command.idempotencyKey);

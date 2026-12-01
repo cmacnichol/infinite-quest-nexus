@@ -200,7 +200,8 @@ describe("Task 14e3d private portable composition contract", () => {
       const bytes = await currentCampaignArchive(cast);
       const preview = previewAdapter.previewCampaignZip(chunks(bytes, 512), campaignCommand());
       if (sequence === "restore-undo-detach" || sequence === "late-mention") await expect(preview).resolves.toMatchObject({ projection: { valid: true } });
-      else await expect(preview).rejects.toThrow("Invalid cast archive relationships");
+      // The cast ZodError ("Invalid cast archive relationships") surfaces as the archive diagnostic, never raw.
+      else await expect(preview).rejects.toThrow(/^archive_format_invalid$/u);
     });
   it.each(Object.keys(historicalArchivePolicy("campaign").limits) as (keyof ReturnType<typeof historicalArchivePolicy>["limits"])[])("enforces the configured campaign %s during streamed decoding", async (key) => {
     const original = await currentCampaignArchive();
