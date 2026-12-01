@@ -362,6 +362,10 @@ function projectWorldContent(value: unknown): Record<string, unknown> {
   const world = pick(content.world, [
     "title", "genre", "tone", "premise", "backgroundStory", "firstAction", "rules",
   ], "System Archive world overview");
+  // R0 carries a character photo only when this content binds it as a world_version_asset; otherwise the key is omitted.
+  const boundPhotoAssetIds = new Set((Array.isArray(content.assets) ? content.assets : []).flatMap((asset: unknown) =>
+    typeof asset === "object" && asset !== null && (asset as Record<string, unknown>).role === "world_version_asset"
+      && typeof (asset as Record<string, unknown>).assetId === "string" ? [(asset as Record<string, unknown>).assetId as string] : []));
   const playableCharacters = content.playableCharacters.map((candidate) => {
     const character = objectValue(candidate, "System Archive playable character");
     const projected: Record<string, unknown> = {
@@ -391,6 +395,9 @@ function projectWorldContent(value: unknown): Record<string, unknown> {
         ], "System Archive character appearance"),
         unclassifiedNotes: profile.unclassifiedNotes,
       };
+    }
+    if (typeof character.photoAssetId === "string" && boundPhotoAssetIds.has(character.photoAssetId)) {
+      projected.photoAssetId = character.photoAssetId;
     }
     return projected;
   });

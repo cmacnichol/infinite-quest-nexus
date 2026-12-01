@@ -116,9 +116,21 @@ function contentWithTitle(content: WorldContent, title: string): WorldContent {
   });
 }
 
+/**
+ * R0 reads playable character `photoAssetId` but no API path stores it (ruling R8): a later release adds the writer
+ * together with the world_version_asset binding.
+ */
+export function withoutPlayableCharacterPhotos(content: WorldContent): WorldContent {
+  if (!content.playableCharacters.some((character) => "photoAssetId" in character)) return content;
+  return {
+    ...content,
+    playableCharacters: content.playableCharacters.map(({ photoAssetId: _photoAssetId, ...character }) => character)
+  };
+}
+
 /** Public writes must reject stale or tampered source support before persistence. */
 function validatedWorldContentWithTitle(content: WorldContent, title: string): WorldContent {
-  return validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(content, title)));
+  return withoutPlayableCharacterPhotos(validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(content, title))));
 }
 
 const SENSITIVE_WORLD_KEYS = new Set([
@@ -207,7 +219,7 @@ export async function importPrivatePortableWorldAtExactTarget(
     return failure("invalid_transition");
   }
   let content: WorldContent;
-  try { content = validateWorldSourceMaterialForContent(portableWorldContent(request.worldExport.content, request.worldExport.title)); }
+  try { content = withoutPlayableCharacterPhotos(validateWorldSourceMaterialForContent(portableWorldContent(request.worldExport.content, request.worldExport.title))); }
   catch { return failure("invalid_transition"); }
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
     `${scope.ownerUserId}:${target.sourceHash}`
@@ -471,7 +483,7 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
         throw new WorldCampaignApplicationError("invalid_request", "invalid_transition");
       }
       let content: WorldContent;
-      try { content = validateWorldSourceMaterialForContent(portableWorldContent(request.worldExport.content, request.worldExport.title)); }
+      try { content = withoutPlayableCharacterPhotos(validateWorldSourceMaterialForContent(portableWorldContent(request.worldExport.content, request.worldExport.title))); }
       catch { throw new WorldCampaignApplicationError("invalid_request", "invalid_transition"); }
       const sourceHash = `world:${sha256(stableStringify(content))}`;
       const prior = await client.query<{ world_id: string | null }>(
@@ -501,7 +513,7 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
         return failure("invalid_transition");
       }
       let content: WorldContent;
-      try { content = validateWorldSourceMaterialForContent(portableWorldContent(request.worldExport.content, request.worldExport.title)); }
+      try { content = withoutPlayableCharacterPhotos(validateWorldSourceMaterialForContent(portableWorldContent(request.worldExport.content, request.worldExport.title))); }
       catch { return failure("invalid_transition"); }
       const sourceHash = `world:${sha256(stableStringify(content))}`;
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [

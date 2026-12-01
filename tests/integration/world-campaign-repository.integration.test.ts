@@ -555,6 +555,40 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect(persisted.rowCount).toBe(0);
   });
 
+  it("strips playable character photoAssetId on world create, draft update and publish (R0 has no photo writer)", async () => {
+    const adapters = createAdapters();
+    const withPhoto = (title: string, marker: string) => {
+      const authored = content(title, marker);
+      return { ...authored, playableCharacters: authored.playableCharacters.map((character) => ({ ...character, photoAssetId: crypto.randomUUID() })) };
+    };
+    const title = `Photo world ${crypto.randomUUID()}`;
+    const created = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.createWorld(
+      transaction, { ownerUserId }, { title, content: withPhoto(title, "Created") })));
+    const storedDraft = async () => (await pool.query<{ content: { playableCharacters: Record<string, unknown>[] } }>(
+      "SELECT content FROM world_drafts WHERE world_id=$1", [created.id])).rows[0]!.content.playableCharacters;
+    expect((await storedDraft())[0]).not.toHaveProperty("photoAssetId");
+    const saved = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(
+      transaction, { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision, content: withPhoto(title, "Saved") })));
+    expect(saved.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
+    expect((await storedDraft())[0]).not.toHaveProperty("photoAssetId");
+    // A draft that already holds the key (for example from a System Archive restore) is not copied forward on publish.
+    await pool.query(
+      `UPDATE world_drafts SET content=jsonb_set(content,'{playableCharacters,0,photoAssetId}',to_jsonb($2::text),true) WHERE world_id=$1`,
+      [created.id, crypto.randomUUID()]);
+    expect((await storedDraft())[0]).toHaveProperty("photoAssetId");
+    await publishFixtureWorld(adapters, created.id, saved.revision, "Photo stripped");
+    const version = await pool.query<{ content: { playableCharacters: Record<string, unknown>[] } }>(
+      "SELECT content FROM world_versions WHERE world_id=$1", [created.id]);
+    expect(version.rows[0]!.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
+    const importTitle = `Imported photo world ${crypto.randomUUID()}`;
+    const imported = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.importWorld(transaction, { ownerUserId },
+      { sourceName: "world.json", worldExport: { format: "infinite-quest-world", formatVersion: 1, title: importTitle, content: withPhoto(importTitle, "Imported") } })));
+    for (const table of ["world_versions", "world_drafts"]) {
+      const row = await pool.query<{ content: { playableCharacters: Record<string, unknown>[] } }>(`SELECT content FROM ${table} WHERE world_id=$1`, [imported.worldId]);
+      expect(row.rows[0]!.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
+    }
+  });
+
   it("locks draft revisions and keeps published content immutable across status changes and forks", async () => {
     const adapters = createAdapters();
     const fixture = await createFixtureWorld(adapters, "Locked immutable world");

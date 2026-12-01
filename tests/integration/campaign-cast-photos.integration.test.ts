@@ -165,6 +165,29 @@ integration("campaign cast character photo links", () => {
     const copied = (await repo.current({ ownerUserId, campaignId: restored.campaignId! })).characters.find(person => person.name === "Mara")!;
     expect("photo" in copied).toBe(false);
   });
+  it("campaign archive import strips world photoAssetId from world content and the character snapshot (R7)", async () => {
+    const { payload } = await photoArchive();
+    const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
+    delete payload.campaign.archiveRecords.castPhotos;
+    payload.world.content.world.title = `Photo world ${randomUUID()}`;
+    payload.world.content.playableCharacters = payload.world.content.playableCharacters.map((character: object) => ({ ...character, photoAssetId: randomUUID() }));
+    expect(payload.campaign.campaign.characterSnapshot).toBeTruthy();
+    payload.campaign.campaign.characterSnapshot.photoAssetId = randomUUID();
+    const restored = await withTransaction(pool, client => mutations.commitCampaignZip(client, {
+      owner: { ownerUserId }, destination: { kind: "embedded" }, authorityFingerprint: sha256(randomUUID()), publishedAssets: [],
+      payload: { archiveFormat: "manifest_v1", sourceName: "photos.zip", ...payload,
+        embeddedWorldImportRequest: { sourceName: "photos.zip", worldExport: { format: "infinite-quest-world", formatVersion: 1,
+          title: payload.world.content.world.title, content: payload.world.content } } }
+    } as never));
+    const stored = (await pool.query(`SELECT c.character_snapshot, wv.content FROM campaigns c JOIN world_versions wv ON wv.id=c.world_version_id WHERE c.id=$1`,
+      [restored.campaignId])).rows[0];
+    expect(stored.content.playableCharacters.length).toBeGreaterThan(0);
+    for (const character of stored.content.playableCharacters) expect(character).not.toHaveProperty("photoAssetId");
+    expect(stored.character_snapshot).not.toHaveProperty("photoAssetId");
+    const draft = (await pool.query("SELECT content FROM world_drafts WHERE world_id=(SELECT world_id FROM world_versions WHERE id=(SELECT world_version_id FROM campaigns WHERE id=$1))",
+      [restored.campaignId])).rows[0].content;
+    for (const character of draft.playableCharacters) expect(character).not.toHaveProperty("photoAssetId");
+  });
   it("export omits photos for a character that left the cast", async () => {
     const { scope, asset } = await castWithPhoto();
     await setPhoto(scope, randomUUID(), asset.id);

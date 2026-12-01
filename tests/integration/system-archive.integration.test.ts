@@ -1132,6 +1132,34 @@ integration("deterministic owner-wide System Archive export", () => {
     }
   });
 
+  it("emits a playable character photoAssetId only when the same version binds it as a world_version_asset", async () => {
+    const original = await pool.query<{ content: Record<string, unknown> }>("SELECT content FROM world_versions WHERE id=$1", [worldVersionId]);
+    const content = structuredClone(original.rows[0]!.content);
+    const base = { characterText: "Guide", campaignUse: "supporting", startingCastDefault: false, alwaysInContext: false, rpgStats: [], defaultTriggers: [] };
+    content.playableCharacters = [...(content.playableCharacters as unknown[]),
+      { ...base, id: "photo-bound", name: "Bound", photoAssetId: originals[1]!.id },
+      { ...base, id: "photo-cover-role", name: "Cover Role", photoAssetId: originals[0]!.id },
+      { ...base, id: "photo-unbound", name: "Unbound", photoAssetId: randomUUID() },
+      { ...base, id: "photo-null", name: "Null", photoAssetId: null }];
+    await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(content)]);
+    try {
+      const exported = await exportArchive();
+      const { zip } = await archiveText(exported.bytes);
+      const records = (await Promise.all(Object.values(zip.files)
+        .filter((entry) => entry.name.startsWith("records/world-versions/") && !entry.dir)
+        .map((entry) => entry.async("string"))))
+        .flatMap((entry) => entry.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as {
+          sourceId: string; record: { content: { playableCharacters: Record<string, unknown>[] } };
+        }));
+      const characters = new Map(records.find((record) => record.sourceId === worldVersionId)!.record.content.playableCharacters
+        .map((character) => [character.id, character]));
+      expect(characters.get("photo-bound")).toMatchObject({ photoAssetId: originals[1]!.id });
+      for (const id of ["photo-cover-role", "photo-unbound", "photo-null"]) expect(characters.get(id)).not.toHaveProperty("photoAssetId");
+    } finally {
+      await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(original.rows[0]!.content)]);
+    }
+  });
+
   it("normalizes legacy character profiles consistently with their edit history", async () => {
     const originalCampaign = await pool.query<{
       character_snapshot: unknown;

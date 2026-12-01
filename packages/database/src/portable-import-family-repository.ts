@@ -995,6 +995,45 @@ function portableDate(value: unknown): string {
   return Number.isNaN(parsed.valueOf()) ? new Date().toISOString() : parsed.toISOString();
 }
 
+function withoutPhotoAssetId(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value) || !("photoAssetId" in value)) return value;
+  const { photoAssetId: _photoAssetId, ...rest } = value as Record<string, unknown>;
+  return rest;
+}
+
+/**
+ * Ruling R7: R0 does not carry world `photoAssetId` through Campaign Archives, because the manifest has no binding or
+ * remap for it yet (R4 adds both). Drop it from the world content, the campaign character snapshot and cast receipt
+ * seed profiles before anything is stored.
+ */
+export function withoutCampaignArchivePhotoAssetIds<Payload extends Readonly<Record<string, unknown>>>(payload: Payload): Payload {
+  const world = unknownRecord(payload.world);
+  const content = unknownRecord(world.content);
+  const campaignPayload = unknownRecord(payload.campaign);
+  const campaign = unknownRecord(campaignPayload.campaign);
+  const archiveRecords = unknownRecord(campaignPayload.archiveRecords);
+  const cast = archiveRecords.cast;
+  const castEvents = cast && typeof cast === "object" && Array.isArray((cast as Record<string, unknown>).events)
+    ? (cast as { events: unknown[] }).events : null;
+  return {
+    ...payload,
+    ...(payload.world === undefined ? {} : { world: { ...world, ...(Array.isArray(content.playableCharacters)
+      ? { content: { ...content, playableCharacters: content.playableCharacters.map(withoutPhotoAssetId) } } : {}) } }),
+    ...(payload.campaign === undefined ? {} : { campaign: {
+      ...campaignPayload,
+      ...(campaignPayload.campaign === undefined ? {} : { campaign: campaign.characterSnapshot == null ? campaign
+        : { ...campaign, characterSnapshot: withoutPhotoAssetId(campaign.characterSnapshot) } }),
+      ...(castEvents ? { archiveRecords: { ...archiveRecords, cast: { ...(cast as object), events: castEvents.map((value) => {
+        const event = unknownRecord(value), receipt = unknownRecord(event.receipt), result = unknownRecord(receipt.result);
+        const character = unknownRecord(result.character);
+        if (!character.originProfile || typeof character.originProfile !== "object" || !("photoAssetId" in character.originProfile)) return value;
+        return { ...event, receipt: { ...receipt, result: { ...result, character: { ...character,
+          originProfile: withoutPhotoAssetId(character.originProfile) } } } };
+      }) } } } : {})
+    } })
+  };
+}
+
 function rewritePortableAssetPointers(value: unknown, assetIds: ReadonlyMap<string, string>): unknown {
   if (Array.isArray(value)) return value.map((child) => rewritePortableAssetPointers(child, assetIds));
   if (value && typeof value === "object") {
@@ -1258,9 +1297,10 @@ async function commitRichPortableCampaign(
     createdWorld: boolean;
   }>,
 ): Promise<PrivatePortableFamilyMutationResult> {
-  const campaignPayload = unknownRecord(input.payload.campaign);
-  const worldPayload = unknownRecord(input.payload.world);
-  const chronicle = unknownRecord(input.payload.chronicle);
+  const strippedPayload = withoutCampaignArchivePhotoAssetIds(input.payload);
+  const campaignPayload = unknownRecord(strippedPayload.campaign);
+  const worldPayload = unknownRecord(strippedPayload.world);
+  const chronicle = unknownRecord(strippedPayload.chronicle);
   const sourceCampaign = unknownRecord(campaignPayload.campaign);
   const archiveRecords = unknownRecord(campaignPayload.archiveRecords);
   const campaignFormatVersion = campaignPayload.formatVersion;
@@ -1702,7 +1742,8 @@ async function commitPortableCampaign(
     && campaignSeed.selectedCharacterId.trim()
     ? campaignSeed.selectedCharacterId.trim()
     : null;
-  const characterSnapshot = selectedCharacterId ? unknownRecord(campaignSeed.characterSnapshot) : null;
+  // Ruling R7: archived character snapshots never carry a world photo reference in R0.
+  const characterSnapshot = selectedCharacterId ? unknownRecord(withoutPhotoAssetId(campaignSeed.characterSnapshot)) : null;
   const characterProfile = campaignSeed.characterProfile && typeof campaignSeed.characterProfile === "object"
     && !Array.isArray(campaignSeed.characterProfile)
     ? campaignSeed.characterProfile
