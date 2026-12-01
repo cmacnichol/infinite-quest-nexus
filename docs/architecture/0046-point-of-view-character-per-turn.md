@@ -14,7 +14,7 @@ The Starting Character is fixed per campaign. Each accepted turn records the id 
 
 Character tracking and generation context take the Point-of-View Character id as an input and do not hard-code the Starting Character (D10). The current situation of that character is always supplied, outside the Supporting Character budget.
 
-"You" and "your" in narration resolve to the turn's Point-of-View Character, through the turn's recorded id, for situation fields (D41). "You" inside dialogue is excluded by the sentence-scoped speech rule, and lasting details phrased with "you" still go to review.
+"You" and "your" in narration resolve to the turn's Point-of-View Character, through the turn's recorded id, for situation fields (D41). "You" inside dialogue is excluded by the sentence-scoped speech rule, and lasting details phrased with "you" still go to review. The speech rule is specified in the design's [relaxed fact validation](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md#b-relaxed-fact-validation) workstream.
 
 The id is stored as `turns.pov_character_id` (migration 0137). It is a plain column with no foreign key, so rewinding, branching and archive restore never fail on a cast row that is not yet present. A null id means the turn was accepted before R1, and readers treat it as the Starting Character.
 
@@ -27,5 +27,5 @@ The id is stored as `turns.pov_character_id` (migration 0137). It is a plain col
 
 - Branch, transfer, Campaign Archive and System Archive carry the id. The System Archive emits it only when non-null, so an archive of a campaign without recorded ids is unchanged. System Archive import defers cast import and the id remap to the end of the import, so the remap also works when turns and cast fall in different domain shards.
 - A null id means "before R1". It is not an error and is never backfilled.
-- The Starting Character restriction on situation fields and the protagonist observe rule are writer rules for R1. The archive and the readers do not enforce them.
+- The Starting Character restriction on situation fields and the protagonist observe rule are writer rules for R1. The archive and the readers do not enforce them. Both rules are specified in the design's [uniform character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md#a-uniform-character-tracking-and-pov-readiness) workstream.
 - R0 builds readers only (D50). The first R1 writer is a rollback boundary; see [Campaign cast operations](../runbooks/campaign-cast.md#character-tracking-r0-readers) and the [deployment runbook](../runbooks/deployment.md#character-tracking-r0-reader-rollout-and-rollback).

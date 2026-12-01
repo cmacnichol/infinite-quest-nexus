@@ -420,13 +420,17 @@ if necessary. Do not rewrite frozen plans or hashes to force a downgrade. See th
 
 Release R0 adds readers for cast archive format v6, the turn Point-of-View Character id, cast character photos, campaign character settings, world `photoAssetId` references and `story-only-v2` provenance. No code path creates these values yet. Apply migrations `0136_cast_tracked_fields`, `0137_turn_pov_character`, `0138_cast_character_photos` and `0139_campaign_character_settings`; they are additive. Rolling deploys are not supported: replace every API, worker and import node together, then verify convergence before any writer release.
 
+Every campaign's sync token changes once on deploy, because the campaign sync projection now includes `characterTracking`, `autoFleshOutNewCharacters` and `autoPhotoNewCharacters`. Open clients see one spurious change and refetch; no action is needed.
+
 | Reader | R0 behaviour | Needed before |
 | --- | --- | --- |
 | API cast list and detail | Reads format v6 tracked fields, `automation` and photos (`current` and `detail` only) | First R1 cast writer |
-| Worker generation authority and discovery | Reads tracked fields and the turn Point-of-View Character id | First R1 tracking writer |
+| Worker generation authority and discovery | Reads format v6 tracked fields. Nothing outside branch, transfer and the archives reads the turn Point-of-View Character id in R0 | First R1 tracking writer |
 | Campaign Archive export and import | Reads and writes v5 and v6; emits new blocks only when non-default | Importing any archive with v6 cast data, ids, photos or settings |
 | System Archive export and import, including the `system-archive` CLI | Carries the turn id, photos and settings; defers cast import and id remap to the end of import | Same |
 | Branch, transfer and rewind | Copies the turn id, photos and settings | First R1 writer |
+| Campaign character settings | `character_tracking` stays null and both auto flags stay false: no R0 path sets them, only an imported archive can | First R1 settings writer |
+| World `photoAssetId` | Stripped on world create, draft save, publish and world import, and on Campaign Archive import; the System Archive emits it only when the same version binds it as a `world_version_asset` | First photo writer |
 | Story-only protocol readers | Accept `story-only-v1` and `story-only-v2`; CHECK constraints stay v1-only | First `story-only-v2` writer |
 
-An R0 archive of a campaign that uses none of the new data stays readable by pre-R0 importers. Down migrations 0136-0139 refuse to run when data would be lost; do not delete data to force a downgrade. The first R1 writer is a rollback boundary: after it, older binaries are not a safe target, so retain R0-compatible readers or restore a pre-boundary recovery set and account for later writes. Operational records stay excluded from archives. See [Character tracking R0 readers](campaign-cast.md#character-tracking-r0-readers) and [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).
+An R0 archive of a campaign that uses none of the new data stays readable by pre-R0 importers. Down migrations 0136-0139 refuse to run when data would be lost; do not delete data to force a downgrade. Importing into R0 an archive that carries v6 cast data, turn Point-of-View Character ids, cast photos or non-default character settings is therefore itself a rollback boundary for that installation. The first R1 writer is a rollback boundary: after it, older binaries are not a safe target, so retain R0-compatible readers or restore a pre-boundary recovery set and account for later writes. Operational records stay excluded from archives. See [Character tracking R0 readers](campaign-cast.md#character-tracking-r0-readers) and [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).
