@@ -1,4 +1,4 @@
-import { validCampaignRosterAuthority } from "../../contracts/src/archives.js";
+import { assertCampaignPayloadCharacterTrackingVersion, CURRENT_CAMPAIGN_PAYLOAD_VERSIONS, validCampaignRosterAuthority } from "../../contracts/src/archives.js";
 import { archivePolicySnapshotSchema, historicalArchivePolicy, requireCompatibleArchivePreview, type ArchivePolicySnapshot } from "../../contracts/src/archive-policy.js";
 import { createHash, randomUUID } from "node:crypto";
 import { ILLUSTRATION_NEGATIVE_PROMPT_DEFAULT } from "../../contracts/src/illustration-refinement-default.js";
@@ -1304,7 +1304,8 @@ async function commitRichPortableCampaign(
   const sourceCampaign = unknownRecord(campaignPayload.campaign);
   const archiveRecords = unknownRecord(campaignPayload.archiveRecords);
   const campaignFormatVersion = campaignPayload.formatVersion;
-  const hasGenerationPolicy = campaignFormatVersion === 4 || campaignFormatVersion === 5;
+  const hasGenerationPolicy = CURRENT_CAMPAIGN_PAYLOAD_VERSIONS.includes(campaignFormatVersion as number);
+  assertCampaignPayloadCharacterTrackingVersion(campaignPayload);
   if (!validCampaignRosterAuthority(sourceCampaign, campaignFormatVersion)) {
     throw new Error("portable_import_payload_invalid");
   }

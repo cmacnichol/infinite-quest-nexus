@@ -87,6 +87,13 @@ function portableArchivePreviewError(error: unknown): ArchiveError | null {
         "archive-format-unrecognized",
         "The uploaded file is not a Campaign Archive or supported legacy campaign ZIP.",
       );
+    case "campaign_archive_character_tracking_version_invalid":
+      return new ArchiveError(
+        "archive-format-unrecognized",
+        "The Campaign Archive carries character tracking data that its declared campaign format version does not allow.",
+        400,
+        { diagnostic },
+      );
     case "archive_link_denied":
     case "archive_path_invalid":
       return new ArchiveError("archive-entry-unsafe", "The archive contains an unsafe entry.");
@@ -499,7 +506,8 @@ export async function registerArchiveRoutes(app: FastifyInstance, options: Archi
         throw new ArchiveError("archive-preview-stale", "The Campaign Archive preview is no longer valid.");
       }
       // Format and unsupported-version failures found while re-reading the archive are 400s, as on preview.
-      if (error instanceof Error && error.message === "archive_format_invalid") throw portableArchivePreviewError(error)!;
+      if (error instanceof Error && (error.message === "archive_format_invalid"
+        || error.message === "campaign_archive_character_tracking_version_invalid")) throw portableArchivePreviewError(error)!;
       throw error;
     }
     return reply.code(result.duplicate ? 200 : 201).send(result.result);

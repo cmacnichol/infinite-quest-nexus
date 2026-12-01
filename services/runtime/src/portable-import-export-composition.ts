@@ -1,5 +1,5 @@
 import { archivePolicySnapshotSchema, historicalArchivePolicy, requireCompatibleArchivePreview, stricterArchiveLimits, type ArchivePolicySnapshot, type ArchiveSafetyLimits } from "../../../packages/contracts/src/archive-policy.js";
-import { validateCampaignArchiveCast, validateCampaignArchiveTurnPov, validCampaignRosterAuthority } from "../../../packages/contracts/src/archives.js";
+import { assertCampaignPayloadCharacterTrackingVersion, CURRENT_CAMPAIGN_PAYLOAD_VERSIONS, validateCampaignArchiveCast, validateCampaignArchiveTurnPov, validCampaignRosterAuthority } from "../../../packages/contracts/src/archives.js";
 import { validateCampaignArchiveCastPhotos } from "../../../packages/contracts/src/campaign-cast-photos.js";
 import { parsePortableCampaignCharacterSettings } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { portableCampaignCastSchema } from "../../../packages/contracts/src/campaign-cast.js";
@@ -821,7 +821,7 @@ async function campaignZip(
     throw new Error("archive_format_invalid");
   }
   const campaignPayloadVersion = rawCampaign.formatVersion;
-  const isCurrentPolicyPayload = campaignPayloadVersion === 4 || campaignPayloadVersion === 5;
+  const isCurrentPolicyPayload = CURRENT_CAMPAIGN_PAYLOAD_VERSIONS.includes(campaignPayloadVersion as number);
   const declaredCampaignPayload = manifest.payloads.find((payload) => payload.kind === "campaign" && payload.path === "campaign.json");
   const compatibleCampaignPayload = manifest.formatVersion === 1
     ? campaignPayloadVersion === 3 && (declaredCampaignPayload?.formatVersion === 1 || declaredCampaignPayload?.formatVersion === 3)
@@ -848,6 +848,8 @@ async function campaignZip(
     // Optional character settings: absent keys import as null/false, an unknown value is refused.
     try { parsePortableCampaignCharacterSettings(settings); } catch { throw new Error("archive_format_invalid"); }
   }
+  // A pre-R0 reader cannot see these fields, so they may appear only under the payload version that declares them.
+  assertCampaignPayloadCharacterTrackingVersion(rawCampaign);
   const normalized = normalizeCurrentCampaign(rawCampaign, world);
   const turnList = rawCampaign.turns as readonly unknown[];
   validateCampaignArchiveExtensions(() => {

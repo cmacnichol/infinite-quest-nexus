@@ -115,6 +115,7 @@ describe("campaign archive route helpers", () => {
   it.each([
     [new Error("archive_format_invalid"), "archive-format-unrecognized", {}],
     [new CampaignArchiveVersionUnsupportedError("cast_photos_version_unsupported"), "archive-version-unsupported", { diagnostic: "cast_photos_version_unsupported" }],
+    [new Error("campaign_archive_character_tracking_version_invalid"), "archive-format-unrecognized", { diagnostic: "campaign_archive_character_tracking_version_invalid" }],
   ])("maps a commit-time archive failure %s to a 400 %s", async (failure, publicCode, details) => {
     const app = Fastify();
     await app.register(fastifyMultipart);

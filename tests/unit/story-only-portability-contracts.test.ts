@@ -5,6 +5,7 @@ import {
   archiveManifestSchema,
   portableAcceptedGenerationPolicyProvenanceSchema
 } from "../../packages/contracts/src/index.js";
+import { assertCampaignPayloadCharacterTrackingVersion, campaignPayloadCarriesCharacterTracking } from "../../packages/contracts/src/archives.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const worldId = "22222222-2222-4222-8222-222222222222";
@@ -109,6 +110,26 @@ describe("version-two campaign manifest portability", () => {
       ...manifestV2,
       payloads: [{ ...campaignPayloads[0], formatVersion: 3 }, ...campaignPayloads.slice(1)]
     }).success).toBe(false);
+  });
+
+  it("accepts campaign payload version six and refuses an unknown newer one", () => {
+    const withCampaignVersion = (formatVersion: number) => ({ ...manifestV2, payloads: [{ ...campaignPayloads[0], formatVersion }, ...campaignPayloads.slice(1)] });
+    expect(archiveManifestV2Schema.safeParse(withCampaignVersion(6)).success).toBe(true);
+    expect(archiveManifestV2Schema.safeParse(withCampaignVersion(7)).success).toBe(false);
+  });
+
+  it("allows character tracking data only in campaign payload version six", () => {
+    const pov = { formatVersion: 5, turns: [{ povCharacterId: campaignId }], settings: {}, archiveRecords: {} };
+    const photos = { formatVersion: 5, turns: [], settings: {}, archiveRecords: { castPhotos: { formatVersion: 1, photos: [] } } };
+    const settings = { formatVersion: 4, turns: [], settings: { autoFleshOutNewCharacters: false }, archiveRecords: {} };
+    for (const campaign of [pov, photos, settings]) {
+      expect(campaignPayloadCarriesCharacterTracking(campaign)).toBe(true);
+      expect(() => assertCampaignPayloadCharacterTrackingVersion(campaign)).toThrow("campaign_archive_character_tracking_version_invalid");
+      expect(() => assertCampaignPayloadCharacterTrackingVersion({ ...campaign, formatVersion: 6 })).not.toThrow();
+    }
+    const plain = { formatVersion: 5, turns: [{ povCharacterId: null }, {}], settings: { turnControlStyle: "flexible_scene" }, archiveRecords: { castPhotos: null } };
+    expect(campaignPayloadCarriesCharacterTracking(plain)).toBe(false);
+    expect(() => assertCampaignPayloadCharacterTrackingVersion(plain)).not.toThrow();
   });
 
   it("retains v1 path, declaration, and campaign payload-set safeguards", () => {

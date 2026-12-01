@@ -122,6 +122,10 @@ integration("campaign cast character photo links", () => {
       authorityFingerprint: sha256(randomUUID()), publishedAssets: published.map(item => item.entry) as never,
       payload: { archiveFormat: "manifest_v1", sourceName: "photos.zip", ...(archive as object) }
     }));
+    expect(payload.campaign.formatVersion).toBe(6);
+    const olderDeclaration = structuredClone(payload);
+    olderDeclaration.campaign.formatVersion = 5;
+    await expect(restore(olderDeclaration)).rejects.toThrow("campaign_archive_character_tracking_version_invalid");
     const twoCurrent = structuredClone(payload);
     delete twoCurrent.campaign.archiveRecords.castPhotos.photos[0].supersededAt;
     await expect(restore(twoCurrent)).rejects.toThrow();

@@ -816,7 +816,7 @@ integration("campaign archive export", () => {
       contentFingerprint: calculateContentFingerprint({ payloadHashes: entries.map(({ entry }) => entry.sha256), originalAssetHashes: [] }),
       campaignId: snapshot.campaign.id, worldId: snapshot.campaign.world_id, worldVersionId: snapshot.campaign.world_version_id,
       entries: entries.map(({ entry }) => entry),
-      payloads: json.map(([path, kind]) => ({ kind, path, formatVersion: kind === "campaign" ? 5 : 1 })),
+      payloads: json.map(([path, kind]) => ({ kind, path, formatVersion: kind === "campaign" ? projected.campaign.formatVersion : 1 })),
       assets: []
     };
     const archivePath = join(root, `rewritten-campaign-${randomUUID()}.zip`);
@@ -883,6 +883,7 @@ integration("campaign archive export", () => {
 
   it("rejects a preview whose cast photo names an asset missing from the manifest as a 400 format error", async () => {
     const response = await previewRewrittenArchive((campaign, maraId) => {
+      campaign.formatVersion = 6;
       campaign.archiveRecords.castPhotos = { formatVersion: 1,
         photos: [{ characterId: maraId, assetId: randomUUID(), source: "uploaded", setAt: "2026-08-25T12:34:56.123456Z" }] };
     });
@@ -901,17 +902,40 @@ integration("campaign archive export", () => {
     expect(response.json().message).toContain("cast_archive_version_unsupported");
   });
 
+  it("previews a payload v6 archive carrying a Point-of-View id and character settings", async () => {
+    const response = await previewRewrittenArchive((campaign, maraId) => {
+      campaign.formatVersion = 6;
+      campaign.turns[0].povCharacterId = maraId;
+      Object.assign(campaign.settings, { characterTracking: "track", autoFleshOutNewCharacters: true, autoPhotoNewCharacters: false });
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
+  it("refuses character tracking data under campaign payload v5 with an explicit 400", async () => {
+    for (const mutate of [
+      (campaign: Record<string, any>, maraId: string) => { campaign.turns[0].povCharacterId = maraId; },
+      (campaign: Record<string, any>, maraId: string) => { campaign.archiveRecords.castPhotos = { formatVersion: 1, photos: [] }; void maraId; },
+      (campaign: Record<string, any>) => { campaign.settings.characterTracking = "off"; },
+      (campaign: Record<string, any>) => { campaign.settings.autoPhotoNewCharacters = false; }
+    ]) {
+      const response = await previewRewrittenArchive((campaign, maraId) => { expect(campaign.formatVersion).toBe(5); mutate(campaign, maraId); });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: "archive-format-unrecognized",
+        details: { diagnostic: "campaign_archive_character_tracking_version_invalid" } });
+    }
+  });
+
   it("rejects a preview with a malformed cast or photo extension as a 400 format error", async () => {
     for (const mutate of [
       (campaign: Record<string, any>) => { campaign.archiveRecords.cast.revision = "not a number"; },
-      (campaign: Record<string, any>) => { campaign.archiveRecords.castPhotos = { formatVersion: 1, photos: "not a list" }; },
-      (campaign: Record<string, any>) => { campaign.turns[0].povCharacterId = randomUUID(); }
+      (campaign: Record<string, any>) => { campaign.formatVersion = 6; campaign.archiveRecords.castPhotos = { formatVersion: 1, photos: "not a list" }; },
+      (campaign: Record<string, any>) => { campaign.formatVersion = 6; campaign.turns[0].povCharacterId = randomUUID(); }
     ]) {
       const response = await previewRewrittenArchive(mutate);
       expect(response.statusCode).toBe(400);
       expect(response.json()).toMatchObject({ error: "archive-format-unrecognized" });
     }
-    const photos = await previewRewrittenArchive((campaign) => { campaign.archiveRecords.castPhotos = { formatVersion: 2, photos: [] }; });
+    const photos = await previewRewrittenArchive((campaign) => { campaign.formatVersion = 6; campaign.archiveRecords.castPhotos = { formatVersion: 2, photos: [] }; });
     expect(photos.statusCode).toBe(400);
     expect(photos.json()).toMatchObject({ error: "archive-version-unsupported", details: { diagnostic: "cast_photos_version_unsupported" } });
   });

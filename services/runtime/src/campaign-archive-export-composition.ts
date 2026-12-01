@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import sharp from "sharp";
 import type { ArchiveEntry, ArchiveManifest } from "../../../packages/contracts/src/archives.js";
-import { canonicalArchiveJson } from "../../../packages/contracts/src/archives.js";
+import { campaignPayloadCarriesCharacterTracking, canonicalArchiveJson, CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION } from "../../../packages/contracts/src/archives.js";
 import { calculateContentFingerprint } from "../../../packages/contracts/src/archives-node.js";
 import {
   canonicalizeWorldContent,
@@ -178,6 +178,10 @@ export function campaignArchivePayloads(snapshot: CampaignArchiveExportSnapshot)
 
 function payloads(snapshot: CampaignArchiveExportSnapshot) {
   const legacy = legacyPayload(snapshot, String(iso(snapshot.campaign.updated_at)));
+  // Character tracking data needs a reader that knows it; without such data the payload stays version 5 byte for byte.
+  if (campaignPayloadCarriesCharacterTracking({ ...legacy, archiveRecords: snapshot.castPhotos ? { castPhotos: snapshot.castPhotos } : {} })) {
+    legacy.formatVersion = CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION;
+  }
   const content = portableWorldContent(snapshot.campaign.content);
   const canonicalHash = portableWorldContentHash(snapshot.campaign.content);
   const world = {
@@ -308,7 +312,7 @@ export async function buildCampaignArchiveArtifact(
       worldId: snapshot.campaign.world_id,
       worldVersionId: snapshot.campaign.world_version_id,
       entries: [...entries],
-      payloads: jsonEntries.map(([path, kind]) => ({ kind, path, formatVersion: kind === "campaign" ? 5 : 1 })),
+      payloads: jsonEntries.map(([path, kind]) => ({ kind, path, formatVersion: kind === "campaign" ? Number((projected.campaign as Record<string, unknown>).formatVersion) : 1 })),
       assets: [...snapshot.assets.records],
     } satisfies ArchiveManifest;
   }, command.limits);
