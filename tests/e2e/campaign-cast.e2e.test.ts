@@ -932,13 +932,13 @@ for (const surface of ["legacy", "next"] as const) test(`review paginates and gr
   if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
   const dialog = surface === "legacy" ? page.locator("#campaignCastDialog") : page.locator("dialog.characters-workspace");
   await openReview(dialog);
-  await expect(dialog).toContainText("1 item remaining"); await expect(dialog).toContainText("Current: watcher");
+  await expect(dialog).toContainText("2 suggestions left in this pass, in 1 decision."); await expect(dialog).toContainText("Current: watcher");
   const evidence = dialog.locator("section blockquote"); await expect(evidence).toHaveText(["Earlier evidence.", "Later evidence."]);
   const expectedRequests = surface === "legacy" ? 4 : 2;
   expect(requests).toHaveLength(expectedRequests); expect(requests.every(query => new URLSearchParams(query).get("view") === "review")).toBe(true);
   await dialog.getByRole("button", { name: "Source turn 1", exact: true }).click();
   await expect(dialog.locator("mark")).toHaveText("Earlier evidence."); await expect(dialog).toContainText("Before. Earlier evidence. After.");
-  await expect(dialog).toContainText("1 item remaining"); await expect(dialog.getByRole("button", { name: "Open full turn in story" })).toBeVisible();
+  await expect(dialog).toContainText("2 suggestions left in this pass, in 1 decision."); await expect(dialog.getByRole("button", { name: "Open full turn in story" })).toBeVisible();
   const count = requests.length; await dialog.getByRole("button", { name: "Skip for now", exact: true }).click();
   await expect(dialog).toContainText("Review complete for this pass."); expect(requests).toHaveLength(count); expect(writes).toHaveLength(0);
 });
