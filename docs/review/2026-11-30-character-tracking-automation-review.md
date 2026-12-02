@@ -1,6 +1,6 @@
 # Character tracking and automation review
 
-Review date: 2026-11-30. Baseline: `main` at `60a987ad`. Scope: how supporting characters get **created** for a campaign's Cast and how they are **kept current** as the story progresses, compared against the [campaign cast runbook](../runbooks/campaign-cast.md), the [November revamp review](2026-11-06-character-revamp-review.md), the [character tracker conformance review](2026-11-14-character-editor-tracker-conformance.md), [ADR 0041](../architecture/0041-campaign-cast-unique-name-matching.md) and the glossary in [CONTEXT.md](../../CONTEXT.md).
+Review date: 2026-11-30. Baseline: `main` at `60a987ad`. Scope: how supporting characters get **created** for a campaign's Cast and how they are **kept current** as the story progresses, compared against the [campaign cast runbook](../runbooks/campaign-cast.md), the [November revamp review](2026-11-06-character-revamp-review.md), the [character tracker conformance review](2026-11-14-character-editor-tracker-conformance.md), [ADR 0041](../architecture/0041-campaign-cast-unique-name-matching.md) and the glossary in [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md).
 
 This is a source review. No code was changed, no tests were run, and no live provider output was measured. Where a finding predicts user-visible behaviour, it is derived from the validator logic, not from observed campaigns.
 
@@ -20,28 +20,28 @@ The highest-leverage changes, in order:
 
 | Stage | Implementation | Notes |
 | --- | --- | --- |
-| Creation | Starting Cast from the world roster; Discovered Characters from discovery; Added Characters typed by the user | World-level **Suggest cast** exists only for world authoring ([provider-world-generation-adapter.ts:958](../../services/runtime/src/provider-world-generation-adapter.ts:958)); nothing equivalent inside a campaign. |
-| Discovery | Separate provider call per accepted turn, after commit, through a capacity-one worker lane | Prompt: [prompt-library.ts:32](../../packages/contracts/src/prompt-library.ts:32). Validator: [campaign-cast-discovery.ts:213](../../packages/domain/src/campaign-cast-discovery.ts:213). |
+| Creation | Starting Cast from the world roster; Discovered Characters from discovery; Added Characters typed by the user | World-level **Suggest cast** exists only for world authoring ([provider-world-generation-adapter.ts:958](../../services/runtime/src/provider-world-generation-adapter.ts#L958)); nothing equivalent inside a campaign. |
+| Discovery | Separate provider call per accepted turn, after commit, through a capacity-one worker lane | Prompt: [prompt-library.ts:32](../../packages/contracts/src/prompt-library.ts#L32). Validator: [campaign-cast-discovery.ts:213](../../packages/domain/src/campaign-cast-discovery.ts#L213). |
 | Identity | Strict corroboration by default; `unique_name` only when `CAST_AUTO_MATCH_ENABLED` | [ADR 0041](../architecture/0041-campaign-cast-unique-name-matching.md). |
-| Fields | 11 `castFieldSchema` paths ([campaign-cast.ts:26](../../packages/contracts/src/campaign-cast.ts:26)) | Authored profiles have 23 paths, including 12 appearance sub-fields. |
-| Mentions | Free lexical matcher ([campaign-cast-mentions.ts](../../packages/domain/src/campaign-cast-mentions.ts)) | Only runs when auto-match **and** discovery are on ([provider-application-composition.ts:414](../../services/runtime/src/provider-application-composition.ts:414)). |
+| Fields | 11 `castFieldSchema` paths ([campaign-cast.ts:26](../../packages/contracts/src/campaign-cast.ts#L26)) | Authored profiles have 23 paths, including 12 appearance sub-fields. |
+| Mentions | Free lexical matcher ([campaign-cast-mentions.ts](../../packages/domain/src/campaign-cast-mentions.ts)) | Only runs when auto-match **and** discovery are on ([provider-application-composition.ts:414](../../services/runtime/src/provider-application-composition.ts#L414)). |
 | Draft from story | Fills blank fields with exact quoted phrases; only `story.otherGuidance` may be creative ([cast-draft-preview.ts](../../services/runtime/src/cast-draft-preview.ts)) | Same `supportsCastDraftFact` strictness as discovery. |
-| Story use | Ranked by direct reference → open thread → pinned/recent (≤2 turns); 3,000-token cap | [campaign-cast-context.ts:39](../../packages/domain/src/campaign-cast-context.ts:39). |
+| Story use | Ranked by direct reference → open thread → pinned/recent (≤2 turns); 3,000-token cap | [campaign-cast-context.ts:39](../../packages/domain/src/campaign-cast-context.ts#L39). |
 
 ## Findings
 
 ### 1. The automatic fact validator rejects most ordinary narration
 
-`validateDiscovery` holds every observation unless all of these pass ([campaign-cast-discovery.ts:264-281](../../packages/domain/src/campaign-cast-discovery.ts:264)):
+`validateDiscovery` holds every observation unless all of these pass ([campaign-cast-discovery.ts:264-281](../../packages/domain/src/campaign-cast-discovery.ts#L264)):
 
-- **Literal subject–predicate–value.** `directlyAttributes` ([line 129](../../packages/domain/src/campaign-cast-discovery.ts:129)) requires the quote to contain `<Name> <one of ~25 fixed verbs> [a|an|the] <value>`. These all fail as `unsupported_subject`:
+- **Literal subject–predicate–value.** `directlyAttributes` ([line 129](../../packages/domain/src/campaign-cast-discovery.ts#L129)) requires the quote to contain `<Name> <one of ~25 fixed verbs> [a|an|the] <value>`. These all fail as `unsupported_subject`:
   - "She draws a curved blade." (pronoun)
   - "Mara, her braid streaked with grey, steps forward." (appositive)
   - "Mara's left hand is bandaged." (possessive)
   - "Captain Ilse Varn limps toward the gate." (verb outside the list)
-- **Paragraph-wide speech veto.** Any quotation mark or "says/said/claims" anywhere in the *paragraph* turns every fact in it into `claim_not_fact` ([line 268](../../packages/domain/src/campaign-cast-discovery.ts:268)). Story prose interleaves dialogue and action in most paragraphs, so this probably removes a large share of facts.
-- **Paragraph-wide negation veto.** Any "not / never / without / no longer" anywhere in the paragraph rejects every fact in it ([line 269](../../packages/domain/src/campaign-cast-discovery.ts:269)), even when the negation is about someone else.
-- **Keyword field cues.** `state.condition` needs one of 11 words ([line 108](../../packages/domain/src/campaign-cast-discovery.ts:108)); "collapses", "limps", "pale", "feverish" or "missing an arm" do not qualify.
+- **Paragraph-wide speech veto.** Any quotation mark or "says/said/claims" anywhere in the *paragraph* turns every fact in it into `claim_not_fact` ([line 268](../../packages/domain/src/campaign-cast-discovery.ts#L268)). Story prose interleaves dialogue and action in most paragraphs, so this probably removes a large share of facts.
+- **Paragraph-wide negation veto.** Any "not / never / without / no longer" anywhere in the paragraph rejects every fact in it ([line 269](../../packages/domain/src/campaign-cast-discovery.ts#L269)), even when the negation is about someone else.
+- **Keyword field cues.** `state.condition` needs one of 11 words ([line 108](../../packages/domain/src/campaign-cast-discovery.ts#L108)); "collapses", "limps", "pale", "feverish" or "missing an arm" do not qualify.
 
 Held observations land in the review inbox or are dropped. This is the main reason profiles stay sparse and why "keeping them updated" needs manual work.
 
@@ -60,7 +60,7 @@ Discovery re-reads narration the story model just wrote, in a separate paid call
 
 ### 3. Nothing tracks out of the box, and the free parts are gated behind the paid parts
 
-`CAST_EDITING_ENABLED`, `CAST_DISCOVERY_ENABLED`, `CAST_CONTEXT_ENABLED`, `CAST_AUTO_MATCH_ENABLED` and `CAST_BACKFILL_ENABLED` all default to `false` and chain on each other ([config.ts:252-314](../../packages/database/src/config.ts:252)). A user must find and set all of them to get "characters are tracked and used in the story". With auto-match off (the default), a returning character with an unchanged name still needs manual identity review.
+`CAST_EDITING_ENABLED`, `CAST_DISCOVERY_ENABLED`, `CAST_CONTEXT_ENABLED`, `CAST_AUTO_MATCH_ENABLED` and `CAST_BACKFILL_ENABLED` all default to `false` and chain on each other ([config.ts:252-314](../../packages/database/src/config.ts#L252)). A user must find and set all of them to get "characters are tracked and used in the story". With auto-match off (the default), a returning character with an unchanged name still needs manual identity review.
 
 The lexical mention matcher makes no provider call, yet it only runs when auto-match and discovery are both enabled. Mentions are what drive `lastMentionedTurn`, which drives context recency. So a user who enables context without discovery (`CAST_CONTEXT_WITHOUT_DISCOVERY_ENABLED`) gets no recency signal at all.
 
@@ -97,13 +97,13 @@ So a Discovered Character first seen as "the ferryman, Oskar, who has a scarred 
 
 ### 6. Unnamed and later-named characters fragment
 
-The prompt asks for "consequential unnamed individuals", but alias linking only accepts explicit "X, also known as Y" / "X is called Y" patterns ([explicitlyLinksAlias, line 173](../../packages/domain/src/campaign-cast-discovery.ts:173)), and generic labels such as "guard" or "captain" are excluded from mentions. "The ferryman" in turn 3 and "Oskar the ferryman" in turn 9 therefore become two records that need a manual merge.
+The prompt asks for "consequential unnamed individuals", but alias linking only accepts explicit "X, also known as Y" / "X is called Y" patterns ([explicitlyLinksAlias, line 173](../../packages/domain/src/campaign-cast-discovery.ts#L173)), and generic labels such as "guard" or "captain" are excluded from mentions. "The ferryman" in turn 3 and "Oskar the ferryman" in turn 9 therefore become two records that need a manual merge.
 
 **Recommendation.** Treat a descriptor label as a provisional identity, and offer a **"Is this the same as …?"** inbox item (not an automatic merge) when a newly named character's role or descriptor matches an unnamed one seen recently in the same location. The merge machinery already exists; this only adds a suggestion source.
 
 ### 7. Context selection forgets characters after two turns
 
-A non-pinned character is supplied to the story only if named in the action/scene/open threads, or observed/mentioned within the last two turns ([campaign-cast-context.ts:63](../../packages/domain/src/campaign-cast-context.ts:63) and [:194](../../packages/domain/src/campaign-cast-context.ts:194)). Returning to the inn after five turns does not bring back the innkeeper unless the player types their name.
+A non-pinned character is supplied to the story only if named in the action/scene/open threads, or observed/mentioned within the last two turns ([campaign-cast-context.ts:63](../../packages/domain/src/campaign-cast-context.ts#L63) and [:194](../../packages/domain/src/campaign-cast-context.ts#L194)). Returning to the inn after five turns does not bring back the innkeeper unless the player types their name.
 
 **Recommendation.** Add a location rank: a character whose effective `state.location` matches the current scene location (via the existing entity catalog) is selected after open threads. Exclude characters whose new `state.status` is dead/departed unless directly referenced. Both use already-captured snapshot data and need no provider call. Version the context policy as the existing v1→v3 changes did.
 

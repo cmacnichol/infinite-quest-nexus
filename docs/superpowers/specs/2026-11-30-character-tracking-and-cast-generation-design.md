@@ -53,7 +53,7 @@ The system must also be ready for the player to **switch point of view** to anot
 
 | # | Decision | Source |
 | --- | --- | --- |
-| D28 | Glossary: retire **Main Character**. Use **Starting Character** (fixed, chosen at start) and **Point-of-View Character** (controlled this turn; equals the Starting Character until a switch). UI may keep the label "Main character" for the POV Character. See [CONTEXT.md](../../../CONTEXT.md). | Accepted |
+| D28 | Glossary: retire **Main Character**. Use **Starting Character** (fixed, chosen at start) and **Point-of-View Character** (controlled this turn; equals the Starting Character until a switch). UI may keep the label "Main character" for the POV Character. See [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md). | Accepted |
 | D29 | **Supporting Character** = every Cast member except the Starting Character, including while serving as POV. | Accepted |
 | D30 | **Game / Storyteller** name the **Play Mode**; **Action / Story Direction** name the turn input. Storyteller accepts Story Direction only. | Accepted |
 | D31 | Campaign trackers are **Game Trackers** (Game only); the feature is **Character tracking**. UI label becomes "Game trackers". | Accepted |
