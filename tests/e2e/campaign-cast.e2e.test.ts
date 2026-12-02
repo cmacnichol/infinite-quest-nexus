@@ -207,7 +207,7 @@ test("legacy retries character discovery only and retains the request key after 
   });
   await open(page);
   const dialog = page.locator("#campaignCastDialog"), retry = dialog.getByRole("button", { name: "Retry character tracking", exact: true });
-  await expect(dialog).toContainText("Your story is saved");
+  await expect(dialog).toContainText("1 turn couldn’t be tracked. Later turns are still tracked, and your story is saved.");
   await openTrackingTools(dialog);
   await retry.click(); await expect(dialog).toContainText("Check the text provider settings");
   if (screenshotRoot) await page.screenshot({ path: `${screenshotRoot}/retry-recovery-390.png`, fullPage: true });

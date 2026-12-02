@@ -192,14 +192,14 @@ export function createCharactersWorkspace(document: Document, generationActive: 
       const expanded = dialog.querySelector("details"); if (expanded) expanded.open = sourceOpen; dialog.scrollTop = scroll;
       return;
     }
-    const tools = node("div");
+    const tools = node("div"), alerts: HTMLElement[] = [];
     const tracking = state.status.tracking;
     if (tracking) {
       if (tracking.firstGap) {
         const reason = castScanRecovery(tracking, state.status.boundary.turnNumber).diagnostic;
-        tools.append(node("p", `First tracking gap: turn ${tracking.firstGap.turnNumber} (${tracking.firstGap.status.replaceAll("_", " ")}).${reason ? ` ${reason}` : ""}`),
-          ...(state.status.recovery?.kind === "scan" && state.status.recovery.scanId && state.status.recovery.scanStatus !== "cancelled"
-            ? [button("Open tracking recovery", () => { void scan(state.status!.recovery!.scanId!); })] : []));
+        tools.append(node("p", `First tracking gap: turn ${tracking.firstGap.turnNumber} (${tracking.firstGap.status.replaceAll("_", " ")}).${reason ? ` ${reason}` : ""}`));
+        if (state.status.recovery?.kind === "scan" && state.status.recovery.scanId && state.status.recovery.scanStatus !== "cancelled")
+          alerts.push(button("Open tracking recovery", () => { void scan(state.status!.recovery!.scanId!); }));
         if (tracking.state === "failed" && tracking.enabled && tracking.firstGap.jobId && state.status.recovery?.kind === "forward" && state.status.recovery.jobId === tracking.firstGap.jobId) {
           const job = tracking.firstGap.jobId, campaign = state.campaignId!, status = state.status;
           const feedback = node("p"); feedback.setAttribute("role", "status");
@@ -215,7 +215,7 @@ export function createCharactersWorkspace(document: Document, generationActive: 
               retry.disabled = conflict || generationActive();
             }
           }, status.capabilities.editing !== true || generationActive());
-          tools.append(retry, feedback);
+          alerts.push(retry, feedback);
         }
       }
     }
@@ -238,7 +238,7 @@ export function createCharactersWorkspace(document: Document, generationActive: 
     const counts = Object.values(state.status.counts);
     const attentionTotal = counts.every(value => value !== null) ? counts.reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
     const host = node("div"); dialog.append(host);
-    rosterView = renderCastRoster(host, { characters: state.characters, attention: state.attention, tracking, attentionTotal, filters, filter, query, canAdd, secondaryActions, tools: [tools],
+    rosterView = renderCastRoster(host, { characters: state.characters, attention: state.attention, tracking, attentionTotal, filters, filter, query, canAdd, secondaryActions, tools: [tools], alerts,
       addDisabledReason: state.status.capabilities.editing !== true ? "Character editing is disabled. Saved characters remain available to read." : "Finish or resolve the current generation before editing characters.",
       onInput() { searchPending = true; query = host.querySelector<HTMLInputElement>('input[type="search"]')!.value; },
       onQuery(nextQuery, nextFilter) { searchPending = false; query = nextQuery; filter = nextFilter; session.setQuery(query, filter); },

@@ -31,14 +31,18 @@ export function castActivityText(person: Pick<CastCharacter, "origin" | "lastObs
 
 export function trackingSummary(status: CastDiscoveryStatus | null): TrackingSummary {
   if (!status) return { tone: "warning", headline: "Character tracking status is unavailable. Saved characters are still available.", details: [] };
+  // A failed turn is a gap that later turns skip past; "failed" means the earliest gap is one of them.
+  const failed = Math.max(status.automaticJobs?.failed ?? 0, status.state === "failed" ? 1 : 0);
+  const failedTurns = `${failed} ${failed === 1 ? "turn" : "turns"} couldn’t be tracked.`;
   const states: Record<CastDiscoveryStatus["state"], { tone: TrackingTone; headline: string }> = {
     disabled: { tone: "info", headline: "Automatic character tracking is disabled." },
     not_enrolled: { tone: "info", headline: "Character tracking starts with the next accepted turn." },
     catching_up: { tone: "info", headline: "Character tracking is catching up." },
-    failed: { tone: "error", headline: "Character tracking stopped. Your story is saved." },
+    failed: { tone: "warning", headline: `${failedTurns} Later turns are still tracked, and your story is saved.` },
     complete: { tone: "ok", headline: "Character tracking is up to date." }
   };
   const details: string[] = [];
+  if (failed && status.state !== "failed") details.push(failedTurns);
   if (status.coverageStartTurn !== null) details.push(status.trackedThroughTurn !== null && status.trackedThroughTurn >= status.coverageStartTurn
     ? `Tracked turns ${status.coverageStartTurn}–${status.trackedThroughTurn}. Earlier turns are not included.` : `Tracking starts at turn ${status.coverageStartTurn}.`);
   if (status.unresolvedCount) details.push(status.unresolvedCount === 1 ? "1 character match needs review." : `${status.unresolvedCount} character matches need review.`);

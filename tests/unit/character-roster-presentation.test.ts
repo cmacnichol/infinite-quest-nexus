@@ -31,7 +31,11 @@ describe("cast roster presentation", () => {
   it("summarises tracking states and review counts", () => {
     expect(trackingSummary(null)).toEqual({ tone: "warning", headline: "Character tracking status is unavailable. Saved characters are still available.", details: [] });
     expect(trackingSummary(status({ coverageStartTurn: 2, trackedThroughTurn: 8 }))).toEqual({ tone: "ok", headline: "Character tracking is up to date.", details: ["Tracked turns 2–8. Earlier turns are not included."] });
-    expect(trackingSummary(status({ state: "failed" })).tone).toBe("error");
+    expect(trackingSummary(status({ state: "failed" }))).toMatchObject({ tone: "warning", headline: "1 turn couldn’t be tracked. Later turns are still tracked, and your story is saved." });
+    const jobs = (failed: number) => ({ queued: 0, runningTurn: null, retryWait: 0, failed, complete: 4 });
+    expect(trackingSummary(status({ state: "failed", automaticJobs: jobs(3) })).headline).toBe("3 turns couldn’t be tracked. Later turns are still tracked, and your story is saved.");
+    expect(trackingSummary(status({ state: "catching_up", automaticJobs: jobs(2) })).details).toContain("2 turns couldn’t be tracked.");
+    expect(trackingSummary(status({ state: "catching_up", automaticJobs: jobs(0) })).details).toEqual([]);
     expect(trackingSummary(status({ state: "catching_up", unresolvedCount: 1 })).details).toContain("1 character match needs review.");
     expect(trackingSummary(status({ unresolvedCount: 2 })).details).toContain("2 character matches need review.");
   });

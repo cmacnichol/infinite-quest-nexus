@@ -1775,7 +1775,7 @@ describe("durable cast discovery", () => {
     expect(jobs).toEqual([{ status: "failed", attempt: 2 }, { status: "queued", attempt: 0 }]);
   });
 
-  it("serializes a campaign in source order and retains failed gaps", async () => {
+  it("serializes a campaign in source order, waits for a retry, then skips past a failed gap", async () => {
     const f = await fixture(2); await f.enqueue(1); await f.enqueue(0);
     const repo = createCastDiscoveryJobRepository(pool, () => true);
     const claims = await Promise.all([repo.claim("a"), repo.claim("b")]);
@@ -1783,14 +1783,34 @@ describe("durable cast discovery", () => {
     expect(claims.filter(Boolean)).toHaveLength(1);
     expect(first.source.turnNumber).toBe(1);
     expect(await repo.fail(first, "provider_timeout")).toBe(true);
+    // A turn waiting for its automatic retry still holds later turns back.
     expect(await repo.claim("a")).toBeNull();
     await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE id=$1", [first.id]);
     const retry = (await repo.claim("a"))!;
     expect(retry.attempt).toBe(2);
     await repo.fail(retry, "provider_timeout");
-    expect(await repo.claim("a")).toBeNull();
     expect((await pool.query("SELECT status,diagnostic_code FROM campaign_cast_discovery_jobs WHERE id=$1", [first.id])).rows[0])
       .toEqual({ status: "failed", diagnostic_code: "provider_timeout" });
+    // Once it has failed for good it stays a gap, and later turns keep being tracked.
+    const next = (await repo.claim("a"))!;
+    expect(next.source.turnNumber).toBe(2);
+  });
+
+  it("reports a skipped failed gap while later turns complete", async () => {
+    const f = await fixture(3); await f.enqueue(0);
+    const failed = await withTransaction(pool, (client) => enqueueCastDiscoveryWithClient(client,
+      { scope: f.scope, turnId: f.turnIds[1]!, enabled: true, admissionUnavailable: true }));
+    await f.enqueue(2);
+    const repo = createCastDiscoveryJobRepository(pool, () => true);
+    for (const turnNumber of [1, 3]) {
+      const claim = (await repo.claim("worker"))!;
+      expect(claim.source.turnNumber).toBe(turnNumber);
+      await repo.checkpoint(claim, emptyOutput); await repo.publish(claim, applied);
+    }
+    expect(await repo.claim("worker")).toBeNull();
+    const cast = createPostgresCampaignCastRepository(pool, { discoveryEnabled: true });
+    expect(await cast.discoveryStatus(f.scope)).toMatchObject({ state: "failed", trackedThroughTurn: 1,
+      automaticJobs: { failed: 1, complete: 2, queued: 0 }, firstGap: { turnNumber: 2, jobId: failed, status: "failed" } });
   });
 
   it("fences changed sources and disables claims and publication without losing checkpoints", async () => {
