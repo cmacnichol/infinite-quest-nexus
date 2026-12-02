@@ -13,6 +13,19 @@ describe("cast character photo contracts", () => {
   it("keeps microsecond timestamps", () => {
     expect(castCharacterPhotoSchema.parse(photo({ setAt: "2026-08-25T12:34:56.123456Z" })).setAt).toBe("2026-08-25T12:34:56.123456Z");
   });
+  it("accepts only timestamps exactly representable in PostgreSQL", () => {
+    for (const field of ["setAt", "supersededAt"]) {
+      for (const timestamp of ["2026-08-25T12:34:56.0000001Z", "2026-08-25T12:34:56.12345600001Z"]) {
+        expect(castCharacterPhotoSchema.safeParse(photo({ [field]: timestamp })).success).toBe(false);
+      }
+      expect(castCharacterPhotoSchema.safeParse(photo({ [field]: "2026-08-25T12:34:56.123456000000Z" })).success).toBe(true);
+    }
+    const characterId = randomUUID();
+    expect(portableCastPhotosSchema.safeParse({ formatVersion: 1, photos: [
+      photo({ characterId, setAt: "2026-08-25T12:34:56.123456Z", supersededAt: "2026-08-25T12:34:56.123456000000Z" }),
+      photo({ characterId, setAt: "2026-08-25T12:34:56.123456000000Z" })
+    ] }).success).toBe(false);
+  });
   it("rejects two current photos for one character", () => {
     const characterId = randomUUID();
     expect(() => portableCastPhotosSchema.parse({ formatVersion: 1, photos: [photo({ characterId }), photo({ characterId, setAt: "2026-11-30T13:00:00.000Z" })] })).toThrow();

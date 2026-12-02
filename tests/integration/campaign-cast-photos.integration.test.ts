@@ -18,7 +18,7 @@ import { importLegacyStory, branchCampaign, previewCampaignWorldTransfer, transf
 import { campaignTransferPreviewRequestSchema, campaignTransferCommitRequestSchema } from "../../packages/contracts/src/campaign-transfer.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { sha256 } from "../../packages/domain/src/text.js";
-import { readCastPhotoHistory, readCastPhotos } from "../../packages/database/src/campaign-cast-photo-repository.js";
+import { exportCastPhotos, importCastPhotos, readCastPhotoHistory, readCastPhotos } from "../../packages/database/src/campaign-cast-photo-repository.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("campaign cast character photo links", () => {
@@ -68,6 +68,25 @@ integration("campaign cast character photo links", () => {
       VALUES($1,$2,$3,$4,'uploaded',$5,$6)`, [ownerUserId, scope.campaignId, mara.character.id, earlier.id, EARLIER, MICRO]);
     return { scope, imported, repo, mara, asset, earlier };
   }
+
+  it("round-trips representable precision and rejects finer instants before insertion", async () => {
+    const { scope, repo } = await fixture();
+    const initial = await repo.current(scope);
+    const character = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Precision", aliases: [], profile: {} });
+    const first = await insertAsset(), second = await insertAsset();
+    const start = "2026-08-25T12:34:56.000001000Z", next = "2026-08-25T12:34:56.000002Z";
+    const block = { formatVersion: 1, photos: [
+      { characterId: character.character.id, assetId: first.id, source: "uploaded", setAt: start, supersededAt: next },
+      { characterId: character.character.id, assetId: second.id, source: "library", setAt: next }
+    ] };
+    const maps = { characters: new Map([[character.character.id, character.character.id]]), assets: new Map([[first.id, first.id], [second.id, second.id]]) };
+    const invalid = structuredClone(block);
+    invalid.photos[0]!.setAt = "2026-08-25T12:34:56.0000001Z";
+    await expect(withTransaction(pool, client => importCastPhotos(client, scope, invalid, maps))).rejects.toThrow();
+    await withTransaction(pool, client => importCastPhotos(client, scope, block, maps));
+    const exported = await withTransaction(pool, client => exportCastPhotos(client, scope));
+    expect(exported?.photos.map(({ setAt }) => setAt)).toEqual(["2026-08-25T12:34:56.000001Z", "2026-08-25T12:34:56.000002Z"]);
+  });
 
   it("projection exposes photo on castCharacter", async () => {
     const { scope, repo, mara, asset } = await castWithPhoto();

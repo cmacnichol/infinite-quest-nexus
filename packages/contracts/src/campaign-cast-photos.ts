@@ -1,17 +1,20 @@
 import { z } from "zod";
 
 export const castPhotoSourceSchema = z.enum(["uploaded", "generated", "library"]);
+// PostgreSQL stores microseconds; additional zeroes represent the same instant and are safe.
+const photoTimestampSchema = z.iso.datetime().refine(value => !/\.\d{6}\d*[1-9]\d*Z$/u.test(value),
+  "Cast photo timestamps must be representable to microsecond precision.");
 /** One photo link. `supersededAt` absent or null marks the character's current photo; earlier links are its history. */
 export const castCharacterPhotoSchema = z.object({
-  characterId: z.uuid(), assetId: z.uuid(), source: castPhotoSourceSchema, setAt: z.iso.datetime(),
-  supersededAt: z.iso.datetime().nullable().optional()
+  characterId: z.uuid(), assetId: z.uuid(), source: castPhotoSourceSchema, setAt: photoTimestampSchema,
+  supersededAt: photoTimestampSchema.nullable().optional()
 }).strict();
 export const SUPPORTED_CAST_PHOTOS_ARCHIVE_VERSIONS: readonly number[] = [1];
 
-/** Sortable key for a `Z` ISO timestamp of any fractional precision (PostgreSQL keeps microseconds). */
+/** Sortable key for a representable `Z` ISO timestamp, including redundant trailing zeroes. */
 function instantKey(value: string): string {
   const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?(?:\.(\d+))?Z$/u.exec(value);
-  return match ? `${match[1]}${match[2] ?? ":00"}.${(match[3] ?? "").padEnd(9, "0")}` : value;
+  return match ? `${match[1]}${match[2] ?? ":00"}.${(match[3] ?? "").slice(0, 6).padEnd(6, "0")}` : value;
 }
 
 /**
