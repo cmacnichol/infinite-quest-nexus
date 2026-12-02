@@ -1,6 +1,7 @@
 import { createReviewSource } from "./character-review-source.js";
 import type { CastCharacter, CastCandidateList } from "@infinite-quest/contracts";
-import { buildReviewQueue, reviewPassProgress,type ReviewItem, type CampaignCastApi } from "@infinite-quest/client-web";
+import { buildReviewQueue, reviewPassProgress, type ReviewItem, type CampaignCastApi } from "@infinite-quest/client-web";
+import { castComparisonFieldLabel } from "@infinite-quest/client-core";
 type CandidateForReview = CastCandidateList["candidates"][number];
 export function renderCastReview(options: { document: Document; container: HTMLElement; api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "draftPreview" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "sourceTurn" | "reviewDecision" | "dismissedReview">>; campaign: string; current(): boolean; editing(): boolean; checkWrite?(): Promise<boolean>; navigate(turn: number): void; back(): void; key(operation: string, value: unknown): string; clearKeys(): void; autoMatch?: boolean | null; initialItem?: string; reviewReadVersion?: 1 | undefined; reviewWrites?: boolean | undefined }) {
   const { document, container, api, campaign } = options;
@@ -25,7 +26,7 @@ export function renderCastReview(options: { document: Document; container: HTMLE
   const focus = (element: HTMLElement) => { element.tabIndex = -1; element.focus(); };
   const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "") => { const el = document.createElement(tag); el.textContent = text; return el; };
   const button = (text: string, action: () => void, disabled = false) => { const el = node("button", text); el.type = "button"; el.disabled = disabled; el.addEventListener("click", action); return el; };
-  const labelField = (field: string) => ({ "identity.pronouns": "Pronouns", "story.role": "Role", "story.background": "Background", "story.personality": "Personality", "story.motivations": "Motivations", "story.goals": "Goals", "story.voiceAndMannerisms": "Voice and mannerisms", "appearance.description": "Appearance", "state.location": "Last known location", "state.condition": "Condition", "state.clothing": "Clothing" } as Record<string, string>)[field] ?? field;
+  const labelField = (field: string) => ({ "identity.pronouns": "Pronouns", "story.role": "Role", "story.background": "Background", "story.personality": "Personality", "story.motivations": "Motivations", "story.goals": "Goals", "story.voiceAndMannerisms": "Voice and mannerisms", "appearance.description": "Appearance", "state.location": "Last known location", "state.condition": "Condition", "state.clothing": "Clothing" } as Record<string, string>)[field] ?? castComparisonFieldLabel(field);
   const itemKey = (item: ReviewItem) => item.kind === "identity" ? `identity:${item.candidate.id}` : `detail:${item.characterId}:${item.field}`;
   async function load(reuse = false) {
     const token = ++epoch; if (!options.current()) return; container.replaceChildren(node("h2", "Character review"), node("p", "Loading review…"));

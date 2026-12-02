@@ -18,6 +18,7 @@ import { createPostgresPortableFamilyMutationRepository } from "../../packages/d
 import { createPostgresWorldRepositoryAdapters } from "../../packages/database/src/world-repository.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import type { PortableCampaignCast } from "../../packages/contracts/src/campaign-cast.js";
 import { applyCastBoundaryChange, copyCampaignCast } from "../../packages/database/src/campaign-cast-lifecycle.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -36,6 +37,47 @@ integration("campaign cast portable authority", () => {
     await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title) VALUES($1,$2,$3,'Cast portable')", [campaignId, ownerUserId, version]);
     return { ownerUserId, campaignId };
   }
+  it("retains and remaps a receipt-only photo through cast export and import", async () => {
+    const source = await fixture(), destination = await fixture();
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const initial = await repo.current(source);
+    const created = await repo.create(source, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary,
+      idempotencyKey: randomUUID(), name: "Receipt photo", aliases: [], profile: {} });
+    const photo = randomUUID(), mapped = randomUUID();
+    await pool.query(`UPDATE campaign_cast_events SET receipt=jsonb_set(receipt, '{result,character,photo}', $1::jsonb)
+      WHERE campaign_id=$2 AND receipt->'result'->'character'->>'id'=$3`, [JSON.stringify({ assetId: photo, source: "uploaded" }), source.campaignId, created.character.id]);
+    const archive = (await withTransaction(pool, client => exportCampaignCast(client, source)))!;
+    expect(archive.formatVersion).toBe(6);
+    expect(archive.events[0]!.receipt!.result!.character.photo!.assetId).toBe(photo);
+    await expect(withTransaction(pool, client => importCampaignCast(client, destination, archive, { turns: new Map(), worlds: new Map() }))).rejects.toThrow("cast_archive_reference_invalid");
+    await withTransaction(pool, client => importCampaignCast(client, destination, archive, { turns: new Map(), worlds: new Map(), assets: new Map([[photo, mapped]]) }));
+    const restored = (await withTransaction(pool, client => exportCampaignCast(client, destination)))!;
+    expect(restored.formatVersion).toBe(6);
+    expect(restored.events[0]!.receipt!.result!.character.photo!.assetId).toBe(mapped);
+    // The planted receipts name assets that exist nowhere, which no real writer can produce. Remove both
+    // campaigns so owner-wide System Archive round trips later in this file do not inherit them.
+    await pool.query("DELETE FROM campaigns WHERE id=ANY($1::uuid[])", [[source.campaignId, destination.campaignId]]);
+  });
+  it("re-exports and branches Starting Character state edits", async () => {
+    const source = await fixture(), branch = await fixture(), destination = await fixture();
+    const characterId = randomUUID(), eventIds = [randomUUID(), randomUUID(), randomUUID()];
+    const cast: PortableCampaignCast = { formatVersion: 6, revision: 3,
+      characters: [{ id: characterId, origin: { kind: "protagonist", selectedCharacterId: null }, firstObservedTurn: 0 }],
+      events: eventIds.map((id, index) => ({ id, revision: index + 1, effectiveTurnNumber: 0,
+        commands: [{ command: index === 2 ? { kind: "clear_override" as const, characterId, field: "state.location" as const }
+          : { kind: "override" as const, characterId, field: "state.location" as const, value: index ? "square" : "harbor" } }] })) };
+    await withTransaction(pool, client => importCampaignCast(client, source, cast, { turns: new Map(), worlds: new Map() }));
+    const archived = (await withTransaction(pool, client => exportCampaignCast(client, source)))!;
+    expect(archived.formatVersion).toBe(6);
+    expect(archived.events.map(event => event.commands[0]!.command.kind)).toEqual(["override", "override", "clear_override"]);
+    await withTransaction(pool, client => importCampaignCast(client, destination, archived, { turns: new Map(), worlds: new Map() }));
+    await withTransaction(pool, client => copyCampaignCast(client, source, branch, 0, new Map()));
+    for (const scope of [destination, branch]) {
+      const copied = (await withTransaction(pool, client => exportCampaignCast(client, scope)))!;
+      expect(copied.formatVersion).toBe(6);
+      expect(copied.events.map(event => event.commands[0]!.command.kind)).toEqual(["override", "override", "clear_override"]);
+    }
+  });
   it("round-trips v4 merge receipts and preserves later alias edits through undo", async () => {
     const source = await fixture(), destination = await fixture();
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
@@ -195,6 +237,82 @@ integration("campaign cast portable authority", () => {
         expectedCastRevision: refreshed.revision, expectedBoundary: refreshed.boundary, expectedCharacterRevision: refreshed.character.revision, idempotencyKey: "restore-undo" });
       expect((await restoredRepository.detail(restoredScope, person.id)).observations).toEqual([]);
     } finally { await destination.end(); await pool.query(`DROP DATABASE ${databaseName}`); }
+  });
+  async function povArchive() {
+    const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
+    story.world.title = `Cast pov ${randomUUID()}`;
+    const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "pov.story", story }));
+    const scope = { ownerUserId, campaignId: imported.campaignId };
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const initial = await repo.current(scope);
+    const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1 AND turn_number=1", [scope.campaignId, mara.character.id]);
+    const payload = JSON.parse(JSON.stringify(campaignArchivePayloads(await loadCampaignArchiveExportSnapshot(pool, ownerUserId, scope.campaignId))));
+    const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
+    const restore = (archive: unknown) => withTransaction(pool, client => mutations.commitCampaignZip(client, {
+      owner: { ownerUserId }, destination: { kind: "existing_world_version", worldId: imported.worldId, worldVersionId: imported.worldVersionId },
+      authorityFingerprint: sha256(randomUUID()), publishedAssets: [],
+      payload: { archiveFormat: "manifest_v1", sourceName: "pov.zip", ...(archive as object) }
+    }));
+    return { mara, payload, restore };
+  }
+  it("archive import remaps povCharacterId to the new cast character id", async () => {
+    const { mara, payload, restore } = await povArchive();
+    expect(payload.campaign.turns[0].povCharacterId).toBe(mara.character.id);
+    const restored = await restore(payload);
+    const cast = await createPostgresCampaignCastRepository(pool).current({ ownerUserId, campaignId: restored.campaignId! });
+    const copied = cast.characters.find(person => person.name === "Mara")!;
+    expect(copied.id).not.toBe(mara.character.id);
+    const rows = (await pool.query("SELECT turn_number,pov_character_id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [restored.campaignId])).rows;
+    expect(rows[0]).toMatchObject({ turn_number: 1, pov_character_id: copied.id });
+    expect(rows.slice(1).every(row => row.pov_character_id === null)).toBe(true);
+  });
+  it("archive import rejects povCharacterId absent from the cast", async () => {
+    const { payload, restore } = await povArchive();
+    payload.campaign.turns[0].povCharacterId = randomUUID();
+    await expect(restore(payload)).rejects.toThrow("archive_format_invalid");
+    const { validateCampaignArchiveTurnPov } = await import("../../packages/contracts/src/archives.js");
+    expect(() => validateCampaignArchiveTurnPov(payload.campaign.turns, payload.campaign.archiveRecords.cast)).toThrow("archive_format_invalid");
+  });
+  it("system archive round-trips a turn povCharacterId across per-domain calls and rejects one absent from the cast", async () => {
+    const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
+    story.world.title = `Cast system pov ${randomUUID()}`;
+    const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "pov.story", story }));
+    const scope = { ownerUserId, campaignId: imported.campaignId };
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const initial = await repo.current(scope);
+    const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
+    // No production path writes the column yet, so set it directly.
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1 AND turn_number=1", [scope.campaignId, mara.character.id]);
+    const records: SystemRecordEnvelope[] = [];
+    await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot({ ownerUserId }, async snapshot => {
+      for (const domain of SYSTEM_ARCHIVE_DOMAINS) for await (const record of snapshot.streamDomain(domain)) records.push(record);
+    });
+    const turnRecords = records.filter(record => record.domain === "turns" && record.record.campaignId === scope.campaignId);
+    expect(turnRecords.map(record => (record.record as { povCharacterId?: string }).povCharacterId).filter(Boolean)).toEqual([mara.character.id]);
+    const restore = async (input: SystemRecordEnvelope[]) => {
+      const databaseName = `cast_pov_${randomUUID().replaceAll("-", "")}`;
+      await pool.query(`CREATE DATABASE ${databaseName}`);
+      const url = new URL(process.env.TEST_DATABASE_URL!); url.pathname = `/${databaseName}`;
+      const destination = createDatabasePool(url.toString(), 4);
+      try {
+        await migrateDatabase(destination, resolve("database/migrations"));
+        const target = { ownerUserId: await initialOwnerId(destination) }, imports = createPostgresSystemArchiveImportRepository(destination);
+        await imports.withAtomicImport(target, { destination: await imports.destinationFingerprint(target, {}), ignore: {} }, async transaction => {
+          // Mirror insertLogicalShards: one call per domain, in domain order.
+          for (const domain of SYSTEM_ARCHIVE_DOMAINS) await transaction.insertLogicalDomains(input.filter(record => record.domain === domain));
+        });
+        const copied = (await createPostgresCampaignCastRepository(destination).current({ ...target, campaignId: scope.campaignId })).characters.find(person => person.name === "Mara")!;
+        const turn = (await destination.query("SELECT pov_character_id FROM turns WHERE campaign_id=$1 AND turn_number=1", [scope.campaignId])).rows[0];
+        return { copiedId: copied.id, pov: turn.pov_character_id as string | null };
+      } finally { await destination.end(); await pool.query(`DROP DATABASE ${databaseName}`); }
+    };
+    const restored = await restore(records);
+    expect(restored.pov).toBe(restored.copiedId);
+    expect(restored.pov).not.toBe(mara.character.id);
+    const forged = structuredClone(records);
+    (forged.find(record => record.domain === "turns" && (record.record as { povCharacterId?: string }).povCharacterId)!.record as { povCharacterId?: string }).povCharacterId = randomUUID();
+    await expect(restore(forged)).rejects.toThrow(/point-of-view/u);
   });
   it("selects v3 for a long ordinary goal and rejects an invalid v2 declaration atomically", async () => {
     const source = await fixture(), destination = await fixture(), repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
@@ -442,5 +560,168 @@ integration("campaign cast portable authority", () => {
       }
       expect(found).toBe(true);
     });
+  });
+  it("imports and re-exports a v6 cast with status, structured appearance, protagonist situation and automation", async () => {
+    const destination = await fixture(), turnId = randomUUID();
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);
+    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,'Mara arrives.')", [turnId, ownerUserId, destination.campaignId]);
+    const mara = randomUUID(), pov = randomUUID();
+    const evidence = { kind: "turn" as const, turnId, turnNumber: 1, narrationRevision: 0, sourceHash: sha256("Mara arrives."), paragraphId: "p1", quote: "Mara arrives." };
+    const observe = (characterId: string, field: "state.status" | "appearance.hair" | "state.location", value: string) => ({ observationId: randomUUID(),
+      command: { kind: "observe" as const, characterId, field, value, mode: "fact" as const, speakerCharacterId: null, evidence, supersedesObservationId: null } });
+    const event = (revision: number, ...commands: PortableCampaignCast["events"][number]["commands"]) =>
+      ({ id: randomUUID(), effectiveTurnNumber: revision === 1 ? 0 : 1, revision, commands });
+    const payload: PortableCampaignCast = { formatVersion: 6, revision: 4,
+      characters: [{ id: mara, origin: { kind: "manual" }, firstObservedTurn: 0 }, { id: pov, origin: { kind: "protagonist", selectedCharacterId: null }, firstObservedTurn: 0 }],
+      events: [
+        event(1, { characterId: mara, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } }),
+        event(2, observe(mara, "state.status", "dead"), observe(mara, "appearance.hair", "red")),
+        event(3, observe(pov, "state.location", "harbor")),
+        event(4, { command: { kind: "set_automation", characterId: mara, autoFleshOut: true } })
+      ] };
+    const maps = { turns: new Map([[turnId, turnId]]), worlds: new Map<string, string>() };
+    await withTransaction(pool, client => importCampaignCast(client, destination, payload, maps));
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    expect((await repo.current(destination)).characters.find(person => person.name === "Mara")).toMatchObject({
+      profile: { "state.status": "dead", "appearance.hair": "red" }, automation: { autoFleshOut: true, autoPhoto: false } });
+    const povPerson = (await repo.current(destination)).characters.find(person => person.origin.kind === "protagonist")!;
+    expect(povPerson.profile).toMatchObject({ "state.location": "harbor" });
+    expect((await repo.detail(destination, povPerson.id)).character).toMatchObject({ profile: { "state.location": "harbor" }, fieldSources: { "state.location": "observation" } });
+    const exported = (await withTransaction(pool, client => exportCampaignCast(client, destination)))!;
+    expect(exported.formatVersion).toBe(6);
+    const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted)
+      : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== "receipt").sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, sorted(item)])) : value;
+    const canonical = (value: unknown) => {
+      const ids = new Map<string, string>();
+      return JSON.stringify(sorted(value))
+        .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu, id => ids.get(id) ?? (ids.set(id, `id${ids.size}`), `id${ids.size - 1}`));
+    };
+    expect(canonical(exported.events)).toBe(canonical(payload.events));
+    // The read-side decision preview must accept tracked-field observations after a v6 import.
+    const imported = (await repo.current(destination)).characters.find(person => person.name === "Mara")!;
+    const detail = await repo.detail(destination, imported.id);
+    for (const field of ["state.status", "appearance.hair"]) {
+      const observation = detail.observations.find(item => item.field === field)!;
+      const preview = await repo.previewObservationDecision!(destination, imported.id, observation.id, { action: "retract",
+        expectedCastRevision: detail.revision, expectedCharacterRevision: detail.character.revision, expectedBoundary: detail.boundary, idempotencyKey: `preview-${field}` });
+      expect(preview).toMatchObject({ field, source: { id: observation.id } });
+    }
+  });
+  it("rejects unsafe tracked-field merges at preview and commit while permitting safe manual merges", async () => {
+    const destination = await fixture(), turnId = randomUUID(), targetId = randomUUID(), sourceId = randomUUID(), emptyId = randomUUID();
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);
+    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,'Mary arrives.')", [turnId, ownerUserId, destination.campaignId]);
+    const evidence = { kind: "turn" as const, turnId, turnNumber: 1, narrationRevision: 0, sourceHash: sha256("Mary arrives."), paragraphId: "p1", quote: "Mary arrives." };
+    const payload: PortableCampaignCast = { formatVersion: 6, revision: 2, characters: [
+      { id: targetId, origin: { kind: "manual" }, firstObservedTurn: 0 }, { id: sourceId, origin: { kind: "manual" }, firstObservedTurn: 0 }, { id: emptyId, origin: { kind: "manual" }, firstObservedTurn: 0 }
+    ], events: [
+      { id: randomUUID(), effectiveTurnNumber: 0, revision: 1, commands: [
+        { characterId: targetId, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } },
+        { characterId: sourceId, command: { kind: "create", name: "Mary", aliases: [], origin: { kind: "manual" } } },
+        { characterId: emptyId, command: { kind: "create", name: "Other", aliases: [], origin: { kind: "manual" } } }
+      ] },
+      { id: randomUUID(), effectiveTurnNumber: 1, revision: 2, commands: [{ observationId: randomUUID(), command: { kind: "observe", characterId: targetId, field: "appearance.hair", value: "brown", mode: "fact", speakerCharacterId: null, evidence, supersedesObservationId: null } }, { observationId: randomUUID(), command: { kind: "observe", characterId: sourceId, field: "appearance.hair", value: "red", mode: "fact", speakerCharacterId: null, evidence, supersedesObservationId: null } }] }
+    ] };
+    await withTransaction(pool, client => importCampaignCast(client, destination, payload, { turns: new Map([[turnId, turnId]]), worlds: new Map(), assets: new Map() }));
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
+    const current = await repo.current(destination), target = current.characters.find(person => person.name === "Mara")!, source = current.characters.find(person => person.name === "Mary")!, empty = current.characters.find(person => person.name === "Other")!;
+    const request = { expectedCastRevision: current.revision, expectedBoundary: current.boundary, expectedCharacterRevision: target.revision, expectedSourceCharacterRevision: source.revision, sourceCharacterId: source.id, reviewedAliases: ["Mary"], choices: {}, idempotencyKey: randomUUID() };
+    await expect(repo.mergePreview!(destination, target.id, source.id)).rejects.toMatchObject({ code: "cast_merge_invalid" });
+    await expect(repo.merge!(destination, target.id, request)).rejects.toMatchObject({ code: "cast_merge_invalid" });
+    const preview = await repo.mergePreview!(destination, source.id, empty.id);
+    expect(preview.fields.find(field => field.path === "state.status")).toBeDefined();
+    const merged = await repo.merge!(destination, source.id, { ...request, expectedCharacterRevision: source.revision, expectedSourceCharacterRevision: empty.revision, sourceCharacterId: empty.id, reviewedAliases: ["Other"], idempotencyKey: randomUUID() });
+    expect(merged.character.profile["appearance.hair"]).toBe("red");
+  });
+  it("previews and commits a manual merge whose source alone holds a newer hair observation (review I6)", async () => {
+    const destination = await fixture(), turnId = randomUUID(), targetId = randomUUID(), sourceId = randomUUID();
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);
+    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,'Mary arrives.')", [turnId, ownerUserId, destination.campaignId]);
+    const evidence = { kind: "turn" as const, turnId, turnNumber: 1, narrationRevision: 0, sourceHash: sha256("Mary arrives."), paragraphId: "p1", quote: "Mary arrives." };
+    const payload: PortableCampaignCast = { formatVersion: 6, revision: 2, characters: [
+      { id: targetId, origin: { kind: "manual" }, firstObservedTurn: 0 }, { id: sourceId, origin: { kind: "manual" }, firstObservedTurn: 0 }
+    ], events: [
+      { id: randomUUID(), effectiveTurnNumber: 0, revision: 1, commands: [
+        { characterId: targetId, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } },
+        { characterId: sourceId, command: { kind: "create", name: "Mary", aliases: [], origin: { kind: "manual" } } }
+      ] },
+      { id: randomUUID(), effectiveTurnNumber: 1, revision: 2, commands: [{ observationId: randomUUID(), command: { kind: "observe", characterId: sourceId, field: "appearance.hair", value: "red", mode: "fact", speakerCharacterId: null, evidence, supersedesObservationId: null } }] }
+    ] };
+    await withTransaction(pool, client => importCampaignCast(client, destination, payload, { turns: new Map([[turnId, turnId]]), worlds: new Map(), assets: new Map() }));
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
+    const current = await repo.current(destination), target = current.characters.find(person => person.name === "Mara")!, source = current.characters.find(person => person.name === "Mary")!;
+    expect(target.profile["appearance.hair"]).toBeUndefined();
+    const preview = await repo.mergePreview!(destination, target.id, source.id);
+    expect(preview.fields.find(field => field.path === "appearance.hair")).toMatchObject({ target: null, source: "red", defaultChoice: "source" });
+    // Preview and commit agree: the commit succeeds and keeps the hair as the observation it was, not an R0 override.
+    const merged = await repo.merge!(destination, target.id, { expectedCastRevision: current.revision, expectedBoundary: current.boundary,
+      expectedCharacterRevision: target.revision, expectedSourceCharacterRevision: source.revision, sourceCharacterId: source.id,
+      reviewedAliases: ["Mary"], choices: {}, idempotencyKey: randomUUID() });
+    expect(merged.character.profile["appearance.hair"]).toBe("red");
+    expect(merged.character.fieldSources?.["appearance.hair"]).toBe("observation");
+    const archived = (await withTransaction(pool, client => exportCampaignCast(client, destination)))!;
+    expect(archived.events.flatMap(event => event.commands).some(item => item.command.kind === "override")).toBe(false);
+  });
+  it("previews and commits an ordinary merge of two pre-R0-shaped manual characters", async () => {
+    const scope = await fixture();
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
+    const initial = await repo.current(scope);
+    const target = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary,
+      idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: { "story.role": "Captain" } });
+    const source = await repo.create(scope, { expectedCastRevision: target.revision, expectedBoundary: target.boundary,
+      idempotencyKey: randomUUID(), name: "Mary", aliases: [], profile: { "state.location": "harbor" } });
+    const preview = await repo.mergePreview!(scope, target.character.id, source.character.id);
+    expect(preview.fields.find(field => field.path === "state.location")).toMatchObject({ target: null, source: "harbor", defaultChoice: "source" });
+    const current = await repo.current(scope);
+    const before = current.characters.find(person => person.id === target.character.id)!;
+    const merged = await repo.merge!(scope, target.character.id, { expectedCastRevision: current.revision, expectedBoundary: current.boundary,
+      expectedCharacterRevision: before.revision, expectedSourceCharacterRevision: source.character.revision, sourceCharacterId: source.character.id,
+      reviewedAliases: ["Mary"], choices: {}, idempotencyKey: randomUUID() });
+    expect(merged.character.profile).toMatchObject({ "story.role": "Captain", "state.location": "harbor" });
+    expect((await withTransaction(pool, client => exportCampaignCast(client, scope)))!.formatVersion).toBeLessThan(6);
+  });
+  it("reads R1-shaped override journal rows on state.status and appearance fields, and refuses them below format 6", async () => {
+    const destination = await fixture();
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);
+    const mara = randomUUID();
+    const payload = (formatVersion: number): PortableCampaignCast => ({ formatVersion, revision: 2,
+      characters: [{ id: mara, origin: { kind: "manual" }, firstObservedTurn: 0 }],
+      events: [
+        { id: randomUUID(), effectiveTurnNumber: 0, revision: 1, commands: [{ characterId: mara, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } }] },
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 2, commands: [
+          { command: { kind: "override", characterId: mara, field: "state.status", value: "missing" } },
+          { command: { kind: "override", characterId: mara, field: "appearance.eyes", value: "grey" } }] }
+      ] });
+    const maps = { turns: new Map<string, string>(), worlds: new Map<string, string>() };
+    await expect(withTransaction(pool, client => importCampaignCast(client, destination, payload(5), maps))).rejects.toThrow();
+    await withTransaction(pool, client => importCampaignCast(client, destination, payload(6), maps));
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const imported = (await repo.current(destination)).characters.find(person => person.name === "Mara")!;
+    expect(imported.profile).toMatchObject({ "state.status": "missing", "appearance.eyes": "grey" });
+    const detail = await repo.detail(destination, imported.id);
+    expect(detail.overrides.map(item => item.field).sort()).toEqual(["appearance.eyes", "state.status"]);
+    expect((await withTransaction(pool, client => exportCampaignCast(client, destination)))?.formatVersion).toBe(6);
+    // The HTTP writer still refuses a State Edit on a tracked-only field.
+    await expect(repo.edit(destination, imported.id, { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary,
+      expectedCharacterRevision: detail.character.revision, idempotencyKey: "r0-status-edit", setOverrides: { "state.status": "dead" } } as never)).rejects.toThrow();
+  });
+  it("keeps a legacy protagonist observe on a v5 field exporting as format 5", async () => {
+    const destination = await fixture(), turnId = randomUUID();
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);
+    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,'Mara arrives.')", [turnId, ownerUserId, destination.campaignId]);
+    const mara = randomUUID(), pov = randomUUID(), roleObservation = randomUUID(), retraction = randomUUID();
+    const evidence = { kind: "turn" as const, turnId, turnNumber: 1, narrationRevision: 0, sourceHash: sha256("Mara arrives."), paragraphId: "p1", quote: "Mara arrives." };
+    const observe = (observationId: string, characterId: string, field: "story.role" | "story.background", value: string) => ({ observationId,
+      command: { kind: "observe" as const, characterId, field, value, mode: "fact" as const, speakerCharacterId: null, evidence, supersedesObservationId: null } });
+    const payload: PortableCampaignCast = { formatVersion: 5, revision: 4,
+      characters: [{ id: mara, origin: { kind: "manual" }, firstObservedTurn: 0 }, { id: pov, origin: { kind: "protagonist", selectedCharacterId: null }, firstObservedTurn: 0 }],
+      events: [
+        { id: randomUUID(), effectiveTurnNumber: 0, revision: 1, commands: [{ characterId: mara, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } }] },
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 2, commands: [observe(roleObservation, mara, "story.role", "guide")] },
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 3, commands: [observe(randomUUID(), pov, "story.background", "orphan")] },
+        { id: retraction, effectiveTurnNumber: 1, revision: 4, commands: [{ command: { kind: "retract_observation", characterId: mara, observationId: roleObservation } }] }
+      ] };
+    await withTransaction(pool, client => importCampaignCast(client, destination, payload, { turns: new Map([[turnId, turnId]]), worlds: new Map<string, string>() }));
+    expect((await withTransaction(pool, client => exportCampaignCast(client, destination)))?.formatVersion).toBe(5);
   });
 });

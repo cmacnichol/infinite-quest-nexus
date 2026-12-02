@@ -1132,6 +1132,93 @@ integration("deterministic owner-wide System Archive export", () => {
     }
   });
 
+  it("emits a playable character photoAssetId only when the same version binds it as a world_version_asset", async () => {
+    const original = await pool.query<{ content: Record<string, unknown> }>("SELECT content FROM world_versions WHERE id=$1", [worldVersionId]);
+    const content = structuredClone(original.rows[0]!.content);
+    const base = { characterText: "Guide", campaignUse: "supporting", startingCastDefault: false, alwaysInContext: false, rpgStats: [], defaultTriggers: [] };
+    content.playableCharacters = [...(content.playableCharacters as unknown[]),
+      { ...base, id: "photo-bound", name: "Bound", photoAssetId: originals[1]!.id },
+      { ...base, id: "photo-cover-role", name: "Cover Role", photoAssetId: originals[0]!.id },
+      { ...base, id: "photo-unbound", name: "Unbound", photoAssetId: randomUUID() },
+      { ...base, id: "photo-null", name: "Null", photoAssetId: null }];
+    await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(content)]);
+    try {
+      const exported = await exportArchive();
+      const { zip } = await archiveText(exported.bytes);
+      const records = (await Promise.all(Object.values(zip.files)
+        .filter((entry) => entry.name.startsWith("records/world-versions/") && !entry.dir)
+        .map((entry) => entry.async("string"))))
+        .flatMap((entry) => entry.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as {
+          sourceId: string; record: { content: { playableCharacters: Record<string, unknown>[] } };
+        }));
+      const characters = new Map(records.find((record) => record.sourceId === worldVersionId)!.record.content.playableCharacters
+        .map((character) => [character.id, character]));
+      expect(characters.get("photo-bound")).toMatchObject({ photoAssetId: originals[1]!.id });
+      for (const id of ["photo-cover-role", "photo-unbound", "photo-null"]) expect(characters.get(id)).not.toHaveProperty("photoAssetId");
+    } finally {
+      await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(original.rows[0]!.content)]);
+    }
+  });
+
+  async function exportedCampaignRecords(bytes: Buffer): Promise<Map<string, { characterSnapshot: Record<string, unknown> | null }>> {
+    const { zip } = await archiveText(bytes);
+    const lines = (await Promise.all(Object.values(zip.files)
+      .filter((entry) => entry.name.startsWith("records/campaigns/") && !entry.dir)
+      .map((entry) => entry.async("string")))).flatMap((entry) => entry.trim().split("\n").filter(Boolean));
+    return new Map(lines.map((line) => JSON.parse(line) as { sourceId: string; record: { characterSnapshot: Record<string, unknown> | null } })
+      .map((envelope) => [envelope.sourceId, envelope.record]));
+  }
+
+  it("exports a bound selected character photo and omits an unbound one without failing the backup", async () => {
+    const original = await pool.query<{ character_snapshot: Record<string, unknown> }>(
+      "SELECT character_snapshot FROM campaigns WHERE id=$1", [campaignId]);
+    try {
+      await pool.query("UPDATE campaigns SET character_snapshot=$2::jsonb WHERE id=$1", [campaignId,
+        JSON.stringify({ ...original.rows[0]!.character_snapshot, photoAssetId: originals[1]!.id })]);
+      const bound = await exportArchive();
+      expect((await exportedCampaignRecords(bound.bytes)).get(campaignId)?.characterSnapshot).toMatchObject({ photoAssetId: originals[1]!.id });
+      await expect(withStagedArchive(bound.bytes, limits,
+        (staged) => inspectSystemArchiveForPreview(staged, limits))).resolves.toMatchObject({ recordsByDomain: { campaigns: 1 } });
+      await pool.query("UPDATE campaigns SET character_snapshot=$2::jsonb WHERE id=$1", [campaignId,
+        JSON.stringify({ ...original.rows[0]!.character_snapshot, photoAssetId: randomUUID() })]);
+      const unbound = await exportArchive();
+      const snapshot = (await exportedCampaignRecords(unbound.bytes)).get(campaignId)?.characterSnapshot;
+      expect(snapshot).toMatchObject({ id: "avery" });
+      expect(snapshot).not.toHaveProperty("photoAssetId");
+      await expect(withStagedArchive(unbound.bytes, limits,
+        (staged) => inspectSystemArchiveForPreview(staged, limits))).resolves.toMatchObject({ recordsByDomain: { campaigns: 1 } });
+    } finally {
+      await pool.query("UPDATE campaigns SET character_snapshot=$2::jsonb WHERE id=$1", [campaignId, JSON.stringify(original.rows[0]!.character_snapshot)]);
+    }
+  });
+
+  it("exports a transferred campaign whose selected character photo remains bound in the source world", async () => {
+    // A transfer clones the campaign into the target world; the clone keeps the character's source world.
+    const targetWorld = randomUUID();
+    const targetVersion = randomUUID();
+    const transferred = randomUUID();
+    const original = await pool.query<{ character_snapshot: Record<string, unknown> }>(
+      "SELECT character_snapshot FROM campaigns WHERE id=$1", [campaignId]);
+    const source = await pool.query<{ content: Record<string, unknown> }>("SELECT content FROM world_versions WHERE id=$1", [worldVersionId]);
+    try {
+      await pool.query("INSERT INTO worlds (id,owner_user_id,title,status) VALUES ($1,$2,'Transfer target','active')", [targetWorld, ownerUserId]);
+      const targetContent = { ...source.rows[0]!.content, assets: [] };
+      await pool.query("INSERT INTO world_versions (id,world_id,owner_user_id,version_number,content,release_notes) VALUES ($1,$2,$3,1,$4::jsonb,'')",
+        [targetVersion, targetWorld, ownerUserId, JSON.stringify(targetContent)]);
+      await pool.query(`INSERT INTO campaigns (id,owner_user_id,world_version_id,title,selected_character_id,selected_character_world_id,character_snapshot)
+        VALUES ($1,$2,$3,'Transferred campaign','avery',$4,$5::jsonb)`,
+        [transferred, ownerUserId, targetVersion, worldId, JSON.stringify({ ...original.rows[0]!.character_snapshot, photoAssetId: originals[1]!.id })]);
+      const exported = await exportArchive();
+      expect((await exportedCampaignRecords(exported.bytes)).get(transferred)?.characterSnapshot).toMatchObject({ photoAssetId: originals[1]!.id });
+      await expect(withStagedArchive(exported.bytes, limits,
+        (staged) => inspectSystemArchiveForPreview(staged, limits))).resolves.toMatchObject({ recordsByDomain: { campaigns: 2 } });
+    } finally {
+      await pool.query("DELETE FROM campaigns WHERE id=$1", [transferred]);
+      await pool.query("DELETE FROM world_versions WHERE id=$1", [targetVersion]);
+      await pool.query("DELETE FROM worlds WHERE id=$1", [targetWorld]);
+    }
+  });
+
   it("normalizes legacy character profiles consistently with their edit history", async () => {
     const originalCampaign = await pool.query<{
       character_snapshot: unknown;
@@ -2980,6 +3067,7 @@ integration("deterministic owner-wide System Archive export", () => {
     const worldId = randomUUID();
     const priorVersionId = randomUUID();
     const versionId = randomUUID();
+    const restoredPhotoId = randomUUID();
     const campaignId = randomUUID();
     const turnId = randomUUID();
     const correctionIds = [randomUUID(), randomUUID()];
@@ -3007,6 +3095,7 @@ integration("deterministic owner-wide System Archive export", () => {
       id: "restored-hero",
       name: "Avery",
       characterText: "Avery opens the gate between installations.",
+      photoAssetId: restoredPhotoId,
       profile: restoredProfile.profile,
       rpgStats: [],
       defaultTriggers: [],
@@ -3114,7 +3203,7 @@ integration("deterministic owner-wide System Archive export", () => {
           content: {
             schemaVersion: 1,
             world: { title: "Restored World", genre: "Fantasy", tone: "Hopeful", premise: "Return.", backgroundStory: "", firstAction: "Begin.", rules: "" },
-            playableCharacters: [restoredWorldCharacter], entities: [{ id: "original-entity", name: "Old name", kind: "npc", description: "Lore", tags: [], facts: [], linkedCharacterId: restoredSnapshot.id }], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [],
+            playableCharacters: [restoredWorldCharacter], entities: [{ id: "original-entity", name: "Old name", kind: "npc", description: "Lore", tags: [], facts: [], linkedCharacterId: restoredSnapshot.id }], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [{ assetId: restoredPhotoId, role: "world_version_asset" }],
             defaults: { selectedCharacterId: restoredSnapshot.id, initialLocation: "" },
           },
           contentFingerprint: null, releaseNotes: "", createdFromRevision: null, publishedAt: "2026-08-25T12:00:00.000Z",
@@ -3342,6 +3431,14 @@ integration("deterministic owner-wide System Archive export", () => {
         },
       }),
     ];
+
+    // Import keeps validating every snapshot photo it receives: one the archive does not bind is refused atomically.
+    const unboundRecords = records.map((envelope) => envelope.domain === "campaigns"
+      ? { ...envelope, record: { ...envelope.record, characterSnapshot: { ...restoredSnapshot, photoAssetId: randomUUID() } } } as SystemRecordEnvelope
+      : envelope);
+    await expect(imports.withAtomicImport(owner, { destination, ignore: {} }, async (transaction) => {
+      await transaction.insertLogicalDomains(unboundRecords);
+    })).rejects.toMatchObject({ statusCode: 400, message: "Campaign character photo is not bound to its world version." });
 
     await imports.withAtomicImport(owner, { destination, ignore: {} }, async (transaction) => {
       await transaction.insertLogicalDomains(records);

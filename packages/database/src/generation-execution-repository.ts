@@ -73,6 +73,7 @@ import {
 } from "../../contracts/src/memory.js";
 import type { PromptSnapshot } from "../../contracts/src/prompt-library.js";
 import {
+  generationPolicyRequiresProtocolUpgrade,
   generationPolicySnapshotSchema,
   type GenerationPolicySnapshot
 } from "../../contracts/src/campaign-generation-policy.js";
@@ -1992,16 +1993,22 @@ export function createPostgresGenerationExecutionRepository(
         if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
         return null;
       }
-      if (row.generation_policy !== null && !generationPolicySnapshotSchema.safeParse(row.generation_policy).success) {
+      const parsedPolicy = row.generation_policy === null ? null : generationPolicySnapshotSchema.safeParse(row.generation_policy);
+      // A newer Story Direction protocol (story-only-v2) is readable but must not be executed by this build.
+      const policyNeedsUpgrade = parsedPolicy?.success === true && generationPolicyRequiresProtocolUpgrade(parsedPolicy.data);
+      if (parsedPolicy !== null && (!parsedPolicy.success || policyNeedsUpgrade)) {
         const transition = await client.query<{ id: string }>(
           `UPDATE generation_jobs
               SET status = 'recoverable', error_code = 'generation_checkpoint_incompatible',
-                  error_message = 'Saved generation policy is invalid.',
+                  error_message = $5,
                   recovery_metadata = recovery_metadata || $4::jsonb,
                   lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
             WHERE id = $1 AND owner_user_id = $2 AND lease_owner = $3
               AND status = 'assessing' AND lease_expires_at > now() RETURNING id`,
-          [row.id, row.owner_user_id, request.workerId, json({ reason: "generation_policy_invalid" })]
+          [row.id, row.owner_user_id, request.workerId, json(policyNeedsUpgrade
+            ? { reason: "generation_policy_invalid", diagnostic: { code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue" } }
+            : { reason: "generation_policy_invalid" }),
+          policyNeedsUpgrade ? "Saved generation policy requires a newer protocol." : "Saved generation policy is invalid."]
         );
         if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
         return null;

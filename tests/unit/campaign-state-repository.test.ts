@@ -87,7 +87,7 @@ describe("campaign reload provider failure evidence", () => {
     const row = {
       id: scope.campaignId, title: "Campaign", activeTurnNumber: 1,
       worldVersionId: "00000000-0000-4000-8000-000000000003", storyLengthProfile: "standard",
-      storyContextBudgetTokens: 32000, turnControlStyle: "flexible_action", updatedAt: "2026-10-03T15:00:00.000Z",
+      storyContextBudgetTokens: 32000, turnControlStyle: "flexible_action", characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false, updatedAt: "2026-10-03T15:00:00.000Z",
       selectedCharacterId: null, characterSnapshot: null, characterProfile: null, characterProfileRevision: 0,
       status: "active", worldId: "00000000-0000-4000-8000-000000000004", worldTitle: "World", worldVersionNumber: 1,
       worldContent: {}, legacySettings: {}, trackers: [], rpgStats: [], eventTriggers: [],

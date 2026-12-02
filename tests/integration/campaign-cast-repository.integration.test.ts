@@ -520,14 +520,18 @@ integration("campaign cast PostgreSQL foundation", () => {
   it("retains protagonist observations through export without editing its existing profile", async () => {
     const source = await fixture(), destination = await fixture(), narration = "Iven wears a red coat.";
     for (const f of [source, destination]) await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.evidence.turnId, narration]);
+    await pool.query("UPDATE campaigns SET character_profile=$2 WHERE id=$1", [source.scope.campaignId, JSON.stringify({ name: "Iven", profile: { story: { role: "courier", goals: "Find home" } } })]);
     const repo = createPostgresCampaignCastRepository(pool);
     const before = await repo.initialize(source.scope), protagonist = before.characters[0]!;
+    expect(protagonist.profile).toMatchObject({ "story.role": "courier", "story.goals": "Find home" });
+    expect(protagonist.fieldSources).toBeUndefined();
     await repo.applyBatch(source.scope, { boundary: source.boundary, idempotencyKey: "protagonist-evidence", commands: [{
       kind: "observe", characterId: protagonist.id, field: "state.clothing", value: "red coat", mode: "fact", speakerCharacterId: null,
       evidence: { ...source.evidence, quote: narration, sourceHash: sha256(narration) }, supersedesObservationId: null
     }] });
     const after = await repo.detail(source.scope, protagonist.id);
-    expect(after.character.profile).toEqual(protagonist.profile);
+    expect(after.character.profile).toEqual({ ...protagonist.profile, "state.clothing": "red coat" });
+    expect(after.character.fieldSources).toMatchObject({ "state.clothing": "observation" });
     expect(after.character.lastObservedTurn).toBe(1);
     expect(after.observations[0]?.value).toBe("red coat");
     await expect(repo.applyBatch(source.scope, { boundary: source.boundary, idempotencyKey: "forbidden-protagonist-edit", commands: [{
@@ -539,7 +543,7 @@ integration("campaign cast PostgreSQL foundation", () => {
     });
     const restored = (await repo.current(destination.scope)).characters[0]!;
     expect(restored.id).not.toBe(protagonist.id);
-    expect(restored.profile).toEqual(protagonist.profile);
+    expect(restored.profile).toMatchObject({ "story.role": "courier", "state.clothing": "red coat" });
     expect((await repo.detail(destination.scope, restored.id)).observations[0]?.value).toBe("red coat");
   });
 

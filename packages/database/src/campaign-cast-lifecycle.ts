@@ -6,6 +6,7 @@ import { rebuildCastWithClient } from "./campaign-cast-repository.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import { reconcileCastDiscoveryBoundary } from "./campaign-cast-job-repository.js";
 import { cancelCastScansWithClient } from "./campaign-cast-backfill-repository.js";
+import { copyCastPhotos } from "./campaign-cast-photo-repository.js";
 
 export async function applyCastBoundaryChange(client: DatabaseClient, scope: CastScope,
   boundary: { turnNumber: number; changeKey: string }): Promise<void> {
@@ -45,9 +46,9 @@ export async function applyCastBoundaryChange(client: DatabaseClient, scope: Cas
 
 /** Copy only retained authority, using explicit mappings supplied by the caller. */
 export async function copyCampaignCast(client: DatabaseClient, source: CastScope, destination: CastScope,
-  throughTurn: number, turnIds: ReadonlyMap<string, string>, crossWorld = false): Promise<void> {
+  throughTurn: number, turnIds: ReadonlyMap<string, string>, crossWorld = false): Promise<{ characterIds: ReadonlyMap<string, string> }> {
   const state = (await client.query("SELECT revision,coverage_start_turn FROM campaign_cast_state WHERE campaign_id=$1 AND owner_user_id=$2", [source.campaignId, source.ownerUserId])).rows[0];
-  if (!state) return;
+  if (!state) return { characterIds: new Map() };
   await rebuildCastWithClient(client, source, throughTurn);
   // Keep historical identities used by claims even when their introduction no
   // longer makes them visible in the current cast projection.
@@ -80,6 +81,7 @@ export async function copyCampaignCast(client: DatabaseClient, source: CastScope
       ? { kind: "historical_world", sourceWorldVersionId: evidence.worldVersionId, sourcePath: evidence.sourcePath } : evidence,
     turnEvidence: evidence => evidence.invalidated || !turnIds.has(evidence.turnId)
       ? { ...evidence, invalidated: true } : { ...evidence, turnId: turnIds.get(evidence.turnId)! },
+    asset: id => id, // Branches and transfers retain the same owner-scoped assets.
     invalidReference: field => new Error(`Invalid retained cast reference: ${field}`)
   };
   const translator = createCastReferenceTranslator({ characters: characterIds, events: eventIds, observations: observationIds, turns: turnIds }, rules);
@@ -137,4 +139,23 @@ export async function copyCampaignCast(client: DatabaseClient, source: CastScope
       mapped.speakerCharacterId, JSON.stringify(mapped.evidence), mapped.supersedesObservationId]);
   }
   await rebuildCastWithClient(client, destination);
+  await copyCastPhotos(client, source, destination, characterIds);
+  return { characterIds };
+}
+
+/** Carry each copied turn's Point-of-View Character through the copied cast; unmapped or null stays null. */
+export async function copyTurnPovCharacters(client: DatabaseClient, source: CastScope, destination: CastScope,
+  turnIds: ReadonlyMap<string, string>, characterIds: ReadonlyMap<string, string>): Promise<void> {
+  if (!turnIds.size || !characterIds.size) return;
+  const rows = (await client.query<{ id: string; povCharacterId: string }>(
+    `SELECT id,pov_character_id AS "povCharacterId" FROM turns
+      WHERE campaign_id=$1 AND owner_user_id=$2 AND pov_character_id IS NOT NULL AND id = ANY($3::uuid[])`,
+    [source.campaignId, source.ownerUserId, [...turnIds.keys()]])).rows;
+  for (const row of rows) {
+    const mappedCharacter = characterIds.get(row.povCharacterId);
+    const mappedTurn = turnIds.get(row.id);
+    if (!mappedCharacter || !mappedTurn) continue;
+    await client.query("UPDATE turns SET pov_character_id=$1 WHERE id=$2 AND campaign_id=$3 AND owner_user_id=$4",
+      [mappedCharacter, mappedTurn, destination.campaignId, destination.ownerUserId]);
+  }
 }

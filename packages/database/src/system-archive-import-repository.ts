@@ -28,7 +28,8 @@ import { validateWorldSourceMaterialForContent } from "../../domain/src/source-a
 import { validateWorldCharacterLinks, worldContentSchema } from "../../contracts/src/world-library.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
-import { portableCastReferences, type PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
+import { importCastPhotos } from "./campaign-cast-photo-repository.js";
+import { portableCastReferences, portableCastReceiptAssetIds, type PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
 
 export type SystemImportDestinationFingerprint = Readonly<{
   initialOwnerId: string;
@@ -805,6 +806,18 @@ async function insertLogicalRecord(
       return true;
     }
     case "campaigns": {
+      const photoAssetId = envelope.record.characterSnapshot?.photoAssetId;
+      if (photoAssetId) {
+        const binding = await database.query(
+          `SELECT 1 FROM world_versions version JOIN world_versions origin
+              ON origin.owner_user_id=version.owner_user_id AND origin.world_id=COALESCE($4::uuid,version.world_id)
+            WHERE version.id=$1 AND version.owner_user_id=$2
+              AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(origin.content->'assets','[]'::jsonb)) asset
+                WHERE asset->>'role'='world_version_asset' AND asset->>'assetId'=$3)`,
+          [envelope.record.worldVersionId, ownerUserId, photoAssetId,
+            "selectedCharacterWorldId" in envelope.record ? envelope.record.selectedCharacterWorldId : null]);
+        if (!binding.rows.length) throw repositoryError("Campaign character photo is not bound to its world version.", 400);
+      }
       if (isV2Envelope(envelope)) {
         const { record } = envelope;
         await requireLogicalMutation(database.query(
@@ -812,9 +825,10 @@ async function insertLogicalRecord(
              id,owner_user_id,world_version_id,title,status,active_turn_number,
              legacy_settings,text_provider_profile_id,image_provider_profile_id,
              story_length_profile,turn_control_style,selected_character_id,character_snapshot,
-             character_profile,character_profile_revision,created_at,updated_at,first_appearance_eligible,selected_character_world_id
+             character_profile,character_profile_revision,created_at,updated_at,first_appearance_eligible,selected_character_world_id,
+             character_tracking,auto_flesh_out_new_characters,auto_photo_new_characters
            ) VALUES (
-             $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16,$17,$18,$19
+             $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,$22
            )`,
           [
             record.sourceId,
@@ -835,7 +849,10 @@ async function insertLogicalRecord(
             record.createdAt,
             record.updatedAt,
             "firstAppearanceEligible" in record && record.firstAppearanceEligible === true,
-            "selectedCharacterWorldId" in record ? record.selectedCharacterWorldId : null
+            "selectedCharacterWorldId" in record ? record.selectedCharacterWorldId : null,
+            record.characterSettings?.characterTracking ?? null,
+            record.characterSettings?.autoFleshOutNewCharacters ?? false,
+            record.characterSettings?.autoPhotoNewCharacters ?? false
           ]
         ), envelope.domain);
         return true;
@@ -2419,6 +2436,9 @@ export function createPostgresSystemArchiveImportRepository(
       const pendingIllustrations: SystemIllustrationEnvelope[] = [];
       const pendingWorldForks: PendingWorldFork[] = [];
       const pendingCanonicalSupersessions: PendingCanonicalSupersession[] = [];
+      const pendingCast: { campaignId: string; cast: PortableCampaignCast }[] = [];
+      const pendingCastPhotos: { campaignId: string; photos: unknown }[] = [];
+      const pendingTurnPov: { turnId: string; campaignId: string; povCharacterId: string }[] = [];
       const restoredPromptIds = new Set<string>();
       const restoredIllustrationIds = new Set<string>();
       const expectedCounts = emptyDomainCounts();
@@ -2553,6 +2573,34 @@ export function createPostgresSystemArchiveImportRepository(
               throw repositoryError("System Archive canonical-fact supersession did not restore exactly once.", 400);
             }
           }
+          // Cast needs every turn, and turn point-of-view ids need the cast id map, so both wait for all domains.
+          const castCharacterIds = new Map<string, ReadonlyMap<string, string>>();
+          for (const entry of pendingCast.splice(0)) {
+            const references = portableCastReferences(entry.cast);
+            const receiptAssets = portableCastReceiptAssetIds(entry.cast);
+            // Receipt assets are checked against the destination like cast photo links: a per-domain restore may
+            // restore its asset files outside this transaction, so the in-transaction asset set is not authoritative.
+            const present = new Set((await client.query<{ id: string }>("SELECT id FROM assets WHERE owner_user_id=$1 AND id=ANY($2::uuid[])",
+              [owner.ownerUserId, receiptAssets])).rows.map(row => row.id));
+            if (receiptAssets.some(id => !present.has(id))) throw repositoryError("System Archive cast receipt asset is not in the archive.", 400);
+            const imported = await importCampaignCast(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.cast,
+              { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])), assets: new Map(receiptAssets.map(id => [id, id])) });
+            castCharacterIds.set(entry.campaignId, imported.characterIds);
+          }
+          for (const entry of pendingCastPhotos.splice(0)) {
+            const assetsToCheck = (entry.photos as { photos: { assetId: string }[] }).photos.map((photo) => photo.assetId);
+            const present = new Set((await client.query<{ id: string }>("SELECT id FROM assets WHERE owner_user_id=$1 AND id=ANY($2::uuid[])",
+              [owner.ownerUserId, assetsToCheck])).rows.map((row) => row.id));
+            if (assetsToCheck.some((id) => !present.has(id))) throw repositoryError("System Archive cast photo asset is not in the archive.", 400);
+            await importCastPhotos(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.photos,
+              { characters: castCharacterIds.get(entry.campaignId) ?? new Map(), assets: new Map(assetsToCheck.map((id) => [id, id])) });
+          }
+          for (const entry of pendingTurnPov.splice(0)) {
+            const mappedCharacter = castCharacterIds.get(entry.campaignId)?.get(entry.povCharacterId);
+            if (!mappedCharacter) throw repositoryError("System Archive turn point-of-view character is not in the campaign cast.", 400);
+            await client.query("UPDATE turns SET pov_character_id=$1 WHERE id=$2 AND campaign_id=$3 AND owner_user_id=$4",
+              [mappedCharacter, entry.turnId, entry.campaignId, owner.ownerUserId]);
+          }
         };
         const reconcileLogicalCounts = () => {
           for (const domain of SYSTEM_ARCHIVE_DOMAINS) {
@@ -2568,7 +2616,6 @@ export function createPostgresSystemArchiveImportRepository(
         const transaction: SystemArchiveAtomicImportTransaction = {
           database: client,
           async insertLogicalDomains(records) {
-            const pendingCast: { campaignId: string; cast: PortableCampaignCast }[] = [];
             if (reportRecorded) {
               throw repositoryError("System Archive authority cannot change after its Import Report.", 409);
             }
@@ -2622,15 +2669,15 @@ export function createPostgresSystemArchiveImportRepository(
               if ("campaignId" in envelope.record && envelope.record.campaignId) {
                 campaignIds.add(envelope.record.campaignId);
               }
+              if (envelope.domain === "turns" && typeof envelope.record.povCharacterId === "string") {
+                pendingTurnPov.push({ turnId: envelope.record.sourceId, campaignId: envelope.record.campaignId,
+                  povCharacterId: envelope.record.povCharacterId });
+              }
               if (envelope.domain === "campaigns") {
                 campaignIds.add(envelope.record.sourceId);
                 if (envelope.record.cast) pendingCast.push({ campaignId: envelope.record.sourceId, cast: envelope.record.cast });
+                if (envelope.record.castPhotos) pendingCastPhotos.push({ campaignId: envelope.record.sourceId, photos: envelope.record.castPhotos });
               }
-            }
-            for (const entry of pendingCast) {
-              const references = portableCastReferences(entry.cast);
-              await importCampaignCast(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.cast,
-                { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])) });
             }
             return Object.freeze({
               recordsByDomain: Object.freeze({ ...persistedCounts }),

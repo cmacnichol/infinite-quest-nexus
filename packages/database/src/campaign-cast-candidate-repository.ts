@@ -71,23 +71,27 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
             [person.name, ...person.aliases].some(name => normalizeEntityTerm(name) === normalizeEntityTerm(row.proposal.name))) : [];
           const suggested = exactMatches.length === 1 && !exactMatches[0]!.ignored && !exactMatches[0]!.removed
             && (!row.proposal.existingCharacterId || row.proposal.existingCharacterId === exactMatches[0]!.id) ? exactMatches[0]!.id : undefined;
-          const canAccept = (item: NonNullable<typeof pending>[number]) => {
-            const observation = row.proposal.observations[item.index], source = castDiscoverySourceSchema.parse(row.source);
-            return Boolean(currentCharacter) && currentCharacter?.origin.kind !== "protagonist" && !(currentCharacter?.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field)) && canAcceptReviewedCastObservation(source, row.effective_narration, observation, item.reason)
-              && notRetracted({ kind: "observe", characterId: currentCharacter!.id, field: observation.field, value: observation.value,
-                mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: source.turnId,
-                  turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash,
-                  paragraphId: observation.paragraphId, quote: observation.quote } });
-          };
+          const details = pending?.map(item => {
+            const observation = row.proposal.observations[item.index];
+            const source = castDiscoverySourceSchema.parse(row.source);
+            const writable = castFieldSchema.safeParse(observation.field).success
+              && Boolean(currentCharacter) && currentCharacter?.origin.kind !== "protagonist"
+              && !(currentCharacter?.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field));
+            const eligible = writable && canAcceptReviewedCastObservation(source, row.effective_narration, observation, item.reason);
+            const canAccept = eligible && notRetracted({ kind: "observe", characterId: currentCharacter!.id, field: observation.field, value: observation.value,
+              mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: source.turnId,
+                turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash,
+                paragraphId: observation.paragraphId, quote: observation.quote } });
+            const allowedActions = ["dismiss", ...(writable ? ["confirm"] : []), ...(canAccept ? ["accept"] : [])];
+            return { observationIndex: item.index, field: observation.field, value: observation.value, quote: observation.quote,
+              reason: item.reason, allowedActions, ...(query.view === "review" ? { canAcceptObservation: canAccept,
+                ...(!canAccept ? { acceptDisabledReason: eligible ? "retracted_source" : "source_not_eligible" } : {}) } : {}),
+              sourceHash: row.source.sourceHash };
+          });
           return { id: row.id, reason: row.reason, reviewRevision,
             ...(!saved ? { reviewDetails: row.proposal.observations.flatMap((observation: any, observationIndex: number) => isReviewDismissed(active, row.source, { kind: "detail", proposal: row.proposal, observation }) ? [] : [{ observationIndex, observation }]) } : {}), ...(suggested ? { suggestedCharacterId: suggested } : {}),
             proposal: { ...row.proposal, existingCharacterId: effective(row.proposal.existingCharacterId) ?? null, ...(pending ? { observations: pending.map(item => row.proposal.observations[item.index]) } : {}) },
-            ...(saved ? { resolvedCharacterId: effective(saved.character.id), details: pending?.map(item => ({ observationIndex: item.index,
-              field: row.proposal.observations[item.index].field, value: row.proposal.observations[item.index].value,
-              quote: row.proposal.observations[item.index].quote, reason: item.reason,
-              allowedActions: currentCharacter?.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(row.proposal.observations[item.index].field)
-                ? ["dismiss"] : currentCharacter?.origin.kind === "protagonist" ? ["dismiss"]
-                : ["dismiss", "confirm", ...(canAccept(item) ? ["accept"] : [])], ...(query.view === "review" ? { canAcceptObservation: canAccept(item), ...(!canAccept(item) ? { acceptDisabledReason: canAcceptReviewedCastObservation(castDiscoverySourceSchema.parse(row.source), row.effective_narration, row.proposal.observations[item.index], item.reason) && Boolean(currentCharacter) && currentCharacter?.origin.kind !== "protagonist" && !(currentCharacter?.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(row.proposal.observations[item.index].field)) ? "retracted_source" : "source_not_eligible" } : {}) } : {}), sourceHash: row.source.sourceHash })) ?? [] } : {}),
+            ...(saved ? { resolvedCharacterId: effective(saved.character.id), details: details ?? [] } : {}),
             source: { turnId: row.source.turnId, turnNumber: row.source.turnNumber, narrationRevision: row.source.narrationRevision, ...(query.view === "review" ? { sourceHash: row.source.sourceHash } : {}) } };
         });
         return castCandidateListSchema.parse({ revision: cast.revision, boundary: cast.boundary, candidates,
@@ -136,7 +140,11 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           observation: row.proposal.observations[request.observationIndex] })) throw new CampaignCastError("cast_invalid_request");
         if ((await client.query("SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2 AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1", [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
         const observation = row.proposal.observations[request.observationIndex];
-        if (isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
+        // Fields R0 itself writes keep their old refusal, dismissal included. A newer tracked field can only be
+        // dismissed here: R0 cannot confirm it, and refusing dismissal too would leave a rollback inbox stuck.
+        const r0Field = castFieldSchema.safeParse(observation.field).success;
+        if (request.action !== "dismiss" && !r0Field) throw new CampaignCastError("cast_invalid_request");
+        if (r0Field && isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
         if (character.originProfile && request.action !== "dismiss" && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
         if (request.action === "dismiss") {
           const result = reviewCastDetailResultSchema.parse({ character, revision: cast.revision, boundary: cast.boundary, candidateId: id,

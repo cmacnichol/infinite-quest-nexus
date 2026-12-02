@@ -26,6 +26,7 @@ import type {
 import type { OwnerScope } from "../../application/src/generation/types.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { exportCampaignCast } from "./campaign-cast-portability.js";
+import { exportCastPhotos } from "./campaign-cast-photo-repository.js";
 
 type ExportRepositoryOptions = Readonly<{
   pageSize?: number;
@@ -361,6 +362,10 @@ function projectWorldContent(value: unknown): Record<string, unknown> {
   const world = pick(content.world, [
     "title", "genre", "tone", "premise", "backgroundStory", "firstAction", "rules",
   ], "System Archive world overview");
+  // R0 carries a character photo only when this content binds it as a world_version_asset; otherwise the key is omitted.
+  const boundPhotoAssetIds = new Set((Array.isArray(content.assets) ? content.assets : []).flatMap((asset: unknown) =>
+    typeof asset === "object" && asset !== null && (asset as Record<string, unknown>).role === "world_version_asset"
+      && typeof (asset as Record<string, unknown>).assetId === "string" ? [(asset as Record<string, unknown>).assetId as string] : []));
   const playableCharacters = content.playableCharacters.map((candidate) => {
     const character = objectValue(candidate, "System Archive playable character");
     const projected: Record<string, unknown> = {
@@ -390,6 +395,9 @@ function projectWorldContent(value: unknown): Record<string, unknown> {
         ], "System Archive character appearance"),
         unclassifiedNotes: profile.unclassifiedNotes,
       };
+    }
+    if (typeof character.photoAssetId === "string" && boundPhotoAssetIds.has(character.photoAssetId)) {
+      projected.photoAssetId = character.photoAssetId;
     }
     return projected;
   });
@@ -692,7 +700,18 @@ const DOMAIN_SQL = {
                    ELSE 'Action' END
                ),
                'selectedCharacterId',campaign.selected_character_id,
-               'characterSnapshot',campaign.character_snapshot,
+               -- A snapshot photo travels only while bound in the selected character's world. An unbound one is
+               -- omitted from this campaign's record instead of failing the owner's whole backup.
+               'characterSnapshot',CASE
+                 WHEN campaign.character_snapshot->>'photoAssetId' IS NULL OR EXISTS (
+                   SELECT 1 FROM world_versions version
+                     JOIN world_versions origin ON origin.owner_user_id=version.owner_user_id
+                      AND origin.world_id=COALESCE(campaign.selected_character_world_id,version.world_id)
+                     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(origin.content->'assets','[]'::jsonb)) asset
+                    WHERE version.id=campaign.world_version_id AND version.owner_user_id=campaign.owner_user_id
+                      AND asset->>'role'='world_version_asset' AND asset->>'assetId'=campaign.character_snapshot->>'photoAssetId')
+                 THEN campaign.character_snapshot
+                 ELSE campaign.character_snapshot - 'photoAssetId' END,
                'characterProfile',campaign.character_profile,
                'characterProfileRevision',campaign.character_profile_revision,
                'campaignRecordVersion',4,'firstAppearanceEligible',campaign.first_appearance_eligible,
@@ -706,7 +725,14 @@ const DOMAIN_SQL = {
                  'generationPolicyVersion',1,
                  'legacySettings',campaign.legacy_settings
                )
-             )
+             ) || CASE
+               WHEN campaign.character_tracking IS NOT NULL OR campaign.auto_flesh_out_new_characters OR campaign.auto_photo_new_characters
+               THEN jsonb_build_object('characterSettings',jsonb_build_object(
+                 'characterTracking',campaign.character_tracking,
+                 'autoFleshOutNewCharacters',campaign.auto_flesh_out_new_characters,
+                 'autoPhotoNewCharacters',campaign.auto_photo_new_characters
+               ))
+               ELSE '{}'::jsonb END
            ) AS envelope
       FROM campaigns campaign
      WHERE campaign.owner_user_id=$1`,
@@ -730,7 +756,9 @@ const DOMAIN_SQL = {
                  'createdAt',turn_row.created_at,'inputMode',turn_row.input_mode,
                  'inputModeSource',turn_row.input_mode_source
                )
-             )
+             ) || CASE WHEN turn_row.pov_character_id IS NOT NULL
+                       THEN jsonb_build_object('povCharacterId',turn_row.pov_character_id)
+                       ELSE '{}'::jsonb END
            ) AS envelope
       FROM turns turn_row
      WHERE turn_row.owner_user_id=$1`,
@@ -1134,7 +1162,8 @@ async function* streamDomain(
       if (domain === "campaigns") {
         const source = candidate as { sourceId: string; record: Record<string, unknown> };
         const cast = await exportCampaignCast(client, { ownerUserId, campaignId: source.sourceId });
-        if (cast) candidate = { ...source, record: { ...source.record, cast } };
+        const castPhotos = cast ? await exportCastPhotos(client, { ownerUserId, campaignId: source.sourceId }) : undefined;
+        if (cast) candidate = { ...source, record: { ...source.record, cast, ...(castPhotos ? { castPhotos } : {}) } };
       }
       const envelope = parseEnvelope(domain, candidate);
       if (skipping) {

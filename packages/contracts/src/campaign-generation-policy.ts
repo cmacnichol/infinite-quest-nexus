@@ -13,6 +13,17 @@ export const historicalCampaignTurnControlStyleSchema = z.enum([
   "flexible_scene"
 ]);
 
+/** v2 is read-only until the release that first writes it; every writer still emits v1. */
+export const storyOnlyProtocolVersionSchema = z.enum(["story-only-v1", "story-only-v2"]);
+
+/** The only Story Direction protocol this build can execute. v2 snapshots are read but never run. */
+export const EXECUTABLE_STORY_ONLY_PROTOCOL_VERSION = "story-only-v1" as const;
+
+/** True when a parsed job snapshot was frozen under a Story Direction protocol this build reads but must not execute. */
+export function generationPolicyRequiresProtocolUpgrade(policy: { playMode: string; protocolVersion?: string | null }): boolean {
+  return policy.playMode === "story_only" && policy.protocolVersion !== EXECUTABLE_STORY_ONLY_PROTOCOL_VERSION;
+}
+
 export const storyOnlyPromptSnapshotSchema = z.object({
   systemSupplement: z.string(),
   systemSupplementHash: z.string(),
@@ -30,7 +41,7 @@ export const generationPolicySnapshotSchema = z.discriminatedUnion("playMode", [
     version: z.literal(1),
     playMode: z.literal("story_only"),
     turnControlStyle: z.literal("flexible_scene"),
-    protocolVersion: z.literal("story-only-v1"),
+    protocolVersion: storyOnlyProtocolVersionSchema,
     prompts: storyOnlyPromptSnapshotSchema
   }).strict()
 ]);
@@ -51,7 +62,7 @@ export const portableAcceptedGenerationPolicyProvenanceSchema = z.union([
     version: z.literal(1),
     playMode: z.literal("story_only"),
     turnControlStyle: z.literal("flexible_scene"),
-    protocolVersion: z.literal("story-only-v1")
+    protocolVersion: storyOnlyProtocolVersionSchema
   }).strict()
 ]);
 

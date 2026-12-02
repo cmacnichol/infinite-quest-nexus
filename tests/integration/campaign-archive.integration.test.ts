@@ -29,6 +29,10 @@ import { buildServer } from "../../services/api/src/server.js";
 import { inertStorageServerOptions, legacyStoryImportServerOptions, serverOptions } from "../helpers/build-server-options.js";
 import type { RuntimeConfig } from "../../packages/database/src/config.js";
 import { DEDICATED_CHUNKED_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
+import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
+import { importLegacyStory } from "../helpers/memory-aware-services.js";
+import { createPortableFamilyPreviewAdapter } from "../../services/runtime/src/portable-import-export-composition.js";
+import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 
 const archiveCleanupTestState = vi.hoisted(() => ({
   failOncePaths: new Set<string>()
@@ -779,6 +783,161 @@ integration("campaign archive export", () => {
     } finally {
       await app.close();
     }
+  });
+
+  /**
+   * Builds a verifiable Campaign Archive in memory for a fresh campaign with a one-character cast and no assets, so the
+   * route tests run without secure generated staging. `mutate` rewrites campaign.json before hashing.
+   */
+  async function rewrittenCampaignArchive(mutate: (campaign: Record<string, any>, maraId: string) => void): Promise<Buffer> {
+    const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
+    story.world.title = `Archive extension ${randomUUID()}`;
+    const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "extension.story", story }));
+    const scope = { ownerUserId, campaignId: imported.campaignId };
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const initial = await repo.current(scope);
+    const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
+    const snapshot = await loadCampaignArchiveExportSnapshot(pool, ownerUserId, imported.campaignId);
+    expect(snapshot.assets.records).toEqual([]);
+    const projected = JSON.parse(JSON.stringify(campaignArchivePayloads(snapshot)));
+    mutate(projected.campaign, mara.character.id);
+    const json = [
+      ["campaign.json", "campaign", projected.campaign],
+      ["world.json", "world", projected.world],
+      ["chronicle.json", "chronicle", projected.chronicle],
+      ["assets/assets.json", "assets", { formatVersion: 1, assets: [] }]
+    ] as const;
+    const entries = json.map(([path, logicalType, value]) => {
+      const bytes = Buffer.from(canonicalArchiveJson(value), "utf8");
+      return { bytes, entry: { path, logicalType, mediaType: "application/json", byteLength: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") } };
+    });
+    const manifest = {
+      format: "infinite-quest-archive", formatVersion: 2, archiveType: "campaign", createdAt: new Date().toISOString(),
+      contentFingerprint: calculateContentFingerprint({ payloadHashes: entries.map(({ entry }) => entry.sha256), originalAssetHashes: [] }),
+      campaignId: snapshot.campaign.id, worldId: snapshot.campaign.world_id, worldVersionId: snapshot.campaign.world_version_id,
+      entries: entries.map(({ entry }) => entry),
+      payloads: json.map(([path, kind]) => ({ kind, path, formatVersion: kind === "campaign" ? projected.campaign.formatVersion : 1 })),
+      assets: []
+    };
+    const archivePath = join(root, `rewritten-campaign-${randomUUID()}.zip`);
+    const output = createWriteStream(archivePath, { flags: "wx" });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
+    const completed = once(output, "close");
+    archive.pipe(output);
+    for (const { bytes, entry } of entries) archive.append(bytes, { name: entry.path });
+    archive.append(Buffer.from(canonicalArchiveJson(manifest), "utf8"), { name: "manifest.json" });
+    await archive.finalize();
+    await completed;
+    const bytes = await readFile(archivePath);
+    await unlink(archivePath);
+    return bytes;
+  }
+
+  /**
+   * On Linux the production composition runs. Elsewhere durable staging is unavailable, so a shim keeps the staged
+   * bytes and runs the same campaign ZIP decoder (createPortableFamilyPreviewAdapter) behind the real route.
+   */
+  async function previewRewrittenArchive(mutate: (campaign: Record<string, any>, maraId: string) => void) {
+    const decoderPortable = async () => {
+      let staged: Buffer = Buffer.alloc(0);
+      const decoder = createPortableFamilyPreviewAdapter({} as never, { async readTargetWorldVersion() { return null; } });
+      return {
+        portable: {
+          async stageInput(input: { source: AsyncIterable<Uint8Array> }) {
+            const chunks: Buffer[] = [];
+            for await (const chunk of input.source) chunks.push(Buffer.from(chunk));
+            staged = Buffer.concat(chunks);
+            return { stagedInput: "decoder-staged-input" };
+          },
+          async previewCampaignZip(command: Record<string, unknown>) {
+            const preview = await decoder.previewCampaignZip(Readable.from([staged]), command as never);
+            return { projection: preview.projection, previewHandle: { token: "decoder-preview" }, expiresAt: new Date().toISOString() };
+          },
+          close: async () => undefined
+        },
+        progress: {},
+        close: async () => undefined
+      } as never;
+    };
+    const app = await buildServer(supportsSecureGeneratedArchiveStaging()
+      ? serverOptions({ config: serverConfig(), pool })
+      : inertStorageServerOptions({ config: serverConfig(), pool, createApiPortable: decoderPortable }));
+    const upload = multipartBody([
+      { name: "file", filename: "campaign.zip", value: await rewrittenCampaignArchive(mutate) },
+      { name: "destination", value: JSON.stringify({ kind: "embedded" }) }
+    ]);
+    try {
+      return await app.inject({ method: "POST", url: "/api/v1/imports/campaign-archive/preview",
+        headers: { "content-type": upload.contentType }, payload: upload.payload });
+    } finally {
+      await app.close();
+    }
+  }
+
+  it("previews an unmodified in-memory archive with a cast (route test baseline)", async () => {
+    const response = await previewRewrittenArchive((campaign, maraId) => {
+      expect(campaign.archiveRecords.cast.characters.map((person: { id: string }) => person.id)).toContain(maraId);
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
+  it("rejects a preview whose cast photo names an asset missing from the manifest as a 400 format error", async () => {
+    const response = await previewRewrittenArchive((campaign, maraId) => {
+      campaign.formatVersion = 6;
+      campaign.archiveRecords.castPhotos = { formatVersion: 1,
+        photos: [{ characterId: maraId, assetId: randomUUID(), source: "uploaded", setAt: "2026-08-25T12:34:56.123456Z" }] };
+    });
+    expect(response.statusCode).toBe(400);
+    // archive_format_invalid is exposed by the route as archive-format-unrecognized.
+    expect(response.json()).toMatchObject({ error: "archive-format-unrecognized", code: "archive-format-unrecognized" });
+  });
+
+  it("rejects a preview with an unsupported cast archive version as an explicit 400", async () => {
+    const response = await previewRewrittenArchive((campaign) => {
+      campaign.archiveRecords.cast = { formatVersion: 99, revision: 0, characters: [], events: [] };
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: "archive-version-unsupported", code: "archive-version-unsupported",
+      details: { diagnostic: "cast_archive_version_unsupported" } });
+    expect(response.json().message).toContain("cast_archive_version_unsupported");
+  });
+
+  it("previews a payload v6 archive carrying a Point-of-View id and character settings", async () => {
+    const response = await previewRewrittenArchive((campaign, maraId) => {
+      campaign.formatVersion = 6;
+      campaign.turns[0].povCharacterId = maraId;
+      Object.assign(campaign.settings, { characterTracking: "track", autoFleshOutNewCharacters: true, autoPhotoNewCharacters: false });
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
+  it("refuses character tracking data under campaign payload v5 with an explicit 400", async () => {
+    for (const mutate of [
+      (campaign: Record<string, any>, maraId: string) => { campaign.turns[0].povCharacterId = maraId; },
+      (campaign: Record<string, any>, maraId: string) => { campaign.archiveRecords.castPhotos = { formatVersion: 1, photos: [] }; void maraId; },
+      (campaign: Record<string, any>) => { campaign.settings.characterTracking = "off"; },
+      (campaign: Record<string, any>) => { campaign.settings.autoPhotoNewCharacters = false; }
+    ]) {
+      const response = await previewRewrittenArchive((campaign, maraId) => { expect(campaign.formatVersion).toBe(5); mutate(campaign, maraId); });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: "archive-format-unrecognized",
+        details: { diagnostic: "campaign_archive_character_tracking_version_invalid" } });
+    }
+  });
+
+  it("rejects a preview with a malformed cast or photo extension as a 400 format error", async () => {
+    for (const mutate of [
+      (campaign: Record<string, any>) => { campaign.archiveRecords.cast.revision = "not a number"; },
+      (campaign: Record<string, any>) => { campaign.formatVersion = 6; campaign.archiveRecords.castPhotos = { formatVersion: 1, photos: "not a list" }; },
+      (campaign: Record<string, any>) => { campaign.formatVersion = 6; campaign.turns[0].povCharacterId = randomUUID(); }
+    ]) {
+      const response = await previewRewrittenArchive(mutate);
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: "archive-format-unrecognized" });
+    }
+    const photos = await previewRewrittenArchive((campaign) => { campaign.formatVersion = 6; campaign.archiveRecords.castPhotos = { formatVersion: 2, photos: [] }; });
+    expect(photos.statusCode).toBe(400);
+    expect(photos.json()).toMatchObject({ error: "archive-version-unsupported", details: { diagnostic: "cast_photos_version_unsupported" } });
   });
 
   secureGeneratedStagingIt("[secure generated staging] rejects an assets payload that contradicts manifest asset metadata", async () => {

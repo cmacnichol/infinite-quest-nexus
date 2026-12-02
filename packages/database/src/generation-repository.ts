@@ -27,7 +27,7 @@ import {
   type PromptSnapshot,
   type PromptSnapshotV2
 } from "../../contracts/src/prompt-library.js";
-import { campaignTurnControlStyleSchema, generationPolicySnapshotSchema, type GenerationPolicySnapshot } from "../../contracts/src/campaign-generation-policy.js";
+import { campaignTurnControlStyleSchema, generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema, type GenerationPolicySnapshot } from "../../contracts/src/campaign-generation-policy.js";
 import { storyLengthProfileFromUnknown, storyLengthWordRange } from "../../contracts/src/story-settings.js";
 import { parseStoredChronicleRetrievalAudit } from "../../contracts/src/memory.js";
 import { sha256, stableStringify } from "../../domain/src/index.js";
@@ -1101,7 +1101,7 @@ export function createPostgresGenerationCommandRepository(
         let protocolCompatible = false;
         try {
           protocolCompatible = promptSnapshot !== null
-            && (generationPolicy === null || generationPolicy.success)
+            && (generationPolicy === null || generationPolicy.success && !generationPolicyRequiresProtocolUpgrade(generationPolicy.data))
             && executionProtocolIdentity(
               dependencies.promptProtocolVersion(promptSnapshot.templates as PromptSnapshot),
               generationPolicy === null ? { version: 1, playMode: "legacy", turnControlStyle: "flexible_action" } : generationPolicy.data,

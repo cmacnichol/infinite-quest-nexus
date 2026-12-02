@@ -1,3 +1,5 @@
+import { castPersistedCandidateSchema } from "../../contracts/src/campaign-cast-discovery.js";
+import { castFieldSchema } from "../../contracts/src/campaign-cast.js";
 import { CAST_DISCOVERY_PROTOCOL, castDiscoveryOutputSchema, castDiscoverySourceSchema, type CastDiscoveryCandidate, type CastDiscoveryIdentitySnapshot, type CastDiscoverySource, type CastIdentityPolicy, type CastIdentityBasis } from "../../contracts/src/campaign-cast-discovery.js";
 import type { CastCharacter, CastField, CastOrigin } from "../../contracts/src/campaign-cast.js";
 import { estimateTokens, sha256, stableStringify } from "./text.js";
@@ -198,14 +200,17 @@ export function validateResolvedCastDiscovery(input: {
 
 /** Identity approval never approves unsupported attributes. Retain their indexes for later review. */
 export function resolveCastDiscoveryEvidence(input: Parameters<typeof validateResolvedCastDiscovery>[0]) {
-  const proposal = castDiscoveryOutputSchema.parse({ version: 1, characters: [input.candidate] }).characters[0]!;
+  const proposal = castPersistedCandidateSchema.parse(input.candidate);
   const identity = validateResolvedCastDiscovery({ ...input, candidate: { ...proposal, observations: [] } }).accepted[0];
   const pendingObservations: { index: number; reason: string }[] = [];
   if (!identity) return { candidate: null, pendingObservations };
   const observations: CastDiscoveryCandidate["observations"] = [];
   proposal.observations.forEach((observation, index) => {
-    const checked = validateResolvedCastDiscovery({ ...input, candidate: { ...proposal, observations: [observation] } });
-    if (checked.accepted.length) observations.push(observation);
+    const field = castFieldSchema.safeParse(observation.field);
+    if (!field.success) { pendingObservations.push({ index, reason: "unsupported_field" }); return; }
+    const original = { ...observation, field: field.data };
+    const checked = validateResolvedCastDiscovery({ ...input, candidate: { ...proposal, observations: [original] } });
+    if (checked.accepted.length) observations.push(original);
     else pendingObservations.push({ index, reason: checked.rejected[0]?.code ?? checked.unresolved[0]!.code });
   });
   return { candidate: { ...identity, observations }, pendingObservations };

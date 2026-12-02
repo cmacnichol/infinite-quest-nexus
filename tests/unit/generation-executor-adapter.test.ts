@@ -1223,6 +1223,30 @@ describe("generation executor adapter", () => {
     expect(repository.markFailed).not.toHaveBeenCalled();
   });
 
+  it("reads but does not execute a story-only-v2 policy, publishing a protocol upgrade diagnostic", async () => {
+    const job = completeGenerationExecutionPayload();
+    const policy = {
+      version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2",
+      prompts: storyOnlyPromptSnapshot()
+    } as const;
+    job.generation_policy = policy;
+    job.prompt_protocol_version = generationExecutionProtocolIdentity(snapshotProtocolIdentity(job.prompt_snapshot), policy);
+    const repository = { ...guardedRepository(), loadExecutionPayload: vi.fn(async () => job), markRecoverable: vi.fn(async () => true) };
+    const collaborators = rejectedCollaborators();
+
+    await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+      .execute({ workerId: "story-only-v2", leaseSeconds: 30, claim })).resolves.toBe(false);
+
+    expect(collaborators.loadTextExecution).not.toHaveBeenCalled();
+    expect(repository.markRecoverable).toHaveBeenCalledWith(expect.objectContaining({
+      errorCode: "generation_policy_invalid",
+      errorMessage: "Saved generation policy requires a newer protocol.",
+      recoveryMetadata: expect.objectContaining({ diagnostic: {
+        code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue"
+      } })
+    }));
+  });
+
   it("marks a schema-invalid non-null policy recoverable before provider work", async () => {
     const job = completeGenerationExecutionPayload();
     job.generation_policy = { version: 1, playMode: "legacy", turnControlStyle: "flexible_scene" } as never;

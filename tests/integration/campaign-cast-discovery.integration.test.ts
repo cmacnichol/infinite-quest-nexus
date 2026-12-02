@@ -485,6 +485,58 @@ describe("durable cast discovery", () => {
     expect((await editor.current(afterReplacement.scope)).characters.find((p) => p.name === "Mara Reed"))
       .toMatchObject({ firstObservedTurn: 0, lastObservedTurn: 0, profile: {} });
   });
+  it("reads mixed rollback candidates and holds newer fields through identity and detail review", async () => {
+    const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    // An existing same-name character holds the published identity for review instead of applying it.
+    await editor.create(f.scope, { expectedCastRevision: 0, expectedBoundary: { turnNumber: 1, timelineRevision: 0 },
+      idempotencyKey: "rollback-existing", name: "Mara", aliases: [], profile: {} });
+    await f.enqueue();
+    const jobs = createCastDiscoveryJobRepository(pool, () => true), job = (await jobs.claim("rollback-reader"))!;
+    await jobs.checkpoint(job, castDiscoveryOutputSchema.parse(proposal())); await jobs.publish(job);
+    const original = (await editor.candidates(f.scope, {})).candidates[0]!;
+    await pool.query(`INSERT INTO campaign_cast_discovery_candidates(owner_user_id,campaign_id,job_id,chunk_ordinal,local_key,source,proposal,reason)
+      SELECT owner_user_id,campaign_id,job_id,chunk_ordinal,'rollback-newer',source,
+        jsonb_set(proposal, '{observations,0,field}', to_jsonb('state.status'::text)),reason
+      FROM campaign_cast_discovery_candidates WHERE id=$1`, [original.id]);
+    const page = await editor.candidates(f.scope, { view: "review" });
+    expect(page.candidates).toHaveLength(2);
+    const newer = page.candidates.find(item => item.proposal.observations[0]?.field === "state.status")!;
+    expect(newer.reviewDetails?.[0]?.observation.field).toBe("state.status");
+    const saved = await editor.resolveCandidate(f.scope, newer.id, { action: "create", expectedCastRevision: page.revision,
+      expectedBoundary: page.boundary, idempotencyKey: "rollback-create" });
+    expect(saved.pendingObservations).toEqual([{ index: 0, reason: "unsupported_field" }]);
+    expect(saved.observationIds).toEqual([]);
+    const detail = (await editor.candidates(f.scope, { view: "review" })).candidates.find(item => item.id === newer.id)!.details![0]!;
+    expect(detail).toMatchObject({ field: "state.status", allowedActions: ["dismiss"], canAcceptObservation: false, acceptDisabledReason: "source_not_eligible" });
+    const request = { expectedCastRevision: saved.revision, expectedBoundary: saved.boundary, expectedCharacterRevision: saved.character.revision,
+      sourceHash: detail.sourceHash, observationIndex: 0, idempotencyKey: "rollback-detail" };
+    await expect(editor.resolveDetail!(f.scope, newer.id, { ...request, action: "confirm" })).rejects.toMatchObject({ code: "cast_invalid_request" });
+    await expect(editor.resolveDetail!(f.scope, newer.id, { ...request, action: "accept" })).rejects.toMatchObject({ code: "cast_invalid_request" });
+    expect((await editor.resolveDetail!(f.scope, newer.id, { ...request, action: "dismiss" })).disposition).toBe("dismiss");
+  });
+  it("allows dismissal of a newer fixed appearance field on a seeded character", async () => {
+    const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
+    await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ world: { title: "Discovery fixture" }, playableCharacters: [
+      { id: "mara", name: "Mara", campaignUse: "supporting", profile: { appearance: { eyes: "blue eyes" } } }
+    ] })]);
+    const preview = await editor.fromWorldPreview!(f.scope, { characterId: "mara" });
+    const seeded = await editor.fromWorld!(f.scope, { characterId: "mara", expectedWorldVersionId: f.versionId, expectedCastRevision: preview.castRevision,
+      expectedBoundary: preview.boundary, idempotencyKey: "seed-rollback", previewFingerprint: preview.previewFingerprint });
+    await f.enqueue();
+    const jobs = createCastDiscoveryJobRepository(pool, () => true), job = (await jobs.claim("seed-rollback"))!;
+    await jobs.checkpoint(job, castDiscoveryOutputSchema.parse(proposal())); await jobs.publish(job);
+    const original = (await editor.candidates(f.scope, {})).candidates[0]!;
+    await pool.query(`UPDATE campaign_cast_discovery_candidates SET proposal=jsonb_set(proposal, '{observations,0,field}', to_jsonb('appearance.eyes'::text)) WHERE id=$1`, [original.id]);
+    const page = await editor.candidates(f.scope, {});
+    const saved = await editor.resolveCandidate(f.scope, original.id, { action: "attach", characterId: seeded.character.id,
+      expectedCastRevision: page.revision, expectedBoundary: page.boundary, idempotencyKey: "attach-rollback" });
+    const detail = (await editor.candidates(f.scope, { view: "review" })).candidates.find(item => item.id === original.id)!.details![0]!;
+    expect(detail).toMatchObject({ allowedActions: ["dismiss"], acceptDisabledReason: "source_not_eligible" });
+    const dismissed = await editor.resolveDetail!(f.scope, original.id, { action: "dismiss", expectedCastRevision: saved.revision,
+      expectedBoundary: saved.boundary, expectedCharacterRevision: saved.character.revision, sourceHash: detail.sourceHash,
+      observationIndex: 0, idempotencyKey: "dismiss-seeded-rollback" });
+    expect(dismissed.disposition).toBe("dismiss");
+  });
   it.each([
     { action: "create" as const, allDisputed: false }, { action: "attach" as const, allDisputed: false },
     { action: "create" as const, allDisputed: true }
@@ -531,7 +583,7 @@ describe("durable cast discovery", () => {
         reviewCount: allDisputed ? 2 : 1, conflictCount: 0 });
       const detailInbox = await editor.candidates(f.scope, { view: "details" });
       const detail = detailInbox.candidates[0]!.details!.find(item => item.observationIndex === 1)!;
-      expect(detail).toMatchObject({ field: "story.role", value: "the gatekeeper", observationIndex: 1 });
+      expect(detail).toMatchObject({ field: "story.role", value: "the gatekeeper", observationIndex: 1, allowedActions: ["dismiss", "confirm"] });
       expect(detail).not.toHaveProperty("canAcceptObservation");
       expect((await editor.candidates(f.scope, { view: "review" })).candidates[0]!.details![0]!.canAcceptObservation).toBe(false);
       const detailUrl = `/api/v1/campaigns/${f.scope.campaignId}/cast/candidates/${candidate.id}/details/resolve`;
