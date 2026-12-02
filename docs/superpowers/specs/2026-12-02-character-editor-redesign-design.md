@@ -1,40 +1,44 @@
-# Character Editor and automatic matching redesign
+# Character Editor, automatic matching and point-of-view redesign
 
-Status: **Decisions recorded 2026-12-02 (§8) — awaiting final approval.** Date: 2026-12-02. Baseline: `main` at `2fb32003`.
+Status: **Decisions recorded 2026-12-02 (§8); revised after design review the same day (§11). Awaiting final approval.** Baseline: `main` at `2fb32003`.
 
-This brief starts a complete redesign of character editing, automatic character matching and Point-of-View switching, with one aim: make them easier to use. It gathers every character change since the unified editor work (2026-11-08) and the R0 reader release (#221–#223), reverses one earlier decision, and proposes a phased plan. Task-level implementation plans follow per phase once this brief is approved.
+This brief starts a complete redesign of character editing, automatic character matching and point-of-view switching, with one aim: make them easier to use. It gathers every character change since the unified editor work (2026-11-08) and the R0 reader release (#221–#223), reverses several earlier decisions, and proposes a phased plan. Task-level implementation plans follow per phase once this brief is approved.
 
-Terms follow `CONTEXT.md` → *Characters and cast*.
+Terms follow `CONTEXT.md` → *Characters and cast*. Prose says "point of view" or "Point-of-View Character"; `pov` appears only in identifiers.
 
 ## 1. Scope
 
 | Surface | In scope | What it is for |
 | --- | --- | --- |
-| **World editor — character roster** | Yes, redesigned | Author the world's characters: the **eligible Starting Characters** a new campaign can begin as, and the **Starting Cast** NPCs a campaign begins with. |
+| **World editor — character roster** | Yes, redesigned | Author the world's characters: the **eligible Starting Characters** a new campaign can begin as, and the **Starting Cast** a campaign begins with. |
 | **Campaign Characters workspace** | Yes, redesigned | One editor for every Cast member of a running campaign, the Starting Character included. |
 | **Automatic matching and review** | Yes, redesigned | How story-found characters are matched to known ones, and how the user handles what could not be matched. |
-| **Point-of-View selector** | Yes, new | A selector in the story viewer (Storyteller mode) listing the characters marked *Available as point of view*; the chosen character is sent to the provider as the POV without the player writing it. |
-| **Campaign creation character selector** | **No — stays as it is** | Only picks the Starting Character (and ticks Starting Cast) from what the world authored. It is a picker, not an editor, and is not merged into anything. |
+| **Point-of-view selector** | Yes, new | A selector in the story viewer (Storyteller mode) listing the characters marked *Available as point of view*. The chosen character is identified to the provider as the Point-of-View Character without the player writing it. |
+| **Campaign creation character selector** | **No — stays as it is** | Only picks the Starting Character (and ticks Starting Cast) from what the world authored. It is a picker, not an editor. |
 
-## 2. The reversed decision
+## 2. Decisions this brief reverses or supersedes
 
-The [character tracking design](2026-11-30-character-tracking-and-cast-generation-design.md) §4 listed as a non-goal:
+From the [character tracking design](2026-11-30-character-tracking-and-cast-generation-design.md) (2026-11-30):
 
-> Merging the Starting Character's profile editor into the Supporting Character editor.
+| Earlier decision | Now |
+| --- | --- |
+| §4 non-goal: *Merging the Starting Character's profile editor into the Supporting Character editor.* | **Withdrawn.** In a campaign, the Starting Character and Supporting Characters are edited in one editor. |
+| §4 non-goal: *The POV selection dialog and chapter switching flow*; §7E lists the dialog under Later. | **Withdrawn for the selector** (§7.7). Chapter records stay out of scope (D20). |
+| **D8**: switching UI postponed. | **Superseded** by D-R3: the story-viewer selector is built here. |
+| **D19**: any Cast member not removed or ignored is a valid Point-of-View Character; a thin profile prompts Flesh out. | **Superseded** by D-R12: eligibility is an explicit *Available as point of view* setting. The Flesh out prompt is kept: choosing a thin-profile character in the selector offers Flesh out without blocking. |
+| **D52**: web-next shared-editor adoption stays deferred. | **Superseded** by D-R7: web-next adopts the shared editor in this redesign, after Nexus in each phase. |
+| **D28**: UI may keep the label "Main character" for the Point-of-View Character. | **Superseded**: the UI uses the badges *Started as* and *Point of view*. |
 
-**That non-goal is withdrawn. In a campaign, the Starting Character and Supporting Characters are edited in one editor.**
+From ADRs: ADR 0042's "context-specific adapters" become one field policy (§7.1); ADR 0041's rule that identity matching "does not alter aliases" is superseded by D-R16 (§7.5).
+
+Why the editor split no longer holds:
 
 - The Starting Character is only the character the campaign *began* with (D7, D28), not "the player" for the whole campaign.
-- In Storyteller mode any Cast member who is not removed or ignored can be the Point-of-View Character (D19), and every turn already records its POV id (ADR 0046). After switching ships, a separate main-character editor would edit the wrong person.
-- The Starting Character already has a cast row, receives state Observations (R0, D41) and will get review proposals for lasting changes (D43), like a Starting Cast Character with an authored profile.
-- The 2026-12-01 [UI review](../../review/2026-12-01-character-tracking-ui-review.md) found "two doors to one person" in both apps.
+- In Storyteller mode the player can switch the point of view to another character. A separate main-character editor would then edit the wrong person.
+- The Starting Character already has a cast row and will, from tracking R1, receive state Observations (D41) and review proposals for lasting changes (D43), like a Starting Cast Character with an authored profile. R0 only reads these shapes; turns record a point-of-view id only once the R1 writer ships (ADR 0046).
+- The 2026-12-01 [UI review](../../review/2026-12-01-character-tracking-ui-review.md) found several doors to one person in both apps (§4.2).
 
 Unchanged: the Starting Character is fixed per campaign (ADR 0046), cannot be removed or merged, and its authored profile outranks story Observations for lasting fields (D1, D21, D43).
-
-This brief also supersedes two further tracking-design decisions:
-
-- **D8** (POV switching UI postponed): the story-viewer POV selector is now built in this redesign (§7.6).
-- **D19** (any Cast member not removed or ignored is a valid POV): eligibility is now an explicit per-character **Available as point of view** setting (§7.6).
 
 ## 3. Changes this redesign must incorporate
 
@@ -48,19 +52,19 @@ Nothing below may regress.
 | [Editor usability](2026-11-15-character-editor-usability-design.md) (#213), ADR 0045 | Roster badges (B4), tracking status (B5), live search (B6), edit on the sheet with per-path write routing (B7), fenced Undo (B8), provenance (B9), *This is wrong* (B10), conflict picker (B11), State Edit precedence (B1). Follow-ups: dirty tracking, inline sheet disposal, navigation guard, save-completion guard. |
 | AI help | *Refine one section with AI* (both world editors); world *Suggest cast*; Draft from story (to be replaced by Flesh out, D36). |
 | Web-next world workspace | Mechanics table editor, registry field guidance, Use and context flags on Identity, open existing characters on Review. |
-| Matching: ADR 0041, auto-match plan, #208, #212 | `unique_name` identity policy; detach (undo an automatic attachment); deterministic mentions; merge/promote with preview; installation Settings for matching and merging; review decisions. D38: new campaigns default to `unique_name`. |
-| R0 readers (#221, ADR 0046) | POV id per turn; Starting Character state Observations; structured appearance and `state.status`; campaign and world photo links; campaign character settings; cast archive v6. |
+| Matching: ADR 0041, auto-match plan, #208, #212 | `unique_name` identity policy; detach (undo an automatic attachment); deterministic mentions; merge/promote with preview; installation Settings for matching and merging; review decisions. |
+| R0 readers (#221, ADR 0046) | Readers for: point-of-view id per turn, Starting Character state Observations, structured appearance and `state.status`, campaign and world photo links, campaign character settings, cast archive v6. |
 | #222, #223 | Readable unique field labels, current last-seen for the Starting Character, review counts that agree, web-next tab titles; tracking continues after a permanently failed turn. |
-| Tracking design R1–R4 | Slots for status, POV situation, Flesh out (From the story / Suggested), reference photo, Auto toggles, Character tracking setting; Storyteller hides mechanics (§8). |
+| Tracking design R1–R4 | Point-of-view-aware context (D10), Starting Character situation (A), relaxed validation (B), Flesh out (C), photos (D), Character tracking setting (D24), Storyteller hides mechanics (§8). |
 
 ## 4. Current state and problems
 
 ### 4.1 World editor roster
 
-- Nexus authors world characters in the legacy `nexus.js` character dialog (`characterCampaignUse`, `characterStartingCastDefault`, `characterAlwaysInContext` at [nexus.js:3145](../../../apps/web/src/nexus.js)), wrapped by `character-editor/workspace.ts`. Web-next uses `character-workspace-page.ts` / `world-editor-character-workspace.ts`.
-- The roster is one flat list. Whether a character is a possible Starting Character, a Starting Cast NPC or both is a select inside each character's form, so an author cannot see at a glance who a new campaign can start as and who it starts with.
-- Adding an NPC and adding a playable character use the same "add character" path; the author must remember to change Character use afterwards. Suggest cast creates supporting entries, AI character generation creates playable ones by default.
-- Mechanics are shown for supporting entries although they are never applied unless that character is chosen as the Starting Character.
+- Nexus authors world characters in the legacy `nexus.js` character dialog (`characterCampaignUse`, `characterStartingCastDefault`, `characterAlwaysInContext` at [nexus.js:3145](../../../apps/web/src/nexus.js)), wrapped by `character-editor/workspace.ts`. **The same dialog also hosts the Nexus campaign main-character editor** (`openCampaignCharacterDialog`, [nexus.js:4588](../../../apps/web/src/nexus.js), mounting `mountMainCharacterWorkspace` at line 4684). Web-next uses `character-workspace-page.ts` / `world-editor-character-workspace.ts`.
+- The roster is one flat list. Whether a character is a possible Starting Character, a Starting Cast Character or both is a select inside each form, so an author cannot see who a new campaign can start as and who it starts with.
+- Adding a Starting Cast Character and adding a playable character use the same path; the author must change Character use afterwards. Suggest cast creates supporting entries; AI character generation creates playable ones.
+- Mechanics are shown for supporting entries although they are applied only to a selected Starting Character.
 
 ### 4.2 Campaign editor split
 
@@ -68,49 +72,57 @@ Nothing below may regress.
 | --- | --- | --- |
 | Storage | `campaign.character_profile` (own revision), mirrored into its cast row ([campaign-cast-repository.ts:128](../../../packages/database/src/campaign-cast-repository.ts)) | Cast journal |
 | Write endpoint | `PUT /api/v1/campaigns/:id/character-profile` (+ `/organize`) ([server.ts:1505](../../../services/api/src/server.ts)) | Cast routes |
-| Server guard | Every cast mutation throws `cast_protagonist_read_only` | — |
+| Server guard | Cast mutations throw `cast_protagonist_read_only` (repository lines 881, 941, 1121, 1185, 1281, 1299, 1438); candidate review allows only `dismiss` ([campaign-cast-candidate-repository.ts:131](../../../packages/database/src/campaign-cast-candidate-repository.ts)). The 422 response carries `editorDestination` ([campaign-cast-routes.ts:70-73](../../../services/api/src/campaign-cast-routes.ts)). | — |
+| Generation lock | Profile saves are refused while a generation is active ([story.js:5925](../../../apps/web/src/story.js)); jobs freeze `characterProfileRevision` and fingerprint (`GenerationBaseIdentityV3`, [generation-authority.ts](../../../packages/database/src/generation-authority.ts)) | Cast writes refuse with `cast_generation_active` |
 | Editor context | `campaign-main` ([editor-model.ts:5](../../../packages/client-core/src/characters/editor-model.ts)) | `campaign-preset`, `campaign-supporting` |
-| Nexus | *Edit Character Profile* dialog ([story.js:5922](../../../apps/web/src/story.js)) via `mountMainCharacterWorkspace`, plus an "Edit main character" button in Characters | Characters panel ([campaign-cast-panel.ts](../../../apps/web/src/campaign-cast-panel.ts)) |
-| web-next | Folio *Character* page and a `kind: "main"` branch in [characters-workspace.ts](../../../apps/web-next/src/characters-workspace.ts) | Characters dialog under Campaign Tools |
+| Nexus doors | 1. Story *Edit Character Profile* dialog ([story.js:5922](../../../apps/web/src/story.js), [story.html:40](../../../apps/web/public/story.html)) using `createCampaignMainController` / `createCharacterProfileForm` from `character-editor/campaign-main-form.ts`. 2. Nexus campaign dialog `openCampaignCharacterDialog` reusing the world `characterDialog` with `mountMainCharacterWorkspace`. 3. "Edit main character" (`openProtagonist`) in the Characters panel ([campaign-cast-panel.ts:410](../../../apps/web/src/campaign-cast-panel.ts)). | Characters panel |
+| web-next doors | Folio *Character* page (`character-profile-form.ts`, `campaign-editor-page.ts`) and a `kind: "main"` branch in [characters-workspace.ts](../../../apps/web-next/src/characters-workspace.ts) | Characters dialog under Campaign Tools |
 | Provenance / lifecycle | None | Badges; Pin, Ignore, Remove, Restore, Merge, Undo merge, Add to world draft |
 
-Plus the UI review's findings: Characters is hidden in Setup / Campaign Tools; bare-button lists; up to 15 per-field Edit buttons and a separate "Edit character"; actions before information; no status, photo or POV indicator.
+Plus the UI review's findings: Characters hidden in Setup / Campaign Tools; bare-button lists; up to 15 per-field Edit buttons and a separate "Edit character"; actions before information; no status, photo or point-of-view indicator.
 
-### 4.3 Automatic matching and review
+### 4.3 Story generation assumes the Starting Character is "you"
 
-- **Defaults are strict.** Existing campaigns use `strict` identity matching, which needs lexical corroboration almost no prose provides, so most returning characters land in review. `unique_name` exists (ADR 0041) but is opt-in per installation and only new campaigns default to it (D38).
-- **Review is a wall.** 25 items as chip buttons; obvious duplicates (a first name next to the full name, the same person twice) and non-characters ("your father", "manager") are listed like real people.
-- **One at a time, no suggestion.** Each item has a free-text box plus a separate dropdown to find a match; no likely match is pre-selected.
-- **Automatic attachments are invisible.** Detach exists, but there is no place that lists what was matched automatically, so the user cannot check or undo it without hunting.
-- **Settings are scattered.** Matching and merging live in installation Settings; tracking options per campaign; the operator flags act as a ceiling.
+- Every story prompt sends the Starting Character's full authored profile as protected authority (`selectedCharacterAuthority`, rank 0, `semanticRole: "character_authority"`; [generation-context-planner.ts:79-82, 240-263](../../../services/runtime/src/generation-context-planner.ts), [chronicle-generation-context.ts:165-168](../../../packages/database/src/chronicle-generation-context.ts)), built from `campaign.character_profile`.
+- Cast context, lexical mentions and entity references exclude the Starting Character ([campaign-cast-context.ts:57, 186](../../../packages/domain/src/campaign-cast-context.ts), [campaign-cast-mentions.ts:31](../../../packages/domain/src/campaign-cast-mentions.ts), [entity-references.ts:175](../../../packages/domain/src/entity-references.ts)).
+- Illustrations always use the Starting Character's visual reference ([illustration-image-job-adapter.ts:410, 453](../../../services/runtime/src/illustration-image-job-adapter.ts), [generation-executor-adapter.ts:3078](../../../services/runtime/src/generation-executor-adapter.ts)).
+
+Tracking R1 (D10) makes context selection take a point-of-view id and adds a situation block, but with the id always equal to the Starting Character. Nothing yet swaps the protected authority when the point of view is someone else.
+
+### 4.4 Automatic matching and review
+
+- **Matching is installation-wide and off by default.** The identity policy is chosen only from the installation flag `CAST_AUTO_MATCH_ENABLED` (`unique_name` when on, else `strict`; [provider-application-composition.ts:410](../../../services/runtime/src/provider-application-composition.ts)). It defaults to `false` ([config.ts:311](../../../packages/database/src/config.ts)) and was not among the flags D32 turns on. There is no per-campaign matching setting, and D38 (new campaigns default to `unique_name`) is not implemented.
+- **Strict needs corroboration** that ordinary prose almost never gives, so most returning characters land in review.
+- **Review is a wall.** 25 items as chip buttons; duplicates (a first name next to the full name, the same person twice) and non-characters ("your father", "manager") are listed like real people.
+- **One at a time, no suggestion.** A free-text box plus a separate dropdown; no likely match pre-selected.
+- **Automatic attachments are invisible.** Detach exists, but nothing lists what was matched automatically.
+- **Settings are scattered** across installation Settings and per-campaign tracking options.
 
 ## 5. Goals
 
-1. **World editor shows the campaign's starting line-up.** Two clear groups — *Can start as* (playable / both) and *Starts in the story* (supporting / both, with Starting Cast default on) — each with its own Add action, so authors add an eligible Starting Character or a Starting Cast NPC directly.
+1. **World editor shows the campaign's starting line-up.** *Can start as* and *Starts in the story* groups, each with its own Add, so authors add an eligible Starting Character or a Starting Cast Character directly.
 2. **One campaign editor.** Every Cast member opens the same page in one Characters workspace, reached from a visible control in the story view of both apps.
-3. **Differences are field policy, not editor type.** Visibility, ownership and save target are decided per field from the character's origin, the Play Mode and capabilities — never from "is this the main character".
-4. **POV-ready.** "Started as" and "Point of view" are independent badges; no client code treats the Starting Character as the controlled character.
+3. **Differences are field policy, not editor type.** Visibility, ownership and save target are decided per field from origin, Play Mode and capabilities — never from "is this the main character".
+4. **Point-of-view-ready everywhere.** *Started as* and *Point of view* are independent. Neither the editor nor story generation treats the Starting Character as the controlled character once the point of view moves.
 5. **Read-first pages** with one editing model and rare actions in an overflow menu.
-6. **Matching needs less of the user.** Confident matches happen automatically and are visible and undoable; uncertain ones arrive grouped, with a suggested answer pre-selected, and can be settled in bulk; non-characters do not reach review.
-7. **Switch point of view without writing it.** In Storyteller mode the player picks the POV character from a selector in the story viewer; the provider is told who the POV is.
-8. **Shared everywhere.** World editor and campaign editor render from the same `client-core` model and components; Nexus and web-next reach parity, web-next in its own design system.
+6. **Matching needs less of the user.** Confident matches happen automatically and are visible and undoable; uncertain ones arrive grouped, with a suggested answer, and can be settled in bulk; non-characters do not reach review.
+7. **Switch point of view without writing it.** In Storyteller mode the player picks from a selector in the story viewer; the provider is told who the Point-of-View Character is.
+8. **Shared everywhere.** World and campaign editors render from the same `client-core` model and components; Nexus and web-next reach parity, web-next in its own design system.
 
 ## 6. Non-goals
 
 - Changing the campaign creation selector (§1).
-- POV switching in Game mode (needs per-character stats, D14).
-- Chapter records (D20); runs of the same POV id remain the only chapter data.
+- Point-of-view switching in Game mode (needs per-character stats, D14).
+- Chapter records (D20); runs of the same point-of-view id remain the only chapter data.
 - Per-character stats (D14, D15). Mechanics stay campaign-owned this round.
 - Making the Starting Character removable, mergeable or replaceable in a campaign.
 - Changing world-version immutability or the world roster storage name (`playableCharacters`, ADR 0042).
-- In-band cast updates from the story turn (tracking design §12) — a separate project, though §7.4 is designed to accept it later.
+- In-band cast updates from the story turn (tracking design §12).
 - Relaxed fact validation itself (workstream B); matching here concerns *identity*, not field facts.
 
 ## 7. Proposed design
 
 ### 7.1 One shared editor, three hosts
-
-One `client-core` editor model and one set of components serve three hosts:
 
 | Host | Characters | Context |
 | --- | --- | --- |
@@ -121,84 +133,121 @@ One `client-core` editor model and one set of components serve three hosts:
 `campaign-main`, `campaign-preset` and `campaign-supporting` collapse into `campaign`. A pure function decides each field:
 
 ```
-fieldPolicy(host, character, path, { playMode, capabilities, castVersion })
+fieldPolicy(host, character, path, { playMode, capabilities, castVersion, generationActive })
   → { visible, editable, kind: "authored" | "correction" | "state", writeTarget, provenance, lockedReason }
 ```
 
 - **Authored origin** (Starting Character, Starting Cast): stable fields are authored-profile edits with *Reset to world* where an origin value exists; story disagreements become review proposals (D43).
 - **No authored origin** (Discovered, Added): stable fields are Corrections with "Story differs · Use story value" (B9).
 - **State fields** (`state.location`, `state.condition`, `state.clothing`, `story.goals`, `state.status`): State Edits with B1 precedence for every origin. Status follows D49.
-- **Mechanics**: in the world editor, shown only when Character use is playable or both; in a campaign, only in Game mode on the character whose stats are active (today the Starting Character). Hidden, never deleted, otherwise.
+- **Mechanics**: in the world host, only when Character use is playable or both; in a campaign, only in Game mode on the Starting Character ("Campaign stats", D-R6). Hidden, never deleted, otherwise.
+- **Generation lock**: fields that feed a frozen job identity (today the Starting Character's stable fields; after §7.7 also the current Point-of-View Character's) are locked while a generation is active, matching `story.js:5925`.
+- In the world host, origin-dependent rows do not apply; the policy keys on Character use instead.
 
 ### 7.2 World editor roster
 
-- Two grouped lists — **Can start as** and **Starts in the story** — with "both" characters appearing in each, marked once as *Both*. Each group has its own **Add** (blank, from AI concept, or *Suggest cast* for the second group), which presets Character use and `startingCastDefault`.
-- A third, collapsed group, **Available to the story**, holds supporting entries with Starting Cast default off (world canon that can be seeded on first appearance).
-- Moving a character between groups is a Character use change with an inline explanation of what it affects (selectable at campaign creation, ticked by default, mechanics applied).
-- Same page and section layout as the campaign editor: Identity, Appearance, Story, Mechanics (playable only), Notes, photo (D23). Refine with AI and Organize per section. Duplicate-name protection across both groups.
-- **Available as point of view** checkbox on every world character (D-R12, D-R14). It is the campaign default when the character is seeded; the campaign may change it. Characters in *Can start as* show it checked, because whichever one a campaign starts with is always eligible.
-- Validation: at least one character in *Can start as* before a world version can be published (already required by campaign creation; surface it in the editor). A *Can start as* character with only a name is allowed with a "thin profile" warning and a Refine with AI shortcut (D-R11).
-- Nexus moves off the legacy `nexus.js` dialog onto the shared components; web-next's workspace adopts the grouped roster.
+- **Can start as** and **Starts in the story** lists, with *Both* characters in each, marked once. Each list has its own **Add** (blank, from AI concept, or *Suggest cast* for the second), which presets Character use and `startingCastDefault`.
+- A collapsed third list, **Available to the story**, holds supporting entries with Starting Cast default off.
+- Moving a character between lists is a Character use change with an inline note on what it affects (selectable at campaign creation, ticked by default, mechanics applied).
+- Same sections as the campaign editor: Identity, Appearance, Story, Mechanics (playable only), Notes, photo (D23). Refine with AI and Organize per section. Duplicate-name protection across lists.
+- **Available as point of view** checkbox (D-R12, D-R14), stored as `pointOfViewEligible` on the roster entry. Defaults: absent means *false* for supporting entries and *true* for playable or both entries; the editor writes it only when the author changes it, so old world versions need no migration. A *Can start as* character shows it checked; that is the stored default, not a lock, because the lock applies only once a campaign starts as that character (D-R13).
+- Validation: at least one *Can start as* character before publishing (surfaced in the editor). A name-only *Can start as* character is allowed with a "thin profile" warning and a Refine with AI shortcut (D-R11).
+- Nexus moves **world mode** off the legacy `nexus.js` dialog onto shared components. The legacy dialog stays for **campaign mode** (`openCampaignCharacterDialog`) until Phase 5 retires it.
 
 ### 7.3 Campaign Characters workspace
 
-- **Entry:** a visible *Characters* control in the story view. Nexus retires *Setup → Edit Character Profile*; web-next's folio *Character* page becomes a link to the Starting Character's page; Characters leaves Campaign Tools.
-- **List:** cards with photo or initials, name, role line (≤120 code points), badges — *Started as*, *Point of view*, status, Pinned, Needs review (n), Conflict (n) — and "Last seen turn N". Instant search; filter chips.
-- **Page:** summary header (photo, name, status, badges, current situation as of turn N) → Appearance → Story → Identity → Mechanics (Game only, "Campaign stats" on the Starting Character) → Notes. Section-level Edit (D-R4). Identity holds the **Available as point of view** checkbox (locked on for the Starting Character).
-- The Starting Character is listed first; there is no "Main" filter (D-R2). Pin is hidden while a character is the POV and shown otherwise; the Starting Character never offers Ignore (D-R5). Overflow menu: Merge, Remove/Restore, Add to world draft, Undo merge, Ignore — each hidden for the Starting Character where §7.5 forbids it. Tracking failures as a banner with the untracked turn range and Retry.
-- **One write router** in `client-core` maps `(character, path)` to a request. Until Phase 8 it hides the two storage authorities; Undo (B8), fences, 409 *Compare latest*, dirty tracking and the navigation guard live in the router/controller so every character behaves the same.
+- **Entry:** a visible *Characters* control in the story view. All three Nexus doors (§4.2) and the web-next folio editor close; the folio *Character* page becomes a link to the Starting Character's page; Characters leaves Campaign Tools.
+- **List:** cards with photo or initials, name, role line, badges — *Started as*, *Point of view*, status, Pinned, Needs review (n), Conflict (n) — and "Last seen turn N". Instant search; filter chips. The Starting Character is listed first; no "Main" filter (D-R2).
+- **Page:** summary header (photo, name, status, badges, current situation as of turn N) → Appearance → Story → Identity → Mechanics (Game only) → Notes. Section-level Edit (D-R4). Identity holds **Available as point of view** (locked on for the Starting Character).
+- **Pin and Ignore (D-R5):** "is the Point-of-View Character" means the selector's current value (the latest accepted turn's recorded id unless the player has changed it). Pin is hidden for that character and shown for others; the Starting Character never offers Ignore.
+- **Overflow menu:** Merge, Remove/Restore, Add to world draft, Undo merge, Ignore — each hidden where §7.4 forbids it. Tracking failures show as a banner with the untracked turn range and Retry.
+- **One write router** in `client-core` maps `(character, path)` to a request. Until Phase 9 it hides the two storage authorities and splits any section save that spans profile-revision and cast-revision fields into ordered writes, or refuses it with a clear message. Undo (B8), fences, 409 *Compare latest*, dirty tracking, the navigation guard and the generation lock live in the router/controller.
 
-### 7.4 Automatic matching and review
+### 7.4 Server rules for the Starting Character
 
-**Matching rules (server, versioned and frozen per admission like ADR 0041):**
+Replace the blanket `cast_protagonist_read_only` with field- and action-level rules.
 
-- **Confident → attach automatically:** exact unique name or alias match (`unique_name`), *plus* new rules for a **unique partial name** (a first or last name token that matches exactly one known character and no other candidate in the passage) and a **unique alias learned from an earlier accepted attachment**. Partial-name matching is on by default from its first release (D-R8); the labelled fixture set is used to measure it, not to gate it. Each attachment keeps its evidence and is undoable (detach).
-- **Uncertain → review with a suggestion:** ambiguous names, model-declined matches, and partial names with more than one candidate. The server returns a ranked suggested target and the reason.
-- **Not a character → filtered:** role nouns and kinship or relational phrases ("your father", "the manager", "a guard") are not admitted as new identities. They may still record a mention when they resolve to a known character by alias. A user's *Not a character* answer becomes a per-campaign rule, listed and removable in that campaign's matching settings (D-R10).
-- Policy changes ship as a new identity policy and prompt identifier; old admissions replay unchanged. Ambiguity is still never auto-merged (ADR 0041).
+| Rule | Delivered by |
+| --- | --- |
+| State Observations on the Starting Character's cast row | Tracking R1 (§7A) |
+| State Edits on its situation fields, with B1 precedence | Tracking R1 (§7A) |
+| Profile edit proposals for lasting changes, accepted through the profile authority | Tracking R1 (§7A) |
+| Status, photo, Flesh out acceptance | Tracking R1–R4 |
+| State Edit **Undo**, **Retraction** of its Observations, review **accept/confirm** (not only dismiss) | **This brief** |
+| Being the target of an automatic or reviewed match (records a mention or state Observation) | **This brief** (with §7.5) |
+| Writing *Available as point of view* (always true for the Starting Character) | **This brief** |
+| Refuse Remove, Merge (either side), Ignore, Promote, identity reassignment and detach of its identity with **`cast_starting_character_fixed`** | **This brief** |
+
+Stable fields route to the profile authority (facade) until Phase 9.
+
+**Retiring `cast_protagonist_read_only`:** keep emitting it, with its `editorDestination` payload, for one release after the new rules ship, for requests from older clients that still send protagonist writes the new rules refuse. Update the 422 mapping list (`campaign-cast-routes.ts:70`), the runbook rows ([campaign-cast.md:51, 60](../../runbooks/campaign-cast.md)) and the integration tests in the same phase.
+
+### 7.5 Automatic matching and review
+
+**Matching rules (server; frozen per admission, ADR 0041):**
+
+- **Confident → attach automatically:**
+  - exact unique name or alias match (`unique_name`);
+  - **unique partial name**: a first or last name token that matches exactly one identity in the **complete campaign identity snapshot** (including ignored and omitted-hint identities) and no world-only roster name, and no other candidate in the passage. On by default from its first release (D-R8); the labelled fixture set measures it, it does not gate it;
+  - **learned alias**: when the user confirms an attachment, or an automatic partial-name attachment stands for one later accepted turn without detach, the matched form is added to the character's aliases (D-R16). This supersedes ADR 0041's "does not alter aliases". Learned aliases are cast journal values with provenance ("Learned from turn N"), shown on the page and removable.
+  - Every attachment keeps its evidence and is undoable (detach). Detach also removes any alias it taught.
+- **Uncertain → review with a suggestion:** ambiguous names, model-declined matches, partial names with more than one candidate. The server returns a ranked suggested target and the reason.
+- **Not a character → filtered:** role nouns and kinship or relational phrases ("your father", "the manager", "a guard") are not admitted as new identities. They may still record a mention when they resolve to a known character by alias. A user's *Not a character* answer becomes a per-campaign rule, listed and removable in matching settings (D-R10).
+- The new rules form identity policy **`confident_v3`** with a new discovery prompt identifier. `castIdentityPolicySchema` gains the value in Phase 2 (readers) so frozen admissions decode after a rollback. Old admissions replay unchanged. Ambiguity is never auto-merged.
+
+**Settings — matching becomes per campaign (new):**
+
+- One *Character tracking and matching* section per campaign: tracking level (D24) and matching **Automatic when confident** (`confident_v3`) / **Always ask** (`strict`). Stored in campaign character settings (a new field beside `characterTracking`).
+- `CAST_AUTO_MATCH_ENABLED` stays as the installation **ceiling**. *(Builder proposal B-1, needs confirmation:)* its default becomes **on**, and the upgrade that ships Phase 7 turns it on for existing installations unless an operator has explicitly saved it as off. This is a deliberate exception to D32's "existing installations keep current values", required by D-R9. When the ceiling is off, the campaign option shows why it is unavailable.
+- New campaigns default to *Automatic when confident* (this implements D38). Existing campaigns are switched on upgrade (D-R9), for admissions after the upgrade only; the upgrade notice and the setting say so, and *Always ask* stays one click away.
 
 **Review experience (both apps):**
 
-- **Matched automatically** feed in the Characters workspace: recent automatic attachments with the quote, the target and one-click *Not this person* (detach → back to review).
-- **Needs attention** grouped by likely person: duplicates of one name are one group; each group shows its quotes and a pre-selected answer (*Same as {name}* / *New character* / *Not a character*). *Accept all suggestions* and per-group accept/dismiss; one item at a time remains available.
+- **Matched automatically** feed in the Characters workspace: recent automatic attachments and learned aliases, with the quote, the target and one-click *Not this person* (detach → back to review).
+- **Needs attention** grouped by likely person, each group with its quotes and a pre-selected answer (*Same as {name}* / *New character* / *Not a character*). *Accept all suggestions* and per-group accept or dismiss; one item at a time remains available.
 - Creating a new character from review opens the shared editor in create mode, pre-filled from evidence.
-- Counts come from one server read so list, badge and pass progress always agree (#222).
+- Counts come from one server read so list, badge and pass progress agree (#222).
 - Dismissals and restores keep ADR 0044 semantics.
 
-**Settings:** one *Character tracking and matching* section per campaign (tracking level D24, matching: *Automatic when confident* / *Always ask*), with installation flags as a ceiling and the reason shown when an option is unavailable (D32). Default for new campaigns: *Automatic when confident*. Existing campaigns are switched to it on upgrade (D-R9); the switch affects admissions after the upgrade only, because frozen admissions keep their captured policy (ADR 0041). The upgrade notice and the campaign setting say so, and *Always ask* remains one click away.
+### 7.6 Point-of-view eligibility
 
-### 7.5 Server rules for the Starting Character
+- Every Cast member has **Available as point of view**, a cast journal value. When a Starting Cast Character is seeded, its world entry's value (stored or defaulted, §7.2) is copied. Discovered and Added Characters start unchecked. Cast rows that predate the field read as *false*, except the Starting Character.
+- The Starting Character is always eligible: the value is not stored for it, the server treats it as true, and the checkbox is shown checked and locked (D-R13).
+- An eligible character can be chosen unless removed or merged away. Dead, missing or departed characters stay selectable with their status shown (D-R15, D49).
 
-Replace the blanket `cast_protagonist_read_only` with field- and action-level rules:
-
-- Allowed: state Observations, State Edits and their Undo, Retraction of its Observations, decisions on its profile edit proposals, status, photo, Flesh out acceptance, and being the *target* of an automatic or reviewed match (a passage that names it records a mention or a state Observation).
-- Refused with `cast_starting_character_fixed`: Remove, Merge (either side), Ignore, Promote, identity reassignment, detach of its identity.
-- Stable fields route to the profile authority (facade) until Phase 8.
-
-Readers for any new journal shape ship before writers (D50 rollback boundaries).
-
-### 7.6 Point-of-View eligibility and selector
-
-**Eligibility (D-R12 to D-R15).**
-
-- Every character has **Available as point of view**. It is a world roster field authored in the world editor, copied into the campaign when the character is seeded, and editable on the character's campaign page. Discovered and Added Characters start unchecked.
-- The Starting Character is always eligible: its checkbox is shown checked and locked, so the player can always switch back.
-- A character marked eligible can be chosen unless it is removed or merged away. Dead, missing or departed characters stay selectable with their status shown (D49: a dead POV still gets its POV block; ending the story is the player's call).
+### 7.7 Point-of-view selector and generation
 
 **Selector (D-R3).**
 
-- In Storyteller campaigns, the story viewer shows a **Point of view** selector beside the Story Direction input in both apps. It lists the eligible characters (photo or initials, name, status) and shows who is POV now.
-- The list updates as the cast changes: characters appear when checked, and disappear when removed or merged.
-- Its value defaults to the latest accepted turn's POV id (null means the Starting Character, ADR 0046). The player may change it before any turn. The choice is sent with the turn submission, frozen into the generation job, and written to `turns.pov_character_id` at commit. No mutable campaign pointer is added, as ADR 0046 requires.
-- The provider is told who the POV is without the player writing it: the POV block (D10) names the chosen character and carries its current situation, and "you"/"your" resolve to it (D41). A switch also adds a one-line note to the turn's context ("Point of view changes to {name}.") so the narrator handles the transition.
-- Game mode hides the selector; POV stays the Starting Character until per-character stats exist (D14).
-- Rewind and branch keep each turn's recorded id; after a rewind the selector defaults to the new latest turn's id.
+- In Storyteller campaigns, the story viewer shows a **Point of view** selector beside the Story Direction input in both apps, listing eligible characters (photo or initials, name, status) and marking the current one. Choosing a thin-profile character offers Flesh out without blocking (D19's prompt kept).
+- The list updates as the cast changes.
+- Default value: the latest accepted turn's recorded id (null → Starting Character, ADR 0046). If that character is no longer eligible (unticked, removed, merged), the default falls back to the merge target when merged and eligible, otherwise to the Starting Character, with a notice.
+- Game mode hides the selector.
 
-**Persistence.** *Available as point of view* is a new additive field on world roster entries (world content schema stays v6, as ADR 0042 did for `campaignUse`) and on cast characters (new cast journal value). The submitted POV id is new job input. Each follows D50: readers ship before any writer, and the first writer is a rollback boundary.
+**Submission and server validation.**
 
-### 7.7 Copy
+- The chosen id is sent with every turn submission as `pointOfViewCharacterId`. Retry and regenerate of a turn reuse the id frozen in that turn's job; *Continue* sends the selector's current value.
+- At submission and again at commit, the server checks, under the campaign lock: the id is a cast character of this campaign; it is eligible; it is not removed or merged away; and the campaign is in Storyteller mode. In Game mode any id other than the Starting Character's is refused. Codes: `pov_not_in_cast`, `pov_not_eligible`, `pov_character_unavailable`, `pov_game_mode`. A concurrent untick, removal or merge between submission and commit fails the commit as a recoverable job with `pov_character_unavailable`; the story text is not lost and the player can resubmit.
+- The id is frozen into the generation job and written to `turns.pov_character_id` at commit. No mutable campaign pointer is added (ADR 0046).
+- **History after a merge:** recorded ids are never rewritten. Readers resolve a merged-away id to its merge target for display; *Undo merge* restores the original display. Rewind and branch keep recorded ids.
 
-Badges **Started as** and **Point of view**; checkbox **Available as point of view**; world groups **Can start as**, **Starts in the story**, **Available to the story**; review answers **Same as {name}**, **New character**, **Not a character**. Editor copy stops saying "main character". ADR 0042 adapters wording and D28's "UI may keep 'Main character'" are amended in Phase 0.
+**How the provider learns the Point-of-View Character** (split with tracking R1):
+
+| Part | Delivered by |
+| --- | --- |
+| Context selection takes a point-of-view id; situation block for that character, outside the Supporting Character budget (D10, D33, D35) | Tracking R1 |
+| "You"/"your" in narration resolve to the turn's recorded id for situation fields (D41) | Tracking R1 |
+| **Protected character authority follows the Point-of-View Character**: `selectedCharacterAuthority` is built from the Point-of-View Character's profile (Starting Character: profile authority; others: their projected cast profile), still rank 0 and protected | **This brief** |
+| **The Starting Character becomes an ordinary Supporting Character** when it is not the Point-of-View Character: it enters cast context, lexical mentions and entity references under the normal budget | **This brief** |
+| A switch adds one line to the turn context: "Point of view changes to {name}." | **This brief** |
+| Illustrations use the **Point-of-View Character's** visual reference (photo or appearance fields); the Starting Character's is used only when it is the Point-of-View Character | **This brief** |
+| New context policy and story prompt identity versions, frozen per job; jobs frozen under older versions replay unchanged | **This brief** |
+| The generation base identity freezes the Point-of-View Character's id and profile fingerprint in place of (or alongside) `characterProfileRevision`, so stale-job detection still works after a switch (new `GenerationBaseIdentityV4`) | **This brief** |
+| Storyteller prompts carry no game data (D16), including from the new authority source | Both; tests here |
+
+### 7.8 Copy
+
+Badges **Started as** and **Point of view**; checkbox **Available as point of view**; world lists **Can start as**, **Starts in the story**, **Available to the story**; review answers **Same as {name}**, **New character**, **Not a character**; feed **Matched automatically**. Editor copy stops saying "main character".
 
 ## 8. Decisions (2026-12-02)
 
@@ -206,44 +255,54 @@ Badges **Started as** and **Point of view**; checkbox **Available as point of vi
 | --- | --- | --- |
 | D-R1 | Move the Starting Character's stable profile from `campaign.character_profile` into the cast journal, as the **last** phase, behind a write facade until then. | User |
 | D-R2 | Drop the "Main" filter; list the Starting Character first. | User |
-| D-R3 | Build POV switching in this redesign as a **selector of eligible characters in the story viewer**, Storyteller mode only, changeable as the story progresses. Supersedes D8. No *Make point of view* action on the character page. | User |
+| D-R3 | Build point-of-view switching in this redesign as a **selector of eligible characters in the story viewer**, Storyteller mode only, changeable as the story progresses. Supersedes D8. No *Make point of view* action on the character page. | User |
 | D-R4 | **Per-section Edit** on the character page, keeping per-path save routing, Undo and fences inside each section. | User |
-| D-R5 | Pin hidden while a character is the POV, shown otherwise; the Starting Character never offers Ignore. | User |
+| D-R5 | Pin hidden for the current Point-of-View Character (the selector's value), shown otherwise; the Starting Character never offers Ignore. | User; "current" defined in review |
 | D-R6 | Campaign stats show on the Starting Character's page in Game mode, labelled "Campaign stats". | User |
-| D-R7 | Nexus first in each phase; web-next follows in the same release train. | User |
+| D-R7 | Nexus first in each phase; web-next follows in the same release train. Supersedes D52's deferral. | User |
 | D-R8 | Unique partial-name matching attaches **automatically from its first release**, undoably. The fixture set measures it; it does not gate it. | User |
 | D-R9 | Existing campaigns are **switched** to *Automatic when confident* on upgrade, for admissions after the upgrade only. | User |
 | D-R10 | *Not a character* answers become a per-campaign rule, visible and removable in matching settings. | User |
 | D-R11 | A *Can start as* world character with only a name may be published, with a warning. | User |
-| D-R12 | POV eligibility is an explicit **Available as point of view** checkbox in the character editor. Supersedes D19. The chosen POV is identified to the provider without the player writing it. | User |
+| D-R12 | Point-of-view eligibility is an explicit **Available as point of view** checkbox. Supersedes D19 (its Flesh out prompt is kept). The chosen character is identified to the provider without the player writing it. | User |
 | D-R13 | The Starting Character is always eligible (checkbox locked on). | User |
 | D-R14 | World authors set the checkbox in the world editor; it is the campaign default when the character is seeded and can be changed in the campaign. | User |
 | D-R15 | Eligible characters are selectable unless removed or merged away; dead, missing and departed stay selectable with status shown. | User |
+| D-R16 | Confirmed matches teach aliases, with provenance, visible and removable; detach removes them. Supersedes ADR 0041's alias clause. | Review; needed by §7.5 |
+| B-1 | `CAST_AUTO_MATCH_ENABLED` defaults on and is turned on at upgrade unless explicitly saved off (exception to D32). | **Builder proposal — needs confirmation** |
+| B-2 | Partial-name uniqueness is checked against the complete identity snapshot and world-only names, not only the passage. | Review; ADR 0041 consistency |
+| B-3 | The protected character authority, cast context, mentions and illustration reference follow the Point-of-View Character; this brief owns those changes, R1 owns the point-of-view-aware selection and situation block. | Review; needed by D-R12 |
 
 ## 9. Phased plan
 
-Each phase gets its own implementation plan in `docs/superpowers/plans/`, test-first, with review.
+Each phase gets its own implementation plan in `docs/superpowers/plans/`, test-first, with review. "Rollback boundary" means the first writer of a new persisted shape (D50).
 
 | Phase | Scope | Exit criteria |
 | --- | --- | --- |
-| **0. Record** | ADR 0047 (one campaign editor; supersedes the tracking design's §4 non-goal, D8 and D19; amends ADR 0042 adapters and D28 copy). ADR 0048 (matching policy v3: partial names, learned aliases, non-character rules, existing-campaign switch). ADR 0049 (POV eligibility and per-turn selection; extends ADR 0046). Update `CONTEXT.md` (Point-of-View Character is chosen from eligible characters) and the tracking brief. | ADRs accepted; this brief Approved. |
-| **1. Shared model** | `client-core`: `fieldPolicy`, `world` / `campaign` contexts, write router over both endpoints, unified sheet builder (drop `protagonist` / `main` branches in `sheet.ts`, `sheet-changes.ts`, `editor-model.ts`, `roster-presentation.ts`), shared section components. | Policy table tests for 4 origins × 2 Play Modes × 2 hosts; existing sheet, Undo and conflict tests unchanged in behaviour. |
-| **2. Readers** | Parse, carry, archive, branch and import *Available as point of view* (world roster and cast) and the submitted POV id in job input. No writers. | Archive round-trip and System Archive tests; rollback runbook entry. |
-| **3. World editor** | Grouped roster and per-group Add in Nexus (off the legacy dialog) and web-next; mechanics only for playable; POV checkbox (first writer of the world field); publish validation and thin-profile warning. | One-step Add for each group; campaign creation selector and starting-cast ticks behave exactly as before (regression tests). |
-| **4. Campaign editor, Nexus** | Characters from the story view; cards; read-first page; section Edit; overflow menu; POV checkbox; tracking banner. Remove `mountMainCharacterWorkspace` and `editCharacterProfileDialog` once the router covers their saves (Organize included). | No second editor reachable; journeys for all four origins; 390 / 1366 / 200 % zoom screenshots. |
-| **5. Campaign editor, web-next** | Same page in the web-next design system; folio *Character* becomes a link; Characters out of Campaign Tools. | Parity checklist against Phase 4. |
-| **6. Matching and review** | 6a server: field/action rules (§7.5), matching policy v3 behind a frozen identifier, partial names on, suggested targets, non-character rules, single count read, existing-campaign switch. 6b UI (Nexus, then web-next): Matched automatically feed, grouped Needs attention, bulk accept, create-from-review in the shared editor, per-campaign settings. Lands with or after tracking R1. | Every automatic attachment undoable; fixture metrics reported (review items per turn, wrong attachments); integration tests per action × origin. |
-| **7. POV selector** | Story-viewer selector (Nexus, then web-next); POV id in turn submission and job freeze; commit writes `turns.pov_character_id`; POV block and switch note in context; Game mode hides it. Requires tracking R1's POV-aware context (D10). | A switched turn's prompt names the chosen POV; rewind and branch keep recorded ids; Storyteller prompts still carry no game data (D16 tests). |
-| **8. Consolidate authority** | Starting Character profile into the cast journal (D-R1); migrate readers (prompt, mechanics, archives, branch, transfer); old route as a facade for one release. | Archive round-trip, branch and System Archive tests; rehearsed rollback. |
-| **9. R2–R4 slots** | Flesh out, photos, Auto toggles, status behaviour land in their reserved slots as each tracking writer release ships. | Covered by those plans. |
+| **0. Record** | ADR 0047 (one campaign editor; supersessions in §2; amends ADR 0042). ADR 0048 (matching policy `confident_v3`, learned aliases superseding ADR 0041's clause, partial-name uniqueness, non-character rules, per-campaign matching, flag ceiling and upgrade switch). ADR 0049 (point-of-view eligibility, per-turn selection, validation codes, authority swap; extends ADR 0046). Update `CONTEXT.md` (Point-of-View Character chosen from eligible characters; Learned alias) and the tracking brief. Confirm B-1. | ADRs accepted; this brief Approved. |
+| **1. Shared model** | `client-core`: `fieldPolicy`, `world` / `campaign` contexts, write router over both endpoints with split/refuse for mixed saves and the generation lock, unified sheet builder (drop `protagonist` / `main` branches in `sheet.ts`, `sheet-changes.ts`, `editor-model.ts`, `roster-presentation.ts`), shared section components. | Policy table tests for 4 origins × 2 Play Modes in the campaign host and 3 Character use values in the world host; review host create/attach cases; existing sheet, Undo and conflict tests unchanged in behaviour. |
+| **2. Readers** | Parse, carry, archive, branch, transfer, sync and import, with **no writers**: world `pointOfViewEligible` (System Archive world roster schema is `.strict()`, [system-archives.ts:383](../../../packages/contracts/src/system-archives.ts), so it must be added there); cast `pointOfViewEligible` and learned aliases (**cast archive v7**); campaign matching setting and *Not a character* rules; identity policy `confident_v3` in `castIdentityPolicySchema` and its prompt identifier; `pointOfViewCharacterId` job input; the new context policy and prompt identities; `GenerationBaseIdentityV4`. | Round-trip tests for Campaign Archive, System Archive, branch, transfer and sync; older-version refusal messages; rollback runbook entry. |
+| **3. Server rules** | §7.4 rows owned by this brief, after or with tracking R1. `cast_starting_character_fixed`; compatibility window for `cast_protagonist_read_only`. | Integration tests per action × origin; runbook and 422 mapping updated. |
+| **4. World editor** | Grouped lists and per-group Add in Nexus world mode (legacy dialog kept for campaign mode) and web-next; mechanics only for playable; `pointOfViewEligible` writer (**rollback boundary**); publish validation and thin-profile warning. | One-step Add for each list; campaign creation selector and starting-cast ticks behave exactly as before (regression tests). |
+| **5. Campaign editor, Nexus** | Characters from the story view; cards; read-first page; section Edit; overflow menu; tracking banner; cast `pointOfViewEligible` writer (**rollback boundary**). Remove all three Nexus doors: the Story dialog and `campaign-main-form.ts`, `openCampaignCharacterDialog` with `mountMainCharacterWorkspace`, and `openProtagonist` in the Characters panel — once the router covers their saves (Organize included). | No second editor reachable; journeys for all four origins using Phase 3 rules; 390 / 1366 / 200 % zoom screenshots. Requires Phase 3 deployed. |
+| **6. Campaign editor, web-next** | Same page in the web-next design system; folio *Character* becomes a link; Characters out of Campaign Tools. | Parity checklist against Phase 5. |
+| **7. Matching and review** | 7a server: `confident_v3` (partial names on, learned aliases, non-character filter and rules), suggested targets, single count read, per-campaign setting, flag ceiling default and upgrade switch (**rollback boundary**). 7b UI (Nexus, then web-next): Matched automatically feed, grouped Needs attention, bulk accept, create-from-review in the shared editor, settings section. | Every automatic attachment and learned alias undoable; fixture metrics reported (review items per turn, wrong attachments); old admissions replay unchanged. |
+| **8. Point-of-view selector and generation** | §7.7: selector (Nexus, then web-next); submission, validation and codes; job freeze and commit write; authority swap, Starting Character in cast context, switch note, illustration reference; new context policy, prompt identity and `GenerationBaseIdentityV4` (**rollback boundary**). Requires tracking R1. | A switched turn's prompt carries the chosen character as protected authority and the Starting Character as a Supporting Character; illustrations use the chosen reference; validation, race and Game-mode refusal tests; retry/regenerate reuse the frozen id; rewind, branch and merge display tests; D16 tests still pass. |
+| **9. Consolidate authority** | Starting Character profile into the cast journal (D-R1); migrate readers (prompt authority, mechanics, archives, branch, transfer) and the generation base identity (keep stale-job detection; old identities replay); old route as a facade for one release. | Archive round-trip, branch and System Archive tests; stale-job detection tests; rehearsed rollback. |
+| **10. R2–R4 slots** | Flesh out, photos, Auto toggles and status behaviour land in their reserved slots as each tracking writer release ships. | Covered by those plans. |
 
-Phase 1 and the presentation parts of Phases 3–5 need no new persisted formats and can start before tracking R1. The POV checkbox writers wait for Phase 2 readers to be deployed. Phases 6a and 7 change Starting Character write rules, admission policy and job input, so they land with or after R1.
+Ordering: Phase 1 and the presentation parts of Phase 4 need no new persisted formats and can start before tracking R1. Every writer waits for Phase 2 readers to be deployed. Phases 3, 5, 7a and 8 change Starting Character write rules, admission policy or job input, so they land with or after R1.
 
 ## 10. Risks
 
-- **Hotspots:** `apps/web-next/src/story-player-page.ts`, `services/api/src/server.ts`, `tests/unit/web-next-story-page.test.ts`, `tests/unit/story-player-ui.test.ts`, `packages/database/src/campaign-cast-repository.ts`. Run `get_risk` before each phase touches them.
-- **Legacy DOM:** `mountMainCharacterWorkspace` and the `nexus.js` world dialog move controls in legacy markup; removing them must keep the generation-lock and recheck controls (`characterStatus`, `recheckCampaignCharacterGeneration`).
-- **Two authorities until Phase 8:** a Starting Character section may mix profile-revision and cast-revision fields; the router must split or refuse a save spanning both.
-- **Wrong automatic matches** are worse than extra review. Partial-name matching is on from its first release (D-R8), so detach must be prominent in the Matched automatically feed and fixture metrics watched after release.
-- **World roster compatibility:** grouping is presentation over `campaignUse` / `startingCastDefault`; no schema change, so older readers and archives are unaffected.
+- **Hotspots:** `apps/web-next/src/story-player-page.ts`, `services/api/src/server.ts`, `tests/unit/web-next-story-page.test.ts`, `tests/unit/story-player-ui.test.ts`, `packages/database/src/campaign-cast-repository.ts`, `services/runtime/src/generation-context-planner.ts`. Run `get_risk` before each phase touches them.
+- **Legacy DOM:** the shared `nexus.js` character dialog serves world and campaign modes; Phase 4 must split them without breaking campaign mode, and Phase 5 must keep the generation-lock and recheck controls (`characterStatus`, `recheckCampaignCharacterGeneration`) when it removes the campaign path.
+- **Two authorities until Phase 9:** mixed-revision section saves must be split or refused (§7.3).
+- **Wrong automatic matches** are worse than extra review. Partial names and learned aliases are on from their first release (D-R8), so detach must be prominent in the Matched automatically feed and fixture metrics watched after release.
+- **Prompt authority swap:** Phase 8 changes what the model treats as "you". Frozen jobs must replay under their captured versions; a wrong swap would rewrite the story's voice.
+- **Compatibility:** four rollback boundaries (Phases 4, 5, 7a, 8) plus the Phase 9 migration; each needs a runbook entry. Older binaries reject the new world field in System Archives and cast archive v7.
 - **Copy drift:** several suites assert "main character" strings; update deliberately.
+
+## 11. Review record
+
+A fresh-context review on 2026-12-02 (commit `cf6dad1e`) found one blocker and eight major issues, all addressed here: how the provider learns the Point-of-View Character (§4.3, §7.7, B-3); server rules needed before the editor phases (§7.4, Phase 3); the three Nexus doors and the shared legacy dialog (§4.2, Phases 4–5); missing readers (Phase 2); matching being installation-wide today (§4.4, §7.5, B-1); ADR 0041 alias and uniqueness rules (D-R16, B-2); point-of-view validation and history (§7.7); unrecorded supersessions (§2); and the generation base identity (§7.7, Phase 9). Minor fixes: point-of-view defaults and writers (§7.2, §7.6), factual corrections (§2, §4.2), `cast_protagonist_read_only` retirement (§7.4), terminology, and D-R5's meaning of "current".
