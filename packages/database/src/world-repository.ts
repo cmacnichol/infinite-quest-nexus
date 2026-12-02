@@ -133,6 +133,34 @@ function validatedWorldContentWithTitle(content: WorldContent, title: string): W
   return withoutPlayableCharacterPhotos(validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(content, title))));
 }
 
+/** A draft save that would change or unbind a character's existing photo, which R0 has no writer for. */
+class PhotoChangeUnsupportedError extends Error {
+  constructor(readonly characterIndex: number) { super("photo_change_unsupported"); }
+}
+
+/**
+ * Applies an R0 draft edit without losing photo links a later release stored (C1). Links are matched by stable
+ * roster id, so an editor that omits `photoAssetId` keeps them. Deleting a character drops its link with it.
+ * Changing a link, clearing it, or unbinding the asset of a link a remaining character still holds is refused.
+ * Only links bound as a world_version_asset are authority; an unbound or newly supplied link is dropped as before.
+ */
+function preservePlayableCharacterPhotos(content: WorldContent, stored: WorldContent, title: string): WorldContent {
+  const hasBinding = (assets: unknown[], photo: string) => assets.some((asset) =>
+    typeof asset === "object" && asset !== null && "role" in asset && asset.role === "world_version_asset"
+      && "assetId" in asset && asset.assetId === photo);
+  const photos = new Map(stored.playableCharacters
+    .filter((character) => character.photoAssetId && hasBinding(stored.assets, character.photoAssetId))
+    .map((character) => [character.id, character.photoAssetId!]));
+  const characters = content.playableCharacters.map((character, index) => {
+    const photo = photos.get(character.id);
+    const { photoAssetId: supplied, ...rest } = character;
+    if (!photo) return rest;
+    if ((supplied !== undefined && supplied !== photo) || !hasBinding(content.assets, photo)) throw new PhotoChangeUnsupportedError(index);
+    return { ...rest, photoAssetId: photo };
+  });
+  return validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle({ ...content, playableCharacters: characters }, title)));
+}
+
 const SENSITIVE_WORLD_KEYS = new Set([
   "apikey",
   "customapikey",
@@ -740,8 +768,8 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
     },
     async updateWorldDraft(transaction, scope, request) {
       const client = worldCampaignDatabaseClient(transaction);
-      const locked = await client.query<{ title: string; status: string; revision: number }>(
-        `SELECT w.title, w.status, wd.revision
+      const locked = await client.query<{ title: string; status: string; revision: number; content: WorldContent }>(
+        `SELECT w.title, w.status, wd.revision, wd.content
            FROM worlds w
            JOIN world_drafts wd ON wd.world_id = w.id AND wd.owner_user_id = w.owner_user_id
           WHERE w.id = $1 AND w.owner_user_id = $2
@@ -760,8 +788,12 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
       }
       const nextTitle = request.title ?? current.title;
       let content: WorldContent;
-      try { content = validatedWorldContentWithTitle(request.content, nextTitle); }
-      catch { return failure("invalid_transition", { worldId: scope.worldId }); }
+      try { content = preservePlayableCharacterPhotos(request.content, canonicalizeWorldContent(current.content), nextTitle); }
+      catch (error) {
+        return failure("invalid_transition", { worldId: scope.worldId, ...(error instanceof PhotoChangeUnsupportedError ? { issues: [{
+          code: "photo_change_unsupported", message: "This version cannot change or remove a character's photo.",
+          characterIndex: error.characterIndex, field: "photoAssetId" }] } : {}) });
+      }
       const updated = await client.query<{ revision: number; updatedAt: Date }>(
         `UPDATE world_drafts
             SET content = $3, revision = revision + 1, updated_at = now()
@@ -804,7 +836,7 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
         });
       }
       let content: WorldContent;
-      try { content = validatedWorldContentWithTitle(draft.content, draft.title); }
+      try { content = preservePlayableCharacterPhotos(draft.content, canonicalizeWorldContent(draft.content), draft.title); }
       catch { return failure("invalid_transition", { worldId: scope.worldId }); }
       const sourceHash = sha256(stableStringify(content));
       const latest = await client.query<{ source_hash: string | null }>(

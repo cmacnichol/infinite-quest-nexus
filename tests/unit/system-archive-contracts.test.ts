@@ -195,6 +195,16 @@ const validPayload = {
 };
 
 describe("System Archive contracts", () => {
+  it("accepts a UUID photo in the selected character snapshot and rejects malformed photos", () => {
+    const record = { ...validCampaignRecord, selectedCharacterId: "nia", characterSnapshot: {
+      id: "nia", name: "Nia", characterText: "Scholar", rpgStats: [], defaultTriggers: [], source: {},
+      photoAssetId: worldId
+    } };
+    const envelope = { formatVersion: 1, domain: "campaigns", sourceId: campaignId, record };
+    expect(systemRecordEnvelopeSchema.safeParse(envelope).success).toBe(true);
+    expect(systemRecordEnvelopeSchema.safeParse({ ...envelope, record: { ...record,
+      characterSnapshot: { ...record.characterSnapshot, photoAssetId: "bad" } } }).success).toBe(false);
+  });
   it("requires the story-only campaign marker, active style, and nullable accepted provenance in version-three records", () => {
     const campaign = systemRecordEnvelopeSchema.parse({
       formatVersion: 3,

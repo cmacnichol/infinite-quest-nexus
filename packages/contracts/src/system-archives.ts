@@ -461,6 +461,7 @@ const systemCharacterSnapshotSchema = z.object({
   id: identifierSchema,
   name: identifierSchema,
   characterText: longTextSchema,
+  photoAssetId: z.string().uuid().nullable().optional(),
   campaignUse: z.enum(["playable", "supporting", "both"]).optional(),
   startingCastDefault: z.boolean().optional(),
   alwaysInContext: z.boolean().optional(),

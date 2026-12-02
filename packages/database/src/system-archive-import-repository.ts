@@ -29,7 +29,7 @@ import { validateWorldCharacterLinks, worldContentSchema } from "../../contracts
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
 import { importCastPhotos } from "./campaign-cast-photo-repository.js";
-import { portableCastReferences, type PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
+import { portableCastReferences, portableCastReceiptAssetIds, type PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
 
 export type SystemImportDestinationFingerprint = Readonly<{
   initialOwnerId: string;
@@ -806,6 +806,18 @@ async function insertLogicalRecord(
       return true;
     }
     case "campaigns": {
+      const photoAssetId = envelope.record.characterSnapshot?.photoAssetId;
+      if (photoAssetId) {
+        const binding = await database.query(
+          `SELECT 1 FROM world_versions version JOIN world_versions origin
+              ON origin.owner_user_id=version.owner_user_id AND origin.world_id=COALESCE($4::uuid,version.world_id)
+            WHERE version.id=$1 AND version.owner_user_id=$2
+              AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(origin.content->'assets','[]'::jsonb)) asset
+                WHERE asset->>'role'='world_version_asset' AND asset->>'assetId'=$3)`,
+          [envelope.record.worldVersionId, ownerUserId, photoAssetId,
+            "selectedCharacterWorldId" in envelope.record ? envelope.record.selectedCharacterWorldId : null]);
+        if (!binding.rows.length) throw repositoryError("Campaign character photo is not bound to its world version.", 400);
+      }
       if (isV2Envelope(envelope)) {
         const { record } = envelope;
         await requireLogicalMutation(database.query(
@@ -2565,8 +2577,14 @@ export function createPostgresSystemArchiveImportRepository(
           const castCharacterIds = new Map<string, ReadonlyMap<string, string>>();
           for (const entry of pendingCast.splice(0)) {
             const references = portableCastReferences(entry.cast);
+            const receiptAssets = portableCastReceiptAssetIds(entry.cast);
+            // Receipt assets are checked against the destination like cast photo links: a per-domain restore may
+            // restore its asset files outside this transaction, so the in-transaction asset set is not authoritative.
+            const present = new Set((await client.query<{ id: string }>("SELECT id FROM assets WHERE owner_user_id=$1 AND id=ANY($2::uuid[])",
+              [owner.ownerUserId, receiptAssets])).rows.map(row => row.id));
+            if (receiptAssets.some(id => !present.has(id))) throw repositoryError("System Archive cast receipt asset is not in the archive.", 400);
             const imported = await importCampaignCast(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.cast,
-              { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])) });
+              { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])), assets: new Map(receiptAssets.map(id => [id, id])) });
             castCharacterIds.set(entry.campaignId, imported.characterIds);
           }
           for (const entry of pendingCastPhotos.splice(0)) {

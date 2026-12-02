@@ -700,7 +700,18 @@ const DOMAIN_SQL = {
                    ELSE 'Action' END
                ),
                'selectedCharacterId',campaign.selected_character_id,
-               'characterSnapshot',campaign.character_snapshot,
+               -- A snapshot photo travels only while bound in the selected character's world. An unbound one is
+               -- omitted from this campaign's record instead of failing the owner's whole backup.
+               'characterSnapshot',CASE
+                 WHEN campaign.character_snapshot->>'photoAssetId' IS NULL OR EXISTS (
+                   SELECT 1 FROM world_versions version
+                     JOIN world_versions origin ON origin.owner_user_id=version.owner_user_id
+                      AND origin.world_id=COALESCE(campaign.selected_character_world_id,version.world_id)
+                     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(origin.content->'assets','[]'::jsonb)) asset
+                    WHERE version.id=campaign.world_version_id AND version.owner_user_id=campaign.owner_user_id
+                      AND asset->>'role'='world_version_asset' AND asset->>'assetId'=campaign.character_snapshot->>'photoAssetId')
+                 THEN campaign.character_snapshot
+                 ELSE campaign.character_snapshot - 'photoAssetId' END,
                'characterProfile',campaign.character_profile,
                'characterProfileRevision',campaign.character_profile_revision,
                'campaignRecordVersion',4,'firstAppearanceEligible',campaign.first_appearance_eligible,

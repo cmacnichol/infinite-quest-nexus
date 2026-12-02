@@ -555,38 +555,86 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect(persisted.rowCount).toBe(0);
   });
 
-  it("strips playable character photoAssetId on world create, draft update and publish (R0 has no photo writer)", async () => {
+  it("keeps photo assignment gated on world creation and standalone import", async () => {
     const adapters = createAdapters();
-    const withPhoto = (title: string, marker: string) => {
-      const authored = content(title, marker);
-      return { ...authored, playableCharacters: authored.playableCharacters.map((character) => ({ ...character, photoAssetId: crypto.randomUUID() })) };
-    };
-    const title = `Photo world ${crypto.randomUUID()}`;
-    const created = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.createWorld(
-      transaction, { ownerUserId }, { title, content: withPhoto(title, "Created") })));
-    const storedDraft = async () => (await pool.query<{ content: { playableCharacters: Record<string, unknown>[] } }>(
-      "SELECT content FROM world_drafts WHERE world_id=$1", [created.id])).rows[0]!.content.playableCharacters;
-    expect((await storedDraft())[0]).not.toHaveProperty("photoAssetId");
-    const saved = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(
-      transaction, { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision, content: withPhoto(title, "Saved") })));
+    const title = `Photo creation gate ${crypto.randomUUID()}`;
+    const supplied = content(title, "Created");
+    supplied.playableCharacters[0]!.photoAssetId = crypto.randomUUID();
+    const created = unwrap(await adapters.transaction.command((transaction) =>
+      adapters.worlds.createWorld(transaction, { ownerUserId }, { title, content: supplied })));
+    const imported = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.importWorld(transaction, { ownerUserId },
+      { sourceName: "world.json", worldExport: { format: "infinite-quest-world", formatVersion: 1, title, content: supplied } })));
+    const rows = await pool.query(
+      `SELECT content FROM world_drafts WHERE world_id IN ($1,$2)
+       UNION ALL SELECT content FROM world_versions WHERE world_id=$2`, [created.id, imported.worldId]);
+    expect(rows.rowCount).toBe(3);
+    for (const row of rows.rows) expect(row.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
+    // A draft save cannot assign a new photo, and a stored link without a world_version_asset binding is not authority.
+    const saved = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision, content: supplied })));
     expect(saved.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
-    expect((await storedDraft())[0]).not.toHaveProperty("photoAssetId");
-    // A draft that already holds the key (for example from a System Archive restore) is not copied forward on publish.
     await pool.query(
       `UPDATE world_drafts SET content=jsonb_set(content,'{playableCharacters,0,photoAssetId}',to_jsonb($2::text),true) WHERE world_id=$1`,
       [created.id, crypto.randomUUID()]);
-    expect((await storedDraft())[0]).toHaveProperty("photoAssetId");
-    await publishFixtureWorld(adapters, created.id, saved.revision, "Photo stripped");
-    const version = await pool.query<{ content: { playableCharacters: Record<string, unknown>[] } }>(
-      "SELECT content FROM world_versions WHERE world_id=$1", [created.id]);
+    await publishFixtureWorld(adapters, created.id, saved.revision, "Unbound photo stripped");
+    const version = await pool.query("SELECT content FROM world_versions WHERE world_id=$1", [created.id]);
     expect(version.rows[0]!.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
-    const importTitle = `Imported photo world ${crypto.randomUUID()}`;
-    const imported = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.importWorld(transaction, { ownerUserId },
-      { sourceName: "world.json", worldExport: { format: "infinite-quest-world", formatVersion: 1, title: importTitle, content: withPhoto(importTitle, "Imported") } })));
-    for (const table of ["world_versions", "world_drafts"]) {
-      const row = await pool.query<{ content: { playableCharacters: Record<string, unknown>[] } }>(`SELECT content FROM ${table} WHERE world_id=$1`, [imported.worldId]);
-      expect(row.rows[0]!.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
+  });
+
+  it("preserves bound character photos through draft edits and publication while rejecting changes", async () => {
+    const adapters = createAdapters();
+    const { title, created } = await createFixtureWorld(adapters, "Photo world");
+    const base = content(title, "One");
+    const photos = [crypto.randomUUID(), crypto.randomUUID()];
+    const first = base.playableCharacters[0]!;
+    const stored = { ...base, assets: photos.map((assetId) => ({ assetId, role: "world_version_asset" as const })),
+      playableCharacters: [{ ...first, photoAssetId: photos[0] }, { ...first, id: "second-photo", name: "Second", photoAssetId: photos[1] }] };
+    await pool.query("UPDATE world_drafts SET content=$2::jsonb WHERE world_id=$1", [created.id, JSON.stringify(stored)]);
+    const changed = { ...stored, world: { ...stored.world, premise: "Revised premise" } };
+    const rejected = await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision,
+        content: { ...changed, playableCharacters: changed.playableCharacters.map((character, index) => index === 0 ? { ...character, photoAssetId: crypto.randomUUID() } : character) } }));
+    expect(rejected.ok).toBe(false);
+    // A legacy editor omits photos and may reorder the roster before saving.
+    const olderClient = { ...changed, playableCharacters: changed.playableCharacters.slice().reverse()
+      .map(({ photoAssetId: _photo, ...character }) => character) };
+    const saved = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision, content: olderClient })));
+    expect(saved.content.playableCharacters.map((character) => character.photoAssetId)).toEqual([photos[1], photos[0]]);
+    await publishFixtureWorld(adapters, created.id, saved.revision, "Preserved photos");
+    const result = await pool.query<{ content: typeof stored }>("SELECT content FROM world_versions WHERE world_id=$1", [created.id]);
+    expect(result.rows[0]!.content.playableCharacters.map((character) => character.photoAssetId)).toEqual([photos[1], photos[0]]);
+  });
+
+  it("allows deleting a photographed character and refuses each unsupported photo change with a distinguishable issue", async () => {
+    const adapters = createAdapters();
+    const { title, created } = await createFixtureWorld(adapters, "Photo refusal world");
+    const base = content(title, "One");
+    const photos = [crypto.randomUUID(), crypto.randomUUID()];
+    const first = base.playableCharacters[0]!;
+    const stored = { ...base, assets: photos.map((assetId) => ({ assetId, role: "world_version_asset" as const })),
+      playableCharacters: [{ ...first, photoAssetId: photos[0] }, { ...first, id: "second-photo", name: "Second", photoAssetId: photos[1] }] };
+    await pool.query("UPDATE world_drafts SET content=$2::jsonb WHERE world_id=$1", [created.id, JSON.stringify(stored)]);
+    const storedDraft = async () => (await pool.query<{ revision: number; content: typeof stored }>(
+      "SELECT revision,content FROM world_drafts WHERE world_id=$1", [created.id])).rows[0]!;
+    const before = await storedDraft();
+    const save = (next: typeof stored) => adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: before.revision, content: next }));
+    const refusals = {
+      changed: { ...stored, playableCharacters: stored.playableCharacters.map((character, index) => index === 1 ? { ...character, photoAssetId: crypto.randomUUID() } : character) },
+      cleared: { ...stored, playableCharacters: stored.playableCharacters.map((character, index) => index === 1 ? { ...character, photoAssetId: null } : character) },
+      unbound: { ...stored, assets: stored.assets.filter((asset) => asset.assetId !== photos[1]) }
+    };
+    for (const [name, next] of Object.entries(refusals)) {
+      const result = await save(next as typeof stored);
+      expect(result, name).toEqual({ ok: false, failure: { reason: "invalid_transition", details: { worldId: created.id,
+        issues: [{ code: "photo_change_unsupported", message: expect.any(String), characterIndex: 1, field: "photoAssetId" }] } } });
+      expect(await storedDraft(), name).toEqual(before);
     }
+    // Removing the character removes its photo association; the remaining character keeps its own.
+    const deleted = unwrap(await save({ ...stored, playableCharacters: [stored.playableCharacters[0]!] }));
+    expect(deleted.content.playableCharacters.map((character) => [character.id, character.photoAssetId])).toEqual([[first.id, photos[0]]]);
+    expect((await storedDraft()).content.playableCharacters.map((character) => character.photoAssetId)).toEqual([photos[0]]);
   });
 
   it("locks draft revisions and keeps published content immutable across status changes and forks", async () => {
