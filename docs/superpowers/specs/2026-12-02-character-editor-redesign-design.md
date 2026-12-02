@@ -1,6 +1,6 @@
 # Character Editor, automatic matching and point-of-view redesign
 
-Status: **Decisions recorded 2026-12-02 (§8); revised after design review the same day (§11). Awaiting final approval.** Baseline: `main` at `2fb32003`.
+Status: **Approved 2026-12-02** after design review (§11) and two grilling rounds (§8). Baseline: `main` at `2fb32003`.
 
 This brief starts a complete redesign of character editing, automatic character matching and point-of-view switching, with one aim: make them easier to use. It gathers every character change since the unified editor work (2026-11-08) and the R0 reader release (#221–#223), reverses several earlier decisions, and proposes a phased plan. Task-level implementation plans follow per phase once this brief is approved.
 
@@ -189,10 +189,10 @@ Stable fields route to the profile authority (facade) until Phase 9.
 - **Confident → attach automatically:**
   - exact unique name or alias match (`unique_name`);
   - **unique partial name**: a first or last name token that matches exactly one identity in the **complete campaign identity snapshot** (including ignored and omitted-hint identities) and no world-only roster name, and no other candidate in the passage. On by default from its first release (D-R8); the labelled fixture set measures it, it does not gate it;
-  - **learned alias**: when the user confirms an attachment, or an automatic partial-name attachment stands for one later accepted turn without detach, the matched form is added to the character's aliases (D-R16). This supersedes ADR 0041's "does not alter aliases". Learned aliases are cast journal values with provenance ("Learned from turn N"), shown on the page and removable.
-  - Every attachment keeps its evidence and is undoable (detach). Detach also removes any alias it taught.
+  - **Learned alias**: only when the user confirms a match in review is the matched form added to the character's aliases (D-R16, D-R17). Automatic matches never teach aliases; a unique name part keeps matching through the partial-name rule. This supersedes ADR 0041's "does not alter aliases". Learned aliases are cast journal values with provenance ("Learned from turn N"), shown on the page and removable. Removing one affects future turns only; matches already made through it stay and remain individually undoable in *Matched automatically* (D-R24).
+  - Every Automatic match keeps its evidence and is undoable (detach). Undoing a confirmed match also removes the Learned alias it taught.
 - **Uncertain → review with a suggestion:** ambiguous names, model-declined matches, partial names with more than one candidate. The server returns a ranked suggested target and the reason.
-- **Not a character → filtered:** role nouns and kinship or relational phrases ("your father", "the manager", "a guard") are not admitted as new identities. They may still record a mention when they resolve to a known character by alias. A user's *Not a character* answer becomes a per-campaign rule, listed and removable in matching settings (D-R10).
+- **Not a character → filtered:** role nouns and kinship or relational phrases ("your father", "the manager", "a guard") are not admitted as new identities. They may still record a mention when they resolve to a known character by alias. A user's *Not a character* answer becomes a per-campaign Non-character rule, listed and removable in matching settings (D-R10). A rule blocks only that exact phrase (case-insensitive, ignoring a leading article) from being proposed as a new character; it never blocks a phrase equal to a known name or alias, and never filters longer phrases that contain it (D-R18).
 - The new rules form identity policy **`confident_v3`** with a new discovery prompt identifier. `castIdentityPolicySchema` gains the value in Phase 2 (readers) so frozen admissions decode after a rollback. Old admissions replay unchanged. Ambiguity is never auto-merged.
 
 **Settings — matching becomes per campaign (new):**
@@ -213,6 +213,8 @@ Stable fields route to the profile authority (facade) until Phase 9.
 
 - Every Cast member has **Available as point of view**, a cast journal value. When a Starting Cast Character is seeded, its world entry's value (stored or defaulted, §7.2) is copied. Discovered and Added Characters start unchecked. Cast rows that predate the field read as *false*, except the Starting Character.
 - The Starting Character is always eligible: the value is not stored for it, the server treats it as true, and the checkbox is shown checked and locked (D-R13).
+- Game campaigns hide the checkbox and keep stored values; the world editor always shows it (D-R26).
+- Unticking the current Point-of-View Character is allowed with a warning; the next turn's selector falls back per §7.7 and past turns are unchanged (D-R23).
 - An eligible character can be chosen unless removed or merged away. Dead, missing or departed characters stay selectable with their status shown (D-R15, D49).
 
 ### 7.7 Point-of-view selector and generation
@@ -220,7 +222,9 @@ Stable fields route to the profile authority (facade) until Phase 9.
 **Selector (D-R3).**
 
 - In Storyteller campaigns, the story viewer shows a **Point of view** selector beside the Story Direction input in both apps, listing eligible characters (photo or initials, name, status) and marking the current one. Choosing a thin-profile character offers Flesh out without blocking (D19's prompt kept).
-- The list updates as the cast changes.
+- The list updates as the cast changes. Each entry shows the character's last known location and the turn it dates from (D-R22).
+- The selector shows the current Point-of-View Character (photo or initials and name), and the Story Direction placeholder names them: "What does Mara do?" (D-R25).
+- Switching to a character who is elsewhere is allowed: the switch note carries their last known situation, dated, and the narrator moves the story to them (D-R22). No presence check is made; a mention is not presence (ADR 0041).
 - Default value: the latest accepted turn's recorded id (null → Starting Character, ADR 0046). If that character is no longer eligible (unticked, removed, merged), the default falls back to the merge target when merged and eligible, otherwise to the Starting Character, with a notice.
 - Game mode hides the selector.
 
@@ -237,8 +241,9 @@ Stable fields route to the profile authority (facade) until Phase 9.
 | --- | --- |
 | Context selection takes a point-of-view id; situation block for that character, outside the Supporting Character budget (D10, D33, D35) | Tracking R1 |
 | "You"/"your" in narration resolve to the turn's recorded id for situation fields (D41) | Tracking R1 |
+| Second-person narration always addresses the turn's Point-of-View Character; after a switch, the previous one is narrated in third person (D-R20) | Prompt wording: this brief |
 | **Protected character authority follows the Point-of-View Character**: `selectedCharacterAuthority` is built from the Point-of-View Character's profile (Starting Character: profile authority; others: their projected cast profile), still rank 0 and protected | **This brief** |
-| **The Starting Character becomes an ordinary Supporting Character** when it is not the Point-of-View Character: it enters cast context, lexical mentions and entity references under the normal budget | **This brief** |
+| **The Starting Character is treated like other non-point-of-view Cast members** when it is not the Point-of-View Character: it enters cast context, lexical mentions and entity references under the normal budget. It remains the Starting Character, never a Supporting Character (D-R19) | **This brief** |
 | A switch adds one line to the turn context: "Point of view changes to {name}." | **This brief** |
 | Illustrations use the **Point-of-View Character's** visual reference (photo or appearance fields); the Starting Character's is used only when it is the Point-of-View Character | **This brief** |
 | New context policy and story prompt identity versions, frozen per job; jobs frozen under older versions replay unchanged | **This brief** |
@@ -268,10 +273,30 @@ Badges **Started as** and **Point of view**; checkbox **Available as point of vi
 | D-R13 | The Starting Character is always eligible (checkbox locked on). | User |
 | D-R14 | World authors set the checkbox in the world editor; it is the campaign default when the character is seeded and can be changed in the campaign. | User |
 | D-R15 | Eligible characters are selectable unless removed or merged away; dead, missing and departed stay selectable with status shown. | User |
-| D-R16 | Confirmed matches teach aliases, with provenance, visible and removable; detach removes them. Supersedes ADR 0041's alias clause. | Review; needed by §7.5 |
+| D-R16 | Confirmed matches teach Learned aliases, with provenance, visible and removable; undoing the match removes them. Supersedes ADR 0041's alias clause. | User (confirmed 2026-12-02) |
 | B-1 | `CAST_AUTO_MATCH_ENABLED` defaults on and is turned on at upgrade unless explicitly saved off (exception to D32). | User (approved 2026-12-02) |
-| B-2 | Partial-name uniqueness is checked against the complete identity snapshot and world-only names, not only the passage. | Review; ADR 0041 consistency |
-| B-3 | The protected character authority, cast context, mentions and illustration reference follow the Point-of-View Character; this brief owns those changes, R1 owns the point-of-view-aware selection and situation block. | Review; needed by D-R12 |
+| B-2 | Partial-name uniqueness is checked against the complete identity snapshot and world-only names, not only the passage. | User (confirmed 2026-12-02) |
+| B-3 | The protected character authority, cast context, mentions and illustration reference follow the Point-of-View Character; this brief owns those changes, R1 owns the point-of-view-aware selection and situation block. | User (confirmed 2026-12-02) |
+
+### Grilling round 1 (2026-12-02)
+
+| # | Decision | Source |
+| --- | --- | --- |
+| D-R17 | Only user-confirmed matches teach Learned aliases; Automatic matches never do. | User |
+| D-R18 | A Non-character rule blocks only its exact phrase as a new character, never a known name or alias, and never longer phrases containing it. | User |
+| D-R19 | The Starting Character never becomes a Supporting Character. When it is not the Point-of-View Character, story context treats it like other non-point-of-view Cast members. | User |
+| D-R20 | Second person always follows the Point-of-View Character; the switch note is the only marker of a switch. | User |
+| D-R21 | Glossary adds Playable Character, Point-of-View Candidate, Automatic match, Learned alias and Non-character rule, and redefines Point-of-View Character and Supporting Character (`CONTEXT.md`). UI labels stay separate from these terms. | User |
+
+### Grilling round 2 (2026-12-02)
+
+| # | Decision | Source |
+| --- | --- | --- |
+| D-R22 | Switching to a character elsewhere cuts the story to them, using their dated last known situation; the selector shows each candidate's last known location and turn. No presence check. | User |
+| D-R23 | Unticking the current Point-of-View Character is allowed with a warning; the selector falls back on the next turn. | User |
+| D-R24 | Removing a Learned alias affects future turns only; past matches stay individually undoable. | User |
+| D-R25 | The selector shows who the player is controlling, and the Story Direction placeholder names them. | User |
+| D-R26 | *Available as point of view* is hidden in Game campaigns (values kept); the world editor always shows it. | User |
 
 ## 9. Phased plan
 

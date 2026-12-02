@@ -90,16 +90,24 @@ _Avoid_: Replica, synchronized instance
 The set of characters a campaign tracks, made up of its Starting Character and its Supporting Characters.
 _Avoid_: Roster (reserved for a world's character list), NPC list
 
+**Playable Character**:
+A character on a world's roster that a new campaign can start as.
+_Avoid_: Player character, PC, main character option
+
 **Starting Character**:
-The character a campaign began with, selected from a world's playable characters when the campaign starts. It never changes for that campaign.
+The character a campaign began with, selected from its world's Playable Characters when the campaign starts. It never changes for that campaign.
 _Avoid_: Main Character, protagonist, player character, PC
 
+**Point-of-View Candidate**:
+A Cast member the player may choose as the Point-of-View Character. The Starting Character always is one; other Cast members are made one by the user or by their world.
+_Avoid_: Eligible character, POV-enabled
+
 **Point-of-View Character**:
-The Cast member the player controls for a turn. It is the Starting Character unless the player has switched to another character.
+The Cast member the player controls for a turn, chosen by the player from the Point-of-View Candidates. It is the Starting Character until the player switches.
 _Avoid_: Main Character, active character, POV (in prose)
 
 **Supporting Character**:
-Any Cast member other than the Starting Character. A Supporting Character remains one while serving as the Point-of-View Character.
+Any Cast member other than the Starting Character. A Supporting Character remains one while serving as the Point-of-View Character, and the Starting Character never becomes one, even while another character is the Point-of-View Character.
 _Avoid_: NPC, side character
 
 **Starting Cast Character**:
@@ -133,6 +141,18 @@ _Avoid_: Delete fact, dismissal (reserved for pending review proposals)
 **Character tracking**:
 Recording Observations and mentions of Cast members from accepted narration so their profiles stay current. It is fiction-only and applies in both Play Modes.
 _Avoid_: Trackers, cast discovery (in user-facing prose)
+
+**Automatic match**:
+Character tracking attaching a passage to an existing Cast member without review. It can always be undone.
+_Avoid_: Auto-match, automatic attachment, auto-merge
+
+**Learned alias**:
+An alias added to a Cast member because the user confirmed a match that used it, recording the turn it came from.
+_Avoid_: Auto alias, inferred name
+
+**Non-character rule**:
+A campaign's record that a phrase, such as "the manager", is not a character, so character tracking never proposes it as a new one.
+_Avoid_: Blocklist, ignored name (Ignore is reserved for Cast members)
 
 **Game Tracker**:
 A named campaign value with update rules, such as gold or supplies, maintained by the story in Game mode only.
