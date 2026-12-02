@@ -6,6 +6,8 @@ export type CastRosterViewOptions = {
   tracking: CastDiscoveryStatus | null; attentionTotal: number | null;
   filters: Array<[CharacterFilter, string]>; filter: CharacterFilter; query: string;
   canAdd: boolean; addDisabledReason?: string; secondaryActions: HTMLElement[]; tools: HTMLElement[];
+  /** Tracking actions that need attention, shown beside the headline rather than inside the collapsed tools. */
+  alerts?: HTMLElement[];
   onInput?(): void; onQuery(query: string, filter: CharacterFilter): void; onOpen(id: string): void; onAdd(): void; onAttention(): void;
   debounceMs?: number; schedule?: (fn: () => void, ms: number) => () => void;
 };
@@ -16,6 +18,7 @@ export function renderCastRoster(host: HTMLElement, options: CastRosterViewOptio
   const status = doc.createElement("section"); status.className = "cast-roster-status";
   const summary = trackingSummary(options.tracking); status.dataset.tone = summary.tone;
   const headline = doc.createElement("p"); headline.textContent = summary.headline; status.append(headline);
+  if (options.alerts?.length) { const alerts = doc.createElement("div"); alerts.className = "cast-roster-alerts"; alerts.append(...options.alerts); status.append(alerts); }
   const tools = doc.createElement("details"); tools.className = "cast-roster-tools";
   const toolsTitle = doc.createElement("summary"); toolsTitle.textContent = "Tracking and tools"; tools.append(toolsTitle);
   for (const detail of summary.details) { const line = doc.createElement("p"); line.textContent = detail; tools.append(line); }

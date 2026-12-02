@@ -284,7 +284,7 @@ export function createLegacyCastPanel(options: {
     const selection = activeSearch && document.activeElement === activeSearch
       ? { start: activeSearch.selectionStart, end: activeSearch.selectionEnd, direction: activeSearch.selectionDirection } : null;
     shell("Characters");
-    const tools = node("div");
+    const tools = node("div"), alerts: HTMLElement[] = [];
     const toolStatus = (text: string) => { const p = node("p", text); p.setAttribute("role", "status"); tools.append(p); return p; };
     const narrator = castNarratorNotice(narratorState, campaign);
     if (narrator) {
@@ -299,7 +299,7 @@ export function createLegacyCastPanel(options: {
         if (discovery.firstGap) {
           const reason = castScanRecovery(discovery, list!.boundary.turnNumber).diagnostic;
           toolStatus(`First tracking gap: turn ${discovery.firstGap.turnNumber} (${discovery.firstGap.status.replaceAll("_", " ")}).${reason ? ` ${reason}` : ""}`);
-          if (recovery?.kind === "scan" && recovery.scanId && recovery.scanStatus !== "cancelled") tools.append(button("Open tracking recovery", () => { void loadScan(recovery!.scanId!); }));
+          if (recovery?.kind === "scan" && recovery.scanId && recovery.scanStatus !== "cancelled") alerts.push(button("Open tracking recovery", () => { void loadScan(recovery!.scanId!); }));
         }
 
         if (discovery.state === "failed" && discovery.firstGap?.diagnosticCode === "source_requires_manual_scan") {
@@ -325,7 +325,7 @@ export function createLegacyCastPanel(options: {
               retry.disabled = code === 409 || !enabled || options.generationActive();
             }
           }
-          tools.append(retry, feedback);
+          alerts.push(retry, feedback);
         }
       }
       tools.append(button("Refresh characters", () => { void loadRoster(); }), button("Likely included for this input", previewContext));
@@ -348,7 +348,7 @@ export function createLegacyCastPanel(options: {
     const host = node("div"); dialog.append(host);
     const counts = attention && Object.values(attention).every(value => value !== null) ? Object.values(attention).reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
     rosterView = renderCastRoster(host, { characters: list!.characters, attention: Object.fromEntries((list!.attention ?? []).map(item => [item.characterId, { review: item.review, conflict: item.conflict, ...(item.reviewCount === undefined ? {} : { reviewCount: item.reviewCount }), ...(item.conflictCount === undefined ? {} : { conflictCount: item.conflictCount }) }])),
-      tracking: discovery, attentionTotal: counts, filters, filter, query, secondaryActions, tools: [tools],
+      tracking: discovery, attentionTotal: counts, filters, filter, query, secondaryActions, tools: [tools], alerts,
       canAdd: enabled && (options.campaignPage || !locked()),
       addDisabledReason: !enabled ? "Character editing is disabled. Saved characters remain available to read." : "Finish or resolve the current generation before editing characters.",
       onInput() { epoch++; },

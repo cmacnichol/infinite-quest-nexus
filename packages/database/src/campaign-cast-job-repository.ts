@@ -213,6 +213,8 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         // Lock campaign before job, matching accepted-turn and manual editing order.
         // A scan can reuse an automatic job without taking ownership of its retry
         // budget or cancelling it when the user cancels the scan.
+        // Automatic jobs run in turn order, but a job that has failed for good is a
+        // reported gap awaiting explicit retry: it must not stop later turns.
         const candidate = (await client.query(`SELECT c.id, pick.job_id FROM campaigns c
           LEFT JOIN LATERAL (
             SELECT s.id, head.source FROM campaign_cast_scans s
@@ -233,7 +235,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
                 OR (j.status='running' AND j.lease_expires_at<=clock_timestamp()))
               AND (requested.priority OR (j.scan_id IS NULL AND NOT EXISTS (
                 SELECT 1 FROM campaign_cast_discovery_jobs earlier WHERE earlier.campaign_id=c.id
-                  AND earlier.scan_id IS NULL AND earlier.status NOT IN ('complete','cancelled')
+                  AND earlier.scan_id IS NULL AND earlier.status NOT IN ('complete','cancelled','failed')
                   AND (earlier.turn_number,earlier.created_at,earlier.id)<(j.turn_number,j.created_at,j.id))))
             ORDER BY requested.priority DESC,j.turn_number,j.created_at,j.id LIMIT 1
           ) pick

@@ -33,6 +33,15 @@ describe("cast roster view", () => {
     expect(onQuery).toHaveBeenLastCalledWith("mar", "recent"); host.querySelector("form")!.dispatchEvent(event("submit")); expect(onQuery).toHaveBeenCalledTimes(3);
     input.dispatchEvent(event("input")); view.dispose(); flush(); expect(onQuery).toHaveBeenCalledTimes(3);
   });
+  it("shows tracking alerts beside the headline, outside the collapsed tools", () => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const retry = document.createElement("button"); retry.textContent = "Retry character tracking";
+    const { host } = setup({ alerts: [retry as unknown as HTMLElement] });
+    const alerts = host.querySelector(".cast-roster-status > .cast-roster-alerts")!;
+    expect(alerts.textContent).toBe("Retry character tracking");
+    expect(host.querySelector("details.cast-roster-tools")!.textContent).not.toContain("Retry character tracking");
+    expect(setup().host.querySelector(".cast-roster-alerts")).toBeNull();
+  });
   it("shows contextual empty copy", () => {
     expect(setup({ characters: [], query: "x" }).host.textContent).toContain("No characters match this search.");
     expect(setup({ characters: [] }).host.textContent).toContain("No supporting characters yet. Add someone from your story.");
