@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { castDiscoveryOutputSchema, castDiscoverySourceSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { castDiscoveryOutputSchema, castDiscoverySourceSchema, castCandidateListSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
 import { buildCastDiscoverySource, buildCastDiscoveryInput, chunkCastDiscoverySource, validateCastDiscovery, validateResolvedCastDiscovery, resolveCastDiscoveryEvidence, canAcceptReviewedCastObservation } from "../../packages/domain/src/campaign-cast-discovery.js";
 import { estimateTokens } from "../../packages/domain/src/text.js";
 import type { CastCharacter } from "../../packages/contracts/src/campaign-cast.js";
@@ -27,7 +27,32 @@ describe("reviewed observation eligibility", () => {
     expect(canAcceptReviewedCastObservation(source(speech), speech, proposal, "identity_not_supported")).toBe(false);
   });
 });
+describe("persisted discovery reader", () => {
+  it("reads a mixed candidate page while preserving the provider writer boundary", () => {
+    const newer = candidate({ observations: [{ field: "state.status", value: "dead", mode: "claim", speakerCharacterId: null,
+      paragraphId: "p1", quote: "Mara has blue eyes." }] });
+    const base = { reason: "identity_needs_review", source: { turnId: source().turnId, turnNumber: 1, narrationRevision: 0 } };
+    const page = { revision: 0, boundary: { turnNumber: 1, timelineRevision: 0 }, nextCursor: null, candidates: [
+      { ...base, id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", proposal: candidate() },
+      { ...base, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", proposal: newer,
+        reviewDetails: [{ observationIndex: 0, observation: newer.observations[0] }],
+        details: [{ observationIndex: 0, field: "state.status", value: "dead", quote: "Mara has blue eyes.", reason: "unsupported_field", sourceHash: "a".repeat(64) }] }
+    ] };
+    expect(castCandidateListSchema.safeParse(page).success).toBe(true);
+    expect(castDiscoveryOutputSchema.safeParse({ version: 1, characters: [newer] }).success).toBe(false);
+    expect(resolveCastDiscoveryEvidence({ source: source(), candidate: newer, knownCharacters: [], characterId: null }))
+      .toMatchObject({ candidate: { observations: [] }, pendingObservations: [{ index: 0, reason: "unsupported_field" }] });
+  });
+});
 describe("cast discovery evidence boundary", () => {
+  it("keeps newer fields pending when resolving an identity", () => {
+    const original = candidate();
+    const newer = { ...original.observations[0]!, field: "state.status", value: "dead" };
+    const proposal = { ...original, observations: [original.observations[0]!, newer] };
+    expect(castDiscoveryOutputSchema.safeParse({ version: 1, characters: [proposal] }).success).toBe(false);
+    expect(resolveCastDiscoveryEvidence({ source: source(), candidate: proposal, knownCharacters: [], characterId: null }))
+      .toMatchObject({ candidate: { observations: [original.observations[0]] }, pendingObservations: [{ index: 1, reason: "unsupported_field" }] });
+  });
   it("ignores a redundant self-alias during an explicit identity decision", () => {
     const person = known("44444444-4444-4444-8444-444444444444");
     const input = { source: source(), candidate: candidate({ aliases: ["MARA"] }), knownCharacters: [person], characterId: person.id };
