@@ -1,13 +1,13 @@
 import type { CampaignCastApi } from "@infinite-quest/client-web";
 import type { CastDetail, CastMergePreview, CastPromotionPreview, CastMergeRequest, CastPromote } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
-import { CHARACTER_FIELD_DESCRIPTORS } from "@infinite-quest/client-core";
+import { castComparisonFieldLabel } from "@infinite-quest/client-core";
 
 type Action = "remove" | "restore" | "merge" | "unmerge" | "promote";
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const element = document.createElement(tag); element.textContent = text; return element;
 }
-const fieldName = (path: string) => CHARACTER_FIELD_DESCRIPTORS.find(field => field.path === path)?.label ?? path;
+const fieldName = castComparisonFieldLabel;
 const promotionSource = (path: string) => path.startsWith("authored.") ? "Authored profile"
   : path.startsWith("observed.") ? "Observed in story" : path.startsWith("current.") ? "Current campaign value" : path === "name" ? "Current name"
     : path === "identity.aliases" ? "Current aliases" : "Character detail";
