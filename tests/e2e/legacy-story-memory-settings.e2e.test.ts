@@ -13,7 +13,7 @@ function campaign(id: string, title: string) {
     id, title, status: "active", activeTurnNumber: 1, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", worldId, worldTitle: "Fixture world",
     worldVersionId, worldVersionNumber: 1, latestWorldVersionNumber: 1, worldUpdateAvailable: false,
     selectedCharacterId: null, selectedCharacterName: "", characterSnapshot: null, characterProfile: null,
-    characterProfileRevision: 0, storyLengthProfile: "standard", storyContextBudgetTokens: 32000,
+    characterProfileRevision: 0, storyLengthProfile: "standard", storyContextBudgetTokens: 32000, characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
     turnControlStyle: "flexible_action", textProviderProfileId: null, imageProviderProfileId: null, costInformation: []
   };
 }

@@ -11,7 +11,7 @@ const campaign = {
   updatedAt: "2026-10-13T12:00:00.000Z", worldId, worldTitle: "Fixture world", worldVersionId, worldVersionNumber: 1,
   latestWorldVersionNumber: 1, worldUpdateAvailable: false, selectedCharacterId: null, selectedCharacterName: "",
   characterSnapshot: null, characterProfile: null, characterProfileRevision: 0, storyLengthProfile: "standard",
-  storyContextBudgetTokens: 32000, turnControlStyle: "flexible_action", textProviderProfileId: null,
+  storyContextBudgetTokens: 32000, characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false, turnControlStyle: "flexible_action", textProviderProfileId: null,
   imageProviderProfileId: imageProviderId, costInformation: []
 };
 
