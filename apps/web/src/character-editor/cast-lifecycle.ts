@@ -160,9 +160,10 @@ export function showLifecycle(action: Action, options: {
     footer.prepend(button("Confirm merge", () => {
       const reviewedAliases = aliases.filter(row => row.input.checked).map(row => row.alias);
       if (reviewedAliases.length > 20) { status.textContent = "Select at most 20 aliases."; return; }
+      const choicesByPath: Partial<Record<string, "source" | "target">> = choices;
       for (const { field, select } of fields) {
         if (field.choiceRequired && !select.value) { status.textContent = "Choose a value for " + fieldName(field.path) + "."; select.focus(); return; }
-        if (select.value) choices[field.path] = select.value as "source" | "target"; else delete choices[field.path];
+        if (select.value) choicesByPath[field.path] = select.value as "source" | "target"; else delete choicesByPath[field.path];
       }
       const payload = { expectedBoundary: p.target.boundary, expectedCastRevision: p.target.revision, expectedCharacterRevision: target.revision,
         sourceCharacterId: source.id, expectedSourceCharacterRevision: source.revision, reviewedAliases, choices };

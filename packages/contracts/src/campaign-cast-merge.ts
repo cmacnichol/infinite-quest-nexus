@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { castBoundarySchema, castCharacterSchema, castDetailSchema, castFieldSchema, castAuthoredPathSchema, castWriteBase, castWriteResultSchema } from "./campaign-cast.js";
+import { castBoundarySchema, castCharacterSchema, castDetailSchema, castTrackedFieldSchema, castFieldSchema, castAuthoredPathSchema, castWriteBase, castWriteResultSchema } from "./campaign-cast.js";
 
 const ordinal = z.number().int().nonnegative();
 const reviewedAliases = castCharacterSchema.shape.aliases;
-export const castMergePathSchema = z.enum([...new Set([...castFieldSchema.options, ...castAuthoredPathSchema.options])]);
-export const castMergeChoicesSchema = z.partialRecord(castMergePathSchema, z.enum(["source", "target"]));
+export const castMergePathSchema = z.enum([...new Set([...castTrackedFieldSchema.options, ...castAuthoredPathSchema.options])]);
+export const castMergeChoicesSchema = z.partialRecord(z.enum([...new Set([...castFieldSchema.options, ...castAuthoredPathSchema.options])]), z.enum(["source", "target"]));
 export const castMergeRequestSchema = z.object({ ...castWriteBase, sourceCharacterId: z.uuid(),
   expectedCharacterRevision: ordinal, expectedSourceCharacterRevision: ordinal,
   reviewedAliases, choices: castMergeChoicesSchema }).strict();
