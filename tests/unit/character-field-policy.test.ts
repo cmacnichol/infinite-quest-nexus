@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import { characterProfileSchema, playableCharacterSchema, type CastDetail } from "../../packages/contracts/src/index.js";
+import { fieldPolicy, MECHANICS_PATH, playModeForTurnControl, subjectFieldPolicies, subjectFields, type CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
+import { PROFILE_FIELDS, SUPPORTING_FIELDS } from "../../packages/client-core/src/characters/profile-fields.js";
+import { startingSubject, type CharacterSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
+
+const id = "10000000-0000-4000-8000-000000000001";
+const detail = (): CastDetail => ({ character: { id, name: "Mira", aliases: ["M"], origin: { kind: "manual" }, profile: {}, revision: 3, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }, revision: 4, boundary: { turnNumber: 20, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [], editorDestination: null });
+const profile = (): StartingProfile => ({ ...characterProfileSchema.parse({}), revision: 1 }) as unknown as StartingProfile;
+const context = (overrides: Partial<CharacterPolicyContext> = {}): CharacterPolicyContext => ({ playMode: "game", editing: true, generationActive: false, pointOfViewCharacterId: null, ...overrides });
+const world = (campaignUse?: "playable" | "supporting" | "both"): CharacterSubject => {
+  const entry = playableCharacterSchema.parse({ id: "mira", name: "Mira", characterText: "" });
+  if (campaignUse) entry.campaignUse = campaignUse; else delete (entry as { campaignUse?: string }).campaignUse;
+  return { host: "world", entry };
+};
+const starting = (withDetail = true): CharacterSubject => startingSubject(profile(), withDetail ? detail() : null);
+const cast = (origin: "startingCast" | "discovered" | "added", edit: (d: CastDetail) => void = () => {}): CharacterSubject => { const d = detail(); edit(d); return { host: "campaign", origin, detail: d }; };
+const review: CharacterSubject = { host: "review", origin: "added" };
+const campaignSubjects = (): CharacterSubject[] => [starting(), cast("startingCast"), cast("discovered"), cast("added")];
+const STATE_PATHS = ["state.location", "state.condition", "state.clothing"];
+const pick = (policy: ReturnType<typeof fieldPolicy>) => ({ kind: policy.kind, writeTarget: policy.writeTarget, visible: policy.visible, editable: policy.editable, lockedReason: policy.lockedReason });
+
+describe("fieldPolicy", () => {
+  it("derives Play Mode from turn control", () => {
+    expect(playModeForTurnControl("flexible_scene")).toBe("storyteller");
+    expect(playModeForTurnControl("action_only")).toBe("game");
+    expect(playModeForTurnControl("flexible_action")).toBe("game");
+  });
+
+  it("writes every world field to the world draft", () => {
+    for (const field of subjectFields(world())) {
+      const kind = field.path === "name" || field.path === "identity.aliases" ? "identity" : "authored";
+      expect(pick(fieldPolicy(world(), field.path, context())), field.path).toEqual({ kind, writeTarget: "world-draft", visible: true, editable: true, lockedReason: null });
+    }
+  });
+
+  it("shows world mechanics only for Playable Characters", () => {
+    for (const use of ["playable", "both", undefined] as const) expect(fieldPolicy(world(use), MECHANICS_PATH, context())).toMatchObject({ kind: "mechanics", writeTarget: "world-draft", visible: true });
+    expect(fieldPolicy(world("supporting"), MECHANICS_PATH, context())).toMatchObject({ kind: "mechanics", writeTarget: "world-draft", visible: false, editable: false });
+  });
+
+  it("routes Starting Character identity and stable fields to the profile", () => {
+    expect(pick(fieldPolicy(starting(), "name", context()))).toEqual({ kind: "identity", writeTarget: "profile", visible: true, editable: true, lockedReason: null });
+    expect(fieldPolicy(starting(), "identity.aliases", context())).toMatchObject({ kind: "identity", writeTarget: "profile" });
+    expect(pick(fieldPolicy(starting(), "story.role", context()))).toEqual({ kind: "authored", writeTarget: "profile", visible: true, editable: true, lockedReason: null });
+    expect(fieldPolicy(starting(), "unclassifiedNotes", context())).toMatchObject({ kind: "authored", writeTarget: "profile" });
+    expect(fieldPolicy(starting(), "story.goals", context())).toMatchObject({ kind: "state", writeTarget: "profile", visible: true, editable: true });
+  });
+
+  it("keeps today's Starting Character routing when cast writes are off", () => {
+    for (const field of PROFILE_FIELDS) expect(fieldPolicy(starting(), field.path, context()).writeTarget, field.path).toBe("profile");
+  });
+
+  it("shows Starting Character situation from the story only when the cast detail is present", () => {
+    for (const path of STATE_PATHS) {
+      expect(pick(fieldPolicy(starting(), path, context())), path).toEqual({ kind: "state", writeTarget: "none", visible: true, editable: false, lockedReason: "Updated by the story." });
+      expect(fieldPolicy(starting(false), path, context()), path).toMatchObject({ kind: "state", visible: false, editable: false });
+    }
+  });
+
+  it("routes Starting Character situation to cast once the server allows it", () => {
+    const allowed = context({ startingCharacterCastWrites: true });
+    expect(pick(fieldPolicy(starting(), "story.goals", allowed))).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
+    expect(pick(fieldPolicy(starting(), "state.location", allowed))).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
+    expect(fieldPolicy(starting(), "story.role", allowed).writeTarget).toBe("profile");
+  });
+
+  it("maps Starting Cast fields through the seeded field policy", () => {
+    const subject = cast("startingCast");
+    const expected: Record<string, string> = { name: "identity", "identity.aliases": "identity", "story.role": "authored", unclassifiedNotes: "authored", "story.goals": "state", "state.location": "state", "appearance.description": "correction", "something.else": "correction" };
+    for (const [path, kind] of Object.entries(expected)) expect(pick(fieldPolicy(subject, path, context())), path).toEqual({ kind, writeTarget: "authored-profile", visible: true, editable: true, lockedReason: null });
+  });
+
+  it("routes Discovered and Added fields to cast edits", () => {
+    for (const origin of ["discovered", "added"] as const) {
+      const subject = cast(origin);
+      for (const [path, kind] of [["name", "identity"], ["identity.aliases", "identity"], ["story.goals", "state"], ["state.location", "state"], ["state.condition", "state"], ["state.clothing", "state"], ["story.role", "correction"], ["appearance.description", "correction"]] as const) {
+        expect(pick(fieldPolicy(subject, path, context())), `${origin} ${path}`).toEqual({ kind, writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
+      }
+    }
+  });
+
+  it("hides mechanics in Storyteller and on everyone but the Starting Character", () => {
+    for (const subject of campaignSubjects()) for (const playMode of ["game", "storyteller"] as const) {
+      const policy = fieldPolicy(subject, MECHANICS_PATH, context({ playMode }));
+      const origin = subject.host === "campaign" ? subject.origin : null;
+      expect(policy, `${origin} ${playMode}`).toMatchObject({ kind: "mechanics", writeTarget: "none", visible: origin === "starting" && playMode === "game" });
+    }
+  });
+
+  it("treats a review candidate as a new Added Character", () => {
+    for (const field of subjectFields(review)) {
+      const policy = fieldPolicy(review, field.path, context({ editing: false, generationActive: true }));
+      expect(policy, field.path).toMatchObject({ kind: fieldPolicy(cast("added"), field.path, context()).kind, writeTarget: "none", visible: true, editable: true, lockedReason: null });
+    }
+    expect(fieldPolicy(review, MECHANICS_PATH, context()).visible).toBe(false);
+  });
+
+  it("locks every campaign write while generation is active", () => {
+    const generating = context({ generationActive: true });
+    for (const subject of campaignSubjects()) for (const policy of subjectFieldPolicies(subject, generating)) {
+      expect(policy, policy.path).toMatchObject({ editable: false, lockedReason: "Finish or resolve the current generation before editing characters." });
+      expect(policy.writeTarget, policy.path).toBe(fieldPolicy(subject, policy.path, context()).writeTarget);
+    }
+    for (const policy of subjectFieldPolicies(world(), generating)) expect(policy, policy.path).toMatchObject({ editable: true, lockedReason: null });
+  });
+
+  it("explains locks for disabled editing, removed and merged characters", () => {
+    const disabled = "Character editing is disabled. Saved characters remain available to read.";
+    expect(fieldPolicy(cast("added"), "name", context({ editing: false, generationActive: true }))).toMatchObject({ editable: false, writeTarget: "cast-edit", lockedReason: disabled });
+    expect(fieldPolicy(starting(false), "name", context({ editing: false }))).toMatchObject({ editable: false, writeTarget: "profile", lockedReason: disabled });
+    expect(fieldPolicy(world(), "name", context({ editing: false }))).toMatchObject({ editable: true, lockedReason: null });
+    const removed = cast("discovered", (d) => { d.character.removed = true; });
+    expect(fieldPolicy(removed, "story.role", context({ generationActive: true }))).toMatchObject({ editable: false, lockedReason: "This character was removed. Restore it to edit." });
+    const merged = cast("startingCast", (d) => { d.character.mergedIntoCharacterId = id; });
+    expect(fieldPolicy(merged, "story.role", context())).toMatchObject({ editable: false, writeTarget: "authored-profile", lockedReason: "This character was merged into another character." });
+  });
+});
+
+describe("subjectFields", () => {
+  it("adds the Starting Character's situation only when the cast detail is present", () => {
+    const situation = SUPPORTING_FIELDS.filter((field) => STATE_PATHS.includes(field.path));
+    expect(subjectFields(starting(false))).toEqual(PROFILE_FIELDS);
+    expect(subjectFields(starting())).toEqual([...PROFILE_FIELDS, ...situation]);
+    expect(situation.map((field) => field.path)).toEqual(STATE_PATHS);
+  });
+
+  it("lists policies in field order, then mechanics", () => {
+    const policies = subjectFieldPolicies(cast("discovered"), context());
+    expect(policies.map((policy) => policy.path)).toEqual([...subjectFields(cast("discovered")).map((field) => field.path), MECHANICS_PATH]);
+  });
+});

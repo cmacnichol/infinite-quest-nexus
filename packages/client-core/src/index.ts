@@ -188,6 +188,7 @@ export * from "./settings-session.js";
 export * from "./characters/editor-model.js";
 export * from "./characters/editor-fields.js";
 export * from "./characters/subject.js";
+export * from "./characters/field-policy.js";
 export * from "./characters/entity-conversion.js";
 export * from "./characters/authoring-presentation.js";
 export * from "./characters/roster-presentation.js";

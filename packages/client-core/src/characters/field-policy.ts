@@ -1,0 +1,81 @@
+import { isCastStateField, type CampaignTurnControlStyle } from "@infinite-quest/contracts";
+import { editorFieldsFor } from "./editor-fields.js";
+import { SUPPORTING_FIELDS, seededCharacterFieldPolicy, type ProfileFieldDescriptor } from "./profile-fields.js";
+import type { CharacterSubject } from "./subject.js";
+
+export type PlayMode = "game" | "storyteller";
+export type CharacterPolicyContext = {
+  playMode: PlayMode;
+  editing: boolean;
+  generationActive: boolean;
+  /** null = the Starting Character (ADR 0046). */
+  pointOfViewCharacterId: string | null;
+  /** Off until the Phase 3 server rules accept Starting Character cast writes. */
+  startingCharacterCastWrites?: boolean;
+};
+export type FieldKind = "identity" | "authored" | "correction" | "state" | "mechanics";
+export type FieldWriteTarget = "world-draft" | "profile" | "cast-edit" | "authored-profile" | "none";
+export type FieldPolicy = { path: string; visible: boolean; editable: boolean; kind: FieldKind; writeTarget: FieldWriteTarget; lockedReason: string | null };
+export const MECHANICS_PATH = "mechanics";
+
+const STARTING_SITUATION_PATHS = ["state.location", "state.condition", "state.clothing"];
+const SEEDED_KINDS = { identity: "identity", fixed: "authored", updating: "state", observed: "correction", unknown: "correction" } as const;
+
+export function playModeForTurnControl(style: CampaignTurnControlStyle): PlayMode {
+  return style === "flexible_scene" ? "storyteller" : "game";
+}
+
+/** The Starting Character's situation is tracked on its cast record, so it only appears once that record has loaded. */
+export function subjectFields(subject: CharacterSubject): readonly ProfileFieldDescriptor[] {
+  if (subject.host === "world") return editorFieldsFor("world", null);
+  const fields = editorFieldsFor(subject.host, subject.origin);
+  if (subject.host !== "campaign" || subject.origin !== "starting" || !subject.detail) return fields;
+  return [...fields, ...SUPPORTING_FIELDS.filter((field) => STARTING_SITUATION_PATHS.includes(field.path))];
+}
+
+const isIdentityPath = (path: string) => path === "name" || path === "identity.aliases";
+const open = (path: string, kind: FieldKind, writeTarget: FieldWriteTarget, visible = true): FieldPolicy => ({ path, visible, editable: visible, kind, writeTarget, lockedReason: null });
+/** Discovered and Added Characters, and review candidates (which save through their own create request). */
+const castPolicy = (path: string, writeTarget: FieldWriteTarget): FieldPolicy =>
+  path === MECHANICS_PATH ? open(path, "mechanics", "none", false) : open(path, isIdentityPath(path) ? "identity" : isCastStateField(path) ? "state" : "correction", writeTarget);
+
+function tablePolicy(subject: CharacterSubject, path: string, context: CharacterPolicyContext): FieldPolicy {
+  if (subject.host === "world") {
+    if (path === MECHANICS_PATH) return open(path, "mechanics", "world-draft", subject.entry.campaignUse !== "supporting");
+    return open(path, isIdentityPath(path) ? "identity" : "authored", "world-draft");
+  }
+  if (subject.host === "review") return castPolicy(path, "none");
+  if (path === MECHANICS_PATH) return open(path, "mechanics", "none", subject.origin === "starting" && context.playMode === "game");
+  if (subject.origin === "starting") {
+    const castWrites = context.startingCharacterCastWrites === true;
+    if (STARTING_SITUATION_PATHS.includes(path)) {
+      if (castWrites) return open(path, "state", "cast-edit", subject.detail !== null);
+      return { path, visible: subject.detail !== null, editable: false, kind: "state", writeTarget: "none", lockedReason: "Updated by the story." };
+    }
+    if (path === "story.goals") return open(path, "state", castWrites ? "cast-edit" : "profile");
+    return open(path, isIdentityPath(path) ? "identity" : "authored", "profile");
+  }
+  if (subject.origin === "startingCast") return open(path, SEEDED_KINDS[seededCharacterFieldPolicy(path)], "authored-profile");
+  return castPolicy(path, "cast-edit");
+}
+
+function lockReason(subject: CharacterSubject, context: CharacterPolicyContext): string | null {
+  if (subject.host !== "campaign") return null;
+  if (!context.editing) return "Character editing is disabled. Saved characters remain available to read.";
+  const character = subject.detail?.character;
+  if (character?.removed) return "This character was removed. Restore it to edit.";
+  if (character?.mergedIntoCharacterId) return "This character was merged into another character.";
+  if (context.generationActive) return "Finish or resolve the current generation before editing characters.";
+  return null;
+}
+
+/** The table decides kind, target and visibility; a lock then blocks the write but keeps where it would go. */
+export function fieldPolicy(subject: CharacterSubject, path: string, context: CharacterPolicyContext): FieldPolicy {
+  const policy = tablePolicy(subject, path, context);
+  const lockedReason = lockReason(subject, context);
+  return lockedReason ? { ...policy, editable: false, lockedReason } : policy;
+}
+
+export function subjectFieldPolicies(subject: CharacterSubject, context: CharacterPolicyContext): FieldPolicy[] {
+  return [...subjectFields(subject).map((field) => field.path), MECHANICS_PATH].map((path) => fieldPolicy(subject, path, context));
+}
