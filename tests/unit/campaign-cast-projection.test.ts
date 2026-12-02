@@ -244,3 +244,35 @@ describe("campaign cast tracked fields", () => {
       { kind: "set_automation", characterId, autoFleshOut: false }])).toEqual({ autoFleshOut: false, autoPhoto: true });
   });
 });
+
+it("retains a superseded death until reviewed or retracted", () => {
+  const dead = observation(1, "dead", { field: "state.status" });
+  const alive = observation(2, "alive", { field: "state.status", supersedesObservationId: dead.id });
+  expect(projectCastProfile({ observations: [dead, alive], overrides: [] })["state.status"]).toBe("dead");
+  expect(projectCastProfile({ observations: [dead, alive], overrides: [], retractedObservationIds: new Set([dead.id]) })["state.status"]).toBe("alive");
+  const reviewed = { ...alive, evidence: { kind: "user" as const, editId: uuid(999), effectiveTurnNumber: 2 } };
+  expect(projectCastProfile({ observations: [dead, reviewed], overrides: [] })["state.status"]).toBe("alive");
+  const missing = observation(3, "missing", { field: "state.status", supersedesObservationId: reviewed.id });
+  expect(projectCastProfile({ observations: [dead, reviewed, missing], overrides: [] })["state.status"]).toBe("missing");
+});
+
+it("resolves seeded structured appearance and guarded status with authored precedence", async () => {
+  const { resolveSeededCastProfile } = await import("../../packages/domain/src/campaign-cast.js");
+  const { characterProfileSchema } = await import("../../packages/contracts/src/world-library.js");
+  const profile = characterProfileSchema.parse({ appearance: { hair: "black" } });
+  const dead = observation(1, "dead", { field: "state.status" });
+  const result = resolveSeededCastProfile({ profile, overrides: [], observations: [dead, observation(2, "alive", { field: "state.status", supersedesObservationId: dead.id }), observation(3, "red", { field: "appearance.hair" }), observation(4, "scar", { field: "appearance.face" })] });
+  expect(result.profile).toMatchObject({ "state.status": "dead", "appearance.hair": "black", "appearance.face": "scar" });
+  expect(result.sources).toMatchObject({ "state.status": "observation", "appearance.hair": "authored", "appearance.face": "observation" });
+});
+
+it("keeps authored appearance arrays native and projects overrides on empty seeded fields", async () => {
+  const { resolveSeededCastProfile } = await import("../../packages/domain/src/campaign-cast.js");
+  const { characterProfileSchema } = await import("../../packages/contracts/src/world-library.js");
+  const profile = characterProfileSchema.parse({ appearance: { hair: "black", distinguishingFeatures: Array.from({ length: 50 }, () => "x".repeat(2000)) } });
+  const result = resolveSeededCastProfile({ profile, observations: [observation(1, "scar", { field: "appearance.distinguishingFeatures" })], overrides: [{ field: "appearance.eyes", value: "green", evidence: { kind: "user", editId: uuid(1000), effectiveTurnNumber: 4 } }] });
+  expect(result.profile["appearance.distinguishingFeatures"]).toBeUndefined();
+  expect(result.profile["appearance.hair"]).toBeUndefined();
+  expect(result.profile["appearance.eyes"]).toBe("green");
+  expect(result.sources).toMatchObject({ "appearance.distinguishingFeatures": "authored", "appearance.eyes": "override" });
+});
