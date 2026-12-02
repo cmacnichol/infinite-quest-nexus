@@ -6,7 +6,7 @@ import { startingSubject, type CharacterSubject, type StartingProfile } from "..
 
 const id = "10000000-0000-4000-8000-000000000001";
 const detail = (): CastDetail => ({ character: { id, name: "Mira", aliases: ["M"], origin: { kind: "manual" }, profile: {}, revision: 3, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }, revision: 4, boundary: { turnNumber: 20, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [], editorDestination: null });
-const profile = (): StartingProfile => ({ ...characterProfileSchema.parse({}), revision: 1 }) as unknown as StartingProfile;
+const profile = (): StartingProfile => ({ name: "Mira", profile: characterProfileSchema.parse({}), revision: 1 });
 const context = (overrides: Partial<CharacterPolicyContext> = {}): CharacterPolicyContext => ({ playMode: "game", editing: true, generationActive: false, pointOfViewCharacterId: null, ...overrides });
 const world = (campaignUse?: "playable" | "supporting" | "both"): CharacterSubject => {
   const entry = playableCharacterSchema.parse({ id: "mira", name: "Mira", characterText: "" });
@@ -35,7 +35,7 @@ describe("fieldPolicy", () => {
   });
 
   it("shows world mechanics only for Playable Characters", () => {
-    for (const use of ["playable", "both", undefined] as const) expect(fieldPolicy(world(use), MECHANICS_PATH, context())).toMatchObject({ kind: "mechanics", writeTarget: "world-draft", visible: true });
+    for (const use of ["playable", "both", undefined] as const) expect(fieldPolicy(world(use), MECHANICS_PATH, context())).toMatchObject({ kind: "mechanics", writeTarget: "world-draft", visible: true, editable: true, lockedReason: null });
     expect(fieldPolicy(world("supporting"), MECHANICS_PATH, context())).toMatchObject({ kind: "mechanics", writeTarget: "world-draft", visible: false, editable: false });
   });
 
@@ -84,8 +84,10 @@ describe("fieldPolicy", () => {
     for (const subject of campaignSubjects()) for (const playMode of ["game", "storyteller"] as const) {
       const policy = fieldPolicy(subject, MECHANICS_PATH, context({ playMode }));
       const origin = subject.host === "campaign" ? subject.origin : null;
-      expect(policy, `${origin} ${playMode}`).toMatchObject({ kind: "mechanics", writeTarget: "none", visible: origin === "starting" && playMode === "game" });
+      expect(policy, `${origin} ${playMode}`).toMatchObject({ kind: "mechanics", writeTarget: "none", visible: origin === "starting" && playMode === "game", editable: false });
     }
+    expect(pick(fieldPolicy(starting(), MECHANICS_PATH, context({ playMode: "game" })))).toEqual({ kind: "mechanics", writeTarget: "none", visible: true, editable: false, lockedReason: null });
+    expect(fieldPolicy(starting(), MECHANICS_PATH, context({ generationActive: true }))).toMatchObject({ editable: false, lockedReason: "Finish or resolve the current generation before editing characters." });
   });
 
   it("treats a review candidate as a new Added Character", () => {

@@ -45,7 +45,8 @@ function tablePolicy(subject: CharacterSubject, path: string, context: Character
     return open(path, isIdentityPath(path) ? "identity" : "authored", "world-draft");
   }
   if (subject.host === "review") return castPolicy(path, "none");
-  if (path === MECHANICS_PATH) return open(path, "mechanics", "none", subject.origin === "starting" && context.playMode === "game");
+  // Campaign mechanics are shown for reference; they are never written through field policy.
+  if (path === MECHANICS_PATH) return { ...open(path, "mechanics", "none", subject.origin === "starting" && context.playMode === "game"), editable: false };
   if (subject.origin === "starting") {
     const castWrites = context.startingCharacterCastWrites === true;
     if (STARTING_SITUATION_PATHS.includes(path)) {
