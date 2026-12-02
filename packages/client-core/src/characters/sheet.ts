@@ -2,14 +2,13 @@ import { castEvidenceOrder, isCastStateField, stateEditReplacement, type Campaig
 import { seededCharacterFieldPolicy, type CharacterSectionName } from "./profile-fields.js";
 import { presetField, presetFields } from "./preset-editor.js";
 import { subjectFields } from "./field-policy.js";
-import { campaignOrigin, campaignSubject, startingSubject, type CampaignCharacterOrigin, type CharacterSubject, type StartingProfile } from "./subject.js";
+import { campaignOrigin, campaignSubject, startingSubject, type CampaignCharacterOrigin, type CampaignSubject, type StartingProfile } from "./subject.js";
 
 export type CharacterRecord = { kind: "protagonist"; profile: CampaignCharacterProfile; revision: number } | { kind: "supporting"; detail: CastDetail };
 export type CharacterField = { path: string; label: string; value: string | string[] | null; origin: "unknown" | "observed" | "claim" | "user" | "conflicted"; observations: CastObservation[]; override?: CastOverride;
   editTurn: number | null; observedTurn: number | null; replacedEditTurn: number | null; storyDiffers: { value: string; turn: number } | null; retractable: CastObservation | null; retractableObservationIds: string[] };
 /** `locks` lists field paths held by a manual correction; automatic evidence cannot replace them. */
 export type CharacterSheet = { name: string; kind: CharacterRecord["kind"]; origin?: CampaignCharacterOrigin; sections: { name: CharacterSectionName; fields: CharacterField[] }[]; sources: CastEvidence[]; locks: string[]; attention: string[] };
-type CampaignSubject = Extract<CharacterSubject, { host: "campaign" }>;
 type FieldState = Omit<CharacterField, "path" | "label">;
 type Evidence = { history: CastObservation[]; retracted: ReadonlySet<string>; superseded: ReadonlySet<string>; eligible: ReadonlySet<string> };
 export function activeRetractedIds(detail: CastDetail): ReadonlySet<string> {
@@ -108,8 +107,8 @@ function sheetFor(subject: CampaignSubject, reportedOrigin: CampaignCharacterOri
 
 /** Today's callers; a Starting Character cast record opened before its profile loads keeps the cast-only fields it has always had. */
 export function buildCharacterSheet(record: CharacterRecord): OriginSheet {
-  if (record.kind === "protagonist") return buildSubjectSheet(startingSubject({ ...record.profile, revision: record.revision }, null) as CampaignSubject);
+  if (record.kind === "protagonist") return buildSubjectSheet(startingSubject({ ...record.profile, revision: record.revision }, null));
   const { detail } = record;
-  if (campaignOrigin(detail.character) !== "starting") return buildSubjectSheet(campaignSubject(detail) as CampaignSubject);
+  if (campaignOrigin(detail.character) !== "starting") return buildSubjectSheet(campaignSubject(detail));
   return sheetFor({ host: "campaign", origin: detail.character.originProfile ? "startingCast" : "discovered", detail }, "starting");
 }

@@ -5,6 +5,9 @@ import { changeCastEditor, createCastEditor, prepareCastSubmission, setCastEdito
 import { buildPresetRequest, changePresetField, createPresetDraft, presetField } from "./preset-editor.js";
 import { CHARACTER_FIELD_DESCRIPTORS, buildProfileUpdate, createProfileDraft, seededCharacterFieldPolicy, setProfileDraftField } from "./profile-fields.js";
 import { activeRetractedIds, type CharacterField } from "./sheet.js";
+import { actionPolicy } from "./action-policy.js";
+import { fieldPolicy, subjectFieldPolicies, type CharacterPolicyContext, type FieldWriteTarget } from "./field-policy.js";
+import { campaignOrigin, campaignSubject, startingSubject, type CampaignSubject } from "./subject.js";
 
 export type SheetChange = { kind: "field"; path: string; value: string | string[] | null } | { kind: "toggle"; key: "pinned" | "ignored"; value: boolean };
 export type SheetRequest = { endpoint: "edit"; body: EditCastCharacter } | { endpoint: "editAuthoredProfile"; body: EditAuthoredCastProfile } | { endpoint: "profile"; body: CampaignCharacterProfileUpdate };
@@ -22,36 +25,104 @@ function readValue(profile: CampaignCharacterProfile, path: string): string | st
   if (typeof value !== "string" && !Array.isArray(value)) throw new Error("Invalid profile field.");
   return Array.isArray(value) ? [...value] : value;
 }
-export function sheetRequest(target: SheetTarget, change: SheetChange, idempotencyKey: string): SheetRequest {
-  if (target.kind === "main") {
+const SPLIT_SECTION = "Save these fields separately: they are stored in different places.";
+const TOGGLE_ACTIONS = { pinned: "pin", ignored: "ignore" } as const;
+/** Toggles live on the cast record, so they take its route; fields take the route field policy names. */
+function changeWriteTarget(subject: CampaignSubject, change: SheetChange, startingCharacterCastWrites: boolean): FieldWriteTarget {
+  if (change.kind === "toggle") return !subject.detail ? "none" : subject.detail.character.originProfile ? "authored-profile" : "cast-edit";
+  return fieldPolicy(subject, change.path, { playMode: "game", editing: true, generationActive: false, pointOfViewCharacterId: null, startingCharacterCastWrites }).writeTarget;
+}
+const sectionWriteTargets = (subject: CampaignSubject, changes: readonly SheetChange[], castWrites: boolean) =>
+  new Set(changes.map(change => changeWriteTarget(subject, change, castWrites)));
+function profileRequest(subject: CampaignSubject, changes: readonly SheetChange[]): SheetRequest {
+  if (subject.origin !== "starting") throw new Error("Invalid Main Character change.");
+  const { revision, name, profile } = subject.profile;
+  let draft = createProfileDraft({ name, profile });
+  for (const change of changes) {
     if (change.kind !== "field" || change.value === null) throw new Error("Invalid Main Character change.");
-    const { revision, name, profile } = target.profile;
-    return { endpoint: "profile", body: buildProfileUpdate(setProfileDraftField(createProfileDraft({ name, profile }), change.path, change.value), revision) };
+    draft = setProfileDraftField(draft, change.path, change.value);
   }
-  const detail = target.detail;
-  if (detail.character.originProfile) {
-    const draft = createPresetDraft(detail);
-    if (change.kind === "toggle") draft[change.key] = change.value;
-    else {
-      const policy = seededCharacterFieldPolicy(change.path);
-      if (policy === "unknown") throw new Error("Invalid field.");
-      if (policy === "identity") changePresetField(draft, change.path, identityValue(change.path, change.value));
-      else if (change.value === null) changePresetField(draft, change.path, presetField(detail, change.path).effective, policy === "fixed" ? "reset" : "discover");
-      else changePresetField(draft, change.path, change.value, policy === "observed" && change.value === "" ? "hide" : undefined);
-    }
-    return { endpoint: "editAuthoredProfile", body: buildPresetRequest(draft, idempotencyKey) };
+  return { endpoint: "profile", body: buildProfileUpdate(draft, revision) };
+}
+function authoredProfileRequest(detail: CastDetail, changes: readonly SheetChange[], idempotencyKey: string): SheetRequest {
+  const draft = createPresetDraft(detail);
+  for (const change of changes) {
+    if (change.kind === "toggle") { draft[change.key] = change.value; continue; }
+    const policy = seededCharacterFieldPolicy(change.path);
+    if (policy === "unknown") throw new Error("Invalid field.");
+    if (policy === "identity") changePresetField(draft, change.path, identityValue(change.path, change.value));
+    else if (change.value === null) changePresetField(draft, change.path, presetField(detail, change.path).effective, policy === "fixed" ? "reset" : "discover");
+    else changePresetField(draft, change.path, change.value, policy === "observed" && change.value === "" ? "hide" : undefined);
   }
+  return { endpoint: "editAuthoredProfile", body: buildPresetRequest(draft, idempotencyKey) };
+}
+function castEditRequest(detail: CastDetail, changes: readonly SheetChange[], idempotencyKey: string): SheetRequest {
   let draft = createCastEditor({ revision: detail.revision, boundary: detail.boundary }, detail);
-  if (change.kind === "toggle") draft = changeCastEditor(draft, { [change.key]: change.value });
-  else if (change.path === "name" || change.path === "identity.aliases") {
-    const value = identityValue(change.path, change.value);
-    draft = changeCastEditor(draft, change.path === "name" ? { name: value as string } : { aliases: value as string[] });
-  } else {
-    const field = castFieldSchema.parse(change.path);
-    if (Array.isArray(change.value)) throw new Error("Invalid field value.");
-    draft = setCastEditorField(draft, field, change.value);
+  for (const change of changes) {
+    if (change.kind === "toggle") draft = changeCastEditor(draft, { [change.key]: change.value });
+    else if (change.path === "name" || change.path === "identity.aliases") {
+      const value = identityValue(change.path, change.value);
+      draft = changeCastEditor(draft, change.path === "name" ? { name: value as string } : { aliases: value as string[] });
+    } else {
+      const field = castFieldSchema.parse(change.path);
+      if (Array.isArray(change.value)) throw new Error("Invalid field value.");
+      draft = setCastEditorField(draft, field, change.value);
+    }
   }
   return { endpoint: "edit", body: prepareCastSubmission(draft, idempotencyKey).submission as EditCastCharacter };
+}
+/** Groups and builds only; locks and editability are `sectionRequest`'s job. */
+function buildSectionRequest(subject: CampaignSubject, changes: readonly SheetChange[], idempotencyKey: string, startingCharacterCastWrites = false): SheetRequest {
+  const targets = sectionWriteTargets(subject, changes, startingCharacterCastWrites);
+  if (targets.size !== 1) throw new Error(SPLIT_SECTION);
+  const [target] = targets;
+  if (target === "profile") return profileRequest(subject, changes);
+  if (!subject.detail || (target !== "authored-profile" && target !== "cast-edit")) throw new Error("Invalid field.");
+  return target === "authored-profile" ? authoredProfileRequest(subject.detail, changes, idempotencyKey) : castEditRequest(subject.detail, changes, idempotencyKey);
+}
+
+export type SectionRequest = { ok: true; request: SheetRequest } | { ok: false; reason: string };
+/** One request for one section's changes, or the first reason it can't be saved. */
+export function sectionRequest(subject: CampaignSubject, changes: readonly SheetChange[], context: CharacterPolicyContext, idempotencyKey: string): SectionRequest {
+  if (!changes.length) return { ok: false, reason: "There are no changes to save." };
+  for (const change of changes) {
+    if (change.kind === "toggle") {
+      const action = actionPolicy(subject, TOGGLE_ACTIONS[change.key], context);
+      if (!action.visible || !action.enabled) return { ok: false, reason: action.reason ?? "This action isn't available for this character." };
+      continue;
+    }
+    const policy = fieldPolicy(subject, change.path, context);
+    if (!policy.editable) return { ok: false, reason: policy.lockedReason ?? "This field can't be edited here." };
+  }
+  const castWrites = context.startingCharacterCastWrites === true, targets = sectionWriteTargets(subject, changes, castWrites);
+  if (targets.size > 1) return { ok: false, reason: SPLIT_SECTION };
+  // A Starting Character cast write needs its cast record, which loads after the profile.
+  if (!targets.has("profile") && !subject.detail) return { ok: false, reason: "This character is still loading." };
+  return { ok: true, request: buildSectionRequest(subject, changes, idempotencyKey, castWrites) };
+}
+/** "main" while every Starting Character write still goes to its profile. */
+export function subjectTarget(subject: CampaignSubject, context: CharacterPolicyContext): SheetTarget {
+  if (subject.origin !== "starting") return { kind: "cast", detail: subject.detail };
+  const castWrites = subjectFieldPolicies(subject, context).some(policy => policy.writeTarget === "cast-edit");
+  return castWrites && subject.detail ? { kind: "cast", detail: subject.detail } : { kind: "main", profile: subject.profile };
+}
+/** The Starting Character's toggles and situation live on its cast record; the rest on its profile. */
+function undoTarget(subject: CampaignSubject, change: SheetChange): SheetTarget {
+  if (subject.origin !== "starting") return { kind: "cast", detail: subject.detail };
+  const onCast = change.kind === "toggle" || change.path.startsWith("state.");
+  return onCast && subject.detail ? { kind: "cast", detail: subject.detail } : { kind: "main", profile: subject.profile };
+}
+export function sectionUndoOperations(before: CampaignSubject, changes: readonly SheetChange[]): SheetUndo[] {
+  return changes.map(change => sheetUndoOperation(undoTarget(before, change), change));
+}
+/** Today's single-field callers keep their routing and acceptance; the apps still apply their own lock checks. */
+export function sheetRequest(target: SheetTarget, change: SheetChange, idempotencyKey: string): SheetRequest {
+  if (target.kind === "main") return buildSectionRequest(startingSubject(target.profile), [change], idempotencyKey);
+  const { detail } = target;
+  // A Starting Character cast record opened without its profile keeps the cast route it has always used.
+  const subject: CampaignSubject = campaignOrigin(detail.character) === "starting"
+    ? { host: "campaign", origin: detail.character.originProfile ? "startingCast" : "discovered", detail } : campaignSubject(detail);
+  return buildSectionRequest(subject, [change], idempotencyKey);
 }
 export function sheetUndoOperation(before: SheetTarget, change: SheetChange): SheetUndo {
   if (change.kind === "toggle") {

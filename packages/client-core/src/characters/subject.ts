@@ -9,6 +9,7 @@ export type CharacterSubject =
   | { host: "campaign"; origin: "starting"; profile: StartingProfile; detail: CastDetail | null }
   | { host: "campaign"; origin: Exclude<CampaignCharacterOrigin, "starting">; detail: CastDetail }
   | { host: "review"; origin: "added" };
+export type CampaignSubject = Extract<CharacterSubject, { host: "campaign" }>;
 
 /** World provenance alone does not make a Starting Cast Character; only an authored origin profile does. */
 export function campaignOrigin(character: Pick<CastCharacter, "origin" | "originProfile">): CampaignCharacterOrigin {
@@ -17,7 +18,7 @@ export function campaignOrigin(character: Pick<CastCharacter, "origin" | "origin
   return character.origin.kind === "manual" ? "added" : "discovered";
 }
 
-export function campaignSubject(detail: CastDetail, startingProfile?: StartingProfile | null): CharacterSubject {
+export function campaignSubject(detail: CastDetail, startingProfile?: StartingProfile | null): CampaignSubject {
   const origin = campaignOrigin(detail.character);
   if (origin !== "starting") return { host: "campaign", origin, detail };
   if (!startingProfile) throw new Error("The Starting Character needs its campaign profile.");
@@ -25,7 +26,7 @@ export function campaignSubject(detail: CastDetail, startingProfile?: StartingPr
 }
 
 /** The apps hold the profile before the cast detail loads. */
-export function startingSubject(profile: StartingProfile, detail: CastDetail | null = null): CharacterSubject {
+export function startingSubject(profile: StartingProfile, detail: CastDetail | null = null): CampaignSubject {
   return { host: "campaign", origin: "starting", profile, detail };
 }
 
