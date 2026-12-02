@@ -40,7 +40,7 @@ import {
   PromptSnapshot,
   PromptTemplateKey
 } from "../../../packages/contracts/src/prompt-library.js";
-import { generationPolicySnapshotSchema } from "../../../packages/contracts/src/campaign-generation-policy.js";
+import { generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema } from "../../../packages/contracts/src/campaign-generation-policy.js";
 import { effectiveProviderConfigurationFingerprint, isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
 import { renderPromptTemplate } from "../../../packages/contracts/src/prompt-library.js";
 import {
@@ -2093,6 +2093,22 @@ async function executeLoadedGeneration(
       errorMessage: "Saved generation policy is invalid.",
       recoveryMetadata: { reason: "generation_policy_invalid", retryable: true }
     }), "saving invalid generation policy recovery state");
+    return false;
+  }
+  if (parsedGenerationPolicy !== null && generationPolicyRequiresProtocolUpgrade(parsedGenerationPolicy.data)) {
+    // A newer Story Direction protocol is readable here but its commit rules are not; never run it with v1 behaviour.
+    assertActiveGenerationUpdate(await repository.markRecoverable({
+      jobId: job.id,
+      ownerUserId: job.owner_user_id,
+      workerId,
+      providerResponseId: null,
+      providerFinishReason: null,
+      errorCode: "generation_policy_invalid",
+      errorMessage: "Saved generation policy requires a newer protocol.",
+      recoveryMetadata: { reason: "generation_policy_invalid", diagnostic: {
+        code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue"
+      } }
+    }), "saving newer generation policy protocol recovery state");
     return false;
   }
   const generationPolicy = parsedGenerationPolicy === null ? null : parsedGenerationPolicy.data;

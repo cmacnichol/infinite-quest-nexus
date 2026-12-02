@@ -195,6 +195,16 @@ const validPayload = {
 };
 
 describe("System Archive contracts", () => {
+  it("accepts a UUID photo in the selected character snapshot and rejects malformed photos", () => {
+    const record = { ...validCampaignRecord, selectedCharacterId: "nia", characterSnapshot: {
+      id: "nia", name: "Nia", characterText: "Scholar", rpgStats: [], defaultTriggers: [], source: {},
+      photoAssetId: worldId
+    } };
+    const envelope = { formatVersion: 1, domain: "campaigns", sourceId: campaignId, record };
+    expect(systemRecordEnvelopeSchema.safeParse(envelope).success).toBe(true);
+    expect(systemRecordEnvelopeSchema.safeParse({ ...envelope, record: { ...record,
+      characterSnapshot: { ...record.characterSnapshot, photoAssetId: "bad" } } }).success).toBe(false);
+  });
   it("requires the story-only campaign marker, active style, and nullable accepted provenance in version-three records", () => {
     const campaign = systemRecordEnvelopeSchema.parse({
       formatVersion: 3,
@@ -243,6 +253,19 @@ describe("System Archive contracts", () => {
       }
     });
     expect(turn.formatVersion).toBe(3);
+    const v2Turn = {
+      ...turn,
+      record: {
+        ...turn.record,
+        authority: {
+          ...(turn.record as { authority: Record<string, unknown> }).authority,
+          portableAcceptedGenerationPolicyProvenance: {
+            version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2"
+          }
+        }
+      }
+    };
+    expect(systemRecordEnvelopeSchema.safeParse(v2Turn).success).toBe(true); // campaign archive import accepts a turn with story-only-v2 provenance
     const turnAuthority = (turn.record as { authority: Record<string, unknown> }).authority;
     expect(systemRecordEnvelopeSchema.safeParse({
       ...turn,
@@ -1345,6 +1368,28 @@ describe("System Archive contracts", () => {
   ])("rejects excluded %s at record %i", (_label, recordIndex, record) => {
     const records = validPayload.records.map((entry, index) => index === recordIndex ? { ...entry, record } : entry);
     expect(systemArchivePayloadSchema.safeParse({ ...validPayload, records }).success).toBe(false);
+  });
+
+  it("system archive world version rejects a character photoAssetId not listed in that version's assets with role world_version_asset", () => {
+    const photoAssetId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const withPhoto = (assets: Array<{ assetId: string; role: "world_cover" | "world_version_asset" }>, id: string | null = photoAssetId) => {
+      const record = {
+        ...validPayload.records[3]!.record,
+        content: {
+          ...validWorldContent,
+          assets,
+          playableCharacters: [{ ...validWorldContent.playableCharacters[0]!, photoAssetId: id }]
+        }
+      };
+      return systemArchivePayloadSchema.safeParse({
+        ...validPayload,
+        records: validPayload.records.map((entry, index) => index === 3 ? { ...entry, record } : entry)
+      }).success;
+    };
+    expect(withPhoto([{ assetId: photoAssetId, role: "world_version_asset" }])).toBe(true);
+    expect(withPhoto([])).toBe(false);
+    expect(withPhoto([{ assetId: photoAssetId, role: "world_cover" }])).toBe(false);
+    expect(withPhoto([], null)).toBe(true);
   });
 
   it("accepts a queued job view without leaking an operational capability", () => {

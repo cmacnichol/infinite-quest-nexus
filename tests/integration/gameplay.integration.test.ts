@@ -523,7 +523,9 @@ integration("gameplay: complete Story Engine & Story Player API integration", ()
     // the nullable safe failure diagnostic adds another 25 bytes to each.
     // The normalized character defaults (campaignUse, alwaysInContext, startingCastDefault)
     // add 76 bytes to each of the four character records in both payloads.
-    expect({ initialPayloadBytes, unchangedPayloadBytes }).toEqual({ initialPayloadBytes: 20_082, unchangedPayloadBytes: 3_883 });
+    // The campaign character settings characterTracking (null), autoFleshOutNewCharacters (false) and
+    // autoPhotoNewCharacters (false) appear in the sync status and in its campaign: 180 bytes in each payload.
+    expect({ initialPayloadBytes, unchangedPayloadBytes }).toEqual({ initialPayloadBytes: 20_262, unchangedPayloadBytes: 4_063 });
     expect(unchangedPayloadBytes).toBeLessThan(initialPayloadBytes);
 
     replies.push({ content: validStory("A replacement changes the current history boundary.") });

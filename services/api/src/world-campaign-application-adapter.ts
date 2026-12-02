@@ -37,6 +37,7 @@ function applicationErrorMessage(error: WorldCampaignApplicationError): string {
     if (issue?.code === "duplicate-character-id" && index) return `Character ${index} has a duplicate ID.`;
     if (issue?.code === "missing-character-name" && index) return `Character ${index} is missing a name.`;
     if (issue?.code === "missing-character-text" && index) return `Character ${index} is missing character guidance.`;
+    if (issue?.code === "photo_change_unsupported" && index) return `Character ${index}'s photo cannot be changed or removed in this version.`;
     if (issue?.code === "invalid-event-rule") {
       if (eventIndex) {
         const field = ["id", "label", "timing", "condition", "effect", "addTextAfter", "triggeredCount", "lastTriggeredTurn", "lastTriggeredAt"].includes(issue.field ?? "")
@@ -93,9 +94,9 @@ export function mapWorldCampaignApplicationError(
         ? 503
         : 409;
   const safeIssues = error.details.issues?.slice(0, 5).flatMap((issue) => {
-    const codes = ["no-playable-characters", "no-selectable-characters", "missing-character-id", "duplicate-character-id", "missing-character-name", "missing-character-text", "invalid-event-rule"];
+    const codes = ["no-playable-characters", "no-selectable-characters", "missing-character-id", "duplicate-character-id", "missing-character-name", "missing-character-text", "invalid-event-rule", "photo_change_unsupported"];
     if (!codes.includes(issue.code)) return [];
-    const fields = ["id", "label", "timing", "condition", "effect", "addTextAfter", "triggeredCount", "lastTriggeredTurn", "lastTriggeredAt"];
+    const fields = ["photoAssetId", "id","label", "timing", "condition", "effect", "addTextAfter", "triggeredCount", "lastTriggeredTurn", "lastTriggeredAt"];
     return [{
       code: issue.code,
       ...(typeof issue.characterIndex === "number" && issue.characterIndex >= 0 && issue.characterIndex < 10_000 ? { characterIndex: issue.characterIndex } : {}),

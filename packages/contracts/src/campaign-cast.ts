@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { characterProfileSchema } from "./world-library.js";
+import { castPhotoSourceSchema } from "./campaign-cast-photos.js";
 
 const ordinal = z.number().int().nonnegative();
 const name = z.string().trim().min(1).max(200);
@@ -28,6 +29,20 @@ export const castFieldSchema = z.enum([
   "story.motivations", "story.goals", "story.voiceAndMannerisms", "appearance.description",
   "state.location", "state.condition", "state.clothing"
 ]);
+/**
+ * Read, projection and portable superset of `castFieldSchema` (format v6). Public edits and discovery output
+ * stay on `castFieldSchema` until a later release writes the new fields.
+ */
+export const castTrackedFieldSchema = z.enum([
+  ...castFieldSchema.options, "state.status",
+  "appearance.ancestryOrSpecies", "appearance.apparentAge", "appearance.genderPresentation", "appearance.build",
+  "appearance.skinOrComplexion", "appearance.face", "appearance.eyes", "appearance.hair",
+  "appearance.distinguishingFeatures", "appearance.otherVisualDetails"
+]);
+export const CAST_STATUS_VALUES = ["alive", "dead", "missing", "departed"] as const;
+/** The only fields an `observe` command may target on a protagonist-origin (Point-of-View) character. */
+export const CAST_POV_SITUATION_FIELDS = ["state.location", "state.condition", "state.clothing", "story.goals", "state.status"] as const;
+const isCastStatusValue = (value: string) => (CAST_STATUS_VALUES as readonly string[]).includes(value);
 export const castEvidenceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("turn"), turnId: z.uuid(), turnNumber: ordinal.min(1),
     invalidated: z.literal(true).optional(),
@@ -47,7 +62,7 @@ export type CastSourceRange = z.infer<typeof castSourceRangeSchema>;
 export type CastAttachment = z.infer<typeof castAttachmentSchema>;
 export const castProfileSchema = z.partialRecord(castFieldSchema, z.string().max(2000));
 /** Full detail values are distinct from 2,000-character observation and override inputs. */
-export const castDetailProfileSchema = z.partialRecord(castFieldSchema, z.string().max(20_000)).superRefine((profile, context) => {
+export const castDetailProfileSchema = z.partialRecord(castTrackedFieldSchema, z.string().max(20_000)).superRefine((profile, context) => {
   for (const [field, value] of Object.entries(profile)) if ((field === "identity.pronouns" || field.startsWith("state.") || field === "appearance.description") && value.length > 2_000)
     context.addIssue({ code: "custom", path: [field], message: "Field exceeds 2,000 characters." });
 });
@@ -57,17 +72,21 @@ export const castOverrideProfileSchema = z.partialRecord(castFieldSchema, z.stri
     if (!value.trim() && (field === "story.goals" || field.startsWith("state."))) context.addIssue({ code: "custom", path: [field], message: "Clear this override instead of saving it empty." });
   }
 });
-export const castRosterSummaryProfileSchema = z.partialRecord(castFieldSchema, z.string().max(200));
-export const castObservationSchema = z.object({
-  id: z.uuid(), characterId: z.uuid(), field: castFieldSchema, value: z.string().min(1).max(2000),
+export const castRosterSummaryProfileSchema = z.partialRecord(castTrackedFieldSchema, z.string().max(200));
+const castObservationBaseSchema = z.object({
+  id: z.uuid(), characterId: z.uuid(), field: castTrackedFieldSchema, value: z.string().min(1).max(2000),
   mode: z.enum(["fact", "claim"]), speakerCharacterId: z.uuid().nullable(),
   evidence: castEvidenceSchema, supersedesObservationId: z.uuid().nullable()
 }).strict();
+export const castObservationSchema = castObservationBaseSchema
+  .refine((value) => value.field !== "state.status" || isCastStatusValue(value.value), "Invalid character status.");
+/** Read side: stored overrides may target any tracked field (R1+ State Edits on status and appearance). HTTP writers use `castOverrideProfileSchema`. */
 export const castOverrideSchema = z.object({
-  field: castFieldSchema, value: z.string().max(20_000),
+  field: castTrackedFieldSchema, value: z.string().max(20_000),
   evidence: castEvidenceSchema
 }).strict().refine((value) => value.evidence.kind === "user", "Overrides require user evidence.")
-  .refine((value) => value.field === "story.goals" || value.value.length <= 2000, "Override exceeds field limit.");
+  .refine((value) => value.field === "story.goals" || value.value.length <= 2000, "Override exceeds field limit.")
+  .refine((value) => value.field !== "state.status" || isCastStatusValue(value.value), "Invalid character status.");
 export const CAST_STATE_FIELDS = ["state.location", "state.condition", "state.clothing", "story.goals"] as const;
 export function isCastStateField(path: string): boolean {
   return (CAST_STATE_FIELDS as readonly string[]).includes(path);
@@ -118,11 +137,14 @@ export const castAuthoredValuesSchema = z.partialRecord(castAuthoredPathSchema,
 });
 export const castSeedProfileSchema = z.object({ seedEventId: z.uuid(), worldVersionId: z.uuid(), entityId: name,
   rosterName: name, rosterAliases: z.array(name).max(20), legacyCharacterText: z.string().max(200_000),
-  profile: characterProfileSchema, evidence: z.discriminatedUnion("kind", [castEvidenceSchema.options[2], castEvidenceSchema.options[3]]) }).strict();
+  profile: characterProfileSchema, photoAssetId: z.uuid().nullable().optional(),
+  evidence: z.discriminatedUnion("kind", [castEvidenceSchema.options[2], castEvidenceSchema.options[3]]) }).strict();
 export const castCharacterSchema = z.object({
   id: z.uuid(), name, aliases: z.array(name).max(20), origin: castOriginSchema,
   profile: castDetailProfileSchema, originProfile: castSeedProfileSchema.optional(), campaignProfile: characterProfileSchema.optional(),
-  fieldSources: z.partialRecord(z.enum([...castFieldSchema.options, ...castAuthoredPathSchema.options]), z.enum(["authored", "campaign_edit", "observation", "override", "none"])).optional(), pinned: z.boolean(), ignored: z.boolean(), removed: z.boolean().optional(), mergedIntoCharacterId: z.uuid().nullable().optional(), activeMerges: z.array(z.object({ mergeEventId: z.uuid(), sourceCharacterId: z.uuid(), sourceName: name, canUndo: z.boolean() }).strict()).optional(), revision: ordinal,
+  fieldSources: z.partialRecord(z.enum([...new Set([...castTrackedFieldSchema.options, ...castAuthoredPathSchema.options])]), z.enum(["authored", "campaign_edit", "observation", "override", "none"])).optional(),
+  photo: z.object({ assetId: z.uuid(), source: castPhotoSourceSchema }).strict().optional(),
+  automation: z.object({ autoFleshOut: z.boolean(), autoPhoto: z.boolean() }).strict().optional(), pinned: z.boolean(), ignored: z.boolean(), removed: z.boolean().optional(), mergedIntoCharacterId: z.uuid().nullable().optional(), activeMerges: z.array(z.object({ mergeEventId: z.uuid(), sourceCharacterId: z.uuid(), sourceName: name, canUndo: z.boolean() }).strict()).optional(), revision: ordinal,
   firstObservedTurn: ordinal, lastObservedTurn: ordinal, lastMentionedTurn: ordinal.nullable().default(null)
 }).strict().refine((value) => value.lastObservedTurn >= value.firstObservedTurn, "Invalid character chronology.");
 /** List readers may receive full legacy rows. Compact them at this boundary; never use summaries for editing. */
@@ -148,7 +170,8 @@ export type CastSnapshot = z.infer<typeof castSnapshotSchema>;
 export const castCommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create"), name, aliases: z.array(name).max(20), origin: castOriginSchema,
     evidence: castEvidenceSchema.optional() }).strict(),
-  z.object({ kind: z.literal("observe"), ...castObservationSchema.omit({ id: true }).shape }).strict(),
+  z.object({ kind: z.literal("observe"), ...castObservationBaseSchema.omit({ id: true }).shape }).strict()
+    .refine((value) => value.field !== "state.status" || isCastStatusValue(value.value), "Invalid character status."),
   z.object({ kind: z.literal("mention"), characterId: z.uuid(), evidence: castEvidenceSchema.options[0], kindOfMention: z.literal("lexical").optional(), sourceRange: castSourceRangeSchema.optional() }).strict().refine((item) => (item.kindOfMention === "lexical") === (item.sourceRange !== undefined)),
   z.object({ kind: z.literal("seed_profile"), characterId: z.uuid(), worldVersionId: z.uuid(), entityId: name,
     rosterName: name, rosterAliases: z.array(name).max(20), legacyCharacterText: z.string().max(200_000),
@@ -159,15 +182,19 @@ export const castCommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("retract_observation"), characterId: z.uuid(), observationId: z.uuid() }).strict(),
   z.object({ kind: z.literal("restore_observation"), characterId: z.uuid(), observationId: z.uuid(), retractionEventId: z.uuid() }).strict(),
   z.object({ kind: z.literal("detach"), characterId: z.uuid(), eventId: z.uuid() }).strict(),
-  z.object({ kind: z.literal("override"), characterId: z.uuid(), field: castFieldSchema, value: z.string().max(20_000) }).strict().refine((value) => value.field === "story.goals" || value.value.length <= 2000),
-  z.object({ kind: z.literal("clear_override"), characterId: z.uuid(), field: castFieldSchema }).strict(),
+  // Stored overrides read tracked fields (format v6); the HTTP writers that build them still accept only `castFieldSchema`.
+  z.object({ kind: z.literal("override"), characterId: z.uuid(), field: castTrackedFieldSchema, value: z.string().max(20_000) }).strict().refine((value) => value.field === "story.goals" || value.value.length <= 2000)
+    .refine((value) => value.field !== "state.status" || isCastStatusValue(value.value), "Invalid character status."),
+  z.object({ kind: z.literal("clear_override"), characterId: z.uuid(), field: castTrackedFieldSchema }).strict(),
   z.object({ kind: z.literal("identity"), characterId: z.uuid(), name, aliases: z.array(name).max(20), aliasChanges: z.object({ added: z.array(name).max(20), removed: z.array(name).max(20) }).strict().optional() }).strict(),
   z.object({ kind: z.literal("merge"), characterId: z.uuid(), sourceCharacterId: z.uuid(), reviewedAliases: z.array(name).max(20), choices: z.partialRecord(z.enum([...new Set([...castFieldSchema.options, ...castAuthoredPathSchema.options])]), z.enum(["source", "target"])), aliasChanges: z.object({ priorTargetAliases: z.array(name).max(20), added: z.array(name).max(20), removed: z.array(name).max(20) }).strict() }).strict().refine(value => value.characterId !== value.sourceCharacterId),
   z.object({ kind: z.literal("unmerge"), characterId: z.uuid(), mergeEventId: z.uuid() }).strict(),
   z.object({ kind: z.literal("remove"), characterId: z.uuid() }).strict(),
   z.object({ kind: z.literal("restore"), characterId: z.uuid() }).strict(),
   z.object({ kind: z.literal("pin"), characterId: z.uuid(), value: z.boolean() }).strict(),
-  z.object({ kind: z.literal("ignore"), characterId: z.uuid(), value: z.boolean() }).strict()
+  z.object({ kind: z.literal("ignore"), characterId: z.uuid(), value: z.boolean() }).strict(),
+  z.object({ kind: z.literal("set_automation"), characterId: z.uuid(), autoFleshOut: z.boolean().optional(), autoPhoto: z.boolean().optional() }).strict()
+    .refine((value) => value.autoFleshOut !== undefined || value.autoPhoto !== undefined, "Automation needs at least one flag.")
 ]);
 export const castBatchSchema = z.object({
   boundary: castBoundarySchema, idempotencyKey: z.string().min(1).max(200),
@@ -238,9 +265,20 @@ export type CastWriteResult = z.infer<typeof castWriteResultSchema>;
 export type CastDetail = z.infer<typeof castDetailSchema>;
 export type CastListQuery = z.infer<typeof castListQuerySchema>;
 
+/** Cast archive format versions this build can read. Unknown newer versions fail with cast_archive_version_unsupported. */
+export const SUPPORTED_CAST_ARCHIVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6];
+
 export const castStoredCommandSchema = z.object({ command: castCommandSchema, characterId: z.uuid().optional(), observationId: z.uuid().optional() }).strict();
+/** True when a receipt uses fields that pre-v6 readers cannot preserve. */
+export function castReceiptNeedsV6(receipt: CastBatchReceipt | undefined): boolean {
+  const person = receipt?.result?.character;
+  return !!person && (person.automation !== undefined || person.photo !== undefined
+    || person.originProfile?.photoAssetId !== undefined || person.fieldSources?.["state.status"] !== undefined
+    || Object.keys(person.profile).some(field => !castFieldSchema.safeParse(field).success));
+}
 export const portableCampaignCastSchema = z.object({
-  formatVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]), revision: ordinal,
+  // Derived from the constant so the accepted versions cannot drift from SUPPORTED_CAST_ARCHIVE_VERSIONS.
+  formatVersion: z.number().refine((version) => SUPPORTED_CAST_ARCHIVE_VERSIONS.includes(version), "Unsupported cast archive version."), revision: ordinal,
   characters: z.array(z.object({ id: z.uuid(), origin: castOriginSchema, firstObservedTurn: ordinal }).strict()).max(10000),
   events: z.array(z.object({ id: z.uuid(), effectiveTurnNumber: ordinal, revision: ordinal,
     receipt: castBatchReceiptSchema.optional(), commands: z.array(castStoredCommandSchema).min(1).max(100), attachment: castAttachmentSchema.optional() }).strict()).max(100000)
@@ -291,6 +329,7 @@ export const portableCampaignCastSchema = z.object({
     if (receipt && (value.formatVersion < 3 || receipt.eventId !== event.id || receipt.revision !== event.revision
       || receipt.characterIds.some(id => !characters.has(id))
       || receipt.result && (receipt.result.revision !== event.revision || !characters.has(receipt.result.character.id)))) fail();
+    if (value.formatVersion < 6 && castReceiptNeedsV6(receipt)) fail();
     if (event.attachment) {
       const attachment = event.attachment;
       const ownedObservations = event.commands.filter((item) => item.command.kind === "observe").map((item) => item.observationId);
@@ -305,6 +344,12 @@ export const portableCampaignCastSchema = z.object({
     }
     for (const item of event.commands) {
     const command = item.command;
+    if (command.kind === "set_automation" && value.formatVersion < 6) fail();
+    if ((command.kind === "override" || command.kind === "clear_override") && value.formatVersion < 6 && !castFieldSchema.safeParse(command.field).success) fail();
+    if (command.kind === "observe") {
+      // The protagonist situation-field limit (CAST_POV_SITUATION_FIELDS) is a writer rule, not an archive rule.
+      if (value.formatVersion < 6 && !castFieldSchema.safeParse(command.field).success) fail();
+    }
     if (command.kind === "retract_observation" || command.kind === "restore_observation") {
       const observationSource = observationSources.get(command.observationId);
       const source = observationSource?.command;
@@ -405,7 +450,10 @@ export const portableCampaignCastSchema = z.object({
         currentAliases.set(item.characterId, command.aliases);
       }
     } else {
-      const protagonistEvidence = (command.kind === "observe" || command.kind === "mention") && characters.get(command.characterId)?.origin.kind === "protagonist";
+      const protagonistEvidence = characters.get(command.characterId)?.origin.kind === "protagonist"
+        && (command.kind === "observe" || command.kind === "mention" || (command.kind === "override" || command.kind === "clear_override")
+          && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
+      if (value.formatVersion < 6 && protagonistEvidence && (command.kind === "override" || command.kind === "clear_override")) fail();
       if (!characters.has(command.characterId) || !created.has(command.characterId) && !protagonistEvidence
         || characters.get(command.characterId)!.firstObservedTurn > event.effectiveTurnNumber) fail();
       if (command.kind === "identity") {
@@ -449,6 +497,17 @@ export const portableCampaignCastSchema = z.object({
   if (value.characters.some((person) => person.origin.kind !== "protagonist" && !created.has(person.id))) fail();
 });
 export type PortableCampaignCast = z.infer<typeof portableCampaignCastSchema>;
+
+/** Asset references retained in historical receipts, including seeded world photos. */
+export function portableCastReceiptAssetIds(cast: PortableCampaignCast): string[] {
+  const ids = new Set<string>();
+  for (const event of cast.events) {
+    const character = event.receipt?.result?.character;
+    if (character?.photo) ids.add(character.photo.assetId);
+    if (character?.originProfile?.photoAssetId) ids.add(character.originProfile.photoAssetId);
+  }
+  return [...ids];
+}
 
 export function portableCastReferences(cast: PortableCampaignCast): { turns: string[]; worlds: string[] } {
   const turns = new Set<string>(), worlds = new Set<string>();

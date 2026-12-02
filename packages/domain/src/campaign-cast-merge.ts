@@ -1,4 +1,4 @@
-import { castFieldSchema, castAuthoredPathSchema, type CastCharacter, type CastObservation } from "../../contracts/src/campaign-cast.js";
+import { castTrackedFieldSchema, castFieldSchema, castAuthoredPathSchema, castAuthoredValuesSchema, type CastCharacter, type CastObservation } from "../../contracts/src/campaign-cast.js";
 import { characterProfileSchema } from "../../contracts/src/world-library.js";
 import { castEvidenceOrder, resolveSeededCastProfile } from "./campaign-cast.js";
 import { normalizeEntityTerm } from "./entity-references.js";
@@ -12,7 +12,7 @@ export function previewCastMerge(target: CastCharacter, source: CastCharacter, t
     seen.add(key);
     return true;
   });
-  const fields = [...new Set([...castFieldSchema.options, ...castAuthoredPathSchema.options])].map(path => {
+  const fields = [...new Set([...castTrackedFieldSchema.options, ...castAuthoredPathSchema.options])].map(path => {
     const read = (person: CastCharacter, observations: readonly CastObservation[]): string | string[] | null => {
       const visible = (person.profile as Record<string, string | undefined>)[path];
       if (visible !== undefined) return visible;
@@ -34,7 +34,7 @@ export function previewCastMerge(target: CastCharacter, source: CastCharacter, t
     const targetManual = targetAuthority === "override" || targetAuthority === "campaign_edit";
     const sourceManual = sourceAuthority === "override" || sourceAuthority === "campaign_edit";
     const different = JSON.stringify(targetValue) !== JSON.stringify(sourceValue);
-    const stable = !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(path);
+    const stable = !["story.goals", "state.location", "state.condition", "state.clothing", "state.status", "appearance.description"].includes(path);
     const choiceRequired = different && ((targetManual && sourceManual) || (stable && !targetManual && !sourceManual && targetValue !== null && sourceValue !== null && targetAuthority !== "authored"));
     let defaultChoice: "source" | "target" | null = null;
     let automaticValue: string | null | undefined;
@@ -77,4 +77,27 @@ export function previewCastMerge(target: CastCharacter, source: CastCharacter, t
     return { path, target: targetValue, source: sourceValue, choiceRequired, defaultChoice, allowedChoices, ...(automaticValue === undefined ? {} : { automaticValue }) };
   });
   return { aliasCandidates, fields };
+}
+
+/** Convert projected observations to the shape required by authored profile edits. */
+export function castMergeAuthoredValue(path: string, value: string | string[]): string | string[] {
+  return path === "appearance.distinguishingFeatures" && typeof value === "string" ? [value] : value;
+}
+
+/** A preview is actionable only when every possible resolution can be retained. */
+export function castMergeNeedsUnavailableWriter(target: CastCharacter, source: CastCharacter, preview: ReturnType<typeof previewCastMerge>, targetObservations: readonly CastObservation[] = []): boolean {
+  return preview.fields.some(field => {
+    if (castFieldSchema.safeParse(field.path).success) return false;
+    const values = field.allowedChoices.length ? [field.target, field.source] : [field.defaultChoice === "source" ? field.source : field.target];
+    if (target.originProfile && castAuthoredPathSchema.safeParse(field.path).success) {
+      return values.some(value => value !== null && !castAuthoredValuesSchema.safeParse({ [field.path]: castMergeAuthoredValue(field.path, value) }).success);
+    }
+    if (source.fieldSources?.[field.path] === "override" && target.fieldSources?.[field.path] !== "override") return true;
+    if (JSON.stringify(field.target) === JSON.stringify(field.source)) return false;
+    // Observations travel to the merged character. A lone source observation is
+    // already preserved by projection; overrides remain attached to their owner.
+    if (field.target === null && field.source !== null && source.fieldSources?.[field.path] === "observation"
+      && !targetObservations.some(item => item.field === field.path && item.mode === "fact")) return false;
+    return field.source !== null || field.choiceRequired;
+  });
 }

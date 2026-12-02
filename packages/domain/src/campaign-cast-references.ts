@@ -21,6 +21,7 @@ export type CastReferenceRules = {
   origin(source: CastOrigin): CastOrigin;
   turnEvidence(source: TurnEvidence): TurnEvidence;
   worldEvidence(source: WorldEvidence): WorldEvidence;
+  asset(id: string): string;
   invalidReference(field: string): Error;
 };
 
@@ -80,6 +81,7 @@ export function createCastReferenceTranslator(maps: CastReferenceMaps, rules: Ca
       case "remove":
       case "restore":
       case "pin":
+      case "set_automation":
       case "ignore": return { ...source, characterId: characterId(source.characterId) };
     }
   }
@@ -94,10 +96,12 @@ export function createCastReferenceTranslator(maps: CastReferenceMaps, rules: Ca
     const seed = source.originProfile;
     const seedEvidence = seed && rules.worldEvidence(seed.evidence);
     return { ...source, id: characterId(source.id), origin: rules.origin(source.origin),
+      ...(source.photo ? { photo: { ...source.photo, assetId: rules.asset(source.photo.assetId) } } : {}),
       ...(source.mergedIntoCharacterId ? { mergedIntoCharacterId: characterId(source.mergedIntoCharacterId) } : {}),
       ...(source.activeMerges ? { activeMerges: source.activeMerges.map(merge => ({ ...merge,
         mergeEventId: eventId(merge.mergeEventId), sourceCharacterId: characterId(merge.sourceCharacterId) })) } : {}),
-      ...(seed && seedEvidence ? { originProfile: { ...seed, seedEventId: eventId(seed.seedEventId), evidence: seedEvidence,
+      ...(seed && seedEvidence ? { originProfile: { ...seed,
+        ...(seed.photoAssetId ? { photoAssetId: rules.asset(seed.photoAssetId) } : {}), seedEventId: eventId(seed.seedEventId), evidence: seedEvidence,
         worldVersionId: seedEvidence.kind === "world" ? seedEvidence.worldVersionId : seedEvidence.sourceWorldVersionId } } : {}) };
   }
 

@@ -5,7 +5,7 @@ import { activeRetractionEvents, activeRetractedObservationIds } from "../../dom
 import { observationDecisionRequestSchema, observationDecisionPreviewSchema, observationDecisionResultSchema, type ObservationDecisionRequest, type ObservationDecisionPreview, type ObservationDecisionResult } from "../../contracts/src/campaign-cast-observation-decisions.js";
 import { castPromoteSchema, castPromoteResultSchema, type CastPromotionPreview } from "../../contracts/src/campaign-cast-promotion.js";
 import { castMergeRequestSchema, castUnmergePreviewSchema, castUnmergeRequestSchema } from "../../contracts/src/campaign-cast-merge.js";
-import { previewCastMerge } from "../../domain/src/campaign-cast-merge.js";
+import { castMergeAuthoredValue, castMergeNeedsUnavailableWriter, previewCastMerge } from "../../domain/src/campaign-cast-merge.js";
 import { editAuthoredCastProfileSchema, castFromWorldPreviewQuerySchema, castFromWorldSchema, type EditAuthoredCastProfile, type CastFromWorld, type CastFromWorldPreviewQuery, type CastFromWorldPreview } from "../../contracts/src/campaign-cast-authored.js";
 import { detachCastAttachmentSchema } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, supportsCastDraftFact, extractCastDraftFactSpan } from "../../domain/src/campaign-cast-discovery.js";
@@ -17,17 +17,18 @@ import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { createCastReviewDecisionRepository, readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { currentCastReviewCandidates } from "./campaign-cast-current-review.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
+import { readCastPhotos } from "./campaign-cast-photo-repository.js";
 import { createCastCandidateRepository } from "./campaign-cast-candidate-repository.js";
 import { z } from "zod";
 import {
   castBatchSchema, castBatchReceiptSchema, castBoundarySchema, castCharacterSchema, castAliasDelta, applyCastAliasDelta,
-  castAuthoredPathSchema, castFieldSchema, castCommandSchema, stateEditReplacement, castAttachmentSchema, castObservationSchema, castOriginSchema, castScopeSchema, castSnapshotSchema,
+  CAST_POV_SITUATION_FIELDS, castAuthoredPathSchema, castFieldSchema, castCommandSchema, stateEditReplacement, castAttachmentSchema, castObservationSchema, castOriginSchema, castScopeSchema, castSnapshotSchema,
   type CastBatch, type CastBatchReceipt, type CastBoundary, type CastCharacter, type CastCommand,
   type StateEditPrecedence, type CastDetail, type CastEvidence, type CastObservation, type CastOverride, type CastProfile, type CastScope, type CastSnapshot, type CastDraftEvidenceFence
 } from "../../contracts/src/campaign-cast.js";
 import { castLifecycleChangeSchema, castWriteResultSchema as lifecycleWriteResultSchema, createCastCharacterSchema, editCastCharacterSchema, type CreateCastCharacter, type EditCastCharacter, type CastWriteResult } from "../../contracts/src/campaign-cast.js";
 import { CampaignCastError, type CampaignCastRepositoryPort, type CampaignCastWritePort } from "../../application/src/campaign-cast/index.js";
-import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeededFixedCandidateHidden, projectCastProfile, resolveSeededCastProfile, validateCastFiction } from "../../domain/src/campaign-cast.js";
+import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeededFixedCandidateHidden, projectCastAutomation, projectCastProfile, resolveSeededCastProfile, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { characterProfileSchema, worldContentSchema, type PlayableCharacter } from "../../contracts/src/world-library.js";
 import { characterFictionAuthority, projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
@@ -263,6 +264,11 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
       person.revision++;
       continue;
     }
+    if (command.kind === "set_automation") {
+      person.automation = projectCastAutomation([{ kind: "set_automation", characterId: person.id, ...person.automation }, command]);
+      person.revision++;
+      continue;
+    }
     if (command.kind === "remove" || command.kind === "restore") { person.removed = command.kind === "remove"; person.revision++; continue; }
     const fields = overrides.get(person.id) ?? new Map<string, CastOverride>();
     if (command.kind === "override") fields.set(command.field, { field: command.field, value: command.value,
@@ -301,7 +307,6 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
     person.lastObservedTurn = Math.max(person.firstObservedTurn, ...own.map((observation) => castEvidenceOrder(observation.evidence)[0]), ...ownMentions.map((item) => item.turnNumber));
     person.revision += own.length + ownMentions.length;
     details.push({ characterId: person.id, observations: own, overrides: [...(overrides.get(person.id)?.values() ?? [])] });
-    if (person.origin.kind === "protagonist") continue;
     const ownOverrides = [...(overrides.get(person.id)?.values() ?? [])];
     if (person.campaignProfile) {
       const resolved = resolveSeededCastProfile({ profile: characterProfileSchema.parse(person.campaignProfile), observations: own, overrides: ownOverrides, retractedObservationIds, ...(stateEditPrecedence ? { stateEditPrecedence } : {}),
@@ -315,7 +320,9 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
         } else person.fieldSources[path] ??= "none";
       }
     } else {
-      person.profile = projectCastProfile({ observations: own, overrides: ownOverrides, retractedObservationIds, ...(stateEditPrecedence ? { stateEditPrecedence } : {}) });
+      const eligible = person.origin.kind === "protagonist" ? new Set<string>(CAST_POV_SITUATION_FIELDS) : null;
+      const projected = projectCastProfile({ observations: eligible ? own.filter(item => eligible.has(item.field)) : own, overrides: eligible ? ownOverrides.filter(item => eligible.has(item.field)) : ownOverrides, retractedObservationIds, ...(stateEditPrecedence ? { stateEditPrecedence } : {}) });
+      person.profile = eligible ? { ...person.profile, ...projected } : projected;
       if (person.activeMerges?.length && !ownOverrides.some(item => item.field === "appearance.description")) {
         const superseded = new Set(own.map(item => item.supersedesObservationId).filter(Boolean));
         const latest = own.filter(item => item.field === "appearance.description" && item.mode === "fact" && !superseded.has(item.id) && !retractedObservationIds.has(item.id))
@@ -323,7 +330,9 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
         if (latest) person.profile["appearance.description"] = latest.value;
       }
       const overridden = new Set(ownOverrides.filter(item => stateEditPrecedence === "locked" || stateEditReplacement(item, own, retractedObservationIds) === null).map(item => item.field));
-      person.fieldSources = Object.fromEntries(Object.keys(person.profile).map(field => [field, overridden.has(field as CastOverride["field"]) ? "override" : "observation"]));
+      if (!eligible || Object.keys(projected).length) {
+        person.fieldSources = Object.fromEntries(Object.keys(projected).map(field => [field, overridden.has(field as CastOverride["field"]) ? "override" : "observation"]));
+      }
     }
     validateCastFiction(person.name);
     person.aliases.forEach(validateCastFiction);
@@ -384,6 +393,16 @@ function reviewedUndoIdentity(target: CastCharacter, reviewed: string[] | undefi
 
 async function snapshot(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State | null, boundary: CastBoundary): Promise<CastSnapshot> {
   return (await snapshotProjection(client, scope, campaign, state, boundary)).snapshot;
+}
+
+/** Reader-only: photo links live outside the journal, so write receipts never carry them. A link whose character is absent is ignored. */
+async function withCastPhotos(client: DatabaseClient, scope: CastScope, value: CastSnapshot): Promise<CastSnapshot> {
+  const photos = new Map((await readCastPhotos(client, scope)).map(photo => [photo.characterId, photo]));
+  if (!photos.size) return value;
+  return { ...value, characters: value.characters.map(person => {
+    const photo = photos.get(person.id);
+    return photo ? { ...person, photo: { assetId: photo.assetId, source: photo.source } } : person;
+  }) };
 }
 
 function eligibleDraftObservations(observations: CastObservation[], retractedObservationIds: ReadonlySet<string>): CastObservation[] {
@@ -1295,7 +1314,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         if (state.revision !== target.revision || campaign.active_turn_number !== target.boundary.turnNumber || state.timeline_revision !== target.boundary.timelineRevision) throw new CampaignCastError("cast_revision_conflict");
         return snapshotProjection(client, scope, campaign, state, target.boundary);
       });
-      return { target, source, ...previewCastMerge(target.character, source.character, target.observations, source.observations, projected.observationOrder, projected.goalCutoffs.get(target.character.id)) };
+      const preview = previewCastMerge(target.character, source.character, target.observations, source.observations, projected.observationOrder, projected.goalCutoffs.get(target.character.id));
+      if (castMergeNeedsUnavailableWriter(target.character, source.character, preview, target.observations)) throw new CampaignCastError("cast_merge_invalid");
+      return { target, source, ...preview };
     },
     async unmergePreview(rawScope, rawId, rawEventId) {
       const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId), eventId = z.uuid().parse(rawEventId);
@@ -1324,17 +1345,20 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         if (target.revision !== request.expectedCharacterRevision || source.revision !== request.expectedSourceCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
         if (id === source.id || target.origin.kind === "protagonist" || source.origin.kind === "protagonist" || target.removed || source.removed || target.mergedIntoCharacterId || source.mergedIntoCharacterId || (!target.originProfile && source.originProfile)) throw new CampaignCastError("cast_merge_invalid");
         const preview = previewCastMerge(target, source, projection.details.find(item => item.characterId === target.id)?.observations, projection.details.find(item => item.characterId === source.id)?.observations, projection.observationOrder, projection.goalCutoffs.get(target.id)), allowed = new Set(preview.aliasCandidates.map(normalizeEntityTerm));
+        if (castMergeNeedsUnavailableWriter(target, source, preview, projection.details.find(item => item.characterId === target.id)?.observations)) throw new CampaignCastError("cast_merge_invalid");
         const keys = request.reviewedAliases.map(normalizeEntityTerm);
         if (new Set(keys).size !== keys.length || keys.some(key => !allowed.has(key))) throw new CampaignCastError("cast_merge_invalid");
         try { request.reviewedAliases.forEach(validateCastFiction); } catch { throw new CampaignCastError("cast_merge_invalid"); }
-        if (preview.fields.some(field => field.choiceRequired && !request.choices[field.path]
-          || request.choices[field.path] !== undefined && !field.allowedChoices.includes(request.choices[field.path]!))) throw new CampaignCastError("cast_merge_invalid");
+        const mergeChoices: Partial<Record<string, "source" | "target">> = request.choices;
+        if (preview.fields.some(field => field.choiceRequired && !mergeChoices[field.path]
+          || mergeChoices[field.path] !== undefined && !field.allowedChoices.includes(mergeChoices[field.path]!))) throw new CampaignCastError("cast_merge_invalid");
         const old = new Set(target.aliases.map(normalizeEntityTerm)), next = new Set(keys);
         const commands: CastCommand[] = [{ kind: "merge", characterId: id, sourceCharacterId: source.id, reviewedAliases: request.reviewedAliases, choices: request.choices,
           aliasChanges: { priorTargetAliases: target.aliases, added: request.reviewedAliases.filter(alias => !old.has(normalizeEntityTerm(alias))), removed: target.aliases.filter(alias => !next.has(normalizeEntityTerm(alias))) } },
           { kind: "identity", characterId: id, name: target.name, aliases: request.reviewedAliases }];
         for (const field of preview.fields) {
-          const choice = request.choices[field.path] ?? field.defaultChoice;
+          if (!castFieldSchema.safeParse(field.path).success && !(target.originProfile && castAuthoredPathSchema.safeParse(field.path).success)) continue;
+          const choice = mergeChoices[field.path] ?? field.defaultChoice;
           const value = choice === "source" ? field.source : field.target;
           const stable = !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(field.path);
           const preserveStableChoice = stable && value !== null && (field.choiceRequired || choice === "source" && value !== field.target);
@@ -1342,7 +1366,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           if (value !== null && (preserveStableChoice || preserveSourceManual)) {
             if (target.originProfile && castAuthoredPathSchema.safeParse(field.path).success) {
               commands.push({ kind: "edit_authored_profile", characterId: id, seedEventId: target.originProfile.seedEventId,
-                set: { [field.path]: value }, reset: [] });
+                set: { [field.path]: castMergeAuthoredValue(field.path, value) }, reset: [] });
             } else commands.push({ kind: "override", characterId: id, field: castFieldSchema.parse(field.path), value: z.string().parse(value) });
           }
         }
@@ -1539,7 +1563,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       const scope = castScopeSchema.parse(rawScope);
       return withTransaction(pool, async (client) => {
         const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
-        return snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision });
+        return withCastPhotos(client, scope, await snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision }));
       });
     },
     async detail(rawScope, rawId) {
@@ -1547,7 +1571,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       return withTransaction(pool, async (client) => {
         const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
         const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
-        const value = await snapshot(client, scope, campaign, state, boundary);
+        const value = await withCastPhotos(client, scope, await snapshot(client, scope, campaign, state, boundary));
         const character = value.characters.find((person) => person.id === id);
         if (!character) throw new CampaignCastError("cast_not_found");
         const projected = await snapshotProjection(client, scope, campaign, state, boundary);

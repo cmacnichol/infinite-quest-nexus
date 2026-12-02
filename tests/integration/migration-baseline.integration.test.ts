@@ -13,8 +13,8 @@ it("installs the baseline once, preserves the owner, and applies subsequent migr
     await copyFile(join(directory, "0133_baseline.sql"), join(nextRelease, "0133_baseline.sql"));
     expect(await migrateDatabase(pool, nextRelease)).toEqual(["0133_baseline"]);
     const owner = await initialOwnerId(pool);
-    expect(await pendingDatabaseMigrations(pool, directory)).toEqual(["0134_cast_review_decisions"]);
-    expect(await migrateDatabase(pool, directory)).toEqual(["0134_cast_review_decisions"]);
+    expect(await pendingDatabaseMigrations(pool, directory)).toEqual(["0134_cast_review_decisions", "0135_provider_routing_formats", "0136_cast_tracked_fields", "0137_turn_pov_character", "0138_cast_character_photos", "0139_campaign_character_settings"]);
+    expect(await migrateDatabase(pool, directory)).toEqual(["0134_cast_review_decisions", "0135_provider_routing_formats", "0136_cast_tracked_fields", "0137_turn_pov_character", "0138_cast_character_photos", "0139_campaign_character_settings"]);
     expect(await pendingDatabaseMigrations(pool, directory)).toEqual([]);
     expect(await migrateDatabase(pool, directory)).toEqual([]);
     expect(await initialOwnerId(pool)).toBe(owner);

@@ -524,6 +524,19 @@ const legacyView = (order: "profileOrder" | "supportingOrder"): readonly Profile
 export const PROFILE_FIELDS = legacyView("profileOrder");
 export const SUPPORTING_FIELDS = legacyView("supportingOrder");
 export const WORLD_EDITOR_FIELDS = CHARACTER_FIELD_DESCRIPTORS.filter((field) => field.world);
+
+// Side-by-side views (merge, promotion) list paths from every section at once, so labels that
+// are unambiguous inside one section must be qualified, and tracked fields that have no editor
+// descriptor yet (status is read-only until its writer ships) still need a readable name.
+const CAST_COMPARISON_LABELS: Readonly<Record<string, string>> = {
+  "state.status": "Status",
+  "state.clothing": "Current clothing",
+  "appearance.clothing": "Typical clothing",
+};
+
+export function castComparisonFieldLabel(path: string): string {
+  return CAST_COMPARISON_LABELS[path] ?? CHARACTER_FIELD_DESCRIPTORS.find((field) => field.path === path)?.label ?? path;
+}
 export const WORLD_PROFILE_FIELDS = WORLD_EDITOR_FIELDS.filter((field) => field.path !== "name");
 export type ProfileDraft = { loaded: CampaignCharacterProfile; values: Record<string, string | string[]> };
 export function createProfileDraft(profile: CampaignCharacterProfile): ProfileDraft { return { loaded: { ...profile, profile: { ...profile.profile, identity: { ...profile.profile.identity }, story: { ...profile.profile.story }, appearance: { ...profile.profile.appearance } } }, values: {} }; }

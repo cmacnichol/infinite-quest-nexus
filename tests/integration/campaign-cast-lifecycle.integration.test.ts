@@ -523,6 +523,46 @@ integration("campaign cast lifecycle", () => {
     expect((await pool.query("SELECT selected_character_world_id FROM campaigns WHERE id=$1", [original.campaignId])).rows[0].selected_character_world_id).toBe(source.world.id);
   });
 
+  async function castWithPov() {
+    const { scope } = await fixture();
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const initial = await repo.current(scope);
+    const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1 AND turn_number=1", [scope.campaignId, mara.character.id]);
+    return { scope, repo, mara, boundary: mara.boundary };
+  }
+  const povByTurn = async (campaignId: string) => (await pool.query("SELECT turn_number,pov_character_id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [campaignId])).rows;
+  it("branch copies and remaps pov_character_id", async () => {
+    const { scope, repo, mara, boundary } = await castWithPov();
+    const branch = await branchCampaign(pool, scope.campaignId, { targetTurnNumber: boundary.turnNumber, title: "Pov branch" });
+    const copied = (await repo.current({ ownerUserId, campaignId: branch.id })).characters.find(person => person.name === "Mara")!;
+    expect(copied.id).not.toBe(mara.character.id);
+    const rows = await povByTurn(branch.id);
+    expect(rows[0]).toMatchObject({ turn_number: 1, pov_character_id: copied.id });
+    expect(rows.slice(1).every(row => row.pov_character_id === null)).toBe(true);
+  });
+  it("branch of a campaign without a cast row keeps null pov_character_id", async () => {
+    const { scope } = await fixture();
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1 AND turn_number=1", [scope.campaignId, randomUUID()]);
+    expect((await pool.query("SELECT count(*)::int AS n FROM campaign_cast_state WHERE campaign_id=$1", [scope.campaignId])).rows[0].n).toBe(0);
+    const active = (await pool.query("SELECT active_turn_number FROM campaigns WHERE id=$1", [scope.campaignId])).rows[0].active_turn_number;
+    const branch = await branchCampaign(pool, scope.campaignId, { targetTurnNumber: active, title: "No cast branch" });
+    expect((await povByTurn(branch.id)).every(row => row.pov_character_id === null)).toBe(true);
+  });
+  it("transfer copies and remaps pov_character_id", async () => {
+    const { scope, repo, mara } = await castWithPov();
+    const destination = await fixture();
+    const version = (await pool.query("SELECT world_version_id FROM campaigns WHERE id=$1", [destination.scope.campaignId])).rows[0].world_version_id;
+    const request = campaignTransferPreviewRequestSchema.parse({ targetWorldVersionId: version });
+    const preview = await previewCampaignWorldTransfer(pool, scope.campaignId, request);
+    const transfer = await transferCampaignWorld(pool, scope.campaignId, campaignTransferCommitRequestSchema.parse({ ...request, idempotencyKey: randomUUID(),
+      expectedActiveTurnNumber: preview.expectedActiveTurnNumber, expectedStateRevision: preview.expectedStateRevision, sourceFingerprint: preview.sourceFingerprint }));
+    const copied = (await repo.current({ ownerUserId, campaignId: transfer.targetCampaignId })).characters.find(person => person.name === "Mara")!;
+    expect(copied.id).not.toBe(mara.character.id);
+    const rows = await povByTurn(transfer.targetCampaignId);
+    expect(rows[0]).toMatchObject({ turn_number: 1, pov_character_id: copied.id });
+    expect(rows.slice(1).every(row => row.pov_character_id === null)).toBe(true);
+  });
   it("branches only retained identities, remaps IDs and preserves user blanks", async () => {
     const { scope, repo } = await fixture();
     await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [scope.campaignId]);

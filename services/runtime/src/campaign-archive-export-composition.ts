@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import sharp from "sharp";
 import type { ArchiveEntry, ArchiveManifest } from "../../../packages/contracts/src/archives.js";
-import { canonicalArchiveJson } from "../../../packages/contracts/src/archives.js";
+import { campaignPayloadCarriesCharacterTracking, canonicalArchiveJson, CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION } from "../../../packages/contracts/src/archives.js";
 import { calculateContentFingerprint } from "../../../packages/contracts/src/archives-node.js";
 import {
   canonicalizeWorldContent,
@@ -122,6 +122,12 @@ function legacyPayload(snapshot: CampaignArchiveExportSnapshot, exportedAt: stri
       storyLength: row.story_length_profile,
       storyContextBudgetTokens: row.story_context_budget_tokens,
       turnControlStyle: row.turn_control_style,
+      // Written only when a value is non-default, so a legacy campaign's output is unchanged.
+      ...(row.character_tracking != null || row.auto_flesh_out_new_characters === true || row.auto_photo_new_characters === true ? {
+        characterTracking: row.character_tracking ?? null,
+        autoFleshOutNewCharacters: row.auto_flesh_out_new_characters === true,
+        autoPhotoNewCharacters: row.auto_photo_new_characters === true,
+      } : {}),
     },
     turns: snapshot.turns.map((turn) => ({
       id: turn.id, turnNumber: turn.turn_number, action: turn.action,
@@ -135,6 +141,7 @@ function legacyPayload(snapshot: CampaignArchiveExportSnapshot, exportedAt: stri
           ? (turn.model_metadata as Record<string, unknown>).portableAcceptedGenerationPolicyProvenance ?? null
           : null
       ),
+      ...(typeof turn.pov_character_id === "string" ? { povCharacterId: turn.pov_character_id } : {}),
       createdAt: iso(turn.accepted_at),
     })),
     rpgStats: row.rpg_stats,
@@ -171,6 +178,10 @@ export function campaignArchivePayloads(snapshot: CampaignArchiveExportSnapshot)
 
 function payloads(snapshot: CampaignArchiveExportSnapshot) {
   const legacy = legacyPayload(snapshot, String(iso(snapshot.campaign.updated_at)));
+  // Character tracking data needs a reader that knows it; without such data the payload stays version 5 byte for byte.
+  if (campaignPayloadCarriesCharacterTracking({ ...legacy, archiveRecords: snapshot.castPhotos ? { castPhotos: snapshot.castPhotos } : {} })) {
+    legacy.formatVersion = CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION;
+  }
   const content = portableWorldContent(snapshot.campaign.content);
   const canonicalHash = portableWorldContentHash(snapshot.campaign.content);
   const world = {
@@ -183,6 +194,7 @@ function payloads(snapshot: CampaignArchiveExportSnapshot) {
   const records = {
     formatVersion: 1,
     ...(snapshot.cast ? { cast: snapshot.cast } : {}),
+    ...(snapshot.castPhotos ? { castPhotos: snapshot.castPhotos } : {}),
     characterProfileEdits: snapshot.profileEdits,
     stateEdits: snapshot.stateEdits,
     narrationCorrections: snapshot.narrationCorrections,
@@ -300,7 +312,7 @@ export async function buildCampaignArchiveArtifact(
       worldId: snapshot.campaign.world_id,
       worldVersionId: snapshot.campaign.world_version_id,
       entries: [...entries],
-      payloads: jsonEntries.map(([path, kind]) => ({ kind, path, formatVersion: kind === "campaign" ? 5 : 1 })),
+      payloads: jsonEntries.map(([path, kind]) => ({ kind, path, formatVersion: kind === "campaign" ? Number((projected.campaign as Record<string, unknown>).formatVersion) : 1 })),
       assets: [...snapshot.assets.records],
     } satisfies ArchiveManifest;
   }, command.limits);

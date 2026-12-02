@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { castAuthoredValuesSchema, castBoundarySchema, castCharacterSchema, castEvidenceSchema, castObservationSchema, castProfileSchema, castScopeSchema, castCommandSchema, castDetailProfileSchema, castOverrideProfileSchema, portableCampaignCastSchema } from "../../packages/contracts/src/campaign-cast.js";
+import { castAuthoredValuesSchema, castBoundarySchema, castCharacterSchema, castEvidenceSchema, castObservationSchema, castProfileSchema, castScopeSchema, castCommandSchema, castDetailProfileSchema, castOverrideProfileSchema, castOverrideSchema, editCastCharacterSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS } from "../../packages/contracts/src/campaign-cast.js";
+import { validateCampaignArchiveCast } from "../../packages/contracts/src/archives.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const evidence = { kind: "turn", turnId: id, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: "Mara arrived." };
@@ -154,8 +155,8 @@ it("validates v5 correction provenance through merge and unmerge", () => {
   ] };
   expect(portableCampaignCastSchema.safeParse(payload).success).toBe(true);
   expect(portableCampaignCastSchema.safeParse({ ...payload, formatVersion: 4 }).success).toBe(false);
-  expect(portableCampaignCastSchema.safeParse({ ...payload, formatVersion: 6 }).success).toBe(false);
-  const bad = structuredClone(payload);
+  expect(portableCampaignCastSchema.safeParse({ ...payload, formatVersion: 7 }).success).toBe(false);
+  const bad =structuredClone(payload);
   (bad.events[4]!.commands[0]!.command as any).observationId = ids[0];
   expect(portableCampaignCastSchema.safeParse(bad).success).toBe(false);
   const wrong = structuredClone(payload);
@@ -170,4 +171,95 @@ it("validates v5 correction provenance through merge and unmerge", () => {
   const mixed = structuredClone(payload);
   mixed.events[4]!.commands.push({ command: { kind: "pin", characterId: a, value: true } });
   expect(portableCampaignCastSchema.safeParse(mixed).success).toBe(false);
+});
+
+describe("cast archive format v6", () => {
+  const manual = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", pov = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const createEvent = "cccccccc-cccc-4ccc-8ccc-cccccccccccc", second = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const observation = (characterId: string, field: string, value: string) => ({ observationId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    command: { kind: "observe", characterId, field, value, mode: "fact", speakerCharacterId: null, evidence, supersedesObservationId: null } });
+  const archive = (formatVersion: number, ...commands: unknown[]) => ({ formatVersion, revision: 2,
+    characters: [{ id: manual, origin: { kind: "manual" }, firstObservedTurn: 0 }, { id: pov, origin: { kind: "protagonist", selectedCharacterId: null }, firstObservedTurn: 0 }],
+    events: [{ id: createEvent, effectiveTurnNumber: 0, revision: 1, commands: [{ characterId: manual, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } }] },
+      { id: second, effectiveTurnNumber: 1, revision: 2, commands }] });
+  it("v6 accepts a state.status fact with value dead and rejects an unknown status", () => {
+    expect(portableCampaignCastSchema.safeParse(archive(6, observation(manual, "state.status", "dead"))).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(6, observation(manual, "state.status", "asleep"))).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(5, observation(manual, "state.status", "dead"))).success).toBe(false);
+  });
+  it("v6 accepts an appearance.hair observation and v5 rejects it", () => {
+    expect(portableCampaignCastSchema.safeParse(archive(6, observation(manual, "appearance.hair", "red"))).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(5, observation(manual, "appearance.hair", "red"))).success).toBe(false);
+  });
+  it("accepts protagonist observe on any legacy field at v5 and v6 (the situation-field limit is a writer rule)", () => {
+    expect(portableCampaignCastSchema.safeParse(archive(5, observation(pov, "state.location", "harbor"))).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(6, observation(pov, "state.status", "alive"))).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(5, observation(pov, "story.background", "orphan"))).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(6, observation(pov, "story.background", "orphan"))).success).toBe(true);
+  });
+  it("v6 accepts set_automation, v5 rejects it, and it needs at least one flag", () => {
+    const set = { command: { kind: "set_automation", characterId: manual, autoFleshOut: true } };
+    expect(portableCampaignCastSchema.safeParse(archive(6, set)).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(5, set)).success).toBe(false);
+    expect(castCommandSchema.safeParse({ kind: "set_automation", characterId: manual }).success).toBe(false);
+    expect(castCommandSchema.safeParse({ kind: "set_automation", characterId: manual, autoPhoto: false }).success).toBe(true);
+  });
+  it("keeps write schemas on the original fields and reads automation when present", () => {
+    expect(castOverrideProfileSchema.safeParse({ "appearance.hair": "red" }).success).toBe(false);
+    expect(editCastCharacterSchema.safeParse({ expectedCastRevision: 0, expectedBoundary: { turnNumber: 0, timelineRevision: 0 }, idempotencyKey: "k",
+      expectedCharacterRevision: 0, setOverrides: { "state.status": "dead" } }).success).toBe(false);
+    expect(editCastCharacterSchema.safeParse({ expectedCastRevision: 0, expectedBoundary: { turnNumber: 0, timelineRevision: 0 }, idempotencyKey: "k",
+      expectedCharacterRevision: 0, clearOverrides: ["appearance.hair"] }).success).toBe(false);
+    expect(castDetailProfileSchema.safeParse({ "state.status": "dead" }).success).toBe(true);
+    const character = { id: manual, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 0 };
+    expect(castCharacterSchema.parse(character).automation).toBeUndefined();
+    expect(castCharacterSchema.parse({ ...character, automation: { autoFleshOut: true, autoPhoto: false } }).automation).toEqual({ autoFleshOut: true, autoPhoto: false });
+  });
+  it("reads stored override and clear_override commands on tracked fields, checking status values", () => {
+    expect(castCommandSchema.safeParse({ kind: "override", characterId: manual, field: "state.status", value: "dead" }).success).toBe(true);
+    expect(castCommandSchema.safeParse({ kind: "override", characterId: manual, field: "state.status", value: "asleep" }).success).toBe(false);
+    expect(castCommandSchema.safeParse({ kind: "override", characterId: manual, field: "appearance.hair", value: "x".repeat(2001) }).success).toBe(false);
+    expect(castCommandSchema.safeParse({ kind: "clear_override", characterId: manual, field: "appearance.hair" }).success).toBe(true);
+    const evidence = { kind: "user", editId: manual, effectiveTurnNumber: 1 };
+    expect(castOverrideSchema.safeParse({ field: "appearance.eyes", value: "grey", evidence }).success).toBe(true);
+    expect(castOverrideSchema.safeParse({ field: "state.status", value: "asleep", evidence }).success).toBe(false);
+  });
+  it("accepts tracked-field overrides only at format v6", () => {
+    const override = { command: { kind: "override", characterId: manual, field: "state.status", value: "missing" } };
+    const clear = { command: { kind: "clear_override", characterId: manual, field: "appearance.hair" } };
+    expect(portableCampaignCastSchema.safeParse(archive(6, override, clear)).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(5, override)).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(5, clear)).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(5, { command: { kind: "override", characterId: manual, field: "state.location", value: "dock" } })).success).toBe(true);
+  });
+  it("permits Starting Character situation edits but retains identity restrictions", () => {
+    const edit = (field: string, kind = "override") => ({ command: { kind, characterId: pov, field, ...(kind === "override" ? { value: "harbor" } : {}) } });
+    expect(portableCampaignCastSchema.safeParse(archive(6, edit("state.location"), edit("state.location"), edit("state.location", "clear_override"))).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(5, edit("state.location"))).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(6, edit("story.background"))).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(6, { command: { kind: "identity", characterId: pov, name: "Changed", aliases: [] } })).success).toBe(false);
+  });
+  it("requires v6 for receipt-only photo and status source data", () => {
+    const value = archive(6, { command: { kind: "pin", characterId: manual, value: true } });
+    const character = { id: manual, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 2, firstObservedTurn: 0, lastObservedTurn: 0 };
+    for (const extension of [{ photo: { assetId: pov, source: "uploaded" } }, { fieldSources: { "state.status": "observation" } }]) {
+      const receipt = { eventId: second, revision: 2, characterIds: [manual], observationIds: [], result: { revision: 2, boundary: { turnNumber: 1, timelineRevision: 0 }, character: { ...character, ...extension } } };
+      const payload = { ...value, events: [value.events[0], { ...value.events[1], receipt }] };
+      expect(portableCampaignCastSchema.safeParse(payload).success).toBe(true);
+      expect(portableCampaignCastSchema.safeParse({ ...payload, formatVersion: 5 }).success).toBe(false);
+      if ("photo" in extension) {
+        expect(() => validateCampaignArchiveCast(payload, new Set(), new Set())).toThrow("cast_archive_reference_invalid");
+        expect(() => validateCampaignArchiveCast(payload, new Set(), new Set([pov]))).not.toThrow();
+      }
+    }
+  });
+  it("parses every supported cast archive version and no other", () => {
+    for (const formatVersion of SUPPORTED_CAST_ARCHIVE_VERSIONS) {
+      expect(portableCampaignCastSchema.safeParse({ formatVersion, revision: 0, characters: [], events: [] }).success).toBe(true);
+    }
+    expect(portableCampaignCastSchema.safeParse({ formatVersion: 7, revision: 0, characters: [], events: [] }).success).toBe(false);
+  });
+  it("reports formatVersion 7 as cast_archive_version_unsupported", () => {
+    expect(() => validateCampaignArchiveCast({ formatVersion: 7, revision: 0, characters: [], events: [] }, new Set())).toThrow("cast_archive_version_unsupported");
+  });
 });

@@ -388,6 +388,7 @@ const systemWorldContentSchema = z.object({
     campaignUse: z.enum(["playable", "supporting", "both"]).optional(),
     startingCastDefault: z.boolean().optional(),
     alwaysInContext: z.boolean().optional(),
+    photoAssetId: z.string().uuid().nullable().optional(),
     source: z.discriminatedUnion("type", [z.object({ type: z.literal("world-entity"), entityId: identifierSchema }).strict(), z.object({ type: z.literal("campaign-promotion") }).strict()]).optional(),
     rpgStats: z.array(systemRpgStatSchema).max(10_000),
     defaultTriggers: z.array(systemDefaultTriggerSchema).max(10_000)
@@ -432,7 +433,18 @@ const systemWorldVersionRecordSchema = z.object({
   releaseNotes: longTextSchema,
   createdFromRevision: nonnegativeSafeIntegerSchema.nullable(),
   publishedAt: archiveTimestampSchema
-}).strict();
+}).strict().superRefine((record, context) => {
+  const bound = new Set(record.content.assets.filter((asset) => asset.role === "world_version_asset").map((asset) => asset.assetId));
+  record.content.playableCharacters.forEach((character, index) => {
+    if (character.photoAssetId && !bound.has(character.photoAssetId)) {
+      context.addIssue({
+        code: "custom",
+        path: ["content", "playableCharacters", index, "photoAssetId"],
+        message: "Character photo must be a world_version_asset listed in this world version."
+      });
+    }
+  });
+});
 
 const systemWorldDraftRecordSchema = z.object({
   sourceId: z.string().uuid(),
@@ -449,6 +461,7 @@ const systemCharacterSnapshotSchema = z.object({
   id: identifierSchema,
   name: identifierSchema,
   characterText: longTextSchema,
+  photoAssetId: z.string().uuid().nullable().optional(),
   campaignUse: z.enum(["playable", "supporting", "both"]).optional(),
   startingCastDefault: z.boolean().optional(),
   alwaysInContext: z.boolean().optional(),
@@ -556,6 +569,8 @@ const systemCampaignStateSnapshotSchema = z.object({
 
 const systemCampaignRecordSchema = z.object({
   cast: portableCampaignCastSchema.optional(),
+  castPhotos: portableCastPhotosSchema.optional(),
+  characterSettings: campaignCharacterSettingsSchema.strict().optional(),
   sourceId: z.string().uuid(),
   worldVersionId: z.string().uuid(),
   title: identifierSchema,
@@ -612,6 +627,7 @@ const systemTurnRecordSchema = z.object({
   choices: z.array(shortTextSchema).max(100),
   imagePrompt: longTextSchema,
   stateSnapshotPrivate: systemHistoricalCampaignStateSnapshotSchema,
+  povCharacterId: z.string().uuid().nullable().optional(),
   acceptedAt: archiveTimestampSchema
 }).strict();
 
@@ -1643,3 +1659,5 @@ export type SystemArchiveAssetRecord =
   | z.infer<typeof archiveAssetRecordSchema>
   | SystemArchiveAssetRecordV2;
 import { portableCampaignCastSchema } from "./campaign-cast.js";
+import { portableCastPhotosSchema } from "./campaign-cast-photos.js";
+import { campaignCharacterSettingsSchema } from "./campaign-character-settings.js";

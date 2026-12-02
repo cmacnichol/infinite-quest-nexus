@@ -24,6 +24,7 @@ const rules: CastReferenceRules = {
   origin: source => source.kind === "world" ? { ...source, worldVersionId: target.world } : source,
   worldEvidence: source => source.kind === "world" ? { ...source, worldVersionId: target.world } : source,
   turnEvidence: source => source.invalidated ? source : { ...source, turnId: target.turn },
+  asset: () => target.other,
   invalidReference: field => new Error(`Missing ${field}`)
 };
 const turnEvidence = { kind: "turn" as const, turnId: ids.turn, turnNumber: 1, narrationRevision: 0,
@@ -39,7 +40,8 @@ describe("campaign cast reference translation", () => {
         id: ids.character, name: "Mara", aliases: [], origin: { kind: "world", worldVersionId: ids.world, entityId: "mara" },
         profile: { "story.background": ids.character }, campaignProfile: profile,
         originProfile: { seedEventId: ids.seed, worldVersionId: ids.world, entityId: "mara", rosterName: "Mara",
-          rosterAliases: [], legacyCharacterText: ids.event, profile, evidence: worldEvidence },
+          rosterAliases: [], legacyCharacterText: ids.event, profile, evidence: worldEvidence, photoAssetId: ids.other },
+        photo: { assetId: ids.other, source: "uploaded" },
         pinned: false, ignored: false, revision: 4, firstObservedTurn: 1, lastObservedTurn: 1,
         mergedIntoCharacterId: ids.other, activeMerges: [{ mergeEventId: ids.event, sourceCharacterId: ids.other, sourceName: "Mary", canUndo: true }]
       } } });
@@ -55,7 +57,8 @@ describe("campaign cast reference translation", () => {
       receipt: { eventId: target.event, characterIds: [target.character], observationIds: [target.observation], result: { character: {
         id: target.character, origin: { worldVersionId: target.world }, mergedIntoCharacterId: target.other,
         activeMerges: [{ mergeEventId: target.event, sourceCharacterId: target.other }],
-        originProfile: { seedEventId: target.seed, worldVersionId: target.world, evidence: { worldVersionId: target.world } }
+        photo: { assetId: target.other },
+        originProfile: { seedEventId: target.seed, worldVersionId: target.world, photoAssetId: target.other, evidence: { worldVersionId: target.world } }
       } } },
       attachment: { eventId: target.event, characterId: target.character, observationIds: [target.observation], sourceRanges: [{ turnId: target.turn }] } });
     expect(translated.receipt.result!.character.profile).toEqual(original.receipt.result!.character.profile);
