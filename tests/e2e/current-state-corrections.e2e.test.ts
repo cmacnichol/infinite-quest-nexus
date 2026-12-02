@@ -12,7 +12,7 @@ const campaign = {
   id: campaignId, title: "Correction browser fixture", activeTurnNumber: 2, worldVersionId,
   status: "active", createdAt: now, updatedAt: now, selectedCharacterId: null, selectedCharacterName: "",
   characterSnapshot: null, characterProfile: null, characterProfileRevision: 0,
-  storyLengthProfile: "standard", storyContextBudgetTokens: 32000, turnControlStyle: "action_only",
+  storyLengthProfile: "standard", storyContextBudgetTokens: 32000, characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false, turnControlStyle: "action_only",
   worldId, worldTitle: "Synthetic harbor", worldVersionNumber: 1, latestWorldVersionNumber: 1,
   worldUpdateAvailable: false, textProviderProfileId: textProviderId, imageProviderProfileId: null, costInformation: []
 };

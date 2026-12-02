@@ -1,6 +1,6 @@
 import { createReviewSource } from "./character-review-source.js";
 import type { CastCharacter, CastCandidateList } from "@infinite-quest/contracts";
-import { buildReviewQueue, type ReviewItem, type CampaignCastApi } from "@infinite-quest/client-web";
+import { buildReviewQueue, reviewPassProgress, type ReviewItem, type CampaignCastApi } from "@infinite-quest/client-web";
 import { castComparisonFieldLabel } from "@infinite-quest/client-core";
 type CandidateForReview = CastCandidateList["candidates"][number];
 export function renderCastReview(options: { document: Document; container: HTMLElement; api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "draftPreview" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "sourceTurn" | "reviewDecision" | "dismissedReview">>; campaign: string; current(): boolean; editing(): boolean; checkWrite?(): Promise<boolean>; navigate(turn: number): void; back(): void; key(operation: string, value: unknown): string; clearKeys(): void; autoMatch?: boolean | null; initialItem?: string; reviewReadVersion?: 1 | undefined; reviewWrites?: boolean | undefined }) {
@@ -124,7 +124,7 @@ export function renderCastReview(options: { document: Document; container: HTMLE
       }
       if (!queue.length) { const empty = node("h3", skipped.size ? "Review complete for this pass." : "Nothing needs review."); container.append(empty); focus(empty); return; }
       if (options.autoMatch != null) container.append(node("p", options.autoMatch ? "Unique-name matching is on; ambiguous names still need review." : "Automatic name matching is off; exact matches are suggested here."));
-      const item = queue[0]!; container.append(node("p", `${queue.length} ${queue.length === 1 ? "item" : "items"} remaining in this pass.`));
+      const item = queue[0]!; container.append(node("p", reviewPassProgress(queue)));
       const section = node("section"), feedback = node("p"); feedback.setAttribute("role", "status");
       const current = () => token === epoch && options.current();
       const locked = () => busy || !current() || !options.editing();

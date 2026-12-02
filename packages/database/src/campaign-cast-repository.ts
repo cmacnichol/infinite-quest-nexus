@@ -81,22 +81,43 @@ function assertNoRemovedNames(characters: CastCharacter[], names: string[]): voi
   }
 }
 
-async function evidenceIsCurrent(client: DatabaseClient, scope: CastScope, campaign: Campaign, evidence: CastEvidence): Promise<boolean> {
+type TurnSource = { turnNumber: number; correctionRevision: number; narration: string; hash: string };
+/**
+ * Sources read while projecting one journal. A projection checks every observation and mention against
+ * its turn, and a long campaign repeats the same turn hundreds of times, so each turn or world version is
+ * read and hashed once per projection. Never share one across transactions: the sources can change.
+ */
+export type CastEvidenceSources = { turns: Map<string, Promise<TurnSource | null>>; worlds: Map<string, Promise<unknown>> };
+export const createCastEvidenceSources = (): CastEvidenceSources => ({ turns: new Map(), worlds: new Map() });
+
+export async function evidenceIsCurrent(client: DatabaseClient, scope: CastScope, campaign: Campaign, evidence: CastEvidence,
+  sources: CastEvidenceSources = createCastEvidenceSources()): Promise<boolean> {
   if (evidence.kind === "user") return false;
   if (evidence.kind === "historical_world") return true;
   if (evidence.kind === "turn") {
     if (evidence.invalidated) return false;
-    const result = await client.query(`SELECT turn_number,correction_revision,effective_narration FROM effective_turn_narrations
-      WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3`, [evidence.turnId, scope.campaignId, scope.ownerUserId]);
-    const row = result.rows[0];
-    return Boolean(row && row.turn_number === evidence.turnNumber && row.turn_number <= campaign.active_turn_number
-      && row.correction_revision === evidence.narrationRevision && sha256(row.effective_narration) === evidence.sourceHash
-      && row.effective_narration.includes(evidence.quote));
+    let pending = sources.turns.get(evidence.turnId);
+    if (!pending) {
+      pending = client.query(`SELECT turn_number,correction_revision,effective_narration FROM effective_turn_narrations
+        WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3`, [evidence.turnId, scope.campaignId, scope.ownerUserId]).then((result) => {
+        const row = result.rows[0];
+        return row ? { turnNumber: row.turn_number, correctionRevision: row.correction_revision, narration: row.effective_narration, hash: sha256(row.effective_narration) } : null;
+      });
+      sources.turns.set(evidence.turnId, pending);
+    }
+    const source = await pending;
+    return Boolean(source && source.turnNumber === evidence.turnNumber && source.turnNumber <= campaign.active_turn_number
+      && source.correctionRevision === evidence.narrationRevision && source.hash === evidence.sourceHash
+      && source.narration.includes(evidence.quote));
   }
   // Retained evidence can refer to an earlier immutable version after transfer.
   // New observations are restricted to the pinned version at the write boundary.
-  const result = await client.query("SELECT content FROM world_versions WHERE id=$1 AND owner_user_id=$2", [evidence.worldVersionId, scope.ownerUserId]);
-  let value: unknown = result.rows[0]?.content;
+  let content = sources.worlds.get(evidence.worldVersionId);
+  if (!content) {
+    content = client.query("SELECT content FROM world_versions WHERE id=$1 AND owner_user_id=$2", [evidence.worldVersionId, scope.ownerUserId]).then((result) => result.rows[0]?.content);
+    sources.worlds.set(evidence.worldVersionId, content);
+  }
+  let value: unknown = await content;
   for (const key of evidence.sourcePath.slice(1).split("/").map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"))) {
     if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) return false;
     value = (value as Record<string, unknown>)[key];
@@ -130,9 +151,10 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
   const observations = (await client.query(`SELECT id,character_id AS "characterId",field,value,mode,
     speaker_character_id AS "speakerCharacterId",evidence,supersedes_observation_id AS "supersedesObservationId"
     FROM campaign_cast_observations WHERE campaign_id=$1 AND owner_user_id=$2 ORDER BY sequence`, [scope.campaignId, scope.ownerUserId])).rows.map((row) => castObservationSchema.parse(row));
+  const sources = createCastEvidenceSources();
   const current: CastObservation[] = [];
   for (const observation of observations) {
-    if (!attachmentProjection.suppressedObservationIds.has(observation.id) && castEvidenceOrder(observation.evidence)[0] <= boundary.turnNumber && await evidenceIsCurrent(client, scope, campaign, observation.evidence)) current.push(observation);
+    if (!attachmentProjection.suppressedObservationIds.has(observation.id) && castEvidenceOrder(observation.evidence)[0] <= boundary.turnNumber && await evidenceIsCurrent(client, scope, campaign, observation.evidence, sources)) current.push(observation);
   }
   // A correction invalidates a dependent supersession chain, not user edits.
   const validIds = new Set(current.map((observation) => observation.id));
@@ -162,7 +184,7 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
   const people = new Map<string, CastCharacter>();
   const mentions: { characterId: string; turnNumber: number; lexical: boolean }[] = [];
   for (const event of events) for (const { command } of event.payload) if (!attachmentProjection.detachedEventIds.has(event.id) && event.effective_turn_number <= boundary.turnNumber && command.kind === "mention"
-    && command.evidence.turnNumber <= boundary.turnNumber && await evidenceIsCurrent(client, scope, campaign, command.evidence)) {
+    && command.evidence.turnNumber <= boundary.turnNumber && await evidenceIsCurrent(client, scope, campaign, command.evidence, sources)) {
     if (command.kindOfMention === "lexical" && command.sourceRange && attachmentProjection.detached.some((attachment) =>
       attachment.characterId === command.characterId && attachment.sourceRanges.some((range) => castRangesOverlap(range, command.sourceRange!)))) continue;
     mentions.push({ characterId: command.characterId, turnNumber: command.evidence.turnNumber, lexical: command.kindOfMention === "lexical" });
@@ -192,7 +214,7 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
       const row = characterRows.find((row) => row.id === stored.characterId);
       if (!row || row.origin.kind === "protagonist") throw new Error("Invalid persisted cast identity.");
       let firstTurn = row.first_observed_turn;
-      if (evidence && !await evidenceIsCurrent(client, scope, campaign, evidence)) {
+      if (evidence && !await evidenceIsCurrent(client, scope, campaign, evidence, sources)) {
         // A later explicit correction or fresh observation can independently
         // retain the same identity. Do not resurrect the invalid earlier source.
         const supportingTurns = current.filter((item) => item.characterId === row.id && validIds.has(item.id))

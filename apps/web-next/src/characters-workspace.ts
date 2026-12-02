@@ -7,7 +7,7 @@ import { renderCharacterSheetView, type SheetFeedback } from "../../web/src/char
 import { renderObservationReview } from "../../web/src/character-editor/observation-review.js";
 import { castScanRecovery } from "./campaign-cast-scan-panel";
 import { createCharacterProfileForm } from "./character-profile-form";
-import { buildCharacterSheet, createCastEditor, recentFilterLabel, sheetRequest, sheetUndoOperation, sheetSavedMessage, sheetFieldLimit, sheetUndoRequest, sheetMatchesFence, retractionRequest, type SheetTarget, type SheetUndo, type SheetWriteFence, type SheetChange, type CastEditorState } from "@infinite-quest/client-core";
+import { buildCharacterSheet, castActivityText, createCastEditor, recentFilterLabel, sheetRequest, sheetUndoOperation, sheetSavedMessage, sheetFieldLimit, sheetUndoRequest, sheetMatchesFence, retractionRequest, type SheetTarget, type SheetUndo, type SheetWriteFence, type SheetChange, type CastEditorState } from "@infinite-quest/client-core";
 import { createCampaignCastApi, createCharactersWorkspaceSession, type CharactersWorkspaceState, type CampaignCastApi, type CharactersWorkspaceSessionOptions } from "@infinite-quest/client-web";
 import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CharacterFilter } from "@infinite-quest/contracts";
 
@@ -71,7 +71,7 @@ export function createCharactersWorkspace(document: Document, generationActive: 
         void getProfile(campaign).then(value => { if (epoch === openEpoch && state.campaignId === campaign && state.selectedId === detail.character.id && dialog.open) { protagonist = value; protagonistLoading = false; render(); } }).catch(() => { if (epoch === openEpoch) protagonistLoading = false; });
       }
       const sheet = protagonist && detail.character.origin.kind === "protagonist" ? buildCharacterSheet({ kind: "protagonist", profile: { name: protagonist.name, profile: protagonist.profile }, revision: protagonist.revision }) : buildCharacterSheet({ kind: "supporting", detail });
-      dialog.append(node("p", `Last observed turn ${detail.character.lastObservedTurn}${detail.character.lastMentionedTurn != null ? ` · Last mentioned turn ${detail.character.lastMentionedTurn}` : ""}`));
+      dialog.append(node("p", castActivityText(detail.character)));
       if (detail.character.origin.kind === "protagonist") dialog.append(button("Edit main character", () => { if (sheetView?.pending() || !protagonist || !state.campaignId || !discard()) return; sheetView?.dispose(); sheetView = null; renderProfileEditor(state.campaignId, protagonist); }, generationActive() || !protagonist));
       else dialog.append(button("Edit character", () => { if (sheetView?.pending() || !discard()) return; sheetView?.dispose(); sheetView = null; editor = createCastEditor(detail, detail); session.setDraft(editor); renderEditor(); }, state.status.capabilities.editing !== true || generationActive()));
       if (detail.character.origin.kind !== "protagonist" && !detail.character.mergedIntoCharacterId) {

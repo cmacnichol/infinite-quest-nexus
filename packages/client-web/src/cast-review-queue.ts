@@ -16,3 +16,10 @@ export function buildReviewQueue(matches: Candidate[], details: Candidate[]): Re
   for (const group of groups.values()) group.entries.sort((a, b) => a.candidate.source.turnNumber - b.candidate.source.turnNumber);
   return queue;
 }
+
+/** The Needs attention total counts every suggestion; the pass groups details by character and field, so say both when they differ. */
+export function reviewPassProgress(queue: readonly ReviewItem[]): string {
+  const suggestions = queue.reduce((sum, item) => sum + (item.kind === "identity" ? 1 : item.entries.length), 0);
+  const left = `${suggestions} ${suggestions === 1 ? "suggestion" : "suggestions"} left in this pass`;
+  return suggestions === queue.length ? `${left}.` : `${left}, in ${queue.length} ${queue.length === 1 ? "decision" : "decisions"}.`;
+}
