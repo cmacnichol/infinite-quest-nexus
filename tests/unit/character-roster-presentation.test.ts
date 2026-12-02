@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CastCharacter, CastDiscoveryStatus } from "@infinite-quest/contracts";
-import { castRosterRow, characterProvenanceLabel, trackingSummary } from "../../packages/client-core/src/index.js";
+import { castActivityText, castRosterRow, characterProvenanceLabel, trackingSummary } from "../../packages/client-core/src/index.js";
 
 const person = (changes: Partial<CastCharacter> = {}): CastCharacter => ({ id: "id", name: "Name", aliases: [], origin: { kind: "manual" } as CastCharacter["origin"], profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 4, lastMentionedTurn: null, ...changes });
 const origin = (kind: string) => ({ kind } as CastCharacter["origin"]);
@@ -20,6 +20,13 @@ describe("cast roster presentation", () => {
   it("reports the later observed or mentioned turn", () => {
     expect(castRosterRow(person({ lastMentionedTurn: 9 })).lastSeen).toBe("Last seen turn 9");
     expect(castRosterRow(person()).lastSeen).toBe("Last seen turn 4");
+  });
+  it("does not report a stale last-seen turn for the main character, who is in every turn", () => {
+    const main = person({ origin: origin("protagonist"), lastObservedTurn: 0, lastMentionedTurn: 111 });
+    expect(castRosterRow(main).lastSeen).toBe("In every turn");
+    expect(castActivityText(main)).toBe("Main character, in every turn");
+    expect(castActivityText(person({ lastMentionedTurn: 9 }))).toBe("Last observed turn 4 · Last mentioned turn 9");
+    expect(castActivityText(person())).toBe("Last observed turn 4");
   });
   it("summarises tracking states and review counts", () => {
     expect(trackingSummary(null)).toEqual({ tone: "warning", headline: "Character tracking status is unavailable. Saved characters are still available.", details: [] });

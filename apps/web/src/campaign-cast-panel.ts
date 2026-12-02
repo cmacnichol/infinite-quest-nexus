@@ -1,5 +1,5 @@
 import { renderCharacterSheetView, type SheetFeedback } from "./character-editor/character-sheet-view.js";
-import { sheetRequest, sheetUndoOperation, sheetSavedMessage, sheetFieldLimit, sheetUndoRequest, sheetMatchesFence, retractionRequest, type SheetTarget, type SheetUndo, type SheetWriteFence, type SheetChange } from "@infinite-quest/client-core";
+import { castActivityText, sheetRequest, sheetUndoOperation, sheetSavedMessage, sheetFieldLimit, sheetUndoRequest, sheetMatchesFence, retractionRequest, type SheetTarget, type SheetUndo, type SheetWriteFence, type SheetChange } from "@infinite-quest/client-core";
 import { renderCastRoster } from "./character-editor/cast-roster-view.js";
 import { renderObservationReview } from "./character-editor/observation-review.js";
 import { mountCampaignPresentation } from "./character-editor/campaign-presentation.js";
@@ -401,7 +401,7 @@ export function createLegacyCastPanel(options: {
       switcher.append(entry);
     }
     dialog.append(sidebar);
-    dialog.append(button("Back to characters", () => requestNavigation(() => { void loadRoster(); })), node("p", `Last observed turn ${detail.character.lastObservedTurn}${detail.character.lastMentionedTurn != null ? ` · Last mentioned turn ${detail.character.lastMentionedTurn}` : ""}`));
+    dialog.append(button("Back to characters", () => requestNavigation(() => { void loadRoster(); })), node("p", castActivityText(detail.character)));
     if (options.campaignPage) {
       const link = node("a", "Open in Story"); link.href = "/story/" + encodeURIComponent(campaign) + "?character=" + encodeURIComponent(detail.character.id); dialog.append(link);
     }

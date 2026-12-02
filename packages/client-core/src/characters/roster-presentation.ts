@@ -19,7 +19,14 @@ export function castRosterRow(person: CastCharacter, attention?: CastAttention):
   const role = person.profile["story.role"];
   const points = Array.from(typeof role === "string" ? role : "");
   return { id: person.id, name: person.name, summary: points.length > 120 ? `${points.slice(0, 119).join("")}…` : points.join(""),
-    provenance: characterProvenanceLabel(person), badges, lastSeen: `Last seen turn ${Math.max(person.lastObservedTurn, person.lastMentionedTurn ?? 0)}` };
+    provenance: characterProvenanceLabel(person), badges,
+    lastSeen: person.origin.kind === "protagonist" ? "In every turn" : `Last seen turn ${Math.max(person.lastObservedTurn, person.lastMentionedTurn ?? 0)}` };
+}
+
+/** Detail-page activity line. The main character is in every turn but is not observed by discovery, so its turn numbers are not meaningful. */
+export function castActivityText(person: Pick<CastCharacter, "origin" | "lastObservedTurn" | "lastMentionedTurn">): string {
+  if (person.origin.kind === "protagonist") return "Main character, in every turn";
+  return `Last observed turn ${person.lastObservedTurn}${person.lastMentionedTurn != null ? ` · Last mentioned turn ${person.lastMentionedTurn}` : ""}`;
 }
 
 export function trackingSummary(status: CastDiscoveryStatus | null): TrackingSummary {
