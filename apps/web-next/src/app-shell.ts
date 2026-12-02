@@ -14,6 +14,11 @@ export interface AppShellOptions {
   readonly displayPreferences?: DisplayPreferencesStore;
 }
 
+const NAVIGATION_TITLES: Readonly<Record<AppNavigation, string>> = {
+  "world-library": "World Library", "world-editor": "World Editor", campaigns: "Campaigns", story: "Story",
+  "data-transfer": "Data Transfer", setup: "Setup", settings: "Settings"
+};
+
 function currentAttribute(current: AppNavigation, item: AppNavigation): string {
   return current === item ? ' aria-current="page"' : "";
 }
@@ -25,6 +30,8 @@ export function renderAppShell(
   options: AppShellOptions = {}
 ): void {
   const storyHref = options.storyHref ?? "/app/story";
+  // index.html ships one static title; every page mounts through here, so name the tab per section.
+  root.ownerDocument.title = `${NAVIGATION_TITLES[currentNavigation]} · Infinite Quest Nexus`;
   root.innerHTML = `
     <div class="app-shell">
       <header class="site-header">
