@@ -269,6 +269,13 @@ export type CastListQuery = z.infer<typeof castListQuerySchema>;
 export const SUPPORTED_CAST_ARCHIVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6];
 
 export const castStoredCommandSchema = z.object({ command: castCommandSchema, characterId: z.uuid().optional(), observationId: z.uuid().optional() }).strict();
+/** True when a receipt uses fields that pre-v6 readers cannot preserve. */
+export function castReceiptNeedsV6(receipt: CastBatchReceipt | undefined): boolean {
+  const person = receipt?.result?.character;
+  return !!person && (person.automation !== undefined || person.photo !== undefined
+    || person.originProfile?.photoAssetId !== undefined || person.fieldSources?.["state.status"] !== undefined
+    || Object.keys(person.profile).some(field => !castFieldSchema.safeParse(field).success));
+}
 export const portableCampaignCastSchema = z.object({
   // Derived from the constant so the accepted versions cannot drift from SUPPORTED_CAST_ARCHIVE_VERSIONS.
   formatVersion: z.number().refine((version) => SUPPORTED_CAST_ARCHIVE_VERSIONS.includes(version), "Unsupported cast archive version."), revision: ordinal,
@@ -322,8 +329,7 @@ export const portableCampaignCastSchema = z.object({
     if (receipt && (value.formatVersion < 3 || receipt.eventId !== event.id || receipt.revision !== event.revision
       || receipt.characterIds.some(id => !characters.has(id))
       || receipt.result && (receipt.result.revision !== event.revision || !characters.has(receipt.result.character.id)))) fail();
-    if (value.formatVersion < 6 && receipt?.result && (receipt.result.character.automation
-      || Object.keys(receipt.result.character.profile).some(field => !castFieldSchema.safeParse(field).success))) fail();
+    if (value.formatVersion < 6 && castReceiptNeedsV6(receipt)) fail();
     if (event.attachment) {
       const attachment = event.attachment;
       const ownedObservations = event.commands.filter((item) => item.command.kind === "observe").map((item) => item.observationId);
@@ -444,7 +450,10 @@ export const portableCampaignCastSchema = z.object({
         currentAliases.set(item.characterId, command.aliases);
       }
     } else {
-      const protagonistEvidence = (command.kind === "observe" || command.kind === "mention") && characters.get(command.characterId)?.origin.kind === "protagonist";
+      const protagonistEvidence = characters.get(command.characterId)?.origin.kind === "protagonist"
+        && (command.kind === "observe" || command.kind === "mention" || (command.kind === "override" || command.kind === "clear_override")
+          && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
+      if (value.formatVersion < 6 && protagonistEvidence && (command.kind === "override" || command.kind === "clear_override")) fail();
       if (!characters.has(command.characterId) || !created.has(command.characterId) && !protagonistEvidence
         || characters.get(command.characterId)!.firstObservedTurn > event.effectiveTurnNumber) fail();
       if (command.kind === "identity") {
@@ -488,6 +497,17 @@ export const portableCampaignCastSchema = z.object({
   if (value.characters.some((person) => person.origin.kind !== "protagonist" && !created.has(person.id))) fail();
 });
 export type PortableCampaignCast = z.infer<typeof portableCampaignCastSchema>;
+
+/** Asset references retained in historical receipts, including seeded world photos. */
+export function portableCastReceiptAssetIds(cast: PortableCampaignCast): string[] {
+  const ids = new Set<string>();
+  for (const event of cast.events) {
+    const character = event.receipt?.result?.character;
+    if (character?.photo) ids.add(character.photo.assetId);
+    if (character?.originProfile?.photoAssetId) ids.add(character.originProfile.photoAssetId);
+  }
+  return [...ids];
+}
 
 export function portableCastReferences(cast: PortableCampaignCast): { turns: string[]; worlds: string[] } {
   const turns = new Set<string>(), worlds = new Set<string>();

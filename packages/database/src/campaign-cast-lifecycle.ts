@@ -81,6 +81,7 @@ export async function copyCampaignCast(client: DatabaseClient, source: CastScope
       ? { kind: "historical_world", sourceWorldVersionId: evidence.worldVersionId, sourcePath: evidence.sourcePath } : evidence,
     turnEvidence: evidence => evidence.invalidated || !turnIds.has(evidence.turnId)
       ? { ...evidence, invalidated: true } : { ...evidence, turnId: turnIds.get(evidence.turnId)! },
+    asset: id => id, // Branches and transfers retain the same owner-scoped assets.
     invalidReference: field => new Error(`Invalid retained cast reference: ${field}`)
   };
   const translator = createCastReferenceTranslator({ characters: characterIds, events: eventIds, observations: observationIds, turns: turnIds }, rules);

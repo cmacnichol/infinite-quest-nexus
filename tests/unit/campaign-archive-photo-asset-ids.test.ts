@@ -19,12 +19,12 @@ describe("withoutCampaignArchivePhotoAssetIds", () => {
     chronicle: { formatVersion: 1 }
   });
 
-  it("removes the key from world playable characters, the character snapshot and cast receipt seed profiles", () => {
+  it("removes the key from world playable characters, and the character snapshot while retaining cast receipt seed profiles", () => {
     const stripped = withoutCampaignArchivePhotoAssetIds(payload());
-    expect(JSON.stringify(stripped)).not.toContain("photoAssetId");
+    expect(stripped.campaign.archiveRecords.cast.events[0]!.receipt!.result.character.originProfile!.photoAssetId).toBe(photo);
     expect(stripped.world.content.playableCharacters).toEqual([{ id: "a", name: "A" }, { id: "b", name: "B" }]);
     expect(stripped.campaign.campaign.characterSnapshot).toEqual({ id: "a", name: "A" });
-    expect(stripped.campaign.archiveRecords.cast.events[0]).toEqual({ id: "e1", receipt: { result: { character: { id: "c", originProfile: { seedEventId: "s" } } } } });
+    expect(stripped.campaign.archiveRecords.cast.events[0]).toEqual({ id: "e1", receipt: { result: { character: { id: "c", originProfile: { seedEventId: "s", photoAssetId: photo } } } } });
   });
 
   it("leaves everything else unchanged and does not mutate its input", () => {
@@ -35,7 +35,6 @@ describe("withoutCampaignArchivePhotoAssetIds", () => {
     const expected = structuredClone(before);
     delete (expected.world.content.playableCharacters[0] as { photoAssetId?: string }).photoAssetId;
     delete (expected.campaign.campaign.characterSnapshot as { photoAssetId?: string }).photoAssetId;
-    delete (expected.campaign.archiveRecords.cast.events[0]!.receipt!.result.character.originProfile as { photoAssetId?: string }).photoAssetId;
     expect(stripped).toEqual(expected);
   });
 

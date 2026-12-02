@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { portableCampaignCastSchema, portableCastReferences, SUPPORTED_CAST_ARCHIVE_VERSIONS } from "./campaign-cast.js";
+import { portableCampaignCastSchema, portableCastReferences, portableCastReceiptAssetIds, SUPPORTED_CAST_ARCHIVE_VERSIONS } from "./campaign-cast.js";
 
 /** The enclosing campaign carries these markers even when its cast has never been initialized. */
 export function validCampaignRosterAuthority(record: Record<string, unknown>, version: unknown): boolean {
@@ -35,13 +35,14 @@ export function assertCampaignPayloadCharacterTrackingVersion(campaign: Record<s
 }
 
 /** Shared preview/commit boundary for the optional versioned cast extension. */
-export function validateCampaignArchiveCast(value: unknown, turns: ReadonlySet<string>): void {
+export function validateCampaignArchiveCast(value: unknown, turns: ReadonlySet<string>, assets?: ReadonlySet<string>): void {
   if (value === undefined) return;
   if (value && typeof value === "object" && "formatVersion" in value && !SUPPORTED_CAST_ARCHIVE_VERSIONS.includes(value.formatVersion as number)) {
     throw new Error("cast_archive_version_unsupported");
   }
   const cast = portableCampaignCastSchema.parse(value);
-  if (portableCastReferences(cast).turns.some((id) => !turns.has(id))) throw new Error("cast_archive_reference_invalid");
+  if (portableCastReferences(cast).turns.some((id) => !turns.has(id))
+    || assets && portableCastReceiptAssetIds(cast).some(id => !assets.has(id))) throw new Error("cast_archive_reference_invalid");
 }
 
 /** Every turn's optional Point-of-View Character id must be null or name a character in the archive cast. */

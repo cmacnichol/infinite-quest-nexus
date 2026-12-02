@@ -46,6 +46,21 @@ integration("0136 cast tracked fields migration", () => {
   it("down raises when a new-field row exists", async () => {
     expect(String(await attempt([["appearance.hair", "red"]]))).toContain("cast tracked fields in use");
   });
+  it("down rejects a Starting Character state edit on a legacy field", async () => {
+    let outcome: unknown = "ok";
+    await withTransaction(pool, async client => {
+      await client.query("SET LOCAL session_replication_role = replica");
+      const campaignId = randomUUID(), characterId = randomUUID();
+      await client.query(`INSERT INTO campaign_cast_characters(id,owner_user_id,campaign_id,origin,first_observed_turn)
+        VALUES($1,$2,$3,$4,0)`, [characterId, owner, campaignId, JSON.stringify({ kind: "protagonist", selectedCharacterId: null })]);
+      await client.query(`INSERT INTO campaign_cast_events(id,owner_user_id,campaign_id,effective_turn_number,timeline_revision,idempotency_key,request_hash,payload,receipt)
+        VALUES($1,$2,$3,0,0,$4,$5,$6,$7)`, [randomUUID(), owner, campaignId, randomUUID(), "b".repeat(64),
+        JSON.stringify([{ command: { kind: "clear_override", characterId, field: "state.location" } }]), JSON.stringify({})]);
+      try { await client.query(down); } catch (error) { outcome = error; }
+      throw rollback;
+    }).catch(error => { if (error !== rollback) throw error; });
+    expect(String(outcome)).toContain("cast tracked fields in use");
+  });
   describe("event journal", () => {
     const characterId = randomUUID();
     const evidence = { kind: "turn", turnId: randomUUID(), turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: "q" };

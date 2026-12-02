@@ -1003,18 +1003,14 @@ function withoutPhotoAssetId(value: unknown): unknown {
 
 /**
  * Ruling R7: R0 does not carry world `photoAssetId` through Campaign Archives, because the manifest has no binding or
- * remap for it yet (R4 adds both). Drop it from the world content, the campaign character snapshot and cast receipt
- * seed profiles before anything is stored.
+ * remap for it yet. Drop it from the world content and campaign character snapshot before storage.
+ * Cast receipt references are validated against the asset inventory and remapped separately.
  */
 export function withoutCampaignArchivePhotoAssetIds<Payload extends Readonly<Record<string, unknown>>>(payload: Payload): Payload {
   const world = unknownRecord(payload.world);
   const content = unknownRecord(world.content);
   const campaignPayload = unknownRecord(payload.campaign);
   const campaign = unknownRecord(campaignPayload.campaign);
-  const archiveRecords = unknownRecord(campaignPayload.archiveRecords);
-  const cast = archiveRecords.cast;
-  const castEvents = cast && typeof cast === "object" && Array.isArray((cast as Record<string, unknown>).events)
-    ? (cast as { events: unknown[] }).events : null;
   return {
     ...payload,
     ...(payload.world === undefined ? {} : { world: { ...world, ...(Array.isArray(content.playableCharacters)
@@ -1022,14 +1018,7 @@ export function withoutCampaignArchivePhotoAssetIds<Payload extends Readonly<Rec
     ...(payload.campaign === undefined ? {} : { campaign: {
       ...campaignPayload,
       ...(campaignPayload.campaign === undefined ? {} : { campaign: campaign.characterSnapshot == null ? campaign
-        : { ...campaign, characterSnapshot: withoutPhotoAssetId(campaign.characterSnapshot) } }),
-      ...(castEvents ? { archiveRecords: { ...archiveRecords, cast: { ...(cast as object), events: castEvents.map((value) => {
-        const event = unknownRecord(value), receipt = unknownRecord(event.receipt), result = unknownRecord(receipt.result);
-        const character = unknownRecord(result.character);
-        if (!character.originProfile || typeof character.originProfile !== "object" || !("photoAssetId" in character.originProfile)) return value;
-        return { ...event, receipt: { ...receipt, result: { ...result, character: { ...character,
-          originProfile: withoutPhotoAssetId(character.originProfile) } } } };
-      }) } } } : {})
+        : { ...campaign, characterSnapshot: withoutPhotoAssetId(campaign.characterSnapshot) } })
     } })
   };
 }
@@ -1599,7 +1588,7 @@ async function commitRichPortableCampaign(
     campaignId, maps, input.publishedAssets,
   );
   const { characterIds: castCharacterIds } = await importCampaignCast(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.cast,
-    { turns: maps.turn, worlds: new Map([[String(worldPayload.sourceWorldVersionId), input.destination.worldVersionId]]) });
+    { turns: maps.turn, worlds: new Map([[String(worldPayload.sourceWorldVersionId), input.destination.worldVersionId]]), assets: restoredAssets.assetIds });
   await importCastPhotos(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.castPhotos,
     { characters: castCharacterIds, assets: restoredAssets.assetIds });
   for (const turnValue of turns) {

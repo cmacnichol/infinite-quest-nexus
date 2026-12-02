@@ -232,6 +232,27 @@ describe("cast archive format v6", () => {
     expect(portableCampaignCastSchema.safeParse(archive(5, clear)).success).toBe(false);
     expect(portableCampaignCastSchema.safeParse(archive(5, { command: { kind: "override", characterId: manual, field: "state.location", value: "dock" } })).success).toBe(true);
   });
+  it("permits Starting Character situation edits but retains identity restrictions", () => {
+    const edit = (field: string, kind = "override") => ({ command: { kind, characterId: pov, field, ...(kind === "override" ? { value: "harbor" } : {}) } });
+    expect(portableCampaignCastSchema.safeParse(archive(6, edit("state.location"), edit("state.location"), edit("state.location", "clear_override"))).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse(archive(5, edit("state.location"))).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(6, edit("story.background"))).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse(archive(6, { command: { kind: "identity", characterId: pov, name: "Changed", aliases: [] } })).success).toBe(false);
+  });
+  it("requires v6 for receipt-only photo and status source data", () => {
+    const value = archive(6, { command: { kind: "pin", characterId: manual, value: true } });
+    const character = { id: manual, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 2, firstObservedTurn: 0, lastObservedTurn: 0 };
+    for (const extension of [{ photo: { assetId: pov, source: "uploaded" } }, { fieldSources: { "state.status": "observation" } }]) {
+      const receipt = { eventId: second, revision: 2, characterIds: [manual], observationIds: [], result: { revision: 2, boundary: { turnNumber: 1, timelineRevision: 0 }, character: { ...character, ...extension } } };
+      const payload = { ...value, events: [value.events[0], { ...value.events[1], receipt }] };
+      expect(portableCampaignCastSchema.safeParse(payload).success).toBe(true);
+      expect(portableCampaignCastSchema.safeParse({ ...payload, formatVersion: 5 }).success).toBe(false);
+      if ("photo" in extension) {
+        expect(() => validateCampaignArchiveCast(payload, new Set(), new Set())).toThrow("cast_archive_reference_invalid");
+        expect(() => validateCampaignArchiveCast(payload, new Set(), new Set([pov]))).not.toThrow();
+      }
+    }
+  });
   it("parses every supported cast archive version and no other", () => {
     for (const formatVersion of SUPPORTED_CAST_ARCHIVE_VERSIONS) {
       expect(portableCampaignCastSchema.safeParse({ formatVersion, revision: 0, characters: [], events: [] }).success).toBe(true);

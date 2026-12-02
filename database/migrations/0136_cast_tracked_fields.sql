@@ -27,6 +27,10 @@ DO $$ BEGIN
         OR item->'command'->>'kind' IN ('observe', 'override', 'clear_override') AND item->'command'->>'field' NOT IN (
           'identity.pronouns', 'story.role', 'story.background', 'story.personality', 'story.motivations', 'story.goals',
           'story.voiceAndMannerisms', 'appearance.description', 'state.location', 'state.condition', 'state.clothing'))
+      OR EXISTS (SELECT 1 FROM jsonb_array_elements(e.payload) item
+        JOIN campaign_cast_characters c ON c.id::text = item->'command'->>'characterId'
+          AND c.campaign_id = e.campaign_id AND c.owner_user_id = e.owner_user_id
+        WHERE item->'command'->>'kind' IN ('override', 'clear_override') AND c.origin->>'kind' = 'protagonist')
       OR r.person ?| ARRAY['automation', 'photo']
       OR jsonb_typeof(r.person->'originProfile') = 'object' AND r.person->'originProfile' ? 'photoAssetId'
       OR jsonb_typeof(r.person->'fieldSources') = 'object' AND r.person->'fieldSources' ? 'state.status'

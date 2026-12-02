@@ -3,7 +3,7 @@ import { archiveAssetRecordSchema, sanitizePortableMetadata } from "../../contra
 import type { WorldContent } from "../../contracts/src/world-library.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { exportCampaignCast } from "./campaign-cast-portability.js";
-import type { PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
+import { portableCastReceiptAssetIds, type PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
 import type { PortableCastPhotos } from "../../contracts/src/campaign-cast-photos.js";
 import { exportCastPhotos } from "./campaign-cast-photo-repository.js";
 
@@ -269,7 +269,7 @@ export async function loadCampaignArchiveExportSnapshot(
     const summaries = await queryRows(client, "SELECT id,summary_kind,through_turn,content,created_at FROM summary_checkpoints WHERE owner_user_id=$1 AND campaign_id=$2 ORDER BY through_turn,id", values);
     const legacy = await client.query<{ content: unknown; through_turn: number }>("SELECT content,through_turn FROM summary_checkpoints WHERE owner_user_id=$1 AND campaign_id=$2 AND summary_kind='legacy_full_history' ORDER BY through_turn DESC,created_at DESC LIMIT 1", [...values]);
     const assets = await collectAssets(client, ownerUserId, campaignId, campaign.world_version_id, campaign.world_id,
-      castPhotos?.photos.map((photo) => photo.assetId));
+      [...(castPhotos?.photos.map((photo) => photo.assetId) ?? []), ...(cast ? portableCastReceiptAssetIds(cast) : [])]);
     const latestStateRevision = Math.max(0, ...stateEdits.map((edit) => Number((edit as { revision?: unknown }).revision ?? 0)));
     if (latestStateRevision > Number(campaign.state_revision)) throw exportError("Campaign state revision does not match the captured state edit ledger.");
     await client.query("COMMIT");

@@ -854,7 +854,9 @@ async function campaignZip(
   const turnList = rawCampaign.turns as readonly unknown[];
   validateCampaignArchiveExtensions(() => {
     validateCampaignArchiveCast(recordValue(rawCampaign.archiveRecords).cast,
-      new Set(turnList.map((turn) => String(recordValue(turn).id))));
+      new Set(turnList.map((turn) => String(recordValue(turn).id))),
+      new Set(manifest.assets.filter(asset => asset.bindings.some(binding => binding.role === "campaign_asset" && binding.campaignId === manifest.campaignId
+        || binding.role === "world_version_asset" && binding.worldId === manifest.worldId && binding.worldVersionId === manifest.worldVersionId)).map(asset => asset.sourceAssetId)));
     validateCampaignArchiveTurnPov(turnList, recordValue(rawCampaign.archiveRecords).cast);
     const archivedCast = recordValue(rawCampaign.archiveRecords).cast;
     validateCampaignArchiveCastPhotos(recordValue(rawCampaign.archiveRecords).castPhotos,
