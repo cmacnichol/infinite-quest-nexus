@@ -60,14 +60,22 @@ function tablePolicy(subject: CharacterSubject, path: string, context: Character
   return castPolicy(path, "cast-edit");
 }
 
+/** The locks fields and actions share; fields also check removed and merged state between the two. */
+export function editingLockReason(context: CharacterPolicyContext): string | null {
+  return context.editing ? null : "Character editing is disabled. Saved characters remain available to read.";
+}
+export function generationLockReason(context: CharacterPolicyContext): string | null {
+  return context.generationActive ? "Finish or resolve the current generation before editing characters." : null;
+}
+
 function lockReason(subject: CharacterSubject, context: CharacterPolicyContext): string | null {
   if (subject.host !== "campaign") return null;
-  if (!context.editing) return "Character editing is disabled. Saved characters remain available to read.";
+  const editingLock = editingLockReason(context);
+  if (editingLock) return editingLock;
   const character = subject.detail?.character;
   if (character?.removed) return "This character was removed. Restore it to edit.";
   if (character?.mergedIntoCharacterId) return "This character was merged into another character.";
-  if (context.generationActive) return "Finish or resolve the current generation before editing characters.";
-  return null;
+  return generationLockReason(context);
 }
 
 /** The table decides kind, target and visibility; a lock then blocks the write but keeps where it would go. */
