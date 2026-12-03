@@ -12,14 +12,16 @@ function failureCode(value: { ok: false; failure: { reason: string } }): never {
   throw new AuthoringRepositoryError("invalid_state");
 }
 
-function mergeCharacter(content: WorldContent, candidate: PlayableCharacter, characterId?: string): WorldContent {
+export function mergeCharacter(content: WorldContent, candidate: PlayableCharacter, characterId?: string): WorldContent {
   const roster = [...content.playableCharacters];
   const selected = characterId ?? candidate.id;
   const index = roster.findIndex((entry) => entry.id === selected);
   if (characterId !== undefined && (index < 0 || candidate.id !== characterId)) throw new AuthoringRepositoryError("invalid_state");
   if (index >= 0) {
     const original = roster[index]!;
-    roster[index] = { ...candidate, id: original.id, source: original.source, campaignUse: original.campaignUse, startingCastDefault: original.startingCastDefault, alwaysInContext: original.alwaysInContext };
+    const { pointOfViewEligible: _candidateEligible, ...reviewed } = candidate;
+    roster[index] = { ...reviewed, id: original.id, source: original.source, campaignUse: original.campaignUse, startingCastDefault: original.startingCastDefault, alwaysInContext: original.alwaysInContext,
+      ...(original.pointOfViewEligible !== undefined ? { pointOfViewEligible: original.pointOfViewEligible } : {}) };
   }
   else roster.push(candidate);
   return worldContentSchema.parse({ ...content, playableCharacters: roster });

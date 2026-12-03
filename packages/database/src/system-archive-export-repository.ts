@@ -373,6 +373,7 @@ function projectWorldContent(value: unknown): Record<string, unknown> {
       campaignUse: character.campaignUse,
       startingCastDefault: character.startingCastDefault,
       alwaysInContext: character.alwaysInContext,
+      ...(typeof character.pointOfViewEligible === "boolean" ? { pointOfViewEligible: character.pointOfViewEligible } : {}),
       rpgStats: projectArray(character.rpgStats, ["id", "name", "value", "note"], "System Archive character RPG stats"),
       defaultTriggers: projectDefaultTriggers(character.defaultTriggers),
     };

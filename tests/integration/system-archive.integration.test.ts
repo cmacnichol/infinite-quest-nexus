@@ -610,7 +610,7 @@ integration("deterministic owner-wide System Archive export", () => {
     const originalConversionWorld = (await pool.query<{ content: Record<string, unknown> }>("SELECT content FROM world_versions WHERE id=$1", [worldVersionId])).rows[0]!.content;
     const conversionWorld = structuredClone(originalConversionWorld);
     conversionWorld.playableCharacters = [...(conversionWorld.playableCharacters as unknown[]), { id: "roundtrip-character", name: "New Name", characterText: "Guide", campaignUse: "supporting", startingCastDefault: false,
-      alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: { type: "world-entity", entityId: "roundtrip-entity" } }];
+      alwaysInContext: false, pointOfViewEligible: false, rpgStats: [], defaultTriggers: [], source: { type: "world-entity", entityId: "roundtrip-entity" } }];
     conversionWorld.entities = [{ id: "roundtrip-entity", name: "Old Name", kind: "npc", description: "Guide", tags: [], facts: [], linkedCharacterId: "roundtrip-character" }];
     await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(conversionWorld)]);
     const exported = await exportArchive();
@@ -1129,6 +1129,39 @@ integration("deterministic owner-wide System Archive export", () => {
         worldVersionId,
         JSON.stringify(original.rows[0]!.content),
       ]);
+    }
+  });
+
+  it("exports world pointOfViewEligible only when stored, so worlds without it export unchanged", async () => {
+    const original = await pool.query<{ content: Record<string, unknown> }>("SELECT content FROM world_versions WHERE id=$1", [worldVersionId]);
+    const content = structuredClone(original.rows[0]!.content);
+    const base = { characterText: "Guide", campaignUse: "supporting", startingCastDefault: false, alwaysInContext: false, rpgStats: [], defaultTriggers: [] };
+    const readRoster = async (inspect = false) => {
+      const exported = await exportArchive();
+      if (inspect) await expect(withStagedArchive(exported.bytes, limits,
+        (staged) => inspectSystemArchiveForPreview(staged, limits))).resolves.toMatchObject({ recordsByDomain: { "world-versions": 1 } });
+      const { zip } = await archiveText(exported.bytes);
+      const records = (await Promise.all(Object.values(zip.files)
+        .filter((entry) => entry.name.startsWith("records/world-versions/") && !entry.dir)
+        .map((entry) => entry.async("string"))))
+        .flatMap((entry) => entry.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as {
+          sourceId: string; record: { content: { playableCharacters: Record<string, unknown>[] } };
+        }));
+      return records.find((record) => record.sourceId === worldVersionId)!.record.content.playableCharacters;
+    };
+    try {
+      content.playableCharacters = [{ ...base, id: "pov-absent", name: "Absent" }];
+      await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(content)]);
+      for (const character of await readRoster()) expect(character).not.toHaveProperty("pointOfViewEligible");
+      content.playableCharacters = [{ ...base, id: "pov-absent", name: "Absent" }, { ...base, id: "pov-false", name: "False", pointOfViewEligible: false },
+        { ...base, id: "pov-true", name: "True", pointOfViewEligible: true }];
+      await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(content)]);
+      const roster = new Map((await readRoster(true)).map((character) => [character.id, character]));
+      expect(roster.get("pov-absent")).not.toHaveProperty("pointOfViewEligible");
+      expect(roster.get("pov-false")).toMatchObject({ pointOfViewEligible: false });
+      expect(roster.get("pov-true")).toMatchObject({ pointOfViewEligible: true });
+    } finally {
+      await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(original.rows[0]!.content)]);
     }
   });
 
@@ -5095,6 +5128,9 @@ integration("deterministic owner-wide System Archive export", () => {
         )).resolves.toMatchObject({ rows: [{ count: "1" }] });
         const converted = await pool.query<{ content: { playableCharacters: unknown[]; entities: unknown[] } }>("SELECT content FROM world_versions WHERE id=$1", [worldVersionId]);
         expect(converted.rows[0]!.content.playableCharacters).toContainEqual(expect.objectContaining({ id: "roundtrip-character", source: { type: "world-entity", entityId: "roundtrip-entity" } }));
+        const importedRoster = converted.rows[0]!.content.playableCharacters as Record<string, unknown>[];
+        expect(importedRoster.find((character) => character.id === "roundtrip-character")).toMatchObject({ pointOfViewEligible: false });
+        for (const character of importedRoster.filter((candidate) => candidate.id !== "roundtrip-character")) expect(character).not.toHaveProperty("pointOfViewEligible");
         expect(converted.rows[0]!.content.entities[0]).toMatchObject({ id: "roundtrip-entity", linkedCharacterId: "roundtrip-character" });
         await expect(pool.query<{ enabled: boolean; health_status: string; encrypted_api_key: string | null }>(
           "SELECT enabled,health_status,encrypted_api_key FROM provider_profiles",

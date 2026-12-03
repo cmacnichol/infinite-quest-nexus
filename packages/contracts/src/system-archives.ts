@@ -388,6 +388,7 @@ const systemWorldContentSchema = z.object({
     campaignUse: z.enum(["playable", "supporting", "both"]).optional(),
     startingCastDefault: z.boolean().optional(),
     alwaysInContext: z.boolean().optional(),
+    pointOfViewEligible: z.boolean().optional(),
     photoAssetId: z.string().uuid().nullable().optional(),
     source: z.discriminatedUnion("type", [z.object({ type: z.literal("world-entity"), entityId: identifierSchema }).strict(), z.object({ type: z.literal("campaign-promotion") }).strict()]).optional(),
     rpgStats: z.array(systemRpgStatSchema).max(10_000),
@@ -465,6 +466,7 @@ const systemCharacterSnapshotSchema = z.object({
   campaignUse: z.enum(["playable", "supporting", "both"]).optional(),
   startingCastDefault: z.boolean().optional(),
   alwaysInContext: z.boolean().optional(),
+  pointOfViewEligible: z.boolean().optional(),
   profile: z.object({
     identity: z.object({
       aliases: z.array(boundedStringSchema(200)).max(20).optional(),
