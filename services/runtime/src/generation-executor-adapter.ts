@@ -176,16 +176,23 @@ export function castAdmissionFailureReason(error: unknown): CastAdmissionFailure
   return "unexpected_error";
 }
 
+/** Direct-model legacy jobs can retain a basis for budgeting and identity. */
+function nativeStoryRouteBasis(job: Pick<GenerationExecutionPayload, "orchestration_private">) {
+  const state = job.orchestration_private;
+  const routeBasis = state?.textExecutionRouteBasis;
+  return routeBasis?.selection.kind === "openrouter_preset" || state?.queuedResponsePolicy?.version === 2
+    ? routeBasis : undefined;
+}
+
 /**
  * Creates one invocation-specific prompt from private frozen route evidence.
- * The plan deliberately remains executor-local; provider requests carry only
- * their public transport fields and cannot serialize private route metadata.
+ * The plan remains executor-local and never becomes public transport metadata.
  */
 export function deriveCampaignTextExecutionPlan(
   job: Pick<GenerationExecutionPayload, "orchestration_private">,
   operationPrompt: string
 ): TextExecutionPlan | undefined {
-  const routeBasis = job.orchestration_private?.textExecutionRouteBasis;
+  const routeBasis = nativeStoryRouteBasis(job);
   return routeBasis ? deriveTextExecutionPlan(routeBasis, operationPrompt) : undefined;
 }
 
@@ -219,7 +226,7 @@ export function bindCampaignTextExecutionPlan(
   request: ProviderRequest,
   preboundPlan?: TextExecutionPlan
 ): ProviderRequest {
-  const routeBasis = job.orchestration_private?.textExecutionRouteBasis;
+  const routeBasis = nativeStoryRouteBasis(job);
   if (!routeBasis) {
     if (preboundPlan) throw new Error("A Story text execution plan cannot be bound without its frozen route basis.");
     return request;
@@ -1939,6 +1946,7 @@ export async function callCampaignTextProvider(
       canonicalBudgeting: true,
       effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job)
     };
+    const legacyBasis = executionPlan ? undefined : job.orchestration_private?.textExecutionRouteBasis;
     const result = executionPlan
       ? await requirePreparedTextExecutor(dependencies.collaborators).execute({
         plan: executionPlan, operation, ownerUserId: job.owner_user_id,
@@ -1950,7 +1958,11 @@ export async function callCampaignTextProvider(
           preparedFinalizationFailures.set(error, reportPostResponseFailure(phase, error, providerResponseId, undefined, physicalAttemptId));
         }
       })
-      : await provider.execute(transportRequest);
+      : legacyBasis ? await provider.execute(transportRequest, {
+        maxOutputTokens: effectiveMaxOutputTokens(provider, job),
+        requestTimeoutMs: legacyBasis.requestTimeoutMs,
+        ...(legacyBasis.parameters.temperature === undefined ? {} : { temperature: legacyBasis.parameters.temperature })
+      }) : await provider.execute(transportRequest);
     providerReturned = true;
     if (!executionPlan) logResultReceived(result.responseId);
     await runPostResponsePhase("provider_accounting", result, undefined, () => dependencies.collaborators.recordProfileCost(
@@ -2384,7 +2396,8 @@ async function executeLoadedGeneration(
         providerResponseId: (response as ProviderResult).responseId || null, finishReason: (response as ProviderResult).finishReason || null });
       return true;
     }
-    const routeBasis = job.orchestration_private?.textExecutionRouteBasis;
+    const storedRouteBasis = job.orchestration_private?.textExecutionRouteBasis;
+    const routeBasis = nativeStoryRouteBasis(job);
     if (routeBasis) {
       if (!collaborators.verifyTextExecutionRouteAuthority
         || !await collaborators.verifyTextExecutionRouteAuthority(job.owner_user_id, routeBasis)) {
@@ -2394,7 +2407,8 @@ async function executeLoadedGeneration(
       }
     }
     const provider = await phase("provider_loading", async () => {
-      if (!routeBasis) return collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id, job.requested_model);
+      if (!routeBasis) return collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id,
+        storedRouteBasis?.candidates[0]?.modelId ?? job.requested_model);
       requirePreparedTextExecutor(collaborators);
       const limits = frozenRouteLimits(job)!;
       const queued = job.orchestration_private?.queuedResponsePolicy as QueuedResponsePolicyVersioned | undefined;
@@ -2424,7 +2438,11 @@ async function executeLoadedGeneration(
     // established profile-fingerprint reclaim guard. Native v2 instead uses
     // the frozen route plan and current credential/endpoint authority above.
     const isV2FrozenDelivery = job.orchestration_private?.frozenResponseContracts?.version === 2;
-    if (!isV2FrozenDelivery && frozenStoryMemoryPolicySnapshot && effectiveProviderConfigurationHash(provider, job) !== frozenStoryMemoryPolicySnapshot.providerConfigurationFingerprint) {
+    const legacyRouteChanged = !routeBasis && storedRouteBasis
+      && (provider.executionRevision !== storedRouteBasis.profileRevision
+        || provider.authorityRevision !== storedRouteBasis.authorityRevision);
+    if (!isV2FrozenDelivery && (legacyRouteChanged || (frozenStoryMemoryPolicySnapshot
+      && effectiveProviderConfigurationHash(provider, job) !== frozenStoryMemoryPolicySnapshot.providerConfigurationFingerprint))) {
       assertActiveGenerationUpdate(await repository.markRecoverable({ ...scope, providerResponseId: null, providerFinishReason: null,
         errorCode: "generation_checkpoint_incompatible", errorMessage: "The provider configuration changed after this job was queued.",
         recoveryMetadata: { reason: "provider_configuration_changed", diagnostic: {
