@@ -142,6 +142,67 @@ The first v4 lifecycle write is a rollback boundary. To restore an older binary,
 
 Rolling deploys are not supported for this feature. Replace every API, worker and import node at once, so no older reader sees a settings snapshot, roster or cast event it cannot parse.
 
+## Character editor redesign readers
+
+Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) ships readers only. No API, worker or UI path creates any of the values below, so a deployment that runs it behaves as before for every campaign. The one exception is an imported archive that already carries them.
+
+**Migration 0141.** `0141_campaign_character_matching` is additive. It adds `campaigns.character_matching` (text, nullable, CHECK `confident_v3` or `strict`; NULL means the installation decides) and `campaigns.non_character_rules` (jsonb array, NOT NULL, default `[]`). The values appear in the campaign summary and sync, and branch and transfer copy them. Nothing in this release sets them. Cast v7 itself, the three new journal commands and the world `pointOfViewEligible` field are TypeScript schema changes with no migration.
+
+**Archive compatibility.** The readers accept these shapes:
+
+- Cast archive `formatVersion: 7` carries the `set_point_of_view_eligible`, `learn_alias` and `forget_alias` commands and the projection fields `pointOfViewEligible` and `learnedAliases`. The cast block stays at version 6 or lower when none of them is present.
+- Campaign Archive payload version 7 carries the matching setting and Non-character rules. Payload stays at version 6 or lower, byte for byte, when the setting is null and the rules are empty.
+- System Archive world rosters and character snapshots accept `pointOfViewEligible`. Campaign records accept `characterSettings.characterMatching` and `characterSettings.nonCharacterRules`, written only when non-default.
+- An older binary refuses these archives instead of dropping data. It rejects cast format v7 and campaign payload v7 as unrecognized or unsupported versions, and the strict System Archive schemas reject the new keys. A newer unknown version fails with the existing `*_version_unsupported` code.
+- The Starting Character is always a Point-of-View Candidate, so a stored `set_point_of_view_eligible` for it is refused on import.
+
+**Held work after rollback.** After a rollback to a binary that predates these readers, newer work stays recoverable and is never failed or charged an attempt:
+
+- Cast discovery and history-scan jobs frozen with identity policy `confident_v3` (prompt `cast-discovery-prompt-v3`) stay `queued`. A binary without the policy does not claim them, and a later automatic job in the same campaign waits behind a held one so turns stay in order.
+- Generation jobs whose frozen input carries `context_options.pointOfView`, context policy `current-continuity-v10` or `current-continuity-v11`, Story Memory protocol `story-v20-point-of-view` or base identity `generation-base-v5` park as `recoverable` with the diagnostic `prompt_protocol_upgrade_required`. The input stays intact and the job runs once a binary that understands it is deployed. A job parked this way cannot be retried on the older binary; the retry is refused with the same diagnostic.
+- Discovery refuses `confident_v3` on execution with `cast_identity_policy_upgrade_required`.
+
+**Down migration.** The 0141 down migration raises `campaign matching settings in use` while any campaign has a non-NULL `character_matching` or a non-empty `non_character_rules`. Do not delete data to force a downgrade. Cast v7 journal commands live in the cast event journal and have no migration, so the down migration does not see them. Restore a recovery set taken before the first writer instead.
+
+**Rollback boundaries.** No writer exists in this phase. Each of these later phases ships the first writer of a shape listed above, and is a rollback boundary: before enabling it, replace every API, worker and import node with a binary that has these readers and verify no older image remains.
+
+- Phase 4: the matching setting and Non-character rules (and `confident_v3` admissions).
+- Phase 5: the Point-of-View Candidate and Learned alias commands.
+- Phase 7a: the Point-of-View job input and the `generation-base-v5` identity.
+- Phase 8: the point-of-view context and Story Memory prompts.
+
+After any of them ships, roll back only by redeploying a binary that has these readers, never an older one. Rolling deploys are not supported; see [Deployment and rollback](deployment.md#character-editor-redesign-reader-rollout-and-rollback).
+
+## Character editor redesign readers
+
+Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) ships readers only. No API, worker or UI path creates any of the values below, so a deployment that runs it behaves as before for every campaign. The one exception is an imported archive that already carries them.
+
+**Migration 0141.** `0141_campaign_character_matching` is additive. It adds `campaigns.character_matching` (text, nullable, CHECK `confident_v3` or `strict`; NULL means the installation decides) and `campaigns.non_character_rules` (jsonb array, NOT NULL, default `[]`). The values appear in the campaign summary and sync, and branch and transfer copy them. Nothing in this release sets them. Cast v7, the three new journal commands and the world `pointOfViewEligible` field are TypeScript schema changes with no migration.
+
+**Archive compatibility.** The readers accept these shapes:
+
+- Cast archive `formatVersion: 7` carries the `set_point_of_view_eligible`, `learn_alias` and `forget_alias` commands and the projection fields `pointOfViewEligible` and `learnedAliases`. The cast block stays at version 6 or lower when none of them is present.
+- Campaign Archive payload version 7 carries the matching setting and Non-character rules. The payload stays at version 6 or lower, byte for byte, when the setting is null and the rules are empty.
+- System Archive world rosters and character snapshots accept `pointOfViewEligible`. Campaign records accept `characterSettings.characterMatching` and `characterSettings.nonCharacterRules`, written only when non-default.
+- An older binary refuses these archives instead of dropping data. It rejects cast format v7 and campaign payload v7 as unsupported versions, and its strict System Archive schemas reject the new keys. A newer unknown version fails with the existing `*_version_unsupported` code.
+- The Starting Character is always a Point-of-View Candidate and its value is never stored, so a stored `set_point_of_view_eligible` for it is refused on import.
+
+**Held work after rollback.** After a rollback to a binary that predates these readers, newer work stays recoverable and is never failed or charged an attempt:
+
+- Cast discovery and history-scan jobs frozen with identity policy `confident_v3` (prompt `cast-discovery-prompt-v3`) stay `queued`. This binary does not claim them, and a later automatic job in the same campaign waits behind a held one so turns stay in order. Discovery itself refuses `confident_v3` with `cast_identity_policy_upgrade_required`.
+- Generation jobs whose frozen input carries `context_options.pointOfView`, context policy `current-continuity-v10` or `current-continuity-v11`, Story Memory protocol `story-v20-point-of-view` or base identity `generation-base-v5` park as `recoverable` with the diagnostic `prompt_protocol_upgrade_required`. The input stays intact, the job cannot be retried on this binary, and it runs once a binary that writes the shape is deployed.
+
+**Down migration.** The 0141 down migration raises `campaign matching settings in use` while any campaign has a non-NULL `character_matching` or a non-empty `non_character_rules`. Do not delete data to force a downgrade. Cast v7 journal commands live in the cast event journal and have no migration, so the down migration does not see them; restore a recovery set taken before the first writer instead.
+
+**Rollback boundaries.** No writer exists in this phase. Each of these phases ships the first writer of a shape listed above, and each is a rollback boundary:
+
+- Phase 4: world `pointOfViewEligible`.
+- Phase 5: cast `pointOfViewEligible`.
+- Phase 7a: `confident_v3` admissions, the per-campaign matching setting, Non-character rules and Learned aliases.
+- Phase 8: the Point-of-View job input, the new context policies, `story-v20-point-of-view` and `generation-base-v5`.
+
+Before enabling any of them, replace every API, worker and import node with a binary that has these readers and verify no older image remains. After one ships, roll back only by redeploying a binary that has these readers, never an older one. Rolling deploys are not supported; see [Deployment and rollback](deployment.md#character-editor-redesign-reader-rollout-and-rollback).
+
 ## Character tracking R0 readers
 
 Release R0 of [character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) ships readers only. No API, worker or UI path creates any of the values below, so a deployment that runs R0 behaves as before for every campaign. See [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md) for the Point-of-View Character decision.
