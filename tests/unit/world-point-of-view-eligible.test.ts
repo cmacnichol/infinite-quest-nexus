@@ -36,6 +36,18 @@ describe("world pointOfViewEligible", () => {
     expect(untouched.playableCharacters[1]).not.toHaveProperty("pointOfViewEligible");
   });
 
+  it("mergeCharacter does not persist a candidate-supplied flag on a new entry", () => {
+    const content = worldContentSchema.parse({
+      schemaVersion: 1,
+      world: { title: "W", genre: "", tone: "", premise: "", backgroundStory: "", firstAction: "", rules: "" },
+      playableCharacters: [], entities: [], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [],
+      defaults: { selectedCharacterId: null, initialLocation: "" }
+    });
+    const merged = mergeCharacter(content, playableCharacterSchema.parse({ ...entry, pointOfViewEligible: true }));
+    expect(merged.playableCharacters).toHaveLength(1);
+    expect(merged.playableCharacters[0]).not.toHaveProperty("pointOfViewEligible");
+  });
+
   it("keeps the flag when photo links are stripped from a world write", () => {
     const content = worldContentSchema.parse({
       schemaVersion: 1,
