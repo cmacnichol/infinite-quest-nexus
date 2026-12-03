@@ -52,8 +52,18 @@ export type WorkerOptionalLanes = Readonly<{
 
 export type StartedGeneration = Readonly<{
   jobId: string;
+  campaignId: string;
+  jobAttempt: number;
   execution: Promise<boolean>;
 }>;
+
+function logGenerationWorkerFailure(fields: Readonly<Record<string, unknown>>): void {
+  try {
+    logger.error(fields);
+  } catch {
+    // A diagnostics failure must leave the scheduler available for another claim.
+  }
+}
 
 export async function startNextGeneration(
   generation: GenerationWorkerApplication,
@@ -76,6 +86,8 @@ export async function startNextGeneration(
   });
   return {
     jobId: claimed.jobId,
+    campaignId: claimed.campaignId,
+    jobAttempt: claimed.attempts,
     execution: generation.executeClaimed({ workerId, leaseSeconds, claim: claimed })
   };
 }
@@ -325,12 +337,14 @@ export async function runWorker(
           generationNextEligibleAt = 0;
           let tracked!: Promise<boolean>;
           tracked = started.execution
-            .catch((error) => {
-              logger.error({
+            .catch(() => {
+              logGenerationWorkerFailure({
                 event: "worker_generation_error",
                 workerId,
                 generationJobId: started.jobId,
-                message: error instanceof Error ? error.message : String(error)
+                campaignId: started.campaignId,
+                jobAttempt: started.jobAttempt,
+                errorCode: "generation_execution_error"
               });
               return false;
             })
@@ -339,12 +353,12 @@ export async function runWorker(
               generationNextEligibleAt = 0;
             });
           activeGeneration.add(tracked);
-        } catch (error) {
+        } catch {
           generationNextEligibleAt = Date.now() + config.workerPollIntervalMs;
-          logger.error({
+          logGenerationWorkerFailure({
             event: "worker_generation_claim_error",
             workerId,
-            message: error instanceof Error ? error.message : String(error)
+            errorCode: "generation_claim_error"
           });
           break;
         }

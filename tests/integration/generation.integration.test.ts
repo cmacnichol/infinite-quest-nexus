@@ -1492,6 +1492,7 @@ integration("durable Story Engine integration", () => {
 
   it("rolls back the replacement commit completely when its turn swap fails", async () => {
     const imported = await campaign();
+    const authorityBefore = await generationAuthoritySnapshot(pool, imported.campaignId);
     const before = await pool.query<{ id: string; narration: string }>(
       "SELECT id, narration FROM turns WHERE campaign_id = $1 AND turn_number = 2",
       [imported.campaignId]
@@ -1506,17 +1507,75 @@ integration("durable Story Engine integration", () => {
       END
     $$`);
     await pool.query(`CREATE TRIGGER ${triggerName} BEFORE DELETE ON turns FOR EACH ROW EXECUTE FUNCTION ${functionName}()`);
+    const info = vi.spyOn(logger, "info");
+    const errors = vi.spyOn(logger, "error");
     try {
       const job = await enqueueLatestReplacement(pool, imported.campaignId, replacementRequest("Trigger a rollback-safe replacement."));
+      const requestCount = servedReplies.length;
       replies.push({ content: validStory("This response must not survive the synthetic commit failure.") });
       expect(await runGenerationJob(pool, "story-worker-replacement-rollback", 30, credentialSecret)).toBe(true);
       expect(await getGenerationJob(pool, job.id)).toMatchObject({ status: "failed" });
+      expect(servedReplies.length - requestCount).toBe(1);
+      expect(info).toHaveBeenCalledWith(expect.objectContaining({
+        event: "turn_generation_provider_result_received", generationJobId: job.id, jobAttempt: 1
+      }));
+      expect(errors).toHaveBeenCalledWith(expect.objectContaining({
+        event: "turn_generation_failure_observed", generationJobId: job.id, jobAttempt: 1, phase: "turn_commit"
+      }));
+      expect(JSON.stringify(errors.mock.calls)).not.toContain("synthetic replacement delete failure");
       expect(await pool.query(
         "SELECT id, narration FROM turns WHERE campaign_id = $1 AND turn_number = 2",
         [imported.campaignId]
       )).toMatchObject({ rows: [before.rows[0]] });
+      expect(await generationAuthoritySnapshot(pool, imported.campaignId)).toEqual(authorityBefore);
     } finally {
+      info.mockRestore();
+      errors.mockRestore();
       await pool.query(`DROP TRIGGER IF EXISTS ${triggerName} ON turns`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${functionName}()`);
+    }
+  });
+
+  it("records a primary checkpoint write failure after one provider response and leaves campaign authority intact", async () => {
+    const imported = await campaign();
+    const authorityBefore = await generationAuthoritySnapshot(pool, imported.campaignId);
+    const job = await queue(imported.campaignId, "Walk toward the observatory.");
+    const requestCount = servedReplies.length;
+    const suffix = crypto.randomUUID().replaceAll("-", "");
+    const functionName = `reject_primary_checkpoint_${suffix}`;
+    const triggerName = `reject_checkpoint_trigger_${suffix}`;
+    await pool.query(`CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.id::text = '${job.id}' AND NEW.orchestration_private ? 'primaryResult' THEN
+          RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'PRIVATE_CHECKPOINT_WRITE_CANARY';
+        END IF;
+        RETURN NEW;
+      END
+    $$`);
+    const info = vi.spyOn(logger, "info");
+    const errors = vi.spyOn(logger, "error");
+    try {
+      await pool.query(`CREATE TRIGGER ${triggerName} BEFORE UPDATE ON generation_jobs FOR EACH ROW EXECUTE FUNCTION ${functionName}()`);
+      replies.push({ content: validStory("The observatory comes into view.") });
+      expect(await runGenerationJob(pool, "checkpoint-write-failure", 30, credentialSecret)).toBe(true);
+      expect(servedReplies.length - requestCount).toBe(1);
+      expect(await pool.query(
+        `SELECT status, result_turn_id, orchestration_private->'lastFailureDiagnostic'->>'phase' AS phase
+           FROM generation_jobs WHERE id = $1 AND owner_user_id = $2`, [job.id, await initialOwnerId(pool)]
+      )).toMatchObject({ rows: [{ status: "failed", result_turn_id: null, phase: "primary_result_checkpoint" }] });
+      expect(info).toHaveBeenCalledWith(expect.objectContaining({
+        event: "turn_generation_provider_result_received", generationJobId: job.id, jobAttempt: 1
+      }));
+      expect(errors).toHaveBeenCalledWith(expect.objectContaining({
+        event: "turn_generation_failure_observed", generationJobId: job.id, jobAttempt: 1,
+        phase: "primary_result_checkpoint", errorCode: "40001"
+      }));
+      expect(JSON.stringify(errors.mock.calls)).not.toContain("PRIVATE_CHECKPOINT_WRITE_CANARY");
+      expect(await generationAuthoritySnapshot(pool, imported.campaignId)).toEqual(authorityBefore);
+    } finally {
+      info.mockRestore();
+      errors.mockRestore();
+      await pool.query(`DROP TRIGGER IF EXISTS ${triggerName} ON generation_jobs`);
       await pool.query(`DROP FUNCTION IF EXISTS ${functionName}()`);
     }
   });
