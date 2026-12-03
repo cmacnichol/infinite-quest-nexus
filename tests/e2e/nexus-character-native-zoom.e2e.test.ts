@@ -25,7 +25,7 @@ test("actual Nexus world editor supports native Chromium 200 percent tab zoom", 
     await page.locator("#newWorld").click();
     await page.locator("#worldTitle").fill("Native zoom destination");
     await page.locator('[data-world-author-step="character"]').click();
-    await page.locator("#addPlayableCharacter").click();
+    await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
     await page.locator("#characterName").fill("Zoom traveler");
     await page.locator("#characterRole").fill("Guide at native zoom");
     await page.getByRole("button", { name: "Continue in detailed editor" }).click();

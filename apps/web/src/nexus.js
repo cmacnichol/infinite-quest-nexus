@@ -1,6 +1,7 @@
 import "./styles.css";
 import { MAX_PLAYABLE_CHARACTERS, playableCharacterSchema } from "@infinite-quest/contracts";
 import { openCastSuggestions } from "./character-editor/suggest-cast.js";
+import { bindWorldRosterAdd, renderWorldRosterLists } from "./character-editor/world-roster-lists.js";
 import { createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { mountCharacterWorkspace } from "./character-editor/workspace.js";
 import { mountMainCharacterWorkspace } from "./character-editor/main-workspace.js";
@@ -15,8 +16,6 @@ import { mountLegacyDeviceProfile } from "../../shared-ui/profile/legacy-device-
 import { mountReaderPreferenceFields } from "../../shared-ui/profile/profile-controls.js";
 import {
   sectionRefineRequest,
-  filterWorldCharacters,
-  worldCharacterSummary,
   editorSectionForPath,
   summarizeEditorSections,
   previewEntityConversions,
@@ -3111,7 +3110,7 @@ function updateWorldAuthorCharacters(characters) {
 }
 
 let suggestionApply = null;
-function openCharacterDialog(characterId = "", preview = null, apply = null) {
+function openCharacterDialog(characterId = "", preview = null, apply = null, preset = null) {
   if (worldAuthorBusy || !elements.worldAuthorDialog.open || !worldAuthorWorkingContent) return;
   const readOnly = false;
   suggestionApply = apply;
@@ -3129,7 +3128,7 @@ function openCharacterDialog(characterId = "", preview = null, apply = null) {
   elements.characterWorldGuidanceHint.hidden = false;
   characterProfileOrganizationResult = null;
   elements.characterMechanics.querySelector(".character-mechanic-undo")?.remove();
-  const initial = character || { id: "", name: "", characterText: "", rpgStats: [], defaultTriggers: [], source: { type: "world-library-editor" } };
+  const initial = character || { id: "", name: "", characterText: "", rpgStats: [], defaultTriggers: [], source: { type: "world-library-editor" }, ...(preset || {}) };
   worldCharacterPresentationCleanup?.();
   initial.id = initial.id || opaqueCharacterId();
   elements.characterDialog.dataset.characterDraftId = initial.id;
@@ -3163,6 +3162,40 @@ function openCharacterDialog(characterId = "", preview = null, apply = null) {
   mountWorldCharacterPresentation(Boolean(character), readOnly);
   if (elements.characterGenerator.open) elements.characterGeneratorPrompt.focus();
   else if (!readOnly) elements.characterName.focus();
+}
+
+/**
+ * Open the world character editor. A new character takes its list's preset; a concept add opens
+ * with the AI generator focused. Until the world editor leaves the shared dialog, this delegates
+ * to the world-mode character dialog.
+ */
+function openWorldCharacterEditor(characterId = null, { preset = null, concept = false, suggestion = null, apply = null } = {}) {
+  const fresh = !characterId && !suggestion;
+  openCharacterDialog(characterId || "", suggestion, apply, fresh ? preset : null);
+  if (!fresh || !concept || !elements.characterDialog.open || !updateCharacterGeneratorAvailability()) return;
+  elements.characterGenerator.open = true;
+  elements.characterGeneratorPrompt.focus();
+}
+
+function addWorldRosterCharacter({ option, preset }) {
+  if (option === "suggest") openWorldCastSuggestions();
+  else openWorldCharacterEditor(null, { preset, concept: option === "concept" });
+}
+
+function openWorldCastSuggestions() {
+  openCastSuggestions({
+    content: worldContentFromForm,
+    provider: () => Boolean(configuredDefaultTextProvider()),
+    suggest: (content, count, direction) => characterApi.worlds.suggestCastPreview({ content, count, ...(direction ? { direction } : {}) }),
+    expand: (content, { name, role, concept }) => characterApi.worlds.generateCharacterPreview({
+      content, prompt: concept, seed: { name, role, concept }, campaignUse: "supporting"
+    }),
+    edit: (character, apply) => openWorldCharacterEditor(null, { suggestion: character, apply }),
+    add: characters => {
+      updateWorldAuthorCharacters([...playableCharactersFromContent(worldAuthorWorkingContent), ...characters]);
+      setWorldAuthorStatus("Characters added to the draft. Save the world to persist them.", "success");
+    }
+  });
 }
 
 /** Capture raw values before any presentation transition, without validation. */
@@ -3414,72 +3447,21 @@ function characterFromForm({ forOrganization = false, forRefinement = false } = 
   };
 }
 
-function renderPlayableCharacterRoster(characters = []) {
+function renderPlayableCharacterRoster(characters = [], { collapse = false } = {}) {
   const roster = Array.isArray(characters) ? characters : [];
-  const host = elements.playableCharacterRoster;
-  let controls = host.previousElementSibling;
-  if (!controls?.classList.contains("character-roster-controls")) {
-    controls = document.createElement("div"); controls.className = "character-roster-controls";
-    const searchLabel = document.createElement("label"); searchLabel.textContent = "Search characters";
-    const search = document.createElement("input"); search.type = "search"; search.setAttribute("aria-label", "Search characters"); searchLabel.append(search);
-    const useLabel = document.createElement("label"); useLabel.textContent = "Use";
-    const use = document.createElement("select"); use.setAttribute("aria-label", "Filter character use");
-    for (const value of ["all", "playable", "supporting", "both"]) { const option = document.createElement("option"); option.value = value; option.textContent = value[0].toUpperCase() + value.slice(1); use.append(option); }
-    useLabel.append(use);
-    const clear = document.createElement("button"); clear.type = "button"; clear.className = "button secondary"; clear.textContent = "Clear filters";
-    const rerender = () => renderPlayableCharacterRoster(playableCharactersFromContent(worldAuthorWorkingContent));
-    search.addEventListener("input", rerender); use.addEventListener("change", rerender);
-    clear.addEventListener("click", () => { search.value = ""; use.value = "all"; rerender(); search.focus(); });
-    controls.append(searchLabel, useLabel, clear); host.before(controls);
-  }
-  const query = controls.querySelector("input").value, useFilter = controls.querySelector("select").value;
-  const filtered = Boolean(query.trim()) || useFilter !== "all";
-  const visible = filterWorldCharacters(roster, { query, use: useFilter });
-  host.replaceChildren();
-  if (filtered) { const hint = document.createElement("p"); hint.className = "muted"; hint.textContent = "Clear filters to reorder characters in authored order."; host.append(hint); }
-  if (!visible.length) {
-    const empty = document.createElement("span");
-    empty.className = "muted";
-    empty.textContent = roster.length ? "No characters match these filters." : "No characters yet. Add a character to this world draft.";
-    elements.playableCharacterRoster.append(empty);
-    return;
-  }
-  for (const character of visible) {
-    const index = roster.indexOf(character);
-    const wrapper = document.createElement("div"); wrapper.className = "character-roster-row"; wrapper.dataset.characterId = character.id;
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "character-roster-card";
-    card.setAttribute("aria-label", `Edit ${String(character.name || "unnamed character")}`);
-    const name = document.createElement("strong");
-    name.textContent = String(character.name || "Unnamed character");
-    const detail = document.createElement("span");
-    const stats = Array.isArray(character.rpgStats) ? character.rpgStats.length : 0;
-    const trackers = Array.isArray(character.defaultTriggers) ? character.defaultTriggers.length : 0;
-    const use = character.campaignUse || "playable";
-    const complete = Boolean(character.characterText || profileHasGuidance(character.profile || {}));
-    detail.textContent = `${use[0].toUpperCase() + use.slice(1)} · ${character.profile?.story?.role || "No role"} · ${complete ? "Story details added" : "Needs story details"} · ${stats} RPG stat${stats === 1 ? "" : "s"} · ${trackers} starting tracker${trackers === 1 ? "" : "s"}`;
-    const description = document.createElement("span");
-    description.textContent = worldCharacterSummary(character) || (complete ? "Story details added." : use === "supporting" ? "Optional details can be added." : "No story details added.");
-    card.append(name, detail, description);
-    card.addEventListener("click", () => openCharacterDialog(character.id));
-    wrapper.append(card);
-    for (const [label, action, disabled] of [
-      ["Duplicate", "duplicate", false], ["Move up", "up", filtered || index === 0], ["Move down", "down", filtered || index === roster.length - 1]
-    ]) {
-      const button = document.createElement("button"); button.type = "button"; button.className = "button secondary"; button.textContent = label; button.disabled = disabled;
-      button.setAttribute("aria-label", `${label} ${character.name || "character"}`);
-      button.addEventListener("click", () => {
-        if (action === "duplicate" && roster.length >= MAX_PLAYABLE_CHARACTERS) { worldMessage("The world roster is full. Remove a character before duplicating.", "error"); return; }
-        const next = roster.map((item) => copyJsonValue(item));
-        if (action === "duplicate") next.splice(index + 1, 0, { ...copyJsonValue(character), id: opaqueCharacterId(), name: `${character.name} copy` });
-        else { const target = index + (action === "up" ? -1 : 1); [next[index], next[target]] = [next[target], next[index]]; }
-        updateWorldAuthorCharacters(next);
-      });
-      wrapper.append(button);
-    }
-    elements.playableCharacterRoster.append(wrapper);
-  }
+  renderWorldRosterLists(elements.playableCharacterRoster, {
+    characters: roster,
+    query: elements.worldCharacterSearch.value,
+    collapse,
+    edit: (characterId) => openWorldCharacterEditor(characterId),
+    duplicate: (index) => {
+      if (roster.length >= MAX_PLAYABLE_CHARACTERS) { worldMessage("The world roster is full. Remove a character before duplicating.", "error"); return; }
+      const next = roster.map((item) => copyJsonValue(item));
+      next.splice(index + 1, 0, { ...copyJsonValue(roster[index]), id: opaqueCharacterId(), name: `${roster[index].name} copy` });
+      updateWorldAuthorCharacters(next);
+    },
+    reorder: (next) => updateWorldAuthorCharacters(next)
+  });
 }
 
 function managementWorldPreview(world) {
@@ -3877,7 +3859,7 @@ function renderWorldAuthorPublishedReadiness() {
         if (worldAuthorBusy) return;
         setWorldAuthorStep("character");
         if (character) openCharacterDialog(character.id);
-        else elements.addPlayableCharacter.focus();
+        else elements.addCanStartAs.focus();
       });
       item.append(action);
     }
@@ -3938,7 +3920,8 @@ function populateWorldAuthorForm(content) {
   elements.worldFirstAction.value = overview.firstAction || "";
   elements.worldRules.value = overview.rules || "";
   elements.worldCharacterRevision.value = "0";
-  renderPlayableCharacterRoster(playableCharactersFromContent(worldAuthorWorkingContent));
+  elements.worldCharacterSearch.value = "";
+  renderPlayableCharacterRoster(playableCharactersFromContent(worldAuthorWorkingContent), { collapse: true });
   elements.convertEntities.hidden = previewEntityConversions(worldAuthorWorkingContent.entities).length === 0;
   renderWorldAuthorChecklist();
 }
@@ -4762,6 +4745,8 @@ async function saveCharacterFromModal(event) {
   requestAnimationFrame(() => {
     if (!elements.worldAuthorDialog.open || elements.characterDialog.open) return;
     const row = [...elements.playableCharacterRoster.querySelectorAll("[data-character-id]")].find(node => node.dataset.characterId === character.id);
+    const disclosure = row?.closest("details");
+    if (disclosure && !disclosure.open) disclosure.open = true;
     const target = row?.querySelector(".character-roster-card") || elements.playableCharacterRoster.parentElement.querySelector(".character-roster-heading strong");
     if (target) {
       if (!row) target.tabIndex = -1;
@@ -8073,20 +8058,13 @@ elements.convertEntities.addEventListener("click", () => {
   });
   dialog.showModal();
 });
-elements.addPlayableCharacter.addEventListener("click", () => openCharacterDialog());
-elements.suggestCast.addEventListener("click", () => openCastSuggestions({
-  content: worldContentFromForm,
-  provider: () => Boolean(configuredDefaultTextProvider()),
-  suggest: (content, count, direction) => characterApi.worlds.suggestCastPreview({ content, count, ...(direction ? { direction } : {}) }),
-  expand: (content, { name, role, concept }) => characterApi.worlds.generateCharacterPreview({
-    content, prompt: concept, seed: { name, role, concept }, campaignUse: "supporting"
-  }),
-  edit: (character, apply) => openCharacterDialog("", character, apply),
-  add: characters => {
-    updateWorldAuthorCharacters([...playableCharactersFromContent(worldAuthorWorkingContent), ...characters]);
-    setWorldAuthorStatus("Characters added to the draft. Save the world to persist them.", "success");
-  }
-}));
+bindWorldRosterAdd(elements.playableCharacterRoster, addWorldRosterCharacter);
+elements.worldCharacterSearch.addEventListener("input", () => renderPlayableCharacterRoster(playableCharactersFromContent(worldAuthorWorkingContent)));
+elements.clearWorldCharacterSearch.addEventListener("click", () => {
+  elements.worldCharacterSearch.value = "";
+  renderPlayableCharacterRoster(playableCharactersFromContent(worldAuthorWorkingContent));
+  elements.worldCharacterSearch.focus();
+});
 const characterReviewLockNotice = document.createElement("p");
 characterReviewLockNotice.setAttribute("role", "status");
 characterReviewLockNotice.className = "field-note";

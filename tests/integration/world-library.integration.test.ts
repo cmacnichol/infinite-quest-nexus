@@ -246,7 +246,7 @@ integration("World Library and campaign version integration", () => {
     const beforeAuthoring = await getWorld(pool, world.id);
     await page.locator("#editWorldDraft").click();
     await page.locator('[data-world-author-step="character"]').click();
-    await page.locator("#addPlayableCharacter").click();
+    await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
     await browserExpect(page.locator(".character-quick-create")).toBeVisible();
     await page.locator("#characterName").fill("Browser Ally");
     await page.locator("#characterCampaignUse").selectOption("supporting");

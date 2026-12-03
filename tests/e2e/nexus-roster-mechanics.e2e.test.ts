@@ -6,7 +6,7 @@ test("invalid retained mechanics remain reachable after switching to Supporting"
   await page.goto(`${base}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click();
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Recovering guide");
   await page.locator("#characterRole").fill("Guide");
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
@@ -43,7 +43,7 @@ for (const width of [1440, 390]) test(`roster and mechanics controls expose usab
   await page.locator("#newWorld").click(); await page.locator("#worldTitle").fill("Roster");
   await page.locator('[data-world-author-step="character"]').click();
   await expect(page.getByRole("searchbox", { name: "Search characters" })).toBeVisible();
-  await page.locator("#addPlayableCharacter").click(); await page.locator("#characterName").fill("Mira"); await page.locator("#characterRole").fill("Guide");
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click(); await page.locator("#characterName").fill("Mira"); await page.locator("#characterRole").fill("Guide");
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
   const section = page.getByRole("combobox", { name: "Section", exact: true });
   if (width === 390) await section.selectOption("mechanics");
@@ -69,11 +69,12 @@ for (const width of [1440, 390]) test(`roster and mechanics controls expose usab
   await expect(page.locator("#playableCharacterRoster")).toContainText("No characters match");
   await page.locator(".character-roster-controls").scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${process.env.CAST_SCREENSHOT_ROOT || info.outputDir}/task5-empty-${width}.png` });
-  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await expect(page.getByRole("searchbox", { name: "Search characters" })).toBeFocused();
-  await page.getByRole("combobox", { name: "Filter character use" }).selectOption("playable");
+  await expect(page.getByRole("combobox", { name: "Filter character use" })).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search characters" }).fill("mira");
   await expect(page.getByRole("button", { name: "Move down Mira", exact: true })).toBeDisabled();
-  await expect(page.locator("#playableCharacterRoster")).toContainText("Clear filters to reorder");
+  await expect(page.locator("#playableCharacterRoster")).toContainText("Clear the search to reorder");
 });
 
 
@@ -89,18 +90,20 @@ for (const count of [4, 1000]) test(`authored roster identities, filters and cap
   await page.locator(`#worldManagementCarousel [data-world-id="${fixture.worldId}"]`).click();
   await page.locator("#editWorldDraft").click(); await page.locator('[data-world-author-step="character"]').click();
   const rows = page.locator(".character-roster-row");
-  expect(await rows.evaluateAll(nodes => nodes.slice(0, 4).map(node => (node as HTMLElement).dataset.characterId))).toEqual(["person-0", "person-1", "person-2", "person-3"]);
+  const listIds = (list: string) => page.locator(`[data-roster-list="${list}"] .character-roster-row`).evaluateAll(nodes => nodes.slice(0, 4).map(node => (node as HTMLElement).dataset.characterId));
+  expect(await listIds("canStartAs")).toEqual(count === 4 ? ["person-0", "person-2", "person-3"] : ["person-0", "person-2", "person-3", "person-5"]);
+  expect(await listIds("startsInStory")).toEqual(count === 4 ? ["person-1", "person-2"] : ["person-1", "person-2", "person-4", "person-5"]);
   expect(await page.locator("#worldAuthorDialog").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await page.getByRole("searchbox", { name: "Search characters" }).fill("watcher"); await expect(rows).toHaveCount(1);
-  await page.getByRole("combobox", { name: "Filter character use" }).selectOption("both"); await expect(rows).toHaveCount(0);
-  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
   if (count === 1000) {
-    await page.locator("#addPlayableCharacter").click(); await page.locator("#characterName").fill("Retained draft"); await page.locator("#characterRole").fill("Guide");
+    await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click(); await page.locator("#characterName").fill("Retained draft"); await page.locator("#characterRole").fill("Guide");
     await page.locator("#saveCharacter").click(); await expect(page.locator("#characterDialog")).toBeVisible();
     await expect(page.locator("#characterName")).toHaveValue("Retained draft"); await expect(page.locator(".character-quick-create").getByRole("status")).toContainText("full");
   } else {
     await page.getByRole("button", { name: "Duplicate Same", exact: true }).first().click();
-    await expect(rows).toHaveCount(5);
+    // Person 2 is Both, so it has a row in Can start as and in Starts in the story.
+    await expect(rows).toHaveCount(6);
     const ids = await rows.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.characterId)); expect(new Set(ids).size).toBe(5);
     expect(content.playableCharacters[0].profile.story.personality).toBe(summary);
   }
@@ -116,7 +119,9 @@ test("mechanics Undo restores imported extension and position and next removal r
   const api = await installLegacyUiFixture(page, fixture);
   await page.goto("http://127.0.0.1:43173/nexus/index.html#world-library");
   await page.locator(`#worldManagementCarousel [data-world-id="${fixture.worldId}"]`).click(); await page.locator("#editWorldDraft").click();
-  await page.locator('[data-world-author-step="character"]').click(); await page.getByRole("button", { name: "Edit Mira", exact: true }).click();
+  await page.locator('[data-world-author-step="character"]').click();
+  // Mira is Both, so she has a card in Can start as and in Starts in the story.
+  await page.getByRole("button", { name: "Edit Mira", exact: true }).first().click();
   await page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^Mechanics ·/ }).click();
   await page.locator("#characterMechanics").evaluate((node: HTMLDetailsElement) => node.open = true);
   await expect(page.locator('#characterTrackers textarea[data-character-field=value]')).toHaveValue("First\nSecond");

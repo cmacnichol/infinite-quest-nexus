@@ -48,7 +48,7 @@ async function openNewWorld(page: Page, writes: Array<{ method: string; path: st
 
 test("new character offers manual fallback and detailed notes while keeping empty imported source hidden", async ({ page }) => {
   await openNewWorld(page);
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await expect(page.locator(".character-quick-create")).toBeVisible();
   await expect(page.locator("#characterName")).toBeVisible();
   await expect(page.locator("#characterRole")).toBeVisible();
@@ -70,7 +70,7 @@ test("new character offers manual fallback and detailed notes while keeping empt
 test("section changes preserve appearance, mechanics, and imported metadata through Apply and parent Save", async ({ page }, info) => {
   const writes: Array<{ method: string; path: string; body: unknown }> = [];
   await openNewWorld(page, writes);
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Mira Vale");
   await page.locator("#characterRole").fill("Guide");
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
@@ -174,7 +174,7 @@ for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize pr
 
 test("invalid hidden mechanics field opens its disclosure before focus", async ({ page }) => {
   await openNewWorld(page);
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await expect(page.locator("#characterDialog")).toBeVisible();
   await page.locator("#characterName").fill("Mira Vale");
   await page.locator("#characterRole").fill("Guide");
@@ -196,7 +196,7 @@ test("invalid hidden mechanics field opens its disclosure before focus", async (
 test("Apply then cancel parent warns and Stay keeps the applied draft without a POST", async ({ page }) => {
   const writes: Array<{ method: string; path: string; body: unknown }> = [];
   await openNewWorld(page, writes);
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Applied guide");
   await page.locator("#characterRole").fill("Keeps the trail");
   await page.locator("#saveCharacter").click();
@@ -296,7 +296,7 @@ test("character organization busy state freezes disclosure navigation and restor
 
 test("character sections support keyboard navigation and narrow zoom-equivalent layout", async ({ page }) => {
   await openNewWorld(page);
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
   const appearance = page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^Appearance ·/ });
   await appearance.focus(); await page.keyboard.press("Enter");

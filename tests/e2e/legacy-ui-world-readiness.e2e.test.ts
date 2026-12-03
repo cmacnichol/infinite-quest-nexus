@@ -168,7 +168,7 @@ test("world authoring controls stay frozen while a draft save is pending", async
   try {
     await page.screenshot({ path: resolve(evidenceDirectory, "author-save-pending.png") });
     await expect(page.locator("#worldTitle")).toBeDisabled();
-    await expect(page.locator("#addPlayableCharacter")).toBeDisabled();
+    await expect(page.locator("#addCanStartAs")).toBeDisabled();
     await expect(page.locator("#worldAuthorStatus")).toContainText("Creating authoritative world draft");
   } finally {
     releaseSave();
@@ -193,7 +193,7 @@ test("a failed draft save preserves values, enables retry, and restores optional
   expect(api.writes.filter((write) => write.path === `/api/v1/worlds/${worldId}/draft`)).toHaveLength(2);
   await page.locator("#editWorldDraft").click();
   await expect(page.locator("#worldTitle")).toBeEnabled();
-  await expect(page.locator("#addPlayableCharacter")).toBeEnabled();
+  await expect(page.locator("#addCanStartAs")).toBeEnabled();
   await expect(page.locator("#saveWorldDraft")).toBeEnabled();
   await page.screenshot({ path: resolve(evidenceDirectory, "author-save-reopened-controls-restored.png") });
 });
@@ -411,7 +411,7 @@ test("world author can save and duplicate a name-only supporting character", asy
   await installWorldApi(page);
   await openNewWorld(page);
   await page.locator('[data-tab-target="world-author-mechanics"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Scout");
   await page.locator("#characterCampaignUse").selectOption("supporting");
   await expect(page.locator("#characterGenerator")).toBeHidden();

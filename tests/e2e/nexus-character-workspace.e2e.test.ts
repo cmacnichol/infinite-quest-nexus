@@ -17,7 +17,7 @@ test("browser Back keeps the parent world open while deciding a dirty child, the
   await page.locator(`#worldManagementCarousel [data-world-id="${fixture.worldId}"]`).click();
   await page.locator("#editWorldDraft").click();
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("History survivor");
   await page.locator("#characterRole").fill("Guide");
   await page.goBack();
@@ -40,7 +40,7 @@ for (const filtered of [false, true]) test(`world Apply returns focus to ${filte
   await page.locator("#newWorld").click();
   await page.locator('[data-world-author-step="character"]').click();
   if (filtered) await page.getByRole("searchbox", { name: "Search characters" }).fill("not-visible");
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Focus traveler");
   await page.locator("#characterRole").fill("Guide");
   await page.locator("#saveCharacter").click();
@@ -164,7 +164,7 @@ test("world creation starts quick and continues incomplete without writes", asyn
   await page.goto(`${base}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click();
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await expect(page.locator(".character-quick-create")).toBeVisible();
   await page.locator("#characterName").fill("Incomplete traveler");
   await page.getByRole("button", { name: "Continue in detailed editor", exact: true }).click();
@@ -188,7 +188,7 @@ for (const width of [1280, 390]) test(`world Apply stays local and failed parent
   await page.locator("#newWorld").click();
   await page.locator("#worldTitle").fill("Retry destination");
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Supporting traveler");
   await page.locator("#characterCampaignUse").selectOption("supporting");
   await page.screenshot({ path: `${screenshots}/world-quick-${width}.png` });
@@ -217,7 +217,7 @@ test("world staged Apply and leave keeps invalid input until corrected", async (
   await page.goto(`${base}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click();
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Needs guidance");
   await page.locator("#cancelCharacter").click();
   await page.getByRole("button", { name: "Apply and leave" }).click();
@@ -285,7 +285,7 @@ test("world character refinement explains when no default provider is configured
   await page.goto(`${base}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click();
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
   await page.getByRole("button", { name: /^Appearance ·/ }).click();
   await expect(page.getByText("To refine with AI, choose a default text provider and model in Provider Setup.")).toBeVisible();
@@ -310,7 +310,7 @@ for (const width of [1280, 390]) test(`world appearance refinement preserves uns
   await page.locator("#newWorld").click();
   await page.locator("#worldTitle").fill("Test world");
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Unsaved traveler");
   await page.locator("#characterRole").fill("Guide");
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
@@ -367,7 +367,7 @@ test("world refinement discards a response after navigation or close", async ({ 
   });
   await page.goto(`${base}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click(); await page.locator("#worldTitle").fill("Test world"); await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click(); await page.locator("#characterName").fill("Traveler");
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click(); await page.locator("#characterName").fill("Traveler");
   await page.locator("#characterRole").fill("Guide"); await page.getByRole("button", { name: "Continue in detailed editor" }).click();
   await page.getByRole("button", { name: /^Appearance ·/ }).click();
   await page.getByRole("button", { name: "Refine with AI" }).click(); await page.getByLabel("What should change in Appearance?").fill("Change hair");

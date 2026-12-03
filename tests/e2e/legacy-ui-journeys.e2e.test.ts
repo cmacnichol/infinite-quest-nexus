@@ -493,7 +493,7 @@ async function openNewWorld(page: Page, title: string, capture?: JourneyScreensh
   await expect(page.locator("#worldTitle")).toHaveValue(title);
   if (capture) await capture("world-basics");
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Mira Vale");
   await page.locator("#characterRole").fill("A patient guide");
   await expect(page.locator("#characterName")).toHaveValue("Mira Vale");

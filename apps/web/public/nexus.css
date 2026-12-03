@@ -837,3 +837,20 @@ dialog.character-workspace-dialog > .campaign-presentation-form { display: block
 .character-roster-row .character-roster-card { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
 .character-roster-row .button, .character-roster-controls button { min-height: 44px; min-width: 44px; }
 .character-edit-row textarea { min-width: 0; resize: vertical; overflow-wrap: anywhere; }
+
+/* World roster: Can start as, Starts in the story and Available to the story. */
+.character-roster.world-roster-lists { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.world-roster-list { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.08); }
+.world-roster-list > summary { cursor: pointer; }
+.world-roster-list > summary h4, .world-roster-list-heading h4 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: .9rem; }
+.world-roster-list-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+details.world-roster-list > .world-roster-list-heading { justify-content: flex-end; margin-top: 8px; }
+.world-roster-count { min-width: 1.6em; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--purple) 18%, transparent); color: var(--muted); font-size: .72rem; text-align: center; }
+.world-roster-add { position: relative; }
+.world-roster-add > .button { min-height: 44px; min-width: 44px; }
+.world-roster-add-menu { position: absolute; right: 0; z-index: 5; display: grid; gap: 4px; min-width: 12rem; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2, #1b1f2e); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.world-roster-add-menu[hidden] { display: none; }
+.world-roster-add-menu .button { justify-content: flex-start; min-height: 44px; text-align: left; }
+.character-roster-card .world-roster-badge, .character-roster-card .world-roster-flag { justify-self: start; padding: 1px 8px; border-radius: 999px; font-size: .7rem; font-weight: 700; }
+.character-roster-card .world-roster-badge { border: 1px solid color-mix(in srgb, var(--purple) 50%, transparent); color: var(--text); }
+.character-roster-card .world-roster-flag { border: 1px dashed var(--line); }

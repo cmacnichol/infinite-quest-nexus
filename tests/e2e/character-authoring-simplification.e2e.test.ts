@@ -91,7 +91,7 @@ async function installManualWorld(page: import("@playwright/test").Page, width: 
   await page.locator("#newWorld").click();
   await page.locator("#worldTitle").fill("Mechanics preservation");
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   return saved;
 }
 
@@ -115,7 +115,7 @@ for (const width of [1440, 390]) test(`legacy AI draft is a secondary creation t
   await page.locator("#newWorld").click();
   await page.locator("#worldTitle").fill("Fixture world");
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   const dialog = page.locator("#characterDialog");
   const draftId = await dialog.getAttribute("data-character-draft-id");
   await expect(dialog.locator("#characterGenerator")).toHaveJSProperty("open", false);
@@ -235,7 +235,7 @@ for (const width of [1440, 390]) test(`Nexus reviews, stops and retries cast sug
   const visit = async () => {
     await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#world-library`);
     await page.locator("#newWorld").click(); await page.locator("#worldTitle").fill("Unsaved world");
-    await page.locator('[data-world-author-step="character"]').click(); await page.getByRole("button", { name: "Suggest cast" }).click();
+    await page.locator('[data-world-author-step="character"]').click(); await page.locator("#addStartsInStory").click(); await page.getByRole("menuitem", { name: "Suggest cast" }).click();
   };
   await visit();
   const dialog = page.getByRole("dialog", { name: "Suggest cast" });
@@ -324,7 +324,7 @@ for (const existing of [false, true]) test(`Nexus Supporting generation preserve
   });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click(); await page.locator("#worldTitle").fill("Supporting test");
-  await page.locator('[data-world-author-step="character"]').click(); await page.locator("#addPlayableCharacter").click();
+  await page.locator('[data-world-author-step="character"]').click(); await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   const dialog = page.locator("#characterDialog");
   if (existing) {
     await dialog.locator("#characterGenerator > summary").click();

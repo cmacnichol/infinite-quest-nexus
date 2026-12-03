@@ -1467,13 +1467,13 @@ describe("Nexus management UI contracts", () => {
 
   it("uses structured playable-character rosters for manual, imported, and generated worlds", () => {
     expect(managementHtml).toContain('id="playableCharacterRoster"');
-    expect(managementHtml).toContain('id="addPlayableCharacter"');
+    expect(managementHtml).toContain('id="addCanStartAs"');
     expect(managementHtml).toContain('id="newCampaignCharacter"');
     expect(managementHtml).toContain("A published version requires at least one complete selectable character");
     expect(managementHtml).toContain("World imports retain every playable character.");
     expect(managementHtml).not.toContain('id="worldCharacter"');
     expect(managementHtml).not.toContain("Legacy/default character guidance");
-    expect(managementScript).toContain("function renderPlayableCharacterRoster(characters = [])");
+    expect(managementScript).toContain("function renderPlayableCharacterRoster(characters = [], { collapse = false } = {})");
     expect(managementScript).toContain("playableCharactersFromContent(worldAuthorWorkingContent)");
     expect(managementScript).not.toContain("Legacy/default character");
     expect(managementScript).toMatch(/async function loadWorldVersionPlayableCharacters\(selection = \{\}\)/);
@@ -1588,9 +1588,9 @@ describe("Nexus management UI contracts", () => {
     expect(managementCss).toContain(".character-dialog-modal");
     expect(managementCss).toContain(".character-edit-row");
     expect(managementCss).toContain(".character-roster-card:hover");
-    expect(managementScript).toContain('function openCharacterDialog(characterId = "", preview = null, apply = null)');
-    expect(managementScript).toContain('card.addEventListener("click", () => openCharacterDialog(character.id));');
-    expect(managementScript).toContain('elements.addPlayableCharacter.addEventListener("click", () => openCharacterDialog());');
+    expect(managementScript).toContain('function openCharacterDialog(characterId = "", preview = null, apply = null, preset = null)');
+    expect(managementScript).toContain("edit: (characterId) => openWorldCharacterEditor(characterId),");
+    expect(managementScript).toContain("bindWorldRosterAdd(elements.playableCharacterRoster, addWorldRosterCharacter);");
     expect(managementScript).toContain("function updateWorldAuthorCharacters(characters)");
     expect(managementScript).toContain("async function saveCharacterFromModal(event)");
     expect(managementScript).toContain("async function deleteCharacterFromModal()");

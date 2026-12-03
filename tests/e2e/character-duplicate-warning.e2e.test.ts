@@ -14,7 +14,7 @@ test("World character warns on another character's alias without blocking applic
   await page.locator("#newWorld").click();
   await page.locator("#worldTitle").fill("Duplicate fixture");
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   const dialog = page.locator("#characterDialog");
   await dialog.locator("#characterName").fill("Mara");
   await dialog.locator("#characterRole").fill("Guide");
@@ -23,7 +23,7 @@ test("World character warns on another character's alias without blocking applic
   await dialog.locator("#characterAliases").fill("The Watcher");
   await dialog.locator("#saveCharacter").click();
   await expect(dialog).toBeHidden();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await dialog.locator("#characterName").fill("the watcher");
   await dialog.locator("#characterRole").fill("Scout");
   await expect(dialog).toContainText("Another character uses this name or alias");
