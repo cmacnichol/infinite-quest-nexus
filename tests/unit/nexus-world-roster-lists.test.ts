@@ -21,24 +21,17 @@ const roster = [
   person("t", "Tam", { campaignUse: "supporting", startingCastDefault: true })
 ];
 
-/** The Nexus Add handler and editor entry point, extracted from nexus.js with the dialog stubbed. */
-function nexusAdd(document: Document) {
-  const source = ["openWorldCharacterEditor", "addWorldRosterCharacter"].map((name) => {
-    const start = script.indexOf(`function ${name}(`);
-    if (start < 0) throw new Error(`Missing ${name}`);
-    const next = /\n(?:async )?function /u.exec(script.slice(start + 1));
-    return script.slice(start, start + 1 + next!.index);
-  }).join("\n");
-  const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLElement & { open?: boolean }>;
-  // The character dialog body is rendered at runtime, so stand in for its generator controls.
-  elements.characterGenerator ??= document.body.appendChild(document.createElement("details")) as unknown as HTMLElement;
-  elements.characterGeneratorPrompt ??= elements.characterGenerator.appendChild(document.createElement("textarea")) as unknown as HTMLElement;
-  (elements.characterDialog as HTMLElement & { open: boolean }).open = false;
-  const openCharacterDialog = vi.fn(() => { (elements.characterDialog as HTMLElement & { open: boolean }).open = true; });
+/** The Nexus Add handler, extracted from nexus.js with the editor entry point stubbed. */
+function nexusAdd(_document: Document) {
+  const start = script.indexOf("function addWorldRosterCharacter(");
+  if (start < 0) throw new Error("Missing addWorldRosterCharacter");
+  const next = /\n(?:async )?function /u.exec(script.slice(start + 1));
+  const source = script.slice(start, start + 1 + next!.index);
+  const openWorldCharacterEditor = vi.fn();
   const openWorldCastSuggestions = vi.fn();
-  const bindings = { elements, openCharacterDialog, openWorldCastSuggestions, updateCharacterGeneratorAvailability: () => true };
+  const bindings = { openWorldCharacterEditor, openWorldCastSuggestions };
   const add = Function(...Object.keys(bindings), `${source}; return addWorldRosterCharacter;`)(...Object.values(bindings));
-  return { add, elements, openCharacterDialog, openWorldCastSuggestions };
+  return { add, openWorldCharacterEditor, openWorldCastSuggestions };
 }
 
 function setup(characters = roster, query = "") {
@@ -99,17 +92,13 @@ describe("Nexus world roster lists", () => {
     choose("canStartAs", "blank");
     choose("startsInStory", "blank");
     choose("availableToStory", "blank");
-    expect(nexus.openCharacterDialog.mock.calls).toEqual([
-      ["", null, null, { campaignUse: "playable", startingCastDefault: true }],
-      ["", null, null, { campaignUse: "supporting", startingCastDefault: true }],
-      ["", null, null, { campaignUse: "supporting", startingCastDefault: false }]
+    expect(nexus.openWorldCharacterEditor.mock.calls).toEqual([
+      [null, { preset: { campaignUse: "playable", startingCastDefault: true }, concept: false }],
+      [null, { preset: { campaignUse: "supporting", startingCastDefault: true }, concept: false }],
+      [null, { preset: { campaignUse: "supporting", startingCastDefault: false }, concept: false }]
     ]);
-    expect(nexus.elements.characterGenerator!.open).not.toBe(true);
-    const focusSpy = vi.spyOn(nexus.elements.characterGeneratorPrompt!, "focus");
     choose("availableToStory", "concept");
-    expect(nexus.openCharacterDialog).toHaveBeenLastCalledWith("", null, null, { campaignUse: "supporting", startingCastDefault: false });
-    expect(nexus.elements.characterGenerator!.open).toBe(true);
-    expect(focusSpy).toHaveBeenCalled();
+    expect(nexus.openWorldCharacterEditor).toHaveBeenLastCalledWith(null, { preset: { campaignUse: "supporting", startingCastDefault: false }, concept: true });
     for (const list of ["canStartAs", "startsInStory", "availableToStory"]) {
       expect([...host.querySelectorAll(`[data-roster-list="${list}"] [role=menuitem]`)].slice(0, 2).map((node) => node.textContent)).toEqual(["Blank character", "From a concept"]);
     }
@@ -127,7 +116,7 @@ describe("Nexus world roster lists", () => {
     bindWorldRosterAdd(host, nexus.add);
     (suggest[0] as HTMLButtonElement).click();
     expect(nexus.openWorldCastSuggestions).toHaveBeenCalledTimes(1);
-    expect(nexus.openCharacterDialog).not.toHaveBeenCalled();
+    expect(nexus.openWorldCharacterEditor).not.toHaveBeenCalled();
   });
 
   it("collapses Available to the story until it holds a search match", () => {

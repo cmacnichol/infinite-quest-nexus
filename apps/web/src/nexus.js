@@ -3,11 +3,9 @@ import { MAX_PLAYABLE_CHARACTERS, playableCharacterSchema } from "@infinite-ques
 import { openCastSuggestions } from "./character-editor/suggest-cast.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "./character-editor/world-roster-lists.js";
 import { createLegacyCastPanel } from "./campaign-cast-panel.js";
-import { mountCharacterWorkspace } from "./character-editor/workspace.js";
 import { mountMainCharacterWorkspace } from "./character-editor/main-workspace.js";
-import { mountQuickCharacterCreate } from "./character-editor/quick-create.js";
-import { mountSectionRefine } from "./character-editor/section-refine.js";
 import { createWorldFormSession } from "./character-editor/world-form-session.js";
+import { duplicateNameMessage, mountWorldCharacterEditor, worldEditorSectionForPath } from "./character-editor/world-character-editor.js";
 import { renderCharacterEditor } from "./character-editor/renderer.js";
 import { buildCampaignProfileUpdate, createCampaignMainController } from "./character-editor/campaign-main-form.js";
 import { settingsBookmarkDestination } from "./settings-bookmark.js";
@@ -16,7 +14,6 @@ import { mountLegacyDeviceProfile } from "../../shared-ui/profile/legacy-device-
 import { mountReaderPreferenceFields } from "../../shared-ui/profile/profile-controls.js";
 import {
   sectionRefineRequest,
-  editorSectionForPath,
   summarizeEditorSections,
   previewEntityConversions,
   WORLD_PROFILE_FIELDS,
@@ -44,7 +41,7 @@ const characterApi = createNexusApiClient({ basePath: "/api/v1", session: create
 
 renderCharacterEditor(document.getElementById("characterDialog"), null, {
   save: saveCharacterFromModal,
-  close: () => dismissEditDialog(elements.characterDialog),
+  close: () => dismissEditDialog(characterFormDialog()),
   generate: generateCharacterFromPrompt,
   organize: organizeCharacterProfile,
   delete: deleteCharacterFromModal,
@@ -230,13 +227,12 @@ let characterModalWorkingCharacter = null;
 let characterEditorDraft = null;
 let worldCharacterSession = null;
 let campaignCharacterPresentation = null;
-let worldCharacterPresentation = null;
-let worldCharacterPresentationCleanup = null;
+/** The mounted world character editor; set only while #worldCharacterEditor hosts the character form. */
+let worldCharacterEditor = null;
 let worldCharacterInvalidControl = null;
 let worldCharacterMechanicsRecovery = false;
 let characterDialogClosedAt = -Infinity;
 let characterModalBusy = false;
-let characterModalScope = "world";
 let campaignCharacterProfileRevision = 0;
 let campaignCharacterController = null;
 let campaignCharacterLocked = false;
@@ -659,20 +655,11 @@ function beginEditDialogSession(dialog, returnFocusTo) {
     editSession: createEditSession(modalFormSnapshot(dialog), (left, right) => left === right)
   };
   editDialogSessions.set(dialog, state);
-  const dispose = dialog === elements.characterDialog ? () => {} : bindEditDialogDismissal(dialog, () => ({
-    isDirty: () => dialog === elements.characterDialog && characterModalScope === "campaign" && campaignCharacterController ? campaignCharacterController.draft.changedPaths.length > 0 : state.editSession.isDirty(modalFormSnapshot(dialog)),
-    isBusy: () => (dialog === elements.worldAuthorDialog && worldAuthorBusy)
-      || (dialog === elements.characterDialog && characterModalBusy),
-    confirm: () => {
-      if (dialog === elements.characterDialog && characterModalScope === "campaign" && campaignCharacterController) {
-        campaignCharacterController.requestClose();
-        return Promise.resolve("stay");
-      }
-      return requestStagedEditDecision(false);
-    },
-    ...(dialog === elements.characterDialog
-      ? { save: () => saveCharacterFromModal({ preventDefault() {} }) }
-      : {}),
+  // The character editors own Escape and Cancel through their presentations.
+  const dispose = isCharacterEditorDialog(dialog) ? () => {} : bindEditDialogDismissal(dialog, () => ({
+    isDirty: () => state.editSession.isDirty(modalFormSnapshot(dialog)),
+    isBusy: () => dialog === elements.worldAuthorDialog && worldAuthorBusy,
+    confirm: () => requestStagedEditDecision(false),
     discard: () => {
       state.editSession.markSaved(modalFormSnapshot(dialog));
     },
@@ -680,6 +667,15 @@ function beginEditDialogSession(dialog, returnFocusTo) {
     isCurrent: () => editDialogSessions.get(dialog) === state
   }));
   editDialogBindingDisposers.set(dialog, dispose);
+}
+
+function isCharacterEditorDialog(dialog) {
+  return dialog === elements.characterDialog || dialog === elements.worldCharacterEditor;
+}
+
+/** The dialog hosting the character form: #worldCharacterEditor while a world character is edited, else the campaign #characterDialog. */
+function characterFormDialog() {
+  return worldCharacterEditor ? elements.worldCharacterEditor : elements.characterDialog;
 }
 
 function openEditDialog(dialog, returnFocusTo) {
@@ -692,7 +688,7 @@ async function requestStagedEditDecision(allowSave = false) {
   elements.discardChangesMessage.textContent = "Your edits have not been saved. Keep editing or discard them and close this window.";
   elements.discardChangesDialog.querySelector('button[value="keep"]').textContent = "Keep editing";
   setCampaignSaveDecisionVisible(allowSave);
-  elements.saveCampaignEditsDecision.textContent = characterModalScope === "world" && elements.characterDialog.open ? "Apply and leave" : "Save changes";
+  elements.saveCampaignEditsDecision.textContent = elements.worldCharacterEditor.open ? "Apply and leave" : "Save changes";
   elements.discardChangesDialog.returnValue = "";
   openManagedModal(elements.discardChangesDialog);
   return new Promise((resolve) => {
@@ -710,7 +706,7 @@ function setCampaignSaveDecisionVisible(visible) {
 }
 
 function dismissEditDialog(dialog) {
-  if (dialog === elements.characterDialog && characterModalScope === "campaign" && campaignCharacterController) {
+  if (dialog === elements.characterDialog && campaignCharacterController) {
     campaignCharacterController.requestClose();
     return Promise.resolve("pending");
   }
@@ -723,9 +719,9 @@ function dismissEditDialog(dialog) {
     dialog,
     isDirty: () => state.editSession.isDirty(modalFormSnapshot(dialog)),
     isBusy: () => (dialog === elements.worldAuthorDialog && worldAuthorBusy)
-      || (dialog === elements.characterDialog && characterModalBusy),
-    confirm: () => requestStagedEditDecision(dialog === elements.characterDialog),
-    ...(dialog === elements.characterDialog
+      || (isCharacterEditorDialog(dialog) && characterModalBusy),
+    confirm: () => requestStagedEditDecision(isCharacterEditorDialog(dialog)),
+    ...(isCharacterEditorDialog(dialog)
       ? { save: () => saveCharacterFromModal({ preventDefault() {} }) }
       : {}),
     discard: () => {
@@ -754,7 +750,7 @@ function clickedDialogBackdrop(dialog, event) {
 
 function requestModalDismissal(dialog) {
   if (dialog === elements.createCampaignDialog && createCampaignSubmitting) return;
-  if ([elements.worldAuthorDialog, elements.characterDialog].includes(dialog)) {
+  if ([elements.worldAuthorDialog, elements.characterDialog, elements.worldCharacterEditor].includes(dialog)) {
     dismissEditDialog(dialog);
     return;
   }
@@ -793,9 +789,11 @@ function installClickAwayModalDismissal() {
       if (worldAuthorBusy) event.preventDefault();
     });
   });
-  elements.characterDialog.addEventListener("click", (event) => {
-    if (characterModalBusy && event.target.closest("details > summary")) event.preventDefault();
-  });
+  for (const dialog of [elements.characterDialog, elements.worldCharacterEditor]) {
+    dialog.addEventListener("click", (event) => {
+      if (characterModalBusy && event.target.closest("details > summary")) event.preventDefault();
+    });
+  }
 }
 
 installClickAwayModalDismissal();
@@ -1111,7 +1109,7 @@ function isManagementRouteHash(hash) {
 }
 
 async function canLeaveManagementRoute(nextRoute) {
-  for (const dialog of [elements.characterDialog, elements.worldAuthorDialog]) {
+  for (const dialog of [elements.characterDialog, elements.worldCharacterEditor, elements.worldAuthorDialog]) {
     if (!dialog?.open) continue;
     if (worldAuthorBusy || characterModalBusy) return false;
     await dismissEditDialog(dialog);
@@ -2908,13 +2906,13 @@ function configuredDefaultTextProvider() {
 }
 
 function updateCharacterGeneratorAvailability() {
-  const available = characterModalScope === "world"
+  const available = Boolean(worldCharacterEditor)
     && !suggestionApply
     && Boolean(configuredDefaultTextProvider())
     && Boolean(worldAuthorWorkingContent)
     && (worldAuthorMode === "create" || selectedWorld?.status !== "archived");
   elements.characterGenerator.classList.toggle("hidden", !available);
-  elements.characterGeneratorUnavailable.classList.toggle("hidden", available || characterModalScope !== "world" || Boolean(suggestionApply));
+  elements.characterGeneratorUnavailable.classList.toggle("hidden", available || !worldCharacterEditor || Boolean(suggestionApply));
   if (!available) elements.characterGenerator.open = false;
   elements.generateCharacter.disabled = !available || characterModalBusy;
   return available;
@@ -2923,9 +2921,9 @@ function updateCharacterGeneratorAvailability() {
 function setCharacterStatus(message = "", type = "") {
   elements.characterStatus.textContent = message;
   elements.characterStatus.className = `status ${type}${message ? "" : " hidden"}`.trim();
-  worldCharacterPresentation?.refresh?.();
+  worldCharacterEditor?.refresh();
   campaignCharacterPresentation?.refresh();
-  const extra = elements.characterDialog.querySelector("[data-quick-character-additional]");
+  const extra = elements.characterForm.querySelector("[data-quick-character-additional]");
   if (extra && characterEditorDraft) {
     const count = WORLD_PROFILE_FIELDS.filter(field => !["name", "story.role", "story.personality"].includes(field.path) && String(elements[field.world.id].value || "").trim()).length;
     extra.hidden = !count; extra.textContent = `${count} additional details retained. Continue in the detailed editor to review the full profile.`;
@@ -2980,7 +2978,7 @@ function addCharacterEditorRow(kind, row = {}, readOnly = false) {
   updateRemoveName(); editor.addEventListener("input", updateRemoveName);
   remove.disabled = readOnly;
   remove.addEventListener("click", () => {
-    if (characterModalScope !== "world" || !worldCharacterSession) { editor.remove(); return; }
+    if (!worldCharacterEditor || !worldCharacterSession) { editor.remove(); return; }
     captureWorldCharacterForm(); worldCharacterSession.removeMechanic(kind, editor.dataset.worldRowId); editor.remove();
     let undo = elements.characterMechanics.querySelector(".character-mechanic-undo");
     if (!undo) {
@@ -2994,14 +2992,14 @@ function addCharacterEditorRow(kind, row = {}, readOnly = false) {
             for (const saved of rows) { addCharacterEditorRow(rowKind, { ...(saved.original || {}), ...saved }); const node = target.lastElementChild; node.dataset.worldRowId = saved.rowId; characterRowOriginals.set(node, saved.original); }
           }
         }
-        undo.remove(); worldCharacterPresentation?.refresh?.();
+        undo.remove(); worldCharacterEditor?.refresh();
       }); elements.characterMechanics.append(undo);
     }
-    worldCharacterPresentation?.refresh?.();
+    worldCharacterEditor?.refresh();
   });
   editor.append(remove);
   container.append(editor);
-  if (characterModalScope === "world") worldCharacterPresentation?.refresh?.();
+  worldCharacterEditor?.refresh();
 }
 
 function emptyCharacterProfile() {
@@ -3038,10 +3036,10 @@ function profileFromForm() {
   return projectEditorProfile(characterEditorDraft);
 }
 
-function populateCharacterForm(character, readOnly = false) {
+function populateCharacterForm(character, readOnly = false, context = worldCharacterEditor ? "world-draft" : "campaign-main") {
   characterModalWorkingCharacter = copyJsonValue(character);
-  characterEditorDraft = createEditorDraft(characterModalScope === "campaign" ? "campaign-main" : "world-draft", character);
-  elements.characterDialog.querySelectorAll(".character-advanced-disclosure").forEach((disclosure) => { disclosure.open = false; });
+  characterEditorDraft = createEditorDraft(context, character);
+  elements.characterForm.querySelectorAll(".character-advanced-disclosure").forEach((disclosure) => { disclosure.open = false; });
   elements.characterName.value = String(character.name || "");
   elements.characterGuidance.value = String(character.characterText || "");
   elements.characterGuidanceSource.classList.toggle("hidden", !elements.characterGuidance.value.trim());
@@ -3061,24 +3059,26 @@ function populateCharacterForm(character, readOnly = false) {
 
 function setCharacterModalControls(readOnly, busy = false) {
   characterModalBusy = busy;
-  elements.characterDialog.dataset.readOnly = String(readOnly);
+  const dialog = characterFormDialog();
+  dialog.dataset.readOnly = String(readOnly);
   for (const control of [elements.characterName, elements.addCharacterStat, elements.addCharacterTracker, elements.characterCampaignUse, elements.characterStartingCastDefault, elements.characterAlwaysInContext]) {
     control.disabled = readOnly || busy;
   }
-  const organizationAvailable = !suggestionApply && (characterModalScope === "campaign" || worldAuthorMode === "edit");
+  worldCharacterEditor?.setDisabled(readOnly || busy);
+  const organizationAvailable = !suggestionApply && (!worldCharacterEditor || worldAuthorMode === "edit");
   elements.organizeCharacterProfile.disabled = readOnly || busy || !organizationAvailable;
-  elements.organizeCharacterProfile.classList.toggle("hidden", characterModalScope === "world" && !organizationAvailable);
-  elements.characterDialog.querySelectorAll("[data-character-profile-path]").forEach((control) => {
+  elements.organizeCharacterProfile.classList.toggle("hidden", Boolean(worldCharacterEditor) && !organizationAvailable);
+  dialog.querySelectorAll("[data-character-profile-path]").forEach((control) => {
     control.disabled = readOnly || busy;
   });
-  elements.characterDialog.querySelectorAll(".character-edit-row input, .character-edit-row textarea, .character-row-remove").forEach((control) => {
+  dialog.querySelectorAll(".character-edit-row input, .character-edit-row textarea, .character-row-remove").forEach((control) => {
     control.disabled = readOnly || busy;
   });
-  elements.characterDialog.querySelectorAll("details > summary").forEach((summary) => {
+  dialog.querySelectorAll("details > summary").forEach((summary) => {
     summary.setAttribute("aria-disabled", String(busy));
     summary.tabIndex = busy ? -1 : 0;
   });
-  elements.characterGeneratorPrompt.disabled = busy || characterModalScope === "campaign";
+  elements.characterGeneratorPrompt.disabled = busy || !worldCharacterEditor;
   elements.saveCharacter.disabled = readOnly || busy;
   elements.deleteCharacter.disabled = readOnly || busy;
   elements.cancelCharacter.disabled = busy;
@@ -3089,7 +3089,7 @@ function updateWorldCharacterDuplicateWarning() {
   const warning = elements.characterDuplicateWarning;
   if (!warning) return;
   const name = elements.characterName.value.trim().toLocaleLowerCase();
-  const duplicate = characterModalScope === "world" && name && worldAuthorWorkingContent
+  const duplicate = worldCharacterEditor && name && worldAuthorWorkingContent
     && playableCharactersFromContent(worldAuthorWorkingContent).some((character) => {
       if (character.id === editingCharacterId) return false;
       return [character.name, ...(character.profile?.identity?.aliases || [])]
@@ -3110,35 +3110,74 @@ function updateWorldAuthorCharacters(characters) {
 }
 
 let suggestionApply = null;
-function openCharacterDialog(characterId = "", preview = null, apply = null, preset = null) {
-  if (worldAuthorBusy || !elements.worldAuthorDialog.open || !worldAuthorWorkingContent) return;
-  const readOnly = false;
-  suggestionApply = apply;
-  const character = preview || (characterId
-    ? playableCharactersFromContent(worldAuthorWorkingContent).find((item) => item.id === characterId)
-    : null);
+/**
+ * Open the world character editor in #worldCharacterEditor. A new character takes its list's preset; a concept
+ * add opens with the AI generator focused; a cast suggestion is edited and handed back to `apply`.
+ */
+function openWorldCharacterEditor(characterId = null, { preset = null, concept = false, suggestion = null, apply = null } = {}) {
+  if (worldAuthorBusy || !elements.worldAuthorDialog.open || !worldAuthorWorkingContent || elements.worldCharacterEditor.open) return;
+  const roster = playableCharactersFromContent(worldAuthorWorkingContent);
+  const character = suggestion || (characterId ? roster.find((item) => item.id === characterId) : null);
   if (characterId && !character) {
     worldMessage("That character is no longer present in this world draft.", "error");
     return;
   }
+  worldCharacterEditor?.destroy();
+  suggestionApply = apply;
   editingCharacterId = character?.id || "";
-  characterModalScope = "world";
   setCampaignCharacterReviewLock();
-  elements.characterPlayableContext.hidden = false;
-  elements.characterWorldGuidanceHint.hidden = false;
   characterProfileOrganizationResult = null;
   elements.characterMechanics.querySelector(".character-mechanic-undo")?.remove();
   const initial = character || { id: "", name: "", characterText: "", rpgStats: [], defaultTriggers: [], source: { type: "world-library-editor" }, ...(preset || {}) };
-  worldCharacterPresentationCleanup?.();
   initial.id = initial.id || opaqueCharacterId();
-  elements.characterDialog.dataset.characterDraftId = initial.id;
+  const dialog = elements.worldCharacterEditor;
+  dialog.dataset.characterDraftId = initial.id;
   worldCharacterSession = createWorldFormSession(initial);
-  populateCharacterForm(initial, readOnly);
-  elements.characterUseLabel.hidden = Boolean(preview);
-  elements.characterCampaignUse.value = initial.campaignUse || "playable";
-  elements.characterStartingCastDefault.checked = initial.startingCastDefault !== false;
-  elements.characterAlwaysInContext.checked = initial.alwaysInContext === true;
-  updateCharacterUseControls();
+  worldCharacterMechanicsRecovery = false;
+  populateCharacterForm(initial, false, "world-draft");
+  // A refinement belongs to this editor session and world selection only.
+  let editorSession = null;
+  const editorOwner = worldSelectionEpoch;
+  const isCurrentGeneration = () => dialog.open && editDialogSessions.get(dialog) === editorSession && worldSelectionEpoch === editorOwner;
+  worldCharacterEditor = mountWorldCharacterEditor(dialog, worldCharacterSession, {
+    form: elements.characterForm,
+    characters: roster,
+    characterId: suggestion ? "" : editingCharacterId,
+    detailed: Boolean(character),
+    state: () => ({
+      destination: suggestionApply ? "World draft: cast suggestion" : `World draft: ${elements.worldTitle.value || "Untitled world"}`,
+      status: elements.characterStatus.textContent || "Changes not applied to world draft",
+      dirty: Boolean(editDialogSessions.get(dialog)?.editSession.isDirty(modalFormSnapshot(dialog))),
+      busy: characterModalBusy, readOnly: dialog.dataset.readOnly === "true",
+      values: characterEditorDraft?.values ?? {},
+      errorPaths: worldCharacterInvalidControl ? [worldCharacterInvalidControl.dataset.characterProfilePath || "rpgStats"] : [],
+      mechanicsRecovery: worldCharacterMechanicsRecovery
+    }),
+    flush: captureWorldCharacterForm,
+    onInput: () => {
+      worldCharacterInvalidControl?.removeAttribute("aria-invalid");
+      worldCharacterInvalidControl = null;
+      captureWorldCharacterForm();
+    },
+    onPlacementChange: updateCharacterUseControls,
+    onSave: () => saveCharacterFromModal({ preventDefault() {} }),
+    onCancel: async () => await dismissEditDialog(dialog) === "dismissed",
+    refine: {
+      available: !suggestionApply && Boolean(configuredDefaultTextProvider()),
+      unavailableText: "To refine with AI, choose a default text provider and model in Provider Setup.",
+      current: () => playableCharacterSchema.parse(characterFromForm({ forRefinement: true })),
+      generate: async (section, current, instruction, signal) => {
+        const progressKey = `character-refine:${opaqueCharacterId()}`;
+        const result = await characterApi.worlds.generateCharacterPreview(sectionRefineRequest(worldContentFromForm(), current, section, instruction, progressKey), signal);
+        if (!isCurrentGeneration()) throw new Error("Character editor closed.");
+        return result.character;
+      },
+      apply: (next) => { if (isCurrentGeneration()) { populateCharacterForm(next, false); worldCharacterEditor?.refresh(); } }
+    }
+  });
+  elements.characterPlayableContext.hidden = true;
+  elements.characterWorldGuidanceHint.hidden = false;
+  elements.characterWorldGuidanceHint.textContent = "A name is required. Everything else is optional.";
   updateWorldCharacterDuplicateWarning();
   elements.characterGeneratorPrompt.value = "";
   elements.characterGenerator.open = false;
@@ -3146,35 +3185,18 @@ function openCharacterDialog(characterId = "", preview = null, apply = null, pre
   elements.characterDialogDescription.textContent = character
     ? "Update this character in the world authoring form."
     : "Create a character for this world authoring form.";
-  elements.saveCharacter.textContent = preview ? "Apply to suggestion" : "Apply to world draft";
-  if (preview) elements.characterSupportingOptions.hidden = true;
-  elements.saveCharacter.classList.toggle("hidden", readOnly);
-  elements.deleteCharacter.classList.toggle("hidden", !character || readOnly || Boolean(preview));
-  elements.cancelCharacter.textContent = readOnly ? "Close" : "Cancel";
+  elements.deleteCharacter.classList.toggle("hidden", !character || Boolean(suggestion));
   elements.characterMechanicsFields.classList.remove("hidden");
-  elements.characterMechanics.classList.toggle("hidden", elements.characterCampaignUse.value === "supporting");
-  elements.characterDialog.querySelector(".eyebrow").textContent = "World Library";
+  elements.characterForm.querySelector(".eyebrow").textContent = "World Library";
   setCharacterStatus();
-  setCharacterModalControls(readOnly);
-  updateCharacterGeneratorAvailability();
-  elements.characterGenerator.open = false;
-  openEditDialog(elements.characterDialog);
-  mountWorldCharacterPresentation(Boolean(character), readOnly);
-  if (elements.characterGenerator.open) elements.characterGeneratorPrompt.focus();
-  else if (!readOnly) elements.characterName.focus();
-}
-
-/**
- * Open the world character editor. A new character takes its list's preset; a concept add opens
- * with the AI generator focused. Until the world editor leaves the shared dialog, this delegates
- * to the world-mode character dialog.
- */
-function openWorldCharacterEditor(characterId = null, { preset = null, concept = false, suggestion = null, apply = null } = {}) {
-  const fresh = !characterId && !suggestion;
-  openCharacterDialog(characterId || "", suggestion, apply, fresh ? preset : null);
-  if (!fresh || !concept || !elements.characterDialog.open || !updateCharacterGeneratorAvailability()) return;
-  elements.characterGenerator.open = true;
-  elements.characterGeneratorPrompt.focus();
+  setCharacterModalControls(false);
+  updateCharacterUseControls();
+  openEditDialog(dialog);
+  editorSession = editDialogSessions.get(dialog);
+  if (concept && updateCharacterGeneratorAvailability()) {
+    elements.characterGenerator.open = true;
+    elements.characterGeneratorPrompt.focus();
+  } else elements.characterName.focus();
 }
 
 function addWorldRosterCharacter({ option, preset }) {
@@ -3198,166 +3220,33 @@ function openWorldCastSuggestions() {
   });
 }
 
+/** Character use and starting-cast fields: the world editor's list placement, else the campaign form's own controls. */
+function characterUseFromForm() {
+  if (worldCharacterEditor) return worldCharacterEditor.fields();
+  return { campaignUse: elements.characterCampaignUse.value, startingCastDefault: elements.characterStartingCastDefault.checked, alwaysInContext: elements.characterAlwaysInContext.checked };
+}
+
 /** Capture raw values before any presentation transition, without validation. */
 function captureWorldCharacterForm() {
-  if (!worldCharacterSession || !characterEditorDraft) return;
+  if (!worldCharacterSession || !characterEditorDraft || !worldCharacterEditor) return;
   profileFromForm();
   const rows = (kind) => [...(kind === "stat" ? elements.characterStats : elements.characterTrackers).querySelectorAll(".character-edit-row")].map(row => {
     row.dataset.worldRowId ||= opaqueCharacterId();
     return { rowId: row.dataset.worldRowId, ...Object.fromEntries([...row.querySelectorAll("[data-character-field]")].map(control => [control.dataset.characterField, control.value])), original: characterRowOriginals.get(row) || null };
   });
+  const use = worldCharacterEditor.fields();
   worldCharacterSession.capture({ profileDraft: characterEditorDraft, name: elements.characterName.value, guidance: elements.characterGuidance.value,
-    campaignUse: elements.characterCampaignUse.value, startingCastDefault: elements.characterStartingCastDefault.checked,
-    alwaysInContext: elements.characterAlwaysInContext.checked, statRows: rows("stat"), trackerRows: rows("tracker") });
+    campaignUse: use.campaignUse, startingCastDefault: use.startingCastDefault,
+    alwaysInContext: use.alwaysInContext, statRows: rows("stat"), trackerRows: rows("tracker") });
 }
 
-function mountWorldCharacterPresentation(detailed, readOnly) {
-  worldCharacterMechanicsRecovery = false;
-  const form = elements.characterForm;
-  const storage = document.createElement("div"); storage.className = "character-presentation-storage";
-  while (form.firstChild) storage.append(form.firstChild);
-  form.append(storage);
-  const origins = new Map();
-  const move = (node, destination) => { const marker = document.createComment("world-character-control"); node.before(marker); origins.set(node, marker); destination.append(node); };
-  const sections = new Map(summarizeEditorSections("world-draft", characterEditorDraft.values, []).map(section => {
-    const node = document.createElement("div"); node.dataset.worldEditorSection = section.id; node.hidden = true; form.append(node); return [section.id, node];
-  }));
-  for (const control of form.querySelectorAll("[data-character-profile-path]")) {
-    const section = editorSectionForPath(control.dataset.characterProfilePath, "world-draft");
-    if (section && sections.has(section)) move(control.closest("label"), sections.get(section));
-  }
-  move(elements.characterUseLabel, sections.get("overview"));
-  const supporting = document.createElement("details"), supportingSummary = document.createElement("summary"); supportingSummary.textContent = "Supporting character options";
-  supporting.append(supportingSummary); supporting.hidden = elements.characterCampaignUse.value === "playable"; sections.get("overview").append(supporting); move(elements.characterSupportingOptions, supporting);
-  move(elements.characterMechanics, sections.get("mechanics"));
-  move(elements.characterImportedGuidance, sections.get("notes"));
-  move(elements.characterGenerator, sections.get("overview"));
-  move(elements.characterGeneratorUnavailable, sections.get("overview"));
-  move(elements.characterStatus, sections.get("overview"));
-  move(elements.deleteCharacter, sections.get("overview"));
-  move(elements.characterWorldGuidanceHint, sections.get("overview"));
-  elements.characterStatus.removeAttribute("role"); elements.characterStatus.removeAttribute("aria-live");
-  let presentation;
-  const port = {
-    flush: captureWorldCharacterForm,
-    snapshot() {
-      const state = editDialogSessions.get(elements.characterDialog);
-      const errors = worldCharacterInvalidControl ? [worldCharacterInvalidControl.dataset.characterProfilePath || "rpgStats"] : [];
-      return { name: elements.characterName.value, destination: suggestionApply ? "World draft: cast suggestion" : `World draft: ${elements.worldTitle.value || "Untitled world"}`,
-        status: elements.characterStatus.textContent || "Changes not applied to world draft", dirty: Boolean(state?.editSession.isDirty(modalFormSnapshot(elements.characterDialog))),
-        busy: characterModalBusy, locked: false, readOnly: elements.characterDialog.dataset.readOnly === "true",
-        sections: summarizeEditorSections("world-draft", characterEditorDraft.values, errors, { statistics: elements.characterStats.children.length, trackers: elements.characterTrackers.children.length }).filter(section => section.id !== "mechanics" || elements.characterCampaignUse.value !== "supporting" || worldCharacterMechanicsRecovery) };
-    },
-    async commit() {
-      const applied = await saveCharacterFromModal({ preventDefault() {} });
-      if (!applied && worldCharacterInvalidControl) {
-        const control = worldCharacterInvalidControl;
-        requestAnimationFrame(() => { if (elements.characterDialog.open && control.isConnected) worldCharacterPresentation?.reveal?.(editorSectionForPath(control.dataset.characterProfilePath || "", "world-draft") || "mechanics", control); });
-      }
-      return applied ? "applied" : "blocked";
-    },
-    async requestClose() { return await dismissEditDialog(elements.characterDialog) === "dismissed"; }
-  };
-  const attachActionIds = () => {
-    elements.saveCharacter.id = "legacySaveCharacter"; elements.cancelCharacter.id = "legacyCancelCharacter";
-    const root = form.querySelector(".character-workspace, .character-quick-create");
-    const buttons = [...root.querySelectorAll("footer button")];
-    if (suggestionApply) buttons.find(button => button.classList.contains("primary"))?.replaceChildren(document.createTextNode("Apply to suggestion"));
-    buttons.find(button => button.classList.contains("primary"))?.setAttribute("id", "saveCharacter");
-    buttons.find(button => button.textContent === "Cancel")?.setAttribute("id", "cancelCharacter");
-  };
-  const showDetailed = () => {
-    presentation?.dispose();
-    presentation = mountCharacterWorkspace(form, port, { sections, preview() {
-      const preview = document.createElement("div");
-      for (const field of WORLD_PROFILE_FIELDS) { const value = elements[field.world.id].value; if (!value.trim()) continue; const p = document.createElement("p"); p.textContent = `${field.world.label}: ${value}`; preview.append(p); }
-      return preview;
-    } });
-    worldCharacterPresentation = presentation; attachActionIds();
-  };
-  let quickFields = null;
-  if (detailed) showDetailed();
-  else {
-    quickFields = document.createElement("div"); form.append(quickFields);
-    const quickOrigins = new Map();
-    for (const node of [elements.characterName.closest("label"), elements.characterUseLabel, elements.characterRole.closest("label"), elements.characterPersonality.closest("label"), supporting, elements.characterGeneratorUnavailable, elements.characterWorldGuidanceHint, elements.characterStatus]) {
-      const marker = document.createComment("quick-world-control"); node.before(marker); quickOrigins.set(node, marker); quickFields.append(node);
-    }
-    const extra = document.createElement("p"); extra.className = "field-note"; extra.dataset.quickCharacterAdditional = ""; extra.hidden = true; quickFields.append(extra);
-    const continueDetailed = () => {
-      presentation.dispose(); for (const [node, marker] of quickOrigins) marker.replaceWith(node); quickFields.remove(); quickFields = null; showDetailed();
-    };
-    presentation = mountQuickCharacterCreate(form, { context: "world-draft", port, fields: quickFields, aiTools: elements.characterGenerator, onContinue: continueDetailed });
-    worldCharacterPresentation = presentation; attachActionIds();
-  }
-  // A section owns its proposal only while it is visible in this dialog session.
-  const refinementSession = editDialogSessions.get(elements.characterDialog);
-  const refinementOwner = worldSelectionEpoch;
-  const isCurrentGeneration = () => elements.characterDialog.open && editDialogSessions.get(elements.characterDialog) === refinementSession && worldSelectionEpoch === refinementOwner;
-  const refinements = new Map();
-  for (const section of ["identity", "story", "appearance"]) {
-    const stage = sections.get(section === "story" ? "personality" : section);
-    const host = document.createElement("div"); host.dataset.refinePanel = section; stage.append(host);
-    const entry = { host, stage, panel: null, visible: false }; refinements.set(section, entry);
-  }
-  const resetRefinement = (section) => {
-    const entry = refinements.get(section); entry.panel?.dispose(); entry.panel = null; entry.host.replaceChildren();
-    if (!entry.visible) return;
-    entry.panel = mountSectionRefine(entry.host, {
-      section, current: () => playableCharacterSchema.parse(characterFromForm({ forRefinement: true })),
-      available: !readOnly && !suggestionApply && Boolean(configuredDefaultTextProvider()),
-      unavailableText: "To refine with AI, choose a default text provider and model in Provider Setup.",
-      generate: async (current, instruction, signal) => {
-        const progressKey = `character-refine:${opaqueCharacterId()}`;
-        const result = await characterApi.worlds.generateCharacterPreview(sectionRefineRequest(worldContentFromForm(), current, section, instruction, progressKey), signal);
-        if (!isCurrentGeneration()) throw new Error("Character editor closed.");
-        return result.character;
-      },
-      onApply: next => { if (isCurrentGeneration()) { populateCharacterForm(next, false); worldCharacterPresentation?.refresh?.(); } }
-    });
-  };
-  const syncRefinements = () => {
-    for (const [section, entry] of refinements) {
-      const visible = !entry.stage.hidden;
-      if (entry.visible !== visible) { entry.visible = visible; resetRefinement(section); }
-    }
-  };
-  const refinementObserver = new MutationObserver(syncRefinements);
-  for (const entry of refinements.values()) refinementObserver.observe(entry.stage, { attributes: true, attributeFilter: ["hidden"] });
-  syncRefinements();
-  const captureInput = (event) => {
-    if (event.target.closest(".character-workspace-narrow")) return;
-    if (!event.target.closest("[data-refine-panel]")) for (const section of refinements.keys()) resetRefinement(section);
-    worldCharacterInvalidControl?.removeAttribute("aria-invalid");
-    worldCharacterInvalidControl = null;
-    captureWorldCharacterForm();
-    worldCharacterPresentation?.refresh?.();
-  };
-  form.addEventListener("input", captureInput);
-  worldCharacterPresentationCleanup = () => {
-    refinementObserver.disconnect();
-    for (const entry of refinements.values()) { entry.panel?.dispose(); entry.host.remove(); }
-    presentation?.dispose(); worldCharacterPresentation = null;
-    form.removeEventListener("input", captureInput);
-    quickFields?.remove();
-    for (const [node, marker] of origins) marker.replaceWith(node);
-    for (const node of sections.values()) node.remove();
-    while (storage.firstChild) form.append(storage.firstChild); storage.remove();
-    elements.saveCharacter.id = "saveCharacter"; elements.cancelCharacter.id = "cancelCharacter";
-    elements.characterStatus.setAttribute("role", "status"); elements.characterStatus.setAttribute("aria-live", "polite");
-    worldCharacterInvalidControl = null; worldCharacterPresentationCleanup = null;
-  };
-}
-
+/** Mechanics show only for Can start as characters; hidden mechanics are kept, and a mechanics error reveals them. */
 function updateCharacterUseControls() {
-  const supporting = elements.characterCampaignUse.value === "supporting";
-  elements.characterSupportingOptions.hidden = elements.characterCampaignUse.value === "playable";
-  const supportingDisclosure = elements.characterSupportingOptions.closest("details");
-  if (supportingDisclosure) supportingDisclosure.hidden = elements.characterCampaignUse.value === "playable";
-  elements.characterPlayableContext.textContent = supporting ? "Supporting character · Available as a campaign companion." : elements.characterCampaignUse.value === "both" ? "Both · Available as a main character or companion." : "Playable character · Available as a main character.";
+  if (!worldCharacterEditor) return;
+  const supporting = worldCharacterEditor.fields().campaignUse === "supporting";
   elements.characterMechanics.classList.toggle("hidden", supporting && !worldCharacterMechanicsRecovery);
-  elements.characterWorldGuidanceHint.textContent = supporting ? "A name is required. Story details are optional." : "Start with a name and at least one story detail. Everything else is optional.";
   updateCharacterGeneratorAvailability();
+  worldCharacterEditor.refresh();
 }
 
 function characterMechanicsFormValues(kind) {
@@ -3369,7 +3258,7 @@ function characterMechanicsFormValues(kind) {
 function characterMechanicsFromForm(kind, characterId, original) {
   // Preserve untouched hidden mechanics exactly, including imported extensions.
   // Edits made before switching use still belong to the current draft.
-  if (elements.characterCampaignUse.value === "supporting"
+  if (characterUseFromForm().campaignUse === "supporting"
     && characterMechanicsFormValues(kind) === characterMechanicsInitialValues.get(kind)) return copyJsonValue(original || []);
   return characterRowsFromForm(kind, characterId);
 }
@@ -3416,31 +3305,32 @@ function characterFromForm({ forOrganization = false, forRefinement = false } = 
   const characterText = elements.characterGuidance.value.trim();
   const profile = profileFromForm();
   if (!name) {
-    const error = new Error("Enter a character name. Saving also needs at least one story detail, such as a role or background.");
+    const error = new Error("Enter a character name.");
     error.control = elements.characterName;
     throw error;
   }
-  if (!forRefinement && (forOrganization || characterModalScope !== "campaign" && elements.characterCampaignUse.value !== "supporting") && !profileHasGuidance(profile) && !characterText && !(forOrganization && String(profile.unclassifiedNotes || "").trim())) {
-    const error = new Error(forOrganization
-      ? "Add notes, imported source guidance, or story details to organize."
-      : "Add at least one story detail, such as a role or background, before saving.");
-    error.control = forOrganization ? elements.characterUnclassifiedNotes : elements.characterRole;
+  // A name-only character saves; the world editor warns on a thin Can start as profile instead.
+  if (forOrganization && !profileHasGuidance(profile) && !characterText && !String(profile.unclassifiedNotes || "").trim()) {
+    const error = new Error("Add notes, imported source guidance, or story details to organize.");
+    error.control = elements.characterUnclassifiedNotes;
     throw error;
   }
   const base = characterModalWorkingCharacter || {};
   const id = String(base.id || opaqueCharacterId());
+  const use = characterUseFromForm();
+  // Write a placement field only for a new character, when the entry already has it, or when it differs from the default.
   return {
     ...base,
     id,
     name,
     characterText,
     profile,
-    ...(!editingCharacterId || base.campaignUse !== undefined || elements.characterCampaignUse.value !== "playable"
-      ? { campaignUse: elements.characterCampaignUse.value } : {}),
-    ...(!editingCharacterId || base.startingCastDefault !== undefined || !elements.characterStartingCastDefault.checked
-      ? { startingCastDefault: elements.characterStartingCastDefault.checked } : {}),
-    ...(!editingCharacterId || base.alwaysInContext !== undefined || elements.characterAlwaysInContext.checked
-      ? { alwaysInContext: elements.characterAlwaysInContext.checked } : {}),
+    ...(!editingCharacterId || base.campaignUse !== undefined || use.campaignUse !== "playable"
+      ? { campaignUse: use.campaignUse } : {}),
+    ...(!editingCharacterId || base.startingCastDefault !== undefined || !use.startingCastDefault
+      ? { startingCastDefault: use.startingCastDefault } : {}),
+    ...(!editingCharacterId || base.alwaysInContext !== undefined || use.alwaysInContext
+      ? { alwaysInContext: use.alwaysInContext } : {}),
     rpgStats: characterMechanicsFromForm("stat", id, base.rpgStats),
     defaultTriggers: characterMechanicsFromForm("tracker", id, base.defaultTriggers),
     source: base.source && typeof base.source === "object" ? base.source : {}
@@ -3607,8 +3497,8 @@ async function selectWorld(worldId, selectionOptions = {}) {
   const committedAuthorRefresh = selectionOptions.committedAuthorSession
     && editDialogSessions.get(elements.worldAuthorDialog) === selectionOptions.committedAuthorSession
     && worldAuthorBusy;
-  if (elements.characterDialog.open && characterModalScope === "world" && !committedAuthorRefresh) {
-    if (await dismissEditDialog(elements.characterDialog) !== "dismissed") return;
+  if (elements.worldCharacterEditor.open && !committedAuthorRefresh) {
+    if (await dismissEditDialog(elements.worldCharacterEditor) !== "dismissed") return;
   }
   if (elements.worldAuthorDialog.open && !committedAuthorRefresh) {
     const dismissal = await dismissEditDialog(elements.worldAuthorDialog);
@@ -4332,7 +4222,7 @@ function characterAdmissionError(error) {
 }
 
 async function generateCharacterFromPrompt() {
-  if ((worldAuthorBusy && characterModalScope === "world") || !worldAuthorWorkingContent || characterModalBusy) return;
+  if (!worldCharacterEditor || worldAuthorBusy || !worldAuthorWorkingContent || characterModalBusy) return;
   const prompt = elements.characterGeneratorPrompt.value.trim();
   if (!prompt) {
     setCharacterStatus("Describe the character you want the default text model to create.", "error");
@@ -4344,12 +4234,12 @@ async function generateCharacterFromPrompt() {
     setCharacterStatus("Configure an enabled default text provider and model before generating a character.", "error");
     return;
   }
-  const hasAuthoredContent = [...elements.characterDialog.querySelectorAll("input:not([type=checkbox]):not([type=hidden]), textarea")]
+  const hasAuthoredContent = [...elements.characterForm.querySelectorAll("input:not([type=checkbox]):not([type=radio]):not([type=hidden]), textarea")]
     .some((control) => control !== elements.characterGeneratorPrompt && String(control.value || "").trim());
   if (hasAuthoredContent && !window.confirm("Replace the current character fields with an AI draft? Your current entries will be replaced. Nothing is saved until you apply the draft.")) return;
-  const generationSession = editDialogSessions.get(elements.characterDialog);
+  const generationSession = editDialogSessions.get(elements.worldCharacterEditor);
   const generationOwner = worldSelectionEpoch;
-  const isCurrentGeneration = () => elements.characterDialog.open && editDialogSessions.get(elements.characterDialog) === generationSession && worldSelectionEpoch === generationOwner;
+  const isCurrentGeneration = () => elements.worldCharacterEditor.open && editDialogSessions.get(elements.worldCharacterEditor) === generationSession && worldSelectionEpoch === generationOwner;
   const previousName = elements.characterName.value;
   const previousGuidance = elements.characterGuidance.value;
   const previousProfile = profileFromForm();
@@ -4357,7 +4247,7 @@ async function generateCharacterFromPrompt() {
   setCharacterStatus("Generating a complete character from the current world draft…");
   try {
     const result = await characterApi.worlds.generateCharacterPreview({
-      content: worldContentFromForm(), prompt, ...(elements.characterCampaignUse.value === "supporting" ? { campaignUse: "supporting" } : {}),
+      content: worldContentFromForm(), prompt, ...(characterUseFromForm().campaignUse === "supporting" ? { campaignUse: "supporting" } : {}),
       ...(editingCharacterId ? { characterId: editingCharacterId } : {})
     });
     if (!isCurrentGeneration()) return;
@@ -4369,7 +4259,7 @@ async function generateCharacterFromPrompt() {
     const merged = {
       ...base,
       ...candidate,
-      ...(elements.characterCampaignUse.value === "supporting" ? { rpgStats: base.rpgStats || [], defaultTriggers: base.defaultTriggers || [] } : {}),
+      ...(characterUseFromForm().campaignUse === "supporting" ? { rpgStats: base.rpgStats || [], defaultTriggers: base.defaultTriggers || [] } : {}),
       id: editingCharacterId || String(base.id || opaqueCharacterId()),
       ...(editingCharacterId ? { source: base.source, campaignUse: base.campaignUse, startingCastDefault: base.startingCastDefault, alwaysInContext: base.alwaysInContext } : {})
     };
@@ -4386,7 +4276,7 @@ async function generateCharacterFromPrompt() {
     }
     setCharacterStatus(characterAdmissionError(error), "error");
   } finally {
-    if (isCurrentGeneration()) { setCharacterModalControls(false, false); worldCharacterPresentation?.refresh?.(); }
+    if (isCurrentGeneration()) { setCharacterModalControls(false, false); worldCharacterEditor?.refresh(); }
   }
 }
 
@@ -4429,7 +4319,7 @@ function renderCharacterProfileReview(result) {
 }
 
 async function organizeCharacterProfile() {
-  if ((worldAuthorBusy && characterModalScope === "world") || characterModalBusy) return;
+  if ((worldAuthorBusy && worldCharacterEditor) || characterModalBusy) return;
   let character;
   try {
     character = characterFromForm({ forOrganization: true });
@@ -4439,7 +4329,7 @@ async function organizeCharacterProfile() {
     worldCharacterInvalidControl = control;
     if (control instanceof HTMLElement) {
       control.setAttribute("aria-invalid", "true");
-      worldCharacterPresentation?.reveal?.(editorSectionForPath(control.dataset.characterProfilePath || "", "world-draft") || "mechanics", control);
+      worldCharacterEditor?.reveal(worldEditorSectionForPath(control.dataset.characterProfilePath || "") || "mechanics", control);
     }
     if (control instanceof HTMLElement) {
       const disclosure = control.closest("details");
@@ -4449,7 +4339,7 @@ async function organizeCharacterProfile() {
     }
     return;
   }
-  const campaignScope = characterModalScope === "campaign";
+  const campaignScope = !worldCharacterEditor;
   if (campaignScope ? !selectedCampaign : !selectedWorld) return;
   const expectedRevision = campaignScope ? campaignCharacterProfileRevision : selectedWorld.draftRevision;
   const campaignId = campaignScope ? selectedCampaign.id : null;
@@ -4481,9 +4371,10 @@ async function organizeCharacterProfile() {
 }
 
 async function applyCharacterProfileReview() {
-  if ((worldAuthorBusy && characterModalScope === "world") || !characterProfileOrganizationResult
-    || (characterModalScope === "campaign" && (campaignCharacterLocked || characterModalBusy || campaignCharacterController?.draft.conflict))) return;
-  if (characterModalScope === "campaign") {
+  const campaignScope = !worldCharacterEditor;
+  if ((worldAuthorBusy && !campaignScope) || !characterProfileOrganizationResult
+    || (campaignScope && (campaignCharacterLocked || characterModalBusy || campaignCharacterController?.draft.conflict))) return;
+  if (campaignScope) {
     const controller = campaignCharacterController;
     const campaignId = selectedCampaign?.id;
     const proposal = characterProfileOrganizationResult;
@@ -4532,7 +4423,7 @@ function campaignCharacterGenerationLocked(status) {
 
 function setCampaignCharacterReviewLock(force = false) {
   if (!elements.applyCharacterProfileReview) return;
-  const locked = force || (characterModalScope === "campaign" && (campaignCharacterLocked || Boolean(campaignCharacterController?.draft.conflict)));
+  const locked = force || (!worldCharacterEditor && (campaignCharacterLocked || Boolean(campaignCharacterController?.draft.conflict)));
   elements.applyCharacterProfileReview.disabled = locked;
   elements.applyCharacterProfileReview.title = locked ? "Finish or resolve generation and profile conflicts before applying proposals." : "";
   if (elements.characterReviewLockNotice) elements.characterReviewLockNotice.textContent = locked
@@ -4573,7 +4464,6 @@ async function openCampaignCharacterDialog() {
       characterApi.generation.syncStatus(campaignId)
     ]);
     if (openEpoch !== campaignCharacterOpenEpoch || selectedCampaign?.id !== campaignId || elements.characterDialog.open) return;
-    characterModalScope = "campaign";
     campaignCharacterProfileRevision = result.revision;
     editingCharacterId = result.characterId || "";
     characterProfileOrganizationResult = null;
@@ -4681,11 +4571,20 @@ async function openCampaignCharacterDialog() {
 
 async function saveCharacterFromModal(event) {
   event.preventDefault();
-  if ((worldAuthorBusy && characterModalScope === "world") || characterModalBusy || !elements.characterDialog.open) return false;
-  if (characterModalScope === "campaign") { await campaignCharacterController?.save(); return; }
+  if (!worldCharacterEditor) {
+    if (characterModalBusy || !elements.characterDialog.open) return false;
+    await campaignCharacterController?.save(); return;
+  }
+  if (worldAuthorBusy || characterModalBusy || !elements.worldCharacterEditor.open) return false;
   let character;
   try {
     character = characterFromForm();
+    const duplicate = worldCharacterEditor.duplicateOf(character.name);
+    if (duplicate) {
+      const error = new Error(duplicateNameMessage(duplicate));
+      error.control = elements.characterName;
+      throw error;
+    }
     if (worldCharacterSession) {
       captureWorldCharacterForm();
       const projected = worldCharacterSession.projectForCommit();
@@ -4702,7 +4601,7 @@ async function saveCharacterFromModal(event) {
     }
     if (control instanceof HTMLElement) {
       control.setAttribute("aria-invalid", "true");
-      worldCharacterPresentation?.reveal?.(editorSectionForPath(control.dataset.characterProfilePath || "", "world-draft") || "mechanics", control);
+      worldCharacterEditor.reveal(worldEditorSectionForPath(control.dataset.characterProfilePath || "") || "mechanics", control);
     }
     if (control instanceof HTMLElement) {
       const disclosure = control.closest("details");
@@ -4717,7 +4616,7 @@ async function saveCharacterFromModal(event) {
     suggestionApply(character);
     worldCharacterSession?.markApplied(character);
     characterDialogClosedAt = performance.now();
-    elements.characterDialog.close("saved");
+    elements.worldCharacterEditor.close("saved");
     return true;
   }
   const roster = playableCharactersFromContent(worldAuthorWorkingContent).map((item) => copyJsonValue(item));
@@ -4740,10 +4639,10 @@ async function saveCharacterFromModal(event) {
   updateWorldAuthorCharacters(roster);
   worldCharacterSession?.markApplied(character);
   characterDialogClosedAt = performance.now();
-  elements.characterDialog.close("saved");
+  elements.worldCharacterEditor.close("saved");
   setWorldAuthorStatus(`${character.name} ${editingCharacterId ? "updated" : "added"}. Save the world form to persist this change.`, "success");
   requestAnimationFrame(() => {
-    if (!elements.worldAuthorDialog.open || elements.characterDialog.open) return;
+    if (!elements.worldAuthorDialog.open || elements.worldCharacterEditor.open) return;
     const row = [...elements.playableCharacterRoster.querySelectorAll("[data-character-id]")].find(node => node.dataset.characterId === character.id);
     const disclosure = row?.closest("details");
     if (disclosure && !disclosure.open) disclosure.open = true;
@@ -4757,7 +4656,7 @@ async function saveCharacterFromModal(event) {
 }
 
 async function deleteCharacterFromModal() {
-  if ((worldAuthorBusy && characterModalScope === "world") || !worldAuthorWorkingContent || !editingCharacterId || characterModalBusy) return;
+  if (!worldCharacterEditor || worldAuthorBusy || !worldAuthorWorkingContent || !editingCharacterId || characterModalBusy) return;
   const name = elements.characterName.value.trim() || "this character";
   if (!window.confirm(`Delete “${name}” from the current draft? Published versions and existing campaigns remain unchanged. Removing the last character makes this world unavailable for new campaigns until another character is added and published.`)) return;
   const roster = playableCharactersFromContent(worldAuthorWorkingContent).filter((item) => item.id !== editingCharacterId);
@@ -4772,7 +4671,7 @@ async function deleteCharacterFromModal() {
   });
   updateWorldAuthorCharacters(roster);
   elements.convertEntities.hidden = previewEntityConversions(worldAuthorWorkingContent.entities).length === 0;
-  elements.characterDialog.close("deleted");
+  elements.worldCharacterEditor.close("deleted");
   setWorldAuthorStatus(`${name} removed. Save the world form to persist this change.`, "success");
 }
 
@@ -8098,14 +7997,31 @@ elements.editCampaignCharacter.addEventListener("click", () => {
   if (castRosterAvailable) void campaignCastPanel.open(elements.editCampaignCharacter);
   else void openCampaignCharacterDialog();
 });
+elements.worldCharacterEditor.addEventListener("close", () => {
+  characterDialogClosedAt = performance.now();
+  // Destroying the editor returns the character form to #characterDialog for campaign mode.
+  worldCharacterEditor?.destroy();
+  worldCharacterEditor = null;
+  worldCharacterSession = null;
+  worldCharacterInvalidControl = null;
+  delete elements.worldCharacterEditor.dataset.characterDraftId;
+  suggestionApply = null;
+  editingCharacterId = "";
+  characterModalWorkingCharacter = null;
+  characterEditorDraft = null;
+  characterModalBusy = false;
+  characterProfileOrganizationResult = null;
+  setCharacterProfileOrganizationProgress(false);
+  elements.characterGenerator.open = false;
+  elements.characterGeneratorPrompt.value = "";
+  elements.characterStats.replaceChildren();
+  elements.characterTrackers.replaceChildren();
+  setCharacterStatus();
+});
 elements.characterDialog.addEventListener("close", () => {
   characterDialogClosedAt = performance.now();
-  worldCharacterPresentationCleanup?.();
   campaignCharacterPresentation?.dispose();
   campaignCharacterPresentation = null;
-  worldCharacterSession = null;
-  delete elements.characterDialog.dataset.characterDraftId;
-  suggestionApply = null;
   ++campaignCharacterOpenEpoch;
   ++campaignCharacterLockEpoch;
   elements.recheckCampaignCharacterGeneration.hidden = true;
@@ -8117,7 +8033,6 @@ elements.characterDialog.addEventListener("close", () => {
   characterModalWorkingCharacter = null;
   characterEditorDraft = null;
   characterModalBusy = false;
-  characterModalScope = "world";
   characterProfileOrganizationResult = null;
   setCharacterProfileOrganizationProgress(false);
   elements.characterGenerator.open = false;
@@ -8126,7 +8041,6 @@ elements.characterDialog.addEventListener("close", () => {
   elements.characterTrackers.replaceChildren();
   setCharacterStatus();
 });
-elements.characterCampaignUse.addEventListener("change", updateCharacterUseControls);
 elements.worldVersionSelect.addEventListener("change", () => {
   updateWorldVersionDeleteAvailability();
   loadWorldVersionPlayableCharacters().catch((error) => worldMessage(error.message || String(error), "error"));
@@ -8221,7 +8135,7 @@ elements.contextForm.addEventListener("submit", previewContext);
 elements.reindexMemory.addEventListener("click", rebuildMemory);
 elements.reindexEmbeddings.addEventListener("click", reindexSemanticRetrieval);
 window.addEventListener("beforeunload", (event) => {
-  const unsavedDialog = [elements.worldAuthorDialog, elements.characterDialog].some(dialog => dialog.open && editDialogSessions.get(dialog)?.editSession.isDirty(modalFormSnapshot(dialog)));
+  const unsavedDialog = [elements.worldAuthorDialog, elements.characterDialog, elements.worldCharacterEditor].some(dialog => dialog.open && editDialogSessions.get(dialog)?.editSession.isDirty(modalFormSnapshot(dialog)));
   if (!unsavedDialog && !campaignEditGuard.isDirty(campaignSettingsSnapshot())) return;
   event.preventDefault();
   event.returnValue = "";

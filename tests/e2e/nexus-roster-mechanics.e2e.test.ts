@@ -17,8 +17,8 @@ test("invalid retained mechanics remain reachable after switching to Supporting"
   const name = page.locator('#characterStats [data-character-field=name]');
   const value = page.locator('#characterStats [data-character-field=value]');
   await name.fill("Resolve"); await value.fill("100");
-  await sections.getByRole("button", { name: /^Overview ·/ }).click();
-  await page.locator("#characterCampaignUse").selectOption("supporting");
+  await sections.getByRole("button", { name: /^Identity ·/ }).click();
+  await page.locator("#worldCharacterStoryStarts").check(); await page.locator("#worldCharacterCanStartAs").uncheck();
   await expect(sections.getByRole("button", { name: /^Mechanics ·/ })).toHaveCount(0);
   await page.locator("#saveCharacter").click();
   await expect(value).toBeFocused();
@@ -31,7 +31,7 @@ test("invalid retained mechanics remain reachable after switching to Supporting"
   await value.press("End"); await value.press("5");
   await expect(value).toHaveValue("55");
   await page.locator("#saveCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.getByRole("button", { name: "Edit Recovering guide", exact: true })).toContainText("1 RPG stat");
   await page.getByRole("button", { name: "Edit Recovering guide", exact: true }).click();
   await expect(sections.getByRole("button", { name: /^Mechanics ·/ })).toHaveCount(0);
@@ -98,8 +98,8 @@ for (const count of [4, 1000]) test(`authored roster identities, filters and cap
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   if (count === 1000) {
     await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click(); await page.locator("#characterName").fill("Retained draft"); await page.locator("#characterRole").fill("Guide");
-    await page.locator("#saveCharacter").click(); await expect(page.locator("#characterDialog")).toBeVisible();
-    await expect(page.locator("#characterName")).toHaveValue("Retained draft"); await expect(page.locator(".character-quick-create").getByRole("status")).toContainText("full");
+    await page.locator("#saveCharacter").click(); await expect(page.locator("#worldCharacterEditor")).toBeVisible();
+    await expect(page.locator("#characterName")).toHaveValue("Retained draft"); await expect(page.locator(".character-quick-create > [role=status]")).toContainText("full");
   } else {
     await page.getByRole("button", { name: "Duplicate Same", exact: true }).first().click();
     // Person 2 is Both, so it has a row in Can start as and in Starts in the story.
@@ -150,7 +150,7 @@ for (const [list, trigger, preset] of [
   if (list === "availableToStory") await page.locator('[data-roster-list="availableToStory"] > summary').click();
   await page.locator(`#${trigger}`).click(); await page.locator(`#${trigger}Blank`).click();
   await page.locator("#characterName").fill("Preset Person"); await page.locator("#characterRole").fill("Guide");
-  await page.locator("#saveCharacter").click(); await expect(page.locator("#characterDialog")).toBeHidden();
+  await page.locator("#saveCharacter").click(); await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.locator(`[data-roster-list="${list}"]`)).toContainText("Preset Person");
   await page.locator("#saveWorldDraft").click();
   await expect.poll(() => api.writes.some(write => write.path.endsWith("/draft"))).toBe(true);

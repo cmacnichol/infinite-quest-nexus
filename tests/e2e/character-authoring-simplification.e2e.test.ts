@@ -26,7 +26,7 @@ for (const width of [1440, 390]) {
     const saved = await installManualWorld(page, width);
     await page.locator("#characterName").fill("Mira");
     await page.locator("#characterRole").fill("Guide");
-    const dialog = page.locator("#characterDialog");
+    const dialog = page.locator("#worldCharacterEditor");
     await section(page, "Mechanics");
     await dialog.locator("#characterMechanics").evaluate((node: HTMLDetailsElement) => { node.open = true; });
     await dialog.locator("#addCharacterStat").click();
@@ -43,13 +43,13 @@ for (const width of [1440, 390]) {
     }
     await dialog.locator("#characterStats [data-character-field=value]").fill("55");
     await dialog.locator("#characterTrackers [data-character-field=value]").fill("edited");
-    await section(page, "Overview");
-    await dialog.locator("#characterCampaignUse").selectOption("supporting");
+    await section(page, "Identity");
+    await dialog.locator("#worldCharacterStoryStarts").check(); await dialog.locator("#worldCharacterCanStartAs").uncheck();
     await expect(dialog.locator("#characterMechanics")).toBeHidden();
     await dialog.locator("#saveCharacter").click();
     await page.getByRole("button", { name: "Edit Mira", exact: true }).click();
-    await section(page, "Overview");
-    await dialog.locator("#characterCampaignUse").selectOption("playable");
+    await section(page, "Identity");
+    await dialog.locator("#worldCharacterCanStartAs").check(); await dialog.locator("#worldCharacterStoryNone").check();
     await section(page, "Mechanics");
     await dialog.locator("#characterMechanics").evaluate((node: HTMLDetailsElement) => { node.open = true; });
     await expect(dialog.locator("#characterStats [data-character-field=value]")).toHaveValue("55");
@@ -59,8 +59,8 @@ for (const width of [1440, 390]) {
       await dialog.locator("#characterTrackers [data-character-field=value]").scrollIntoViewIfNeeded();
       await page.screenshot({ path: screenshots ? `${screenshots}/tracker-${existing ? "edited" : "new"}-${width}.png` : info.outputPath("tracker.png") });
     }
-    await section(page, "Overview");
-    await dialog.locator("#characterCampaignUse").selectOption("supporting");
+    await section(page, "Identity");
+    await dialog.locator("#worldCharacterStoryStarts").check(); await dialog.locator("#worldCharacterCanStartAs").uncheck();
     await dialog.locator("#cancelCharacter").click();
     await page.locator("#saveWorldDraft").click();
     await expect.poll(() => saved.body).toBeTruthy();
@@ -116,7 +116,7 @@ for (const width of [1440, 390]) test(`legacy AI draft is a secondary creation t
   await page.locator("#worldTitle").fill("Fixture world");
   await page.locator('[data-world-author-step="character"]').click();
   await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
-  const dialog = page.locator("#characterDialog");
+  const dialog = page.locator("#worldCharacterEditor");
   const draftId = await dialog.getAttribute("data-character-draft-id");
   await expect(dialog.locator("#characterGenerator")).toHaveJSProperty("open", false);
   await dialog.locator("#characterGenerator > summary").click();
@@ -325,7 +325,7 @@ for (const existing of [false, true]) test(`Nexus Supporting generation preserve
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click(); await page.locator("#worldTitle").fill("Supporting test");
   await page.locator('[data-world-author-step="character"]').click(); await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
-  const dialog = page.locator("#characterDialog");
+  const dialog = page.locator("#worldCharacterEditor");
   if (existing) {
     await dialog.locator("#characterGenerator > summary").click();
     await dialog.locator("#characterGeneratorPrompt").fill("Initial guide");
@@ -334,7 +334,7 @@ for (const existing of [false, true]) test(`Nexus Supporting generation preserve
     await dialog.locator("#saveCharacter").click();
     await page.getByRole("button", { name: "Edit Mira" }).click();
   }
-  await dialog.locator("#characterCampaignUse").selectOption("supporting");
+  await dialog.locator("#worldCharacterStoryStarts").check(); await dialog.locator("#worldCharacterCanStartAs").uncheck();
   await dialog.locator("#characterGenerator").evaluate((node: HTMLDetailsElement) => { node.open = true; });
   await dialog.locator("#characterGeneratorPrompt").fill("A new guide");
   if (existing) page.once("dialog", confirm => confirm.accept());

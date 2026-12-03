@@ -23,7 +23,7 @@ test("browser Back keeps the parent world open while deciding a dirty child, the
   await page.goBack();
   await page.getByRole("button", { name: "Keep editing", exact: true }).click();
   await expect(page.locator("#worldAuthorDialog")).toBeVisible();
-  await expect(page.locator("#characterDialog")).toBeVisible();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   await expect(page.locator("#characterName")).toHaveValue("History survivor");
   await page.screenshot({ path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/final-fix-history-kept.png` : info.outputPath("history-kept.png") });
   await page.locator("#saveCharacter").click();
@@ -190,10 +190,10 @@ for (const width of [1280, 390]) test(`world Apply stays local and failed parent
   await page.locator('[data-world-author-step="character"]').click();
   await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Supporting traveler");
-  await page.locator("#characterCampaignUse").selectOption("supporting");
+  await page.locator("#worldCharacterStoryStarts").check(); await page.locator("#worldCharacterCanStartAs").uncheck();
   await page.screenshot({ path: `${screenshots}/world-quick-${width}.png` });
   await page.locator("#saveCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   expect(posts).toHaveLength(0);
   await expect(page.locator("#worldAuthorDialog")).toContainText("Save the world form to persist this change");
   await page.screenshot({ path: `${screenshots}/world-applied-unsaved-${width}.png` });
@@ -218,17 +218,17 @@ test("world staged Apply and leave keeps invalid input until corrected", async (
   await page.locator("#newWorld").click();
   await page.locator('[data-world-author-step="character"]').click();
   await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
-  await page.locator("#characterName").fill("Needs guidance");
-  await page.locator("#cancelCharacter").click();
-  await page.getByRole("button", { name: "Apply and leave" }).click();
-  await expect(page.locator("#characterStatus")).toContainText("Add at least one story detail");
-  await expect(page.locator("#discardChangesDialog")).toBeHidden();
-  await expect(page.locator("#characterDialog")).toBeVisible();
-  await expect(page.locator("#characterName")).toHaveValue("Needs guidance");
   await page.locator("#characterRole").fill("Guide");
   await page.locator("#cancelCharacter").click();
   await page.getByRole("button", { name: "Apply and leave" }).click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#characterStatus")).toContainText("Enter a character name.");
+  await expect(page.locator("#discardChangesDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
+  await expect(page.locator("#characterRole")).toHaveValue("Guide");
+  await page.locator("#characterName").fill("Needs guidance");
+  await page.locator("#cancelCharacter").click();
+  await page.getByRole("button", { name: "Apply and leave" }).click();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.getByRole("button", { name: "Edit Needs guidance", exact: true })).toBeVisible();
 });
 
@@ -383,5 +383,5 @@ test("world refinement discards a response after navigation or close", async ({ 
   await page.getByRole("button", { name: "Refine with AI" }).click(); await page.getByLabel("What should change in Appearance?").fill("Change hair");
   await page.getByRole("button", { name: "Generate", exact: true }).click(); await expect.poll(() => requested).toBe(3);
   await page.locator("#cancelCharacter").click(); await page.getByRole("button", { name: "Discard edits" }).click(); release();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
 });

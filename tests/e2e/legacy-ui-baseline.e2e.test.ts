@@ -94,8 +94,8 @@ test("legacy dashboard and Story baseline records requests, zero writes, history
   await expect(page.locator("#worldAuthorDialog")).toBeVisible();
   await captureDesktopAndMobile(page, testInfo, "world-author");
   await page.locator('[data-tab-target="world-author-mechanics"]').click();
-  await page.getByRole("button", { name: "+ Add character", exact: true }).click();
-  await expect(page.locator("#characterDialog")).toBeVisible();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   await captureDesktopAndMobile(page, testInfo, "character-editor");
   await page.locator("#cancelCharacter").click();
   await page.locator("#cancelWorldAuthor").click();

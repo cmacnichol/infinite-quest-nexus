@@ -46,7 +46,7 @@ test("actual Nexus world editor supports native Chromium 200 percent tab zoom", 
     await page.getByLabel("Section", { exact: true }).selectOption("identity");
     const aliases = page.locator('[data-character-profile-path="identity.aliases"]');
     await aliases.fill("Retained zoom alias");
-    await expect(page.getByLabel("Section", { exact: true }).locator("option:checked")).toHaveText("Identity · 1 detail");
+    await expect(page.getByLabel("Section", { exact: true }).locator("option:checked")).toHaveText("Identity · 3 details");
     await aliases.focus();
     await expect(aliases).toBeFocused();
     await expect(aliases).toBeInViewport();
@@ -95,7 +95,7 @@ test("actual Nexus world editor supports native Chromium 200 percent tab zoom", 
     await page.getByRole("button", { name: "Return to editing" }).click();
     await expect(aliases).toHaveValue("Retained zoom alias");
     await page.locator("#saveCharacter").click();
-    await expect(page.locator("#characterDialog")).toBeHidden();
+    await expect(page.locator("#worldCharacterEditor")).toBeHidden();
     await expect(page.getByRole("button", { name: "Edit Zoom traveler", exact: true })).toBeVisible();
     await capture("nexus-native-zoom-200-applied.png");
   } finally {

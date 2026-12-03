@@ -52,7 +52,7 @@ describe("legacy provider and authoring dismissal", () => {
   });
 
   it("labels world-scoped character application as a local draft operation", () => {
-    expect(nexusSource).toContain('elements.saveCharacter.textContent = preview ? "Apply to suggestion" : "Apply to world draft"');
+    expect(nexusSource).toContain('destination: suggestionApply ? "World draft: cast suggestion" : `World draft: ${elements.worldTitle.value || "Untitled world"}`');
     expect(nexusSource).toContain("worldAuthorWorkingContent");
     expect(nexusSource).toContain("Save the world form to persist this change");
   });
@@ -60,7 +60,7 @@ describe("legacy provider and authoring dismissal", () => {
   it("preserves immediate campaign character profile persistence", () => {
     expect(nexusSource).toContain("characterApi.campaigns.updateCharacterProfile(campaignId, payload)");
     expect(nexusSource).toContain('method: "PUT"');
-    expect(nexusSource).toContain('characterModalScope === "campaign"');
+    expect(nexusSource).toContain("await campaignCharacterController?.save(); return;");
   });
 
   it("sets the shared Save decision's rendered display state for each prompt owner", () => {

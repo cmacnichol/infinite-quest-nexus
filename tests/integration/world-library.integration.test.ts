@@ -249,7 +249,7 @@ integration("World Library and campaign version integration", () => {
     await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
     await browserExpect(page.locator(".character-quick-create")).toBeVisible();
     await page.locator("#characterName").fill("Browser Ally");
-    await page.locator("#characterCampaignUse").selectOption("supporting");
+    await page.locator("#worldCharacterStoryStarts").check(); await page.locator("#worldCharacterCanStartAs").uncheck();
     await page.locator("#characterRole").fill("World guide");
     await page.getByRole("button", { name: "Continue in detailed editor", exact: true }).click();
     await browserExpect(page.locator(".character-workspace")).toBeVisible();

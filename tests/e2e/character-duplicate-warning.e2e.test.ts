@@ -15,7 +15,7 @@ test("World character warns on another character's alias without blocking applic
   await page.locator("#worldTitle").fill("Duplicate fixture");
   await page.locator('[data-world-author-step="character"]').click();
   await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
-  const dialog = page.locator("#characterDialog");
+  const dialog = page.locator("#worldCharacterEditor");
   await dialog.locator("#characterName").fill("Mara");
   await dialog.locator("#characterRole").fill("Guide");
   await dialog.getByRole("button", { name: "Continue in detailed editor" }).click();

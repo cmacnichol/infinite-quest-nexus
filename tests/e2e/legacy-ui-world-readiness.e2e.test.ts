@@ -272,7 +272,7 @@ test("recognized character issues open its editor and unknown messages render as
   await expect(page.locator("#worldAuthorPublishedReadiness img")).toHaveCount(0);
   await expect(page.locator("#worldAuthorPublishedReadiness")).toContainText("<img src=x onerror=alert(1)>");
   await page.getByRole("button", { name: "Open character editor for Mira Vale" }).click();
-  await expect(page.locator("#characterDialog")).toBeVisible();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   await expect(page.locator("#characterName")).toHaveValue("Mira Vale");
   await page.screenshot({ path: resolve(evidenceDirectory, "readiness-character-link-opens-editor.png") });
   expect(api.writes).toEqual([]);
@@ -297,7 +297,7 @@ test("failed readiness can be retried without losing current draft or character 
   await page.locator("#worldTitle").fill("Unsaved title during readiness retry");
   await page.locator('[data-world-author-step="character"]').click();
   await page.getByRole("button", { name: "Edit Mira Vale" }).click();
-  await page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^History and notes ·/ }).click();
+  await page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^Story ·/ }).click();
   await page.locator("#characterOtherGuidance").fill("Unsaved character guidance during readiness retry.");
   await page.locator("#saveCharacter").click();
   await page.locator('[data-world-author-step="review"]').click();
@@ -309,10 +309,10 @@ test("failed readiness can be retried without losing current draft or character 
   await page.locator('[data-world-author-step="character"]').click();
   await expect(page.getByRole("button", { name: "Edit Mira Vale" })).toBeVisible();
   await page.getByRole("button", { name: "Edit Mira Vale" }).click();
-  await page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^History and notes ·/ }).click();
+  await page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^Story ·/ }).click();
   await expect(page.locator("#characterOtherGuidance")).toHaveValue("Unsaved character guidance during readiness retry.");
   await page.locator("#cancelCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   expect(api.getReadinessCalls()).toBe(2);
   expect(api.writes).toEqual([]);
   await page.screenshot({ path: resolve(evidenceDirectory, "readiness-retry-preserves-unsaved-authoring.png") });
@@ -353,7 +353,7 @@ test("a readiness issue button rendered during a failed draft save becomes usabl
   await expect(page.getByRole("button", { name: "Open character editor for Mira Vale" })).toBeEnabled();
   await page.screenshot({ path: resolve(evidenceDirectory, "readiness-issue-action-restored-after-save-failure.png") });
   await page.getByRole("button", { name: "Open character editor for Mira Vale" }).click();
-  await expect(page.locator("#characterDialog")).toBeVisible();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   expect(api.writes.filter((write) => write.path.endsWith("/draft"))).toHaveLength(1);
 });
 
@@ -413,14 +413,14 @@ test("world author can save and duplicate a name-only supporting character", asy
   await page.locator('[data-tab-target="world-author-mechanics"]').click();
   await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Scout");
-  await page.locator("#characterCampaignUse").selectOption("supporting");
+  await page.locator("#worldCharacterStoryStarts").check(); await page.locator("#worldCharacterCanStartAs").uncheck();
   await expect(page.locator("#characterGenerator")).toBeHidden();
-  await page.locator("#characterStartingCastDefault").check();
+  await page.locator("#worldCharacterStoryStarts").check();
   if (process.env.CAST_SCREENSHOT_ROOT) await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-editor.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   if (process.env.CAST_SCREENSHOT_ROOT) await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-editor-mobile.png") });
   await page.locator("#saveCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.locator("#playableCharacterRoster")).toContainText("Supporting");
   await expect(page.locator("#worldAuthorCharacterStatus")).toContainText("at least one playable character");
   await page.locator("#playableCharacterRoster").getByRole("button", { name: "Duplicate Scout" }).click();
@@ -439,10 +439,10 @@ test("switching character use preserves existing mechanics", async ({ page }) =>
   await expect(page.locator("#worldCharacterExistingNote")).toBeVisible();
   await expect(page.locator("#worldCharacterPresetsUnavailable")).toContainText("New copies of world characters are disabled");
   await page.getByRole("button", { name: "Edit Mira Vale" }).click();
-  await page.locator("#characterCampaignUse").selectOption("supporting");
+  await page.locator("#worldCharacterStoryStarts").check(); await page.locator("#worldCharacterCanStartAs").uncheck();
   await expect(page.locator("#characterMechanics")).toBeHidden();
-  await page.locator("#characterCampaignUse").selectOption("both");
-  await page.locator("#characterCampaignUse").selectOption("supporting");
+  await page.locator("#worldCharacterCanStartAs").check();
+  await page.locator("#worldCharacterStoryStarts").check(); await page.locator("#worldCharacterCanStartAs").uncheck();
   await page.locator("#saveCharacter").click();
   await page.locator("#saveWorldDraft").click();
   await expect(page.locator("#worldAuthorDialog")).toBeHidden();

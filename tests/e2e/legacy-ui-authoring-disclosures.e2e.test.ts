@@ -57,13 +57,13 @@ test("new character offers manual fallback and detailed notes while keeping empt
   await expect(page.locator("#characterGeneratorUnavailable")).toContainText("Provider Setup");
   await expect(page.locator("#characterGenerator")).toBeHidden();
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
-  await worldSection(page, "History and notes");
+  await worldSection(page, "Notes");
   await expect(page.locator("#characterUnclassifiedNotes")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.locator("#characterDialog").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.locator("#worldCharacterEditor").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.screenshot({ path: resolve(evidenceDirectory, "new-character-mobile-notes.png") });
   await page.locator("#cancelCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.locator("#discardChangesDialog")).toBeHidden();
 });
 
@@ -82,7 +82,7 @@ test("section changes preserve appearance, mechanics, and imported metadata thro
   const row = page.locator("#characterStats .character-edit-row").last();
   await row.locator('[data-character-field="name"]').fill("Resolve");
   await row.locator('[data-character-field="value"]').fill("17");
-  await worldSection(page, "History and notes");
+  await worldSection(page, "Notes");
   await page.locator("#characterUnclassifiedNotes").fill("Unsorted imported-era note");
   await worldSection(page, "Identity");
   await page.locator("#characterAliases").fill("Wren, the Keeper\nNorth Star");
@@ -92,7 +92,7 @@ test("section changes preserve appearance, mechanics, and imported metadata thro
   await worldSection(page, "Identity");
   await expect(page.locator("#characterAliases")).toHaveValue("Wren, the Keeper\nNorth Star");
   await page.locator("#cancelCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.locator("#discardChangesDialog")).toBeHidden();
   await page.screenshot({ path: info.outputPath("clean-character-cancel.png") });
   expect(writes).toEqual([]);
@@ -119,7 +119,7 @@ test("deleting an existing character edits only the open World draft", async ({ 
   await page.getByRole("button", { name: "Edit The Observer" }).click();
   page.once("dialog", dialog => dialog.dismiss());
   await page.locator("#deleteCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeVisible();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   page.once("dialog", dialog => dialog.accept());
   await page.locator("#deleteCharacter").click();
   await expect(page.locator("#playableCharacterRoster")).toContainText("No characters yet");
@@ -175,7 +175,7 @@ for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize pr
 test("invalid hidden mechanics field opens its disclosure before focus", async ({ page }) => {
   await openNewWorld(page);
   await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
-  await expect(page.locator("#characterDialog")).toBeVisible();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   await page.locator("#characterName").fill("Mira Vale");
   await page.locator("#characterRole").fill("Guide");
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
@@ -278,7 +278,7 @@ test("character organization busy state freezes disclosure navigation and restor
   const mechanicsSummary = page.locator("#characterMechanics > summary");
   await worldSection(page, "Mechanics");
   await mechanicsSummary.click();
-  await worldSection(page, "History and notes");
+  await worldSection(page, "Notes");
   await page.locator("#organizeCharacterProfile").click();
   await requestStarted;
   await expect(mechanicsSummary).toHaveAttribute("aria-disabled", "true");
@@ -331,7 +331,7 @@ test("existing imported advanced character round-trips source, unknown fields, a
   await page.locator('[data-world-author-step="character"]').click();
   await page.getByRole("button", { name: "Edit Imported Mira" }).click();
   await expect(page.locator(".character-workspace")).toBeVisible();
-  await worldSection(page, "History and notes");
+  await worldSection(page, "Notes");
   await expect(page.locator("#characterGuidance")).toHaveValue("Preserved source");
   await expect(page.locator("#characterGuidance")).toBeVisible();
   await page.locator("#saveCharacter").click();
@@ -411,7 +411,7 @@ for (const operation of ["Generate", "Organize"] as const) for (const succeeds o
   await expect(page.locator(".character-workspace")).toBeVisible();
   await page.locator("#characterRole").fill("Supplied guide facts");
   const invoke = async () => {
-    await worldSection(page, operation === "Generate" ? "Overview" : "History and notes");
+    await worldSection(page, operation === "Generate" ? "Identity" : "Notes");
     if (operation === "Generate") {
       await page.locator("#characterGenerator").evaluate((node: HTMLDetailsElement) => { node.open = true; });
       await page.locator("#characterGeneratorPrompt").fill("A patient guide");
@@ -427,7 +427,7 @@ for (const operation of ["Generate", "Organize"] as const) for (const succeeds o
     await expect(page.locator("#characterStatus")).toContainText(succeeds ? operation === "Generate" ? "Character generated" : "Review the evidence" : "Synthetic detailed AI failure");
   };
   await invoke(); await finishReview();
-  await worldSection(page, "Overview");
+  await worldSection(page, "Identity");
   await expect(page.locator("#characterName")).toBeEnabled();
   await page.locator("#characterName").fill("Authored after AI");
   await expect(page.locator("#characterRole")).toBeEnabled();
@@ -436,7 +436,7 @@ for (const operation of ["Generate", "Organize"] as const) for (const succeeds o
   await page.locator("#characterClothing").fill("Authored coat");
   await invoke(); await finishReview();
   expect(requests).toBe(2);
-  await worldSection(page, "Overview");
+  await worldSection(page, "Identity");
   await expect(page.locator("#characterName")).toBeEnabled();
   await page.locator("#characterName").fill("Still editable after retry");
 });
