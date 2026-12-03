@@ -12,7 +12,7 @@ import {
   STORY_PROSE_GUIDANCE,
   previousStoryMemoryPromptCompatibilityIdentity,
   storyMemoryPromptCompatibilityIdentity,
-  castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity, castV3StoryMemoryPromptCompatibilityIdentity,
+  castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity, castV3StoryMemoryPromptCompatibilityIdentity, pointOfViewStoryMemoryPromptCompatibilityIdentity,
   storyPromptCompatibilityIdentity
 } from "./story-prompt.js";
 
@@ -144,7 +144,8 @@ const storyMemoryCompatibilitySchema = z.object({
   protocolIdentity: z.union([
     z.literal(legacyStoryMemoryPromptCompatibilityIdentity),
     z.literal(previousStoryMemoryPromptCompatibilityIdentity()),
-    z.literal(storyMemoryPromptCompatibilityIdentity()), z.literal(castStoryMemoryPromptCompatibilityIdentity()), z.literal(castV2StoryMemoryPromptCompatibilityIdentity()), z.literal(castV3StoryMemoryPromptCompatibilityIdentity())
+    z.literal(storyMemoryPromptCompatibilityIdentity()), z.literal(castStoryMemoryPromptCompatibilityIdentity()), z.literal(castV2StoryMemoryPromptCompatibilityIdentity()), z.literal(castV3StoryMemoryPromptCompatibilityIdentity()),
+    z.literal(pointOfViewStoryMemoryPromptCompatibilityIdentity())
   ]),
   templateHashes: z.object({
     story_system: z.string().regex(/^[a-f0-9]{64}$/),

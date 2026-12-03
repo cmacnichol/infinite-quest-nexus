@@ -1,0 +1,109 @@
+import { describe, expect, it, vi } from "vitest";
+import { resolveStoryMemoryPromptSnapshot } from "../../packages/database/src/prompt-repository.js";
+import {
+  CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
+  CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
+  CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
+  HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION,
+  HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, LEGACY_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
+  POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
+  PREVIOUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, STORY_MEMORY_CONTEXT_POLICY_VERSION, STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
+  pointOfViewStoryMemoryPromptCompatibilityIdentity
+} from "../../packages/contracts/src/story-prompt.js";
+import { defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../packages/contracts/src/story-memory-policy.js";
+import { generationPointOfViewInputSchema, generationRequestSchema } from "../../packages/contracts/src/generation.js";
+import { readPromptSnapshot } from "../../packages/contracts/src/prompt-library.js";
+import { generationJobNeedsNewerBinary, readGenerationBaseIdentity, type GenerationBaseIdentity } from "../../packages/application/src/memory/generation-context.js";
+
+const uuid = "11111111-1111-4111-8111-111111111111";
+const hash = "a".repeat(64);
+const policy = defaultStoryMemoryPolicy("r2");
+const common = { policy, policyHash: storyMemoryPolicyHash(policy), providerConfigurationFingerprint: hash };
+const pov = { ...common, castContext: true, castDiscoveryEnabled: true,
+  promptProtocol: POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION };
+const legacy = { operationKind: "append", expectedTurnNumber: 2, baseTurnNumber: 1,
+  campaignActiveTurnNumber: 1, campaignStateRevision: 3, stateEditRevision: 2,
+  narrationCorrectionRevision: null, baseTurnId: uuid, stateFingerprint: hash, narrationFingerprint: hash };
+const v3 = { ...legacy, version: "generation-base-v3", characterProfileRevision: 0, characterProfileFingerprint: hash };
+const v4 = { ...v3, version: "generation-base-v4", castRevision: 4, castTimelineRevision: 2,
+  castFingerprint: hash, castCoverageStartTurn: 1, castTrackedThroughTurn: 1 };
+const v5 = { ...v4, version: "generation-base-v5", pointOfViewCharacterId: uuid, pointOfViewProfileFingerprint: hash };
+
+/** Every Story Memory policy shape this binary can freeze. */
+const writtenPolicies: StoryMemoryPolicySnapshot[] = [
+  { ...common, promptProtocol: LEGACY_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: STORY_MEMORY_CONTEXT_POLICY_VERSION },
+  { ...common, promptProtocol: PREVIOUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: STORY_MEMORY_CONTEXT_POLICY_VERSION },
+  { ...common, promptProtocol: STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: STORY_MEMORY_CONTEXT_POLICY_VERSION },
+  { ...common, castContext: true, promptProtocol: CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION },
+  { ...common, castContext: true, promptProtocol: CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION },
+  { ...common, castContext: true, castDiscoveryEnabled: false, promptProtocol: CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION },
+  { ...common, castContext: true, castDiscoveryEnabled: true, promptProtocol: CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION },
+  { ...common, castContext: true, castDiscoveryEnabled: true, promptProtocol: CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION },
+  { ...common, castContext: true, castDiscoveryEnabled: false, promptProtocol: CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, contextProtocol: HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION }
+].map((value) => storyMemoryPolicySnapshotSchema.parse(value));
+
+describe("point-of-view generation readers", () => {
+  it("pairs story-v20-point-of-view only with current-continuity-v10 or v11 and cast context", () => {
+    expect(POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION).toBe("story-v20-point-of-view");
+    expect(POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION).toBe("current-continuity-v10");
+    expect(HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION).toBe("current-continuity-v11");
+    for (const contextProtocol of [POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION]) {
+      expect(storyMemoryPolicySnapshotSchema.safeParse({ ...pov, contextProtocol }).success).toBe(true);
+      expect(storyMemoryPolicySnapshotSchema.safeParse({ ...pov, contextProtocol, castDiscoveryEnabled: false }).success).toBe(true);
+    }
+    const { castContext: _castContext, ...withoutCast } = pov;
+    expect(storyMemoryPolicySnapshotSchema.safeParse(withoutCast).success).toBe(false);
+    const { castDiscoveryEnabled: _discovery, ...withoutDiscovery } = pov;
+    expect(storyMemoryPolicySnapshotSchema.safeParse(withoutDiscovery).success).toBe(false);
+    for (const contextProtocol of [CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, STORY_MEMORY_CONTEXT_POLICY_VERSION]) {
+      expect(storyMemoryPolicySnapshotSchema.safeParse({ ...pov, contextProtocol }).success).toBe(false);
+    }
+    for (const promptProtocol of [CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, STORY_MEMORY_PROMPT_PROTOCOL_VERSION]) {
+      expect(storyMemoryPolicySnapshotSchema.safeParse({ ...pov, promptProtocol }).success).toBe(false);
+    }
+  });
+
+  it("reads the point-of-view prompt compatibility identity", async () => {
+    const identity = pointOfViewStoryMemoryPromptCompatibilityIdentity();
+    expect(identity.startsWith(`${POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION}|`)).toBe(true);
+    expect(identity.endsWith(`|${POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION}`)).toBe(true);
+    const shipped = await resolveStoryMemoryPromptSnapshot({ query: vi.fn().mockResolvedValue({ rows: [] }) } as never,
+      { ownerUserId: uuid, scope: "application" }, "off", true, "v3") as unknown as { storyMemoryCompatibility: Record<string, unknown> };
+    const snapshot = { ...shipped, storyMemoryCompatibility: { ...shipped.storyMemoryCompatibility, protocolIdentity: identity } };
+    expect(readPromptSnapshot(snapshot).storyMemoryCompatibility?.protocolIdentity).toBe(identity);
+    expect(() => readPromptSnapshot({ ...snapshot, storyMemoryCompatibility: { ...snapshot.storyMemoryCompatibility,
+      protocolIdentity: `${identity}-unknown` } })).toThrow();
+  });
+
+  it("parses the point-of-view job input; rejects extra keys", () => {
+    expect(generationPointOfViewInputSchema.parse({ characterId: uuid })).toEqual({ characterId: uuid });
+    expect(generationPointOfViewInputSchema.parse({ characterId: null })).toEqual({ characterId: null });
+    expect(generationPointOfViewInputSchema.safeParse({ characterId: uuid, extra: true }).success).toBe(false);
+    expect(generationPointOfViewInputSchema.safeParse({ characterId: "not-a-uuid" }).success).toBe(false);
+    expect(generationPointOfViewInputSchema.safeParse({}).success).toBe(false);
+    // The public request is unchanged: the API keeps dropping the field.
+    const parsed = generationRequestSchema.parse({ action: "Look around.", idempotencyKey: "pov-reader-1",
+      pointOfViewCharacterId: uuid, pointOfView: { characterId: uuid } });
+    expect(parsed).not.toHaveProperty("pointOfViewCharacterId");
+    expect(parsed).not.toHaveProperty("pointOfView");
+  });
+
+  it("generationJobNeedsNewerBinary is false for every policy and identity this binary writes", () => {
+    const identities = [legacy, v3, v4].map((value) => readGenerationBaseIdentity(value));
+    for (const baseIdentity of identities) {
+      for (const storyMemoryPolicy of [null, ...writtenPolicies]) {
+        for (const pointOfView of [null, { characterId: null }]) {
+          expect(generationJobNeedsNewerBinary({ storyMemoryPolicy, baseIdentity, pointOfView })).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("generationJobNeedsNewerBinary is true for each of the three newer markers", () => {
+    const baseIdentity = readGenerationBaseIdentity(v4) as GenerationBaseIdentity;
+    const povPolicy = storyMemoryPolicySnapshotSchema.parse(pov);
+    expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: povPolicy, baseIdentity, pointOfView: null })).toBe(true);
+    expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: writtenPolicies[7]!, baseIdentity: readGenerationBaseIdentity(v5), pointOfView: null })).toBe(true);
+    expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: writtenPolicies[7]!, baseIdentity, pointOfView: { characterId: uuid } })).toBe(true);
+  });
+});

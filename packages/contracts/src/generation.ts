@@ -118,6 +118,10 @@ export const generationRequestSchema = z.object({
   }
 });
 
+/** Frozen job input `context_options.pointOfView`. Reader only: the public request never accepts it. */
+export const generationPointOfViewInputSchema = z.object({ characterId: z.string().uuid().nullable() }).strict();
+export type GenerationPointOfViewInput = z.infer<typeof generationPointOfViewInputSchema>;
+
 export const generationRetryLatestRequestSchema = generationRequestSchema.extend({
   expectedCurrentTurnNumber: z.coerce.number().int().min(1)
 });

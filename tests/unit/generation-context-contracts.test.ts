@@ -36,6 +36,34 @@ describe("canonical private generation context", () => {
     }
     expect(context.generationBaseIdentityV3Schema.safeParse(v4).success).toBe(false);
   });
+  it("parses a V5 base identity and rejects it under the V4 schema", () => {
+    const v4 = { ...baseIdentity, version: "generation-base-v4", characterProfileRevision: 0, characterProfileFingerprint: hash,
+      castRevision: 4, castTimelineRevision: 2, castFingerprint: hash, castCoverageStartTurn: 1, castTrackedThroughTurn: 1 };
+    const v5 = { ...v4, version: "generation-base-v5", pointOfViewCharacterId: uuid, pointOfViewProfileFingerprint: hash };
+    expect(context.generationBaseIdentityV5Schema.parse(v5)).toEqual(v5);
+    expect(context.generationBaseIdentityV5Schema.parse({ ...v5, pointOfViewCharacterId: null })).toEqual({ ...v5, pointOfViewCharacterId: null });
+    expect(context.generationBaseIdentityV4Schema.safeParse(v5).success).toBe(false);
+    expect(context.generationBaseIdentityV5Schema.safeParse(v4).success).toBe(false);
+    expect(context.generationBaseIdentityV5Schema.safeParse({ ...v5, pointOfViewCharacterId: "nobody" }).success).toBe(false);
+    for (const field of ["pointOfViewCharacterId", "pointOfViewProfileFingerprint", "castFingerprint"]) {
+      const incomplete: Record<string, unknown> = { ...v5 }; delete incomplete[field];
+      expect(context.generationBaseIdentitySchema.safeParse(incomplete).success).toBe(false);
+    }
+    const read = context.readGenerationBaseIdentity(v5);
+    expect(context.isGenerationBaseIdentityV5(read)).toBe(true);
+    expect(context.isGenerationBaseIdentityV4(read)).toBe(false);
+    expect(context.hasGenerationCharacterAuthority(read)).toBe(true);
+  });
+  it("round-trips legacy, V3, V4 and V5 identities", () => {
+    const v3 = { ...baseIdentity, version: "generation-base-v3", characterProfileRevision: 0, characterProfileFingerprint: hash };
+    const v4 = { ...v3, version: "generation-base-v4", castRevision: 4, castTimelineRevision: 2,
+      castFingerprint: hash, castCoverageStartTurn: 1, castTrackedThroughTurn: 1 };
+    const v5 = { ...v4, version: "generation-base-v5", pointOfViewCharacterId: null, pointOfViewProfileFingerprint: hash };
+    for (const identity of [baseIdentity, v3, v4, v5]) {
+      expect(context.readGenerationBaseIdentity(JSON.parse(JSON.stringify(context.readGenerationBaseIdentity(identity))))).toEqual(identity);
+    }
+    expect(context.isGenerationBaseIdentityV5(context.readGenerationBaseIdentity(v4))).toBe(false);
+  });
   it("requires the captured cast to match the v4 base and rejects adding cast authority to old jobs", () => {
     const castSnapshot = { version: "cast-context-v1", scope: { ownerUserId: uuid, campaignId: uuid }, worldVersionId: uuid,
       revision: 2, boundary: { turnNumber: 1, timelineRevision: 0 }, characters: [], details: [],

@@ -54,6 +54,10 @@ export const HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuit
 export const CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION = "story-v19-state-edit-precedence";
 export const CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v8";
 export const HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v9";
+/** Reader-only: a job frozen with these values was written by a newer binary and is held, never run, here. */
+export const POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION = "story-v20-point-of-view";
+export const POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v10";
+export const HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v11";
 export const CAST_STORY_AUTHORITY_CONTRACT = "Campaign cast authority: use only the selected cast records and supplied evidence. User field overrides govern current portrayal from their effective turn, including intentional empty values. Older conflicting facts remain dated historical evidence; do not restore them as current attributes or treat compliance with a correction as a contradiction. Immutable world rules still apply; unresolved conflicts require uncertainty. Cast coverage is bounded: when tracking is incomplete, use accepted recent history for intervening events, and never infer that an omitted character or field is absent. Aliases identify the supplied stable character only when unambiguous. Prose relationship guidance is not a structured relationship record.";
 export const CAST_V2_STORY_AUTHORITY_CONTRACT = `${CAST_STORY_AUTHORITY_CONTRACT} Authored fields and deliberate campaign edits guide portrayal. Observations are lower-authority dated evidence. When discovery is off, use last-known observations with accepted history; during a tracking gap, an authored goal takes precedence over an older observed goal unless a user override applies. An authored appearance summary and an observed appearance are distinct.`;
 export const CAST_V3_STORY_AUTHORITY_CONTRACT = CAST_V2_STORY_AUTHORITY_CONTRACT.replace("User field overrides govern current portrayal from their effective turn, including intentional empty values.", "User corrections govern current portrayal from their effective turn, including intentional empty values; user state edits govern until later story evidence.").replace("Observations are lower-authority dated evidence.", "Older conflicting observations are lower-authority dated evidence.");
@@ -373,6 +377,10 @@ export function castV2StoryMemoryPromptCompatibilityIdentity(): string {
 
 export function castV3StoryMemoryPromptCompatibilityIdentity(): string {
   return `${CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION}|${STORY_PROMPT_SCHEMA_VERSION}|${CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION}`;
+}
+
+export function pointOfViewStoryMemoryPromptCompatibilityIdentity(): string {
+  return `${POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION}|${STORY_PROMPT_SCHEMA_VERSION}|${POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION}`;
 }
 
 export function castStoryMemoryProtocolVersion(promptProtocol: string): "v1" | "v2" | "v3" {

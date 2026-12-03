@@ -95,7 +95,9 @@ import {
 } from "../../domain/src/index.js";
 import {
   assertGenerationBaseIdentityRecentWindowCompatibility,
+  generationJobNeedsNewerBinary,
   hasGenerationCharacterAuthority,
+  readFrozenGenerationPointOfView,
   readGenerationBaseIdentity
 } from "../../application/src/memory/generation-context.js";
 import {
@@ -2031,11 +2033,15 @@ export function createPostgresGenerationExecutionRepository(
         return null;
       }
       let frozenStoryMemoryPolicy: StoryMemoryPolicySnapshot | null;
+      let needsNewerBinary = false;
       try {
         const frozenContextOptions = row.context_options as Record<string, unknown>;
         frozenStoryMemoryPolicy = frozenContextOptions.storyMemoryPolicy
           ? storyMemoryPolicySnapshotSchema.parse(frozenContextOptions.storyMemoryPolicy) : null;
-        assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
+        // A newer binary's job is held before any re-resolve; its input stays exactly as frozen.
+        needsNewerBinary = generationJobNeedsNewerBinary({ storyMemoryPolicy: frozenStoryMemoryPolicy, baseIdentity: storedBaseIdentity,
+          pointOfView: readFrozenGenerationPointOfView(frozenContextOptions) });
+        if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
       } catch {
         const transition = await client.query<{ id: string }>(
           `UPDATE generation_jobs
@@ -2046,6 +2052,21 @@ export function createPostgresGenerationExecutionRepository(
             WHERE id = $1 AND owner_user_id = $2 AND lease_owner = $3
               AND status = 'assessing' AND lease_expires_at > now() RETURNING id`,
           [row.id, row.owner_user_id, request.workerId, json({ reason: "generation_base_identity_policy_invalid" })]
+        );
+        if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
+        return null;
+      }
+      if (needsNewerBinary) {
+        const transition = await client.query<{ id: string }>(
+          `UPDATE generation_jobs
+              SET status = 'recoverable', error_code = 'story_memory_policy_worker_incompatible',
+                  error_message = 'Saved generation requires a newer worker.',
+                  recovery_metadata = recovery_metadata || $4::jsonb,
+                  lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+            WHERE id = $1 AND owner_user_id = $2 AND lease_owner = $3
+              AND status = 'assessing' AND lease_expires_at > now() RETURNING id`,
+          [row.id, row.owner_user_id, request.workerId, json({ reason: "story_memory_policy_worker_incompatible",
+            diagnostic: { code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue" } })]
         );
         if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
         return null;

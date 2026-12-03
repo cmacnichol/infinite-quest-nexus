@@ -37,7 +37,7 @@ type ResolveRequest = Readonly<{
   operationKind: "append" | "replace_latest";
   expectedTurnNumber: number;
   /** Policy attempts bind effective character authority; historical jobs retain their stored legacy shape. */
-  baseIdentityVersion?: "legacy" | "generation-base-v3" | "generation-base-v4";
+  baseIdentityVersion?: "legacy" | "generation-base-v3" | "generation-base-v4" | "generation-base-v5";
   castContextVersion?: "cast-context-v1" | "cast-context-v2";
   castDiscoveryEnabled?: boolean;
   contextProtocol?: StoryMemoryPolicySnapshot["contextProtocol"];
@@ -150,7 +150,9 @@ export async function resolveGenerationAuthoritySnapshot(
       [request.campaignId, request.ownerUserId, baseTurnNumber]
     );
   const baseTurn = baseTurnResult.rows[0] ?? null;
-  const modern = request.baseIdentityVersion === "generation-base-v3" || request.baseIdentityVersion === "generation-base-v4";
+  // V5 is read, never captured: this binary parks a V5 job before it resolves authority.
+  const modern = request.baseIdentityVersion === "generation-base-v3" || request.baseIdentityVersion === "generation-base-v4"
+    || request.baseIdentityVersion === "generation-base-v5";
   const recentWindowTurns = request.recentWindowTurns ?? 2;
   const queriedRecentRows: readonly RecentWindowRow[] | undefined = request.captureRecentWindow && modern
     ? (await client.query<RecentWindowRow>(

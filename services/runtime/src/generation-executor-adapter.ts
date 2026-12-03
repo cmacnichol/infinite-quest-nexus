@@ -8,7 +8,7 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, canonicalEvidenceJson, hasGenerationCharacterAuthority, isGenerationBaseIdentityV4 } from "../../../packages/application/src/memory/generation-context.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasGenerationCharacterAuthority, isGenerationBaseIdentityV4, isGenerationBaseIdentityV5, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
 import { planGenerationPromptContext, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
@@ -2131,12 +2131,26 @@ async function executeLoadedGeneration(
   const frozenStoryMemoryPolicySnapshot = frozenStoryMemoryPolicy?.success
     ? frozenStoryMemoryPolicy.data
     : null;
+  let needsNewerBinary: boolean;
   try {
-    assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
+    // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
+    needsNewerBinary = generationJobNeedsNewerBinary({ storyMemoryPolicy: frozenStoryMemoryPolicySnapshot,
+      baseIdentity: job.generation_base_identity, pointOfView: readFrozenGenerationPointOfView(job.context_options) });
+    if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
   } catch {
     throw Object.assign(new Error("The frozen recent-window identity is incompatible with its policy."), {
       code: "generation_checkpoint_incompatible"
     });
+  }
+  if (needsNewerBinary) {
+    assertActiveGenerationUpdate(await repository.markRecoverable({
+      jobId: job.id, ownerUserId: job.owner_user_id, workerId, providerResponseId: null, providerFinishReason: null,
+      errorCode: "story_memory_policy_worker_incompatible", errorMessage: "Saved generation requires a newer worker.",
+      recoveryMetadata: { reason: "story_memory_policy_worker_incompatible", diagnostic: {
+        code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue"
+      } }
+    }), "saving newer-binary generation recovery state");
+    return false;
   }
   if (frozenStoryMemoryPolicy && !frozenStoryMemoryPolicy.success) {
     assertActiveGenerationUpdate(await repository.markRecoverable({
@@ -2150,7 +2164,8 @@ async function executeLoadedGeneration(
     return false;
   }
   const frozenPromptEnvelope = job.prompt_snapshot;
-  if ((frozenStoryMemoryPolicySnapshot?.castContext === true) !== isGenerationBaseIdentityV4(job.generation_base_identity)) {
+  if ((frozenStoryMemoryPolicySnapshot?.castContext === true)
+    !== (isGenerationBaseIdentityV4(job.generation_base_identity) || isGenerationBaseIdentityV5(job.generation_base_identity))) {
     assertActiveGenerationUpdate(await repository.markRecoverable({
       jobId: job.id, ownerUserId: job.owner_user_id, workerId, providerResponseId: null, providerFinishReason: null,
       errorCode: "story_memory_cast_base_mismatch", errorMessage: "Saved cast capability does not match the captured generation base.",
