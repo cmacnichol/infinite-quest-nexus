@@ -52,8 +52,7 @@ import {
   appendStoryOutputEncodingContract,
   projectSafeGenerationContextDiagnostic,
   projectSafeGenerationDiagnostic,
-  storyOutputEncodingContract,
-  STORY_PARAGRAPH_WIRE_SCHEMA_VERSION
+  storyOutputEncodingContract
 } from "../../../packages/contracts/src/story-prompt.js";
 import type { GenerationFailureDiagnostic } from "../../../packages/contracts/src/generation-review.js";
 import type {
@@ -205,7 +204,7 @@ function frozenStorySchemaVersion(job: GenerationExecutionPayload): string | nul
  * story wire is already the new story-native-v3 identity.
  */
 function eventCoveragePromptOptions(job: GenerationExecutionPayload): { framing: "story-native-v3" | null } {
-  return { framing: frozenStorySchemaVersion(job) === STORY_PARAGRAPH_WIRE_SCHEMA_VERSION ? "story-native-v3" : null };
+  return { framing: storyOutputEncodingContract(frozenStorySchemaVersion(job)) ? "story-native-v3" : null };
 }
 
 function prepareCampaignSystemPrompt(job: GenerationExecutionPayload, operationPrompt: string) {

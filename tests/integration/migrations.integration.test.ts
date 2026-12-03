@@ -37,6 +37,27 @@ integration("standard database migration runner", () => {
     if (pool) await pool.end();
   });
 
+  it("accepts persisted LM Studio structured output authority while rejecting unrelated adapters", async () => {
+    const hash = "a".repeat(64);
+    const authority = {
+      kind: "model_verified", providerProfileId: "00000000-0000-4000-8000-000000000001",
+      endpointIdentity: hash, model: "local-model", providerConfigurationHash: hash,
+      routeConfigHash: hash, verificationRegistryHash: hash
+    };
+    const verification = {
+      version: 2, providerType: "lmstudio", endpointIdentity: hash, model: "local-model", routeConfigHash: hash,
+      adapterProtocol: "text-schema-adapter-v2", operation: "story", schemaHash: hash,
+      streaming: true, verifiedAt: "2026-12-02T00:00:00.000Z", expiresAt: "2026-12-03T00:00:00.000Z",
+      providerRoutingSlugs: [], nativeOpenTrackerObjects: true
+    };
+    const result = await pool.query(`SELECT
+      valid_frozen_contract_authority_v2($1::jsonb) AS authority,
+      valid_response_contract_admission_v2($2::jsonb) AS admission,
+      valid_frozen_contract_authority_v2($3::jsonb) AS unsupported`,
+    [{ ...authority, providerType: "lmstudio" }, { mode: "json_schema", basis: "model_verified", verification }, { ...authority, providerType: "manifest" }]);
+    expect(result.rows).toEqual([{ authority: true, admission: true, unsupported: false }]);
+  });
+
   it("adds nullable OpenRouter attempt evidence and accepts the previous migration inventory", async () => {
     const databaseName = `infinitequest_openrouter_type_${crypto.randomUUID().replaceAll("-", "")}`;
     const previousDirectory = await mkdtemp(join(tmpdir(), "infinitequest-openrouter-type-before-"));

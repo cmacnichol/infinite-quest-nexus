@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   resolveResponseFormatEligibility,
+  resolveResponseFormatEligibilityV2,
   selectResponseFormat
 } from "../../packages/application/src/providers/response-format.js";
 
@@ -22,6 +23,18 @@ const record = {
 };
 
 describe("response-format eligibility", () => {
+  it("qualifies LM Studio without advertising only when the current exact tuple was probed", () => {
+    const evidence = { ...record, version: 2 as const, providerType: "lmstudio" as const, adapterProtocol: "text-schema-adapter-v2" as const };
+    const input = { ...evidence, advertisement: null, now, verifications: [evidence] };
+    expect(resolveResponseFormatEligibilityV2(input)).toMatchObject({ status: "verified" });
+    for (const change of [{ endpointIdentity: "other" }, { streaming: true }, { schemaHash: "other" },
+      { now: evidence.expiresAt }, { model: "another-model" }]) {
+      expect(resolveResponseFormatEligibilityV2({ ...input, ...change }).status).toBe("unknown");
+    }
+    expect(resolveResponseFormatEligibilityV2({ ...input, advertisement: { supportedParameters: [], discoveredAt: now } }))
+      .toMatchObject({ status: "unsupported", reason: "not_advertised" });
+  });
+
   it("requires both advertisement and an exact current operator record before schema mode", () => {
     const verified = resolveResponseFormatEligibility({
       advertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: now },

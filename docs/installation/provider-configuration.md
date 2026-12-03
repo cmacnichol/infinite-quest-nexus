@@ -135,6 +135,31 @@ Disabling or deleting an embedding profile does not affect the story-text or ill
 
 For Docker Desktop host services, `host.docker.internal` is commonly available. Linux Engine and Swarm installations need a stable address resolvable and reachable from the container or every worker node.
 
+### Verified structured output for LM Studio
+
+Use a text profile of type **LM Studio** and select a concrete model. In **Advanced model and provider settings**, **Require verified schema** checks the current Nexus schema for each required operation and delivery mode. Nexus sends admitted schemas to LM Studio through `/v1/chat/completions`. **Use schema when verified** uses native chat for operations without verification. **Legacy JSON** uses native chat throughout.
+
+Probe a disposable synthetic prompt for each Nexus schema with the same endpoint URL that is saved in the profile. Run the command where that URL resolves to the intended LM Studio server.
+
+```sh
+pnpm exec tsx scripts/probe-lmstudio-structured-output.ts http://host.docker.internal:1234 MODEL_ID > lmstudio-schema-verification.json
+```
+
+Pass operation names after the model to limit the probe. The default probes the full operation catalog, including streamed and non-streamed story. Set `LM_STUDIO_API_KEY` if the endpoint requires it. The probe defaults to a streaming profile with Required policy. Set `LM_STUDIO_STREAMING=false` for a profile with streaming disabled or `LM_STUDIO_SCHEMA_POLICY=auto` for the automatic policy. Review the results printed to stderr and the records written to stdout. Only passing tuples produce records. Point `TEXT_SCHEMA_VERIFICATION_FILE` at the reviewed registry in the runtime environment and restart the affected runtime roles. Re-probe after a model or endpoint change and before evidence expires.
+
+With native text execution admission enabled, the probe uses separately versioned LM Studio grammars for Nexus strings whose nonblank regex the local server cannot compile. Nexus still checks the original string constraint on the returned JSON. For deployments using the v1 Required path, set `LM_STUDIO_INCLUDE_LEGACY_SCHEMA=true` to also probe the historical wire schema. That schema can produce LM Studio's nonblank regex warning.
+
+For the combined Docker Compose role, layer a local override onto the deployment's existing Compose files. Bind only the reviewed registry file, read-only.
+
+```yaml
+services:
+  infinitequest-app:
+    environment:
+      TEXT_SCHEMA_VERIFICATION_FILE: /run/nexus/lmstudio-schema-verification.json
+    volumes:
+      - ./lmstudio-schema-verification.json:/run/nexus/lmstudio-schema-verification.json:ro
+```
+
 Saving an API key requires a non-empty, stable `CREDENTIAL_ENCRYPTION_KEY`. Provider keys are encrypted in PostgreSQL and are not returned to the browser.
 
 For Sogni Creative Workflow or Sogni Supernet SDK, create an API key in the [Sogni account dashboard](https://dashboard.sogni.ai/api-key), then create an **Illustrations** profile. The Creative Workflow adapter appends `/v1/creative-agent/workflows` for generation and `/api/v1/models/list` for its catalog. The separate Supernet SDK adapter uses Projects and requires the `https://api.sogni.ai` origin. Its model/network controls, deadline, and submission-recovery limits differ. Leave the key field blank while editing to retain the encrypted credential; Nexus never repopulates it. See [Configure Sogni](../nexus-guide/providers/sogni.md) for image, retry, polling, and artifact-handling details.

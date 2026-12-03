@@ -15,9 +15,9 @@ it("adopts the complete historical ledger without replaying SQL against tenant d
     await expect(migrateDatabase(pool, directory)).rejects.toThrow();
     expect((await pool.query("SELECT name FROM schema_migrations")).rowCount).toBe(133);
     await pool.query("UPDATE schema_migrations SET name='0001_initial_nexus' WHERE name='unexpected'");
-    expect(await migrateDatabase(pool, directory)).toEqual(["0134_cast_review_decisions", "0135_provider_routing_formats", "0136_cast_tracked_fields", "0137_turn_pov_character", "0138_cast_character_photos", "0139_campaign_character_settings"]);
+    expect(await migrateDatabase(pool, directory)).toEqual(["0134_cast_review_decisions", "0135_provider_routing_formats", "0136_cast_tracked_fields", "0137_turn_pov_character", "0138_cast_character_photos", "0139_campaign_character_settings", "0140_prepared_text_openrouter_error_type", "0141_lmstudio_structured_output"]);
     expect((await pool.query("SELECT name FROM schema_migrations ORDER BY name")).rows)
-      .toEqual([{name:"0133_baseline"}, {name:"0134_cast_review_decisions"}, {name:"0135_provider_routing_formats"}, {name:"0136_cast_tracked_fields"}, {name:"0137_turn_pov_character"}, {name:"0138_cast_character_photos"}, {name:"0139_campaign_character_settings"}]);
+      .toEqual([{name:"0133_baseline"}, {name:"0134_cast_review_decisions"}, {name:"0135_provider_routing_formats"}, {name:"0136_cast_tracked_fields"}, {name:"0137_turn_pov_character"}, {name:"0138_cast_character_photos"}, {name:"0139_campaign_character_settings"}, {name:"0140_prepared_text_openrouter_error_type"}, {name:"0141_lmstudio_structured_output"}]);
     expect(await migrateDatabase(pool, directory)).toEqual([]);
     expect(await initialOwnerId(pool)).toBe(owner);
     expect((await pool.query("SELECT owner_user_id,title FROM worlds WHERE id=$1", [world.id])).rows)
