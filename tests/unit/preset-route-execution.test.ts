@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSharedTextProviderCapacity } from "../../services/runtime/src/text-provider-capacity.js";
+import { PreparedResponseContractError } from "../../packages/story-engine/src/provider-response-format.js";
 
 import {
   PreparedRouteTerminalError,
@@ -77,6 +78,42 @@ const rejectedEvidence = {
 };
 
 describe("preset route execution", () => {
+  it.each(["provider_returned_identity", "provider_attempt_finalization"] as const)("observes a returned result before %s fails", async (phase) => {
+    const repository = attempts();
+    const complete = vi.spyOn(repository, "complete");
+    const writeError = Object.assign(new Error("private database detail"), { code: "40001" });
+    if (phase === "provider_attempt_finalization") complete.mockRejectedValueOnce(writeError);
+    const observeResult = vi.fn();
+    const observeFinalizationFailure = vi.fn();
+    const invoke = vi.fn(async () => ({ responseId: "upstream-result",
+      returnedModel: phase === "provider_returned_identity" ? "unexpected-model" : "model-a", content: "A lighthouse is visible." }));
+
+    await expect(executePresetRoutes({
+      candidates, planProvenance, logicalReservation: storyReservation, attempts: repository,
+      prepareCandidate: () => ({ body: "{}", payloadHash: "hash" }), invoke, observeResult, observeFinalizationFailure, totalDeadlineMs: 1000
+    })).rejects.toBeInstanceOf(PreparedRouteTerminalError);
+    expect(observeResult).toHaveBeenCalledExactlyOnceWith({
+      physicalAttemptId: "attempt-0", providerResponseId: "upstream-result"
+    });
+    expect(observeResult.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
+    expect(observeFinalizationFailure).toHaveBeenCalledExactlyOnceWith({
+      phase, physicalAttemptId: "attempt-0", providerResponseId: "upstream-result"
+    }, phase === "provider_attempt_finalization" ? writeError : expect.objectContaining({ code: "prepared_route_identity_mismatch" }));
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("completes the attempt when the result observer throws", async () => {
+    const repository = attempts();
+    const observeResult = vi.fn(() => { throw new Error("diagnostic sink failed"); });
+    await expect(executePresetRoutes({
+      candidates, planProvenance, logicalReservation: storyReservation, attempts: repository,
+      prepareCandidate: () => ({ body: "{}", payloadHash: "hash" }),
+      invoke: async () => ({ responseId: "upstream-result", returnedModel: "model-a" }),
+      observeResult, totalDeadlineMs: 1000
+    })).resolves.toMatchObject({ attemptId: "attempt-0" });
+    expect(observeResult).toHaveBeenCalledOnce();
+  });
+
   it("retains precise schema classification when upstream evidence has unknown reason", () => {
     const providerFailure = { ...rejectedEvidence, httpStatus: 400, reason: "unknown", retryAfterMs: null, retryAt: null };
     expect(classifyPresetRouteFailure({ diagnosticCode: "provider_schema_invalid", providerFailure })).toMatchObject({
@@ -105,10 +142,12 @@ describe("preset route execution", () => {
     { statusCode: 429, providerFailure: { ...rejectedEvidence, source: "sse_error", httpStatus: 200, successfulResponseStarted: true } }
   ])("keeps started or unknown outcomes terminal: %j", async (fields) => {
     const invoke = vi.fn().mockRejectedValue(Object.assign(new Error("PRIVATE"), fields));
+    const observeResult = vi.fn();
     await expect(executePresetRoutes({ candidates, planProvenance, logicalReservation: storyReservation, attempts: attempts(),
-      prepareCandidate: () => ({ body: "{}", payloadHash: "hash" }), invoke, totalDeadlineMs: 1000
+      prepareCandidate: () => ({ body: "{}", payloadHash: "hash" }), invoke, observeResult, totalDeadlineMs: 1000
     })).rejects.toBeInstanceOf(PreparedRouteTerminalError);
     expect(invoke).toHaveBeenCalledTimes(1);
+    expect(observeResult).not.toHaveBeenCalled();
     expect(classifyPresetRouteFailure(fields).responseStarted).toBe(true);
   });
 
@@ -147,6 +186,31 @@ describe("preset route execution", () => {
     expect(error).toMatchObject({ providerFailure: { successfulResponseStarted: true, emittedOutput: true } });
     expect(complete.mock.calls[0]?.[2]).toMatchObject({ failureDiagnostic: { successfulResponseStarted: true, emittedOutput: true } });
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("binds a typed SSE error to its own candidate and keeps the route terminal", async () => {
+    const repository = attempts();
+    const complete = vi.spyOn(repository, "complete");
+    const providerFailure = {
+      ...rejectedEvidence, source: "sse_error" as const, httpStatus: 200, upstreamStatus: 400, reason: "unknown" as const,
+      successfulResponseStarted: true, retryAfterMs: null, retryAt: null
+    };
+    const prepareCandidate = () => ({ body: "{}", payloadHash: "hash" });
+    const invoke = vi.fn()
+      .mockRejectedValueOnce({ providerFailure: rejectedEvidence })
+      .mockRejectedValueOnce(new PreparedResponseContractError(new Error("Provider SSE error"), prepareCandidate(), {
+        responseId: "typed-error-id", providerFailure, openRouterErrorType: "invalid_request"
+      }));
+    await expect(executePresetRoutes({ candidates, planProvenance, logicalReservation: storyReservation, attempts: repository,
+      prepareCandidate, invoke, totalDeadlineMs: 1_000 })).rejects.toMatchObject({
+      code: "prepared_route_terminal", reason: "unknown", attemptId: "attempt-1",
+      providerResponseId: "typed-error-id", openRouterErrorType: "invalid_request", providerFailure
+    });
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenNthCalledWith(1, storyReservation, "attempt-0", expect.objectContaining({ openRouterErrorType: null }));
+    expect(complete).toHaveBeenNthCalledWith(2, storyReservation, "attempt-1", expect.objectContaining({
+      outcome: "failed", failureReason: "unknown", openRouterErrorType: "invalid_request", failureDiagnostic: providerFailure
+    }));
   });
 
   it.each([false, true])("preserves capacity deadline versus caller cancellation (cancel=%s)", async (cancel) => {

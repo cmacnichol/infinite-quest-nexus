@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
 import { createPostgresPreparedTextAttemptRepository } from "../../packages/database/src/prepared-text-attempt-repository.js";
-import type { ProviderFailureEvidenceV1 } from "../../packages/contracts/src/provider-failure.js";
+import { openRouterErrorTypeSchema, providerFailureEvidenceSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../packages/contracts/src/provider-failure.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe.sequential : describe.skip;
 const evidence: ProviderFailureEvidenceV1 = {
@@ -36,7 +36,7 @@ integration("physical provider failure evidence", () => {
       candidate: { modelId: "test/model", providerPolicy: {}, contextWindowTokens: 1000, maxOutputTokens: 100 },
       request: { body: "{}", payloadHash: "b".repeat(64) } };
     const reserved = await repository.reserve(input);
-    expect(reserved).toMatchObject({ failureDiagnostic: null, responseStarted: false });
+    expect(reserved).toMatchObject({ failureDiagnostic: null, openRouterErrorType: null, responseStarted: false });
     const attempt = await repository.markDispatched(reservation, reserved!.id, input.request.payloadHash);
     return { repository, reservation, input, id: attempt!.id };
   }
@@ -56,9 +56,10 @@ integration("physical provider failure evidence", () => {
 
   it("rejects foreign owner and reservation writes without recording failure", async () => {
     const f = await fixture();
-    expect(await f.repository.complete({ ...f.reservation, ownerUserId: crypto.randomUUID() }, f.id, completion)).toBeNull();
-    expect(await f.repository.complete({ ...f.reservation, invocationId: crypto.randomUUID() }, f.id, completion)).toBeNull();
-    expect(await f.repository.reserve(f.input)).toMatchObject({ status: "dispatched", failureDiagnostic: null });
+    const typedCompletion = { ...completion, openRouterErrorType: "invalid_request" as const };
+    expect(await f.repository.complete({ ...f.reservation, ownerUserId: crypto.randomUUID() }, f.id, typedCompletion)).toBeNull();
+    expect(await f.repository.complete({ ...f.reservation, invocationId: crypto.randomUUID() }, f.id, typedCompletion)).toBeNull();
+    expect(await f.repository.reserve(f.input)).toMatchObject({ status: "dispatched", failureDiagnostic: null, openRouterErrorType: null });
   });
 
   it("rejects stale lease completion", async () => {
@@ -73,18 +74,52 @@ integration("physical provider failure evidence", () => {
     const reservation = { kind: "authoring", ownerUserId, jobId, stageId, jobGeneration: 1, stageGeneration: 1, leaseToken, operation: "initial" } as const;
     const attempt = await f.repository.reserve({ ...f.input, logicalReservation: reservation });
     await f.repository.markDispatched(reservation, attempt!.id, f.input.request.payloadHash);
-    expect(await f.repository.complete({ ...reservation, leaseToken: crypto.randomUUID() }, attempt!.id, completion)).toBeNull();
+    const typedCompletion = { ...completion, openRouterErrorType: "invalid_request" as const };
+    expect(await f.repository.complete({ ...reservation, leaseToken: crypto.randomUUID() }, attempt!.id, typedCompletion)).toBeNull();
     await pool.query("UPDATE authoring_job_stages SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [stageId]);
-    expect(await f.repository.complete(reservation, attempt!.id, completion)).toBeNull();
-    expect((await pool.query("SELECT status,failure_diagnostic FROM prepared_text_physical_attempts WHERE id=$1", [attempt!.id])).rows[0])
-      .toEqual({ status: "dispatched", failure_diagnostic: null });
+    expect(await f.repository.complete(reservation, attempt!.id, typedCompletion)).toBeNull();
+    expect((await pool.query("SELECT status,failure_diagnostic,openrouter_error_type FROM prepared_text_physical_attempts WHERE id=$1", [attempt!.id])).rows[0])
+      .toEqual({ status: "dispatched", failure_diagnostic: null, openrouter_error_type: null });
   });
 
   it("reads historical null evidence and uses actual response-start timestamp", async () => {
     const f = await fixture();
     expect(await f.repository.recordResponseStart(f.reservation, f.id, { providerResponseId: null })).toMatchObject({ responseStarted: true, failureDiagnostic: null });
     expect(await f.repository.complete(f.reservation, f.id, { ...completion, providerResponseId: null, failureDiagnostic: null }))
-      .toMatchObject({ responseStarted: true, failureDiagnostic: null });
+      .toMatchObject({ responseStarted: true, failureDiagnostic: null, openRouterErrorType: null });
+  });
+
+  it("stores the type on the failed attempt and preserves the strict V1 retry evidence on reread", async () => {
+    const f = await fixture();
+    const streamEvidence: ProviderFailureEvidenceV1 = {
+      ...evidence, source: "sse_error", httpStatus: 200, upstreamStatus: 400, reason: "unknown",
+      retryAfterMs: null, retryAt: null, successfulResponseStarted: true
+    };
+    const typedCompletion = { ...completion, failureReason: "unknown" as const, failureDiagnostic: streamEvidence, openRouterErrorType: "invalid_request" as const };
+    expect(await f.repository.complete(f.reservation, f.id, typedCompletion)).toMatchObject({ status: "completed", openRouterErrorType: "invalid_request" });
+    expect(await f.repository.complete(f.reservation, f.id, { ...typedCompletion, openRouterErrorType: "invalid_prompt" })).toBeNull();
+    expect(await f.repository.reserve(f.input)).toMatchObject({ failureDiagnostic: streamEvidence, openRouterErrorType: "invalid_request" });
+    const row = (await pool.query("SELECT failure_diagnostic,openrouter_error_type FROM prepared_text_physical_attempts WHERE id=$1", [f.id])).rows[0]!;
+    expect(row.openrouter_error_type).toBe("invalid_request");
+    expect(providerFailureEvidenceSchema.parse(row.failure_diagnostic)).toEqual(streamEvidence);
+    for (const code of openRouterErrorTypeSchema.options) {
+      await pool.query("UPDATE prepared_text_physical_attempts SET openrouter_error_type=$2 WHERE id=$1", [f.id, code]);
+    }
+    await expect(pool.query("UPDATE prepared_text_physical_attempts SET openrouter_error_type='private_canary' WHERE id=$1", [f.id]))
+      .rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("discards invalid diagnostics and keeps successful attempts clear", async () => {
+    const failed = await fixture();
+    expect(await failed.repository.complete(failed.reservation, failed.id, {
+      ...completion, openRouterErrorType: "private_canary" as OpenRouterErrorType
+    })).toMatchObject({ failureDiagnostic: evidence, openRouterErrorType: null });
+    const succeeded = await fixture();
+    const { failureReason, failureDiagnostic, ...result } = completion;
+    expect(await succeeded.repository.complete(succeeded.reservation, succeeded.id, { ...result, outcome: "succeeded" }))
+      .toMatchObject({ failureDiagnostic: null, openRouterErrorType: null });
+    await expect(pool.query("UPDATE prepared_text_physical_attempts SET openrouter_error_type='invalid_request' WHERE id=$1", [succeeded.id]))
+      .rejects.toMatchObject({ code: "23514" });
   });
 
   it.each(["malformed", "oversized"] as const)("records original failure with minimal safe %s evidence", async (kind) => {

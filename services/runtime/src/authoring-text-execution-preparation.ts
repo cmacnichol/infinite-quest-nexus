@@ -40,7 +40,7 @@ import {
   type PreparedProviderRequest
 } from "../../../packages/story-engine/src/provider-request.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../../packages/story-engine/src/providers.js";
-import type { LogicalReservation, PhysicalAttemptAccountingScope, PhysicalAttemptAccountingSummary } from "../../../packages/story-engine/src/preset-route-execution.js";
+import type { LogicalReservation, PhysicalAttemptAccountingScope, PhysicalAttemptAccountingSummary, PhysicalAttemptFinalizationFailure, PhysicalAttemptResultEvidence } from "../../../packages/story-engine/src/preset-route-execution.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
 import type { ProviderResponseFormatCapabilities } from "./provider-response-format-capabilities.js";
@@ -69,6 +69,8 @@ export type PreparedAuthoringTextExecutor = Readonly<{
     trustedOperationPrompt?: string;
     /** Required by the production prepared executor; Task 5C binds non-Story callers. */
     logicalReservation?: LogicalReservation;
+    observeResult?(evidence: PhysicalAttemptResultEvidence): void;
+    observeFinalizationFailure?(evidence: PhysicalAttemptFinalizationFailure, error: unknown): void;
     /** Header-only: sends X-OpenRouter-Cache: false; never alters the hashed body. */
     bypassResponseCache?: boolean;
   }>): Promise<ProviderResult>;
