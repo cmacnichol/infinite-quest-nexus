@@ -1,4 +1,4 @@
-import { duplicateNameMessage } from "@infinite-quest/client-core";
+import { duplicateNameMessage, isThinWorldCharacter } from "@infinite-quest/client-core";
 import type { CharacterWorkspacePreset } from "./character-workspace-session.js";
 import {
   MAX_CHARACTER_MECHANICS_ITEMS,
@@ -67,7 +67,6 @@ const PROHIBITED_ROOT_KEYS = new Set(["user_id", "userId", "owner_user_id", "own
 const ID_FACTORY_RETRIES = 10;
 const MAX_CHARACTER_NAME_LENGTH = 200;
 const MAX_CHARACTER_TEXT_LENGTH = 200_000;
-const STORY_FIELD_KEYS = Object.keys(characterProfileSchema.parse({}).story);
 
 function clone<T>(value: T): T {
   if (value === undefined) return value;
@@ -274,8 +273,8 @@ export function validateCharacterStage(
     issues.push(...profileContractIssues(state, "identity"));
   }
   if (includes("story")) {
-    const story = recordValue(recordValue(state.candidate.profile).story);
-    if (!STORY_FIELD_KEYS.some(key => typeof story[key] === "string" && story[key].trim())) {
+    // Same rule as the Nexus editor and the publish checks: a name with no guidance text and no profile guidance.
+    if (isThinWorldCharacter(state.candidate as PlayableCharacter)) {
       issues.push(issue("story", "candidate.profile.story.role", "Only a name so far. Add a story detail when you can; a name is enough to save.", "warning"));
     }
     if (typeof state.candidate.characterText !== "string" || state.candidate.characterText.length > MAX_CHARACTER_TEXT_LENGTH) {

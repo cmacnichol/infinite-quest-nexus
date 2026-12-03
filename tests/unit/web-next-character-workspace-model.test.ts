@@ -44,7 +44,10 @@ describe("character workspace model", () => {
     expect(state.candidate.characterText).toBe(candidate.characterText);
     expect(state.candidate.profile?.story.role).toBe("");
     expect(state.candidate.importedExtension).toEqual({ keep: true });
-    expect(validateCharacterStage(state, "story").issues).toContainEqual(expect.objectContaining({ path: "candidate.profile.story.role", severity: "warning" }));
+    // Legacy guidance text means the character is not name-only, so there is no thin warning.
+    expect(validateCharacterStage(state, "story").issues).not.toContainEqual(expect.objectContaining({ path: "candidate.profile.story.role" }));
+    const nameOnly = editCharacterCandidate(state, ["characterText"], "");
+    expect(validateCharacterStage(nameOnly, "story").issues).toContainEqual(expect.objectContaining({ path: "candidate.profile.story.role", severity: "warning" }));
     expect(characterHandoffCandidate(state)).not.toBeNull();
   });
 
