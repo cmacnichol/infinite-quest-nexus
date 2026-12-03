@@ -76,6 +76,11 @@ export function duplicateNameOf(characters: PlayableCharacter[], name: string, e
   return characters.find((entry) => entry.id !== exceptId && String(entry.name || "").trim().toLowerCase() === key) ?? null;
 }
 
+/** The duplicate-name refusal copy, shared by every roster write path in both apps. */
+export function duplicateNameMessage(other: Pick<PlayableCharacter, "name">): string {
+  return `Another character is already called ${other.name.trim()}`;
+}
+
 export function worldPublishIssues(characters: PlayableCharacter[]): {
   blocking: { code: "no-starting-character"; message: string }[];
   warnings: { code: "thin-profile"; characterId: string; message: string }[];

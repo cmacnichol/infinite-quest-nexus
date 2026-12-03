@@ -1,5 +1,7 @@
 import {
   addPreset,
+  duplicateNameMessage,
+  duplicateNameOf,
   groupWorldRoster,
   isThinWorldCharacter,
   worldPublishIssues,
@@ -1248,6 +1250,13 @@ export function mountWorldEditorPage(
                   announcement.textContent = "Save or reload your local draft before applying this reviewed character. Your local edits were not changed.";
                   return;
                 }
+                const reviewed = job.reviewedContent!;
+                const clash = priorApply ? null : duplicateNameOf(
+                  state.draft.playableCharacters.filter((entry): entry is PlayableCharacter => typeof entry === "object" && entry !== null),
+                  reviewed.name,
+                  reviewed.id
+                );
+                if (clash) { announcement.textContent = duplicateNameMessage(clash); return; }
                 apply.disabled = true;
                 announcement.textContent = "Applying the reviewed character…";
                 const frozen = priorApply
@@ -1287,7 +1296,13 @@ export function mountWorldEditorPage(
               restore.remove(); announcement.textContent = "Parent draft restored with the reviewed character. Review before saving.";
             }, { once: true });
             authoringCharacterActions.append(restore);
-          } catch { if (!disposed && !controller.signal.aborted) announcement.textContent = "The reviewed character proposal is unavailable or expired. The current draft was not changed."; }
+          } catch (error) {
+            if (!disposed && !controller.signal.aborted) {
+              announcement.textContent = error instanceof Error && error.message.startsWith("Another character is already called")
+                ? `${error.message}. The current draft was not changed.`
+                : "The reviewed character proposal is unavailable or expired. The current draft was not changed.";
+            }
+          }
         }
       }
     } catch (error) {

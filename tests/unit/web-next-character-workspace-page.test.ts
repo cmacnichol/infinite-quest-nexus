@@ -195,13 +195,19 @@ describe("Character Workspace page", () => {
     expect(root.textContent).toContain("Describe changes and generate a replacement draft for review, or return to Review.");
   });
 
-  it("focuses the missing story field when accepting an incomplete existing character", () => {
+  it("focuses the missing name field when accepting an incomplete existing character", () => {
+    const { document, root } = fixture();
+    const candidate = { ...generatedCharacter, name: "" };
+    mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(session(candidate)) });
+    click(document, '[data-action="accept-character"]');
+    expect(document.activeElement).toBe(document.querySelector('[name="candidate.name"]'));
+  });
+
+  it("lets a name-only character be accepted and shows the duplicate-name refusal as an error", () => {
     const { document, root } = fixture();
     const candidate = { ...generatedCharacter, profile: { ...generatedCharacter.profile!, story: { ...generatedCharacter.profile!.story, role: "", personality: "" } } };
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(session(candidate)) });
-    expect(document.querySelector("[data-character-review]")?.textContent).toContain("story");
-    click(document, '[data-action="accept-character"]');
-    expect(document.activeElement).toBe(document.querySelector('[name="candidate.profile.story.role"]'));
+    expect(document.querySelector('[data-character-review-error-path="candidate.profile.story.role"]')).toBeNull();
   });
 
   it("opens optional story details when validation targets a hidden field", () => {
@@ -665,18 +671,18 @@ describe("Character Workspace page", () => {
     expect(document.querySelectorAll("[data-character-review-readiness] li")).toHaveLength(6);
     expect(document.querySelector<HTMLButtonElement>('[data-action="accept-character"]')?.textContent).toBe("Update world draft");
 
-    click(document, '[data-character-stage="story"]');
-    input(document, window, '[name="candidate.profile.story.role"]', "");
+    click(document, '[data-character-stage="identity"]');
+    input(document, window, '[name="candidate.name"]', "");
     click(document, '[data-character-stage="review"]');
-    const errorLink = document.querySelector<HTMLAnchorElement>('[data-character-review-error-path="candidate.profile.story.role"]');
-    expect(errorLink?.textContent).toContain("Add at least one structured story detail");
+    const errorLink = document.querySelector<HTMLAnchorElement>('[data-character-review-error-path="candidate.name"]');
+    expect(errorLink?.textContent).toContain("Character name is required");
     errorLink?.click();
-    expect(document.activeElement).toBe(document.querySelector('[name="candidate.profile.story.role"]'));
-    expect(document.querySelector('[name="candidate.profile.story.role"]')?.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(document.querySelector('[name="candidate.name"]'));
+    expect(document.querySelector('[name="candidate.name"]')?.getAttribute("aria-invalid")).toBe("true");
 
     click(document, '[data-character-stage="review"]');
     click(document, '[data-action="accept-character"]');
-    expect(document.activeElement).toBe(document.querySelector('[name="candidate.profile.story.role"]'));
+    expect(document.activeElement).toBe(document.querySelector('[name="candidate.name"]'));
 
     const createFixture = fixture();
     const createSession = session(generatedCharacter);

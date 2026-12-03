@@ -1,3 +1,4 @@
+import { duplicateNameMessage } from "@infinite-quest/client-core";
 import type { CharacterWorkspacePreset } from "./character-workspace-session.js";
 import {
   MAX_CHARACTER_MECHANICS_ITEMS,
@@ -161,7 +162,8 @@ function duplicateIdentityIssues(state: CharacterWorkspaceState): CharacterValid
   }
   const name = normalizedName(state.candidate.name);
   if (name && state.roster.some((character) => normalizedName(character.name) === name)) {
-    issues.push(issue("identity", "candidate.name", "Another character already uses this name.", "warning"));
+    const other = state.roster.find((character) => normalizedName(character.name) === name)!;
+    issues.push(issue("identity", "candidate.name", duplicateNameMessage(other)));
   }
   return issues;
 }
@@ -274,7 +276,7 @@ export function validateCharacterStage(
   if (includes("story")) {
     const story = recordValue(recordValue(state.candidate.profile).story);
     if (!STORY_FIELD_KEYS.some(key => typeof story[key] === "string" && story[key].trim())) {
-      issues.push(issue("story", "candidate.profile.story.role", "Add at least one structured story detail."));
+      issues.push(issue("story", "candidate.profile.story.role", "Only a name so far. Add a story detail when you can; a name is enough to save.", "warning"));
     }
     if (typeof state.candidate.characterText !== "string" || state.candidate.characterText.length > MAX_CHARACTER_TEXT_LENGTH) {
       issues.push(issue("story", "candidate.characterText", "Narrative guidance must contain 200000 characters or fewer."));

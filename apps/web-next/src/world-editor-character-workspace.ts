@@ -1,4 +1,4 @@
-import { duplicateNameOf } from "@infinite-quest/client-core";
+import { duplicateNameMessage, duplicateNameOf } from "@infinite-quest/client-core";
 import {
   MAX_PLAYABLE_CHARACTERS,
   playableCharacterSchema,
@@ -132,7 +132,7 @@ export function beginWorldEditorCharacterSession(input: {
 /** The duplicate-name refusal (Global Constraints), shared with the Nexus editor's wording. */
 export class DuplicateCharacterNameError extends Error {
   constructor(other: Pick<PlayableCharacter, "name">) {
-    super(`Another character is already called ${other.name.trim()}`);
+    super(duplicateNameMessage(other));
     this.name = "DuplicateCharacterNameError";
   }
 }

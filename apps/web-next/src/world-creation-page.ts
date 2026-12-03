@@ -1796,10 +1796,12 @@ export function mountWorldCreationPage(
         nextState = pending.session.mode === "edit" && pending.session.candidate
           ? replaceCreationCharacter(nextState, pending.session.candidate.id, pending.result.candidate)
           : appendCreationCharacter(nextState, pending.result.candidate);
-      } catch {
+      } catch (error) {
         state = { ...state, stage: "characters" };
         characterHandoffResultInvalid = false;
-        characterHandoffError = pending.session.mode === "edit"
+        characterHandoffError = error instanceof Error && error.message.startsWith("Another character is already called")
+          ? `${error.message}. The result is preserved; rename the character in the workspace and retry.`
+          : pending.session.mode === "edit"
           ? "This character could not be updated because the roster changed. The result is preserved; retry it or return to the character workspace."
           : "This character could not be added because it is invalid, duplicated, or the roster is full. The result is preserved; adjust the roster and retry it, or return to the character workspace.";
         renderStage();

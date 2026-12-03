@@ -423,4 +423,13 @@ describe("World Creation local workflow", () => {
     expect(updated.draft.playableCharacters).toEqual([]);
     expect(() => updateCreationCollectionItem(updated, "entities", 1, {})).toThrow(RangeError);
   });
+
+  it("refuses a duplicate character name on append and replace, ignoring case and spacing", () => {
+    let state = createWorldCreationState();
+    state = appendCreationCharacter(state, character("keeper", "Keeper"));
+    state = appendCreationCharacter(state, character("scout", "Scout"));
+    expect(() => appendCreationCharacter(state, character("other", "  KEEPER "))).toThrow("Another character is already called Keeper");
+    expect(() => replaceCreationCharacter(state, "scout", character("scout", "keeper"))).toThrow("Another character is already called Keeper");
+    expect(() => replaceCreationCharacter(state, "keeper", character("keeper", "KEEPER"))).not.toThrow();
+  });
 });

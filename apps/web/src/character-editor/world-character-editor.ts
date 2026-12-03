@@ -82,8 +82,8 @@ export type WorldCharacterEditor = {
   destroy(): void;
 };
 
-/** The duplicate-name refusal (Global Constraints). */
-export const duplicateNameMessage = (other: Pick<PlayableCharacter, "name">) => `Another character is already called ${other.name.trim()}`;
+/** The duplicate-name refusal (Global Constraints); the message lives once in client-core. */
+export { duplicateNameMessage } from "@infinite-quest/client-core";
 
 function placementControls(document: Document, initial: RosterPlacement, alwaysInContext: boolean) {
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "") => { const node = document.createElement(tag); if (className) node.className = className; return node; };
