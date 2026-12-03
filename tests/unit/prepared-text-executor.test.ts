@@ -5,6 +5,7 @@ import { deriveTextExecutionPlan, textExecutionPlanHash, textExecutionRouteBasis
 import { frozenResponseContractsV2SelectionHash } from "../../packages/contracts/src/generation-response-contract.js";
 import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { serializeCheckedBoundFrozenPresetProviderRequest } from "../../packages/story-engine/src/provider-request.js";
+import { PreparedResponseContractError } from "../../packages/story-engine/src/provider-response-format.js";
 import type {
   PhysicalAttemptRecord,
   PhysicalAttemptRepository
@@ -198,6 +199,25 @@ describe("prepared text executor stream durability", () => {
     expect(error).toMatchObject({ attemptId: "attempt-0", providerFailure, providerResponseId: "rejected", physicalAccounting: { attemptCount: 1 } });
     expect(complete.mock.calls[0]?.[2]).toMatchObject({ failureDiagnostic: providerFailure });
     expect(start).not.toHaveBeenCalled(); expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a typed stream failure when reading physical accounting fails", async () => {
+    const attempts = repository(vi.fn(), vi.fn(async () => { throw new Error("Accounting is unavailable"); }));
+    const complete = vi.spyOn(attempts, "complete");
+    const execute = vi.fn(async (request: ProviderRequest) => {
+      await request.onResponseHeaders?.({ statusCode: 200, providerResponseId: "gen-stream" });
+      throw new PreparedResponseContractError(new Error("Provider SSE error"), request.preparedRequest!, {
+        responseId: "gen-stream", openRouterErrorType: "context_length_exceeded"
+      });
+    });
+    const executor = createPreparedTextExecutor({ attempts, loadAuthority: async () => authority(execute) });
+    await expect(executor.execute(executionInput(vi.fn()))).rejects.toMatchObject({
+      code: "prepared_route_terminal", attemptId: "attempt-0", providerResponseId: "gen-stream",
+      openRouterErrorType: "context_length_exceeded", physicalAccounting: null
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(complete.mock.calls[0]?.[2]).toMatchObject({ outcome: "failed", openRouterErrorType: "context_length_exceeded" });
+    expect(execute).toHaveBeenCalledOnce();
   });
 
   it("waits for capacity before reserving or charging a physical attempt", async () => {

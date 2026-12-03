@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+/** Operator-only types from OpenRouter Chat Completions SSE error metadata. */
+export const openRouterErrorTypeSchema = z.enum([
+  "context_length_exceeded", "max_tokens_exceeded", "token_limit_exceeded", "string_too_long",
+  "authentication", "permission_denied", "payment_required",
+  "rate_limit_exceeded", "provider_overloaded", "provider_unavailable",
+  "invalid_request", "invalid_prompt", "not_found", "precondition_failed", "payload_too_large", "unprocessable",
+  "content_policy_violation", "refusal",
+  "server", "timeout", "unmapped"
+]);
+export type OpenRouterErrorType = z.infer<typeof openRouterErrorTypeSchema>;
+
 const statusSchema = z.number().int().min(100).max(599).nullable();
 const counterSchema = z.number().int().nonnegative().safe().nullable();
 const publicFields = {

@@ -1483,6 +1483,65 @@ describe("generation executor adapter", () => {
     expect(JSON.stringify(vi.mocked(repository.markFailed).mock.calls)).not.toContain("PRIVATE_PROVIDER_CANARY");
   });
 
+  it.each(["applied", "exception"] as const)("logs a typed OpenRouter error when the job failure write is %s", async recordingOutcome => {
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    const warnings = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const job = completeGenerationExecutionPayload();
+    const markFailed = vi.fn(async () => {
+      if (recordingOutcome === "exception") throw new Error("PRIVATE_RECORDING_CANARY");
+      return true;
+    });
+    const repository = {
+      loadExecutionPayload: vi.fn(async () => job), renewLease: vi.fn(async () => true), markGenerating: vi.fn(async () => true),
+      saveOrchestration: vi.fn(async () => true), savePartialNarration: vi.fn(async () => true), saveStreamingSegments: vi.fn(async () => true),
+      markFailed, commitAcceptedTurn: vi.fn()
+    } as unknown as GenerationExecutionRepository;
+    const providerFailure = {
+      version: 1, source: "sse_error", observedAt: "2026-10-03T12:00:00.000Z", httpStatus: 200, upstreamStatus: 400,
+      reason: "unknown", limitSource: "unknown", upstreamCode: null, providerName: null, retryAfterMs: null, retryAt: null,
+      rateLimit: null, successfulResponseStarted: true, emittedOutput: false, metadataStatus: "recognized"
+    };
+    const terminal = new PreparedRouteTerminalError("prepared_route_terminal", "unknown", "PRIVATE_PROVIDER_CANARY", "physical-id",
+      undefined, { providerFailure: { ...providerFailure, raw: "PRIVATE_RAW_CANARY" }, providerResponseId: "gen-stream", openRouterErrorType: "invalid_request" });
+    const provider = {
+      id: claim.providerProfileId, name: "Text provider", providerRole: "text", providerType: "openrouter", configuration: {},
+      model: "test-model", contextWindowTokens: 16_000, maxOutputTokens: 2_000, temperature: 0, requestTimeoutMs: 1_000,
+      execute: vi.fn(async () => { throw new Error("Provider call failed", { cause: terminal }); })
+    };
+    const collaborators = {
+      memory: { loadGenerationContext: vi.fn(async () => ({ authority: {}, candidates: [], baseIdentity: job.generation_base_identity, chronicleRetrieval: DEDICATED_CHUNKED_AUDIT })) },
+      illustration: { loadStreamingIllustrationConfig: vi.fn(async () => null) }, loadTextExecution: vi.fn(async () => provider),
+      promptFromSnapshot: vi.fn(() => "Write fiction."), recordProfileCost: vi.fn(), attributeGenerationCostsToTurn: vi.fn()
+    } as unknown as GenerationExecutionCollaborators;
+
+    try {
+      const execution = createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+        .execute({ workerId: "typed-error-worker", leaseSeconds: 30, claim });
+      if (recordingOutcome === "exception") await expect(execution).rejects.toThrow("PRIVATE_RECORDING_CANARY");
+      else await expect(execution).resolves.toBe(true);
+
+      const correlation = {
+        generationJobId: job.id, physicalAttemptId: "physical-id", providerResponseId: "gen-stream",
+        providerFailureOpenRouterErrorType: "invalid_request"
+      };
+      const records = errors.mock.calls.map(([record]) => record as { event?: string });
+      const observation = records.findIndex(record => record.event === "turn_generation_failure_observed");
+      expect(warnings).toHaveBeenCalledWith(expect.objectContaining({ event: "turn_generation_provider_failed", ...correlation }));
+      expect(records[observation]).toMatchObject({ ...correlation, providerFailureHttpStatus: 200, providerFailureUpstreamStatus: 400 });
+      expect(errors.mock.invocationCallOrder[observation]).toBeLessThan(markFailed.mock.invocationCallOrder[0]!);
+      expect(records.filter(record => record.event === "turn_generation_failed")).toEqual(recordingOutcome === "applied"
+        ? [expect.objectContaining(correlation)] : []);
+      expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ lastFailureDiagnostic: expect.objectContaining({ providerFailure }) }));
+      expect(JSON.stringify(markFailed.mock.calls)).not.toMatch(/invalid_request|PRIVATE_/);
+      expect(JSON.stringify([records, warnings.mock.calls])).not.toContain("PRIVATE_");
+      expect(repository.commitAcceptedTurn).not.toHaveBeenCalled();
+      expect(provider.execute).toHaveBeenCalledOnce();
+    } finally {
+      errors.mockRestore();
+      warnings.mockRestore();
+    }
+  });
+
   it.each([
     ["primary_result_checkpoint", "applied"],
     ["primary_result_checkpoint", "not_applied"],

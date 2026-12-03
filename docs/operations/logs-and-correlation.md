@@ -71,6 +71,15 @@ transition into committing, and `turn_commit` for the accepted-turn transaction.
 Check `turn_generation_completed` and the durable result turn ID to confirm an
 accepted turn.
 
+For a prepared OpenRouter SSE rejection, look for
+`providerFailureOpenRouterErrorType` on the provider failure and terminal
+observations. Match it to `openrouter_error_type` on the physical attempt using
+`generationJobId`, `physicalAttemptId` and `providerResponseId`. The terminal
+record can show `providerFailureHttpStatus: 200` and
+`providerFailureUpstreamStatus: 400` together. If the type is unavailable,
+use the provider response ID and observed timestamp for escalation.
+See the [provider failure runbook](../runbooks/provider-failure-diagnostics.md).
+
 For provider calls, `streaming: true` identifies the primary browser-preview
 call. Recovery provider calls report `streaming: false` and a recovery
 `storyOperation`. `turn_generation_stream_progress` is sampled (rather than

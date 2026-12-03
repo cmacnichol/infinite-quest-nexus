@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSharedTextProviderCapacity } from "../../services/runtime/src/text-provider-capacity.js";
+import { PreparedResponseContractError } from "../../packages/story-engine/src/provider-response-format.js";
 
 import {
   PreparedRouteTerminalError,
@@ -185,6 +186,31 @@ describe("preset route execution", () => {
     expect(error).toMatchObject({ providerFailure: { successfulResponseStarted: true, emittedOutput: true } });
     expect(complete.mock.calls[0]?.[2]).toMatchObject({ failureDiagnostic: { successfulResponseStarted: true, emittedOutput: true } });
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("binds a typed SSE error to its own candidate and keeps the route terminal", async () => {
+    const repository = attempts();
+    const complete = vi.spyOn(repository, "complete");
+    const providerFailure = {
+      ...rejectedEvidence, source: "sse_error" as const, httpStatus: 200, upstreamStatus: 400, reason: "unknown" as const,
+      successfulResponseStarted: true, retryAfterMs: null, retryAt: null
+    };
+    const prepareCandidate = () => ({ body: "{}", payloadHash: "hash" });
+    const invoke = vi.fn()
+      .mockRejectedValueOnce({ providerFailure: rejectedEvidence })
+      .mockRejectedValueOnce(new PreparedResponseContractError(new Error("Provider SSE error"), prepareCandidate(), {
+        responseId: "typed-error-id", providerFailure, openRouterErrorType: "invalid_request"
+      }));
+    await expect(executePresetRoutes({ candidates, planProvenance, logicalReservation: storyReservation, attempts: repository,
+      prepareCandidate, invoke, totalDeadlineMs: 1_000 })).rejects.toMatchObject({
+      code: "prepared_route_terminal", reason: "unknown", attemptId: "attempt-1",
+      providerResponseId: "typed-error-id", openRouterErrorType: "invalid_request", providerFailure
+    });
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenNthCalledWith(1, storyReservation, "attempt-0", expect.objectContaining({ openRouterErrorType: null }));
+    expect(complete).toHaveBeenNthCalledWith(2, storyReservation, "attempt-1", expect.objectContaining({
+      outcome: "failed", failureReason: "unknown", openRouterErrorType: "invalid_request", failureDiagnostic: providerFailure
+    }));
   });
 
   it.each([false, true])("preserves capacity deadline versus caller cancellation (cancel=%s)", async (cancel) => {
