@@ -1,9 +1,12 @@
 import { z } from "zod";
+import { CAMPAIGN_CHARACTER_MATCHING_SETTING_KEYS, CAMPAIGN_CHARACTER_TRACKING_SETTING_KEYS } from "./campaign-character-settings.js";
 import { parsePortableCampaignCast, portableCampaignCastSchema, portableCastReferences, portableCastReceiptAssetIds, SUPPORTED_CAST_ARCHIVE_VERSIONS } from "./campaign-cast.js";
 
 /** The enclosing campaign carries these markers even when its cast has never been initialized. */
 export function validCampaignRosterAuthority(record: Record<string, unknown>, version: unknown): boolean {
-  if (version !== 5 && version !== CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION) return !("firstAppearanceEligible" in record || "selectedCharacterWorldId" in record);
+  if (version !== 5 && version !== CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION && version !== CHARACTER_MATCHING_CAMPAIGN_PAYLOAD_VERSION) {
+    return !("firstAppearanceEligible" in record || "selectedCharacterWorldId" in record);
+  }
   return typeof record.firstAppearanceEligible === "boolean" && z.uuid().nullable().safeParse(record.selectedCharacterWorldId).success;
 }
 
@@ -12,24 +15,41 @@ export function validCampaignRosterAuthority(record: Record<string, unknown>, ve
  * such data, so other archives keep version 5 byte for byte; earlier importers refuse 6 instead of dropping the data.
  */
 export const CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION = 6;
+/**
+ * Campaign payload version that first carries the matching setting and Non-character rules. Export emits it only when
+ * either differs from its default; it also carries everything version 6 carries.
+ */
+export const CHARACTER_MATCHING_CAMPAIGN_PAYLOAD_VERSION = 7;
 /** Campaign payload versions carried by a version-two manifest. */
-export const CURRENT_CAMPAIGN_PAYLOAD_VERSIONS: readonly number[] = [4, 5, CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION];
-const CHARACTER_TRACKING_SETTING_KEYS = ["characterTracking", "autoFleshOutNewCharacters", "autoPhotoNewCharacters"] as const;
+export const CURRENT_CAMPAIGN_PAYLOAD_VERSIONS: readonly number[] = [4, 5, CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION, CHARACTER_MATCHING_CAMPAIGN_PAYLOAD_VERSION];
+
+const recordOf = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 /** True when a campaign payload carries a turn Point-of-View Character id, cast photos or a character tracking setting. */
 export function campaignPayloadCarriesCharacterTracking(campaign: Record<string, unknown>): boolean {
-  const record = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const turns = Array.isArray(campaign.turns) ? campaign.turns : [];
-  const photos = record(campaign.archiveRecords).castPhotos;
-  const settings = record(campaign.settings);
-  return turns.some((turn) => { const pov = record(turn).povCharacterId; return pov !== undefined && pov !== null; })
+  const photos = recordOf(campaign.archiveRecords).castPhotos;
+  const settings = recordOf(campaign.settings);
+  return turns.some((turn) => { const pov = recordOf(turn).povCharacterId; return pov !== undefined && pov !== null; })
     || (photos !== undefined && photos !== null)
-    || CHARACTER_TRACKING_SETTING_KEYS.some((key) => key in settings);
+    || CAMPAIGN_CHARACTER_TRACKING_SETTING_KEYS.some((key) => key in settings);
 }
 
-/** Character tracking data is valid only in a version-6 campaign payload; an older declaration carrying it is refused. */
+/** True when a campaign payload carries the matching setting or Non-character rules key. */
+export function campaignPayloadCarriesMatchingSettings(campaign: Record<string, unknown>): boolean {
+  const settings = recordOf(campaign.settings);
+  return CAMPAIGN_CHARACTER_MATCHING_SETTING_KEYS.some((key) => key in settings);
+}
+
+/**
+ * Character tracking data is valid only in a version-6 or version-7 campaign payload, and matching settings only in
+ * version 7; an older declaration carrying either is refused.
+ */
 export function assertCampaignPayloadCharacterTrackingVersion(campaign: Record<string, unknown>): void {
-  if (campaign.formatVersion !== CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION && campaignPayloadCarriesCharacterTracking(campaign)) {
+  const version = campaign.formatVersion;
+  if (version !== CHARACTER_MATCHING_CAMPAIGN_PAYLOAD_VERSION && campaignPayloadCarriesMatchingSettings(campaign)
+    || version !== CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION && version !== CHARACTER_MATCHING_CAMPAIGN_PAYLOAD_VERSION
+      && campaignPayloadCarriesCharacterTracking(campaign)) {
     throw new Error("campaign_archive_character_tracking_version_invalid");
   }
 }
@@ -382,7 +402,7 @@ export const archiveManifestV2Schema = z.object({
   }
   const campaignPayload = manifest.payloads.find((payload) => payload.kind === "campaign" && payload.path === "campaign.json");
   if (!campaignPayload || !CURRENT_CAMPAIGN_PAYLOAD_VERSIONS.includes(campaignPayload.formatVersion)) {
-    context.addIssue({ code: "custom", path: ["payloads"], message: "Version-two campaign manifests require campaign payload version four, five or six." });
+    context.addIssue({ code: "custom", path: ["payloads"], message: "Version-two campaign manifests require campaign payload version four, five, six or seven." });
   }
 });
 

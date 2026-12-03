@@ -212,6 +212,17 @@ describe("System Archive contracts", () => {
       characterSnapshot: { id: "nia", name: "Nia", characterText: "Scholar", rpgStats: [], defaultTriggers: [], source: {}, pointOfViewEligible: false } } };
     expect(systemRecordEnvelopeSchema.safeParse(campaign).success).toBe(true);
   });
+  it("accepts optional matching settings in campaign characterSettings", () => {
+    const tracking = { characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false };
+    const envelope = (characterSettings: unknown) => ({ formatVersion: 1, domain: "campaigns", sourceId: campaignId, record: { ...validCampaignRecord, characterSettings } });
+    const parsed = systemRecordEnvelopeSchema.parse(envelope(tracking));
+    // The archive keeps the record as written: absent matching keys are not filled in.
+    expect((parsed.record as { characterSettings?: object }).characterSettings).toEqual(tracking);
+    expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, characterMatching: "strict", nonCharacterRules: ["the crowd"] })).success).toBe(true);
+    expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, characterMatching: "loose" })).success).toBe(false);
+    expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, nonCharacterRules: ["Guard", "the guard"] })).success).toBe(false);
+    expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, unknownSetting: true })).success).toBe(false);
+  });
   it("accepts a UUID photo in the selected character snapshot and rejects malformed photos", () => {
     const record = { ...validCampaignRecord, selectedCharacterId: "nia", characterSnapshot: {
       id: "nia", name: "Nia", characterText: "Scholar", rpgStats: [], defaultTriggers: [], source: {},

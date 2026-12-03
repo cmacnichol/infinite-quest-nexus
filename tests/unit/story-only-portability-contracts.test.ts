@@ -112,10 +112,11 @@ describe("version-two campaign manifest portability", () => {
     }).success).toBe(false);
   });
 
-  it("accepts campaign payload version six and refuses an unknown newer one", () => {
+  it("accepts campaign payload versions six and seven and refuses an unknown newer one", () => {
     const withCampaignVersion = (formatVersion: number) => ({ ...manifestV2, payloads: [{ ...campaignPayloads[0], formatVersion }, ...campaignPayloads.slice(1)] });
     expect(archiveManifestV2Schema.safeParse(withCampaignVersion(6)).success).toBe(true);
-    expect(archiveManifestV2Schema.safeParse(withCampaignVersion(7)).success).toBe(false);
+    expect(archiveManifestV2Schema.safeParse(withCampaignVersion(7)).success).toBe(true);
+    expect(archiveManifestV2Schema.safeParse(withCampaignVersion(8)).success).toBe(false);
   });
 
   it("allows character tracking data only in campaign payload version six", () => {
@@ -126,6 +127,7 @@ describe("version-two campaign manifest portability", () => {
       expect(campaignPayloadCarriesCharacterTracking(campaign)).toBe(true);
       expect(() => assertCampaignPayloadCharacterTrackingVersion(campaign)).toThrow("campaign_archive_character_tracking_version_invalid");
       expect(() => assertCampaignPayloadCharacterTrackingVersion({ ...campaign, formatVersion: 6 })).not.toThrow();
+      expect(() => assertCampaignPayloadCharacterTrackingVersion({ ...campaign, formatVersion: 7 })).not.toThrow();
     }
     const plain = { formatVersion: 5, turns: [{ povCharacterId: null }, {}], settings: { turnControlStyle: "flexible_scene" }, archiveRecords: { castPhotos: null } };
     expect(campaignPayloadCarriesCharacterTracking(plain)).toBe(false);

@@ -572,7 +572,11 @@ const systemCampaignStateSnapshotSchema = z.object({
 const systemCampaignRecordSchema = z.object({
   cast: portableCampaignCastSchema.optional(),
   castPhotos: portableCastPhotosSchema.optional(),
-  characterSettings: campaignCharacterSettingsSchema.strict().optional(),
+  // The matching keys are written only when non-default, so they stay optional here; absent reads as null and [].
+  characterSettings: campaignCharacterSettingsSchema.extend({
+    characterMatching: characterMatchingSettingSchema.nullable().optional(),
+    nonCharacterRules: nonCharacterRulesSchema.optional()
+  }).strict().optional(),
   sourceId: z.string().uuid(),
   worldVersionId: z.string().uuid(),
   title: identifierSchema,
@@ -1662,4 +1666,4 @@ export type SystemArchiveAssetRecord =
   | SystemArchiveAssetRecordV2;
 import { portableCampaignCastSchema } from "./campaign-cast.js";
 import { portableCastPhotosSchema } from "./campaign-cast-photos.js";
-import { campaignCharacterSettingsSchema } from "./campaign-character-settings.js";
+import { campaignCharacterSettingsSchema, characterMatchingSettingSchema, nonCharacterRulesSchema } from "./campaign-character-settings.js";

@@ -3,7 +3,10 @@ import {
   archiveAssetRecordSchema,
   archiveManifestSchema,
   archivePathSchema,
+  assertCampaignPayloadCharacterTrackingVersion,
   campaignArchivePreviewResponseSchema,
+  campaignPayloadCarriesMatchingSettings,
+  CURRENT_CAMPAIGN_PAYLOAD_VERSIONS,
   canonicalArchiveJson,
   sanitizePortableMetadata,
   validateCampaignArchiveCast
@@ -391,5 +394,22 @@ describe("portable archive contracts", () => {
       expect(() => validateCampaignArchiveCast(learned(7), new Set([turnId]))).not.toThrow();
       expect(() => validateCampaignArchiveCast(learned(6), new Set([turnId]))).toThrow();
     });
+  });
+
+  it("requires campaign payload 7 for matching settings", () => {
+    const payload = (formatVersion: number, settings: Record<string, unknown>) => ({ formatVersion, turns: [], settings, archiveRecords: {} });
+    for (const settings of [{ characterMatching: "strict" }, { characterMatching: null }, { nonCharacterRules: ["the crowd"] }, { nonCharacterRules: [] }]) {
+      expect(campaignPayloadCarriesMatchingSettings(payload(6, settings))).toBe(true);
+      for (const older of [4, 5, 6]) {
+        expect(() => assertCampaignPayloadCharacterTrackingVersion(payload(older, settings))).toThrow("campaign_archive_character_tracking_version_invalid");
+      }
+      expect(() => assertCampaignPayloadCharacterTrackingVersion(payload(7, settings))).not.toThrow();
+    }
+    // Version 7 also carries the version-6 character tracking data.
+    expect(() => assertCampaignPayloadCharacterTrackingVersion(payload(7, { characterTracking: "track", characterMatching: "strict" }))).not.toThrow();
+    expect(campaignPayloadCarriesMatchingSettings(payload(6, { characterTracking: "track" }))).toBe(false);
+    expect(CURRENT_CAMPAIGN_PAYLOAD_VERSIONS).toEqual([4, 5, 6, 7]);
+    // A v8 payload is refused as unsupported (manifest declaration: story-only-portability-contracts).
+    expect(CURRENT_CAMPAIGN_PAYLOAD_VERSIONS.includes(8)).toBe(false);
   });
 });

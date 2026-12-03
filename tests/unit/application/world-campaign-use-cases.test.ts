@@ -431,6 +431,8 @@ describe("world and campaign application use cases", () => {
       characterTracking: null,
       autoFleshOutNewCharacters: false,
       autoPhotoNewCharacters: false,
+      characterMatching: null,
+      nonCharacterRules: [],
       updatedAt: repositoryCampaignUpdatedAt,
       selectedCharacterId: null,
       selectedCharacterName: "",

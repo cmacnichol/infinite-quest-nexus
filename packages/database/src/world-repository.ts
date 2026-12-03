@@ -1159,6 +1159,7 @@ function createPostgresCampaignRepository(
                 c.character_tracking AS "characterTracking",
                 c.auto_flesh_out_new_characters AS "autoFleshOutNewCharacters",
                 c.auto_photo_new_characters AS "autoPhotoNewCharacters",
+                c.character_matching AS "characterMatching", c.non_character_rules AS "nonCharacterRules",
                 c.selected_character_id AS "selectedCharacterId",
                 COALESCE(c.character_profile->>'name', c.character_snapshot->>'name') AS "selectedCharacterName",
                 w.id AS "worldId", w.title AS "worldTitle", c.world_version_id AS "worldVersionId",

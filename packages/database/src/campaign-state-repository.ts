@@ -14,7 +14,7 @@ import {
 import { projectSafeGenerationDiagnostic } from "../../contracts/src/story-prompt.js";
 import { portableAcceptedTurnModelMetadata } from "../../contracts/src/campaign-generation-policy.js";
 import { storyContextBudgetTokensSchema } from "../../contracts/src/story-settings.js";
-import { characterTrackingSettingSchema, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
+import { characterMatchingSettingSchema, characterTrackingSettingSchema, nonCharacterRulesSchema, type CharacterMatchingSetting, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { z } from "zod";
 import { generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
 import { generationResponseFormatProjection } from "./generation-response-format-projection.js";
@@ -112,6 +112,8 @@ const branchCampaignRowSchema = z.object({
   characterTracking: characterTrackingSettingSchema.nullable(),
   autoFleshOutNewCharacters: z.boolean(),
   autoPhotoNewCharacters: z.boolean(),
+  characterMatching: characterMatchingSettingSchema.nullable(),
+  nonCharacterRules: nonCharacterRulesSchema,
   selectedCharacterId: z.string().nullable(),
   selectedCharacterWorldId: z.uuid().nullable(),
   characterSnapshot: z.record(z.string(), z.unknown()).nullable(),
@@ -662,6 +664,7 @@ function createPostgresCampaignAuthorityRepository(
                 c.character_tracking AS "characterTracking",
                 c.auto_flesh_out_new_characters AS "autoFleshOutNewCharacters",
                 c.auto_photo_new_characters AS "autoPhotoNewCharacters",
+                c.character_matching AS "characterMatching", c.non_character_rules AS "nonCharacterRules",
                 c.selected_character_id AS "selectedCharacterId", c.selected_character_world_id AS "selectedCharacterWorldId",
                 c.character_snapshot AS "characterSnapshot",
                 c.character_profile AS "characterProfile",
@@ -784,8 +787,9 @@ function createPostgresCampaignAuthorityRepository(
            story_length_profile, story_context_budget_tokens, turn_control_style, selected_character_id,
            character_snapshot, character_profile, character_profile_revision,
            legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
-           character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters
-         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+           character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters,
+           character_matching, non_character_rules
+         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb)
          RETURNING id`,
         [
           scope.ownerUserId,
@@ -806,7 +810,9 @@ function createPostgresCampaignAuthorityRepository(
           source.selectedCharacterWorldId,
           source.characterTracking,
           source.autoFleshOutNewCharacters,
-          source.autoPhotoNewCharacters
+          source.autoPhotoNewCharacters,
+          source.characterMatching,
+          json(source.nonCharacterRules)
         ]
       );
       const branchCampaignId = branchCampaign.rows[0]?.id;
@@ -1555,6 +1561,8 @@ type CampaignSyncRow = {
   characterTracking: CharacterTrackingSetting | null;
   autoFleshOutNewCharacters: boolean;
   autoPhotoNewCharacters: boolean;
+  characterMatching: CharacterMatchingSetting | null;
+  nonCharacterRules: string[];
   updatedAt: Date | string;
   selectedCharacterId: string | null;
   characterSnapshot: Record<string, unknown> | null;
@@ -1617,6 +1625,7 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
                 c.character_tracking AS "characterTracking",
                 c.auto_flesh_out_new_characters AS "autoFleshOutNewCharacters",
                 c.auto_photo_new_characters AS "autoPhotoNewCharacters",
+                c.character_matching AS "characterMatching", c.non_character_rules AS "nonCharacterRules",
                 c.updated_at AS "updatedAt",
                 c.selected_character_id AS "selectedCharacterId", c.character_snapshot AS "characterSnapshot",
                 c.character_profile AS "characterProfile", c.character_profile_revision AS "characterProfileRevision",
@@ -1721,6 +1730,8 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
         characterTracking: row.characterTracking,
         autoFleshOutNewCharacters: row.autoFleshOutNewCharacters,
         autoPhotoNewCharacters: row.autoPhotoNewCharacters,
+        characterMatching: row.characterMatching,
+        nonCharacterRules: row.nonCharacterRules,
         updatedAt: row.updatedAt,
         selectedCharacterId: row.selectedCharacterId,
         selectedCharacterName: effectiveCharacter.name,
