@@ -314,9 +314,18 @@ export type CastListQuery = z.infer<typeof castListQuerySchema>;
 /** Cast archive format versions this build can read. Unknown newer versions fail with cast_archive_version_unsupported. */
 export const SUPPORTED_CAST_ARCHIVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7];
 const CAST_V7_COMMAND_KINDS: readonly string[] = ["set_point_of_view_eligible", "learn_alias", "forget_alias"];
-/** True when any event holds a Point-of-View Candidate or Learned alias command, which only format v7 carries. */
-export function castArchiveNeedsV7(events: readonly { commands: readonly { command: { kind: string } }[] }[]): boolean {
-  return events.some(event => event.commands.some(({ command }) => CAST_V7_COMMAND_KINDS.includes(command.kind)));
+/** Commands that format v7 first allows on the Starting Character. An Automatic match attachment on it is also v7. */
+const CAST_V7_STARTING_CHARACTER_COMMAND_KINDS: readonly string[] = ["detach", "retract_observation", "restore_observation", "pin"];
+/**
+ * True when any event holds a Point-of-View Candidate or Learned alias command, or when the Starting Character holds an
+ * Automatic match attachment, a detach, a retraction, a restoration or a pin. Only format v7 carries these.
+ */
+export function castArchiveNeedsV7(events: readonly { commands: readonly { command: { kind: string; characterId?: string } }[]; attachment?: { characterId: string } | undefined | null }[],
+  characters: readonly { id: string; origin: { kind: string } }[]): boolean {
+  const startingCharacterIds = new Set(characters.filter(person => person.origin.kind === "protagonist").map(person => person.id));
+  return events.some(event => (event.attachment ? startingCharacterIds.has(event.attachment.characterId) : false)
+    || event.commands.some(({ command }) => CAST_V7_COMMAND_KINDS.includes(command.kind)
+      || CAST_V7_STARTING_CHARACTER_COMMAND_KINDS.includes(command.kind) && command.characterId !== undefined && startingCharacterIds.has(command.characterId)));
 }
 /** Issue message for a stored eligibility value on the Starting Character, which is always a Point-of-View Candidate. */
 const STARTING_CHARACTER_ELIGIBILITY_ISSUE = "A cast archive cannot store Point-of-View eligibility for the Starting Character.";
@@ -342,6 +351,7 @@ export const portableCampaignCastSchema = z.object({
   const observationSources = new Map<string, { command: Extract<CastCommand, { kind: "observe" }>; effectiveTurnNumber: number }>();
   const activeRetractions = new Map<string, string>();
   const fail = () => context.addIssue({ code: "custom", message: "Invalid cast archive relationships." });
+  const isStartingCharacter = (characterId: string) => characters.get(characterId)?.origin.kind === "protagonist";
   if (characters.size !== value.characters.length || events.size !== value.events.length
     || value.characters.filter((person) => person.origin.kind === "protagonist").length > 1) fail();
   const attachments = new Map<string, CastAttachment>();
@@ -387,7 +397,8 @@ export const portableCampaignCastSchema = z.object({
       const attachment = event.attachment;
       const ownedObservations = event.commands.filter((item) => item.command.kind === "observe").map((item) => item.observationId);
       if (value.formatVersion === 1 || attachment.eventId !== event.id || !characters.has(attachment.characterId)
-        || characters.get(attachment.characterId)?.origin.kind === "protagonist"
+        // An Automatic match to the Starting Character is readable from format v7.
+        || value.formatVersion < 7 && isStartingCharacter(attachment.characterId)
         || event.commands.some((item) => item.command.kind === "create" ? item.characterId !== attachment.characterId
           : item.command.characterId !== attachment.characterId || item.command.kind === "detach")
         || new Set(attachment.observationIds).size !== attachment.observationIds.length
@@ -421,7 +432,7 @@ export const portableCampaignCastSchema = z.object({
       if (value.formatVersion < 5 || event.commands.length !== 1 || item.characterId || item.observationId || event.attachment
         || !source || observationSource!.effectiveTurnNumber > event.effectiveTurnNumber || source.mode !== "fact" || source.speakerCharacterId !== null
         || source.evidence.kind !== "turn" || effectiveCharacterId !== command.characterId
-        || removed.has(command.characterId) || characters.get(command.characterId)?.origin.kind === "protagonist") fail();
+        || removed.has(command.characterId) || value.formatVersion < 7 && isStartingCharacter(command.characterId)) fail();
       const active = activeRetractions.get(command.observationId);
       if (command.kind === "retract_observation") {
         if (active) fail();
@@ -507,9 +518,13 @@ export const portableCampaignCastSchema = z.object({
         currentAliases.set(item.characterId, command.aliases);
       }
     } else {
-      const protagonistEvidence = characters.get(command.characterId)?.origin.kind === "protagonist"
+      // From v7 the Starting Character may also hold a pin, a retraction or restoration of its turn facts, and a detach of
+      // its Automatic match; the retraction and detach checks above already bind those to its own facts and attachments.
+      const protagonistEvidence = isStartingCharacter(command.characterId)
         && (command.kind === "observe" || command.kind === "mention" || (command.kind === "override" || command.kind === "clear_override")
-          && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
+          && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field)
+          || value.formatVersion >= 7 && (command.kind === "pin" || command.kind === "retract_observation" || command.kind === "restore_observation"
+            || command.kind === "detach" && attachments.get(command.eventId)?.characterId === command.characterId));
       if (value.formatVersion < 6 && protagonistEvidence && (command.kind === "override" || command.kind === "clear_override")) fail();
       if (!characters.has(command.characterId) || !created.has(command.characterId) && !protagonistEvidence
         || characters.get(command.characterId)!.firstObservedTurn > event.effectiveTurnNumber) fail();

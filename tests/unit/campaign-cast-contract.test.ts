@@ -274,8 +274,8 @@ describe("cast archive format v6", () => {
       expect(portableCampaignCastSchema.safeParse(archive(7, command)).success).toBe(true);
       expect(portableCampaignCastSchema.safeParse(archive(6, command)).success).toBe(false);
     }
-    expect(castArchiveNeedsV7(portableCampaignCastSchema.parse(archive(7, ...commands)).events)).toBe(true);
-    expect(castArchiveNeedsV7(portableCampaignCastSchema.parse(archive(6, { command: { kind: "pin", characterId: manual, value: true } })).events)).toBe(false);
+    expect(castArchiveNeedsV7(portableCampaignCastSchema.parse(archive(7, ...commands)).events, [])).toBe(true);
+    expect(castArchiveNeedsV7(portableCampaignCastSchema.parse(archive(6, { command: { kind: "pin", characterId: manual, value: true } })).events, [])).toBe(false);
   });
   it("refuses a stored eligibility value for the Starting Character at every version", () => {
     for (const formatVersion of SUPPORTED_CAST_ARCHIVE_VERSIONS) {

@@ -57,7 +57,7 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
   }) || retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "set_automation"
     || (command.kind === "observe" || command.kind === "override" || command.kind === "clear_override") && !castFieldSchema.safeParse(command.field).success
     || (command.kind === "override" || command.kind === "clear_override") && protagonistIds.has(command.characterId)));
-  const needsV7 = castArchiveNeedsV7(retained);
+  const needsV7 = castArchiveNeedsV7(retained, characters);
   return portableCampaignCastSchema.parse({ formatVersion: needsV7 ? 7 : needsV6 ? 6 : needsV5 ? 5 : needsV4 ? 4 : needsV3 ? 3 : 2, revision: state.revision, characters,
     events: needsV7 || needsV6 || needsV5 || needsV4 || needsV3 ? retained : retained.map(({ receipt, ...event }) => event) });
 }
