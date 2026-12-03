@@ -72,7 +72,12 @@ integration("Starting Character lifecycle and identity refusals", () => {
       return repo.edit(scope, id, { expectedCastRevision: current.revision, expectedBoundary: current.boundary,
         expectedCharacterRevision: current.characters.find(item => item.id === id)!.revision, idempotencyKey: randomUUID(), ...change });
     };
-    return { scope, repo, campaignId, destinationWorldId, latest, find, protagonist, added, make, lifecycle, mergeRequest, promoteRequest, patch };
+    const authored = async (id: string, change: Record<string, unknown>) => {
+      const current = await latest();
+      return repo.editAuthoredProfile!(scope, id, { expectedCastRevision: current.revision, expectedBoundary: current.boundary,
+        expectedCharacterRevision: current.characters.find(item => item.id === id)!.revision, idempotencyKey: randomUUID(), ...change });
+    };
+    return { scope, repo, campaignId, destinationWorldId, latest, find, protagonist, added, make, startingCast, lifecycle, mergeRequest, promoteRequest, patch, authored };
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -159,6 +164,48 @@ integration("Starting Character lifecycle and identity refusals", () => {
     expect((await f.latest()).revision).toBe(before.revision);
   });
 
+  it("refuses PATCH ignored: false on the Starting Character with cast_starting_character_fixed", async () => {
+    const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
+    await expect(f.patch(hero.id, { ignored: false })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+    expect(await f.latest()).toEqual(before);
+  });
+
+  it("refuses merging the Starting Character with itself with cast_starting_character_fixed, for preview and merge", async () => {
+    const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
+    await expect(f.repo.mergePreview!(f.scope, hero.id, hero.id)).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+    await expect(f.repo.merge!(f.scope, hero.id, await f.mergeRequest(hero.id, hero.id))).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+    expect(await f.latest()).toEqual(before);
+  });
+
+  describe("authored-profile", () => {
+    const fixedRequests: { field: string; change: Record<string, unknown> }[] = [
+      { field: "ignored", change: { ignored: true } },
+      { field: "name", change: { name: "Renamed" } },
+      { field: "aliases", change: { aliases: ["Nickname"] } },
+      { field: "resetIdentity", change: { resetIdentity: true } }
+    ];
+    it.each(fixedRequests)("refuses $field on the Starting Character with cast_starting_character_fixed, alone or with other fields", async ({ change }) => {
+      const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
+      await expect(f.authored(hero.id, change)).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+      await expect(f.authored(hero.id, { ...change, set: { "story.role": "Captain" }, pinned: true })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+      expect(await f.latest()).toEqual(before);
+    });
+    it("keeps cast_protagonist_read_only for a stable-field-only request on the Starting Character", async () => {
+      const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
+      await expect(f.authored(hero.id, { set: { "story.role": "Captain" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+      await expect(f.authored(hero.id, { pinned: true })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+      expect(await f.latest()).toEqual(before);
+    });
+    it("applies the same requests to a Starting Cast character as before", async () => {
+      const f = await fixture(), id = await f.startingCast();
+      expect((await f.authored(id, { set: { "story.role": "Captain" } })).character.revision).toBeGreaterThan(0);
+      expect((await f.authored(id, { name: "Renamed" })).character.name).toBe("Renamed");
+      expect((await f.authored(id, { aliases: ["Nickname"] })).character.aliases).toEqual(["Nickname"]);
+      expect((await f.authored(id, { resetIdentity: true })).character.name).toBe("Tamsin");
+      expect((await f.authored(id, { ignored: true })).character.ignored).toBe(true);
+    });
+  });
+
   describe("API", () => {
     async function api() {
       const f = await fixture(), app = Fastify();
@@ -185,6 +232,19 @@ integration("Starting Character lifecycle and identity refusals", () => {
         const response = await t.app.inject({ method: "PATCH", url: `${t.base}/${hero.id}`, payload: { ...await t.lifecycle(hero.id), setOverrides: { "appearance.description": "Tall" } } });
         expect(response.statusCode).toBe(422);
         expect(response.json()).toMatchObject({ code: "cast_protagonist_read_only", editorDestination: `/api/v1/campaigns/${t.campaignId}/character-profile` });
+      } finally { await t.app.close(); }
+    });
+    it("answers authored-profile on the Starting Character with the fixed code for identity fields and read_only with editorDestination otherwise", async () => {
+      const t = await api();
+      try {
+        const hero = await t.protagonist(), url = `${t.base}/${hero.id}/authored-profile`;
+        const fixed = await t.app.inject({ method: "POST", url, payload: { ...await t.lifecycle(hero.id), resetIdentity: true } });
+        expect(fixed.statusCode).toBe(422);
+        expect(fixed.json().code).toBe("cast_starting_character_fixed");
+        expect(fixed.json()).not.toHaveProperty("editorDestination");
+        const readOnly = await t.app.inject({ method: "POST", url, payload: { ...await t.lifecycle(hero.id), set: { "story.role": "Captain" } } });
+        expect(readOnly.statusCode).toBe(422);
+        expect(readOnly.json()).toMatchObject({ code: "cast_protagonist_read_only", editorDestination: `/api/v1/campaigns/${t.campaignId}/character-profile` });
       } finally { await t.app.close(); }
     });
   });

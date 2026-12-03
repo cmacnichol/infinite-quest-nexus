@@ -948,7 +948,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
       const person = (await snapshot(client, scope, campaign, state, request.expectedBoundary)).characters.find((item) => item.id === id);
       if (!person) throw new CampaignCastError("cast_not_found");
-      if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
+      // Ignore and identity reassignment are never available to the Starting Character; other fields belong to the profile editor.
+      if (person.origin.kind === "protagonist") throw new CampaignCastError(request.ignored !== undefined || request.name !== undefined
+        || request.aliases !== undefined || request.resetIdentity !== undefined ? "cast_starting_character_fixed" : "cast_protagonist_read_only");
       await verifyDraftFences(client, scope, campaign, state, request.expectedBoundary, person, request.draftEvidenceFences, { ...request.set, ...request.setOverrides });
       if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
       if (!person.originProfile || !person.campaignProfile) throw new CampaignCastError("cast_not_seeded");
