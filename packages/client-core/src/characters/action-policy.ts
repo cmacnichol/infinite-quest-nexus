@@ -1,7 +1,9 @@
 import { editingLockReason, generationLockReason, type CharacterPolicyContext } from "./field-policy.js";
 import type { CharacterSubject } from "./subject.js";
 
-export type CharacterAction = "pin" | "ignore" | "remove" | "restore" | "merge" | "undoMerge" | "promote" | "addToWorldDraft";
+/** The order pages list actions in. */
+export const CHARACTER_ACTIONS = ["pin", "ignore", "remove", "restore", "merge", "undoMerge", "promote", "addToWorldDraft"] as const;
+export type CharacterAction = (typeof CHARACTER_ACTIONS)[number];
 export type ActionPolicy = { action: CharacterAction; visible: boolean; enabled: boolean; reason: string | null };
 
 /** The Starting Character is the Point-of-View Character when no other character holds that role (ADR 0046). */
