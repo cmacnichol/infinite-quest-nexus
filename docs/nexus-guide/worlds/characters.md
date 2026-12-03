@@ -45,6 +45,28 @@ Characters can be Playable, Supporting, or Both. Supporting characters need only
 
 Search the roster by name, alias or role. The All, Playable, Supporting and Both filters match use exactly; they do not change the authored order. Clear filters to reorder characters. Summaries prefer personality, then background, then retained legacy guidance, and shorten only the displayed text. The roster limit remains 1,000 characters; a blocked addition keeps the new character draft open.
 
+## Three lists: who starts, who is in the story, who is available
+
+A world's characters sit in three lists. The lists decide what a new campaign offers, and a character can sit in more than one.
+
+| List | What it means in a new campaign |
+| --- | --- |
+| **Can start as** | Offered in the Starting Character selector. Mechanics apply. |
+| **Starts in the story** | Ticked by default in the starting cast, up to 30. |
+| **Available to the story** | Offered in the starting cast, unticked. |
+
+A character that is in Can start as and one of the story lists shows a **Both** badge in each list, and both cards open the same editor. Every list has an **Add** menu with **Blank character** and **From a concept**, which uses AI generation. **Starts in the story** also offers **Suggest cast** in Nexus.
+
+Move a character between lists from its editor. The editor notes what the move changes, for example that a character is no longer offered as a Starting Character. Mechanics are hidden, not deleted, when a character leaves Can start as, and they return unchanged if it moves back. A character must stay in at least one list.
+
+Nexus edits a world character in its own editor with the sections Identity, Appearance, Story, Mechanics (only for characters in Can start as) and Notes. The web-next world workspace shows the same three lists, with placement controls in the character workspace.
+
+### Before you publish
+
+Publishing needs at least one character in Can start as. When it is empty, Nexus disables **Publish** with the reason "Add a character to Can start as before publishing". A character with only a name shows "Only a name so far" and a **Refine with AI** shortcut. This is a warning, and a name-only character can still start a campaign. web-next shows the same checks as advice and has no Publish button.
+
+Names must be unique in a world, ignoring case and surrounding spaces. Adding or saving a duplicate is refused with "Another character is already called {name}". Shared aliases only produce a warning.
+
 ## Convert existing entities
 
 In **Mechanics & Characters**, select **Convert entities** when the draft contains unlinked people, NPCs, or character entities. Review the mapped guidance and properties that stay on the entity, select the people to convert, and give each a unique roster name. If you rename someone, choose whether to retain the former name as an alias. Shared names and aliases remain ambiguous for matching.
