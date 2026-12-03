@@ -6,6 +6,7 @@ import {
   parseEditableWorldDraft,
   type EditableWorldDraft
 } from "./world-editor-model.js";
+import type { CharacterMethod } from "./character-workspace-model.js";
 import { sanitizeCharacterWorkspaceValue } from "./character-workspace-sanitizer.js";
 
 export type CharacterWorkspaceOrigin = "world-creation" | "world-editor";
@@ -31,7 +32,7 @@ export interface CharacterWorkspaceSession {
   /** Placement a new character starts with, from the world roster list whose Add was used. */
   preset?: CharacterWorkspacePreset;
   /** Creation method to preselect on the method stage. */
-  method?: "manual" | "ai";
+  method?: CharacterMethod;
   expiresAt: number;
 }
 

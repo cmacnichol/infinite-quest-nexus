@@ -277,7 +277,7 @@ Components are precise, tactile through state rather than simulated material, an
 - At `720px` and below, preserve stage order and state in one horizontally scrollable switcher with complete 52px cells and a bottom active rule. Long Identity, Story, and Appearance fields stack as complete cells without horizontal page overflow.
 
 ### Character Workspace Handoff
-- **Add character** and **Edit in character workspace** snapshot the complete sanitized local world draft into one opaque same-origin session. The workspace returns one reviewed candidate to that local aggregate; it never calls a character-save or world-save API.
+- Each world character list (Can start as, Starts in the story, Available to the story) has its own **Add** menu with **Blank character** and **From a concept**; the list's placement travels with the new character. **Edit in character workspace** and those Add options snapshot the complete sanitized local world draft into one opaque same-origin session. The workspace returns one reviewed candidate to that local aggregate; it never calls a character-save or world-save API.
 - Accepted create or replace results mark the parent draft unsaved and remain local until **Save draft** in World Editor or **Create world** in New World. Cancellation, expiry, disposal, origin or workflow mismatch, malformed result, and duplicate consumption leave the parent unchanged.
 - Malformed stored results use the shared inspect/reset recovery: show an in-page alert, preserve the session and return tombstone, reset only the invalid result before returning, and fail closed if reset cannot be verified.
 

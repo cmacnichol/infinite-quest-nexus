@@ -3,7 +3,9 @@ import {
   playableCharacterSchema,
   type PlayableCharacter
 } from "../../../packages/contracts/src/world-library.js";
+import type { CharacterMethod } from "./character-workspace-model.js";
 import {
+  type CharacterWorkspacePreset,
   type CharacterWorkspaceResult,
   type CharacterWorkspaceSession,
   type CharacterWorkspaceSessionStore
@@ -99,7 +101,7 @@ export function beginWorldEditorCharacterSession(input: {
   revision: number;
   draft: EditableWorldDraft;
   characterId?: string;
-  options?: { preset?: Pick<PlayableCharacter, "campaignUse" | "startingCastDefault">; method?: "manual" | "ai" };
+  options?: { preset?: CharacterWorkspacePreset; method?: CharacterMethod };
 }): CharacterWorkspaceSession {
   const snapshot = parseEditableWorldDraft(
     sanitizeCharacterWorkspaceValue(structuredClone(input.draft))

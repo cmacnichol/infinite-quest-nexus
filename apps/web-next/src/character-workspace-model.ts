@@ -1,3 +1,4 @@
+import type { CharacterWorkspacePreset } from "./character-workspace-session.js";
 import {
   MAX_CHARACTER_MECHANICS_ITEMS,
   characterProfileSchema,
@@ -29,7 +30,7 @@ export interface CreateCharacterWorkspaceOptions {
   candidate?: PlayableCharacter;
   method?: CharacterMethod | null;
   /** Placement for a new character; ignored when a candidate is supplied. */
-  preset?: Pick<PlayableCharacter, "campaignUse" | "startingCastDefault">;
+  preset?: CharacterWorkspacePreset;
   idFactory?: () => string;
 }
 

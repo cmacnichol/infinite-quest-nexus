@@ -33,10 +33,12 @@ import {
   rootDraftExtras,
   worldExtras
 } from "./world-editor-extras";
+import type { CharacterMethod } from "./character-workspace-model";
 import type { EditableWorldDraft, WorldAggregate } from "./world-editor-model";
 import {
   characterWorkspacePath,
   createCharacterWorkspaceSessionStore,
+  type CharacterWorkspacePreset,
   type CharacterWorkspaceSession,
   type CharacterWorkspaceSessionStore
 } from "./character-workspace-session.js";
@@ -1010,7 +1012,9 @@ export function mountWorldEditorPage(
       if (!shown.length) {
         const empty = document.createElement("li");
         empty.className = "roster-empty";
-        empty.textContent = searching && entries.length ? "No characters match this search." : "No characters in this list yet.";
+        empty.textContent = searching && entries.length
+          ? "No characters match this search."
+          : items.length ? "No characters in this list yet." : "No characters yet.";
         rows.append(empty);
       }
       section.append(heading, addHost, rows);
@@ -1432,7 +1436,7 @@ export function mountWorldEditorPage(
     }
   }
 
-  function beginCharacterHandoff(characterId?: string, options?: { preset?: ReturnType<typeof addPreset>; method?: "manual" | "ai" }): void {
+  function beginCharacterHandoff(characterId?: string, options?: { preset?: CharacterWorkspacePreset; method?: CharacterMethod }): void {
     if (!state || state.revision === null || isReadOnly()) return;
     if (!characterSessionStore) {
       announcement.textContent = "Character editing is unavailable in this browser session. Your world draft is unchanged.";
@@ -1721,9 +1725,35 @@ export function mountWorldEditorPage(
     renderStatus();
   };
 
+  let lastPageClick: Event | null = null;
+
+  function closeRosterMenu(restoreFocus: boolean): void {
+    const closing = openRosterMenu;
+    if (closing === null) return;
+    openRosterMenu = null;
+    renderCollectionEditor();
+    if (restoreFocus) sectionContent.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${closing}"]`)?.focus();
+  }
+
+  const onKeydown = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && openRosterMenu !== null) {
+      event.preventDefault();
+      closeRosterMenu(true);
+    }
+  };
+
+  // A click anywhere outside the open roster Add menu closes it; clicks outside the page are caught on the window.
+  const onOutsideClick = (event: Event) => {
+    // A click inside the page is handled by onClick, whose re-render may already have detached its target.
+    if (openRosterMenu === null || event === lastPageClick) return;
+    closeRosterMenu(false);
+  };
+
   const onClick = (event: Event) => {
+    lastPageClick = event;
     const target = event.target;
     if (!(target instanceof pageView.Element)) return;
+    if (openRosterMenu !== null && !target.closest(".roster-add")) closeRosterMenu(false);
     const sectionButton = target.closest<HTMLButtonElement>("button[data-section-target]");
     if (sectionButton?.dataset.sectionTarget) {
       activeSection = sectionButton.dataset.sectionTarget as EditorSection;
@@ -1766,7 +1796,7 @@ export function mountWorldEditorPage(
     }
     if (action === "roster-add-option" && actionButton?.dataset.rosterList && !isReadOnly()) {
       const listName = actionButton.dataset.rosterList as WorldRosterList;
-      openRosterMenu = null;
+      closeRosterMenu(false);
       beginCharacterHandoff(undefined, {
         preset: addPreset(listName),
         method: actionButton.dataset.addOption === "concept" ? "ai" : "manual"
@@ -1909,6 +1939,8 @@ export function mountWorldEditorPage(
   root.addEventListener("input", onInput);
   root.addEventListener("change", onChange);
   root.addEventListener("click", onClick);
+  root.addEventListener("keydown", onKeydown);
+  pageView.addEventListener("click", onOutsideClick);
   pageView.addEventListener("pageshow", onPageShow);
   void requestWorld();
 
@@ -1922,6 +1954,8 @@ export function mountWorldEditorPage(
       root.removeEventListener("input", onInput);
       root.removeEventListener("change", onChange);
       root.removeEventListener("click", onClick);
+      root.removeEventListener("keydown", onKeydown);
+      pageView.removeEventListener("click", onOutsideClick);
       pageView.removeEventListener("pageshow", onPageShow);
       shell.dispose();
     }

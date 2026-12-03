@@ -25,6 +25,7 @@ import {
   editCharacterCandidate,
   setCharacterStage,
   validateCharacterStage,
+  type CharacterMethod,
   type CharacterStage
 } from "./character-workspace-model";
 import {
@@ -85,7 +86,7 @@ function unavailableMarkup(returnPath: string | null): string {
     <a href="${returnPath ?? "/app/"}">Return to world</a></section></main>`;
 }
 
-function candidateMethod(session: ReturnType<CharacterWorkspaceSessionStore["load"]>): "manual" | "ai" | null {
+function candidateMethod(session: ReturnType<CharacterWorkspaceSessionStore["load"]>): CharacterMethod | null {
   if (!session?.candidate) return null;
   const source = session.candidate.source;
   if (typeof source !== "object" || source === null || Array.isArray(source)) return "manual";
@@ -414,7 +415,7 @@ export function mountCharacterWorkspacePage(
           if (status) status.textContent = "Character generation cancelled because the creation method changed.";
           restoreGenerationActions();
         }
-        state = { ...state, method: radio.value as "manual" | "ai" };
+        state = { ...state, method: radio.value as CharacterMethod };
         markDirty();
         aiSection.hidden = state.method !== "ai";
         manual.hidden = state.method !== "manual";
