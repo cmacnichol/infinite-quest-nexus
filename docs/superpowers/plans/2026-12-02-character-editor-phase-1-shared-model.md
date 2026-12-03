@@ -384,3 +384,33 @@ Run: `pnpm vitest run tests/unit/character-sheet-changes.test.ts tests/unit/camp
 Expected: PASS with no edits to these files since the baseline (`git diff <baseline>..HEAD -- <those files>` is empty).
 
 - [ ] **Step 3: Record completion** — tick Phase 1 in the brief's §9 table by appending "Done (commit `<sha>`)" to its exit-criteria cell, and commit: `git commit -m "docs: mark character editor Phase 1 done"`.
+
+---
+
+## Carry-forward from execution (2026-12-02)
+
+Phase 1 shipped in commits `088dfabc..662d8041`. The final whole-branch review found it ready to merge. These items are deferred, not dropped.
+
+**Before Phase 3 turns on `startingCharacterCastWrites`:**
+- Replace `subjectTarget` with routing per change. With the flag on it returns a cast target for the whole Starting Character, profile fields included.
+- Give `sectionUndoOperations` a policy context, so that undoing the Starting Character's `story.goals` reads the cast record when goals route there.
+- When the Starting Character has no cast detail loaded:
+  - `story.goals` should fall back to `profile`. Today it routes to `cast-edit`, and `sectionRequest` refuses with "This character is still loading."
+  - Pin needs a `detail !== null` guard.
+- A page section whose editable fields span two write targets shows `editable: false` with no reason. Give a reason, or split the save.
+
+**Before Phase 5 wires `sectionRequest` into the apps:**
+- Make `sectionRequest` total. Malformed values (null on profile fields, unknown paths, wrong shapes) still throw. One message says "Invalid Main Character change.", and the apps show error messages to users. Map these to `{ ok: false, reason }` and remove the "Main Character" wording from client-core.
+
+**Optional cleanups:**
+- `character-page.ts`: the `name === "Mechanics"` branch is dead. Use the first non-null `lockedReason` for a section.
+- Toggle and field refusals on removed or merged characters use different copy.
+- Add a test for the Starting Cast branch of `characterProvenanceLabel` ("From world").
+- `tests/unit/character-subject-sheet.test.ts`: the `fact` helper shadows `id`.
+
+**Plan deviations, accepted:**
+- `sheetRequest` goes through an internal `buildSectionRequest` without policy checks (Ruling 3), not through a permissive `sectionRequest`.
+- `sectionUndoOperations` wraps `sheetUndoOperation`.
+- `CharacterSheet.origin` is optional on the type (Ruling 7).
+- Campaign mechanics are never editable through the field policy (Ruling 4).
+- The spec's "shared section components" were delivered as a page model. The rendered components come with Phases 5–6.
