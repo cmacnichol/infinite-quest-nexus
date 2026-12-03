@@ -2,15 +2,25 @@ import { z } from "zod";
 import { castCharacterSchema, castFieldSchema, castTrackedFieldSchema, castScopeSchema, castBoundarySchema, castWriteBase, castWriteResultSchema } from "./campaign-cast.js";
 
 export const CAST_DISCOVERY_PROTOCOL = "cast-discovery-v1";
-export const castIdentityPolicySchema = z.enum(["strict", "unique_name"]);
+/** `confident_v3` is written only by a newer binary; this one reads it and holds the work queued. */
+export const castIdentityPolicySchema = z.enum(["strict", "unique_name", "confident_v3"]);
 export type CastIdentityPolicy = z.infer<typeof castIdentityPolicySchema>;
 export const castIdentityBasisSchema = z.enum(["new_identity", "corroborated", "unique_name", "unique_world_name", "user_confirmed"]);
 export type CastIdentityBasis = z.infer<typeof castIdentityBasisSchema>;
-export const castDiscoveryPromptIdentifierSchema = z.enum(["cast-discovery-prompt-v1", "cast-discovery-prompt-v2"]);
+export const castDiscoveryPromptIdentifierSchema = z.enum(["cast-discovery-prompt-v1", "cast-discovery-prompt-v2", "cast-discovery-prompt-v3"]);
+export type CastDiscoveryPromptIdentifier = z.infer<typeof castDiscoveryPromptIdentifierSchema>;
+const castDiscoveryPolicyPrompt = {
+  strict: "cast-discovery-prompt-v1", unique_name: "cast-discovery-prompt-v2", confident_v3: "cast-discovery-prompt-v3"
+} as const satisfies Record<CastIdentityPolicy, CastDiscoveryPromptIdentifier>;
 export const castDiscoveryFrozenIdentitySchema = z.object({
   identityPolicy: castIdentityPolicySchema.default("strict"),
   promptIdentifier: castDiscoveryPromptIdentifierSchema.default("cast-discovery-prompt-v1")
-}).strict().refine((value) => value.identityPolicy === "strict" ? value.promptIdentifier === "cast-discovery-prompt-v1" : value.promptIdentifier === "cast-discovery-prompt-v2", "Invalid discovery policy and prompt combination.");
+}).strict().refine((value) => castDiscoveryPolicyPrompt[value.identityPolicy] === value.promptIdentifier, "Invalid discovery policy and prompt combination.");
+/** This binary can read a newer frozen identity policy but cannot run it. The work stays queued for a newer binary. */
+export class CastDiscoveryPolicyUpgradeRequiredError extends Error {
+  readonly code = "cast_identity_policy_upgrade_required" as const;
+  constructor() { super("Cast discovery identity policy requires a newer application version."); this.name = "CastDiscoveryPolicyUpgradeRequiredError"; }
+}
 export const CAST_DISCOVERY_TIMEOUT_MS = 120000;
 export const CAST_DISCOVERY_MAX_OUTPUT_TOKENS = 4096;
 // Existing durable jobs retain their original frozen execution policy.
