@@ -27,6 +27,7 @@ import {
   markEditorConflict,
   buildCampaignCreateRequest,
   createCampaignCreationDraft,
+  defaultStartingCastTick,
   createEditSession,
   filterSortCampaigns,
   filterSortWorlds,
@@ -5296,9 +5297,11 @@ async function loadCampaignCreationCharacters(session) {
     for (const id of session.castSelections.keys()) if (!candidateIds.has(id)) session.castSelections.delete(id);
     let selectedCount = [...session.castSelections.values()].filter((item) => item.selected).length;
     for (const item of candidates) if (!session.castSelections.has(item.id)) {
-      const selected = item.campaignUse !== "playable" && item.id !== (session.initialDraft?.selectedCharacterId || (characters.length === 1 ? characters[0].id : "")) && item.startingCastDefault && selectedCount < 30;
+      const { selected, overLimit } = defaultStartingCastTick(item, {
+        mainCharacterId: session.initialDraft?.selectedCharacterId || (characters.length === 1 ? characters[0].id : ""), selectedCount
+      });
       if (selected) selectedCount++;
-      else if (item.startingCastDefault && item.campaignUse !== "playable" && selectedCount >= 30) session.castOverCap = true;
+      else if (overLimit) session.castOverCap = true;
       session.castSelections.set(item.id, { selected, alwaysInContext: item.alwaysInContext === true });
     }
     session.castCandidates = candidates;

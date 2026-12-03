@@ -1,16 +1,22 @@
 import { describe, expect, it } from "vitest";
-import type { PlayableCharacter, WorldContent } from "@infinite-quest/contracts";
+import { worldContentSchema, type PlayableCharacter, type WorldContent } from "@infinite-quest/contracts";
 import { addPreset, applyRosterPlacement, type WorldRosterList } from "../../packages/client-core/src/characters/world-roster.js";
-import { buildCampaignCreateRequest, createCampaignCreationDraft } from "../../packages/client-core/src/campaign-creation-draft.js";
-import { resolvePlayableCharacters, resolveWorldCharacters } from "../../packages/domain/src/world-characters.js";
+import {
+  STARTING_CAST_DEFAULT_LIMIT,
+  buildCampaignCreateRequest,
+  createCampaignCreationDraft,
+  defaultStartingCastTick
+} from "../../packages/client-core/src/campaign-creation-draft.js";
+import { resolvePlayableCharacters } from "../../packages/domain/src/world-characters.js";
+import { createPostgresWorldRepositoryAdapters } from "../../packages/database/src/world-repository.js";
+import { runPostgresWorldCampaignCommandWithClient } from "../../packages/database/src/world-campaign-transaction.js";
+import type { DatabaseClient } from "../../packages/database/src/pool.js";
 
-const CAP = 30;
+const WORLD_ID = "11111111-1111-4111-8111-111111111111";
+const VERSION_ID = "22222222-2222-4222-8222-222222222222";
 
-function person(id: string, name: string, list: WorldRosterList, text = "A person."): PlayableCharacter {
-  return {
-    id, name, characterText: text, profile: { identity: { aliases: [] }, story: { role: "Guide" } },
-    rpgStats: [], defaultTriggers: [], source: {}, ...addPreset(list)
-  } as unknown as PlayableCharacter;
+function person(id: string, name: string, list: WorldRosterList, characterText = "A person."): PlayableCharacter {
+  return { id, name, characterText, ...addPreset(list) } as PlayableCharacter;
 }
 
 function both(id: string, name: string, story: "starts" | "available"): PlayableCharacter {
@@ -18,26 +24,35 @@ function both(id: string, name: string, story: "starts" | "available"): Playable
   return { ...base, ...applyRosterPlacement(base, { canStartAs: true, story }) };
 }
 
-const asContent = (characters: PlayableCharacter[]) => ({ playableCharacters: characters }) as unknown as WorldContent;
+const contentOf = (characters: PlayableCharacter[]): WorldContent =>
+  worldContentSchema.parse({ world: { title: "World" }, playableCharacters: characters });
 
-/**
- * The candidate list the server serves for a world version (world-repository.ts), filtered and ticked as
- * Nexus does when it opens campaign creation (nexus.js castCandidates and the default-tick loop).
- */
-function castCandidates(characters: PlayableCharacter[], mainCharacterId: string) {
-  let selectedCount = 0;
-  const rows = resolveWorldCharacters(asContent(characters)).map((c) => {
-    const selected = c.campaignUse !== "playable" && c.id !== mainCharacterId && c.startingCastDefault === true && selectedCount < CAP;
-    if (selected) selectedCount++;
-    return { id: c.id, campaignUse: c.campaignUse, selected };
-  });
-  return rows.filter((item) => item.campaignUse !== "playable" && item.id !== mainCharacterId);
+/** The server's candidate list for a world version, read through the real repository with a stubbed database client. */
+async function serverCandidates(content: WorldContent) {
+  const client = { query: async () => ({ rows: [{ content }] }) } as unknown as DatabaseClient;
+  const summary = await runPostgresWorldCampaignCommandWithClient(client, (transaction) =>
+    createPostgresWorldRepositoryAdapters({} as never, { memory: {} as never }).campaigns.getWorldVersionPlayableCharacterSummary(transaction, {
+      ownerUserId: "owner", worldVersionId: VERSION_ID
+    } as never));
+  return summary;
 }
 
-const playableOf = (characters: PlayableCharacter[]) => resolvePlayableCharacters(asContent(characters));
-const draftFor = (characters: PlayableCharacter[]) => ({ ...createCampaignCreationDraft({
-  world: { id: "11111111-1111-4111-8111-111111111111", worldVersionId: "22222222-2222-4222-8222-222222222222", title: "World", playableCharacters: playableOf(characters) }
-}), title: "New campaign" });
+/** Ticks candidates as Nexus does when it opens campaign creation, using the shared default-tick rule. */
+function tickCandidates(candidates: readonly { id: string; campaignUse?: string; startingCastDefault?: boolean }[], mainCharacterId: string) {
+  let selectedCount = 0;
+  return candidates.map((item) => {
+    const { selected } = defaultStartingCastTick(item, { mainCharacterId, selectedCount });
+    if (selected) selectedCount++;
+    return { id: item.id, campaignUse: item.campaignUse, selected };
+  }).filter((row) => row.campaignUse !== "playable" && row.id !== mainCharacterId);
+}
+
+const draftFor = (characters: PlayableCharacter[]) => ({
+  ...createCampaignCreationDraft({
+    world: { id: WORLD_ID, worldVersionId: VERSION_ID, title: "World", playableCharacters: resolvePlayableCharacters(contentOf(characters)) }
+  }),
+  title: "New campaign"
+});
 
 describe("campaign creation after authoring the three roster lists", () => {
   const roster = [
@@ -49,40 +64,57 @@ describe("campaign creation after authoring the three roster lists", () => {
     both("both-2", "Xan", "available")
   ];
 
-  it("offers Can start as characters, and only them, in the starting-character selector", () => {
-    expect(playableOf(roster).map((c) => c.id)).toEqual(["start-1", "start-2", "both-1", "both-2"]);
+  it("offers Can start as characters, and only them, in the starting-character selector", async () => {
+    const summary = await serverCandidates(contentOf(roster));
+    expect(summary.characters.map((c) => c.id)).toEqual(["start-1", "start-2", "both-1", "both-2"]);
     const draft = draftFor(roster);
     expect(draft.selectedCharacterId).toBe("start-1");
     expect(buildCampaignCreateRequest({ ...draft, selectedCharacterId: "both-2" }).selectedCharacterId).toBe("both-2");
   });
 
-  it("ticks Starts in the story characters by default and leaves Available to the story characters unticked", () => {
-    const rows = Object.fromEntries(castCandidates(roster, "start-1").map((row) => [row.id, row.selected]));
+  it("serves every roster character as a starting-cast candidate with its list fields", async () => {
+    const { startingCastCandidates } = await serverCandidates(contentOf(roster));
+    expect(startingCastCandidates.map((c) => [c.id, c.campaignUse, c.startingCastDefault])).toEqual([
+      ["start-1", "playable", true],
+      ["start-2", "playable", true],
+      ["cast-1", "supporting", true],
+      ["avail-1", "supporting", false],
+      ["both-1", "both", true],
+      ["both-2", "both", false]
+    ]);
+  });
+
+  it("ticks Starts in the story characters by default and leaves Available to the story characters unticked", async () => {
+    const { startingCastCandidates } = await serverCandidates(contentOf(roster));
+    const rows = Object.fromEntries(tickCandidates(startingCastCandidates, "start-1").map((row) => [row.id, row.selected]));
     expect(rows).toEqual({ "cast-1": true, "avail-1": false, "both-1": true, "both-2": false });
   });
 
-  it("leaves the chosen starting character out of the cast, and offers a Both character that is not chosen", () => {
-    expect(castCandidates(roster, "both-1").map((row) => row.id)).toEqual(["cast-1", "avail-1", "both-2"]);
+  it("leaves the chosen starting character out of the cast, and offers a Both character that is not chosen", async () => {
+    const { startingCastCandidates } = await serverCandidates(contentOf(roster));
+    expect(tickCandidates(startingCastCandidates, "both-1").map((row) => row.id)).toEqual(["cast-1", "avail-1", "both-2"]);
   });
 
-  it("caps default ticks at 30 as before", () => {
+  it("caps default ticks at 30 as before", async () => {
     const many = [person("main", "Main", "canStartAs"), ...Array.from({ length: 35 }, (_, i) => person(`c${i}`, `Cast ${i}`, "startsInStory"))];
-    const rows = castCandidates(many, "main");
+    const { startingCastCandidates } = await serverCandidates(contentOf(many));
+    const rows = tickCandidates(startingCastCandidates, "main");
+    expect(STARTING_CAST_DEFAULT_LIMIT).toBe(30);
     expect(rows).toHaveLength(35);
-    expect(rows.filter((row) => row.selected)).toHaveLength(CAP);
-    expect(rows.slice(CAP).every((row) => !row.selected)).toBe(true);
+    expect(rows.filter((row) => row.selected)).toHaveLength(30);
+    expect(rows.slice(30).every((row) => !row.selected)).toBe(true);
+    expect(defaultStartingCastTick({ id: "c31", campaignUse: "supporting", startingCastDefault: true }, { mainCharacterId: "main", selectedCount: 30 }))
+      .toEqual({ selected: false, overLimit: true });
   });
 
-  it("sends the ticked cast in the create request", () => {
-    const draft = draftFor(roster);
-    const startingCast = castCandidates(roster, draft.selectedCharacterId!).filter((row) => row.selected)
-      .map((row) => ({ characterId: row.id, alwaysInContext: false }));
-    expect(buildCampaignCreateRequest({ ...draft, startingCast }).startingCast).toEqual(startingCast);
+  it("carries a chosen starting cast in the create request", () => {
+    const startingCast = [{ characterId: "cast-1", alwaysInContext: false }, { characterId: "both-1", alwaysInContext: true }];
+    expect(buildCampaignCreateRequest({ ...draftFor(roster), startingCast }).startingCast).toEqual(startingCast);
   });
 
   it("still offers a name-only Can start as character and lets it be chosen (a readiness warning, not a block)", () => {
-    const nameOnly = { ...person("thin", "Tam", "canStartAs", ""), profile: { identity: { aliases: [] } } } as unknown as PlayableCharacter;
-    expect(playableOf([nameOnly]).map((c) => c.id)).toEqual(["thin"]);
-    expect(buildCampaignCreateRequest({ ...draftFor([nameOnly]), title: "Thin start" }).selectedCharacterId).toBe("thin");
+    const nameOnly = person("thin", "Tam", "canStartAs", "");
+    expect(resolvePlayableCharacters(contentOf([nameOnly])).map((c) => c.id)).toEqual(["thin"]);
+    expect(buildCampaignCreateRequest(draftFor([nameOnly])).selectedCharacterId).toBe("thin");
   });
 });

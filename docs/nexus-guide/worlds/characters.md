@@ -41,9 +41,9 @@ Generation never persists the candidate automatically. Unsaved premise and canon
 Published world characters are reusable starting canon. Story's **Characters** workspace manages the campaign's protagonist and supporting cast separately. Campaign corrections and discoveries do not edit the world draft or another campaign. Changing a world draft does not update existing campaign snapshots; publish and explicitly migrate when that is intended.
 
 
-Characters can be Playable, Supporting, or Both. Supporting characters need only a name and retain any mechanics if you later change their use. For Supporting and Both, choose whether they are selected by default in a new campaign and whether they are always included in narrator context. Duplicate a roster entry to create an independent copy, and use the move controls to set roster order. Existing characters remain Playable until changed. A world needs a playable character before a campaign can start.
+Characters that are only in the story lists need only a name and retain any mechanics if you later move them. For a character in Starts in the story, the character is ticked by default in a new campaign; the editor also offers whether it is always included in narrator context. Duplicate a roster entry to create an independent copy, and use the move controls to set order within a list. Existing characters stay in Can start as until moved. A world needs a character in Can start as before a campaign can start.
 
-Search the roster by name, alias or role. The All, Playable, Supporting and Both filters match use exactly; they do not change the authored order. Clear filters to reorder characters. Summaries prefer personality, then background, then retained legacy guidance, and shorten only the displayed text. The roster limit remains 1,000 characters; a blocked addition keeps the new character draft open.
+Search the roster by name, alias or role. Search narrows all three lists at once and does not change the authored order; clear the search to reorder characters. Summaries prefer personality, then background, then retained legacy guidance, and shorten only the displayed text. The roster limit remains 1,000 characters; a blocked addition keeps the new character draft open.
 
 ## Three lists: who starts, who is in the story, who is available
 
