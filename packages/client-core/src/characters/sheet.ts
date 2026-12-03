@@ -79,7 +79,9 @@ function castField(d: CastDetail, path: string, seeded: boolean, { history, retr
 function startingField(profile: StartingProfile, detail: CastDetail | null, path: string, evidence: Evidence | null): FieldState {
   if (!detail || !evidence || !isCastStateField(path)) return profileField(profile, path);
   const tracked = castField(detail, path, false, evidence);
-  return path.startsWith("state.") || tracked.override ? tracked : profileField(profile, path);
+  // Authored goals carry no turn, so any tracked fact or State Edit is newer; a claim alone does not replace them.
+  const applies = tracked.override || tracked.origin === "observed" || tracked.origin === "conflicted";
+  return path.startsWith("state.") || applies ? tracked : profileField(profile, path);
 }
 
 type OriginSheet = CharacterSheet & { origin: CampaignCharacterOrigin };
