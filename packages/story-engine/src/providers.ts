@@ -1,5 +1,5 @@
-import { captureProviderFailure } from "./provider-failure-diagnostics.js";
-import type { ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { captureOpenRouterErrorType, captureProviderFailure } from "./provider-failure-diagnostics.js";
+import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 import { createHash } from "node:crypto";
 import type { ProviderType } from "../../contracts/src/generation.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
@@ -920,7 +920,8 @@ async function readSseStream(
   profile: TextProviderProfile,
   operation: string,
   url: string,
-  strictResponseContract = false
+  strictResponseContract = false,
+  onStructuredError?: (frame: unknown) => void
 ): Promise<{ content: string; finalData: Record<string, any>; allData: Record<string, any>[]; terminalSignal: boolean }> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Response body stream is not readable.");
@@ -959,6 +960,7 @@ async function readSseStream(
             const parsed = JSON.parse(dataStr);
             allData.push(parsed);
             finalData = { ...finalData, ...parsed };
+            if (onStructuredError && isStructuredSseError(parsed)) onStructuredError(parsed);
             let delta = "";
             if (typeof parsed.content === "string" && parsed.type?.includes("delta")) {
               delta = parsed.content;
@@ -1059,8 +1061,8 @@ function responseRefusal(data: Record<string, any> | undefined, allData: Record<
   return values.some((value) => typeof value === "string" && /refusal|content_filter/i.test(value));
 }
 
-function structuredSseError(allData: Record<string, any>[]): Record<string, any> | null {
-  return allData.find((item) => item?.type === "error" || (item?.error && typeof item.error === "object")) ?? null;
+function isStructuredSseError(item: Record<string, any>): boolean {
+  return item?.type === "error" || (item?.error != null && typeof item.error === "object");
 }
 
 function streamHasTerminalFinishReason(allData: Record<string, any>[], finalData: Record<string, any>): boolean {
@@ -1166,6 +1168,7 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
   let evidence = responseContractEvidence();
   let emittedOutput = false;
   let providerFailure: ProviderFailureEvidenceV1 | undefined;
+  let openRouterErrorType: OpenRouterErrorType | null | undefined;
   const capture = (source: ProviderFailureEvidenceV1["source"], body: unknown, bodyStatus: "parsed" | "absent" | "malformed" | "oversized") => captureProviderFailure({
     source, body, bodyStatus, observedAt: new Date(), httpStatus: response?.status ?? null, headers: response?.headers ?? null,
     knownProviderNames: request.knownProviderNames ?? [], successfulResponseStarted: response?.ok ?? false, emittedOutput,
@@ -1216,14 +1219,20 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
     }
   }
   if (response.ok && request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
+    const observeStructuredError = request.responseContract && new URL(url).origin === "https://openrouter.ai"
+      ? (frame: unknown) => {
+        // Once the first error frame is seen, keep its result even if the stream later disconnects.
+        if (openRouterErrorType === undefined) openRouterErrorType = captureOpenRouterErrorType(frame);
+      }
+      : undefined;
     const streamed = await readSseStream(response, async (delta, accumulated) => {
       if (delta) emittedOutput = true;
       await request.onChunk!(delta, accumulated);
-    }, profile, "story generation", url, Boolean(request.responseContract));
+    }, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError);
     const { content, finalData, allData } = streamed;
     evidence = responseContractStreamEvidence(response, allData, finalData, content);
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
-    const sseError = request.responseContract ? structuredSseError(allData) : null;
+    const sseError = request.responseContract ? allData.find(isStructuredSseError) : null;
     if (sseError) {
       providerFailure = capture("sse_error", sseError, "parsed");
       const error = new Error("Provider returned an SSE error event for the prepared response contract.");
@@ -1314,6 +1323,7 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
       returnedProviderRoute: safeObservedIdentity(source.returnedProviderRoute) ?? evidence.returnedProviderRoute,
       partialContent: typeof source.partialContent === "string" ? source.partialContent : evidence.partialContent,
       diagnosticCode: source.responseFormatDiagnosticCode ?? source.diagnosticCode ?? evidence.diagnosticCode,
+      openRouterErrorType: openRouterErrorType ?? null,
       observedUsage: source.observedUsage ?? null, observedReportedCost: source.observedReportedCost ?? null, ...(providerFailure ? { providerFailure } : {})
     });
   }

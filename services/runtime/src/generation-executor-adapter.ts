@@ -807,6 +807,18 @@ function safeLogProviderIdentity(value: unknown): string | null {
   return typeof value === "string" && /^[a-zA-Z0-9_-]{1,256}$/.test(value) ? value : null;
 }
 
+function openRouterFailureLogFields(error: unknown) {
+  const routeError = preparedRouteTerminalError(error);
+  const responseError = routeError ? null : preparedResponseContractError(error);
+  const errorType = routeError?.openRouterErrorType ?? responseError?.openRouterErrorType;
+  if (!errorType) return {};
+  return {
+    providerFailureOpenRouterErrorType: errorType,
+    physicalAttemptId: safeLogProviderIdentity(routeError?.attemptId),
+    providerResponseId: safeLogProviderIdentity(routeError?.providerResponseId ?? responseError?.responseId)
+  };
+}
+
 function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: string, responseContractDiagnostic: string | null = null): GenerationFailureDiagnostic {
   const transport = providerTransportErrorDetails(error);
   const routeError = preparedRouteTerminalError(error);
@@ -1731,6 +1743,7 @@ export async function callCampaignTextProvider(
       ...(errorCode ? { errorCode } : {}),
       ...(budgetScope ? { budgetScope } : {}),
       ...(transportError ? { providerCategory: transportError.causeCategory } : {}),
+      ...openRouterFailureLogFields(error),
       transportTimedOut: Boolean(transportError?.timedOut),
       durationMs: Date.now() - startedAt
     });
@@ -1999,6 +2012,7 @@ export async function callCampaignTextProvider(
       ...(errorCode ? { errorCode } : {}),
       ...(budgetScope ? { budgetScope } : {}),
       ...(transportError ? { providerCategory: transportError.causeCategory } : {}),
+      ...openRouterFailureLogFields(error),
       transportTimedOut: Boolean(transportError?.timedOut),
       durationMs: Date.now() - startedAt
     });
@@ -5183,7 +5197,8 @@ async function executeLoadedGeneration(
         providerFailureSuccessfulResponseStarted: failureDiagnostic.providerFailure.successfulResponseStarted,
         providerFailureEmittedOutput: failureDiagnostic.providerFailure.emittedOutput,
         providerFailureMetadataStatus: failureDiagnostic.providerFailure.metadataStatus
-      } : {})
+      } : {}),
+      ...openRouterFailureLogFields(error)
     };
     emitDiagnostic(() => logger.error({ event: "turn_generation_failure_observed", ...failureLog }));
     let failed: boolean;
