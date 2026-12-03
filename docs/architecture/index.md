@@ -44,6 +44,7 @@ See also [Repository Overview](./repository-overview.md) for project-goal/naming
 - [ADR 0039: Implicit Prompt Override Acknowledgement](./0039-implicit-prompt-override-acknowledgement.md)
 - [ADR 0040: Versioned history-coverage context enrollment](./0040-history-coverage-context.md)
 - [ADR 0041: Graduated campaign cast identity matching](./0041-campaign-cast-unique-name-matching.md)
+- [ADR 0048: Confident character matching](./0048-confident-character-matching.md)
 - [Task 10 B1 generation boundary completion audit](../review/2026-08-03-task-10-b1-completion.md)
 
 ## World Library and characters
@@ -58,6 +59,8 @@ See also [Repository Overview](./repository-overview.md) for project-goal/naming
 - [ADR 0042: Unified character editor and starting cast](./0042-unified-character-editor-and-starting-cast.md)
 - [ADR 0043: Shared campaign cast reference translation](./0043-shared-campaign-cast-reference-translation.md)
 - [ADR 0046: Point-of-View Character recorded per turn](./0046-point-of-view-character-per-turn.md)
+- [ADR 0047: One campaign character editor](./0047-one-campaign-character-editor.md)
+- [ADR 0049: Point-of-View Candidates and per-turn selection](./0049-point-of-view-candidates-and-selection.md)
 
 ADR 0014 supersedes only the backward-compatibility portions of ADR 0013 that allowed legacy top-level character guidance to remain authoritative. It does not supersede structured rosters or campaign character snapshots.
 

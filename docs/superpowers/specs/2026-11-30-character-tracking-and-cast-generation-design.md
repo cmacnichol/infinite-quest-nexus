@@ -1,6 +1,8 @@
 # Character tracking, cast generation and POV readiness — preliminary design brief
 
 Status: **Reviewed (3 rounds) — awaiting approval.** Date: 2026-11-30. Baseline: `main` at `60a987ad`.
+
+> **Partly superseded (2026-12-02).** The [character editor redesign](2026-12-02-character-editor-redesign-design.md) withdraws the two §4 non-goals on merging the Starting Character's editor and on the point-of-view selector, and supersedes D8, D19, D28 (UI label) and D52 (web-next deferral). See [ADR 0047](../../architecture/0047-one-campaign-character-editor.md), [ADR 0048](../../architecture/0048-confident-character-matching.md) and [ADR 0049](../../architecture/0049-point-of-view-candidates-and-selection.md).
 Source review: [character tracking and automation review](../../review/2026-11-30-character-tracking-automation-review.md).
 
 This brief records the decisions for this work and the follow-up projects deliberately left out. It is not yet a plan. Items marked *(proposal)* were filled in during discussion and accepted as recommendations; they can still be revised.
@@ -28,7 +30,7 @@ The system must also be ready for the player to **switch point of view** to anot
 | D5 | Per-character **Auto-generate photo** switch, off by default, plus a campaign setting for new NPCs. Generation builds its prompt from appearance fields. | Proposal, accepted |
 | D6 | A world character's photo carries into every campaign that uses that character. | Proposal, accepted |
 | D7 | "Main Character" is conceptually the **Starting Character**. Any valid character may later become the **Point-of-View (POV) Character** for a chapter. | User |
-| D8 | POV switching UI is postponed. The tracking model must be POV-ready now. | User |
+| D8 | POV switching UI is postponed. The tracking model must be POV-ready now. | User; **superseded 2026-12-02**: built by the redesign (D-R3, ADR 0049) |
 | D9 | Every accepted turn records its POV character id (always the Starting Character until switching exists). | Proposal, accepted |
 | D10 | Context selection takes "the POV character" as an input rather than hard-coding the protagonist; that character's current situation is always supplied, outside the NPC budget. | Proposal, accepted |
 | D11 | Stats and mechanics are resolved by separating campaign play into **Game** and **Storyteller** modes, building on the existing Action vs Story Direction input modes. | User |
@@ -39,7 +41,7 @@ The system must also be ready for the player to **switch point of view** to anot
 | D16 | **Storyteller mode is the focus.** Every prompt and provider generation in this work (discovery, Flesh out, New character for this scene, photo generation, POV context) must work without any game functions: no stats, triggers, trackers, assessments or mechanics in its input or output. | User |
 | D17 | Generated photos use **one portrait style per world**, so a world's cast looks consistent. The style is not user-editable in this work; making it a changeable setting is future work. | User |
 | D18 | Portrait style = fixed portrait template + world genre and tone, frozen per world version. The campaign illustration `artStyle` is not applied. Generation uses the owner's configured illustration image provider and model; with none configured, Generate is unavailable and upload/library still work. | Proposal, accepted |
-| D19 | In Storyteller mode any Cast member who is not removed or ignored is a valid POV character. A thin profile prompts **Flesh out** first but does not block. | Proposal, accepted |
+| D19 | In Storyteller mode any Cast member who is not removed or ignored is a valid POV character. A thin profile prompts **Flesh out** first but does not block. | Proposal, accepted; **superseded 2026-12-02**: eligibility is now an explicit Point-of-View Candidate setting (D-R12, ADR 0049); the Flesh out prompt is kept |
 | D20 | No chapter record yet. Each turn's POV character id is the only stored POV data; chapters can later be derived from runs of the same POV. | Proposal, accepted |
 | D21 | Starting Character **lasting** fields = every authored appearance and story field except goals; changes to them go to review. Location, condition, clothing and goals update automatically. | Proposal, accepted |
 | D22 | Flesh out follows world premise and tone plus the campaign's prompt and style settings, and never includes game data. | Proposal, accepted |
@@ -53,7 +55,7 @@ The system must also be ready for the player to **switch point of view** to anot
 
 | # | Decision | Source |
 | --- | --- | --- |
-| D28 | Glossary: retire **Main Character**. Use **Starting Character** (fixed, chosen at start) and **Point-of-View Character** (controlled this turn; equals the Starting Character until a switch). UI may keep the label "Main character" for the POV Character. See [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md). | Accepted |
+| D28 | Glossary: retire **Main Character**. Use **Starting Character** (fixed, chosen at start) and **Point-of-View Character** (controlled this turn; equals the Starting Character until a switch). UI may keep the label "Main character" for the POV Character. See [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md). | Accepted; **superseded 2026-12-02**: the UI uses the badges *Started as* and *Point of view* (ADR 0047); the glossary part stands |
 | D29 | **Supporting Character** = every Cast member except the Starting Character, including while serving as POV. | Accepted |
 | D30 | **Game / Storyteller** name the **Play Mode**; **Action / Story Direction** name the turn input. Storyteller accepts Story Direction only. | Accepted |
 | D31 | Campaign trackers are **Game Trackers** (Game only); the feature is **Character tracking**. UI label becomes "Game trackers". | Accepted |
@@ -89,7 +91,7 @@ Narration is second person ([story-prompt.ts:106](../../../packages/contracts/sr
 | D49 | **Status** updates automatically for every character, including authored ones. Review is required to revert from dead, and for any status change supported only by a speaker's claim. A dead or missing Starting Character still receives the POV block; ending the campaign is the user's decision. | Accepted |
 | D50 | **Release order:** one readers-only release first (all new formats parsed, archived, imported: POV id, Starting Character observations, new fields, photos, `story-only-v2`), then one writer release per workstream in order A → B → C → D, each behind its gate, each a backup/rollback boundary. | Accepted |
 | D51 | Existing `appearance.description` values are not split or sent to a provider. They appear as a derived, read-only **Other visual details** value; Flesh out can sort them into structured fields; photo generation falls back to them when structured fields are empty. | Accepted |
-| D52 | UI surfaces: Flesh out, photos, status, POV situation and the tracking setting go in the shared Characters workspace (both Story clients). World photos go in the Nexus world editor. Campaign creation in both clients gets Play Mode and the tracking setting. Web-next shared-editor adoption stays deferred. | Accepted |
+| D52 | UI surfaces: Flesh out, photos, status, POV situation and the tracking setting go in the shared Characters workspace (both Story clients). World photos go in the Nexus world editor. Campaign creation in both clients gets Play Mode and the tracking setting. Web-next shared-editor adoption stays deferred. | Accepted; **superseded 2026-12-02**: web-next adopts the shared editor, Nexus first (D-R7, ADR 0047) |
 
 ## 3. Goals
 
@@ -101,10 +103,10 @@ Narration is second person ([story-prompt.ts:106](../../../packages/contracts/sr
 
 ## 4. Non-goals (for this round)
 
-- The POV selection dialog and chapter switching flow.
+- ~~The POV selection dialog and chapter switching flow.~~ Selector withdrawn from non-goals 2026-12-02 ([character editor redesign](2026-12-02-character-editor-redesign-design.md)); chapter records remain out of scope.
 - Per-character stat ownership: moving campaign stats under a character, giving NPCs stats, or switching active stat sets (direction recorded in D14).
 - Any Game-mode behaviour of the new features beyond "does not break Game campaigns".
-- Merging the Starting Character's profile editor into the Supporting Character editor.
+- ~~Merging the Starting Character's profile editor into the Supporting Character editor.~~ Withdrawn 2026-12-02 ([character editor redesign](2026-12-02-character-editor-redesign-design.md), ADR 0047).
 - Using reference photos as image-provider inputs for illustrations.
 - A user-editable portrait style setting (D17).
 - Relationship edges between supporting characters.

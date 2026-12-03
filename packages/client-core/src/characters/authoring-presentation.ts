@@ -1,15 +1,16 @@
 import type { PlayableCharacter } from "@infinite-quest/contracts";
 import type { CharacterEditorContext, EditorValue } from "./editor-model.js";
-import { PROFILE_FIELDS, SUPPORTING_FIELDS, type ProfileFieldDescriptor } from "./profile-fields.js";
+import { editorFieldsFor } from "./editor-fields.js";
+import type { ProfileFieldDescriptor } from "./profile-fields.js";
+import { subjectFromLegacyContext } from "./subject.js";
 export type EditorSectionId = "overview" | "identity" | "personality" | "appearance" | "situation" | "notes" | "mechanics" | "sources";
 export type EditorSectionSummary = { id: EditorSectionId; label: string; paths?: string[]; populated: number; errors: number; hasErrors?: boolean; detail: string };
 const labels: Record<EditorSectionId, string> = { overview: "Overview", identity: "Identity", personality: "Personality and voice", appearance: "Appearance", situation: "Current situation", notes: "History and notes", mechanics: "Mechanics", sources: "Sources and history" };
 const sectionIds: Record<string, EditorSectionId> = { Identity: "identity", "Personality and voice": "personality", Appearance: "appearance", "Current situation": "situation", History: "notes", Mechanics: "mechanics" };
 const overview = new Set(["name", "story.role", "story.personality", "story.background"]);
 function fields(context: CharacterEditorContext): readonly ProfileFieldDescriptor[] {
-  if (context === "campaign-supporting") return [PROFILE_FIELDS[0]!, PROFILE_FIELDS[1]!, ...SUPPORTING_FIELDS];
-  if (context === "campaign-preset") return [...PROFILE_FIELDS, ...SUPPORTING_FIELDS.filter(field => field.path.startsWith("state.") || field.path === "appearance.description")];
-  return PROFILE_FIELDS;
+  const { host, origin } = subjectFromLegacyContext(context);
+  return editorFieldsFor(host, origin);
 }
 export function editorSectionForPath(path: string, context: CharacterEditorContext): EditorSectionId | undefined {
   const field = fields(context).find(field => field.path === path);

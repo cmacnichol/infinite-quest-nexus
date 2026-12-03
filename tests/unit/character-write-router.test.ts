@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { characterProfileSchema, type CastDetail } from "../../packages/contracts/src/index.js";
+import type { CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
+import { sectionRequest, sectionUndoOperations, sheetRequest, subjectTarget, type SheetChange, type SheetTarget, type SheetUndo } from "../../packages/client-core/src/characters/sheet-changes.js";
+import { campaignSubject, startingSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
+
+const id = "10000000-0000-4000-8000-000000000001";
+const detail = (origin: CastDetail["character"]["origin"] = { kind: "discovered" }): CastDetail => ({ character: { id, name: "Mira", aliases: ["M"], origin, profile: {}, revision: 3, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }, revision: 4, boundary: { turnNumber: 20, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [], editorDestination: null });
+const seeded = () => { const d = detail({ kind: "manual" }), profile = characterProfileSchema.parse({ story: { role: "Guide" } }); d.character.originProfile = { seedEventId: id, worldVersionId: id, entityId: "mira", rosterName: "Mira", rosterAliases: [], legacyCharacterText: "", profile, evidence: { kind: "world", worldVersionId: id, sourcePath: "/x" } }; d.character.campaignProfile = profile; d.character.fieldSources = { "story.role": "authored" }; d.character.profile["story.role"] = "Guide"; return d; };
+const profile = (): StartingProfile => ({ name: "Mira", profile: characterProfileSchema.parse({ story: { role: "Guide", goals: "Escape", background: "Sailor" } }), revision: 2 });
+const context = (overrides: Partial<CharacterPolicyContext> = {}): CharacterPolicyContext => ({ playMode: "game", editing: true, generationActive: false, pointOfViewCharacterId: null, ...overrides });
+const permissive = context();
+const base = { expectedCastRevision: 4, expectedCharacterRevision: 3, expectedBoundary: { turnNumber: 20, timelineRevision: 0 }, idempotencyKey: "k" };
+const change = (path: string, value: string | string[] | null): SheetChange => ({ kind: "field", path, value });
+const asChange = (undo: SheetUndo): SheetChange => undo.kind === "toggle" ? undo : change(undo.path, undo.value);
+
+describe("sectionRequest", () => {
+  it("saves a whole section in one request per write target", () => {
+    const discovered = campaignSubject(detail());
+    expect(sectionRequest(discovered, [change("story.role", "Guard"), change("state.location", "Port"), change("appearance.description", "Tall")], permissive, "k"))
+      .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, setOverrides: { "story.role": "Guard", "state.location": "Port", "appearance.description": "Tall" } } } });
+    const p = profile();
+    expect(sectionRequest(startingSubject(p), [change("story.role", "Captain"), change("story.goals", "Stay"), change("story.background", "Pirate")], permissive, "k"))
+      .toEqual({ ok: true, request: { endpoint: "profile", body: { name: "Mira", profile: { ...p.profile, story: { ...p.profile.story, role: "Captain", goals: "Stay", background: "Pirate" } }, expectedRevision: 2, editSource: "manual" } } });
+    expect(sectionRequest(campaignSubject(seeded()), [change("story.role", "Captain"), change("state.location", "Port")], permissive, "k"))
+      .toEqual({ ok: true, request: { endpoint: "editAuthoredProfile", body: { ...base, set: { "story.role": "Captain" }, setOverrides: { "state.location": "Port" } } } });
+  });
+
+  it("refuses a section that spans two write targets", () => {
+    const subject = startingSubject(profile(), detail({ kind: "protagonist", selectedCharacterId: null }));
+    expect(sectionRequest(subject, [change("story.role", "Captain"), change("state.location", "Port")], context({ startingCharacterCastWrites: true }), "k"))
+      .toEqual({ ok: false, reason: "Save these fields separately: they are stored in different places." });
+  });
+
+  it("refuses locked fields with their reason", () => {
+    const subject = campaignSubject(detail());
+    expect(sectionRequest(subject, [change("story.role", "Guard")], context({ generationActive: true }), "k"))
+      .toEqual({ ok: false, reason: "Finish or resolve the current generation before editing characters." });
+    expect(sectionRequest(subject, [change("story.role", "Guard")], context({ editing: false }), "k"))
+      .toEqual({ ok: false, reason: "Character editing is disabled. Saved characters remain available to read." });
+    expect(sectionRequest(startingSubject(profile(), detail({ kind: "protagonist", selectedCharacterId: null })), [change("state.location", "Port")], permissive, "k"))
+      .toEqual({ ok: false, reason: "Updated by the story." });
+  });
+
+  it("checks toggles against the action policy", () => {
+    expect(sectionRequest(campaignSubject(detail()), [{ kind: "toggle", key: "pinned", value: true }], permissive, "k"))
+      .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, pinned: true } } });
+    expect(sectionRequest(campaignSubject(detail()), [{ kind: "toggle", key: "ignored", value: true }], context({ generationActive: true }), "k"))
+      .toEqual({ ok: false, reason: "Finish or resolve the current generation before editing characters." });
+    expect(sectionRequest(campaignSubject(detail()), [{ kind: "toggle", key: "pinned", value: true }], context({ pointOfViewCharacterId: id }), "k"))
+      .toEqual({ ok: false, reason: "This action isn't available for this character." });
+    expect(sectionRequest(startingSubject(profile()), [{ kind: "toggle", key: "pinned", value: true }], context({ pointOfViewCharacterId: "other", startingCharacterCastWrites: true }), "k"))
+      .toEqual({ ok: false, reason: "This character is still loading." });
+  });
+
+  it("undoes a section in one request", () => {
+    const p = profile(), changes = [change("story.role", "Captain"), change("story.goals", "Stay"), change("story.background", "Pirate")];
+    const undo = sectionUndoOperations(startingSubject(p), changes);
+    const after = { ...p, revision: 3, profile: { ...p.profile, story: { ...p.profile.story, role: "Captain", goals: "Stay", background: "Pirate" } } };
+    expect(sectionRequest(startingSubject(after), undo.map(asChange), permissive, "k"))
+      .toEqual({ ok: true, request: { endpoint: "profile", body: { name: "Mira", profile: p.profile, expectedRevision: 3, editSource: "manual" } } });
+    const d = detail(); d.overrides = [{ field: "state.location", value: "Docks", evidence: { kind: "user", editId: id, effectiveTurnNumber: 10 } }];
+    const castUndo = sectionUndoOperations(campaignSubject(d), [change("state.location", "Port"), change("story.role", "Guard"), { kind: "toggle", key: "pinned", value: true }]);
+    expect(sectionRequest(campaignSubject(d), castUndo.map(asChange), permissive, "k"))
+      .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, pinned: false, setOverrides: { "state.location": "Docks" }, clearOverrides: ["story.role"] } } });
+  });
+
+  it("keeps single-field requests identical", () => {
+    const cases: [SheetTarget, SheetChange][] = [];
+    for (const d of [detail({ kind: "manual" }), detail()]) for (const c of [change("story.role", "Guide"), change("story.role", null), change("name", "Ada"), change("identity.aliases", ["A"]), change("state.location", ""), { kind: "toggle" as const, key: "pinned" as const, value: true }]) cases.push([{ kind: "cast", detail: d }, c]);
+    for (const c of [change("story.role", "Captain"), change("story.role", null), change("state.location", "Port"), change("state.location", null), change("appearance.description", ""), { kind: "toggle" as const, key: "ignored" as const, value: true }]) cases.push([{ kind: "cast", detail: seeded() }, c]);
+    for (const c of [change("story.goals", "Stay"), change("identity.aliases", ["New"]), change("name", "Ada")]) cases.push([{ kind: "main", profile: profile() }, c]);
+    for (const [target, c] of cases) {
+      const subject = target.kind === "main" ? startingSubject(target.profile) : campaignSubject(target.detail);
+      const section = sectionRequest(subject, [c], permissive, "k");
+      expect(section.ok).toBe(true);
+      expect(sheetRequest(target, c, "k")).toEqual(section.ok && section.request);
+    }
+  });
+
+  it("builds the Starting Character's cast record on its cast route before the profile loads", () => {
+    const d = detail({ kind: "protagonist", selectedCharacterId: null });
+    expect(sheetRequest({ kind: "cast", detail: d }, change("state.location", "Port"), "k")).toEqual({ endpoint: "edit", body: { ...base, setOverrides: { "state.location": "Port" } } });
+  });
+
+  it("names the write target for a subject", () => {
+    const p = profile(), d = detail({ kind: "protagonist", selectedCharacterId: null });
+    expect(subjectTarget(startingSubject(p, d), permissive)).toEqual({ kind: "main", profile: p });
+    expect(subjectTarget(startingSubject(p, d), context({ startingCharacterCastWrites: true }))).toEqual({ kind: "cast", detail: d });
+    expect(subjectTarget(startingSubject(p), context({ startingCharacterCastWrites: true }))).toEqual({ kind: "main", profile: p });
+    const other = detail();
+    expect(subjectTarget(campaignSubject(other), permissive)).toEqual({ kind: "cast", detail: other });
+  });
+});

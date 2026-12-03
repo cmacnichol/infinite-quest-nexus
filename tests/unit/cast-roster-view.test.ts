@@ -21,7 +21,7 @@ describe("cast roster view", () => {
     expect(Array.from(host.querySelectorAll(".cast-roster-row button")).map(e => e.textContent)).toEqual(["Main", "<img src=x>"]);
     expect(host.querySelector("img")).toBeNull();
     expect(host.querySelector(".cast-roster-list")!.textContent).toContain("Added by you");
-    expect(host.querySelector(".cast-badge")!.textContent).toBe("Main");
+    expect(host.querySelector(".cast-badge")!.textContent).toBe("Started as");
     expect(host.textContent).toContain("Needs attention (5)"); expect(host.textContent).toContain("Unavailable");
     expect((Array.from(host.querySelectorAll("button")).find(e => e.textContent === "Add character") as HTMLButtonElement).disabled).toBe(true);
   });
