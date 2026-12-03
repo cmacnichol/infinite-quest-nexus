@@ -1,3 +1,4 @@
+import { duplicateNameOf } from "@infinite-quest/client-core";
 import {
   MAX_PLAYABLE_CHARACTERS,
   playableCharacterSchema,
@@ -128,6 +129,14 @@ export function beginWorldEditorCharacterSession(input: {
   });
 }
 
+/** The duplicate-name refusal (Global Constraints), shared with the Nexus editor's wording. */
+export class DuplicateCharacterNameError extends Error {
+  constructor(other: Pick<PlayableCharacter, "name">) {
+    super(`Another character is already called ${other.name.trim()}`);
+    this.name = "DuplicateCharacterNameError";
+  }
+}
+
 export function applyWorldEditorCharacterResult(input: {
   draft: EditableWorldDraft;
   session: CharacterWorkspaceSession;
@@ -137,6 +146,9 @@ export function applyWorldEditorCharacterResult(input: {
   if (input.result.status === "cancelled") return draft;
 
   const candidate = character(input.result.candidate);
+  const roster = draft.playableCharacters.filter((entry): entry is PlayableCharacter => typeof entry === "object" && entry !== null);
+  const duplicate = duplicateNameOf(roster, candidate.name, input.session.mode === "edit" ? candidate.id : undefined);
+  if (duplicate) throw new DuplicateCharacterNameError(duplicate);
   if (input.session.mode === "create") {
     if (draft.playableCharacters.length >= MAX_PLAYABLE_CHARACTERS) {
       throw new RangeError(`A world cannot contain more than ${MAX_PLAYABLE_CHARACTERS} playable characters.`);

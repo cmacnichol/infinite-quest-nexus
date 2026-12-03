@@ -45,11 +45,11 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath(`mechanics-${width}.png`), fullPage: true });
   await page.locator('[data-character-stage="identity"]').click();
-  await expect(page.getByText("Character use", { exact: true })).toBeVisible();
-  await page.locator('[data-character-use]').selectOption("both");
-  await expect(page.getByText("Select by default in starting cast")).toBeVisible();
+  await expect(page.getByText("Can start as", { exact: true })).toBeVisible();
+  await page.getByLabel("Starts in the story").check();
+  await expect(page.getByText("Ticked by default in a new campaign")).toBeVisible();
   await page.locator('[data-character-always-context]').check();
-  await page.locator('[data-character-use]').selectOption("supporting");
+  await page.getByLabel("Can start as").uncheck();
   await expect(page.locator('[data-character-stage="mechanics"]')).toBeHidden();
   await page.locator("summary", { hasText: "Technical details" }).click();
   const id = page.locator('[name="candidate.id"]');
@@ -62,7 +62,7 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   await page.screenshot({ path: info.outputPath(`identity-${width}.png`) });
   await page.locator('[data-character-stage="method"]').click();
   await expect(page.getByRole("heading", { name: "Regenerate with AI" })).toBeVisible();
-  await expect(page.locator('[data-character-use]')).toHaveCount(0);
+  await expect(page.locator('[data-character-placement]')).toHaveCount(0);
   await expect(page.getByText("Describe changes and generate a replacement draft for review, or return to Review.")).toBeVisible();
   expect(errors).toEqual([]);
 });

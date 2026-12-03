@@ -291,9 +291,10 @@ for (const existing of [false, true]) test(`Web-Next Supporting preview preserve
   await page.goto(`${origin}/app/characters/supporting-proof`);
   if (!existing) { await page.getByRole("radio", { name: "Manual" }).check(); await page.getByRole("button", { name: "Continue", exact: true }).click(); }
   else await page.locator('[data-character-stage="identity"]').click();
-  await page.locator("[data-character-use]").selectOption("supporting");
+  await page.getByLabel("Starts in the story").check();
+  await page.getByLabel("Can start as").uncheck();
   if (!existing && screenshots) {
-    await page.locator("[data-character-use]").evaluate(element => element.scrollIntoView({ block: "center" }));
+    await page.locator("[data-character-placement]").evaluate(element => element.scrollIntoView({ block: "center" }));
     await page.screenshot({ path: `${screenshots}/web-next-supporting-generation-390.png` });
   }
   await page.locator('[data-character-stage="method"]').click();

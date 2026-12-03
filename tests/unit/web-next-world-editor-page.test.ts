@@ -12,6 +12,7 @@ import {
   type WorldCoverAssetResponse,
   type WorldDraftSaveResponse
 } from "../../apps/web-next/src/world-editor-api.js";
+import { applyWorldEditorCharacterResult } from "../../apps/web-next/src/world-editor-character-workspace.js";
 import { mountWorldEditorPage } from "../../apps/web-next/src/world-editor-page.js";
 
 const worldId = "22222222-2222-4222-8222-222222222222";
@@ -2070,5 +2071,43 @@ describe("world editor roster lists", () => {
     expect(full.document.querySelector('[data-roster-list="startsInStory"] .roster-empty')).toBeNull();
     const sparse = await mountRoster({ ...rosterDraft(), playableCharacters: [reviewedCharacter("hero", "Hero", { campaignUse: "playable" })] } as EditableWorldDraft);
     expect(sparse.document.querySelector('[data-roster-list="startsInStory"] .roster-empty')?.textContent).toBe("No characters in this list yet.");
+  });
+
+  it("refuses applying a character whose name duplicates another, ignoring case and surrounding spaces", async () => {
+    const { document, window, handoff } = await mountRoster();
+    addCharacter(document, "canStartAs", "blank");
+    const session = handoff.sessions.get("editor-handoff-1")!;
+    const duplicate = reviewedCharacter("copy", "  hERO ", { campaignUse: "playable" }) as never;
+    expect(handoff.store.complete(session.key, session.workflowId, { status: "accepted", candidate: duplicate })).toBe(true);
+    window.dispatchEvent(new window.Event("pageshow"));
+    expect(document.querySelector("[data-character-handoff-error]")?.textContent).toContain("Another character is already called Hero.");
+    expect(names(document, "canStartAs")).toEqual(["Hero", "Ally Both", "Seer Both", "Bare Only a name so far"]);
+    expect(document.querySelector('[data-editor-state]')?.textContent).not.toContain("Unsaved changes");
+    expect(() => applyWorldEditorCharacterResult({ draft: rosterDraft(), session: { ...session, mode: "create" }, result: { status: "accepted", candidate: duplicate } }))
+      .toThrow("Another character is already called Hero");
+    // An edit may keep its own name, but not take another character's.
+    const own = reviewedCharacter("hero", "HERO", { campaignUse: "playable" }) as never;
+    expect(applyWorldEditorCharacterResult({ draft: rosterDraft(), session: { ...session, mode: "edit", candidate: own }, result: { status: "accepted", candidate: own } }).playableCharacters).toHaveLength(6);
+    const clash = reviewedCharacter("hero", "ally", { campaignUse: "playable" }) as never;
+    expect(() => applyWorldEditorCharacterResult({ draft: rosterDraft(), session: { ...session, mode: "edit", candidate: clash }, result: { status: "accepted", candidate: clash } }))
+      .toThrow("Another character is already called Ally");
+  });
+
+  it("reports the publish blocker and warns, with Refine, on a name-only starter", async () => {
+    const full = await mountRoster();
+    const warnings = [...full.document.querySelectorAll("[data-publish-warning]")];
+    expect(full.document.querySelector("[data-publish-blocker]")).toBeNull();
+    expect(warnings.map((node) => node.textContent)).toEqual(["Bare: Only a name so far Refine with AI"]);
+    full.document.querySelector<HTMLButtonElement>('[data-action="refine-character"]')?.click();
+    expect(full.handoff.sessions.get("editor-handoff-1")).toMatchObject({ mode: "edit", candidate: { id: "bare" } });
+    // A name-only Can start as character warns, never blocks.
+    const onlyThin = await mountRoster({ ...rosterDraft(), playableCharacters: [rosterDraft().playableCharacters[5]!] } as EditableWorldDraft);
+    expect(onlyThin.document.querySelector("[data-publish-blocker]")).toBeNull();
+    expect(onlyThin.document.querySelectorAll("[data-publish-warning]")).toHaveLength(1);
+    const storyOnly = await mountRoster({ ...rosterDraft(), playableCharacters: [rosterDraft().playableCharacters[3]!, rosterDraft().playableCharacters[4]!] } as EditableWorldDraft);
+    expect(storyOnly.document.querySelector("[data-publish-blocker]")?.textContent).toBe("Add a character to Can start as before publishing");
+    expect(storyOnly.document.querySelector("[data-publish-warning]")).toBeNull();
+    const empty = await mountRoster({ ...rosterDraft(), playableCharacters: [] });
+    expect(empty.document.querySelector("[data-publish-blocker]")?.textContent).toBe("Add a character to Can start as before publishing");
   });
 });

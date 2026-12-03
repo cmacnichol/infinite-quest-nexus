@@ -2,6 +2,7 @@ import {
   addPreset,
   groupWorldRoster,
   isThinWorldCharacter,
+  worldPublishIssues,
   type WorldRosterList
 } from "@infinite-quest/client-core";
 import type { PlayableCharacter } from "@infinite-quest/contracts";
@@ -44,6 +45,7 @@ import {
 } from "./character-workspace-session.js";
 import {
   applyWorldEditorCharacterResult,
+  DuplicateCharacterNameError,
   beginWorldEditorCharacterSession,
   createWorldEditorCharacterHandoffPointerStore,
   type WorldEditorCharacterHandoffPointer,
@@ -1022,6 +1024,39 @@ export function mountWorldEditorPage(
     }
   }
 
+  /**
+   * What the roster means for publishing. web-next has no Publish action (worlds are published from Nexus), so this
+   * reports the same checks: no Can start as character blocks, and a name-only one only warns and offers Refine.
+   */
+  function renderPublishChecks(host: HTMLElement): void {
+    if (!state) return;
+    const roster = state.draft.playableCharacters.filter((entry): entry is PlayableCharacter => typeof entry === "object" && entry !== null);
+    const issues = worldPublishIssues(roster);
+    const panel = document.createElement("section");
+    panel.dataset.publishChecks = "";
+    panel.setAttribute("aria-label", "Publish checks");
+    for (const blocker of issues.blocking) {
+      const line = document.createElement("p");
+      line.dataset.publishBlocker = blocker.code;
+      line.setAttribute("role", "alert");
+      line.textContent = blocker.message;
+      panel.append(line);
+    }
+    for (const warning of issues.warnings) {
+      const entry = roster.find((candidate) => candidate.id === warning.characterId);
+      if (!entry) continue;
+      const line = document.createElement("p");
+      line.dataset.publishWarning = warning.code;
+      line.append(`${textValue(entry.name).trim()}: ${warning.message} `);
+      const refine = button("refine-character", "Refine with AI");
+      refine.dataset.characterId = entry.id;
+      refine.setAttribute("aria-label", `Refine ${textValue(entry.name).trim()} with AI`);
+      line.append(refine);
+      panel.append(line);
+    }
+    if (panel.childElementCount) host.append(panel);
+  }
+
   function renderCollectionEditor(): void {
     if (!state || activeSection === "overview") return;
     const validCollections = SECTION_COLLECTIONS[activeSection];
@@ -1076,6 +1111,7 @@ export function mountWorldEditorPage(
     renderRecordDetail(detailHost, spec, selected);
     renderPendingRemovals(detailHost, activeCollection);
     editor.append(toolbar, master, detailHost);
+    if (activeCollection === "playableCharacters") renderPublishChecks(sectionContent);
     sectionContent.append(editor);
     if (activeSection === "mechanics") renderDefaultsEditor(sectionContent);
     renderCollectionJson(sectionContent, activeCollection);
@@ -1556,9 +1592,11 @@ export function mountWorldEditorPage(
           session: pending.session,
           result: pending.result
         });
-      } catch {
+      } catch (error) {
         characterHandoffResultInvalid = false;
-        characterHandoffError = pending.session.mode === "edit"
+        characterHandoffError = error instanceof DuplicateCharacterNameError
+          ? `${error.message}. The result is preserved; rename it in the character workspace.`
+          : pending.session.mode === "edit"
           ? "This character could not be updated because the roster changed. The result is preserved; retry it or return to the character workspace."
           : "This character could not be added because it is invalid, duplicated, or the roster is full. The result is preserved; adjust the roster and retry it, or return to the character workspace.";
         renderSection();
@@ -1803,7 +1841,7 @@ export function mountWorldEditorPage(
       });
       return;
     }
-    if (action === "edit-character" && actionButton?.dataset.characterId && !isReadOnly()) {
+    if ((action === "edit-character" || action === "refine-character") && actionButton?.dataset.characterId && !isReadOnly()) {
       beginCharacterHandoff(actionButton.dataset.characterId);
       return;
     }
