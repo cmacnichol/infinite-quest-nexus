@@ -16,8 +16,9 @@ events are:
 - `turn_generation_claimed` — a worker has acquired the job lease.
 - `turn_generation_started` — the worker has begun job execution.
 - `turn_generation_provider_started` — a provider call has begun.
-- `turn_generation_provider_completed` — a provider call returned.
-- `turn_generation_provider_failed` — a provider call failed before it returned.
+- `turn_generation_provider_result_received` - a provider invocation returned a result. In prepared execution this occurs before returned-identity checking and physical-attempt recording. For direct execution it occurs before applicable response-contract and cost writes.
+- `turn_generation_provider_completed` - the worker completed the provider call and its cost-recording step.
+- `turn_generation_provider_failed` - the provider execution path threw. If the same invocation has a result-received event, inspect prepared-attempt finalization and local processing.
 - `turn_generation_accounting_failed` — the provider returned, but writing its reported cost failed. The generation retains its existing retry or terminal behavior; this event does not imply another provider call.
 - `turn_generation_stream_progress` — sampled primary-stream progress.
 - `turn_generation_stream_persist_failed` — persisting a primary-stream update failed.
@@ -27,7 +28,9 @@ events are:
 - `turn_generation_recoverable` — the job stopped in a retryable state.
 - `turn_generation_requeued` — a retryable or failed job was placed back in the queue.
 - `turn_generation_completed` — exactly one accepted turn was committed.
-- `turn_generation_failed` — the job ended without a committed turn.
+- `turn_generation_failure_observed` - the worker caught a terminal error and recorded its phase before attempting to save the failed job state.
+- `turn_generation_failure_recording_failed` - the failed-state write did not apply or threw. Use `outcome` to distinguish the cases and `recordingErrorCode` for an allowlisted recording exception code when available.
+- `turn_generation_failed` - the guarded write of the job's failed state succeeded.
 
 The API also records one SSE lifecycle pair for each connection:
 
@@ -44,6 +47,8 @@ jobAttempt
 storyOperation
 providerProfileId
 providerResponseId
+invocationId
+physicalAttemptId
 correlationId
 ```
 
@@ -53,6 +58,13 @@ story call from recovery and scene-coverage work. `providerResponseId` links a
 provider result where one is available. `correlationId` is the API request
 identifier and is especially useful for matching one SSE connection's open and
 close events; it is not a replacement for `generationJobId`.
+
+Start with the job ID and claim attempt, then match provider events by operation
+and by invocation or physical attempt ID when available. A result-received
+event followed by a failure in `primary_result_checkpoint` or
+`primary_preview_flush` points to an application write after provider receipt.
+Check `turn_generation_completed` and the durable result turn ID to confirm an
+accepted turn.
 
 For provider calls, `streaming: true` identifies the primary browser-preview
 call. Recovery provider calls report `streaming: false` and a recovery

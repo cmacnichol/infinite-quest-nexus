@@ -350,6 +350,8 @@ type TurnGenerationPhase =
   | "prompt_preparation"
   | "streaming_illustration_setup"
   | "story_generation"
+  | "primary_result_checkpoint"
+  | "primary_preview_flush"
   | "story_validation"
   | "story_recovery"
   | "story_choice_repair"
@@ -485,6 +487,10 @@ type TurnGenerationDiagnosticContext = {
 };
 
 const SAFE_DIAGNOSTIC_ERROR_CODES = new Set([
+  "40001",
+  "40p01",
+  "55p03",
+  "57014",
   "active_generation_exists",
   "authoritative_context_invalid",
   "continuity_review_unavailable",
@@ -1623,6 +1629,16 @@ export async function callCampaignTextProvider(
     job, operation, typeof preparedRequest.onChunk === "function", prepared.payloadHash, provider,
     request.systemPrompt, executionPlan
   ) : undefined;
+  const logResultReceived = (providerResponseId: unknown, invocationId?: string, physicalAttemptId?: string) => {
+    emitDiagnostic(() => logger.info({
+      event: "turn_generation_provider_result_received",
+      ...generationLogContext(job, scope?.workerId),
+      storyOperation: operation,
+      providerResponseId: safeLogProviderIdentity(providerResponseId),
+      invocationId: safeLogProviderIdentity(invocationId),
+      physicalAttemptId: safeLogProviderIdentity(physicalAttemptId)
+    }));
+  };
   const logV2ProviderFailure = (error: unknown, startedAt: number) => {
     logProviderTransportError(error, {
       generationJobId: job.id,
@@ -1710,6 +1726,8 @@ export async function callCampaignTextProvider(
             kind: "story", ownerUserId: job.owner_user_id, generationJobId: job.id,
             invocationId: reserved.id, workerId: scope.workerId
           },
+          observeResult: ({ providerResponseId, physicalAttemptId }) =>
+            logResultReceived(providerResponseId, reserved.id, physicalAttemptId),
           ...(options?.bypassResponseCache ? { bypassResponseCache: true } : {}),
           ...(presetBinding ? {
             frozenResponseContracts: presetBinding.frozen,
@@ -1719,6 +1737,7 @@ export async function callCampaignTextProvider(
           } : {})
         })
         : await provider.execute(transportRequest);
+      if (!executionPlan) logResultReceived(result.responseId, reserved.id);
     } catch (error) {
       logV2ProviderFailure(error, startedAt);
       const preparedError = preparedResponseContractError(error) ?? undefined;
@@ -1834,10 +1853,13 @@ export async function callCampaignTextProvider(
       ? await requirePreparedTextExecutor(dependencies.collaborators).execute({
         plan: executionPlan, operation, ownerUserId: job.owner_user_id,
         providerProfileId: job.orchestration_private?.textExecutionRouteBasis?.credentialReference ?? job.provider_profile_id,
-        request: transportRequest
+        request: transportRequest,
+        observeResult: ({ providerResponseId, physicalAttemptId }) =>
+          logResultReceived(providerResponseId, undefined, physicalAttemptId)
       })
       : await provider.execute(transportRequest);
     providerReturned = true;
+    if (!executionPlan) logResultReceived(result.responseId);
     await dependencies.collaborators.recordProfileCost(
       dependencies.pool,
       provider,
@@ -3290,26 +3312,28 @@ async function executeLoadedGeneration(
       }
     });
     if (dispatchedPrimary) {
-      const preparedPrimary = preparedRequestForResult(result, provider, primaryRequest);
-      orchestration = await persistOrchestration(repository, scope, job, {
-        primaryResult: {
-          version: 1, requestBody: preparedPrimary.body, requestPayloadHash: preparedPrimary.payloadHash,
-          response: result, sentFactIds: sentCanonicalFactIds(preparedPrimary.body),
-          rawOutputReference: `generation-primary:${job.id}:${job.attempts}`,
-          ...(interruptedOutput ? { interruptedOutput } : {}),
-          providerConfigurationHash: effectiveProviderConfigurationHash(provider, job),
-          contextFingerprint, contextDiagnostics, chronicleRetrieval
-        }
+      orchestration = await phase("primary_result_checkpoint", () => {
+        const preparedPrimary = preparedRequestForResult(result, provider, primaryRequest);
+        return persistOrchestration(repository, scope, job, {
+          primaryResult: {
+            version: 1, requestBody: preparedPrimary.body, requestPayloadHash: preparedPrimary.payloadHash,
+            response: result, sentFactIds: sentCanonicalFactIds(preparedPrimary.body),
+            rawOutputReference: `generation-primary:${job.id}:${job.attempts}`,
+            ...(interruptedOutput ? { interruptedOutput } : {}),
+            providerConfigurationHash: effectiveProviderConfigurationHash(provider, job),
+            contextFingerprint, contextDiagnostics, chronicleRetrieval
+          }
+        });
       });
       const finalPartialNarration = extractPartialNarration(result.content);
       // The public preview belongs to the initial primary response. A
       // structure retry is an authorized private replacement attempt; it can
       // become visible only by passing validation and being accepted.
       if (finalPartialNarration && !structureRetryReceipt) {
-        assertActiveGenerationUpdate(
-          await repository.savePartialNarration(scope, finalPartialNarration),
-          "flushing complete primary narration"
-        );
+        await phase("primary_preview_flush", async () => {
+          assertActiveGenerationUpdate(await repository.savePartialNarration(scope, finalPartialNarration),
+            "flushing complete primary narration");
+        });
       }
     }
     let validation = validatedDraft || resumedChoiceStory
@@ -5008,45 +5032,61 @@ async function executeLoadedGeneration(
     }
     const responseContractDiagnostic = v2PreparedContractDiagnostic(error, job);
     const transportError = responseContractDiagnostic ? null : providerTransportErrorDetails(error);
-    const rawCode = responseContractDiagnostic ?? (transportError
-      ? (transportError.timedOut ? "provider_request_timeout" : "provider_transport_error")
-      : errorCodeFrom(error) || "generation_failed");
-    const code = safeLogErrorCode(rawCode, "generation_failed");
     const failureDiagnostic = failureDiagnosticFor(error, job.attempts, activePhase, responseContractDiagnostic);
-    const failed = await repository.markFailed({
-      ...scope,
-      // V2 prepared-contract diagnostics are finite, user-actionable contract
-      // failures. Keep their durable code visible rather than flattening it
-      // behind the historical generic public failure projection.
-      errorCode: responseContractDiagnostic ?? PUBLIC_GENERATION_FAILURE_CODE,
-      errorMessage: PUBLIC_GENERATION_FAILURE_MESSAGE,
-      recoveryMetadata: transportError ? { transportError } : {},
-      lastFailureDiagnostic: failureDiagnostic
-    });
-    if (failed) {
-      logger.error({
-        event: "turn_generation_failed",
-        ...generationLogContext(job, workerId),
-        errorCode: code,
-        failureReason: failureDiagnostic.code,
-        errorType: diagnosticErrorName(error),
-        durationMs: Date.now() - generationStartedAt,
-        transportTimedOut: Boolean(transportError?.timedOut),
-        ...(failureDiagnostic.providerFailure ? {
-          physicalAttemptId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.attemptId),
-          providerResponseId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.providerResponseId ?? preparedResponseContractError(error)?.responseId),
-          providerFailureSource: failureDiagnostic.providerFailure.source,
-          providerFailureHttpStatus: failureDiagnostic.providerFailure.httpStatus,
-          providerFailureUpstreamStatus: failureDiagnostic.providerFailure.upstreamStatus,
-          providerFailureReason: failureDiagnostic.providerFailure.reason,
-          providerFailureLimitSource: failureDiagnostic.providerFailure.limitSource,
-          providerFailureUpstreamCode: failureDiagnostic.providerFailure.upstreamCode,
-          providerFailureRetryAfterMs: failureDiagnostic.providerFailure.retryAfterMs,
-          providerFailureSuccessfulResponseStarted: failureDiagnostic.providerFailure.successfulResponseStarted,
-          providerFailureEmittedOutput: failureDiagnostic.providerFailure.emittedOutput,
-          providerFailureMetadataStatus: failureDiagnostic.providerFailure.metadataStatus
-        } : {})
+    const safeCode = diagnosticErrorCode(error);
+    const failureLog = {
+      ...generationLogContext(job, workerId),
+      phase: failureDiagnostic.phase,
+      errorCode: responseContractDiagnostic ?? (transportError
+        ? (transportError.timedOut ? "provider_request_timeout" : "provider_transport_error")
+        : safeCode === "unclassified_error" ? failureDiagnostic.code : safeCode),
+      failureReason: failureDiagnostic.code,
+      errorType: diagnosticErrorName(error),
+      durationMs: Date.now() - generationStartedAt,
+      transportTimedOut: Boolean(transportError?.timedOut),
+      ...(failureDiagnostic.providerFailure ? {
+        physicalAttemptId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.attemptId),
+        providerResponseId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.providerResponseId ?? preparedResponseContractError(error)?.responseId),
+        providerFailureSource: failureDiagnostic.providerFailure.source,
+        providerFailureHttpStatus: failureDiagnostic.providerFailure.httpStatus,
+        providerFailureUpstreamStatus: failureDiagnostic.providerFailure.upstreamStatus,
+        providerFailureReason: failureDiagnostic.providerFailure.reason,
+        providerFailureLimitSource: failureDiagnostic.providerFailure.limitSource,
+        providerFailureUpstreamCode: failureDiagnostic.providerFailure.upstreamCode,
+        providerFailureRetryAfterMs: failureDiagnostic.providerFailure.retryAfterMs,
+        providerFailureSuccessfulResponseStarted: failureDiagnostic.providerFailure.successfulResponseStarted,
+        providerFailureEmittedOutput: failureDiagnostic.providerFailure.emittedOutput,
+        providerFailureMetadataStatus: failureDiagnostic.providerFailure.metadataStatus
+      } : {})
+    };
+    emitDiagnostic(() => logger.error({ event: "turn_generation_failure_observed", ...failureLog }));
+    let failed: boolean;
+    try {
+      failed = await repository.markFailed({
+        ...scope,
+        errorCode: responseContractDiagnostic ?? PUBLIC_GENERATION_FAILURE_CODE,
+        errorMessage: PUBLIC_GENERATION_FAILURE_MESSAGE,
+        recoveryMetadata: transportError ? { transportError } : {},
+        lastFailureDiagnostic: failureDiagnostic
       });
+    } catch (recordingError) {
+      emitDiagnostic(() => logger.error({
+        event: "turn_generation_failure_recording_failed",
+        ...failureLog,
+        outcome: "exception",
+        recordingErrorCode: diagnosticErrorCode(recordingError),
+        recordingErrorType: diagnosticErrorName(recordingError)
+      }));
+      throw recordingError;
+    }
+    if (failed) {
+      emitDiagnostic(() => logger.error({ event: "turn_generation_failed", ...failureLog }));
+    } else {
+      emitDiagnostic(() => logger.error({
+        event: "turn_generation_failure_recording_failed",
+        ...failureLog,
+        outcome: "not_applied"
+      }));
     }
     if (job.streaming_segments_state?.provisionalSetId) {
       try {

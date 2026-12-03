@@ -286,6 +286,11 @@ function routeAbortSignal(signal: AbortSignal | undefined, remainingMs: number):
   };
 }
 
+export type PhysicalAttemptResultEvidence = Readonly<{
+  physicalAttemptId: string;
+  providerResponseId: string | null;
+}>;
+
 export async function executePresetRoutes<T extends Readonly<{
   providerResponseId?: string | null;
   responseId?: string | null;
@@ -302,6 +307,7 @@ export async function executePresetRoutes<T extends Readonly<{
   attempts: PhysicalAttemptRepository;
   prepareCandidate(candidate: TextRouteCandidate, candidateOrdinal: number): PreparedPhysicalRequest;
   beforeDispatch?(candidate: TextRouteCandidate, candidateOrdinal: number): Promise<void>;
+  observeResult?(evidence: PhysicalAttemptResultEvidence): void;
   invoke(request: Readonly<{
     candidate: TextRouteCandidate;
     candidateOrdinal: number;
@@ -397,6 +403,14 @@ export async function executePresetRoutes<T extends Readonly<{
         }
       });
       receivedValue = value;
+      try {
+        input.observeResult?.({
+          physicalAttemptId: attempt.id,
+          providerResponseId: value.providerResponseId ?? value.responseId ?? responseEvidence.providerResponseId
+        });
+      } catch {
+        // Observability does not participate in attempt completion or routing.
+      }
       // A preset-reference request delegates model/provider choice to OpenRouter.
       // Concrete historical routes retain their exact returned-identity checks.
       const remotePreset = input.candidates.length === 1 && input.planProvenance.preset

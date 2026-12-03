@@ -392,13 +392,19 @@ describe("prepared text executor stream durability", () => {
   it("keeps successful content when a post-completion accounting read fails and never resends on replay", async () => {
     const execute = vi.fn(async () => result());
     const attempts = repository(vi.fn(), vi.fn(async () => { throw new Error("accounting read unavailable"); }));
+    const complete = vi.spyOn(attempts, "complete");
     const executor = createPreparedTextExecutor({ attempts, loadAuthority: async () => authority(execute) });
-    const input = executionInput(vi.fn());
+    const observeResult = vi.fn();
+    const input = { ...executionInput(vi.fn()), observeResult };
 
     await expect(executor.execute(input)).resolves.toMatchObject({ content: "accepted", physicalAttemptId: "attempt-0" });
     expect(execute).toHaveBeenCalledOnce();
     await expect(executor.execute(input)).rejects.toMatchObject({ code: "prepared_route_unknown_outcome" });
     expect(execute).toHaveBeenCalledOnce();
+    expect(observeResult).toHaveBeenCalledExactlyOnceWith({
+      physicalAttemptId: "attempt-0", providerResponseId: "response-a"
+    });
+    expect(observeResult.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
   });
 
   it("keeps a prepared illustration schema request intact after a response-format rejection", async () => {
