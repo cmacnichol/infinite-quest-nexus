@@ -637,6 +637,50 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect((await storedDraft()).content.playableCharacters.map((character) => character.photoAssetId)).toEqual([photos[0]]);
   });
 
+  it("never stores a client-supplied pointOfViewEligible on world creation while standalone import carries it", async () => {
+    const adapters = createAdapters();
+    const title = `Point of view creation gate ${crypto.randomUUID()}`;
+    const supplied = content(title, "Created");
+    supplied.playableCharacters[0]!.pointOfViewEligible = false;
+    const created = unwrap(await adapters.transaction.command((transaction) =>
+      adapters.worlds.createWorld(transaction, { ownerUserId }, { title, content: supplied })));
+    expect((created.draftContent as { playableCharacters: unknown[] }).playableCharacters[0]).not.toHaveProperty("pointOfViewEligible");
+    const draft = await pool.query("SELECT content FROM world_drafts WHERE world_id=$1", [created.id]);
+    expect(draft.rows[0]!.content.playableCharacters[0]).not.toHaveProperty("pointOfViewEligible");
+    const imported = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.importWorld(transaction, { ownerUserId },
+      { sourceName: "world.json", worldExport: { format: "infinite-quest-world", formatVersion: 1, title, content: supplied } })));
+    const importedRows = await pool.query(
+      `SELECT content FROM world_drafts WHERE world_id=$1 UNION ALL SELECT content FROM world_versions WHERE world_id=$1`, [imported.worldId]);
+    expect(importedRows.rowCount).toBe(2);
+    for (const row of importedRows.rows) expect(row.content.playableCharacters[0].pointOfViewEligible).toBe(false);
+  });
+
+  it("keeps the stored pointOfViewEligible by roster id through draft edits and ignores the supplied value", async () => {
+    const adapters = createAdapters();
+    const { title, created } = await createFixtureWorld(adapters, "Point of view draft world");
+    const base = content(title, "One");
+    const first = base.playableCharacters[0]!;
+    const stored = { ...base, playableCharacters: [{ ...first, pointOfViewEligible: false }, { ...first, id: "second-pov", name: "Second" }] };
+    await pool.query("UPDATE world_drafts SET content=$2::jsonb WHERE world_id=$1", [created.id, JSON.stringify(stored)]);
+    // The client reorders the roster, flips the stored value and supplies one for an entry that has none.
+    const supplied = { ...stored, world: { ...stored.world, premise: "Revised premise" },
+      playableCharacters: stored.playableCharacters.slice().reverse().map((character) => ({ ...character, pointOfViewEligible: true })) };
+    const saved = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision, content: supplied })));
+    const expectStored = (characters: ReadonlyArray<Record<string, unknown>>) => {
+      expect(characters.map((character) => character.id)).toEqual(["second-pov", first.id]);
+      expect(characters[0]).not.toHaveProperty("pointOfViewEligible");
+      expect(characters[1]!.pointOfViewEligible).toBe(false);
+    };
+    expectStored(saved.content.playableCharacters);
+    const draft = await pool.query("SELECT content FROM world_drafts WHERE world_id=$1", [created.id]);
+    expect(draft.rows[0]!.content.world.premise).toBe("Revised premise");
+    expectStored(draft.rows[0]!.content.playableCharacters);
+    await publishFixtureWorld(adapters, created.id, saved.revision, "Preserved point of view");
+    const version = await pool.query("SELECT content FROM world_versions WHERE world_id=$1", [created.id]);
+    expectStored(version.rows[0]!.content.playableCharacters);
+  });
+
   it("locks draft revisions and keeps published content immutable across status changes and forks", async () => {
     const adapters = createAdapters();
     const fixture = await createFixtureWorld(adapters, "Locked immutable world");
