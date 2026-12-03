@@ -196,3 +196,4 @@ export * from "./characters/authoring-presentation.js";
 export * from "./characters/roster-presentation.js";
 export * from "./characters/sheet-changes.js";
 export * from "./characters/section-refine.js";
+export * from "./characters/world-roster.js";

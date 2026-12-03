@@ -21,6 +21,7 @@ import {
   summarizeEditorSections,
   previewEntityConversions,
   WORLD_PROFILE_FIELDS,
+  profileHasGuidance,
   castNarratorNotice,
   createEditorDraft,
   setEditorDraftField,
@@ -3036,13 +3037,6 @@ function profileFromForm() {
     }
   }
   return projectEditorProfile(characterEditorDraft);
-}
-
-function profileHasGuidance(profile) {
-  return WORLD_PROFILE_FIELDS.map((field) => field.path).filter((path) => path.startsWith("story.")).some((path) => {
-    const value = profileValue(profile, path);
-    return Array.isArray(value) ? value.length > 0 : Boolean(String(value || "").trim());
-  });
 }
 
 function populateCharacterForm(character, readOnly = false) {
