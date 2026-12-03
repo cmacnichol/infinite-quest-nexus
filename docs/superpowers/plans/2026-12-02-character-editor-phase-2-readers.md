@@ -33,7 +33,7 @@
 - Old archives import unchanged.
 - An export with no new shape is byte-identical to today: cast `formatVersion` ≤ 6, campaign payload ≤ 6, and no new keys.
 - Unknown newer versions fail explicitly with the existing `*_version_unsupported` codes.
-- Additive migration only, numbered `0140`. Its down migration refuses to drop data that exists, following the 0139 pattern.
+- Additive migration only, numbered `0141` (main already has `0140_prepared_text_openrouter_error_type.sql`). Its down migration refuses to drop data that exists, following the 0139 pattern.
 - Rolling deploys are not supported for cast changes. All API, worker and import nodes are replaced together, per the runbook section "Deployment model for character presets".
 - Operational records (jobs, receipts, leases, review decisions) stay excluded from archives.
 - Exact names: these values are binding and every task uses them verbatim.
@@ -218,7 +218,7 @@ export function castEffectiveAliases(character: Pick<CastCharacter, "aliases" | 
 ### Task 4: Campaign matching setting and Non-character rules
 
 **Files:**
-- Create: `database/migrations/0140_campaign_character_matching.sql`
+- Create: `database/migrations/0141_campaign_character_matching.sql`
   - Adds both columns. The CHECK on `non_character_rules` requires `jsonb_typeof = 'array'`.
   - Its down migration raises when any row has a non-null `character_matching` or a non-empty `non_character_rules`.
 - Modify: `packages/contracts/src/campaign-character-settings.ts`:
@@ -399,7 +399,7 @@ export function generationJobNeedsNewerBinary(input: { storyMemoryPolicy: StoryM
 
 **Files:**
 - Modify: `docs/runbooks/campaign-cast.md`. Add a new section `## Character editor redesign readers` after "Character tracking R0 readers", in that section's style of bold lead-ins:
-  - **Migration 0140**
+  - **Migration 0141**
   - **Archive compatibility**: cast v7, campaign payload v7, System Archive keys, and what older binaries do
   - **Held work after rollback**: `confident_v3` jobs stay queued; generation jobs park with `prompt_protocol_upgrade_required`
   - **Down migration**
