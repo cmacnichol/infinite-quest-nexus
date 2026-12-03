@@ -48,7 +48,7 @@ Writes require `expectedCastRevision`, `expectedBoundary` (turn number and timel
 
 Create accepts a name, aliases, and a sparse profile. Edit supports name/aliases, `setOverrides`, `clearOverrides`, `pinned`, and `ignored`. Setting a field to an empty string deliberately overrides any discovered value; clearing that override restores the supported discovered value, or leaves the field unknown when none exists. Names are not identity keys, so two characters can share a name. There is no public delete operation.
 
-Detail returns observations, current overrides, identity-event evidence, automatic attachments, and `unresolvedCandidateIds`. Protagonist writes return `cast_protagonist_read_only` and the existing `editorDestination`; its profile authority stays in the existing protagonist system. Pin/ignore flags influence selection when the separate character-context gate is enabled.
+Detail returns observations, current overrides, identity-event evidence, automatic attachments, and `unresolvedCandidateIds`. Writes to the Starting Character (the protagonist) are refused with one of two codes, listed after the table below; its profile authority stays in the existing protagonist system. Pin/ignore flags influence selection when the separate character-context gate is enabled.
 
 | Response | Meaning |
 | --- | --- |
@@ -57,8 +57,26 @@ Detail returns observations, current overrides, identity-event evidence, automat
 | 409 `cast_generation_active` | Queued, active, or recoverable generation prevents an authority edit |
 | 409 `cast_idempotency_conflict` | Same key used with different input |
 | 422 `cast_invalid_request` | Invalid contract or fiction value |
-| 422 `cast_protagonist_read_only` | Use the existing protagonist editor |
+| 422 `cast_starting_character_fixed` | The Starting Character can never take this action. No `editorDestination` |
+| 422 `cast_protagonist_read_only` | Use the existing protagonist editor; carries `editorDestination` |
 | 503 `cast_editing_disabled` | Operator gate is off |
+
+**Starting Character refusals.** Two codes cover a refused write to the Starting Character, both HTTP 422:
+
+- `cast_starting_character_fixed`, with no `editorDestination`, for actions the Starting Character can never take:
+  - Remove and Restore;
+  - Merge on either side, including merge preview and a self-merge;
+  - promotion preview and Promote;
+  - a PATCH containing `ignored`, `name` or `aliases`, with or without other fields.
+- `cast_protagonist_read_only`, with `editorDestination` pointing to `/api/v1/campaigns/{id}/character-profile`, for every other refused write:
+  - a PATCH of other fields;
+  - authored-profile;
+  - draft preview;
+  - observation decisions;
+  - detach;
+  - review detail accept and confirm.
+
+Compatibility window: `cast_protagonist_read_only` keeps its `editorDestination` until one release after Part 3b ships, then retires. No client reads either code today.
 
 ## History and portability
 
@@ -195,6 +213,8 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 - Campaign Archive payload version 7 carries the matching setting and Non-character rules. The payload stays at version 6 or lower, byte for byte, when the setting is null and the rules are empty.
 - System Archive world rosters and character snapshots accept `pointOfViewEligible`. Campaign records accept `characterSettings.characterMatching` and `characterSettings.nonCharacterRules`, written only when non-default.
 - An older binary refuses these archives instead of dropping data. It rejects cast format v7 and campaign payload v7 as unsupported versions, and its strict System Archive schemas reject the new keys. A newer unknown version fails with the existing `*_version_unsupported` code.
+- Cast archive `formatVersion: 7` also carries these Starting Character shapes: an Automatic match attachment and its `detach`, `retract_observation` and `restore_observation` of its turn facts, and `pin`. `castArchiveNeedsV7` raises export to v7 when any appear. No live code path writes pin, retract or detach on the Starting Character yet; only imports and the existing discovery attachment can produce them.
+- Fixed export bug: before this release, a campaign holding an Automatic match on the Starting Character failed to export, because discovery publication wrote an attachment that validation refused. It now exports as cast archive v7 and re-imports to the same projection.
 - The Starting Character is always a Point-of-View Candidate and its value is never stored, so a stored `set_point_of_view_eligible` for it is refused on import.
 
 **Held work after rollback.** After a rollback from a binary that writes these shapes to this reader binary, this binary never runs work frozen by the newer binary, and never fails it or charges it an attempt:
