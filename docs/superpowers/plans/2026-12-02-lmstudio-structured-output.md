@@ -63,7 +63,7 @@ Use Legacy JSON for future LM Studio jobs when the compatible transport or verif
 
 ## Findings during implementation
 
-- Migration [0141](../../../database/migrations/0141_lmstudio_structured_output.sql) widens the PostgreSQL verification and illustration-text snapshot validators for LM Studio. It preserves existing contract versions.
+- Migration [0141](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/database/migrations/0141_lmstudio_structured_output.sql) widens the PostgreSQL verification and illustration-text snapshot validators for LM Studio. It preserves existing contract versions.
 - The local grammar engine rejected the original source synthesis and source character array repetitions. The catalog now has separately verified versions for those operations. The local proposal parser enforces the original array bounds.
 - LM Studio logged that its grammar converter dropped the nonblank regex. Its compatible wire versions omit that regex explicitly. Nexus checks the original nonblank constraint on decoded responses. The original wire schemas remain available for frozen requests.
 - The composed PostgreSQL worker committed a turn with a deterministic LM Studio-compatible stream and the new schema version. The physical attempt recorded JSON Schema and streaming. The selected local model validated the compatible story schema in a standalone streaming probe. Live campaign attempts reached the provider but hit an output limit or deadline before acceptance.
