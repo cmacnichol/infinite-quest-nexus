@@ -2848,6 +2848,8 @@ function setWorldEditorDisabled(disabled) {
     elements.archiveWorld,
     elements.deleteWorld
   ].forEach((element) => { element.disabled = disabled; });
+  // Enabling the editor must not enable Publish past its own checks (archived, empty Can start as).
+  if (!disabled) syncPublishWorldControl();
 }
 
 function worldOverviewWithoutLegacyCharacter(world = {}) {
@@ -3556,7 +3558,6 @@ async function selectWorld(worldId, selectionOptions = {}) {
     elements.archiveWorld.textContent = archived ? "Restore" : "Archive";
     elements.editWorldDraft.disabled = archived;
     elements.worldReleaseNotes.disabled = archived;
-    syncPublishWorldControl();
     elements.createCampaignModalBtn.disabled = true;
     elements.confirmCreateCampaign.disabled = true;
     elements.exportWorld.disabled = !selectedWorld.versions.length;
