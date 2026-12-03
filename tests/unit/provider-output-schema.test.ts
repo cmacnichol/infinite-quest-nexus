@@ -4,10 +4,12 @@ import {
   findProviderOutputSchemaV2,
   findProviderOutputSchemaV2ByHash,
   getProviderOutputSchemaV2,
+  lmStudioOutputSchemaVersions,
   providerOutputSchemaVersionsV2,
-  selectProviderOutputSchemaV2
+  selectProviderOutputSchemaV2,
+  validLmStudioOutputStrings
 } from "../../packages/contracts/src/provider-output-schema.js";
-import { storyTurnOutputSchema, STORY_PARAGRAPH_WIRE_SCHEMA_VERSION } from "../../packages/contracts/src/story-prompt.js";
+import { storyOutputEncodingContract, storyTurnOutputSchema, STORY_PARAGRAPH_WIRE_SCHEMA_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { continuityReviewSchema } from "../../packages/contracts/src/story-continuity-review.js";
 import { sha256, stableStringify } from "../../packages/domain/src/text.js";
 import { buildContinuityReviewInput, validateContinuityReview } from "../../packages/story-engine/src/continuity-review.js";
@@ -22,6 +24,23 @@ function validateWire(operation: "story" | "choices" | "continuity_review", valu
 }
 
 describe("provider output schema registry", () => {
+  it("moves LM Studio's unsupported nonblank pattern into local validation and retains paragraph encoding", () => {
+    const schema = lmStudioOutputSchemaVersions("story")[0]!;
+    expect(schema.version).toBe("story-native-v3-lmstudio-grammar");
+    expect(JSON.stringify(schema.schema)).not.toContain("\\\\S");
+    expect(storyOutputEncodingContract(schema.version)).toBe(storyOutputEncodingContract(STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
+    expect(validLmStudioOutputStrings("story", schema.version, { choices: ["Wait quietly."] })).toBe(true);
+    expect(validLmStudioOutputStrings("story", schema.version, { choices: [" \t"] })).toBe(false);
+  });
+
+  it.each(["source_synthesis", "source_character"] as const)("retains the original %s schema and can select a verified grammar version", operation => {
+    const [original, compatible] = providerOutputSchemaVersionsV2(operation);
+    expect(getProviderOutputSchemaV2(operation)).toBe(original);
+    expect(compatible?.schemaHash).not.toBe(original?.schemaHash);
+    expect(selectProviderOutputSchemaV2(operation, schema => schema.schemaHash === compatible?.schemaHash)).toBe(compatible);
+    expect(new Ajv({ strict: false }).compile(compatible!.schema)({ fields: [], characterFields: [], expansionCandidates: [] })).toBe(true);
+  });
+
   it("accepts the complete native story wire object and preserves arbitrary tracker JSON", () => {
     const trackers = [{
       name: "Trust", value: "wary", metadata: { source: "conversation", history: [null, true, 2, { note: "guarded" }] }

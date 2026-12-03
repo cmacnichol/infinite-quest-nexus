@@ -1,6 +1,7 @@
 import { Ajv } from "ajv";
 import {
   getProviderOutputSchemaV2,
+  originalProviderSchemaVersion,
   providerOutputSchemaOperationV2Schema,
   type ProviderOutputSchemaOperationV2
 } from "../../packages/contracts/src/provider-output-schema.js";
@@ -107,7 +108,7 @@ function story() {
 /** Wire-shaped synthetic story response for whichever schema version is being probed. */
 function storyWireResponse(schemaVersion: string = getProviderOutputSchemaV2("story").version): unknown {
   const { narration, ...rest } = story();
-  return schemaVersion === "story-native-v3" ? { narration_paragraphs: [narration], ...rest } : { narration, ...rest };
+  return originalProviderSchemaVersion(schemaVersion) === "story-native-v3" ? { narration_paragraphs: [narration], ...rest } : { narration, ...rest };
 }
 
 function responseFor(operation: ProbeOperation): unknown {
@@ -135,10 +136,13 @@ function responseFor(operation: ProbeOperation): unknown {
     case "illustration_prompt_refinement": return { image_prompt: "A synthetic marker under neutral light." };
   }
 }
-function syntheticRequestInput(operation: ProbeOperation) { return `Synthetic compatibility case. Produce this complete JSON shape for ${operation}: ${JSON.stringify(responseFor(operation))}`; }
+export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?: string) {
+  const response = operation === "story" ? storyWireResponse(schemaVersion) : responseFor(operation);
+  return `Synthetic compatibility case. Produce this complete JSON shape for ${operation}: ${JSON.stringify(response)}`;
+}
 
-function validateResponse(operation: ProbeOperation, value: unknown): { ok: true } | { ok: false; reason: string } {
-  const wire = new Ajv({ strict: false, allErrors: true }).compile(getProviderOutputSchemaV2(operation).schema);
+export function validateResponse(operation: ProbeOperation, value: unknown, schema = getProviderOutputSchemaV2(operation).schema): { ok: true } | { ok: false; reason: string } {
+  const wire = new Ajv({ strict: false, allErrors: true }).compile(schema);
   if (!wire(value)) return { ok: false, reason: "wire_schema" };
   try {
     if (operation === "story") {

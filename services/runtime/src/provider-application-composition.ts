@@ -161,7 +161,7 @@ export type ApiProviderApplicationComposition = Readonly<{
   role: "api";
   application: ProviderApplication;
   runtime: RuntimeProviderAdapter;
-  responseFormatCapabilities: ProviderResponseFormatCapabilities;
+  responseFormatCapabilities: ProviderResponseFormatCapabilities & Readonly<{ nativeTextExecutionPlanAdmission?: boolean }>;
   generation: ApiGenerationProviderCollaborators;
   illustration: IllustrationProviderCollaborators;
   chronicle: ChronicleProviderCollaborators;
@@ -442,7 +442,8 @@ export function createApiProviderApplicationComposition(
     role: "api",
     application: graph.application,
     runtime: graph.runtimeAdapter,
-    responseFormatCapabilities: graph.responseFormatCapabilities,
+    responseFormatCapabilities: Object.freeze({ ...graph.responseFormatCapabilities,
+      nativeTextExecutionPlanAdmission: options.nativeTextExecutionPlanAdmission === true }),
     generation: graph.generation,
     illustration: graph.illustration,
     chronicle: graph.chronicle,

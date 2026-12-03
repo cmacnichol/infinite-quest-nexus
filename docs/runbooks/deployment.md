@@ -437,7 +437,7 @@ An R0 archive of a campaign that uses none of the new data stays readable by pre
 
 ## Character editor redesign reader rollout and rollback
 
-Phase 2 of the character editor redesign adds readers for cast archive format v7, Campaign Archive payload v7, world and cast Point-of-View eligibility, Learned aliases, the campaign matching setting and Non-character rules, identity policy `confident_v3` and the point-of-view generation job input. Apply migration `0141_campaign_character_matching`; it is additive. No code path creates these values yet.
+Phase 2 of the character editor redesign adds readers for cast archive format v7, Campaign Archive payload v7, world and cast Point-of-View eligibility, Learned aliases, the campaign matching setting and Non-character rules, identity policy `confident_v3` and the point-of-view generation job input. Apply migration `0142_campaign_character_matching`; it is additive. No code path creates these values yet.
 
 - **Deploy all nodes together.** Rolling deploys are not supported. Replace every API, worker and import node at once and verify no older image remains, so no older reader meets a value it cannot parse.
 - **The sync token changes once for every campaign.** The campaign sync projection now includes the matching setting and Non-character rules. Open clients see one spurious change and refetch; no action is needed.
@@ -446,7 +446,7 @@ Phase 2 of the character editor redesign adds readers for cast archive format v7
   - It parks a generation job as `recoverable` with `prompt_protocol_upgrade_required` when the job's frozen input has Story Memory protocol `story-v20-point-of-view`, base identity `generation-base-v5` or a `context_options.pointOfView` with a non-null `characterId`. A parked job never runs again, on this binary or a newer one: retry refuses its error code `story_memory_policy_worker_incompatible` on every binary. The player must discard it and submit the turn again, and a turn submitted on this binary loses the chosen Point-of-View Character.
   - It ignores a campaign's stored matching setting, so a campaign set to `strict` gets the installation's identity policy for new discovery jobs.
 
-  Down migration 0141 refuses to run while any campaign uses the new settings; do not delete data to force a downgrade. If you must go further back, restore a recovery set taken before the first writer.
+  Down migration 0142 refuses to run while any campaign uses the new settings; do not delete data to force a downgrade. If you must go further back, restore a recovery set taken before the first writer.
 - **Importing an archive with the new shapes is a rollback boundary.** Importing into this binary an archive that carries cast format v7 data, a non-default matching setting or Non-character rules, or a world `pointOfViewEligible` is itself a rollback boundary for that installation, as it is for the R0 shapes. To roll back after such an import, restore a recovery set taken before the import and account for later writes.
 
 See [Character editor redesign readers](campaign-cast.md#character-editor-redesign-readers).

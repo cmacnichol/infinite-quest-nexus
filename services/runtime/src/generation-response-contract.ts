@@ -177,7 +177,7 @@ export function assertQueuedResponseContractProfile(policy: QueuedResponsePolicy
 }
 
 export function assertResponseContractAdapter(profile: ResponseContractRuntimeProfile): void {
-  if (profile.providerType !== "openrouter" && profile.providerType !== "openai_compatible") {
+  if (profile.providerType !== "openrouter" && profile.providerType !== "openai_compatible" && profile.providerType !== "lmstudio") {
     throw new ResponseContractPreflightError("response_contract_unsupported_adapter", "The selected provider adapter does not support response contracts.");
   }
 }

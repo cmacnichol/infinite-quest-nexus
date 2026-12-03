@@ -206,7 +206,7 @@ To roll back after such an import, restore a recovery set taken before the impor
 
 Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) ships readers only. No API, worker or UI path creates any of the values below, so a deployment that runs it behaves as before for every campaign. The one exception is an imported archive that already carries them.
 
-**Migration 0141.** `0141_campaign_character_matching` is additive. It adds `campaigns.character_matching` (text, nullable, CHECK `confident_v3` or `strict`; NULL means the installation decides) and `campaigns.non_character_rules` (jsonb array, NOT NULL, default `[]`). The values appear in the campaign summary and sync, and branch and transfer copy them. Nothing in this release sets them. Cast v7, the three new journal commands and the world `pointOfViewEligible` field are TypeScript schema changes with no migration.
+**Migration 0142.** `0142_campaign_character_matching` is additive. It adds `campaigns.character_matching` (text, nullable, CHECK `confident_v3` or `strict`; NULL means the installation decides) and `campaigns.non_character_rules` (jsonb array, NOT NULL, default `[]`). The values appear in the campaign summary and sync, and branch and transfer copy them. Nothing in this release sets them. Cast v7, the three new journal commands and the world `pointOfViewEligible` field are TypeScript schema changes with no migration.
 
 **Archive compatibility.** The readers accept these shapes:
 
@@ -228,7 +228,7 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 - A parked generation job does not run again, on this binary or on a newer one. Retry refuses `story_memory_policy_worker_incompatible` on every binary, and nothing re-runs a `recoverable` job automatically. Its input stays intact, but it blocks new turns, player settings updates and cast scans in its campaign until the player discards it. The only recovery is the diagnostic's own action, `discard_and_reenqueue`: discard the job and submit the turn again. A turn submitted again on this binary loses the Point-of-View Character the player chose.
 - This binary ignores a campaign's stored matching setting. A campaign set to `strict`, for example, gets the installation's identity policy for new discovery jobs, which may be `unique_name`. The stored value is kept and takes effect again once a binary that reads it is deployed.
 
-**Down migration.** The 0141 down migration raises `campaign matching settings in use` while any campaign has a non-NULL `character_matching` or a non-empty `non_character_rules`. Do not delete data to force a downgrade. Cast v7 journal commands live in the cast event journal and have no migration, so the down migration does not see them; restore a recovery set taken before the first writer instead.
+**Down migration.** The 0142 down migration raises `campaign matching settings in use` while any campaign has a non-NULL `character_matching` or a non-empty `non_character_rules`. Do not delete data to force a downgrade. Cast v7 journal commands live in the cast event journal and have no migration, so the down migration does not see them; restore a recovery set taken before the first writer instead.
 
 **Rollback boundaries.** No writer exists in this phase. Each of these phases ships the first writer of a shape listed above, and each is a rollback boundary:
 
@@ -239,7 +239,7 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 
 Before enabling any of them, replace every API, worker and import node with a binary that has these readers and verify no older image remains. After one ships, roll back only by redeploying a binary that has these readers, never an older one. Rolling deploys are not supported; see [Deployment and rollback](deployment.md#character-editor-redesign-reader-rollout-and-rollback).
 
-Importing an archive into this binary is itself a rollback boundary for that installation when the archive carries any of the following, because an older binary cannot read them and down migration 0141 refuses while the settings are in use:
+Importing an archive into this binary is itself a rollback boundary for that installation when the archive carries any of the following, because an older binary cannot read them and down migration 0142 refuses while the settings are in use:
 
 - cast format v7 data: the three new journal commands, `pointOfViewEligible` or `learnedAliases`
 - cast format v7 Starting Character shapes: an Automatic match attachment and its `detach`, `retract_observation` and `restore_observation` of its facts, and `pin`

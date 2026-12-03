@@ -20,7 +20,7 @@ const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_outp
 
 export function readCastDiscoveryExecution(value: unknown): CastDiscoveryExecution {
   const parsed = z.object({ providerProfileId: z.uuid(), plan: z.unknown(), admission: z.object({
-    routeBasis: z.unknown(), frozenResponseContracts: z.unknown(), providerType: z.enum(["openrouter", "openai_compatible"]),
+    routeBasis: z.unknown(), frozenResponseContracts: z.unknown(), providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]),
     configuration: z.record(z.string(), z.unknown()),
     identityPolicy: z.unknown().optional(), promptIdentifier: z.unknown().optional(), castPresetsEnabled: z.boolean().optional() }).strict().optional() }).strict().parse(value);
   const providerProfileId = parsed.providerProfileId;

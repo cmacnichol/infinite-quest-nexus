@@ -312,6 +312,23 @@ describe("generation response-contract production preflight collaborators", () =
     expect(readQueuedResponsePolicy(queued)?.policy).toBe("required");
   });
 
+  it("reports missing LM Studio schema evidence separately from a profile edit", async () => {
+    const localProfile = { ...profile, providerType: "lmstudio", authorityRevision: "local-authority", configuration: { textResponseFormatPolicy: "required" } };
+    const eligibilityV2 = vi.fn(() => ({ status: "unknown", reason: "missing_verification", verification: null }));
+    const apiProviders = { loadQueuedTextProfile: vi.fn(async () => localProfile), responseFormatCapabilities: {
+      registryDigest, now: () => "2026-12-02T00:00:00.000Z", eligibilityV2
+    } } as never;
+    const scope = { ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
+      operationKind: "append", generationPolicy: { playMode: "legacy" }, storyMemoryPolicy: null, preparedTextExecution: {
+        providerProfileId: profile.id, selection: { kind: "model", modelId: profile.model },
+        authorityRevision: localProfile.authorityRevision, endpointIdentity: profile.endpointIdentity, advertisement: null
+      } } as never;
+    await expect(createQueuedResponsePolicyResolver(apiProviders, true)({} as never, scope)).rejects.toMatchObject({
+      kind: "conflict", details: { reason: "required_response_schema_unverified" }
+    });
+    expect(eligibilityV2).toHaveBeenCalledWith(expect.objectContaining({ providerType: "lmstudio" }));
+  });
+
   it("uses the supplied composition client for queue-time profile loading without borrowing from the pool", async () => {
     const row = {
       id: profile.id, name: "Text", provider_type: "openrouter", provider_role: "text", base_url: "https://provider.example/v1",
@@ -365,8 +382,8 @@ describe("generation response-contract production preflight collaborators", () =
 
   it("rejects an unsupported native adapter before inventory discovery", async () => {
     const { result, listModels } = collaborators();
-    await expect(result.resolveResponseContracts!("owner", { ...profile, providerType: "lmstudio" } as never, queuedPolicy(), {
-      id: profile.id, providerType: "lmstudio", model: profile.model, endpointIdentity: profile.endpointIdentity,
+    await expect(result.resolveResponseContracts!("owner", { ...profile, providerType: "manifest" } as never, queuedPolicy(), {
+      id: profile.id, providerType: "manifest", model: profile.model, endpointIdentity: profile.endpointIdentity,
       configurationHash: queuedPolicy().providerConfigurationHash
     })).rejects.toMatchObject({ code: "response_contract_unsupported_adapter" });
     expect(listModels).not.toHaveBeenCalled();

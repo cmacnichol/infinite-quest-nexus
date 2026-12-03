@@ -6,13 +6,13 @@ import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool 
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
-integration("0141 campaign character matching migration", () => {
+integration("0142 campaign character matching migration", () => {
   let pool: DatabasePool, owner: string, down: string;
   beforeAll(async () => {
     pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 2);
     await migrateDatabase(pool, resolve("database/migrations"));
     owner = await initialOwnerId(pool);
-    down = (await readFile(resolve("database/migrations/0141_campaign_character_matching.sql"), "utf8")).split("-- Down Migration")[1]!;
+    down = (await readFile(resolve("database/migrations/0142_campaign_character_matching.sql"), "utf8")).split("-- Down Migration")[1]!;
   }, 60_000);
   afterAll(async () => { await pool?.end(); });
   const rollback = new Error("rollback");

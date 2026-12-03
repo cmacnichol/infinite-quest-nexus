@@ -45,6 +45,8 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       return generationHttpError("The idempotency key was already used for a different generation request.", 409);
     case "provider_profile_changed_refresh_required":
       return generationHttpError("The selected text provider changed while this generation was being prepared. Refresh and try again.", 409, { code: "provider_profile_changed_refresh_required" });
+    case "required_response_schema_unverified":
+      return generationHttpError("The selected model has no current verification for a required response schema and delivery mode. Verify the model in Provider Profiles or change its Structured output policy.", 409, { code: "required_response_schema_unverified" });
     case "native_text_execution_unavailable":
       return generationHttpError("This OpenRouter preset requires native text execution, which is unavailable. Choose a concrete Model or enable native admission.", 409, { code: "native_text_execution_unavailable" });
     case "action_only_mode":
