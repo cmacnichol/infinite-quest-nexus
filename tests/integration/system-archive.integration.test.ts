@@ -64,6 +64,8 @@ import {
 } from "../../services/api/src/system-import-gate.js";
 import { workerMemoryApplication } from "../helpers/memory-applications.js";
 import { castArchiveLifecycle, invalidCastArchiveSequences } from "../fixtures/cast-archive-lifecycle.js";
+import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
+import type { PortableCampaignCast } from "../../packages/contracts/src/campaign-cast.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -2482,6 +2484,55 @@ integration("deterministic owner-wide System Archive export", () => {
       }
     },
   );
+
+  it("round-trips v7 commands through a System Archive", async () => {
+    const zip = await JSZip.loadAsync(productionImportArchive().bytes);
+    const manifest = JSON.parse(await zip.file("manifest.json")!.async("string")) as MutableSystemManifest;
+    const fixtureRecords: SystemRecordEnvelope[] = [];
+    for (const upstream of SYSTEM_ARCHIVE_DOMAINS.filter(domain => domain !== "illustrations")) {
+      for (const shard of manifest.entries.filter(item => item.path.startsWith(`records/${upstream}/`))) {
+        const lines = (await zip.file(shard.path)!.async("string")).trim().split("\n").filter(Boolean);
+        fixtureRecords.push(...lines.map(line => JSON.parse(line)));
+      }
+    }
+    const campaignRecord = fixtureRecords.find(record => record.domain === "campaigns" && record.sourceId === campaignId)!;
+    if (campaignRecord.domain !== "campaigns") throw new Error("Expected the fixture campaign record.");
+    const mara = randomUUID();
+    const cast: PortableCampaignCast = { formatVersion: 7, revision: 2,
+      characters: [{ id: mara, origin: { kind: "manual" }, firstObservedTurn: 1 }],
+      events: [
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 1, commands: [{ characterId: mara, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } }] },
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 2, commands: [
+          { command: { kind: "set_point_of_view_eligible", characterId: mara, value: true } },
+          { command: { kind: "learn_alias", characterId: mara, alias: "Red Hood", turnNumber: 1 } },
+          { command: { kind: "learn_alias", characterId: mara, alias: "The Widow", turnNumber: 1 } },
+          { command: { kind: "forget_alias", characterId: mara, alias: "The Widow" } }
+        ] }
+      ] };
+    campaignRecord.record.cast = cast;
+    const owner = { ownerUserId };
+    const restore = async (records: SystemRecordEnvelope[]) => {
+      await pool.query("TRUNCATE TABLE worlds,provider_profiles,prompt_template_overrides,imports,activity_events RESTART IDENTITY CASCADE");
+      await pool.query("DELETE FROM system_archive_jobs");
+      await pool.query("DELETE FROM system_archive_uploads");
+      const imports = createPostgresSystemArchiveImportRepository(pool);
+      const destination = await imports.destinationFingerprint(owner, {});
+      await imports.withAtomicImport(owner, { destination, ignore: {} }, tx => tx.insertLogicalDomains(records));
+      const person = (await createPostgresCampaignCastRepository(pool).current({ ownerUserId, campaignId })).characters.find(item => item.name === "Mara")!;
+      expect(person.id).not.toBe(mara);
+      expect(person).toMatchObject({ pointOfViewEligible: true, learnedAliases: [{ alias: "Red Hood", learnedFromTurn: 1 }] });
+    };
+    // Place the cast in the source installation, then export it through the System Archive projection.
+    await restore(fixtureRecords);
+    const exported: SystemRecordEnvelope[] = [];
+    await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot(owner, async (snapshot) => {
+      for (const domain of SYSTEM_ARCHIVE_DOMAINS.filter(domain => domain !== "illustrations")) for await (const record of snapshot.streamDomain(domain)) exported.push(record);
+    });
+    const exportedCampaign = exported.find(record => record.domain === "campaigns" && record.sourceId === campaignId)!;
+    expect(exportedCampaign.record).toHaveProperty("cast.formatVersion", 7);
+    expect(JSON.stringify(exportedCampaign.record)).toContain("\"learn_alias\"");
+    await restore(exported);
+  });
 
   it("restores global and campaign prompt overrides with the same key without collapsing scope", async () => {
     await pool.query("TRUNCATE TABLE worlds,provider_profiles,prompt_template_overrides,imports,activity_events RESTART IDENTITY CASCADE");

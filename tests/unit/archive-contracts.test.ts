@@ -379,8 +379,17 @@ describe("portable archive contracts", () => {
       expect(() => validateCampaignArchiveCast(cast(5), new Set([turnId]))).not.toThrow();
     });
 
-    it("rejects formatVersion 7", () => {
-      expect(() => validateCampaignArchiveCast(cast(7), new Set([turnId]))).toThrow("cast_archive_version_unsupported");
+    it("rejects formatVersion 8", () => {
+      expect(() => validateCampaignArchiveCast(cast(8), new Set([turnId]))).toThrow("cast_archive_version_unsupported");
+    });
+
+    it("accepts a v7 cast and requires v7 for a Learned alias", () => {
+      const learned = (formatVersion: number) => ({ ...cast(formatVersion), events: [...cast(formatVersion).events,
+        { id: "abababab-abab-4bab-8bab-abababababab", effectiveTurnNumber: 1, revision: 4,
+          commands: [{ command: { kind: "learn_alias", characterId, alias: "the Guide", turnNumber: 1 } }] }] });
+      expect(() => validateCampaignArchiveCast(cast(7), new Set([turnId]))).not.toThrow();
+      expect(() => validateCampaignArchiveCast(learned(7), new Set([turnId]))).not.toThrow();
+      expect(() => validateCampaignArchiveCast(learned(6), new Set([turnId]))).toThrow();
     });
   });
 });

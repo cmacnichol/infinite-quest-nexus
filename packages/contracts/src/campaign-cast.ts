@@ -312,7 +312,14 @@ export type CastDetail = z.infer<typeof castDetailSchema>;
 export type CastListQuery = z.infer<typeof castListQuerySchema>;
 
 /** Cast archive format versions this build can read. Unknown newer versions fail with cast_archive_version_unsupported. */
-export const SUPPORTED_CAST_ARCHIVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6];
+export const SUPPORTED_CAST_ARCHIVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7];
+const CAST_V7_COMMAND_KINDS: readonly string[] = ["set_point_of_view_eligible", "learn_alias", "forget_alias"];
+/** True when any event holds a Point-of-View Candidate or Learned alias command, which only format v7 carries. */
+export function castArchiveNeedsV7(events: readonly { commands: readonly { command: { kind: string } }[] }[]): boolean {
+  return events.some(event => event.commands.some(({ command }) => CAST_V7_COMMAND_KINDS.includes(command.kind)));
+}
+/** Issue message for a stored eligibility value on the Starting Character, which is always a Point-of-View Candidate. */
+const STARTING_CHARACTER_ELIGIBILITY_ISSUE = "A cast archive cannot store Point-of-View eligibility for the Starting Character.";
 
 export const castStoredCommandSchema = z.object({ command: castCommandSchema, characterId: z.uuid().optional(), observationId: z.uuid().optional() }).strict();
 /** True when a receipt uses fields that pre-v6 readers cannot preserve. */
@@ -391,6 +398,10 @@ export const portableCampaignCastSchema = z.object({
     for (const item of event.commands) {
     const command = item.command;
     if (command.kind === "set_automation" && value.formatVersion < 6) fail();
+    if (CAST_V7_COMMAND_KINDS.includes(command.kind) && value.formatVersion < 7) fail();
+    if (command.kind === "set_point_of_view_eligible" && characters.get(command.characterId)?.origin.kind === "protagonist") {
+      context.addIssue({ code: "custom", message: STARTING_CHARACTER_ELIGIBILITY_ISSUE });
+    }
     if ((command.kind === "override" || command.kind === "clear_override") && value.formatVersion < 6 && !castFieldSchema.safeParse(command.field).success) fail();
     if (command.kind === "observe") {
       // The protagonist situation-field limit (CAST_POV_SITUATION_FIELDS) is a writer rule, not an archive rule.
@@ -543,6 +554,17 @@ export const portableCampaignCastSchema = z.object({
   if (value.characters.some((person) => person.origin.kind !== "protagonist" && !created.has(person.id))) fail();
 });
 export type PortableCampaignCast = z.infer<typeof portableCampaignCastSchema>;
+
+/**
+ * Parse an archived cast whose version is supported. A stored eligibility value for the Starting Character is refused
+ * as cast_archive_reference_invalid at every version; other invalid content throws the schema error.
+ */
+export function parsePortableCampaignCast(value: unknown): PortableCampaignCast {
+  const result = portableCampaignCastSchema.safeParse(value);
+  if (result.success) return result.data;
+  if (result.error.issues.some(issue => issue.message === STARTING_CHARACTER_ELIGIBILITY_ISSUE)) throw new Error("cast_archive_reference_invalid");
+  throw result.error;
+}
 
 /** Asset references retained in historical receipts, including seeded world photos. */
 export function portableCastReceiptAssetIds(cast: PortableCampaignCast): string[] {
