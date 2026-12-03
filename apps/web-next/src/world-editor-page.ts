@@ -924,10 +924,11 @@ export function mountWorldEditorPage(
       summary: collectionItemSummary(spec.kind, value, index)
     })).filter((item) => item.summary.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
     const visible = matches.slice(0, 100);
-    count.textContent = `${visible.length} of ${items.length} items shown${matches.length !== items.length ? ` · ${matches.length} match` : ""}`;
+    count.textContent = `${spec.collection === "playableCharacters" ? matches.length : visible.length} of ${items.length} items shown${matches.length !== items.length ? ` · ${matches.length} match` : ""}`;
     list.replaceChildren();
     if (spec.collection === "playableCharacters") {
-      renderRosterLists(list, items, new Set(visible.map((item) => item.index)), selected, query.trim() !== "");
+      // The 100-row cap applies to the plain collection lists; character lists show every match so none is hidden.
+      renderRosterLists(list, items, new Set(matches.map((item) => item.index)), selected, query.trim() !== "");
       return;
     }
     for (const item of visible) {
@@ -977,10 +978,13 @@ export function mountWorldEditorPage(
       trigger.setAttribute("aria-haspopup", "menu");
       trigger.setAttribute("aria-expanded", String(openRosterMenu === listName));
       addHost.append(trigger);
-      if (openRosterMenu === listName) {
+      {
+        // Always rendered and toggled with `hidden`, so opening or closing never re-renders the list
+        // (a re-render would detach the clicked target and swallow the first click on search or another control).
         const menu = document.createElement("div");
         menu.setAttribute("role", "menu");
         menu.dataset.rosterMenu = listName;
+        menu.hidden = openRosterMenu !== listName;
         for (const [option, optionLabel] of [["blank", "Blank character"], ["concept", "From a concept"]] as const) {
           const item = button("roster-add-option", optionLabel);
           item.dataset.rosterList = listName;
@@ -1041,7 +1045,9 @@ export function mountWorldEditorPage(
       const line = document.createElement("p");
       line.dataset.publishBlocker = blocker.code;
       line.setAttribute("role", "alert");
-      line.textContent = blocker.message;
+      line.append(`${blocker.message}. Publish stays off until then. `);
+      const add = button("add-can-start-as", "Add to Can start as");
+      line.append(add);
       panel.append(line);
     }
     for (const warning of issues.warnings) {
@@ -1049,7 +1055,7 @@ export function mountWorldEditorPage(
       if (!entry) continue;
       const line = document.createElement("p");
       line.dataset.publishWarning = warning.code;
-      line.append(`${textValue(entry.name).trim()}: ${warning.message} `);
+      line.append(`${textValue(entry.name).trim()}: ${warning.message}. Publishing is still allowed. `);
       const refine = button("refine-character", "Refine with AI");
       refine.dataset.characterId = entry.id;
       refine.setAttribute("aria-label", `Refine ${textValue(entry.name).trim()} with AI`);
@@ -1780,11 +1786,18 @@ export function mountWorldEditorPage(
 
   let lastPageClick: Event | null = null;
 
+  function syncRosterMenus(): void {
+    for (const menu of sectionContent.querySelectorAll<HTMLElement>("[data-roster-menu]")) menu.hidden = menu.dataset.rosterMenu !== openRosterMenu;
+    for (const trigger of sectionContent.querySelectorAll<HTMLElement>('[data-action="roster-add"]')) {
+      trigger.setAttribute("aria-expanded", String(trigger.dataset.rosterList === openRosterMenu));
+    }
+  }
+
   function closeRosterMenu(restoreFocus: boolean): void {
     const closing = openRosterMenu;
     if (closing === null) return;
     openRosterMenu = null;
-    renderCollectionEditor();
+    syncRosterMenus();
     if (restoreFocus) sectionContent.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${closing}"]`)?.focus();
   }
 
@@ -1838,10 +1851,16 @@ export function mountWorldEditorPage(
       renderCollectionEditor();
       renderStatus();
     }
+    if (action === "add-can-start-as" && !isReadOnly()) {
+      openRosterMenu = "canStartAs";
+      syncRosterMenus();
+      sectionContent.querySelector<HTMLButtonElement>('[data-roster-menu="canStartAs"] [role="menuitem"]')?.focus();
+      return;
+    }
     if (action === "roster-add" && actionButton?.dataset.rosterList) {
       const listName = actionButton.dataset.rosterList as WorldRosterList;
       openRosterMenu = openRosterMenu === listName ? null : listName;
-      renderCollectionEditor();
+      syncRosterMenus();
       sectionContent.querySelector<HTMLButtonElement>(
         openRosterMenu ? `[data-roster-menu="${listName}"] [role="menuitem"]` : `[data-action="roster-add"][data-roster-list="${listName}"]`
       )?.focus();

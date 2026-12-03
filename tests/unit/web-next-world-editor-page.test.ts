@@ -65,8 +65,12 @@ function reviewedCharacter(id: string, name: string, extra: Record<string, unkno
   };
 }
 
+function openMenus(document: Document): number {
+  return document.querySelectorAll("[data-roster-menu]:not([hidden])").length;
+}
+
 function addCharacter(document: Document, list = "canStartAs", option = "blank") {
-  if (!document.querySelector(`[data-roster-menu="${list}"]`)) document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)?.click();
+  if (document.querySelector<HTMLElement>(`[data-roster-menu="${list}"]`)?.hidden !== false) document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)?.click();
   document.querySelector<HTMLButtonElement>(`[data-action="roster-add-option"][data-roster-list="${list}"][data-add-option="${option}"]`)?.click();
 }
 
@@ -2044,22 +2048,22 @@ describe("world editor roster lists", () => {
     expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("false");
     expect(addTrigger(document, "startsInStory").getAttribute("aria-expanded")).toBe("true");
     const escape = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" });
-    document.querySelector("[data-roster-menu]")!.dispatchEvent(escape);
-    expect(document.querySelector("[data-roster-menu]")).toBeNull();
+    document.querySelector("[data-roster-menu]:not([hidden])")!.dispatchEvent(escape);
+    expect(openMenus(document)).toBe(0);
     expect(addTrigger(document, "startsInStory").getAttribute("aria-expanded")).toBe("false");
     addTrigger(document, "canStartAs").click();
     document.querySelector<HTMLElement>("[data-collection-search]")!.click();
-    expect(document.querySelector("[data-roster-menu]")).toBeNull();
+    expect(openMenus(document)).toBe(0);
     addTrigger(document, "canStartAs").click();
     window.dispatchEvent(new window.Event("click"));
-    expect(document.querySelector("[data-roster-menu]")).toBeNull();
+    expect(openMenus(document)).toBe(0);
   });
 
   it("closes the Add menu when the handoff cannot begin", async () => {
     const { document, handoff } = await mountRoster();
     vi.mocked(handoff.store.create).mockImplementationOnce(() => { throw new Error("quota"); });
     addCharacter(document, "canStartAs", "blank");
-    expect(document.querySelector("[data-roster-menu]")).toBeNull();
+    expect(openMenus(document)).toBe(0);
     expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("false");
     expect(document.body.textContent).toContain("could not be opened");
   });
@@ -2097,7 +2101,7 @@ describe("world editor roster lists", () => {
     const full = await mountRoster();
     const warnings = [...full.document.querySelectorAll("[data-publish-warning]")];
     expect(full.document.querySelector("[data-publish-blocker]")).toBeNull();
-    expect(warnings.map((node) => node.textContent)).toEqual(["Bare: Only a name so far Refine with AI"]);
+    expect(warnings.map((node) => node.textContent)).toEqual(["Bare: Only a name so far. Publishing is still allowed. Refine with AI"]);
     full.document.querySelector<HTMLButtonElement>('[data-action="refine-character"]')?.click();
     expect(full.handoff.sessions.get("editor-handoff-1")).toMatchObject({ mode: "edit", candidate: { id: "bare" } });
     // A name-only Can start as character warns, never blocks.
@@ -2105,9 +2109,11 @@ describe("world editor roster lists", () => {
     expect(onlyThin.document.querySelector("[data-publish-blocker]")).toBeNull();
     expect(onlyThin.document.querySelectorAll("[data-publish-warning]")).toHaveLength(1);
     const storyOnly = await mountRoster({ ...rosterDraft(), playableCharacters: [rosterDraft().playableCharacters[3]!, rosterDraft().playableCharacters[4]!] } as EditableWorldDraft);
-    expect(storyOnly.document.querySelector("[data-publish-blocker]")?.textContent).toBe("Add a character to Can start as before publishing");
+    expect(storyOnly.document.querySelector("[data-publish-blocker]")?.textContent).toBe("Add a character to Can start as before publishing. Publish stays off until then. Add to Can start as");
+    storyOnly.document.querySelector<HTMLButtonElement>('[data-action="add-can-start-as"]')?.click();
+    expect(storyOnly.document.querySelector<HTMLElement>('[data-roster-menu="canStartAs"]')?.hidden).toBe(false);
     expect(storyOnly.document.querySelector("[data-publish-warning]")).toBeNull();
     const empty = await mountRoster({ ...rosterDraft(), playableCharacters: [] });
-    expect(empty.document.querySelector("[data-publish-blocker]")?.textContent).toBe("Add a character to Can start as before publishing");
+    expect(empty.document.querySelector("[data-publish-blocker]")?.textContent).toContain("Add a character to Can start as before publishing");
   });
 });

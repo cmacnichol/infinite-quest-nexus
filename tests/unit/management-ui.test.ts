@@ -1472,7 +1472,7 @@ describe("Nexus management UI contracts", () => {
     expect(managementHtml).toContain('id="playableCharacterRoster"');
     expect(managementHtml).toContain('id="addCanStartAs"');
     expect(managementHtml).toContain('id="newCampaignCharacter"');
-    expect(managementHtml).toContain("A published version requires at least one complete selectable character");
+    expect(managementHtml).toContain("A published version requires at least one character in Can start as");
     expect(managementHtml).toContain("World imports retain every playable character.");
     expect(managementHtml).not.toContain('id="worldCharacter"');
     expect(managementHtml).not.toContain("Legacy/default character guidance");

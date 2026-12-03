@@ -1,6 +1,6 @@
 # Author world characters
 
-Campaign creation requires a published version with at least one complete playable character.
+Campaign creation requires a published version with at least one character in **Can start as**. A name is enough.
 
 ## AI-assisted character proposals
 
@@ -10,14 +10,14 @@ When the instance enables durable AI authoring, character proposals can be resum
 
 1. Open **Mechanics & Characters**.
 2. Select **+ Add character**.
-3. In quick-create, enter **Character name**, choose **Use in campaigns**, and optionally add **Role** and **Personality**. Playable and Both characters need a story detail; Supporting characters can start with only a name.
+3. In quick-create, enter **Character name**, and optionally add **Role** and **Personality**. A character needs only a name. Quick-create adds it to the list whose **Add** menu you used: **Can start as**, **Starts in the story** or **Available to the story**. Move it between lists later from its editor.
 4. Select **Continue in detailed editor** for the full profile or mechanics. Continue keeps incomplete input and makes no save or provider request.
 5. Select **Add to world draft** or **Apply to world draft** when ready.
 6. Save the parent world form to persist the roster.
 
 Existing characters open in the detailed editor. Use the section navigation to edit identity, personality and voice, appearance, current situation, history and notes, or mechanics. On narrow screens, use the **Section** selector and previous/next actions. **Preview sheet** displays the local draft; it is not a narrator prompt preview.
 
-Statistics and starting trackers remain separate from fiction. Choosing Supporting hides mechanics without discarding them. If retained mechanics fail validation, the editor opens Mechanics and keeps it visible while you correct the fields. Imported source guidance remains read-only; **Organize notes with AI…** is in History and notes.
+Statistics and starting trackers remain separate from fiction. Moving a character out of Can start as hides its mechanics without discarding them. If retained mechanics fail validation, the editor opens Mechanics and keeps it visible while you correct the fields. Imported source guidance remains read-only; **Organize notes with AI…** is in History and notes.
 
 Statistic notes, tracker starting values and update rules accept multiple lines. Remove controls name the affected row. **Undo removal** restores the most recent removed row, including its position and imported details; another removal replaces that Undo, and applying or closing the editor clears it.
 
@@ -71,13 +71,13 @@ Names must be unique in a world, ignoring case and surrounding spaces. Adding or
 
 In **Mechanics & Characters**, select **Convert entities** when the draft contains unlinked people, NPCs, or character entities. Review the mapped guidance and properties that stay on the entity, select the people to convert, and give each a unique roster name. If you rename someone, choose whether to retain the former name as an alias. Shared names and aliases remain ambiguous for matching.
 
-Conversion adds Supporting characters to the local world draft and leaves the original entities and their relationships in place. The new characters are not selected by default for starting cast. Save the world to persist the conversion; close the draft without saving to discard it. You can edit the new characters and organize their guidance after saving the draft.
+Conversion adds characters to the local world draft and leaves the original entities and their relationships in place. The new characters go into **Available to the story**, so they are offered but not ticked by default in a new campaign. Save the world to persist the conversion; close the draft without saving to discard it. You can edit the new characters and organize their guidance after saving the draft.
 
 ## Suggest a starting cast
 
 In **Mechanics & Characters**, choose **Suggest cast**. Enter an optional direction and request three to eight character seeds. Review their names, roles and concepts, then choose **Expand selected**. The default text provider receives one seed request and one expansion per selected seed, plus any repair calls.
 
-You can stop after the current character, retry a single failed row, edit a finished suggestion in the character editor, or drop it. **Add selected to draft** adds the reviewed Supporting characters with their starting-cast option enabled. **Save world** persists the roster. Unadded suggestions last until the dialog closes or the page reloads. Manual character entry remains available when the provider is offline.
+You can stop after the current character, retry a single failed row, edit a finished suggestion in the character editor, or drop it. **Add selected to draft** adds the reviewed characters to **Starts in the story**. **Save world** persists the roster. Unadded suggestions last until the dialog closes or the page reloads. Manual character entry remains available when the provider is offline.
 
 ## Review campaign discoveries and recorded facts
 
