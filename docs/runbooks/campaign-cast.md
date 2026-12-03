@@ -197,7 +197,7 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 - An older binary refuses these archives instead of dropping data. It rejects cast format v7 and campaign payload v7 as unsupported versions, and its strict System Archive schemas reject the new keys. A newer unknown version fails with the existing `*_version_unsupported` code.
 - The Starting Character is always a Point-of-View Candidate and its value is never stored, so a stored `set_point_of_view_eligible` for it is refused on import.
 
-**Held work after rollback.** After a rollback to a binary that predates these readers, newer work stays recoverable and is never failed or charged an attempt:
+**Held work after rollback.** After a rollback from a binary that writes these shapes to this reader binary, work frozen by the newer binary stays recoverable and is never failed or charged an attempt:
 
 - Cast discovery and history-scan jobs frozen with identity policy `confident_v3` (prompt `cast-discovery-prompt-v3`) stay `queued`. This binary does not claim them, and a later automatic job in the same campaign waits behind a held one so turns stay in order. Discovery itself refuses `confident_v3` with `cast_identity_policy_upgrade_required`.
 - Generation jobs whose frozen input carries `context_options.pointOfView`, context policy `current-continuity-v10` or `current-continuity-v11`, Story Memory protocol `story-v20-point-of-view` or base identity `generation-base-v5` park as `recoverable` with the diagnostic `prompt_protocol_upgrade_required`. The input stays intact, the job cannot be retried on this binary, and it runs once a binary that writes the shape is deployed.
