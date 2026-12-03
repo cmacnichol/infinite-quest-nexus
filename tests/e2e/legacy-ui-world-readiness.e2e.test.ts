@@ -204,7 +204,7 @@ test("title-only drafts can be saved and the checklist treats lore as guidance",
   await expect(page.locator("#worldAuthorSteps")).toBeVisible();
   await expect(page.locator("#worldAuthorLoreStatus")).toContainText("Optional");
   await page.locator('[data-world-author-step="review"]').click();
-  await expect(page.locator("#worldAuthorCharacterStatus")).toContainText("at least one playable character");
+  await expect(page.locator("#worldAuthorCharacterStatus")).toContainText("at least one character to Can start as");
   const reviewColumnCount = await page.locator("#world-author-review").evaluate((section) => getComputedStyle(section).gridTemplateColumns.trim().split(/\s+/).length);
   expect(reviewColumnCount).toBe(1);
   await expect(page.locator("#saveWorldDraft")).toBeEnabled();
@@ -225,7 +225,7 @@ test("published readiness stays attached to its immutable version, separate from
   await openExistingWorld(page, fixture);
   await page.locator("#worldTitle").fill("Aster Vale working draft");
   await page.locator('[data-world-author-step="review"]').click();
-  await expect(page.locator("#worldAuthorCharacterStatus")).toContainText("at least one playable character");
+  await expect(page.locator("#worldAuthorCharacterStatus")).toContainText("at least one character to Can start as");
   await expect(page.locator("#worldAuthorPublishedReadiness")).toContainText("Aster Vale");
   await expect(page.locator("#worldAuthorPublishedReadiness")).toContainText("published version 1");
   await expect(page.locator("#worldAuthorPublishedReadiness")).toContainText("Campaign-ready");
@@ -437,8 +437,8 @@ test("world author can save and duplicate a name-only supporting character", asy
   if (process.env.CAST_SCREENSHOT_ROOT) await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-editor-mobile.png") });
   await page.locator("#saveCharacter").click();
   await expect(page.locator("#worldCharacterEditor")).toBeHidden();
-  await expect(page.locator("#playableCharacterRoster")).toContainText("Supporting");
-  await expect(page.locator("#worldAuthorCharacterStatus")).toContainText("at least one playable character");
+  await expect(page.locator("#playableCharacterRoster [data-roster-list=\"startsInStory\"]")).toContainText("Scout");
+  await expect(page.locator("#worldAuthorCharacterStatus")).toContainText("at least one character to Can start as");
   await page.locator("#playableCharacterRoster").getByRole("button", { name: "Duplicate Scout" }).click();
   await expect(page.locator("#playableCharacterRoster")).toContainText("Scout copy");
   if (process.env.CAST_SCREENSHOT_ROOT) await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-roster.png") });
