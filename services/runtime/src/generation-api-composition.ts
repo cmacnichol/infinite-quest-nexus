@@ -108,7 +108,7 @@ export function createQueuedResponsePolicyResolver(
       const routeConfigHash = capabilityRouteConfigHash(profile.configuration);
       const eligibility = (operation: Parameters<typeof getProviderOutputSchemaV2>[0], streaming: boolean, schema: ProviderOutputSchemaV2) => providers.responseFormatCapabilities.eligibilityV2({
         advertisement: preparedTextExecution.advertisement,
-        providerType: profile.providerType as "openrouter" | "openai_compatible",
+        providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
         endpointIdentity: profile.endpointIdentity ?? "",
         model: selection.modelId,
         routeConfigHash,
@@ -133,7 +133,8 @@ export function createQueuedResponsePolicyResolver(
           const current = eligibility(operation, streaming, schema);
           return current.status === "verified" && Boolean(current.verification);
         }));
-        if (!selected) throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
+        if (!selected) throw new GenerationApplicationError("conflict", { reason: profile.providerType === "lmstudio"
+          ? "required_response_schema_unverified" : "provider_profile_changed_refresh_required" });
         chosenSchemas.set(operation, selected);
       }
       const admission = resolveResponseContractAdmission({
@@ -152,7 +153,7 @@ export function createQueuedResponsePolicyResolver(
         authority: {
           kind: "model_verified" as const,
           providerProfileId: profile.id,
-          providerType: profile.providerType as "openrouter" | "openai_compatible",
+          providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
           endpointIdentity: profile.endpointIdentity ?? "",
           model: selection.modelId,
           providerConfigurationHash: effectiveProviderConfigurationFingerprint({
@@ -286,7 +287,7 @@ function createQueuedTextExecutionPreparation(
                 const advertisement = reviewerAdvertisements.get(reviewerSelection.modelId) ?? null;
                 const eligible = (schema: ProviderOutputSchemaV2) => providers.responseFormatCapabilities.eligibilityV2({
                   advertisement,
-                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible",
+                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
                   model: reviewerSelection.modelId,
                   routeConfigHash,
@@ -298,7 +299,8 @@ function createQueuedTextExecutionPreparation(
                   const result = eligible(candidate);
                   return result.status === "verified" && Boolean(result.verification);
                 });
-                if (!schema) throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
+                if (!schema) throw new GenerationApplicationError("conflict", { reason: defaultProfile.providerType === "lmstudio"
+                  ? "required_response_schema_unverified" : "provider_profile_changed_refresh_required" });
                 return resolveResponseContractAdmission({ selection: reviewerSelection, directEligibility: () => eligible(schema) });
               })();
             const routeConfigHash = capabilityRouteConfigHash(defaultProfile.configuration);
@@ -330,7 +332,7 @@ function createQueuedTextExecutionPreparation(
               eligible: (_operation, _streaming, schema) => {
                 const advertisement = reviewerAdvertisements.get(reviewerSelection.kind === "model" ? reviewerSelection.modelId : "") ?? null;
                 return providers.responseFormatCapabilities.eligibilityV2({ advertisement,
-                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible",
+                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
                   model: reviewerSelection.kind === "model" ? reviewerSelection.modelId : `@preset/${reviewerSelection.slug}`,
                   routeConfigHash, adapterProtocol: "text-schema-adapter-v2", operation: "continuity_review",

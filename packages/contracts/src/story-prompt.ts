@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { originalProviderSchemaVersion } from "./provider-output-schema.js";
 
 /** Frozen pre-Story-Memory identity retained for captured jobs and overrides. */
 export const LEGACY_STORY_PROMPT_PROTOCOL_VERSION = "story-v13-current-state-corrections";
@@ -26,7 +27,7 @@ export const STORY_OUTPUT_ENCODING_CONTRACT_V3 = [
 
 /** Returns the v3 encoding contract only when the job's frozen story schema is story-native-v3; otherwise "" so v2 prompts stay byte-identical. */
 export function storyOutputEncodingContract(storySchemaVersion: string | null | undefined): string {
-  return storySchemaVersion === STORY_PARAGRAPH_WIRE_SCHEMA_VERSION ? STORY_OUTPUT_ENCODING_CONTRACT_V3 : "";
+  return storySchemaVersion && originalProviderSchemaVersion(storySchemaVersion) === STORY_PARAGRAPH_WIRE_SCHEMA_VERSION ? STORY_OUTPUT_ENCODING_CONTRACT_V3 : "";
 }
 
 /** Appends the encoding contract last, after every other composed instruction; a no-op when contract is "". */

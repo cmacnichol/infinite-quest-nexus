@@ -44,8 +44,8 @@ function providerFixture(): Provider {
   };
 }
 
-async function installSettingsApi(page: Page, { nativeSupport = true, metadataGate = null as Promise<void> | null } = {}) {
-  const provider = providerFixture();
+async function installSettingsApi(page: Page, { nativeSupport = true, metadataGate = null as Promise<void> | null, initialProvider = providerFixture() } = {}) {
+  const provider = initialProvider;
   const providers = [provider];
   const writes: Record<string, unknown>[] = [];
   await page.route("**/api/v1/**", async (route) => {
@@ -92,6 +92,27 @@ async function openProviderAdvancedSettings(page: Page) {
   await advanced.locator(":scope > summary").click();
   await expect(advanced).toHaveAttribute("open", "");
 }
+
+test("LM Studio exposes and persists its structured output policy", async ({ page }) => {
+  const api = await installSettingsApi(page, { initialProvider: {
+    ...providerFixture(), name: "Local LM Studio", providerType: "lmstudio",
+    baseUrl: "http://host.docker.internal:1234", defaultModel: "local-model",
+    textSelection: { kind: "model", modelId: "local-model" },
+    configuration: { textResponseFormatPolicy: "required" }
+  } });
+  await page.goto(settingsUrl);
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
+  await openProviderAdvancedSettings(page);
+  await expect(page.getByLabel("Structured output")).toHaveValue("required");
+  await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("Chat Completions");
+  await page.locator("#providerResponseFormatPolicyField").screenshot({ path: `${screenshots}/settings-lmstudio-structured-output.png` });
+  await page.getByLabel("Structured output").selectOption("legacy");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.provider.configuration.textResponseFormatPolicy).toBe("legacy");
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
+  await openProviderAdvancedSettings(page);
+  await expect(page.getByLabel("Structured output")).toHaveValue("legacy");
+});
 
 test("provider settings save and reopen a trusted native preset through the typed API contract", async ({ page }) => {
   const runtimeErrors: string[] = [];

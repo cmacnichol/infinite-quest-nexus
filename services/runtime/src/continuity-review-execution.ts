@@ -16,11 +16,11 @@ import type { ProviderRequest } from "../../../packages/story-engine/src/provide
 import { effectiveRequestOutputTokens } from "../../../packages/story-engine/src/provider-request.js";
 
 function frozenRoute(routeBasis: TextExecutionRouteBasis, providerType: string, contextWindowTokens?: number) {
-  if (providerType !== "openrouter" && providerType !== "openai_compatible") throw new Error("Continuity reviewer execution requires a provider with verified structured output support.");
+  if (providerType !== "openrouter" && providerType !== "openai_compatible" && providerType !== "lmstudio") throw new Error("Continuity reviewer execution requires a provider with verified structured output support.");
   const candidate = routeBasis.candidates[0];
   if (!candidate) throw new Error("A reviewer route must capture at least one candidate.");
   return {
-    providerType: providerType as "openrouter" | "openai_compatible",
+    providerType: providerType as "openrouter" | "openai_compatible" | "lmstudio",
     routeBasis,
     effectiveContextWindowTokens: Math.min(candidate.contextWindowTokens, contextWindowTokens ?? candidate.contextWindowTokens),
     effectiveOutputTokens: candidate.maxOutputTokens

@@ -4,12 +4,22 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { generationRequestSchema } from "../../packages/contracts/src/generation.js";
+import { toSafeProviderConfiguration } from "../../packages/application/src/providers/index.js";
+import { lmStudioOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
+import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
+import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
-import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
+import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
+import { createPromptRepository } from "../../packages/database/src/prompt-repository.js";
 import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
 import { createApiGenerationApplication } from "../../services/runtime/src/generation-api-composition.js";
-import { createGenerationExecutionCollaborators } from "../../services/runtime/src/generation-worker-composition.js";
+import { createGenerationExecutionCollaborators, createWorkerGenerationApplication } from "../../services/runtime/src/generation-worker-composition.js";
+import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
+import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-schema-verification.js";
+import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
+import { createProviderNetworkPolicy } from "../../packages/security/src/provider-network-policy.js";
+import { startNextGeneration } from "../../services/worker/src/worker.js";
 import { createGenerationExecutor } from "../../services/runtime/src/generation-executor-adapter.js";
 import { createApiIllustrationApplication } from "../../services/runtime/src/illustration-composition.js";
 import { createProvider, apiProviderGraph } from "../helpers/provider-application-fixtures.js";
@@ -53,7 +63,7 @@ integration("response-contract composed generation workflow", () => {
     ownerUserId = await initialOwnerId(pool);
     const transport = installIntegrationProviderTransport();
     server = createServer((request, response) => {
-      if (request.url === "/v1/models" || request.url === "/models") {
+      if (request.url === "/v1/models" || request.url === "/models" || request.url === "/api/v1/models") {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ data: [{ id: "workflow-model" }] }));
         return;
@@ -63,6 +73,13 @@ integration("response-contract composed generation workflow", () => {
       request.on("data", (chunk) => { body += chunk; });
       request.on("end", () => {
         if (request.url?.endsWith("/chat/completions")) completions.push(body);
+        if (JSON.parse(body).stream === true) {
+          const { narration, ...fields } = JSON.parse(storyResponse());
+          const content = JSON.stringify({ narration_paragraphs: [narration], ...fields });
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.end(`data: ${JSON.stringify({ id: randomUUID(), model: "workflow-model", choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+          return;
+        }
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({
           id: randomUUID(), model: "workflow-model",
@@ -139,6 +156,77 @@ integration("response-contract composed generation workflow", () => {
       COALESCE((SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id) FROM chronicle_chunk_jobs j WHERE j.campaign_id=$1), '[]'::jsonb) AS chronicle_chunk_jobs`, [campaignId]);
     return result.rows[0];
   }
+
+  async function assertLmStudioTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>) {
+    const liveTransport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: [new URL(baseUrl).hostname] }) });
+    try {
+      const options = { credentialSecret, transport: liveTransport, schemaVerifications: evidence.records,
+        schemaVerificationDigest: evidence.digest, nativeTextExecutionPlanAdmission: true };
+      const api = createApiProviderApplicationComposition(pool, options);
+      const worker = createWorkerProviderApplicationComposition(pool, options);
+      const { profile } = await api.application.createProfile({
+        ownerUserId, name: "Disposable LM Studio schema smoke", providerType: "lmstudio", providerRole: "text",
+        baseUrl, defaultModel: model, contextWindowTokens: 32768, maxOutputTokens: 2048, temperature: 0,
+        requestTimeoutMs: 240_000, configuration: toSafeProviderConfiguration({ textResponseFormatPolicy: "required", streaming: true }),
+        enabled: true, isDefault: false
+      });
+      const imported = await campaign();
+      const { narration, ...storyFields } = JSON.parse(storyResponse());
+      await withTransaction(pool, client => createPromptRepository(client).savePromptOverride({
+        ownerUserId, scope: "campaign", campaignId: imported.campaignId, key: "story_system",
+        content: `This is an isolated transport smoke test. Return only this complete short fictional JSON object without expanding the scene: ${JSON.stringify({
+          narration_paragraphs: [narration], ...storyFields
+        })}`
+      }));
+      const application = createApiGenerationApplication(pool, api.generation, undefined, { installedCapability: "r3", enforceEnabled: true }, true);
+      const context = { ownerUserId, campaignId: imported.campaignId };
+      const job = await application.enqueueAppend(context, generationRequestSchema.parse({
+        action: "Open the observatory archive and describe a quiet discovery.", providerProfileId: profile.id, idempotencyKey: randomUUID(),
+        storyLengthProfileOverride: "brief",
+        context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+      }));
+      ownedJobIds.push(job.id);
+      const workerApplication = createWorkerGenerationApplication(pool, createApiIllustrationApplication(pool, worker.illustration),
+        apiMemoryApplication(pool, credentialSecret), worker.generation);
+      const execution = await startNextGeneration(workerApplication, "lmstudio-schema-smoke", 270);
+      expect(execution).toBeTruthy();
+      await execution?.execution;
+      const result = await pool.query("SELECT status,result_turn_id,error_code FROM generation_jobs WHERE id=$1", [job.id]);
+      expect(result.rows[0]).toMatchObject({ status: "completed", result_turn_id: expect.any(String), error_code: null });
+      const attempts = await pool.query(`SELECT request_body::jsonb->>'stream' AS stream,
+        request_body::jsonb->'response_format'->>'type' AS format
+        FROM prepared_text_physical_attempts WHERE logical_reservation->>'generationJobId'=$1`, [job.id]);
+      expect(attempts.rows).toContainEqual({ stream: "true", format: "json_schema" });
+    } finally {
+      await liveTransport.close();
+    }
+  }
+
+  it("accepts a verified streamed turn through the LM Studio adapter and commits once", async () => {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const model = "workflow-model";
+    const routeConfigHash = capabilityRouteConfigHash({ streaming: true, textResponseFormatPolicy: "required" });
+    const records: SchemaVerificationV2[] = (["story", "choices", "continuity_review", "rpg_assessment", "event_trigger_before",
+      "event_trigger_after", "scene_coverage", "event_coverage"] as const).flatMap(operation => {
+      const schema = lmStudioOutputSchemaVersions(operation)[0]!;
+      return (operation === "story" ? [true, false] : [false]).map(streaming => ({
+        version: 2, providerType: "lmstudio", endpointIdentity: providerEndpointIdentity(baseUrl), model, routeConfigHash,
+        adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming,
+        verifiedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
+      }));
+    });
+    await assertLmStudioTurn(baseUrl, model, { records, digest: "a".repeat(64) });
+  });
+
+  it.skipIf(!process.env.IQ_LMSTUDIO_SMOKE_URL)("accepts a verified streamed turn through local LM Studio", async () => {
+    const model = process.env.IQ_LMSTUDIO_SMOKE_MODEL;
+    const evidenceFile = process.env.IQ_LMSTUDIO_SMOKE_EVIDENCE;
+    if (!model || !evidenceFile) throw new Error("The live smoke requires a model and verification file.");
+    await assertLmStudioTurn(process.env.IQ_LMSTUDIO_SMOKE_URL!, model, loadSchemaVerificationFile(evidenceFile));
+  }, 270_000);
 
   it("freezes an auto contract before the one composed primary dispatch and retains its completed durable invocation", async () => {
     const fixture = await enqueue("auto");

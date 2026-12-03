@@ -59,9 +59,9 @@ export class SourceWorldProposalError extends TypeError {
 
 const generatedFieldSchema = z.object({ path: z.string(), value: z.string(), supportingFactIds: z.array(z.string()).min(1) }).strict();
 const generatedSchema = z.object({
-  fields: z.array(generatedFieldSchema),
-  characterFields: z.array(z.object({ selectedCharacterFactId: z.string(), fields: z.array(generatedFieldSchema) }).strict()),
-  expansionCandidates: z.array(generatedFieldSchema.extend({ target: z.union([z.literal("world"), z.string()]) }).strict()).default([])
+  fields: z.array(generatedFieldSchema).max(2_000),
+  characterFields: z.array(z.object({ selectedCharacterFactId: z.string(), fields: z.array(generatedFieldSchema).max(2_000) }).strict()).max(20),
+  expansionCandidates: z.array(generatedFieldSchema.extend({ target: z.union([z.literal("world"), z.string()]) }).strict()).max(2_000).default([])
 }).strict();
 
 function requireSelection(selection: SourceWorldSelection) {

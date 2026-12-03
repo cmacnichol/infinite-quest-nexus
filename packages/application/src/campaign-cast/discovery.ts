@@ -4,7 +4,7 @@ import { castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot, type Cas
 export type CastDiscoveryExecution = { providerProfileId: string; plan: TextExecutionPlan;
   /** Older development jobs may lack admission; runtime fails closed. */
   admission?: { routeBasis: TextExecutionRouteBasis; frozenResponseContracts: FrozenResponseContractsV2;
-    providerType: "openrouter" | "openai_compatible"; configuration: Readonly<Record<string, unknown>>;
+    providerType: "openrouter" | "openai_compatible" | "lmstudio"; configuration: Readonly<Record<string, unknown>>;
     identityPolicy?: CastIdentityPolicy; promptIdentifier?: "cast-discovery-prompt-v1" | "cast-discovery-prompt-v2"; castPresetsEnabled?: boolean | undefined };
 };
 export type CastDiscoveryClaim = {

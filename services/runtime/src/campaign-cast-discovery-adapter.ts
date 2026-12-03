@@ -32,7 +32,7 @@ export async function prepareCastDiscoveryExecution(input: {
   const frozenResponseContracts = resolveGenerationResponseContractsV2({ queuedPolicy: admission.queuedPolicy,
     capabilityEvidenceHash: admission.capabilityEvidenceHash, ...(admission.eligible === undefined ? {} : { eligible: admission.eligible }) });
   return { providerProfileId: execution.id, plan: prepared.plans.cast_discovery!, admission: {
-    routeBasis: prepared.routeBasis, frozenResponseContracts, providerType: execution.providerType as "openrouter" | "openai_compatible",
+    routeBasis: prepared.routeBasis, frozenResponseContracts, providerType: execution.providerType as "openrouter" | "openai_compatible" | "lmstudio",
     configuration: structuredClone(execution.configuration), ...identity, castPresetsEnabled: input.castPresetsEnabled === true } };
 }
 

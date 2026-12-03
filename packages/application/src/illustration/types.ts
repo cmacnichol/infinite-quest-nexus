@@ -398,7 +398,7 @@ export type IllustrationPromptRefinementRequest = IllustrationSegmentExecutionSc
   textExecutionPlan?: TextExecutionPlan;
   /** Full private contract binding for new durable prompt jobs. */
   textExecutionContract?: Readonly<{
-    providerType: "openrouter" | "openai_compatible";
+    providerType: "openrouter" | "openai_compatible" | "lmstudio";
     requestConfiguration: Readonly<{ httpReferer?: string }>;
     routeBasis: TextExecutionRouteBasis;
     frozenResponseContracts: FrozenResponseContractsV2;

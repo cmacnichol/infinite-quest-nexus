@@ -61,6 +61,7 @@ See also [Repository Overview](./repository-overview.md) for project-goal/naming
 - [ADR 0046: Point-of-View Character recorded per turn](./0046-point-of-view-character-per-turn.md)
 - [ADR 0047: One campaign character editor](./0047-one-campaign-character-editor.md)
 - [ADR 0049: Point-of-View Candidates and per-turn selection](./0049-point-of-view-candidates-and-selection.md)
+- [ADR 0050: LM Studio structured output transport](./0050-lm-studio-structured-output.md)
 
 ADR 0014 supersedes only the backward-compatibility portions of ADR 0013 that allowed legacy top-level character guidance to remain authoritative. It does not supersede structured rosters or campaign character snapshots.
 

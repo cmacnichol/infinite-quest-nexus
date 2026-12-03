@@ -61,6 +61,35 @@ function sse(chunks: string[], terminalError?: Error): ReadableStream<Uint8Array
 }
 
 describe("prepared response-contract transport", () => {
+  it.each(["https://lm.example", "https://lm.example/api/v1"])("sends the exact structured request to LM Studio at %s", async (baseUrl) => {
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(url)).toBe("https://lm.example/v1/chat/completions");
+      const body = JSON.parse(String(init?.body));
+      expect(body.messages).toEqual([{ role: "system", content: "system" }, { role: "user", content: "full context" }]);
+      expect(body.response_format.json_schema.schema).toEqual(getProviderOutputSchema("story").schema);
+      expect(body).not.toHaveProperty("previous_response_id");
+      return Response.json({ id: "compatible-id", choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
+    });
+    await expect(callTextProvider({ ...profile, providerType: "lmstudio", baseUrl }, {
+      systemPrompt: "system", input: "full context", previousResponseId: "native-id",
+      responseContract: { ...contract("json_schema"), providerRoutingSlugs: [] }
+    }, transport(fetcher as typeof fetch))).resolves.toMatchObject({ content: "{}", responseId: "compatible-id" });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an unverified automatic LM Studio invocation on native chat", async () => {
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith("/models")) return Response.json({ models: [{ key: profile.model, loaded_instances: [{ id: profile.model }] }] });
+      expect(String(url)).toBe("https://lm.example/api/v1/chat");
+      expect(JSON.parse(String(init?.body))).toMatchObject({ input: "full context", system_prompt: "system", store: true });
+      expect(JSON.parse(String(init?.body))).not.toHaveProperty("response_format");
+      return Response.json({ response_id: "native-id", output: [{ type: "message", content: "{}" }] });
+    });
+    await expect(callTextProvider({ ...profile, providerType: "lmstudio", baseUrl: "https://lm.example" }, {
+      systemPrompt: "system", input: "full context", responseContract: contract("json_object")
+    }, transport(fetcher as typeof fetch))).resolves.toMatchObject({ content: "{}", responseId: "native-id" });
+  });
+
   it.each([
     ["OpenRouter", profile],
     ["OpenAI-compatible", { ...profile, providerType: "openai_compatible" as const }],

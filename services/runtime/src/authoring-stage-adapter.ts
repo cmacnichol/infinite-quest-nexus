@@ -139,7 +139,7 @@ type AuthoringExecutionSnapshotV2 = AuthoringExecutionSnapshot & Readonly<{
 
 type BoundAuthoringExecutionSnapshotV3 = AuthoringExecutionSnapshot & Readonly<{
   version: 3;
-  providerType: "openrouter" | "openai_compatible";
+  providerType: "openrouter" | "openai_compatible" | "lmstudio";
   requestConfiguration: Readonly<{ httpReferer?: string }>;
   routeBasis: TextExecutionRouteBasis;
   frozenResponseContracts: FrozenResponseContractsV2;

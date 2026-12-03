@@ -115,7 +115,7 @@ export type IllustrationTextExecutionSnapshot = Readonly<{
   state: "prepared";
   ownerUserId: string;
   operationPrompt: string;
-  providerType: "openrouter" | "openai_compatible";
+  providerType: "openrouter" | "openai_compatible" | "lmstudio";
   requestConfiguration: Readonly<{ httpReferer?: string }>;
   routeBasis: TextExecutionRouteBasis;
   plan: TextExecutionPlan;
@@ -178,7 +178,7 @@ function readIllustrationTextExecutionSnapshot(
   }
   const frozenResponseContracts = readFrozenResponseContractsV2(snapshot.frozenResponseContracts);
   if (snapshot.trustedOperationPrompt !== operationPrompt) throw new Error("The saved illustration text execution snapshot is invalid.");
-  if ((snapshot.providerType !== "openrouter" && snapshot.providerType !== "openai_compatible")
+  if ((snapshot.providerType !== "openrouter" && snapshot.providerType !== "openai_compatible" && snapshot.providerType !== "lmstudio")
     || !snapshot.requestConfiguration || typeof snapshot.requestConfiguration !== "object"
     || Array.isArray(snapshot.requestConfiguration)) {
     throw new Error("The saved illustration text execution snapshot is invalid.");

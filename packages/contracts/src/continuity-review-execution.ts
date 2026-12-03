@@ -23,7 +23,7 @@ export const continuityReviewExecutionPolicySchema = z.object({
 });
 
 export const frozenContinuityReviewerRouteSchema = z.object({
-  providerType: z.enum(["openrouter", "openai_compatible"]),
+  providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]),
   routeBasis: textExecutionRouteBasisSchema,
   effectiveContextWindowTokens: z.number().int().positive(),
   effectiveOutputTokens: z.number().int().positive(),

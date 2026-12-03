@@ -3,6 +3,7 @@ import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../contr
 import { createHash } from "node:crypto";
 import type { ProviderType } from "../../contracts/src/generation.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
+import { originalProviderSchemaVersion, validLmStudioOutputStrings } from "../../contracts/src/provider-output-schema.js";
 import { PreparedResponseContractError, classifyResponseFormatFailure } from "./provider-response-format.js";
 import { logger } from "../../logger/src/index.js";
 import { ProviderDestinationNotAllowedError } from "../../security/src/provider-network-policy.js";
@@ -755,6 +756,11 @@ function openAiRoot(baseUrl: string): string {
   return /\/v1$/i.test(root) ? root : `${root}/v1`;
 }
 
+function chatCompletionsUrl(profile: TextProviderProfile): string {
+  const baseUrl = profile.providerType === "lmstudio" ? lmStudioRoot(profile.baseUrl) : profile.baseUrl;
+  return `${openAiRoot(baseUrl)}/chat/completions`;
+}
+
 /** Sends an already measured payload exactly as prepared, without rebuilding it. */
 export async function sendPreparedProviderRequest(
   profile: TextProviderProfile,
@@ -762,9 +768,9 @@ export async function sendPreparedProviderRequest(
   transport: ProviderTransport = defaultProviderTransport(),
   signal?: AbortSignal
 ): Promise<Response> {
-  const url = profile.providerType === "lmstudio"
+  const url = profile.providerType === "lmstudio" && !prepared.lmStudioChatCompletions
     ? `${lmStudioRoot(profile.baseUrl)}/api/v1/chat`
-    : `${openAiRoot(profile.baseUrl)}/chat/completions`;
+    : chatCompletionsUrl(profile);
   return providerFetch(
     profile,
     prepared.operation,
@@ -1106,11 +1112,12 @@ async function reportResponseHeaders(request: ProviderRequest, response: Respons
 }
 
 async function callLmStudio(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
-  if (request.responseContract) throw new Error("Native LM Studio cannot dispatch a prepared response contract.");
-  const prepared = request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request);
+  const prepared = (request.responseContract ? suppliedPreparedRequest(request) : null) ?? (request.responseContract || request.canonicalBudgeting
+    ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
+  if (prepared.lmStudioChatCompletions) throw new Error("The prepared request does not select native LM Studio chat.");
   await ensureLmStudioModelLoaded(profile, "story generation model loading", transport);
   const url = `${lmStudioRoot(profile.baseUrl)}/api/v1/chat`;
-  const response = await sendPreparedProviderRequest(profile, prepared, transport);
+  const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal);
   await reportResponseHeaders(request, response);
   if (response.ok && request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
     const { content, finalData, allData } = await readSseStream(response, request.onChunk, profile, "story generation", url);
@@ -1163,7 +1170,20 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
   let prepared = suppliedPreparedRequest(request) ?? (request.responseContract
     ? checkedStoryRequest(profile, request)
     : request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
-  const url = `${openAiRoot(profile.baseUrl)}/chat/completions`;
+  if (profile.providerType === "lmstudio" && !prepared.lmStudioChatCompletions) {
+    throw new Error("The prepared request does not select LM Studio Chat Completions.");
+  }
+  const url = chatCompletionsUrl(profile);
+  const validateStrings = (content: string) => {
+    const contract = request.responseContract;
+    if (profile.providerType !== "lmstudio" || contract?.version !== 2
+      || originalProviderSchemaVersion(contract.schemaVersion) === contract.schemaVersion) return;
+    let value: unknown;
+    try { value = JSON.parse(content); } catch { return; }
+    if (!validLmStudioOutputStrings(contract.operation, contract.schemaVersion, value)) {
+      throw new Error("A completed LM Studio response violates a nonblank schema string constraint.");
+    }
+  };
   let response: Response | undefined;
   let evidence = responseContractEvidence();
   let emittedOutput = false;
@@ -1256,6 +1276,7 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
     }
     const usageObj = allData.findLast((item) => item.usage)?.usage || finalData.usage || {};
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
+    if (!limitReason([finishReason])) validateStrings(content);
     const responseId = String(allData.map((item) => item.id).find(Boolean) || finalData.id || "");
     const modelInstanceId = String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
     return {
@@ -1291,6 +1312,7 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
   const content = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
     ? contentValue.map((part: any) => part?.text || "").join("") : "";
   const finishReason = String(choice.finish_reason || "");
+  if (!limitReason([finishReason])) validateStrings(content);
   return {
     content: content.trim(),
     responseId: String(data.id || ""),
@@ -1335,7 +1357,7 @@ export async function callTextProvider(
   transport: ProviderTransport = defaultProviderTransport()
 ): Promise<ProviderResult> {
   profile = { ...profile, maxOutputTokens: effectiveRequestOutputTokens(profile.maxOutputTokens, request) };
-  return profile.providerType === "lmstudio"
+  return profile.providerType === "lmstudio" && request.responseContract?.mode !== "json_schema"
     ? callLmStudio(profile, request, transport)
     : callOpenAiCompatible(profile, request, transport);
 }
