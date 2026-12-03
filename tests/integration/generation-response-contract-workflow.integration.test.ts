@@ -79,9 +79,20 @@ integration("response-contract composed generation workflow", () => {
       request.on("end", () => {
         if (request.url?.endsWith("/chat/completions")) completions.push(body);
         if (request.url === "/api/v1/chat") {
-          response.writeHead(200, { "content-type": "application/json" });
-          response.end(JSON.stringify({ response_id: "native-lmstudio-story", model_instance_id: "workflow-model",
-            finish_reason: "stop", output: [{ type: "message", content: storyResponse() }] }));
+          const result = { response_id: "native-lmstudio-story", model_instance_id: "workflow-model",
+            finish_reason: "stop", output: [{ type: "reasoning", content: "Private fixture reasoning." },
+              { type: "message", content: storyResponse() }] };
+          if (JSON.parse(body).stream) {
+            response.writeHead(200, { "content-type": "text/event-stream" });
+            response.end([
+              { type: "reasoning.delta", content: "Private fixture reasoning." },
+              { type: "message.delta", content: storyResponse() },
+              { type: "chat.end", result }
+            ].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
+          } else {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify(result));
+          }
           return;
         }
         if (JSON.parse(body).stream === true) {

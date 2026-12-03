@@ -938,6 +938,7 @@ async function readSseStream(
   const allData: Record<string, any>[] = [];
   let receivedBytes = 0;
   let sawDone = false;
+  const nativeLmStudio = profile.providerType === "lmstudio" && new URL(url).pathname.endsWith("/api/v1/chat");
 
   try {
     while (true) {
@@ -963,7 +964,10 @@ async function readSseStream(
             continue;
           }
           try {
-            const parsed = JSON.parse(dataStr);
+            const event = JSON.parse(dataStr);
+            if (nativeLmStudio && typeof event.type === "string" && event.type.startsWith("reasoning.")) continue;
+            const parsed = nativeLmStudio && event.type === "chat.end" && event.result && typeof event.result === "object"
+              ? { ...event.result, type: event.type } : event;
             allData.push(parsed);
             finalData = { ...finalData, ...parsed };
             if (onStructuredError && isStructuredSseError(parsed)) onStructuredError(parsed);
