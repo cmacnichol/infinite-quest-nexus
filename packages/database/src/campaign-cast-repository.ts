@@ -22,7 +22,7 @@ import { createCastCandidateRepository } from "./campaign-cast-candidate-reposit
 import { z } from "zod";
 import {
   castBatchSchema, castBatchReceiptSchema, castBoundarySchema, castCharacterSchema, castAliasDelta, applyCastAliasDelta,
-  CAST_POV_SITUATION_FIELDS, castAuthoredPathSchema, castFieldSchema, castCommandSchema, stateEditReplacement, castAttachmentSchema, castObservationSchema, castOriginSchema, castScopeSchema, castSnapshotSchema,
+  CAST_POV_SITUATION_FIELDS, applyCastPointOfViewAndAliasCommand, castAuthoredPathSchema, castFieldSchema, castCommandSchema, stateEditReplacement, castAttachmentSchema, castObservationSchema, castOriginSchema, castScopeSchema, castSnapshotSchema,
   type CastBatch, type CastBatchReceipt, type CastBoundary, type CastCharacter, type CastCommand,
   type StateEditPrecedence, type CastDetail, type CastEvidence, type CastObservation, type CastOverride, type CastProfile, type CastScope, type CastSnapshot, type CastDraftEvidenceFence
 } from "../../contracts/src/campaign-cast.js";
@@ -292,6 +292,12 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
       continue;
     }
     if (command.kind === "remove" || command.kind === "restore") { person.removed = command.kind === "remove"; person.revision++; continue; }
+    if (command.kind === "set_point_of_view_eligible" || command.kind === "learn_alias" || command.kind === "forget_alias") {
+      // A Learned alias is never visible before the turn that taught it, even if its event is stored at an earlier boundary.
+      if (command.kind === "learn_alias" && command.turnNumber > boundary.turnNumber) continue;
+      if (applyCastPointOfViewAndAliasCommand(person, command)) person.revision++;
+      continue;
+    }
     const fields = overrides.get(person.id) ?? new Map<string, CastOverride>();
     if (command.kind === "override") fields.set(command.field, { field: command.field, value: command.value,
       evidence: { kind: "user", editId: event.id, effectiveTurnNumber: event.effective_turn_number } });
@@ -765,6 +771,8 @@ export async function applyCastBatchWithClient(client: DatabaseClient, rawScope:
   const scope = castScopeSchema.parse(rawScope), batch = castBatchSchema.parse(rawBatch);
   if (batch.commands.some(command => ["merge", "unmerge", "remove", "restore", "retract_observation", "restore_observation"].includes(command.kind)
     || command.kind === "identity" && command.aliasChanges)) throw new Error("Lifecycle cast writes require the dedicated workflow.");
+  // Readers before writers: this release projects these commands but never writes them.
+  if (batch.commands.some(command => ["set_point_of_view_eligible", "learn_alias", "forget_alias"].includes(command.kind))) throw new Error("Point-of-View and Learned alias cast writes are not available.");
   const campaign = await lockCampaign(client, scope);
   const state = await initialize(client, scope, campaign);
   const requestHash = sha256(stableStringify(options.attachment ? { batch, attachment: options.attachment } : batch));

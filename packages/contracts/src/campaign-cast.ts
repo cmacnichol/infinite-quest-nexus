@@ -144,7 +144,12 @@ export const castCharacterSchema = z.object({
   profile: castDetailProfileSchema, originProfile: castSeedProfileSchema.optional(), campaignProfile: characterProfileSchema.optional(),
   fieldSources: z.partialRecord(z.enum([...new Set([...castTrackedFieldSchema.options, ...castAuthoredPathSchema.options])]), z.enum(["authored", "campaign_edit", "observation", "override", "none"])).optional(),
   photo: z.object({ assetId: z.uuid(), source: castPhotoSourceSchema }).strict().optional(),
-  automation: z.object({ autoFleshOut: z.boolean(), autoPhoto: z.boolean() }).strict().optional(), pinned: z.boolean(), ignored: z.boolean(), removed: z.boolean().optional(), mergedIntoCharacterId: z.uuid().nullable().optional(), activeMerges: z.array(z.object({ mergeEventId: z.uuid(), sourceCharacterId: z.uuid(), sourceName: name, canUndo: z.boolean() }).strict()).optional(), revision: ordinal,
+  automation: z.object({ autoFleshOut: z.boolean(), autoPhoto: z.boolean() }).strict().optional(),
+  // Absent means false. The Starting Character never stores it; see castPointOfViewEligible.
+  pointOfViewEligible: z.boolean().optional(),
+  // Absent means []. Read and carried only; no matcher uses Learned aliases in this release.
+  learnedAliases: z.array(z.object({ alias: name, learnedFromTurn: ordinal.min(1) }).strict()).max(20).optional(),
+  pinned: z.boolean(), ignored: z.boolean(), removed: z.boolean().optional(), mergedIntoCharacterId: z.uuid().nullable().optional(), activeMerges: z.array(z.object({ mergeEventId: z.uuid(), sourceCharacterId: z.uuid(), sourceName: name, canUndo: z.boolean() }).strict()).optional(), revision: ordinal,
   firstObservedTurn: ordinal, lastObservedTurn: ordinal, lastMentionedTurn: ordinal.nullable().default(null)
 }).strict().refine((value) => value.lastObservedTurn >= value.firstObservedTurn, "Invalid character chronology.");
 /** List readers may receive full legacy rows. Compact them at this boundary; never use summaries for editing. */
@@ -194,7 +199,11 @@ export const castCommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pin"), characterId: z.uuid(), value: z.boolean() }).strict(),
   z.object({ kind: z.literal("ignore"), characterId: z.uuid(), value: z.boolean() }).strict(),
   z.object({ kind: z.literal("set_automation"), characterId: z.uuid(), autoFleshOut: z.boolean().optional(), autoPhoto: z.boolean().optional() }).strict()
-    .refine((value) => value.autoFleshOut !== undefined || value.autoPhoto !== undefined, "Automation needs at least one flag.")
+    .refine((value) => value.autoFleshOut !== undefined || value.autoPhoto !== undefined, "Automation needs at least one flag."),
+  // Format v7 readers. The projection ignores a value for the Starting Character (always a Point-of-View Candidate).
+  z.object({ kind: z.literal("set_point_of_view_eligible"), characterId: z.uuid(), value: z.boolean() }).strict(),
+  z.object({ kind: z.literal("learn_alias"), characterId: z.uuid(), alias: name, turnNumber: ordinal.min(1) }).strict(),
+  z.object({ kind: z.literal("forget_alias"), characterId: z.uuid(), alias: name }).strict()
 ]);
 export const castBatchSchema = z.object({
   boundary: castBoundarySchema, idempotencyKey: z.string().min(1).max(200),
@@ -207,6 +216,43 @@ export const castBatchReceiptSchema = z.object({
 export type CastCommand = z.infer<typeof castCommandSchema>;
 export type CastBatch = z.infer<typeof castBatchSchema>;
 export type CastBatchReceipt = z.infer<typeof castBatchReceiptSchema>;
+
+/** The Starting Character is always a Point-of-View Candidate; any other character only when its projected value is true. */
+export function castPointOfViewEligible(character: Pick<CastCharacter, "origin" | "pointOfViewEligible">): boolean {
+  return character.origin.kind === "protagonist" || (character.pointOfViewEligible ?? false);
+}
+/** Aliases, then Learned aliases, de-duplicated by `normalizeCastAlias`. Exported for the matcher in a later phase. */
+export function castEffectiveAliases(character: Pick<CastCharacter, "aliases" | "learnedAliases">): string[] {
+  const seen = new Set<string>(), result: string[] = [];
+  for (const alias of [...character.aliases, ...(character.learnedAliases ?? []).map(entry => entry.alias)]) {
+    const key = normalizeCastAlias(alias);
+    if (!seen.has(key)) { seen.add(key); result.push(alias); }
+  }
+  return result;
+}
+export type CastPointOfViewAndAliasCommand = Extract<CastCommand, { kind: "set_point_of_view_eligible" | "learn_alias" | "forget_alias" }>;
+/**
+ * Folds one v7 journal command into a projected character in place. Returns false when the command is a no-op:
+ * eligibility for the Starting Character, a Learned alias already present as a name, alias or Learned alias,
+ * a Learned alias beyond the 20-entry limit, or forgetting an alias that is not a Learned alias.
+ */
+export function applyCastPointOfViewAndAliasCommand(person: CastCharacter, command: CastPointOfViewAndAliasCommand): boolean {
+  if (command.kind === "set_point_of_view_eligible") {
+    if (person.origin.kind === "protagonist") return false;
+    person.pointOfViewEligible = command.value;
+    return true;
+  }
+  const key = normalizeCastAlias(command.alias), learned = person.learnedAliases ?? [];
+  if (command.kind === "learn_alias") {
+    if (learned.length >= 20 || [person.name, ...person.aliases, ...learned.map(entry => entry.alias)].some(alias => normalizeCastAlias(alias) === key)) return false;
+    person.learnedAliases = [...learned, { alias: command.alias, learnedFromTurn: command.turnNumber }];
+    return true;
+  }
+  const remaining = learned.filter(entry => normalizeCastAlias(entry.alias) !== key);
+  if (remaining.length === learned.length) return false;
+  if (remaining.length) person.learnedAliases = remaining; else delete person.learnedAliases;
+  return true;
+}
 
 export const castWriteBase = {
   expectedCastRevision: ordinal, expectedBoundary: castBoundarySchema,
