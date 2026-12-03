@@ -853,8 +853,8 @@
             <strong>Character roster</strong>
             <button id="convertEntities" class="button secondary compact-button" type="button" hidden>Convert entities</button>
           </div>
-          <span class="field-note">A published version requires at least one complete selectable character before it can start a campaign.</span>
-          <p id="worldCharacterExistingNote" class="field-note" hidden>Existing characters stay Playable. Change one to Supporting to make it an NPC.</p>
+          <span class="field-note">A published version requires at least one character in Can start as before it can start a campaign. A name is enough.</span>
+          <p id="worldCharacterExistingNote" class="field-note" hidden>Existing characters appear in Can start as. Move one to Available to the story to make it an NPC.</p>
           <p id="worldCharacterPresetsUnavailable" class="field-note" hidden>New copies of world characters are disabled until character presets are enabled. <a href="/app/settings?section=characters">Open character settings</a>.</p>
           <div class="character-roster-controls">
             <label>Search characters<input id="worldCharacterSearch" type="search" aria-label="Search characters"></label>
@@ -911,7 +911,7 @@
         <ul class="world-author-checklist">
           <li><span>Basics</span><strong id="worldAuthorBasicsStatus">Add a title</strong></li>
           <li><span>Lore</span><strong id="worldAuthorLoreStatus">Optional</strong></li>
-          <li><span>Characters</span><strong id="worldAuthorCharacterStatus">Add at least one playable character for a campaign-ready published version.</strong></li>
+          <li><span>Characters</span><strong id="worldAuthorCharacterStatus">Add at least one character to Can start as for a campaign-ready published version.</strong></li>
         </ul>
         <p class="field-note">Saving updates the editable draft. Publishing creates a new immutable version. Existing campaigns remain on their current version. Creating a campaign is a separate action.</p>
         <div id="worldAuthorPublishChecks" class="status world-author-published-readiness" role="status" aria-live="polite" hidden></div>

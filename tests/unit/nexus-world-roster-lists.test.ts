@@ -62,7 +62,7 @@ describe("Nexus world roster lists", () => {
     const thin = list("canStartAs").querySelector('[data-character-id="thin"]')!;
     expect(thin.querySelector(".world-roster-flag")?.textContent).toBe("Only a name so far");
     expect(list("canStartAs").querySelector('[data-character-id="p"] .world-roster-flag')).toBeNull();
-    expect(list("canStartAs").querySelector('[data-character-id="p"] .character-roster-card')?.textContent).toContain("Playable · Guide");
+    expect(list("canStartAs").querySelector('[data-character-id="p"] .character-roster-card')?.textContent).toContain("Guide · Story details added");
     expect(host.textContent).not.toMatch(/main character/iu);
   });
 
@@ -200,12 +200,13 @@ describe("Nexus world roster lists", () => {
       };
       const bindings = {
         document, elements, api, worldMessage, worldPublishIssues, playableCharactersFromContent: playableFromContent, openWorldCharacterEditor,
-        setWorldAuthorStep: vi.fn(), worldAuthorBusy: false, worldSelectionIntentEpoch: 0,
+        setWorldAuthorStep: vi.fn(), worldAuthorBusy: false, worldAuthorMode: "edit", worldSelectionIntentEpoch: 0,
         invalidateDashboardWorldDetails: vi.fn(), loadWorlds: vi.fn(), loadCampaigns: vi.fn()
       };
       const source = ["worldPublishBlockers", "syncPublishWorldControl", "publishSelectedWorld", "renderWorldAuthorPublishChecks"].map(fn).join("\n")
         .replace(/\bselectedWorld\b/gu, "state.selectedWorld").replace(/\bworldAuthorWorkingContent\b/gu, "state.worldAuthorWorkingContent");
-      const make = Function(...Object.keys(bindings), "state", `${source}\nreturn { sync: syncPublishWorldControl, publish: publishSelectedWorld, renderChecks: renderWorldAuthorPublishChecks };`);
+      const make = Function(...Object.keys(bindings), "state", `let worldPublishInFlight = false;
+${source}\nreturn { sync: syncPublishWorldControl, publish: publishSelectedWorld, renderChecks: renderWorldAuthorPublishChecks };`);
       return { elements, api, worldMessage, state, openWorldCharacterEditor, setWorldAuthorStep: bindings.setWorldAuthorStep, ...make(...Object.values(bindings), state) };
     }
 
@@ -238,6 +239,22 @@ describe("Nexus world roster lists", () => {
       expect(ctx.openWorldCharacterEditor).toHaveBeenCalledWith("thin", { refine: true });
       await ctx.publish();
       expect(ctx.api).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps Publish disabled and ignores a second click while a publish is in flight", async () => {
+      const ctx = publish([starter]);
+      let finish: (value: unknown) => void = () => {};
+      ctx.api.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+      const first = ctx.publish();
+      expect(ctx.elements.publishWorld.disabled).toBe(true);
+      ctx.renderChecks();
+      ctx.sync();
+      expect(ctx.elements.publishWorld.disabled).toBe(true);
+      await ctx.publish();
+      expect(ctx.api).toHaveBeenCalledTimes(1);
+      finish({ versionNumber: 2 });
+      await first;
+      expect(ctx.elements.publishWorld.disabled).toBe(false);
     });
 
     it("re-enables Publish when a character is added to Can start as", () => {

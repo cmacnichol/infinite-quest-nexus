@@ -33,6 +33,8 @@ import {
   filterSortWorlds,
   resolveResumeCampaign,
   worldPublishIssues,
+  duplicateNameOf,
+  groupWorldRoster,
 } from "@infinite-quest/client-core";
 import { bindEditDialogDismissal, requestEditDismissal } from "./legacy-edit-session.js";
 import { createLegacySectionLoader } from "./legacy-section-loader.js";
@@ -197,6 +199,8 @@ let dashboardWorldSearchTimer = 0;
 let managementCampaignSearchTimer = 0;
 let managementWorldSearchTimer = 0;
 let worldAuthorMode = "create";
+// True while a publish request is in flight, so no re-render can re-enable the Publish button.
+let worldPublishInFlight = false;
 let worldAuthorWorkingContent = null;
 let worldAuthorSelectedCover = null;
 let worldAuthorBusy = false;
@@ -3363,7 +3367,7 @@ function renderPlayableCharacterRoster(characters = [], { collapse = false } = {
     duplicate: (index) => {
       if (roster.length >= MAX_PLAYABLE_CHARACTERS) { worldMessage("The world roster is full. Remove a character before duplicating.", "error"); return; }
       const next = roster.map((item) => copyJsonValue(item));
-      next.splice(index + 1, 0, { ...copyJsonValue(roster[index]), id: opaqueCharacterId(), name: `${roster[index].name} copy` });
+      next.splice(index + 1, 0, { ...copyJsonValue(roster[index]), id: opaqueCharacterId(), name: uniqueCopyName(roster, roster[index].name) });
       updateWorldAuthorCharacters(next);
     },
     reorder: (next) => updateWorldAuthorCharacters(next)
@@ -3664,12 +3668,12 @@ function renderWorldAuthorChecklist() {
   const loreReady = [elements.worldPremise.value, elements.worldBackground.value, elements.worldFirstAction.value]
     .some((value) => value.trim());
   const characters = playableCharactersFromContent(worldAuthorWorkingContent || {});
-  const selectableCharacters = characters.filter((character) => character.campaignUse !== "supporting");
+  const selectableCharacters = groupWorldRoster(characters).canStartAs;
   const basicsStatus = titleReady ? "Title added" : "Title required before saving";
   const loreStatus = loreReady ? "Author guidance added (optional)" : "Optional author guidance";
   const characterStatus = selectableCharacters.length
-    ? `${selectableCharacters.length} playable character${selectableCharacters.length === 1 ? "" : "s"} in this draft`
-    : "Add at least one playable character for a campaign-ready published version. Draft saving is still available.";
+    ? `${selectableCharacters.length} character${selectableCharacters.length === 1 ? "" : "s"} in Can start as`
+    : "Add at least one character to Can start as for a campaign-ready published version. Draft saving is still available.";
   elements.worldAuthorBasicsStatus.textContent = basicsStatus;
   elements.worldAuthorLoreStatus.textContent = loreStatus;
   elements.worldAuthorCharacterStatus.textContent = characterStatus;
@@ -3688,7 +3692,7 @@ function renderWorldAuthorChecklist() {
     : step.id === "lore"
       ? "Lore fields are optional guidance. Save this draft whenever you are ready."
       : step.id === "character"
-        ? "A published version needs a complete playable character before a campaign can start. This checklist is guidance, not server validation."
+        ? "A published version needs at least one character in Can start as before a campaign can start. A name is enough. This checklist is guidance, not server validation."
         : "Review the current draft guidance and the separate server assessment for its published version.";
   elements.worldAuthorNextStep.textContent = step.nextLabel;
   renderWorldAuthorPublishChecks();
@@ -4758,12 +4762,19 @@ function worldPublishBlockers() {
   return worldPublishIssues(playableCharactersFromContent(selectedWorld?.draftContent || {})).blocking;
 }
 
+/** "{name} copy", or the first free "{name} copy N", so a repeated Duplicate never clashes with an existing name. */
+function uniqueCopyName(roster, name) {
+  let candidate = `${name} copy`;
+  for (let number = 2; duplicateNameOf(roster, candidate); number += 1) candidate = `${name} copy ${number}`;
+  return candidate;
+}
+
 function syncPublishWorldControl() {
   const archived = selectedWorld?.status === "archived";
   const blockers = selectedWorld && !archived ? worldPublishBlockers() : [];
-  elements.publishWorld.disabled = !selectedWorld || archived || blockers.length > 0;
+  elements.publishWorld.disabled = !selectedWorld || archived || blockers.length > 0 || worldPublishInFlight;
   // Publish sends the saved draft; a Can start as character added in the open editor still needs saving.
-  const unsaved = blockers.length > 0 && Boolean(elements.worldAuthorDialog?.open)
+  const unsaved = blockers.length > 0 && worldAuthorMode === "edit" && Boolean(elements.worldAuthorDialog?.open)
     && !worldPublishIssues(playableCharactersFromContent(worldAuthorWorkingContent || {})).blocking.length;
   const reason = unsaved ? "Save the draft before publishing. The Can start as character you added is not saved yet." : blockers.map((issue) => issue.message).join(" ");
   if (elements.worldPublishReason) {
@@ -4780,7 +4791,7 @@ function syncPublishWorldControl() {
 }
 
 async function publishSelectedWorld() {
-  if (!selectedWorld) return;
+  if (!selectedWorld || worldPublishInFlight) return;
   const blockers = worldPublishBlockers();
   if (blockers.length) {
     worldMessage(blockers[0].message, "error");
@@ -4789,6 +4800,7 @@ async function publishSelectedWorld() {
   const worldId = selectedWorld.id;
   const selectionIntentEpoch = worldSelectionIntentEpoch;
   const expectedRevision = selectedWorld.draftRevision;
+  worldPublishInFlight = true;
   elements.publishWorld.disabled = true;
   worldMessage("Publishing immutable world version…");
   try {
@@ -4803,6 +4815,7 @@ async function publishSelectedWorld() {
   } catch (error) {
     worldMessage(error.message || String(error), "error");
   } finally {
+    worldPublishInFlight = false;
     syncPublishWorldControl();
   }
 }
@@ -7894,6 +7907,7 @@ elements.newWorld.addEventListener("click", newWorld);
 elements.editWorldDraft.addEventListener("click", () => openWorldAuthor("edit"));
 elements.generateWorldPreview.addEventListener("click", generateWorldFromPrompt);
 elements.cancelWorldAuthor.addEventListener("click", () => requestModalDismissal(elements.worldAuthorDialog));
+elements.worldAuthorDialog.addEventListener("close", () => syncPublishWorldControl());
 elements.chooseWorldCover.addEventListener("click", chooseWorldCoverFromLibrary);
 document.querySelectorAll('input[name="worldCoverMode"]').forEach((control) => control.addEventListener("change", updateWorldCoverChoice));
 elements.managementCampaignSearch.addEventListener("input", () => {

@@ -30,7 +30,7 @@ function cardText(character: PlayableCharacter) {
   const trackers = Array.isArray(character.defaultTriggers) ? character.defaultTriggers.length : 0;
   const use = character.campaignUse || "playable";
   const complete = Boolean(character.characterText || profileHasGuidance(character.profile || {}));
-  const detail = `${use[0]!.toUpperCase() + use.slice(1)} · ${character.profile?.story?.role || "No role"} · ${complete ? "Story details added" : "Needs story details"} · ${stats} RPG stat${stats === 1 ? "" : "s"} · ${trackers} starting tracker${trackers === 1 ? "" : "s"}`;
+  const detail = `${character.profile?.story?.role || "No role"} · ${complete ? "Story details added · " : ""}${stats} RPG stat${stats === 1 ? "" : "s"} · ${trackers} starting tracker${trackers === 1 ? "" : "s"}`;
   const description = worldCharacterSummary(character) || (complete ? "Story details added." : use === "supporting" ? "Optional details can be added." : "No story details added.");
   return { detail, description };
 }
