@@ -683,6 +683,16 @@ export function mountCharacterWorkspacePage(
     }
     stage.append(technical, unsaved);
     if (errorSummary) stage.append(errorSummary);
+    if (review.warnings.length) {
+      const warningList = document.createElement("ul");
+      warningList.dataset.characterReviewWarnings = "";
+      for (const warning of review.warnings) {
+        const item = document.createElement("li");
+        item.textContent = warning.message;
+        warningList.append(item);
+      }
+      stage.append(warningList);
+    }
     stage.append(returnLink, status);
     canvas.replaceChildren(stage, actions(true));
   }
