@@ -9,7 +9,7 @@ const versionTwoId = "10000000-0000-4000-8000-000000000003";
 const worldId = "10000000-0000-4000-8000-000000000001";
 const oldCharacter = { id: "fixture-character", name: "Mira Vale", characterText: "A patient guide.", profile: {}, rpgStats: [], defaultTriggers: [], source: {} };
 
-type Assessment = { ready: boolean; issues: Array<Record<string, unknown>> } | null;
+type Assessment = { ready: boolean; issues: Array<Record<string, unknown>>; warnings?: Array<Record<string, unknown>> } | null;
 type ApiOptions = {
   initialWorld?: Record<string, unknown>;
   assessment?: Assessment;
@@ -276,6 +276,22 @@ test("recognized character issues open its editor and unknown messages render as
   await expect(page.locator("#characterName")).toHaveValue("Mira Vale");
   await page.screenshot({ path: resolve(evidenceDirectory, "readiness-character-link-opens-editor.png") });
   expect(api.writes).toEqual([]);
+});
+
+test("a name-only Can start as character shows as a warning on a campaign-ready version", async ({ page }) => {
+  const fixture = publishedWorld({ draftHasCharacter: true });
+  await installWorldApi(page, { initialWorld: fixture, assessment: { ready: true, issues: [], warnings: [
+    { code: "missing-character-text", characterIndex: 0, characterId: "fixture-character", message: "Character 1 is missing character guidance." }
+  ] } });
+  await openExistingWorld(page, fixture);
+  await page.locator('[data-world-author-step="review"]').click();
+  const readiness = page.locator("#worldAuthorPublishedReadiness");
+  await expect(readiness).toHaveClass(/success/);
+  await expect(readiness).toContainText("Campaign-ready");
+  await expect(readiness.locator('li[data-severity="warning"]')).toContainText("Warning: Character 1 is missing character guidance. Campaigns can still start.");
+  await expect(readiness.locator('li[data-severity="error"]')).toHaveCount(0);
+  await readiness.getByRole("button", { name: "Open character editor for Mira Vale" }).click();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
 });
 
 test("failed server readiness stays unknown rather than presenting success", async ({ page }) => {

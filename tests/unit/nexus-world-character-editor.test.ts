@@ -172,6 +172,120 @@ describe("Nexus world character editor", () => {
     expect(nexusFunction("updateWorldCharacterDuplicateWarning")).toContain("Matching by name may be less reliable.");
   });
 
+  it("refuses Save for a duplicate name, marks the name and reveals Identity, and leaves the roster alone", async () => {
+    const other = mira({ id: "other", name: "Bram Holt" });
+    const { editor, byId, worldEditor, form } = setup(mira(), { roster: [mira(), other] });
+    // linkedom has no layout; the workspace scrolls the revealed control into view.
+    (form.ownerDocument.defaultView!.HTMLElement.prototype as unknown as { scrollIntoView(): void }).scrollIntoView = () => {};
+    editor.reveal("story");
+    const section = (id: string) => worldEditor.querySelector(`[data-world-editor-section="${id}"]`) as HTMLElement;
+    expect(section("identity").hidden).toBe(true);
+    byId("characterName").value = "  bram HOLT ";
+    const updateWorldAuthorCharacters = vi.fn();
+    const close = vi.fn();
+    const statuses: Array<[string, string]> = [];
+    const bindings = {
+      elements: { worldCharacterEditor: { open: true, close }, characterDialog: { open: false }, characterName: byId("characterName") },
+      worldCharacterEditor: editor, worldCharacterSession: null, worldAuthorBusy: false, characterModalBusy: false,
+      characterFromForm: () => ({ name: byId("characterName").value }), duplicateNameMessage, worldEditorSectionForPath: editor.sectionForPath,
+      HTMLElement: form.ownerDocument.defaultView!.HTMLElement, worldCharacterInvalidControl: null, worldCharacterMechanicsRecovery: false,
+      captureWorldCharacterForm: () => {}, updateCharacterUseControls: () => {},
+      setCharacterStatus: (message: string, type: string) => statuses.push([message, type]),
+      worldAuthorWorkingContent: { playableCharacters: [mira(), other] }, playableCharactersFromContent: (content: { playableCharacters: unknown[] }) => content.playableCharacters,
+      updateWorldAuthorCharacters, copyJsonValue: structuredClone, editingCharacterId: "mira", suggestionApply: null
+    };
+    const save = Function(...Object.keys(bindings), `${nexusFunction("saveCharacterFromModal")}; return saveCharacterFromModal;`)(...Object.values(bindings));
+    await save({ preventDefault() {} });
+    expect(statuses).toEqual([["Another character is already called Bram Holt", "error"]]);
+    expect(byId("characterName").getAttribute("aria-invalid")).toBe("true");
+    expect(section("identity").hidden).toBe(false);
+    expect(updateWorldAuthorCharacters).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("returns the form to #characterDialog when the mount fails part-way", () => {
+    for (const failure of ["read", "state"] as const) {
+      const { document } = parseHTML(html);
+      Object.assign(globalThis, { Node: document.defaultView!.Node, HTMLElement: document.defaultView!.HTMLElement, HTMLDetailsElement: document.defaultView!.HTMLDetailsElement });
+      const characterDialog = document.getElementById("characterDialog") as unknown as HTMLElement;
+      const worldEditor = document.getElementById("worldCharacterEditor") as unknown as HTMLElement;
+      renderCharacterEditor(characterDialog, null, {});
+      const form = document.getElementById("characterForm") as unknown as HTMLFormElement;
+      const before = [...form.childNodes];
+      const ids = [...form.querySelectorAll("[id]")].map((element) => element.id);
+      const session = createWorldFormSession(mira());
+      if (failure === "read") session.read = () => { throw new Error("read failed"); };
+      expect(() => mountWorldCharacterEditor(worldEditor, session, {
+        form, characters: [mira()], characterId: "mira", detailed: true,
+        // state() first runs once the sections and presentation are built, so this fails late in the mount.
+        state: () => { if (failure === "state") throw new Error("state failed"); return { destination: "", status: "", dirty: false, busy: false, readOnly: false, values: {}, errorPaths: [], mechanicsRecovery: false }; },
+        flush: () => {}, onInput: () => {}, onPlacementChange: () => {}, onSave: async () => true, onCancel: async () => true,
+        refine: { available: false, unavailableText: "", current: () => mira(), generate: async () => mira(), apply: () => {} }
+      })).toThrow(`${failure} failed`);
+      expect(form.parentElement).toBe(characterDialog);
+      expect(worldEditor.childNodes).toHaveLength(0);
+      expect([...form.childNodes]).toEqual(before);
+      expect([...form.querySelectorAll("[id]")].map((element) => element.id)).toEqual(ids);
+      expect(form.querySelector("#characterStatus")!.getAttribute("role")).toBe("status");
+    }
+  });
+
+  it("opens From a concept with the generator focused, and a late close event leaves a reopened editor alone", () => {
+    const { document } = parseHTML(html);
+    const window = document.defaultView!;
+    Object.assign(globalThis, { Node: window.Node, HTMLElement: window.HTMLElement, HTMLDetailsElement: window.HTMLDetailsElement });
+    renderCharacterEditor(document.getElementById("characterDialog")!, null, {});
+    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLElement & { open: boolean; value: string }>;
+    for (const id of ["worldCharacterEditor", "worldAuthorDialog", "characterGenerator"]) Object.defineProperty(elements[id], "open", { configurable: true, writable: true, value: id === "worldAuthorDialog" });
+    const focused: string[] = [];
+    for (const element of Object.values(elements)) element.focus = () => { focused.push(element.id); };
+    const mounted: Array<{ destroy(): void }> = [];
+    const destroyed: number[] = [];
+    const bindings = {
+      elements, worldAuthorBusy: false, worldAuthorWorkingContent: { playableCharacters: [mira()] },
+      playableCharactersFromContent: (content: { playableCharacters: PlayableCharacter[] }) => content.playableCharacters,
+      worldMessage: (message: string) => { throw new Error(message); }, setCampaignCharacterReviewLock: () => {}, opaqueCharacterId: () => `draft-${mounted.length}`,
+      createWorldFormSession, populateCharacterForm: () => {}, editDialogSessions: new Map(), worldSelectionEpoch: 0,
+      mountWorldCharacterEditor: (...args: Parameters<typeof mountWorldCharacterEditor>) => {
+        const editor = mountWorldCharacterEditor(...args);
+        const index = mounted.length;
+        const tracked = { ...editor, destroy() { destroyed.push(index); editor.destroy(); } };
+        mounted.push(tracked);
+        return tracked;
+      },
+      modalFormSnapshot: () => ({}), captureWorldCharacterForm: () => {}, updateCharacterUseControls: () => {}, saveCharacterFromModal: async () => true,
+      dismissEditDialog: async () => "dismissed", configuredDefaultTextProvider: () => ({}), playableCharacterSchema, characterFromForm: () => mira(),
+      characterApi: {}, sectionRefineRequest: () => ({}), worldContentFromForm: () => ({}), updateWorldCharacterDuplicateWarning: () => {},
+      setCharacterStatus: () => {}, setCharacterModalControls: () => {}, setCharacterProfileOrganizationProgress: () => {},
+      openEditDialog: (dialog: { open: boolean }) => { dialog.open = true; }, updateCharacterGeneratorAvailability: () => true, performance
+    };
+    const start = script.indexOf('elements.worldCharacterEditor.addEventListener("close", () => {');
+    const closeListener = script.slice(start, script.indexOf("\n});\n", start) + 4);
+    const state = "let worldCharacterEditor = null, worldCharacterSession = null, suggestionApply = null, editingCharacterId = '', characterProfileOrganizationResult = null, worldCharacterMechanicsRecovery = false, worldCharacterInvalidControl = null, characterModalWorkingCharacter = null, characterEditorDraft = null, characterModalBusy = false, characterDialogClosedAt = 0;";
+    const nexus = Function(...Object.keys(bindings), `${state}\n${nexusFunction("openWorldCharacterEditor")}\n${closeListener}\nreturn { open: openWorldCharacterEditor, editor: () => worldCharacterEditor };`)(...Object.values(bindings));
+
+    nexus.open(null, { preset: { campaignUse: "supporting", startingCastDefault: false }, concept: true });
+    expect(elements.characterGenerator!.open).toBe(true);
+    expect(focused.at(-1)).toBe("characterGeneratorPrompt");
+    expect(elements.worldCharacterEditor!.contains(elements.characterForm!)).toBe(true);
+
+    // close() queues its event; the editor reopens before that event runs.
+    elements.worldCharacterEditor!.open = false;
+    nexus.open("mira");
+    expect(destroyed).toEqual([0]);
+    expect(focused.at(-1)).toBe("characterName");
+    elements.worldCharacterEditor!.dispatchEvent(new window.Event("close"));
+    expect(destroyed).toEqual([0]);
+    expect(nexus.editor()).toBe(mounted[1]);
+    expect(elements.worldCharacterEditor!.contains(elements.characterForm!)).toBe(true);
+
+    elements.worldCharacterEditor!.open = false;
+    elements.worldCharacterEditor!.dispatchEvent(new window.Event("close"));
+    expect(destroyed).toEqual([0, 1]);
+    expect(nexus.editor()).toBeNull();
+    expect(elements.characterDialog!.contains(elements.characterForm!)).toBe(true);
+  });
+
   it("warns on a name-only Can start as character, offers Refine with AI, and saves", () => {
     const thin = playableCharacterSchema.parse({ id: "solo", name: "Solo" });
     const { byId, session, worldEditor, click, setDraft } = setup(thin);
@@ -213,9 +327,14 @@ describe("Nexus world character editor", () => {
       campaignMessage: (message: string) => { throw new Error(message); }
     };
     const source = nexusFunction("openCampaignCharacterDialog");
-    expect(source).not.toContain("worldCharacterEditor");
-    const openCampaign = Function(...Object.keys(bindings), `${source}; return openCampaignCharacterDialog;`)(...Object.values(bindings));
-    await openCampaign();
+    const campaignOpener = (worldCharacterEditor: unknown) => {
+      const scoped = { ...bindings, worldCharacterEditor };
+      return Function(...Object.keys(scoped), `${source}; return openCampaignCharacterDialog;`)(...Object.values(scoped));
+    };
+    // A profile fetch that resolves while the world editor is mounted does not open the campaign dialog.
+    await campaignOpener({})();
+    expect(opened).toEqual([]);
+    await campaignOpener(null)();
     expect(opened).toEqual([elements.characterDialog, elements.characterDialog]);
     expect(elements.characterUseLabel!.hidden).toBe(true);
     expect(elements.characterDialog!.querySelector(".eyebrow")!.textContent).toBe("Campaign");

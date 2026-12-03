@@ -3139,7 +3139,7 @@ function openWorldCharacterEditor(characterId = null, { preset = null, concept =
   let editorSession = null;
   const editorOwner = worldSelectionEpoch;
   const isCurrentGeneration = () => dialog.open && editDialogSessions.get(dialog) === editorSession && worldSelectionEpoch === editorOwner;
-  worldCharacterEditor = mountWorldCharacterEditor(dialog, worldCharacterSession, {
+  const editorOptions = {
     form: elements.characterForm,
     characters: roster,
     characterId: suggestion ? "" : editingCharacterId,
@@ -3174,7 +3174,19 @@ function openWorldCharacterEditor(characterId = null, { preset = null, concept =
       },
       apply: (next) => { if (isCurrentGeneration()) { populateCharacterForm(next, false); worldCharacterEditor?.refresh(); } }
     }
-  });
+  };
+  try {
+    worldCharacterEditor = mountWorldCharacterEditor(dialog, worldCharacterSession, editorOptions);
+  } catch (error) {
+    // The module has already returned the form to #characterDialog; drop this open's state too.
+    worldCharacterEditor = null;
+    worldCharacterSession = null;
+    suggestionApply = null;
+    editingCharacterId = "";
+    delete dialog.dataset.characterDraftId;
+    worldMessage(`The character editor could not open: ${error instanceof Error ? error.message : String(error)}`, "error");
+    return;
+  }
   elements.characterPlayableContext.hidden = true;
   elements.characterWorldGuidanceHint.hidden = false;
   elements.characterWorldGuidanceHint.textContent = "A name is required. Everything else is optional.";
@@ -3729,13 +3741,18 @@ function renderWorldAuthorPublishedReadiness() {
   message.textContent = `Server assessment for ${label}: ${worldVersionReadiness.ready ? "Campaign-ready" : "Not campaign-ready"}. This assessment applies to this immutable version only; current draft changes have not been assessed.`;
   container.append(message);
   const issues = Array.isArray(worldVersionReadiness.issues) ? worldVersionReadiness.issues : [];
-  if (!issues.length) return;
+  // Warnings never block a campaign; a name-only Can start as character is one (missing-character-text).
+  const warnings = (Array.isArray(worldVersionReadiness.warnings) ? worldVersionReadiness.warnings : [])
+    .filter((warning) => WORLD_CHARACTER_READINESS_ISSUES.has(String(warning?.code || "")));
+  if (!issues.length && !warnings.length) return;
   const list = document.createElement("ul");
   list.className = "world-author-readiness-issues";
-  for (const issue of issues) {
+  for (const [issue, severity] of [...issues.map((issue) => [issue, "error"]), ...warnings.map((warning) => [warning, "warning"])]) {
     const item = document.createElement("li");
+    item.dataset.severity = severity;
     const text = document.createElement("span");
-    text.textContent = typeof issue === "string" ? issue : String(issue?.message || "The server reported a readiness issue.");
+    const message = typeof issue === "string" ? issue : String(issue?.message || "The server reported a readiness issue.");
+    text.textContent = severity === "warning" ? `Warning: ${message} Campaigns can still start.` : message;
     item.append(text);
     if (issue && typeof issue === "object" && WORLD_CHARACTER_READINESS_ISSUES.has(String(issue.code || ""))) {
       const characterId = String(issue.characterId || "");
@@ -4463,7 +4480,7 @@ async function openCampaignCharacterDialog() {
       characterApi.campaigns.getCharacterProfile(campaignId),
       characterApi.generation.syncStatus(campaignId)
     ]);
-    if (openEpoch !== campaignCharacterOpenEpoch || selectedCampaign?.id !== campaignId || elements.characterDialog.open) return;
+    if (openEpoch !== campaignCharacterOpenEpoch || selectedCampaign?.id !== campaignId || elements.characterDialog.open || worldCharacterEditor) return;
     campaignCharacterProfileRevision = result.revision;
     editingCharacterId = result.characterId || "";
     characterProfileOrganizationResult = null;
@@ -4827,7 +4844,7 @@ async function loadWorldVersionPlayableCharacters(selection = {}) {
     worldVersionCharacters = Array.isArray(response.characters) ? response.characters : [];
     const hasReadinessAssessment = response.readiness && typeof response.readiness.ready === "boolean";
     worldVersionCampaignReady = hasReadinessAssessment ? response.readiness.ready : worldVersionCharacters.length > 0;
-    worldVersionReadiness = hasReadinessAssessment ? { worldVersionId, ready: response.readiness.ready, issues: Array.isArray(response.readiness.issues) ? response.readiness.issues : [] } : null;
+    worldVersionReadiness = hasReadinessAssessment ? { worldVersionId, ready: response.readiness.ready, issues: Array.isArray(response.readiness.issues) ? response.readiness.issues : [], warnings: Array.isArray(response.readiness.warnings) ? response.readiness.warnings : [] } : null;
     worldVersionReadinessCheckedId = worldVersionId;
     worldVersionReadinessError = hasReadinessAssessment ? "" : "The server did not return a readiness assessment.";
     worldVersionReadinessLoading = false;
@@ -7998,6 +8015,8 @@ elements.editCampaignCharacter.addEventListener("click", () => {
   else void openCampaignCharacterDialog();
 });
 elements.worldCharacterEditor.addEventListener("close", () => {
+  // close is queued: if the editor reopened before this event ran, the open editor is not the one that closed.
+  if (elements.worldCharacterEditor.open) return;
   characterDialogClosedAt = performance.now();
   // Destroying the editor returns the character form to #characterDialog for campaign mode.
   worldCharacterEditor?.destroy();

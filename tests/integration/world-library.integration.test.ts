@@ -1650,6 +1650,42 @@ integration("World Library and campaign version integration", () => {
     });
   });
 
+  it("creates campaigns from a world that holds a name-only Can start as character", async () => {
+    const title = `Synthetic Thin Roster ${crypto.randomUUID()}`;
+    const content = worldContentSchema.parse({
+      schemaVersion: WORLD_CONTENT_SCHEMA_VERSION,
+      world: { title },
+      playableCharacters: [
+        { id: "full-character", name: "Full Character", characterText: "Full character canon." },
+        { id: "thin-character", name: "Thin Character", characterText: "", campaignUse: "playable" }
+      ]
+    });
+    const created = await createWorld(pool, worldCreateSchema.parse({ title, content }));
+    const published = await publishWorld(pool, created.id, worldPublishSchema.parse({ expectedRevision: created.draftRevision }));
+    expect(await getWorldVersionPlayableCharacterSummary(pool, published.worldVersionId)).toMatchObject({
+      readiness: { ready: true, issues: [], warnings: [{ code: "missing-character-text", characterId: "thin-character" }] }
+    });
+
+    const thin = await createCampaign(pool, campaignCreateSchema.parse({
+      title: `Thin Choice ${crypto.randomUUID()}`,
+      worldVersionId: published.worldVersionId,
+      selectedCharacterId: "thin-character"
+    }));
+    const other = await createCampaign(pool, campaignCreateSchema.parse({
+      title: `Other Choice ${crypto.randomUUID()}`,
+      worldVersionId: published.worldVersionId,
+      selectedCharacterId: "full-character"
+    }));
+    const rows = await pool.query<{ id: string; selected_character_id: string }>(
+      "SELECT id, selected_character_id FROM campaigns WHERE id = ANY($1::uuid[])",
+      [[thin.id, other.id]]
+    );
+    expect(Object.fromEntries(rows.rows.map((row) => [row.id, row.selected_character_id]))).toEqual({
+      [thin.id]: "thin-character",
+      [other.id]: "full-character"
+    });
+  });
+
   it("forks a selected immutable version into an independent draft", async () => {
     const source = await publishedWorld("Fork");
     const forkTitle = `Synthetic Fork ${crypto.randomUUID()}`;

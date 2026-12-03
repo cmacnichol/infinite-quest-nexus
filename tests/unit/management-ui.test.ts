@@ -1558,7 +1558,7 @@ describe("Nexus management UI contracts", () => {
       createCampaignMainController: () => ({ setLocked: () => {} }),
       mountMainCharacterWorkspace: () => ({ refresh() {}, dispose() {} }), campaignCharacterPresentation: null,
       campaignCharacterController: null, campaignCharacterLocked: false, campaignCharacterOpenEpoch: 0, campaignCharacterGenerationLocked: () => false,
-      campaignCharacterProfileRevision: 0, editingCharacterId: "",
+      campaignCharacterProfileRevision: 0, editingCharacterId: "", worldCharacterEditor: null,
       characterProfileOrganizationResult: null,
       populateCharacterForm: () => {}, setCharacterStatus: () => {}, setCharacterModalControls: () => {}, openEditDialog: () => {},
       campaignMessage: (message: string) => { throw new Error(message); }
