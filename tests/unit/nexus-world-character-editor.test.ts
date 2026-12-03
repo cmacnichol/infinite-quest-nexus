@@ -50,7 +50,7 @@ function setup(character: PlayableCharacter, options: { roster?: PlayableCharact
     onPlacementChange: (fields) => {
       placements.push(fields);
       // Nexus captures the placement into the session as it does on every edit.
-      session.capture({ ...session.read(), ...fields, campaignUse: fields.campaignUse ?? "playable", startingCastDefault: fields.startingCastDefault ?? true, alwaysInContext: fields.alwaysInContext ?? false });
+      session.capture({ ...session.read(), pointOfViewEligible: undefined, ...fields, campaignUse: fields.campaignUse ?? "playable", startingCastDefault: fields.startingCastDefault ?? true, alwaysInContext: fields.alwaysInContext ?? false });
     },
     onSave, onCancel: async () => true,
     refine: { available: options.refineAvailable ?? true, unavailableText: "Unavailable", current: () => character, generate: async () => character, apply: () => {} }
@@ -155,6 +155,41 @@ describe("Nexus world character editor", () => {
     expect(nexusFunction("updateCharacterUseControls")).toContain('elements.characterMechanics.classList.toggle("hidden", supporting && !worldCharacterMechanicsRecovery);');
     expect(nexusFunction("saveCharacterFromModal")).toContain("worldCharacterMechanicsRecovery = true;");
     expect(nexusFunction("characterMechanicsFromForm")).toContain('characterUseFromForm().campaignUse === "supporting"');
+  });
+
+  it("shows the defaulted checkbox in Identity and sends the key only after the author changes it", () => {
+    const { worldEditor, byId, click, editor, session } = setup(mira({ campaignUse: "supporting" }));
+    const box = byId("worldCharacterPointOfViewEligible");
+    expect(worldEditor.querySelector("[data-world-editor-section='identity'] #worldCharacterPointOfViewEligible")).not.toBeNull();
+    expect(box.closest("label")!.textContent!.trim()).toBe("Available as point of view");
+    expect(box.checked).toBe(false);
+    expect(editor.fields()).not.toHaveProperty("pointOfViewEligible");
+    click("worldCharacterPointOfViewEligible");
+    expect(editor.fields().pointOfViewEligible).toBe(true);
+    expect(session.projectForCommit().pointOfViewEligible).toBe(true);
+    // Toggling back to the shown value stops sending the key.
+    click("worldCharacterPointOfViewEligible");
+    expect(editor.fields()).not.toHaveProperty("pointOfViewEligible");
+    expect(session.projectForCommit()).not.toHaveProperty("pointOfViewEligible");
+    editor.destroy();
+  });
+
+  it("shows a stored value, follows the placement default until touched, and saves an untouched character unchanged", () => {
+    const stored = mira({ campaignUse: "playable", pointOfViewEligible: false });
+    const first = setup(stored);
+    expect(first.byId("worldCharacterPointOfViewEligible").checked).toBe(false);
+    expect(first.editor.fields().pointOfViewEligible).toBe(false);
+    expect(JSON.stringify(first.session.projectForCommit())).toBe(JSON.stringify(stored));
+    first.editor.destroy();
+    const plain = mira();
+    const second = setup(plain);
+    expect(second.byId("worldCharacterPointOfViewEligible").checked).toBe(true);
+    expect(JSON.stringify(second.session.projectForCommit())).toBe(JSON.stringify(plain));
+    second.click("worldCharacterStoryAvailable");
+    second.click("worldCharacterCanStartAs");
+    expect(second.byId("worldCharacterPointOfViewEligible").checked).toBe(false);
+    expect(second.editor.fields()).not.toHaveProperty("pointOfViewEligible");
+    second.editor.destroy();
   });
 
   it("refuses a duplicate name ignoring case and surrounding spaces", () => {

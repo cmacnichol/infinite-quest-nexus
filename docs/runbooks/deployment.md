@@ -450,3 +450,13 @@ Phase 2 of the character editor redesign adds readers for cast archive format v7
 - **Importing an archive with the new shapes is a rollback boundary.** Importing into this binary an archive that carries cast format v7 data, a non-default matching setting or Non-character rules, or a world `pointOfViewEligible` is itself a rollback boundary for that installation, as it is for the R0 shapes. To roll back after such an import, restore a recovery set taken before the import and account for later writes.
 
 See [Character editor redesign readers](campaign-cast.md#character-editor-redesign-readers).
+
+### Character editor redesign world editor writer rollback boundary
+
+Phase 4 ships the first writer of the world `pointOfViewEligible` field: the Nexus world character editor and the web-next character workspace show **Available as point of view** in Identity and send the key when the author changes the checkbox. The server stores a key a create, draft update or authoring apply request carries, keeps the stored value by roster id when a draft update omits it, and leaves a new entry without the key when none is sent. An unchanged character saves without the key, so existing worlds keep their bytes.
+
+- **Before enabling the editors,** replace every API, worker and import node with a binary that has the Phase 2 readers and verify no older image remains. Rolling deploys are not supported.
+- **After the first world is saved with the field, roll back only by redeploying a binary that has the Phase 2 readers, never an older one.** An older binary cannot parse the field in a world draft, a published version or a System Archive world roster. To go further back, restore a recovery set taken before the first save and account for later writes.
+- **Exporting and importing** a world or System Archive that carries the field is unchanged from Phase 2; importing one into an older installation is a rollback boundary there.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-readers).

@@ -128,22 +128,9 @@ export function withoutPlayableCharacterPhotos(content: WorldContent): WorldCont
   };
 }
 
-/**
- * Readers only (D50): no API path stores a roster `pointOfViewEligible` yet. Archive and standalone world imports
- * carry a stored value; create and draft update never accept one from a client.
- */
-function withoutPlayableCharacterPointOfViewEligible(content: WorldContent): WorldContent {
-  if (!content.playableCharacters.some((character) => "pointOfViewEligible" in character)) return content;
-  return {
-    ...content,
-    playableCharacters: content.playableCharacters.map(({ pointOfViewEligible: _eligible, ...character }) => character)
-  };
-}
-
 /** Public writes must reject stale or tampered source support before persistence. */
 function validatedWorldContentWithTitle(content: WorldContent, title: string): WorldContent {
-  return withoutPlayableCharacterPointOfViewEligible(withoutPlayableCharacterPhotos(
-    validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(content, title)))));
+  return withoutPlayableCharacterPhotos(validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(content, title))));
 }
 
 /** A draft save that would change or unbind a character's existing photo, which R0 has no writer for. */
@@ -156,8 +143,8 @@ class PhotoChangeUnsupportedError extends Error {
  * roster id, so an editor that omits `photoAssetId` keeps them. Deleting a character drops its link with it.
  * Changing a link, clearing it, or unbinding the asset of a link a remaining character still holds is refused.
  * Only links bound as a world_version_asset are authority; an unbound or newly supplied link is dropped as before.
- * `pointOfViewEligible` has no writer yet (D50): each entry keeps the value stored for its roster id, if any, and a
- * supplied value is ignored.
+ * `pointOfViewEligible` is stored when the request carries the key (the world editors write it only when the author
+ * changes it); an entry that omits it keeps the value stored for its roster id, if any.
  */
 function preservePlayableCharacterStoredFields(content: WorldContent, stored: WorldContent, title: string): WorldContent {
   const hasBinding = (assets: unknown[], photo: string) => assets.some((asset) =>
@@ -172,8 +159,8 @@ function preservePlayableCharacterStoredFields(content: WorldContent, stored: Wo
   const characters = content.playableCharacters.map((character, index) => {
     const photo = photos.get(character.id);
     const eligible = eligibility.get(character.id);
-    const { photoAssetId: supplied, pointOfViewEligible: _suppliedEligible, ...withoutStored } = character;
-    const rest = eligible === undefined ? withoutStored : { ...withoutStored, pointOfViewEligible: eligible };
+    const { photoAssetId: supplied, ...withoutPhoto } = character;
+    const rest = eligible === undefined || "pointOfViewEligible" in character ? withoutPhoto : { ...withoutPhoto, pointOfViewEligible: eligible };
     if (!photo) return rest;
     if ((supplied !== undefined && supplied !== photo) || !hasBinding(content.assets, photo)) throw new PhotoChangeUnsupportedError(index);
     return { ...rest, photoAssetId: photo };

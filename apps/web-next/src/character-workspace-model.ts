@@ -137,7 +137,9 @@ function setAtPath(target: Record<string, unknown>, path: readonly string[], val
     }
     parent = child as Record<string, unknown>;
   }
-  parent[path[path.length - 1]!] = clone(value);
+  // An undefined value removes the field, so an optional key can return to absent.
+  if (value === undefined) delete parent[path[path.length - 1]!];
+  else parent[path[path.length - 1]!] = clone(value);
 }
 
 function issue(
@@ -241,6 +243,9 @@ export function applyGeneratedCharacter(
     startingCastDefault: next.candidate.startingCastDefault,
     alwaysInContext: next.candidate.alwaysInContext
   });
+  // Only the author writes pointOfViewEligible; a generated value never replaces the candidate's.
+  delete candidate.pointOfViewEligible;
+  if (next.candidate.pointOfViewEligible !== undefined) candidate.pointOfViewEligible = next.candidate.pointOfViewEligible;
   const parsed = playableCharacterSchema.safeParse(candidate);
   if (!parsed.success) throw new Error("Generated character does not satisfy the playable-character contract.");
   next.candidate = parsed.data;

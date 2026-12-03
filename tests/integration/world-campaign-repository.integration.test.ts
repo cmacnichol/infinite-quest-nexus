@@ -637,16 +637,16 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect((await storedDraft()).content.playableCharacters.map((character) => character.photoAssetId)).toEqual([photos[0]]);
   });
 
-  it("never stores a client-supplied pointOfViewEligible on world creation while standalone import carries it", async () => {
+  it("stores a client-supplied pointOfViewEligible on world creation and standalone import carries it", async () => {
     const adapters = createAdapters();
     const title = `Point of view creation gate ${crypto.randomUUID()}`;
     const supplied = content(title, "Created");
     supplied.playableCharacters[0]!.pointOfViewEligible = false;
     const created = unwrap(await adapters.transaction.command((transaction) =>
       adapters.worlds.createWorld(transaction, { ownerUserId }, { title, content: supplied })));
-    expect((created.draftContent as { playableCharacters: unknown[] }).playableCharacters[0]).not.toHaveProperty("pointOfViewEligible");
+    expect((created.draftContent as { playableCharacters: Array<{ pointOfViewEligible?: boolean }> }).playableCharacters[0]!.pointOfViewEligible).toBe(false);
     const draft = await pool.query("SELECT content FROM world_drafts WHERE world_id=$1", [created.id]);
-    expect(draft.rows[0]!.content.playableCharacters[0]).not.toHaveProperty("pointOfViewEligible");
+    expect(draft.rows[0]!.content.playableCharacters[0].pointOfViewEligible).toBe(false);
     const imported = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.importWorld(transaction, { ownerUserId },
       { sourceName: "world.json", worldExport: { format: "infinite-quest-world", formatVersion: 1, title, content: supplied } })));
     const importedRows = await pool.query(
@@ -655,21 +655,22 @@ integration("PostgreSQL world campaign repository adapters", () => {
     for (const row of importedRows.rows) expect(row.content.playableCharacters[0].pointOfViewEligible).toBe(false);
   });
 
-  it("keeps the stored pointOfViewEligible by roster id through draft edits and ignores the supplied value", async () => {
+  it("stores pointOfViewEligible sent on a draft update and keeps the stored value by roster id when the key is omitted", async () => {
     const adapters = createAdapters();
     const { title, created } = await createFixtureWorld(adapters, "Point of view draft world");
     const base = content(title, "One");
     const first = base.playableCharacters[0]!;
     const stored = { ...base, playableCharacters: [{ ...first, pointOfViewEligible: false }, { ...first, id: "second-pov", name: "Second" }] };
     await pool.query("UPDATE world_drafts SET content=$2::jsonb WHERE world_id=$1", [created.id, JSON.stringify(stored)]);
-    // The client reorders the roster, flips the stored value and supplies one for an entry that has none.
+    // The client reorders the roster, omits the key on the first entry (keeps false) and sends it for the second.
+    const { pointOfViewEligible: _omitted, ...firstWithoutKey } = stored.playableCharacters[0]!;
     const supplied = { ...stored, world: { ...stored.world, premise: "Revised premise" },
-      playableCharacters: stored.playableCharacters.slice().reverse().map((character) => ({ ...character, pointOfViewEligible: true })) };
+      playableCharacters: [{ ...stored.playableCharacters[1]!, pointOfViewEligible: true }, firstWithoutKey] };
     const saved = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
       { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision, content: supplied })));
     const expectStored = (characters: ReadonlyArray<Record<string, unknown>>) => {
       expect(characters.map((character) => character.id)).toEqual(["second-pov", first.id]);
-      expect(characters[0]).not.toHaveProperty("pointOfViewEligible");
+      expect(characters[0]!.pointOfViewEligible).toBe(true);
       expect(characters[1]!.pointOfViewEligible).toBe(false);
     };
     expectStored(saved.content.playableCharacters);
