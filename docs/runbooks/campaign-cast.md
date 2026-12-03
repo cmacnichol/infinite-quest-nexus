@@ -197,10 +197,15 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 - An older binary refuses these archives instead of dropping data. It rejects cast format v7 and campaign payload v7 as unsupported versions, and its strict System Archive schemas reject the new keys. A newer unknown version fails with the existing `*_version_unsupported` code.
 - The Starting Character is always a Point-of-View Candidate and its value is never stored, so a stored `set_point_of_view_eligible` for it is refused on import.
 
-**Held work after rollback.** After a rollback from a binary that writes these shapes to this reader binary, work frozen by the newer binary stays recoverable and is never failed or charged an attempt:
+**Held work after rollback.** After a rollback from a binary that writes these shapes to this reader binary, this binary never runs work frozen by the newer binary, and never fails it or charges it an attempt:
 
-- Cast discovery and history-scan jobs frozen with identity policy `confident_v3` (prompt `cast-discovery-prompt-v3`) stay `queued`. This binary does not claim them, and a later automatic job in the same campaign waits behind a held one so turns stay in order. Discovery itself refuses `confident_v3` with `cast_identity_policy_upgrade_required`.
-- Generation jobs whose frozen input carries `context_options.pointOfView`, context policy `current-continuity-v10` or `current-continuity-v11`, Story Memory protocol `story-v20-point-of-view` or base identity `generation-base-v5` park as `recoverable` with the diagnostic `prompt_protocol_upgrade_required`. The input stays intact, the job cannot be retried on this binary, and it runs once a binary that writes the shape is deployed.
+- Cast discovery and history-scan jobs frozen with identity policy `confident_v3` (prompt `cast-discovery-prompt-v3`) stay `queued`. This binary does not claim them, and a later automatic job in the same campaign waits behind a held one so turns stay in order. Discovery itself refuses `confident_v3` with `cast_identity_policy_upgrade_required`. A held job runs once a binary that writes `confident_v3` is deployed again; to unblock the campaign sooner, cancel the scan.
+- A generation job parks as `recoverable` with error code `story_memory_policy_worker_incompatible` and the diagnostic `prompt_protocol_upgrade_required` when its frozen input has any of these:
+  - Story Memory protocol `story-v20-point-of-view`, which a newer binary always pairs with context policy `current-continuity-v10` or `current-continuity-v11`
+  - base identity `generation-base-v5`
+  - a `context_options.pointOfView` whose `characterId` is not null. A `pointOfView` of `{ "characterId": null }` with an older Story Memory protocol and base identity does not park the job; it runs.
+- A parked generation job does not run again, on this binary or on a newer one. Retry refuses `story_memory_policy_worker_incompatible` on every binary, and nothing re-runs a `recoverable` job automatically. Its input stays intact, but it blocks new turns, player settings updates and cast scans in its campaign until the player discards it. The only recovery is the diagnostic's own action, `discard_and_reenqueue`: discard the job and submit the turn again. A turn submitted again on this binary loses the Point-of-View Character the player chose.
+- This binary ignores a campaign's stored matching setting. A campaign set to `strict`, for example, gets the installation's identity policy for new discovery jobs, which may be `unique_name`. The stored value is kept and takes effect again once a binary that reads it is deployed.
 
 **Down migration.** The 0141 down migration raises `campaign matching settings in use` while any campaign has a non-NULL `character_matching` or a non-empty `non_character_rules`. Do not delete data to force a downgrade. Cast v7 journal commands live in the cast event journal and have no migration, so the down migration does not see them; restore a recovery set taken before the first writer instead.
 
@@ -212,3 +217,11 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 - Phase 8: the Point-of-View job input, the new context policies, `story-v20-point-of-view` and `generation-base-v5`.
 
 Before enabling any of them, replace every API, worker and import node with a binary that has these readers and verify no older image remains. After one ships, roll back only by redeploying a binary that has these readers, never an older one. Rolling deploys are not supported; see [Deployment and rollback](deployment.md#character-editor-redesign-reader-rollout-and-rollback).
+
+Importing an archive into this binary is itself a rollback boundary for that installation when the archive carries any of the following, because an older binary cannot read them and down migration 0141 refuses while the settings are in use:
+
+- cast format v7 data: the three new journal commands, `pointOfViewEligible` or `learnedAliases`
+- a non-default campaign matching setting or Non-character rules
+- a world roster or character snapshot `pointOfViewEligible`
+
+An older binary cannot parse v7 journal commands, so cast projection and generation for that campaign break. To roll back after such an import, restore a recovery set taken before the import and account for later writes; do not delete data to force a downgrade.

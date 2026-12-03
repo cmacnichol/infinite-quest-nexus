@@ -419,3 +419,17 @@ export function generationJobNeedsNewerBinary(input: { storyMemoryPolicy: StoryM
   - Expected: every hit is a schema, a reader, a refusal or a test helper. No code builds one of these values for storage or for a job.
 - [ ] **Step 3: Write the runbook sections, tick the brief, and commit.**
   - `git commit -m "docs: Phase 2 reader runbooks and completion"`
+
+## Carry-forward to writer phases (2026-12-03)
+
+Phase 2 shipped in commits `9b56e205..477d5f5f`, plus the final-review fixes for world `pointOfViewEligible` writes and the rollback runbooks. The final whole-branch review found it ready to merge with those fixes. These items are deferred, not dropped.
+
+- **Phase 7a:** the writer must validate Non-character rules with `nonCharacterRulesSchema`, or a rollback to this binary breaks the campaign list.
+- **Phase 7a:** `learn_alias` stores `effective_turn_number = turnNumber`.
+- **Phase 7a:** validate learned aliases as fiction at write time.
+- **Phase 8:** let a capable binary retry parked point-of-view jobs, or keep discard-and-resubmit and accept that the chosen point of view is lost.
+- **Phase 8:** `castStoryMemoryProtocolVersion` maps v20 to "v2" (`story-prompt.ts:386`).
+- **Phase 8:** a V5 authority request builds a V3-shaped identity (`generation-authority.ts:154`).
+- **Phase 8:** a malformed `pointOfView` should count as a newer-binary marker (`generation-context.ts:69-72`).
+- **Phase 5:** decide whether export drops a stored Starting Character eligibility event.
+- **Writer phases:** decide whether the new cast commands keep an invalidated-evidence character alive.
