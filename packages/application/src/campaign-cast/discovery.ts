@@ -1,11 +1,11 @@
 import { castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot, type CastDiscoveryOutput, type CastDiscoverySource,
-  type CastScope, type TextExecutionPlan, type TextExecutionRouteBasis, type FrozenResponseContractsV2, type CastIdentityPolicy } from "@infinite-quest/contracts";
+  type CastScope, type TextExecutionPlan, type TextExecutionRouteBasis, type FrozenResponseContractsV2, type CastIdentityPolicy, type CastDiscoveryPromptIdentifier } from "@infinite-quest/contracts";
 
 export type CastDiscoveryExecution = { providerProfileId: string; plan: TextExecutionPlan;
   /** Older development jobs may lack admission; runtime fails closed. */
   admission?: { routeBasis: TextExecutionRouteBasis; frozenResponseContracts: FrozenResponseContractsV2;
     providerType: "openrouter" | "openai_compatible" | "lmstudio"; configuration: Readonly<Record<string, unknown>>;
-    identityPolicy?: CastIdentityPolicy; promptIdentifier?: "cast-discovery-prompt-v1" | "cast-discovery-prompt-v2"; castPresetsEnabled?: boolean | undefined };
+    identityPolicy?: CastIdentityPolicy; promptIdentifier?: CastDiscoveryPromptIdentifier; castPresetsEnabled?: boolean | undefined };
 };
 export type CastDiscoveryClaim = {
   id: string; scope: CastScope; source: CastDiscoverySource; chunkOrdinal: number; chunkCount: number;

@@ -1,5 +1,5 @@
 import { playableCharacterSchema, type PlayableCharacter } from "@infinite-quest/contracts";
-import { createEditorDraft, projectEditorProfile, WORLD_PROFILE_FIELDS, type CharacterEditorDraft } from "@infinite-quest/client-core";
+import { createEditorDraft, projectEditorProfile, type CharacterEditorDraft } from "@infinite-quest/client-core";
 export type WorldMechanicRow = { rowId: string; name: string; value: string; note?: string; rules?: string; original: unknown };
 export type WorldFormCapture = {
   profileDraft: CharacterEditorDraft; name: string; guidance: string;
@@ -52,13 +52,8 @@ export function createWorldFormSession(character: PlayableCharacter | null) {
     capture(input: WorldFormCapture): void { state = copy(input); },
     read(): WorldFormCapture { return copy(state); },
     projectForCommit(): PlayableCharacter {
+      // A name-only character is allowed; the editor warns on a thin Can start as profile instead.
       const profile = projectEditorProfile(state.profileDraft);
-      const story = object(profile.story);
-      const hasGuidance = WORLD_PROFILE_FIELDS.filter(field => field.path.startsWith("story.")).some(field => {
-        const value = story[field.path.slice("story.".length)];
-        return Array.isArray(value) ? value.length > 0 : Boolean(String(value ?? "").trim());
-      });
-      if (state.campaignUse !== "supporting" && !state.guidance.trim() && !hasGuidance) throw new Error("Add at least one story detail, such as a role or background, before saving.");
       const result = { ...baseline, name: state.name.trim(), characterText: state.guidance.trim(), profile, campaignUse: state.campaignUse, startingCastDefault: state.startingCastDefault, alwaysInContext: state.alwaysInContext, rpgStats: projectRows("stat", state.statRows), defaultTriggers: projectRows("tracker", state.trackerRows) };
       // Validate without using the normalized output: untouched imported values remain exact.
       playableCharacterSchema.parse(result);

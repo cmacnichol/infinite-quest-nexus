@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { playableCharacterSchema, worldContentSchema, worldPointOfViewEligible } from "../../packages/contracts/src/world-library.js";
+import { withoutPlayableCharacterPhotos } from "../../packages/database/src/world-repository.js";
+import { mergeCharacter } from "../../packages/database/src/authoring-world-apply-adapter.js";
+
+const entry = { id: "nia", name: "Nia", characterText: "A scholar." };
+
+describe("world pointOfViewEligible", () => {
+  it("defaults eligibility from Character use", () => {
+    expect(worldPointOfViewEligible({ campaignUse: "supporting" })).toBe(false);
+    expect(worldPointOfViewEligible({ campaignUse: "playable" })).toBe(true);
+    expect(worldPointOfViewEligible({ campaignUse: "both" })).toBe(true);
+    expect(worldPointOfViewEligible({})).toBe(true);
+    expect(worldPointOfViewEligible({ campaignUse: "playable", pointOfViewEligible: false })).toBe(false);
+    expect(worldPointOfViewEligible({ campaignUse: "supporting", pointOfViewEligible: true })).toBe(true);
+  });
+
+  it("validates the world field", () => {
+    expect(() => playableCharacterSchema.parse({ ...entry, pointOfViewEligible: "yes" })).toThrow();
+    expect(playableCharacterSchema.parse({ ...entry, pointOfViewEligible: false }).pointOfViewEligible).toBe(false);
+    expect(playableCharacterSchema.parse(entry)).not.toHaveProperty("pointOfViewEligible");
+  });
+
+  it("mergeCharacter keeps pointOfViewEligible from the original roster entry", () => {
+    const content = worldContentSchema.parse({
+      schemaVersion: 1,
+      world: { title: "W", genre: "", tone: "", premise: "", backgroundStory: "", firstAction: "", rules: "" },
+      playableCharacters: [{ ...entry, pointOfViewEligible: false }, { id: "other", name: "Other", characterText: "" }],
+      entities: [], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [],
+      defaults: { selectedCharacterId: null, initialLocation: "" }
+    });
+    const candidate = playableCharacterSchema.parse({ ...entry, characterText: "Rewritten.", pointOfViewEligible: true });
+    const merged = mergeCharacter(content, candidate, "nia");
+    expect(merged.playableCharacters[0]).toMatchObject({ characterText: "Rewritten.", pointOfViewEligible: false });
+    const untouched = mergeCharacter(content, playableCharacterSchema.parse({ id: "other", name: "Other", characterText: "x" }), "other");
+    expect(untouched.playableCharacters[1]).not.toHaveProperty("pointOfViewEligible");
+  });
+
+  it("mergeCharacter does not persist a candidate-supplied flag on a new entry", () => {
+    const content = worldContentSchema.parse({
+      schemaVersion: 1,
+      world: { title: "W", genre: "", tone: "", premise: "", backgroundStory: "", firstAction: "", rules: "" },
+      playableCharacters: [], entities: [], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [],
+      defaults: { selectedCharacterId: null, initialLocation: "" }
+    });
+    const merged = mergeCharacter(content, playableCharacterSchema.parse({ ...entry, pointOfViewEligible: true }));
+    expect(merged.playableCharacters).toHaveLength(1);
+    expect(merged.playableCharacters[0]).not.toHaveProperty("pointOfViewEligible");
+  });
+
+  it("keeps the flag when photo links are stripped from a world write", () => {
+    const content = worldContentSchema.parse({
+      schemaVersion: 1,
+      world: { title: "W", genre: "", tone: "", premise: "", backgroundStory: "", firstAction: "", rules: "" },
+      playableCharacters: [{ ...entry, pointOfViewEligible: false, photoAssetId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }],
+      entities: [], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [],
+      defaults: { selectedCharacterId: null, initialLocation: "" }
+    });
+    const stripped = withoutPlayableCharacterPhotos(content).playableCharacters[0]!;
+    expect(stripped).toMatchObject({ pointOfViewEligible: false });
+    expect(stripped).not.toHaveProperty("photoAssetId");
+  });
+});

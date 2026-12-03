@@ -20,6 +20,9 @@ const managementCss = readFileSync("apps/web/public/nexus.css", "utf8");
 const { document: managementDocument } = parseHTML(managementHtml);
 const imageLibraryScript = readFileSync("apps/web/public/image-library-browser.js", "utf8");
 
+/** Stands in for the mounted world character editor (apps/web/src/character-editor/world-character-editor.ts). */
+const worldEditorStub = { fields: () => ({ campaignUse: "playable", startingCastDefault: true, alwaysInContext: false }), refresh() {}, reveal() {}, setDisabled() {} };
+
 function managementFunction<T extends (...args: never[]) => unknown>(name: string): T {
   const start = managementScript.indexOf(`function ${name}(`);
   const end = managementScript.indexOf("\nfunction ", start + 1);
@@ -1467,13 +1470,13 @@ describe("Nexus management UI contracts", () => {
 
   it("uses structured playable-character rosters for manual, imported, and generated worlds", () => {
     expect(managementHtml).toContain('id="playableCharacterRoster"');
-    expect(managementHtml).toContain('id="addPlayableCharacter"');
+    expect(managementHtml).toContain('id="addCanStartAs"');
     expect(managementHtml).toContain('id="newCampaignCharacter"');
-    expect(managementHtml).toContain("A published version requires at least one complete selectable character");
+    expect(managementHtml).toContain("A published version requires at least one character in Can start as");
     expect(managementHtml).toContain("World imports retain every playable character.");
     expect(managementHtml).not.toContain('id="worldCharacter"');
     expect(managementHtml).not.toContain("Legacy/default character guidance");
-    expect(managementScript).toContain("function renderPlayableCharacterRoster(characters = [])");
+    expect(managementScript).toContain("function renderPlayableCharacterRoster(characters = [], { collapse = false } = {})");
     expect(managementScript).toContain("playableCharactersFromContent(worldAuthorWorkingContent)");
     expect(managementScript).not.toContain("Legacy/default character");
     expect(managementScript).toMatch(/async function loadWorldVersionPlayableCharacters\(selection = \{\}\)/);
@@ -1485,17 +1488,15 @@ describe("Nexus management UI contracts", () => {
     expect(managementScript).toContain('elements.infiniteWorldsCharacterField.classList.add("hidden");');
   });
 
-  it("lets organization use notes before story fields are completed, while save targets missing fields", () => {
-    const elements = { characterName: { value: "Mira" }, characterGuidance: { value: "" }, characterRole: {}, characterUnclassifiedNotes: {}, characterCampaignUse: { value: "playable" }, characterStartingCastDefault: { checked: true }, characterAlwaysInContext: { checked: false } };
+  it("lets organization use notes before story fields are completed, and saves a name-only character", () => {
+    const elements = { characterName: { value: "Mira" }, characterGuidance: { value: "" }, characterRole: {}, characterUnclassifiedNotes: {} };
     const profile = { story: { role: "" }, unclassifiedNotes: "A patient guide" };
     const { characterFromForm } = managementFunctions<{ characterFromForm: (options?: { forOrganization: boolean }) => unknown }>(["characterFromForm", "characterMechanicsFromForm"], {
-      elements, profileFromForm: () => profile, profileHasGuidance: () => false, characterModalScope: "world", editingCharacterId: "",
+      elements, profileFromForm: () => profile, profileHasGuidance: () => false, worldCharacterEditor: worldEditorStub, characterUseFromForm: () => worldEditorStub.fields(), editingCharacterId: "",
       characterModalWorkingCharacter: { id: "mira", extension: "preserved" }, opaqueCharacterId: () => "new", characterRowsFromForm: () => []
     });
     expect(characterFromForm({ forOrganization: true })).toMatchObject({ name: "Mira", profile, extension: "preserved" });
-    try { characterFromForm(); throw new Error("Expected validation"); } catch (error) {
-      expect(error).toMatchObject({ control: elements.characterRole });
-    }
+    expect(characterFromForm()).toMatchObject({ name: "Mira", campaignUse: "playable" });
     elements.characterName.value = "";
     try { characterFromForm(); throw new Error("Expected validation"); } catch (error) {
       expect(error).toMatchObject({ control: elements.characterName });
@@ -1512,7 +1513,7 @@ describe("Nexus management UI contracts", () => {
       ["world", null, true, false], ["world", {}, false, true], ["campaign", null, false, false]
     ] as const) {
       const { updateCharacterGeneratorAvailability } = managementFunctions<{ updateCharacterGeneratorAvailability: () => boolean }>(["updateCharacterGeneratorAvailability"], {
-        elements, characterModalScope: scope, configuredDefaultTextProvider: () => provider, worldAuthorWorkingContent: {}, worldAuthorMode: "create", characterModalBusy: false, suggestionApply: null
+        elements, worldCharacterEditor: scope === "world" ? worldEditorStub : null, configuredDefaultTextProvider: () => provider, worldAuthorWorkingContent: {}, worldAuthorMode: "create", characterModalBusy: false, suggestionApply: null
       });
       expect(updateCharacterGeneratorAvailability()).toBe(generatorVisible);
       expect(elements.characterGeneratorUnavailable!.classList.contains("hidden")).toBe(!fallbackVisible);
@@ -1537,7 +1538,7 @@ describe("Nexus management UI contracts", () => {
     elements.characterGeneratorPrompt!.value = "A traveler";
     let requested = false;
     const { generateCharacterFromPrompt } = managementFunctions<{ generateCharacterFromPrompt: () => Promise<void> }>(["generateCharacterFromPrompt"], {
-      elements, worldAuthorBusy: false, characterModalScope: "world", worldAuthorWorkingContent: {}, characterModalBusy: false,
+      elements, worldAuthorBusy: false, worldCharacterEditor: worldEditorStub, characterUseFromForm: () => worldEditorStub.fields(), worldAuthorWorkingContent: {}, characterModalBusy: false,
       configuredDefaultTextProvider: () => ({}), window: { confirm: () => false }, WORLD_PROFILE_FIELDS: [],
       profileFromForm: () => ({}), setCharacterModalControls: () => {}, setCharacterStatus: () => {},
       worldContentFromForm: () => ({}), editingCharacterId: "", api: async () => { requested = true; return {}; }
@@ -1557,7 +1558,7 @@ describe("Nexus management UI contracts", () => {
       createCampaignMainController: () => ({ setLocked: () => {} }),
       mountMainCharacterWorkspace: () => ({ refresh() {}, dispose() {} }), campaignCharacterPresentation: null,
       campaignCharacterController: null, campaignCharacterLocked: false, campaignCharacterOpenEpoch: 0, campaignCharacterGenerationLocked: () => false,
-      characterModalScope: "world", campaignCharacterProfileRevision: 0, editingCharacterId: "",
+      campaignCharacterProfileRevision: 0, editingCharacterId: "", worldCharacterEditor: null,
       characterProfileOrganizationResult: null,
       populateCharacterForm: () => {}, setCharacterStatus: () => {}, setCharacterModalControls: () => {}, openEditDialog: () => {},
       campaignMessage: (message: string) => { throw new Error(message); }
@@ -1588,15 +1589,15 @@ describe("Nexus management UI contracts", () => {
     expect(managementCss).toContain(".character-dialog-modal");
     expect(managementCss).toContain(".character-edit-row");
     expect(managementCss).toContain(".character-roster-card:hover");
-    expect(managementScript).toContain('function openCharacterDialog(characterId = "", preview = null, apply = null)');
-    expect(managementScript).toContain('card.addEventListener("click", () => openCharacterDialog(character.id));');
-    expect(managementScript).toContain('elements.addPlayableCharacter.addEventListener("click", () => openCharacterDialog());');
+    expect(managementScript).toContain("function openWorldCharacterEditor(characterId = null, { preset = null, concept = false, suggestion = null, apply = null, refine = false } = {})");
+    expect(managementScript).toContain("edit: (characterId) => openWorldCharacterEditor(characterId),");
+    expect(managementScript).toContain("bindWorldRosterAdd(elements.playableCharacterRoster, addWorldRosterCharacter);");
     expect(managementScript).toContain("function updateWorldAuthorCharacters(characters)");
     expect(managementScript).toContain("async function saveCharacterFromModal(event)");
     expect(managementScript).toContain("async function deleteCharacterFromModal()");
     expect(managementScript).toContain("Published versions and existing campaigns remain unchanged.");
     expect(managementScript).toContain("error.control = elements.characterName;");
-    expect(managementScript).toContain("error.control = forOrganization ? elements.characterUnclassifiedNotes : elements.characterRole;");
+    expect(managementScript).toContain("error.control = elements.characterUnclassifiedNotes;");
     expect(managementScript).toContain("must be a whole number from 1 to 99");
   });
 
@@ -2830,11 +2831,11 @@ it("shows the admission message and reference for Generate and Organize", async 
   const { document } = parseHTML(managementHtml);
   const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLInputElement & HTMLDetailsElement>;
   elements.characterGeneratorPrompt!.value = "A traveler";
-  Object.defineProperty(elements.characterDialog, "open", { value: true });
+  Object.defineProperty(elements.worldCharacterEditor, "open", { value: true });
   const error = Object.assign(new Error("Too many requests"), { correlationId: "ref-123" });
   const status = document.createElement("div");
-  const common = { editDialogSessions: new Map(), worldSelectionEpoch: 1, worldCharacterPresentation: null,
-    elements, worldAuthorBusy: false, characterModalScope: "world", worldAuthorWorkingContent: {}, characterModalBusy: false,
+  const common = { editDialogSessions: new Map(), worldSelectionEpoch: 1,
+    elements, worldAuthorBusy: false, worldCharacterEditor: worldEditorStub, characterUseFromForm: () => worldEditorStub.fields(), worldAuthorWorkingContent: {}, characterModalBusy: false,
     configuredDefaultTextProvider: () => ({}), window: { confirm: () => true }, WORLD_PROFILE_FIELDS: [],
     profileFromForm: () => ({}), setCharacterModalControls: () => {}, setCharacterStatus: (message: string) => { status.textContent = message; },
     worldContentFromForm: () => ({}), editingCharacterId: "", characterApi: { worlds: {
@@ -2868,7 +2869,7 @@ it("renders descriptor groups in World order and remounts without duplicate inpu
     const { document } = parseHTML('<input id="characterName"><p id="characterDuplicateWarning" class="hidden"></p>');
     const elements = Object.fromEntries([...document.querySelectorAll('[id]')].map((element) => [element.id, element])) as Record<string, HTMLElement>;
     const { updateWorldCharacterDuplicateWarning } = managementFunctions<{ updateWorldCharacterDuplicateWarning: () => void }>(["updateWorldCharacterDuplicateWarning"], {
-      elements, characterModalScope: "world", editingCharacterId: "one", worldAuthorWorkingContent: {},
+      elements, worldCharacterEditor: worldEditorStub, editingCharacterId: "one", worldAuthorWorkingContent: {},
       playableCharactersFromContent: () => [{ id: "one", name: "Mira" }, { id: "two", name: "Other", profile: { identity: { aliases: ["MIRA"] } } }]
     });
     (elements.characterName as HTMLInputElement).value = " mira ";
@@ -2931,7 +2932,7 @@ it("keeps organized campaign proposals unavailable while generation is locked or
   const apply = { disabled: false, title: "" };
   const controller = { saving: false, draft: { conflict: false }, setLocked: vi.fn() };
   const bindings = {
-    characterModalBusy: false, characterModalScope: "campaign", campaignCharacterLocked: false, campaignCharacterLockEpoch: 0,
+    characterModalBusy: false, worldCharacterEditor: null, campaignCharacterLocked: false, campaignCharacterLockEpoch: 0,
     campaignCharacterController: controller, selectedCampaign: { id: "campaign" },
     characterApi: { generation: { syncStatus: async () => ({ pendingGeneration: { id: "job" }, generationRecovery: null }) } },
     campaignCharacterGenerationLocked: (status: { pendingGeneration: unknown }) => Boolean(status.pendingGeneration),
@@ -2952,7 +2953,7 @@ it("refreshes campaign lock after organizing and retains an open review through 
   const controls = vi.fn();
   const review = vi.fn();
   const { organizeCharacterProfile } = managementFunctions<{ organizeCharacterProfile: () => Promise<void> }>(["organizeCharacterProfile"], {
-    worldAuthorBusy: false, characterModalScope: "campaign", characterModalBusy: false,
+    worldAuthorBusy: false, worldCharacterEditor: null, characterModalBusy: false,
     characterFromForm: () => ({ name: "Mira" }), selectedCampaign: { id: "campaign" }, selectedWorld: null,
     campaignCharacterProfileRevision: 2, campaignCharacterController: controller, campaignCharacterLocked: false,
     elements: { characterDialog: { open: true } }, setCampaignCharacterReviewLock: review,
@@ -2972,7 +2973,7 @@ it("retains proposed fields instead of applying them under a generation lock or 
   const close = vi.fn(), stage = vi.fn();
   for (const [locked, conflict] of [[true, false], [false, true]]) {
     const { applyCharacterProfileReview } = managementFunctions<{ applyCharacterProfileReview: () => void }>(["applyCharacterProfileReview"], {
-      worldAuthorBusy: false, characterModalScope: "campaign", characterModalBusy: false, campaignCharacterLocked: locked,
+      worldAuthorBusy: false, worldCharacterEditor: null, characterModalBusy: false, campaignCharacterLocked: locked,
       campaignCharacterController: { draft: { conflict } }, characterProfileOrganizationResult: { candidate: {} },
       elements: { characterProfileReviewDialog: { close } }, stageEditorOrganize: stage
     });
@@ -2984,7 +2985,7 @@ it("retains proposed fields instead of applying them under a generation lock or 
 it("rechecks generation before applying a campaign proposal", async () => {
   const controller = { draft: { conflict: false } }, close = vi.fn(), stage = vi.fn(), lockReview = vi.fn();
   const { applyCharacterProfileReview } = managementFunctions<{ applyCharacterProfileReview: () => Promise<void> }>(["applyCharacterProfileReview"], {
-    worldAuthorBusy: false, characterModalScope: "campaign", characterModalBusy: false, campaignCharacterLocked: false,
+    worldAuthorBusy: false, worldCharacterEditor: null, characterModalBusy: false, campaignCharacterLocked: false,
     campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, characterProfileOrganizationResult: { candidate: {} },
     elements: { characterProfileReviewDialog: { open: true, close } }, setCampaignCharacterReviewLock: lockReview,
     refreshCampaignCharacterLock: async () => { controller.draft.conflict = true; }, stageEditorOrganize: stage
@@ -2997,7 +2998,7 @@ it("rechecks generation before applying a campaign proposal", async () => {
 it("does not apply proposals after a stale status check", async () => {
   const controller = { draft: { conflict: false } }, close = vi.fn(), stage = vi.fn();
   const { applyCharacterProfileReview } = managementFunctions<{ applyCharacterProfileReview: () => Promise<void> }>(["applyCharacterProfileReview"], {
-    worldAuthorBusy: false, characterModalScope: "campaign", characterModalBusy: false, campaignCharacterLocked: false,
+    worldAuthorBusy: false, worldCharacterEditor: null, characterModalBusy: false, campaignCharacterLocked: false,
     campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, characterProfileOrganizationResult: { candidate: {} },
     elements: { characterProfileReviewDialog: { open: true, close } }, setCampaignCharacterReviewLock: vi.fn(),
     refreshCampaignCharacterLock: async () => undefined, stageEditorOrganize: stage
@@ -3010,16 +3011,16 @@ it("does not apply proposals after a stale status check", async () => {
 for (const outcome of ["success", "failure"] as const) it(`rejects late AI ${outcome} after changing world selection`, async () => {
   const { document } = parseHTML(managementHtml);
   const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map(element => [element.id, element])) as any;
-  Object.defineProperty(elements.characterDialog, "open", { value: true });
+  Object.defineProperty(elements.worldCharacterEditor, "open", { value: true });
   elements.characterGeneratorPrompt.value = "A traveler";
   elements.characterName.value = "Keep current input";
   const response = deferred<any>(), populate = vi.fn(), status = vi.fn(), controls = vi.fn();
   const start = managementScript.indexOf("async function generateCharacterFromPrompt(");
   const end = managementScript.indexOf("\nfunction renderCharacterProfileReview", start);
-  const bindings = { elements, worldAuthorBusy: false, characterModalScope: "world", worldAuthorWorkingContent: {}, characterModalBusy: false,
+  const bindings = { elements, worldAuthorBusy: false, worldCharacterEditor: worldEditorStub, characterUseFromForm: () => worldEditorStub.fields(), worldAuthorWorkingContent: {}, characterModalBusy: false,
     configuredDefaultTextProvider: () => ({}), window: { confirm: () => true }, profileFromForm: () => ({}),
     setCharacterModalControls: controls, setCharacterStatus: status, worldContentFromForm: () => ({}), editingCharacterId: "",
-    editDialogSessions: new Map(), worldSelectionEpoch: 1, worldCharacterPresentation: null,
+    editDialogSessions: new Map(), worldSelectionEpoch: 1,
     characterApi: { worlds: { generateCharacterPreview: () => response.promise } }, populateCharacterForm: populate,
     characterAdmissionError: (error: Error) => error.message, WORLD_PROFILE_FIELDS: [], characterModalWorkingCharacter: { id: "original-id" }
   };

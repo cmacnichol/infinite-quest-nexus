@@ -144,7 +144,12 @@ export const castCharacterSchema = z.object({
   profile: castDetailProfileSchema, originProfile: castSeedProfileSchema.optional(), campaignProfile: characterProfileSchema.optional(),
   fieldSources: z.partialRecord(z.enum([...new Set([...castTrackedFieldSchema.options, ...castAuthoredPathSchema.options])]), z.enum(["authored", "campaign_edit", "observation", "override", "none"])).optional(),
   photo: z.object({ assetId: z.uuid(), source: castPhotoSourceSchema }).strict().optional(),
-  automation: z.object({ autoFleshOut: z.boolean(), autoPhoto: z.boolean() }).strict().optional(), pinned: z.boolean(), ignored: z.boolean(), removed: z.boolean().optional(), mergedIntoCharacterId: z.uuid().nullable().optional(), activeMerges: z.array(z.object({ mergeEventId: z.uuid(), sourceCharacterId: z.uuid(), sourceName: name, canUndo: z.boolean() }).strict()).optional(), revision: ordinal,
+  automation: z.object({ autoFleshOut: z.boolean(), autoPhoto: z.boolean() }).strict().optional(),
+  // Absent means false. The Starting Character never stores it; see castPointOfViewEligible.
+  pointOfViewEligible: z.boolean().optional(),
+  // Absent means []. Read and carried only; no matcher uses Learned aliases in this release.
+  learnedAliases: z.array(z.object({ alias: name, learnedFromTurn: ordinal.min(1) }).strict()).max(20).optional(),
+  pinned: z.boolean(), ignored: z.boolean(), removed: z.boolean().optional(), mergedIntoCharacterId: z.uuid().nullable().optional(), activeMerges: z.array(z.object({ mergeEventId: z.uuid(), sourceCharacterId: z.uuid(), sourceName: name, canUndo: z.boolean() }).strict()).optional(), revision: ordinal,
   firstObservedTurn: ordinal, lastObservedTurn: ordinal, lastMentionedTurn: ordinal.nullable().default(null)
 }).strict().refine((value) => value.lastObservedTurn >= value.firstObservedTurn, "Invalid character chronology.");
 /** List readers may receive full legacy rows. Compact them at this boundary; never use summaries for editing. */
@@ -194,7 +199,11 @@ export const castCommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pin"), characterId: z.uuid(), value: z.boolean() }).strict(),
   z.object({ kind: z.literal("ignore"), characterId: z.uuid(), value: z.boolean() }).strict(),
   z.object({ kind: z.literal("set_automation"), characterId: z.uuid(), autoFleshOut: z.boolean().optional(), autoPhoto: z.boolean().optional() }).strict()
-    .refine((value) => value.autoFleshOut !== undefined || value.autoPhoto !== undefined, "Automation needs at least one flag.")
+    .refine((value) => value.autoFleshOut !== undefined || value.autoPhoto !== undefined, "Automation needs at least one flag."),
+  // Format v7 readers. The projection ignores a value for the Starting Character (always a Point-of-View Candidate).
+  z.object({ kind: z.literal("set_point_of_view_eligible"), characterId: z.uuid(), value: z.boolean() }).strict(),
+  z.object({ kind: z.literal("learn_alias"), characterId: z.uuid(), alias: name, turnNumber: ordinal.min(1) }).strict(),
+  z.object({ kind: z.literal("forget_alias"), characterId: z.uuid(), alias: name }).strict()
 ]);
 export const castBatchSchema = z.object({
   boundary: castBoundarySchema, idempotencyKey: z.string().min(1).max(200),
@@ -207,6 +216,43 @@ export const castBatchReceiptSchema = z.object({
 export type CastCommand = z.infer<typeof castCommandSchema>;
 export type CastBatch = z.infer<typeof castBatchSchema>;
 export type CastBatchReceipt = z.infer<typeof castBatchReceiptSchema>;
+
+/** The Starting Character is always a Point-of-View Candidate; any other character only when its projected value is true. */
+export function castPointOfViewEligible(character: Pick<CastCharacter, "origin" | "pointOfViewEligible">): boolean {
+  return character.origin.kind === "protagonist" || (character.pointOfViewEligible ?? false);
+}
+/** Aliases, then Learned aliases, de-duplicated by `normalizeCastAlias`. Exported for the matcher in a later phase. */
+export function castEffectiveAliases(character: Pick<CastCharacter, "aliases" | "learnedAliases">): string[] {
+  const seen = new Set<string>(), result: string[] = [];
+  for (const alias of [...character.aliases, ...(character.learnedAliases ?? []).map(entry => entry.alias)]) {
+    const key = normalizeCastAlias(alias);
+    if (!seen.has(key)) { seen.add(key); result.push(alias); }
+  }
+  return result;
+}
+export type CastPointOfViewAndAliasCommand = Extract<CastCommand, { kind: "set_point_of_view_eligible" | "learn_alias" | "forget_alias" }>;
+/**
+ * Folds one v7 journal command into a projected character in place. Returns false when the command is a no-op:
+ * eligibility for the Starting Character, a Learned alias already present as a name, alias or Learned alias,
+ * a Learned alias beyond the 20-entry limit, or forgetting an alias that is not a Learned alias.
+ */
+export function applyCastPointOfViewAndAliasCommand(person: CastCharacter, command: CastPointOfViewAndAliasCommand): boolean {
+  if (command.kind === "set_point_of_view_eligible") {
+    if (person.origin.kind === "protagonist") return false;
+    person.pointOfViewEligible = command.value;
+    return true;
+  }
+  const key = normalizeCastAlias(command.alias), learned = person.learnedAliases ?? [];
+  if (command.kind === "learn_alias") {
+    if (learned.length >= 20 || [person.name, ...person.aliases, ...learned.map(entry => entry.alias)].some(alias => normalizeCastAlias(alias) === key)) return false;
+    person.learnedAliases = [...learned, { alias: command.alias, learnedFromTurn: command.turnNumber }];
+    return true;
+  }
+  const remaining = learned.filter(entry => normalizeCastAlias(entry.alias) !== key);
+  if (remaining.length === learned.length) return false;
+  if (remaining.length) person.learnedAliases = remaining; else delete person.learnedAliases;
+  return true;
+}
 
 export const castWriteBase = {
   expectedCastRevision: ordinal, expectedBoundary: castBoundarySchema,
@@ -266,7 +312,23 @@ export type CastDetail = z.infer<typeof castDetailSchema>;
 export type CastListQuery = z.infer<typeof castListQuerySchema>;
 
 /** Cast archive format versions this build can read. Unknown newer versions fail with cast_archive_version_unsupported. */
-export const SUPPORTED_CAST_ARCHIVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6];
+export const SUPPORTED_CAST_ARCHIVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7];
+const CAST_V7_COMMAND_KINDS: readonly string[] = ["set_point_of_view_eligible", "learn_alias", "forget_alias"];
+/** Commands that format v7 first allows on the Starting Character. An Automatic match attachment on it is also v7. */
+const CAST_V7_STARTING_CHARACTER_COMMAND_KINDS: readonly string[] = ["detach", "retract_observation", "restore_observation", "pin"];
+/**
+ * True when any event holds a Point-of-View Candidate or Learned alias command, or when the Starting Character holds an
+ * Automatic match attachment, a detach, a retraction, a restoration or a pin. Only format v7 carries these.
+ */
+export function castArchiveNeedsV7(events: readonly { commands: readonly { command: { kind: string; characterId?: string } }[]; attachment?: { characterId: string } | undefined | null }[],
+  characters: readonly { id: string; origin: { kind: string } }[]): boolean {
+  const startingCharacterIds = new Set(characters.filter(person => person.origin.kind === "protagonist").map(person => person.id));
+  return events.some(event => (event.attachment ? startingCharacterIds.has(event.attachment.characterId) : false)
+    || event.commands.some(({ command }) => CAST_V7_COMMAND_KINDS.includes(command.kind)
+      || CAST_V7_STARTING_CHARACTER_COMMAND_KINDS.includes(command.kind) && command.characterId !== undefined && startingCharacterIds.has(command.characterId)));
+}
+/** Issue message for a stored eligibility value on the Starting Character, which is always a Point-of-View Candidate. */
+const STARTING_CHARACTER_ELIGIBILITY_ISSUE = "A cast archive cannot store Point-of-View eligibility for the Starting Character.";
 
 export const castStoredCommandSchema = z.object({ command: castCommandSchema, characterId: z.uuid().optional(), observationId: z.uuid().optional() }).strict();
 /** True when a receipt uses fields that pre-v6 readers cannot preserve. */
@@ -289,6 +351,7 @@ export const portableCampaignCastSchema = z.object({
   const observationSources = new Map<string, { command: Extract<CastCommand, { kind: "observe" }>; effectiveTurnNumber: number }>();
   const activeRetractions = new Map<string, string>();
   const fail = () => context.addIssue({ code: "custom", message: "Invalid cast archive relationships." });
+  const isStartingCharacter = (characterId: string) => characters.get(characterId)?.origin.kind === "protagonist";
   if (characters.size !== value.characters.length || events.size !== value.events.length
     || value.characters.filter((person) => person.origin.kind === "protagonist").length > 1) fail();
   const attachments = new Map<string, CastAttachment>();
@@ -334,7 +397,8 @@ export const portableCampaignCastSchema = z.object({
       const attachment = event.attachment;
       const ownedObservations = event.commands.filter((item) => item.command.kind === "observe").map((item) => item.observationId);
       if (value.formatVersion === 1 || attachment.eventId !== event.id || !characters.has(attachment.characterId)
-        || characters.get(attachment.characterId)?.origin.kind === "protagonist"
+        // An Automatic match to the Starting Character is readable from format v7.
+        || value.formatVersion < 7 && isStartingCharacter(attachment.characterId)
         || event.commands.some((item) => item.command.kind === "create" ? item.characterId !== attachment.characterId
           : item.command.characterId !== attachment.characterId || item.command.kind === "detach")
         || new Set(attachment.observationIds).size !== attachment.observationIds.length
@@ -345,6 +409,10 @@ export const portableCampaignCastSchema = z.object({
     for (const item of event.commands) {
     const command = item.command;
     if (command.kind === "set_automation" && value.formatVersion < 6) fail();
+    if (CAST_V7_COMMAND_KINDS.includes(command.kind) && value.formatVersion < 7) fail();
+    if (command.kind === "set_point_of_view_eligible" && characters.get(command.characterId)?.origin.kind === "protagonist") {
+      context.addIssue({ code: "custom", message: STARTING_CHARACTER_ELIGIBILITY_ISSUE });
+    }
     if ((command.kind === "override" || command.kind === "clear_override") && value.formatVersion < 6 && !castFieldSchema.safeParse(command.field).success) fail();
     if (command.kind === "observe") {
       // The protagonist situation-field limit (CAST_POV_SITUATION_FIELDS) is a writer rule, not an archive rule.
@@ -364,7 +432,7 @@ export const portableCampaignCastSchema = z.object({
       if (value.formatVersion < 5 || event.commands.length !== 1 || item.characterId || item.observationId || event.attachment
         || !source || observationSource!.effectiveTurnNumber > event.effectiveTurnNumber || source.mode !== "fact" || source.speakerCharacterId !== null
         || source.evidence.kind !== "turn" || effectiveCharacterId !== command.characterId
-        || removed.has(command.characterId) || characters.get(command.characterId)?.origin.kind === "protagonist") fail();
+        || removed.has(command.characterId) || value.formatVersion < 7 && isStartingCharacter(command.characterId)) fail();
       const active = activeRetractions.get(command.observationId);
       if (command.kind === "retract_observation") {
         if (active) fail();
@@ -450,9 +518,13 @@ export const portableCampaignCastSchema = z.object({
         currentAliases.set(item.characterId, command.aliases);
       }
     } else {
-      const protagonistEvidence = characters.get(command.characterId)?.origin.kind === "protagonist"
+      // From v7 the Starting Character may also hold a pin, a retraction or restoration of its turn facts, and a detach of
+      // its Automatic match; the retraction and detach checks above already bind those to its own facts and attachments.
+      const protagonistEvidence = isStartingCharacter(command.characterId)
         && (command.kind === "observe" || command.kind === "mention" || (command.kind === "override" || command.kind === "clear_override")
-          && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
+          && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field)
+          || value.formatVersion >= 7 && (command.kind === "pin" || command.kind === "retract_observation" || command.kind === "restore_observation"
+            || command.kind === "detach" && attachments.get(command.eventId)?.characterId === command.characterId));
       if (value.formatVersion < 6 && protagonistEvidence && (command.kind === "override" || command.kind === "clear_override")) fail();
       if (!characters.has(command.characterId) || !created.has(command.characterId) && !protagonistEvidence
         || characters.get(command.characterId)!.firstObservedTurn > event.effectiveTurnNumber) fail();
@@ -497,6 +569,17 @@ export const portableCampaignCastSchema = z.object({
   if (value.characters.some((person) => person.origin.kind !== "protagonist" && !created.has(person.id))) fail();
 });
 export type PortableCampaignCast = z.infer<typeof portableCampaignCastSchema>;
+
+/**
+ * Parse an archived cast whose version is supported. A stored eligibility value for the Starting Character is refused
+ * as cast_archive_reference_invalid at every version; other invalid content throws the schema error.
+ */
+export function parsePortableCampaignCast(value: unknown): PortableCampaignCast {
+  const result = portableCampaignCastSchema.safeParse(value);
+  if (result.success) return result.data;
+  if (result.error.issues.some(issue => issue.message === STARTING_CHARACTER_ELIGIBILITY_ISSUE)) throw new Error("cast_archive_reference_invalid");
+  throw result.error;
+}
 
 /** Asset references retained in historical receipts, including seeded world photos. */
 export function portableCastReceiptAssetIds(cast: PortableCampaignCast): string[] {

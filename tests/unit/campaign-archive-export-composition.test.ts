@@ -100,6 +100,22 @@ describe("campaign archive policy projection", () => {
     expect(version({ ...snapshot, campaign: { ...snapshot.campaign, auto_flesh_out_new_characters: true } })).toBe(6);
     expect(version({ ...snapshot, campaign: { ...snapshot.campaign, auto_photo_new_characters: true } })).toBe(6);
   });
+  it("writes the matching settings and payload v7 only when one is non-default", () => {
+    const exported = (campaign: CampaignArchiveExportSnapshot["campaign"]) =>
+      campaignArchivePayloads({ ...snapshot, campaign }).campaign as unknown as { formatVersion: number; settings: Record<string, unknown> };
+    const defaults = { ...snapshot.campaign, character_matching: null, non_character_rules: [] };
+    expect(canonicalArchiveJson(exported(defaults))).toBe(canonicalArchiveJson(exported(snapshot.campaign)));
+    expect(exported(defaults).formatVersion).toBe(5);
+    for (const key of ["characterMatching", "nonCharacterRules"]) expect(Object.hasOwn(exported(defaults).settings, key)).toBe(false);
+    const strict = exported({ ...defaults, character_matching: "strict" });
+    expect(strict.formatVersion).toBe(7);
+    expect(strict.settings).toMatchObject({ characterMatching: "strict", nonCharacterRules: [] });
+    expect(Object.hasOwn(strict.settings, "characterTracking")).toBe(false);
+    const rules = exported({ ...defaults, non_character_rules: ["the crowd"], character_tracking: "track" });
+    expect(rules.formatVersion).toBe(7);
+    expect(rules.settings).toMatchObject({ characterMatching: null, nonCharacterRules: ["the crowd"], characterTracking: "track" });
+    expect(exported({ ...defaults, character_tracking: "track" }).formatVersion).toBe(6);
+  });
   it("writes v5 with eligibility, the retained setting and safe accepted policy provenance", () => {
     const original = structuredClone(snapshot);
     const payload = campaignArchivePayloads(snapshot).campaign;

@@ -21,6 +21,7 @@ import {
   type GenerationLeaseScope
 } from "../../packages/database/src/generation-execution-repository.js";
 import { createPostgresGenerationCommandRepository } from "../../packages/database/src/generation-repository.js";
+import { createGenerationExecutor } from "../../services/runtime/src/generation-executor-adapter.js";
 import { createPostgresCharacterProfileRepository } from "../../packages/database/src/campaign-transfer-character-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createPostgresWorldCampaignTransactionPort } from "../../packages/database/src/world-campaign-transaction.js";
@@ -909,6 +910,44 @@ integration("PostgreSQL generation execution repository", () => {
       await pool.query("UPDATE generation_jobs SET generation_policy=jsonb_set(generation_policy,'{protocolVersion}','\"story-only-v1\"'::jsonb) WHERE id=$1", [queued.id]);
       await pool.query(`ALTER TABLE generation_jobs ADD CONSTRAINT generation_jobs_generation_policy_valid ${definition}`);
     }
+  });
+
+  it("parks a job frozen by a newer binary as recoverable without a provider call", async () => {
+    const imported = await campaign();
+    const queued = await queueEnrolledPolicy(imported.campaignId, "Look through the newer lens.", "r2");
+    // Fixture data only: no writer in this binary freezes a V5 base or a point of view.
+    const stored = (await pool.query<{ generation_base_identity: Record<string, unknown>; context_options: Record<string, unknown> }>(
+      "SELECT generation_base_identity, context_options FROM generation_jobs WHERE id=$1", [queued.id])).rows[0]!;
+    const characterId = crypto.randomUUID();
+    await pool.query("UPDATE generation_jobs SET generation_base_identity=$2::jsonb, context_options=$3::jsonb WHERE id=$1", [queued.id,
+      JSON.stringify({ ...stored.generation_base_identity, version: "generation-base-v5", castRevision: 0, castTimelineRevision: 0,
+        castFingerprint: "b".repeat(64), castCoverageStartTurn: null, castTrackedThroughTurn: null,
+        pointOfViewCharacterId: characterId, pointOfViewProfileFingerprint: "c".repeat(64) }),
+      JSON.stringify({ ...stored.context_options, pointOfView: { characterId } })]);
+    const inputColumns = "action, requested_input_mode, resolved_input_mode, input_mode_source, requested_model, context_options, prompt_protocol_version, prompt_snapshot, generation_base_identity, generation_policy, expected_turn_number, operation_kind, base_turn_number";
+    const frozenInput = (await pool.query(`SELECT ${inputColumns} FROM generation_jobs WHERE id=$1`, [queued.id])).rows[0];
+
+    const repository = createPostgresGenerationExecutionRepository(pool);
+    const claim = await repository.claimNext({ workerId: "newer-binary-worker", leaseSeconds: 30 });
+    expect(claim?.jobId).toBe(queued.id);
+    const collaborators = new Proxy({}, { get(_target, property) {
+      throw new Error(`A newer binary's job reached collaborator ${String(property)}.`);
+    } });
+    await expect(createGenerationExecutor({ pool, repository, collaborators: collaborators as never })
+      .execute({ claim: claim!, workerId: "newer-binary-worker", leaseSeconds: 30 })).resolves.toBe(false);
+
+    const row = (await pool.query("SELECT status, error_code, error_message, recovery_metadata, lease_owner, provider_response_id FROM generation_jobs WHERE id=$1", [queued.id])).rows[0];
+    expect(row).toMatchObject({ status: "recoverable", error_code: "story_memory_policy_worker_incompatible",
+      lease_owner: null, provider_response_id: null,
+      recovery_metadata: expect.objectContaining({ reason: "story_memory_policy_worker_incompatible",
+        diagnostic: { code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue" } }) });
+    expect((await pool.query(`SELECT ${inputColumns} FROM generation_jobs WHERE id=$1`, [queued.id])).rows[0]).toEqual(frozenInput);
+    // Not runnable here: Retry is refused; the player discards and submits the turn again.
+    await expect(commands().retry({ ownerUserId, jobId: queued.id })).rejects.toMatchObject({ kind: "conflict", details: { reason: "retry_protocol_incompatible" } });
+    await expect(commands().discard({ ownerUserId, jobId: queued.id })).resolves.toMatchObject({ status: "discarded" });
+    expect((await pool.query(`SELECT ${inputColumns} FROM generation_jobs WHERE id=$1`, [queued.id])).rows[0]).toEqual(frozenInput);
+    const resubmitted = await queue(imported.campaignId, "Look through the newer lens.");
+    expect(resubmitted.id).not.toBe(queued.id);
   });
 
   it("preserves authority-locked dormant mechanics and persists Story Direction policy on acceptance", async () => {

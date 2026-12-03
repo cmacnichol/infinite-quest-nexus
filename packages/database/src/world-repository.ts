@@ -128,9 +128,22 @@ export function withoutPlayableCharacterPhotos(content: WorldContent): WorldCont
   };
 }
 
+/**
+ * Readers only (D50): no API path stores a roster `pointOfViewEligible` yet. Archive and standalone world imports
+ * carry a stored value; create and draft update never accept one from a client.
+ */
+function withoutPlayableCharacterPointOfViewEligible(content: WorldContent): WorldContent {
+  if (!content.playableCharacters.some((character) => "pointOfViewEligible" in character)) return content;
+  return {
+    ...content,
+    playableCharacters: content.playableCharacters.map(({ pointOfViewEligible: _eligible, ...character }) => character)
+  };
+}
+
 /** Public writes must reject stale or tampered source support before persistence. */
 function validatedWorldContentWithTitle(content: WorldContent, title: string): WorldContent {
-  return withoutPlayableCharacterPhotos(validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(content, title))));
+  return withoutPlayableCharacterPointOfViewEligible(withoutPlayableCharacterPhotos(
+    validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(content, title)))));
 }
 
 /** A draft save that would change or unbind a character's existing photo, which R0 has no writer for. */
@@ -143,17 +156,24 @@ class PhotoChangeUnsupportedError extends Error {
  * roster id, so an editor that omits `photoAssetId` keeps them. Deleting a character drops its link with it.
  * Changing a link, clearing it, or unbinding the asset of a link a remaining character still holds is refused.
  * Only links bound as a world_version_asset are authority; an unbound or newly supplied link is dropped as before.
+ * `pointOfViewEligible` has no writer yet (D50): each entry keeps the value stored for its roster id, if any, and a
+ * supplied value is ignored.
  */
-function preservePlayableCharacterPhotos(content: WorldContent, stored: WorldContent, title: string): WorldContent {
+function preservePlayableCharacterStoredFields(content: WorldContent, stored: WorldContent, title: string): WorldContent {
   const hasBinding = (assets: unknown[], photo: string) => assets.some((asset) =>
     typeof asset === "object" && asset !== null && "role" in asset && asset.role === "world_version_asset"
       && "assetId" in asset && asset.assetId === photo);
   const photos = new Map(stored.playableCharacters
     .filter((character) => character.photoAssetId && hasBinding(stored.assets, character.photoAssetId))
     .map((character) => [character.id, character.photoAssetId!]));
+  const eligibility = new Map(stored.playableCharacters
+    .filter((character) => typeof character.pointOfViewEligible === "boolean")
+    .map((character) => [character.id, character.pointOfViewEligible!]));
   const characters = content.playableCharacters.map((character, index) => {
     const photo = photos.get(character.id);
-    const { photoAssetId: supplied, ...rest } = character;
+    const eligible = eligibility.get(character.id);
+    const { photoAssetId: supplied, pointOfViewEligible: _suppliedEligible, ...withoutStored } = character;
+    const rest = eligible === undefined ? withoutStored : { ...withoutStored, pointOfViewEligible: eligible };
     if (!photo) return rest;
     if ((supplied !== undefined && supplied !== photo) || !hasBinding(content.assets, photo)) throw new PhotoChangeUnsupportedError(index);
     return { ...rest, photoAssetId: photo };
@@ -788,7 +808,7 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
       }
       const nextTitle = request.title ?? current.title;
       let content: WorldContent;
-      try { content = preservePlayableCharacterPhotos(request.content, canonicalizeWorldContent(current.content), nextTitle); }
+      try { content = preservePlayableCharacterStoredFields(request.content, canonicalizeWorldContent(current.content), nextTitle); }
       catch (error) {
         return failure("invalid_transition", { worldId: scope.worldId, ...(error instanceof PhotoChangeUnsupportedError ? { issues: [{
           code: "photo_change_unsupported", message: "This version cannot change or remove a character's photo.",
@@ -836,7 +856,7 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
         });
       }
       let content: WorldContent;
-      try { content = preservePlayableCharacterPhotos(draft.content, canonicalizeWorldContent(draft.content), draft.title); }
+      try { content = preservePlayableCharacterStoredFields(draft.content, canonicalizeWorldContent(draft.content), draft.title); }
       catch { return failure("invalid_transition", { worldId: scope.worldId }); }
       const sourceHash = sha256(stableStringify(content));
       const latest = await client.query<{ source_hash: string | null }>(
@@ -1159,6 +1179,7 @@ function createPostgresCampaignRepository(
                 c.character_tracking AS "characterTracking",
                 c.auto_flesh_out_new_characters AS "autoFleshOutNewCharacters",
                 c.auto_photo_new_characters AS "autoPhotoNewCharacters",
+                c.character_matching AS "characterMatching", c.non_character_rules AS "nonCharacterRules",
                 c.selected_character_id AS "selectedCharacterId",
                 COALESCE(c.character_profile->>'name', c.character_snapshot->>'name') AS "selectedCharacterName",
                 w.id AS "worldId", w.title AS "worldTitle", c.world_version_id AS "worldVersionId",

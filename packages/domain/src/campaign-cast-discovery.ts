@@ -1,4 +1,4 @@
-import { castPersistedCandidateSchema } from "../../contracts/src/campaign-cast-discovery.js";
+import { CastDiscoveryPolicyUpgradeRequiredError, castPersistedCandidateSchema } from "../../contracts/src/campaign-cast-discovery.js";
 import { castFieldSchema } from "../../contracts/src/campaign-cast.js";
 import { CAST_DISCOVERY_PROTOCOL, castDiscoveryOutputSchema, castDiscoverySourceSchema, type CastDiscoveryCandidate, type CastDiscoveryIdentitySnapshot, type CastDiscoverySource, type CastIdentityPolicy, type CastIdentityBasis } from "../../contracts/src/campaign-cast-discovery.js";
 import type { CastCharacter, CastField, CastOrigin } from "../../contracts/src/campaign-cast.js";
@@ -216,6 +216,8 @@ export function resolveCastDiscoveryEvidence(input: Parameters<typeof validateRe
   return { candidate: { ...identity, observations }, pendingObservations };
 }
 function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: boolean): CastDiscoveryValidation {
+  // Only strict and unique_name have rules in this binary; confident_v3 waits for a newer one.
+  if (input.identityPolicy === "confident_v3") throw new CastDiscoveryPolicyUpgradeRequiredError();
   const source = castDiscoverySourceSchema.parse(input.source), output = castDiscoveryOutputSchema.parse(input.output);
   const paragraphs = new Map(source.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]));
   const known = new Map(input.knownCharacters.map((person) => [person.id, person]));

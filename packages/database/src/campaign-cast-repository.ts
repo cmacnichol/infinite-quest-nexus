@@ -22,7 +22,7 @@ import { createCastCandidateRepository } from "./campaign-cast-candidate-reposit
 import { z } from "zod";
 import {
   castBatchSchema, castBatchReceiptSchema, castBoundarySchema, castCharacterSchema, castAliasDelta, applyCastAliasDelta,
-  CAST_POV_SITUATION_FIELDS, castAuthoredPathSchema, castFieldSchema, castCommandSchema, stateEditReplacement, castAttachmentSchema, castObservationSchema, castOriginSchema, castScopeSchema, castSnapshotSchema,
+  CAST_POV_SITUATION_FIELDS, applyCastPointOfViewAndAliasCommand, castAuthoredPathSchema, castFieldSchema, castCommandSchema, stateEditReplacement, castAttachmentSchema, castObservationSchema, castOriginSchema, castScopeSchema, castSnapshotSchema,
   type CastBatch, type CastBatchReceipt, type CastBoundary, type CastCharacter, type CastCommand,
   type StateEditPrecedence, type CastDetail, type CastEvidence, type CastObservation, type CastOverride, type CastProfile, type CastScope, type CastSnapshot, type CastDraftEvidenceFence
 } from "../../contracts/src/campaign-cast.js";
@@ -292,6 +292,12 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
       continue;
     }
     if (command.kind === "remove" || command.kind === "restore") { person.removed = command.kind === "remove"; person.revision++; continue; }
+    if (command.kind === "set_point_of_view_eligible" || command.kind === "learn_alias" || command.kind === "forget_alias") {
+      // A Learned alias is never visible before the turn that taught it, even if its event is stored at an earlier boundary.
+      if (command.kind === "learn_alias" && command.turnNumber > boundary.turnNumber) continue;
+      if (applyCastPointOfViewAndAliasCommand(person, command)) person.revision++;
+      continue;
+    }
     const fields = overrides.get(person.id) ?? new Map<string, CastOverride>();
     if (command.kind === "override") fields.set(command.field, { field: command.field, value: command.value,
       evidence: { kind: "user", editId: event.id, effectiveTurnNumber: event.effective_turn_number } });
@@ -765,6 +771,8 @@ export async function applyCastBatchWithClient(client: DatabaseClient, rawScope:
   const scope = castScopeSchema.parse(rawScope), batch = castBatchSchema.parse(rawBatch);
   if (batch.commands.some(command => ["merge", "unmerge", "remove", "restore", "retract_observation", "restore_observation"].includes(command.kind)
     || command.kind === "identity" && command.aliasChanges)) throw new Error("Lifecycle cast writes require the dedicated workflow.");
+  // Readers before writers: this release projects these commands but never writes them.
+  if (batch.commands.some(command => ["set_point_of_view_eligible", "learn_alias", "forget_alias"].includes(command.kind))) throw new Error("Point-of-View and Learned alias cast writes are not available.");
   const campaign = await lockCampaign(client, scope);
   const state = await initialize(client, scope, campaign);
   const requestHash = sha256(stableStringify(options.attachment ? { batch, attachment: options.attachment } : batch));
@@ -878,7 +886,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         if (!person) throw new CampaignCastError("cast_not_found");
         if (person.removed) throw new CampaignCastError("cast_character_removed");
         if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
-        if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
+        // Ignore and identity reassignment are never available to the Starting Character; other fields belong to the profile editor.
+        if (person.origin.kind === "protagonist") throw new CampaignCastError(edit.ignored !== undefined || edit.name !== undefined || edit.aliases !== undefined
+          ? "cast_starting_character_fixed" : "cast_protagonist_read_only");
         await verifyDraftFences(client, scope, campaign, state, request.expectedBoundary, person, edit.draftEvidenceFences, edit.setOverrides ?? {});
         if (person.revision !== edit.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
         if (person.originProfile) {
@@ -938,7 +948,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
       const person = (await snapshot(client, scope, campaign, state, request.expectedBoundary)).characters.find((item) => item.id === id);
       if (!person) throw new CampaignCastError("cast_not_found");
-      if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
+      // Ignore and identity reassignment are never available to the Starting Character; other fields belong to the profile editor.
+      if (person.origin.kind === "protagonist") throw new CampaignCastError(request.ignored !== undefined || request.name !== undefined
+        || request.aliases !== undefined || request.resetIdentity !== undefined ? "cast_starting_character_fixed" : "cast_protagonist_read_only");
       await verifyDraftFences(client, scope, campaign, state, request.expectedBoundary, person, request.draftEvidenceFences, { ...request.set, ...request.setOverrides });
       if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
       if (!person.originProfile || !person.campaignProfile) throw new CampaignCastError("cast_not_seeded");
@@ -1118,7 +1130,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
     const projection = await snapshotProjection(client, scope, campaign, state, boundary);
     const person = projection.snapshot.characters.find(item => item.id === id);
     if (!person) throw new CampaignCastError("cast_not_found");
-    if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
+    if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_starting_character_fixed");
     if (person.removed || person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_removed");
     const content = worldContentSchema.parse(draft.content);
     const candidates = new Map<string, { sourcePath: string; value: string | string[]; unselectableReason?: "mechanics_language" }[]>();
@@ -1278,7 +1290,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         if (active.rows.length) throw new CampaignCastError("cast_generation_active");
         const person = (await snapshot(client, scope, campaign, state, request.expectedBoundary)).characters.find(item => item.id === id);
         if (!person) throw new CampaignCastError("cast_not_found");
-        if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
+        if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_starting_character_fixed");
         if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
         if (person.revision !== request.expectedCharacterRevision || Boolean(person.removed) !== (action === "restore")) throw new CampaignCastError("cast_revision_conflict");
         const receipt = await persistBatch(client, scope, campaign, state, { commands: [{ kind: action, characterId: id }],
@@ -1329,7 +1341,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       if (target.revision !== source.revision || stableStringify(target.boundary) !== stableStringify(source.boundary)) throw new CampaignCastError("cast_revision_conflict");
       const latest = await this.current(scope);
       if (latest.revision !== target.revision || stableStringify(latest.boundary) !== stableStringify(target.boundary)) throw new CampaignCastError("cast_revision_conflict");
-      if (target.character.id === source.character.id || target.character.origin.kind === "protagonist" || source.character.origin.kind === "protagonist" || target.character.removed || source.character.removed || target.character.mergedIntoCharacterId || source.character.mergedIntoCharacterId) throw new CampaignCastError("cast_merge_invalid");
+      if (target.character.origin.kind === "protagonist" || source.character.origin.kind === "protagonist") throw new CampaignCastError("cast_starting_character_fixed");
+      if (target.character.id === source.character.id || target.character.removed || source.character.removed || target.character.mergedIntoCharacterId || source.character.mergedIntoCharacterId) throw new CampaignCastError("cast_merge_invalid");
       if (!target.character.originProfile && source.character.originProfile) [target, source] = [source, target];
       const projected = await withTransaction(pool, async client => {
         const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
@@ -1365,7 +1378,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const target = current.characters.find(person => person.id === id), source = current.characters.find(person => person.id === request.sourceCharacterId);
         if (!target || !source) throw new CampaignCastError("cast_not_found");
         if (target.revision !== request.expectedCharacterRevision || source.revision !== request.expectedSourceCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
-        if (id === source.id || target.origin.kind === "protagonist" || source.origin.kind === "protagonist" || target.removed || source.removed || target.mergedIntoCharacterId || source.mergedIntoCharacterId || (!target.originProfile && source.originProfile)) throw new CampaignCastError("cast_merge_invalid");
+        if (target.origin.kind === "protagonist" || source.origin.kind === "protagonist") throw new CampaignCastError("cast_starting_character_fixed");
+        if (id === source.id || target.removed || source.removed || target.mergedIntoCharacterId || source.mergedIntoCharacterId || (!target.originProfile && source.originProfile)) throw new CampaignCastError("cast_merge_invalid");
         const preview = previewCastMerge(target, source, projection.details.find(item => item.characterId === target.id)?.observations, projection.details.find(item => item.characterId === source.id)?.observations, projection.observationOrder, projection.goalCutoffs.get(target.id)), allowed = new Set(preview.aliasCandidates.map(normalizeEntityTerm));
         if (castMergeNeedsUnavailableWriter(target, source, preview, projection.details.find(item => item.characterId === target.id)?.observations)) throw new CampaignCastError("cast_merge_invalid");
         const keys = request.reviewedAliases.map(normalizeEntityTerm);

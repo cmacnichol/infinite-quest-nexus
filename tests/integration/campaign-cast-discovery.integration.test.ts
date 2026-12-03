@@ -1775,6 +1775,50 @@ describe("durable cast discovery", () => {
     expect(jobs).toEqual([{ status: "failed", attempt: 2 }, { status: "queued", attempt: 0 }]);
   });
 
+  it("leaves a queued confident_v3 discovery job unclaimed", async () => {
+    // Fixture data: a newer binary froze confident_v3 into this admission.
+    const held = await fixture(), heldId = await held.enqueue();
+    await pool.query(`UPDATE campaign_cast_discovery_jobs SET attempt=1,execution_snapshot=jsonb_set(execution_snapshot,'{admission}',$2::jsonb)
+      WHERE id=$1`, [heldId, JSON.stringify({ identityPolicy: "confident_v3", promptIdentifier: "cast-discovery-prompt-v3" })]);
+    const strict = await fixture(), strictId = await strict.enqueue();
+    const before = (await pool.query("SELECT status,attempt,lease_token,lease_owner,lease_expires_at,available_at,updated_at FROM campaign_cast_discovery_jobs WHERE id=$1", [heldId])).rows[0];
+    const repo = createCastDiscoveryJobRepository(pool, () => true);
+    const claimed = (await repo.claim("worker"))!;
+    expect(claimed.id).toBe(strictId);
+    expect(await repo.claim("worker")).toBeNull();
+    // Finishing the strict job still leaves the held one queued.
+    await repo.checkpoint(claimed, emptyOutput);
+    expect(await repo.publish(claimed, applied)).toBe("complete");
+    expect(await repo.claim("worker")).toBeNull();
+    expect((await pool.query("SELECT status,attempt,lease_token,lease_owner,lease_expires_at,available_at,updated_at FROM campaign_cast_discovery_jobs WHERE id=$1", [heldId])).rows[0])
+      .toEqual(before);
+    expect(before).toMatchObject({ status: "queued", attempt: 1, lease_token: null });
+    // A scan frozen under confident_v3 is not scheduled by this binary.
+    await pool.query(`INSERT INTO campaign_cast_scans(campaign_id,owner_user_id,from_turn,through_turn,boundary,execution_snapshot,idempotency_key,request_hash,status)
+      VALUES($1,$2,1,1,$3,$4,'held-scan',$5,'queued')`, [held.scope.campaignId, ownerUserId, JSON.stringify({ turnNumber: 1, timelineRevision: 0 }),
+      JSON.stringify({ ...held.execution, admission: { identityPolicy: "confident_v3", promptIdentifier: "cast-discovery-prompt-v3" } }), "0".repeat(64)]);
+    await pool.query("UPDATE campaign_cast_discovery_jobs SET status='cancelled' WHERE id=$1", [heldId]);
+    await createCastBackfillRepository(pool, () => true).scheduleNext();
+    expect((await pool.query("SELECT status FROM campaign_cast_scans WHERE campaign_id=$1", [held.scope.campaignId])).rows[0].status).toBe("queued");
+  });
+
+  it("requeues a corrected confident_v3 source under its held admission without reading it", async () => {
+    const f = await fixture(), priorId = await f.enqueue();
+    const admission = { identityPolicy: "confident_v3", promptIdentifier: "cast-discovery-prompt-v3", futureField: true };
+    await pool.query(`UPDATE campaign_cast_discovery_jobs SET execution_snapshot=jsonb_set(execution_snapshot,'{admission}',$2::jsonb) WHERE id=$1`,
+      [priorId, JSON.stringify(admission)]);
+    await withTransaction(pool, async (client) => {
+      await client.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id)
+        SELECT owner_user_id,campaign_id,turn_id,1,'Iven has green eyes.',source_hash,'user_edit',owner_user_id FROM campaign_cast_discovery_jobs WHERE id=$1`, [priorId]);
+      await applyCastBoundaryChange(client, f.scope, { turnNumber: 1, changeKey: "held-correction" });
+    });
+    const rows = (await pool.query("SELECT id,status,attempt,narration_revision,execution_snapshot FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 ORDER BY created_at", [f.scope.campaignId])).rows;
+    expect(rows.map(({ id, status, attempt, narration_revision }) => ({ id, status, attempt, narration_revision })))
+      .toEqual([{ id: priorId, status: "cancelled", attempt: 0, narration_revision: 0 }, { id: rows[1].id, status: "queued", attempt: 0, narration_revision: 1 }]);
+    expect(rows[1].execution_snapshot).toEqual({ ...f.execution, admission });
+    expect(await createCastDiscoveryJobRepository(pool, () => true).claim("worker")).toBeNull();
+  });
+
   it("serializes a campaign in source order, waits for a retry, then skips past a failed gap", async () => {
     const f = await fixture(2); await f.enqueue(1); await f.enqueue(0);
     const repo = createCastDiscoveryJobRepository(pool, () => true);

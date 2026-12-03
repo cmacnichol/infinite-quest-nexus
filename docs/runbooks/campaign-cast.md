@@ -48,7 +48,7 @@ Writes require `expectedCastRevision`, `expectedBoundary` (turn number and timel
 
 Create accepts a name, aliases, and a sparse profile. Edit supports name/aliases, `setOverrides`, `clearOverrides`, `pinned`, and `ignored`. Setting a field to an empty string deliberately overrides any discovered value; clearing that override restores the supported discovered value, or leaves the field unknown when none exists. Names are not identity keys, so two characters can share a name. There is no public delete operation.
 
-Detail returns observations, current overrides, identity-event evidence, automatic attachments, and `unresolvedCandidateIds`. Protagonist writes return `cast_protagonist_read_only` and the existing `editorDestination`; its profile authority stays in the existing protagonist system. Pin/ignore flags influence selection when the separate character-context gate is enabled.
+Detail returns observations, current overrides, identity-event evidence, automatic attachments, and `unresolvedCandidateIds`. Writes to the Starting Character (the protagonist) are refused with one of two codes, listed after the table below; its profile authority stays in the existing protagonist system. Pin/ignore flags influence selection when the separate character-context gate is enabled.
 
 | Response | Meaning |
 | --- | --- |
@@ -57,8 +57,27 @@ Detail returns observations, current overrides, identity-event evidence, automat
 | 409 `cast_generation_active` | Queued, active, or recoverable generation prevents an authority edit |
 | 409 `cast_idempotency_conflict` | Same key used with different input |
 | 422 `cast_invalid_request` | Invalid contract or fiction value |
-| 422 `cast_protagonist_read_only` | Use the existing protagonist editor |
+| 422 `cast_starting_character_fixed` | The Starting Character can never take this action. No `editorDestination` |
+| 422 `cast_protagonist_read_only` | Use the existing protagonist editor; carries `editorDestination` |
 | 503 `cast_editing_disabled` | Operator gate is off |
+
+**Starting Character refusals.** Two codes cover a refused write to the Starting Character, both HTTP 422:
+
+- `cast_starting_character_fixed`, with no `editorDestination`, for actions the Starting Character can never take:
+  - Remove and Restore;
+  - Merge on either side, including merge preview and a self-merge;
+  - promotion preview and Promote;
+  - a PATCH containing `ignored`, `name` or `aliases`, with or without other fields;
+  - an authored-profile request containing `ignored`, `name`, `aliases` or `resetIdentity`, with or without other fields.
+- `cast_protagonist_read_only`, with `editorDestination` pointing to `/api/v1/campaigns/{id}/character-profile`, for every other refused write:
+  - a PATCH of other fields;
+  - an authored-profile request of other fields;
+  - draft preview;
+  - observation decisions;
+  - detach;
+  - review detail accept and confirm.
+
+Compatibility window: `cast_protagonist_read_only` keeps its `editorDestination` through a compatibility window, then retires. The window starts with the release that first lets the Starting Character retract facts, undo State Edits, accept or confirm review items and undo Automatic matches. It ends one release after that release. No client reads either code today.
 
 ## History and portability
 
@@ -182,3 +201,49 @@ Importing an archive into R0 is itself a rollback boundary for that installation
 To roll back after such an import, restore a recovery set taken before the import and account for later writes; do not delete data to force a downgrade.
 
 **Rollback boundary.** No writer exists in R0. The first R1 writer is a rollback boundary: before enabling it, replace every API, worker and import node with R0 readers and verify none of the older images remain. Rolling deploys are not supported; see [Deployment and rollback](deployment.md#character-tracking-r0-reader-rollout-and-rollback).
+
+## Character editor redesign readers
+
+Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) ships readers only. No API, worker or UI path creates any of the values below, so a deployment that runs it behaves as before for every campaign. The one exception is an imported archive that already carries them.
+
+**Migration 0142.** `0142_campaign_character_matching` is additive. It adds `campaigns.character_matching` (text, nullable, CHECK `confident_v3` or `strict`; NULL means the installation decides) and `campaigns.non_character_rules` (jsonb array, NOT NULL, default `[]`). The values appear in the campaign summary and sync, and branch and transfer copy them. Nothing in this release sets them. Cast v7, the three new journal commands and the world `pointOfViewEligible` field are TypeScript schema changes with no migration.
+
+**Archive compatibility.** The readers accept these shapes:
+
+- Cast archive `formatVersion: 7` carries the `set_point_of_view_eligible`, `learn_alias` and `forget_alias` commands and the projection fields `pointOfViewEligible` and `learnedAliases`. The cast block stays at version 6 or lower when none of them is present.
+- Campaign Archive payload version 7 carries the matching setting and Non-character rules. The payload stays at version 6 or lower, byte for byte, when the setting is null and the rules are empty.
+- System Archive world rosters and character snapshots accept `pointOfViewEligible`. Campaign records accept `characterSettings.characterMatching` and `characterSettings.nonCharacterRules`, written only when non-default.
+- An older binary refuses these archives instead of dropping data. It rejects cast format v7 and campaign payload v7 as unsupported versions, and its strict System Archive schemas reject the new keys. A newer unknown version fails with the existing `*_version_unsupported` code.
+- Cast archive `formatVersion: 7` also carries these Starting Character shapes: an Automatic match attachment and its `detach`, `retract_observation` and `restore_observation` of its turn facts, and `pin`. `castArchiveNeedsV7` raises export to v7 when any appear. No live code path writes pin, retract or detach on the Starting Character yet; only imports and the existing discovery attachment can produce them.
+- Fixed export bug: before this release, a campaign holding an Automatic match on the Starting Character failed to export, because discovery publication wrote an attachment that validation refused. It now exports as cast archive v7 and re-imports to the same projection. Rolling back past this release to an older binary brings the failure back for every campaign with an Automatic match on the Starting Character, which live discovery keeps creating: that campaign's Campaign Archive export fails, and so does its owner's whole System Archive export.
+- The Starting Character is always a Point-of-View Candidate and its value is never stored, so a stored `set_point_of_view_eligible` for it is refused on import.
+
+**Held work after rollback.** After a rollback from a binary that writes these shapes to this reader binary, this binary never runs work frozen by the newer binary, and never fails it or charges it an attempt:
+
+- Cast discovery and history-scan jobs frozen with identity policy `confident_v3` (prompt `cast-discovery-prompt-v3`) stay `queued`. This binary does not claim them, and a later automatic job in the same campaign waits behind a held one so turns stay in order. Discovery itself refuses `confident_v3` with `cast_identity_policy_upgrade_required`. A held job runs once a binary that writes `confident_v3` is deployed again; to unblock the campaign sooner, cancel the scan.
+- A generation job parks as `recoverable` with error code `story_memory_policy_worker_incompatible` and the diagnostic `prompt_protocol_upgrade_required` when its frozen input has any of these:
+  - Story Memory protocol `story-v20-point-of-view`, which a newer binary always pairs with context policy `current-continuity-v10` or `current-continuity-v11`
+  - base identity `generation-base-v5`
+  - a `context_options.pointOfView` whose `characterId` is not null. A `pointOfView` of `{ "characterId": null }` with an older Story Memory protocol and base identity does not park the job; it runs.
+- A parked generation job does not run again, on this binary or on a newer one. Retry refuses `story_memory_policy_worker_incompatible` on every binary, and nothing re-runs a `recoverable` job automatically. Its input stays intact, but it blocks new turns, player settings updates and cast scans in its campaign until the player discards it. The only recovery is the diagnostic's own action, `discard_and_reenqueue`: discard the job and submit the turn again. A turn submitted again on this binary loses the Point-of-View Character the player chose.
+- This binary ignores a campaign's stored matching setting. A campaign set to `strict`, for example, gets the installation's identity policy for new discovery jobs, which may be `unique_name`. The stored value is kept and takes effect again once a binary that reads it is deployed.
+
+**Down migration.** The 0142 down migration raises `campaign matching settings in use` while any campaign has a non-NULL `character_matching` or a non-empty `non_character_rules`. Do not delete data to force a downgrade. Cast v7 journal commands live in the cast event journal and have no migration, so the down migration does not see them; restore a recovery set taken before the first writer instead.
+
+**Rollback boundaries.** No writer exists in this phase. Each of these phases ships the first writer of a shape listed above, and each is a rollback boundary:
+
+- Phase 4: world `pointOfViewEligible`.
+- Phase 5: cast `pointOfViewEligible`.
+- Phase 7a: `confident_v3` admissions, the per-campaign matching setting, Non-character rules and Learned aliases.
+- Phase 8: the Point-of-View job input, the new context policies, `story-v20-point-of-view` and `generation-base-v5`.
+
+Before enabling any of them, replace every API, worker and import node with a binary that has these readers and verify no older image remains. After one ships, roll back only by redeploying a binary that has these readers, never an older one. Rolling deploys are not supported; see [Deployment and rollback](deployment.md#character-editor-redesign-reader-rollout-and-rollback).
+
+Importing an archive into this binary is itself a rollback boundary for that installation when the archive carries any of the following, because an older binary cannot read them and down migration 0142 refuses while the settings are in use:
+
+- cast format v7 data: the three new journal commands, `pointOfViewEligible` or `learnedAliases`
+- cast format v7 Starting Character shapes: an Automatic match attachment and its `detach`, `retract_observation` and `restore_observation` of its facts, and `pin`
+- a non-default campaign matching setting or Non-character rules
+- a world roster or character snapshot `pointOfViewEligible`
+
+An older binary cannot parse v7 journal commands, so cast projection and generation for that campaign break. The Starting Character shapes fail differently. A binary older than this release still reads and projects them, so projection and generation keep working, but it cannot export them. That campaign's Campaign Archive export fails, and so does its owner's whole System Archive export, which exports every campaign's cast. To roll back after such an import, restore a recovery set taken before the import and account for later writes; do not delete data to force a downgrade.

@@ -23,6 +23,8 @@ const campaign = (
   characterTracking: null,
   autoFleshOutNewCharacters: false,
   autoPhotoNewCharacters: false,
+  characterMatching: null,
+  nonCharacterRules: [],
   selectedCharacterId: null,
   selectedCharacterName: options.selectedCharacterName ?? null,
   worldId: "00000000-0000-4000-8000-000000000101",

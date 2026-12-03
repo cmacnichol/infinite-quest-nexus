@@ -373,6 +373,7 @@ function projectWorldContent(value: unknown): Record<string, unknown> {
       campaignUse: character.campaignUse,
       startingCastDefault: character.startingCastDefault,
       alwaysInContext: character.alwaysInContext,
+      ...(typeof character.pointOfViewEligible === "boolean" ? { pointOfViewEligible: character.pointOfViewEligible } : {}),
       rpgStats: projectArray(character.rpgStats, ["id", "name", "value", "note"], "System Archive character RPG stats"),
       defaultTriggers: projectDefaultTriggers(character.defaultTriggers),
     };
@@ -727,11 +728,16 @@ const DOMAIN_SQL = {
                )
              ) || CASE
                WHEN campaign.character_tracking IS NOT NULL OR campaign.auto_flesh_out_new_characters OR campaign.auto_photo_new_characters
+                 OR campaign.character_matching IS NOT NULL OR campaign.non_character_rules <> '[]'::jsonb
                THEN jsonb_build_object('characterSettings',jsonb_build_object(
                  'characterTracking',campaign.character_tracking,
                  'autoFleshOutNewCharacters',campaign.auto_flesh_out_new_characters,
                  'autoPhotoNewCharacters',campaign.auto_photo_new_characters
-               ))
+               ) || CASE
+                 -- The matching keys are written only when non-default, so other records keep their bytes.
+                 WHEN campaign.character_matching IS NOT NULL OR campaign.non_character_rules <> '[]'::jsonb
+                 THEN jsonb_build_object('characterMatching',campaign.character_matching,'nonCharacterRules',campaign.non_character_rules)
+                 ELSE '{}'::jsonb END)
                ELSE '{}'::jsonb END
            ) AS envelope
       FROM campaigns campaign

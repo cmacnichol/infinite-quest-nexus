@@ -1,4 +1,4 @@
-import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, sha256Hex, z, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
+import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationPointOfViewInputSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, sha256Hex, z, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
 import { protectedFactSchema, protectedFactSourceCoverageSchema } from "./story-history-facts.js";
 export type { ReviewEvidenceReference } from "@infinite-quest/contracts";
@@ -40,7 +40,14 @@ export const generationBaseIdentityV4Schema = generationBaseIdentityV3ShapeSchem
   castFingerprint: hashSchema, castCoverageStartTurn: ordinalSchema.min(1).nullable(), castTrackedThroughTurn: ordinalSchema.nullable()
 }).strict().superRefine(requireRecentWindowFingerprint);
 export type GenerationBaseIdentityV4 = DeepReadonly<z.infer<typeof generationBaseIdentityV4Schema>>;
-export const generationBaseIdentitySchema = z.union([legacyGenerationBaseIdentitySchema, generationBaseIdentityV3Schema, generationBaseIdentityV4Schema]);
+/** Reader only: a newer binary writes V5; this binary parks such jobs and never captures one. */
+export const generationBaseIdentityV5Schema = generationBaseIdentityV3ShapeSchema.extend({
+  version: z.literal("generation-base-v5"), castRevision: ordinalSchema, castTimelineRevision: ordinalSchema,
+  castFingerprint: hashSchema, castCoverageStartTurn: ordinalSchema.min(1).nullable(), castTrackedThroughTurn: ordinalSchema.nullable(),
+  pointOfViewCharacterId: z.string().uuid().nullable(), pointOfViewProfileFingerprint: z.string()
+}).strict().superRefine(requireRecentWindowFingerprint);
+export type GenerationBaseIdentityV5 = DeepReadonly<z.infer<typeof generationBaseIdentityV5Schema>>;
+export const generationBaseIdentitySchema = z.union([legacyGenerationBaseIdentitySchema, generationBaseIdentityV3Schema, generationBaseIdentityV4Schema, generationBaseIdentityV5Schema]);
 export type GenerationBaseIdentity = DeepReadonly<z.infer<typeof generationBaseIdentitySchema>>;
 /** Historical rows remain legacy-shaped; only a stored v3 marker authorizes the new reader. */
 export function readGenerationBaseIdentity(value: unknown): GenerationBaseIdentity {
@@ -52,8 +59,29 @@ export function isGenerationBaseIdentityV3(value: GenerationBaseIdentity): value
 export function isGenerationBaseIdentityV4(value: GenerationBaseIdentity): value is GenerationBaseIdentityV4 {
   return "version" in value && value.version === "generation-base-v4";
 }
-export function hasGenerationCharacterAuthority(value: GenerationBaseIdentity): value is GenerationBaseIdentityV3 | GenerationBaseIdentityV4 {
-  return isGenerationBaseIdentityV3(value) || isGenerationBaseIdentityV4(value);
+export function isGenerationBaseIdentityV5(value: GenerationBaseIdentity): value is GenerationBaseIdentityV5 {
+  return "version" in value && value.version === "generation-base-v5";
+}
+export function hasGenerationCharacterAuthority(value: GenerationBaseIdentity): value is GenerationBaseIdentityV3 | GenerationBaseIdentityV4 | GenerationBaseIdentityV5 {
+  return isGenerationBaseIdentityV3(value) || isGenerationBaseIdentityV4(value) || isGenerationBaseIdentityV5(value);
+}
+/** Reads the frozen `context_options.pointOfView` job input; absent means none was frozen. */
+export function readFrozenGenerationPointOfView(contextOptions: unknown): { characterId: string | null } | null {
+  if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "pointOfView")) return null;
+  return generationPointOfViewInputSchema.parse((contextOptions as Record<string, unknown>).pointOfView);
+}
+/**
+ * A job frozen by a newer binary carries the point-of-view protocol, a V5
+ * base or a chosen point of view. This binary must hold it, never run it.
+ */
+export function generationJobNeedsNewerBinary(input: {
+  storyMemoryPolicy: StoryMemoryPolicySnapshot | null;
+  baseIdentity: GenerationBaseIdentity;
+  pointOfView: { characterId: string | null } | null;
+}): boolean {
+  return input.storyMemoryPolicy?.promptProtocol === POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION
+    || isGenerationBaseIdentityV5(input.baseIdentity)
+    || (input.pointOfView !== null && input.pointOfView.characterId !== null);
 }
 
 /** A stored history window may only be interpreted with its frozen policy. */

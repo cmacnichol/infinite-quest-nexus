@@ -3,9 +3,9 @@ import type { CharacterEditorContext, EditorValue } from "./editor-model.js";
 import { editorFieldsFor } from "./editor-fields.js";
 import type { ProfileFieldDescriptor } from "./profile-fields.js";
 import { subjectFromLegacyContext } from "./subject.js";
-export type EditorSectionId = "overview" | "identity" | "personality" | "appearance" | "situation" | "notes" | "mechanics" | "sources";
+export type EditorSectionId = "overview" | "identity" | "personality" | "appearance" | "situation" | "story" | "notes" | "mechanics" | "sources";
 export type EditorSectionSummary = { id: EditorSectionId; label: string; paths?: string[]; populated: number; errors: number; hasErrors?: boolean; detail: string };
-const labels: Record<EditorSectionId, string> = { overview: "Overview", identity: "Identity", personality: "Personality and voice", appearance: "Appearance", situation: "Current situation", notes: "History and notes", mechanics: "Mechanics", sources: "Sources and history" };
+const labels: Record<EditorSectionId, string> = { overview: "Overview", identity: "Identity", personality: "Personality and voice", appearance: "Appearance", situation: "Current situation", story: "Story", notes: "History and notes", mechanics: "Mechanics", sources: "Sources and history" };
 const sectionIds: Record<string, EditorSectionId> = { Identity: "identity", "Personality and voice": "personality", Appearance: "appearance", "Current situation": "situation", History: "notes", Mechanics: "mechanics" };
 const overview = new Set(["name", "story.role", "story.personality", "story.background"]);
 function fields(context: CharacterEditorContext): readonly ProfileFieldDescriptor[] {

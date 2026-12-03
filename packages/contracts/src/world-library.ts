@@ -92,12 +92,19 @@ export const playableCharacterSchema = z.object({
   campaignUse: z.enum(["playable", "supporting", "both"]).default("playable"),
   startingCastDefault: z.boolean().default(true),
   alwaysInContext: z.boolean().default(false),
+  /** Roster flag "Available as point of view". Absent means `campaignUse !== "supporting"` (ADR 0049). */
+  pointOfViewEligible: z.boolean().optional(),
   /** Reference photo asset (read-only in R0; frozen per world version). */
   photoAssetId: z.string().uuid().nullable().optional(),
   rpgStats: z.array(z.unknown()).max(MAX_CHARACTER_MECHANICS_ITEMS).default([]),
   defaultTriggers: z.array(z.unknown()).max(MAX_CHARACTER_MECHANICS_ITEMS).default([]),
   source: z.record(z.string(), z.unknown()).default({})
 }).passthrough();
+
+/** Whether a world roster entry is a Point-of-View Candidate: the stored flag, else derived from Character use. */
+export function worldPointOfViewEligible(entry: Partial<Pick<PlayableCharacter, "pointOfViewEligible" | "campaignUse">>): boolean {
+  return entry.pointOfViewEligible ?? entry.campaignUse !== "supporting";
+}
 
 export const worldOverviewSchema = z.object({
   title,

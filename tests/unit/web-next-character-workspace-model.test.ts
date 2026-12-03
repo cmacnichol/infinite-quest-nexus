@@ -33,7 +33,8 @@ describe("character workspace model", () => {
 
   it("does not use unknown retained profile fields as authored story", () => {
     const state = createCharacterWorkspaceState({ roster: [], method: "manual", candidate: completeCharacter({ profile: characterProfileSchema.parse({ story: { importedText: "retained" } }) }) });
-    expect(characterHandoffCandidate(state)).toBeNull();
+    // A name-only story is thin, not refused: it warns and still hands off.
+    expect(characterHandoffCandidate(state)).not.toBeNull();
     expect(state.candidate.profile?.story.importedText).toBe("retained");
   });
 
@@ -43,8 +44,11 @@ describe("character workspace model", () => {
     expect(state.candidate.characterText).toBe(candidate.characterText);
     expect(state.candidate.profile?.story.role).toBe("");
     expect(state.candidate.importedExtension).toEqual({ keep: true });
-    expect(validateCharacterStage(state, "story").issues).toContainEqual(expect.objectContaining({ path: "candidate.profile.story.role", severity: "error" }));
-    expect(characterHandoffCandidate(state)).toBeNull();
+    // Legacy guidance text means the character is not name-only, so there is no thin warning.
+    expect(validateCharacterStage(state, "story").issues).not.toContainEqual(expect.objectContaining({ path: "candidate.profile.story.role" }));
+    const nameOnly = editCharacterCandidate(state, ["characterText"], "");
+    expect(validateCharacterStage(nameOnly, "story").issues).toContainEqual(expect.objectContaining({ path: "candidate.profile.story.role", severity: "warning" }));
+    expect(characterHandoffCandidate(state)).not.toBeNull();
   });
 
   it("accepts structured story without requiring or populating legacy source text", () => {
@@ -141,10 +145,10 @@ describe("character workspace model", () => {
 
     expect(validateCharacterStage(state, "identity").issues).toEqual([
       expect.objectContaining({ path: "candidate.id", severity: "error", message: "Character ID must be unique in this world draft." }),
-      expect.objectContaining({ path: "candidate.name", severity: "warning", message: "Another character already uses this name." })
+      expect.objectContaining({ path: "candidate.name", severity: "error", message: "Another character is already called MARA" })
     ]);
     expect(validateCharacterStage(state, "story").issues).toEqual([
-      expect.objectContaining({ path: "candidate.profile.story.role", severity: "error", message: "Add at least one structured story detail." })
+      expect.objectContaining({ path: "candidate.profile.story.role", severity: "warning", message: "Only a name so far. Add a story detail when you can; a name is enough to save." })
     ]);
 
     const longName = editCharacterCandidate(state, ["name"], "n".repeat(201));
@@ -263,7 +267,8 @@ describe("character workspace model", () => {
     state = editCharacterCandidate(state, ["name"], "Mara");
     state = setCharacterStage(state, "story");
     expect(state.stage).toBe("story");
-    expect(setCharacterStage(state, "appearance").stage).toBe("story");
+    expect(setCharacterStage(state, "appearance").stage).toBe("appearance");
+    state = setCharacterStage(state, "story");
 
     state = editCharacterCandidate(state, ["profile", "story", "role"], "Guide");
     state = setCharacterStage(state, "appearance");
@@ -284,7 +289,7 @@ describe("character workspace model", () => {
 
   it("summarizes factual counts, readiness, and warnings", () => {
     const state = createCharacterWorkspaceState({
-      roster: [completeCharacter({ id: "other", name: "MARA" })],
+      roster: [completeCharacter({ id: "other", name: "Other" })],
       method: "manual",
       candidate: completeCharacter({
         profile: {
@@ -308,7 +313,7 @@ describe("character workspace model", () => {
     expect(characterReview(state)).toMatchObject({
       provenance: "manual",
       ready: true,
-      warningCount: 1,
+      warningCount: 0,
       counts: {
         aliases: 1,
         completedStoryFields: 2,
@@ -337,6 +342,8 @@ describe("character workspace model", () => {
       candidate: completeCharacter({ id: " trusted-character " })
     });
     expect(characterHandoffCandidate(duplicate)).toBeNull();
-    expect(characterHandoffCandidate(editCharacterCandidate(valid, ["profile", "story", "role"], "   "))).toBeNull();
+    expect(characterHandoffCandidate(editCharacterCandidate(valid, ["profile", "story", "role"], "   "))).not.toBeNull();
+    const sameName = createCharacterWorkspaceState({ roster: [completeCharacter({ id: "other", name: "mara" })], method: "manual", candidate: completeCharacter({ name: "MARA" }) });
+    expect(characterHandoffCandidate(sameName)).toBeNull();
   });
 });

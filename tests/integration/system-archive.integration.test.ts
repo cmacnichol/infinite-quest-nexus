@@ -64,6 +64,8 @@ import {
 } from "../../services/api/src/system-import-gate.js";
 import { workerMemoryApplication } from "../helpers/memory-applications.js";
 import { castArchiveLifecycle, invalidCastArchiveSequences } from "../fixtures/cast-archive-lifecycle.js";
+import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
+import type { PortableCampaignCast } from "../../packages/contracts/src/campaign-cast.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -610,7 +612,7 @@ integration("deterministic owner-wide System Archive export", () => {
     const originalConversionWorld = (await pool.query<{ content: Record<string, unknown> }>("SELECT content FROM world_versions WHERE id=$1", [worldVersionId])).rows[0]!.content;
     const conversionWorld = structuredClone(originalConversionWorld);
     conversionWorld.playableCharacters = [...(conversionWorld.playableCharacters as unknown[]), { id: "roundtrip-character", name: "New Name", characterText: "Guide", campaignUse: "supporting", startingCastDefault: false,
-      alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: { type: "world-entity", entityId: "roundtrip-entity" } }];
+      alwaysInContext: false, pointOfViewEligible: false, rpgStats: [], defaultTriggers: [], source: { type: "world-entity", entityId: "roundtrip-entity" } }];
     conversionWorld.entities = [{ id: "roundtrip-entity", name: "Old Name", kind: "npc", description: "Guide", tags: [], facts: [], linkedCharacterId: "roundtrip-character" }];
     await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(conversionWorld)]);
     const exported = await exportArchive();
@@ -1129,6 +1131,39 @@ integration("deterministic owner-wide System Archive export", () => {
         worldVersionId,
         JSON.stringify(original.rows[0]!.content),
       ]);
+    }
+  });
+
+  it("exports world pointOfViewEligible only when stored, so worlds without it export unchanged", async () => {
+    const original = await pool.query<{ content: Record<string, unknown> }>("SELECT content FROM world_versions WHERE id=$1", [worldVersionId]);
+    const content = structuredClone(original.rows[0]!.content);
+    const base = { characterText: "Guide", campaignUse: "supporting", startingCastDefault: false, alwaysInContext: false, rpgStats: [], defaultTriggers: [] };
+    const readRoster = async (inspect = false) => {
+      const exported = await exportArchive();
+      if (inspect) await expect(withStagedArchive(exported.bytes, limits,
+        (staged) => inspectSystemArchiveForPreview(staged, limits))).resolves.toMatchObject({ recordsByDomain: { "world-versions": 1 } });
+      const { zip } = await archiveText(exported.bytes);
+      const records = (await Promise.all(Object.values(zip.files)
+        .filter((entry) => entry.name.startsWith("records/world-versions/") && !entry.dir)
+        .map((entry) => entry.async("string"))))
+        .flatMap((entry) => entry.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as {
+          sourceId: string; record: { content: { playableCharacters: Record<string, unknown>[] } };
+        }));
+      return records.find((record) => record.sourceId === worldVersionId)!.record.content.playableCharacters;
+    };
+    try {
+      content.playableCharacters = [{ ...base, id: "pov-absent", name: "Absent" }];
+      await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(content)]);
+      for (const character of await readRoster()) expect(character).not.toHaveProperty("pointOfViewEligible");
+      content.playableCharacters = [{ ...base, id: "pov-absent", name: "Absent" }, { ...base, id: "pov-false", name: "False", pointOfViewEligible: false },
+        { ...base, id: "pov-true", name: "True", pointOfViewEligible: true }];
+      await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(content)]);
+      const roster = new Map((await readRoster(true)).map((character) => [character.id, character]));
+      expect(roster.get("pov-absent")).not.toHaveProperty("pointOfViewEligible");
+      expect(roster.get("pov-false")).toMatchObject({ pointOfViewEligible: false });
+      expect(roster.get("pov-true")).toMatchObject({ pointOfViewEligible: true });
+    } finally {
+      await pool.query("UPDATE world_versions SET content=$2::jsonb WHERE id=$1", [worldVersionId, JSON.stringify(original.rows[0]!.content)]);
     }
   });
 
@@ -2449,6 +2484,55 @@ integration("deterministic owner-wide System Archive export", () => {
       }
     },
   );
+
+  it("round-trips v7 commands through a System Archive", async () => {
+    const zip = await JSZip.loadAsync(productionImportArchive().bytes);
+    const manifest = JSON.parse(await zip.file("manifest.json")!.async("string")) as MutableSystemManifest;
+    const fixtureRecords: SystemRecordEnvelope[] = [];
+    for (const upstream of SYSTEM_ARCHIVE_DOMAINS.filter(domain => domain !== "illustrations")) {
+      for (const shard of manifest.entries.filter(item => item.path.startsWith(`records/${upstream}/`))) {
+        const lines = (await zip.file(shard.path)!.async("string")).trim().split("\n").filter(Boolean);
+        fixtureRecords.push(...lines.map(line => JSON.parse(line)));
+      }
+    }
+    const campaignRecord = fixtureRecords.find(record => record.domain === "campaigns" && record.sourceId === campaignId)!;
+    if (campaignRecord.domain !== "campaigns") throw new Error("Expected the fixture campaign record.");
+    const mara = randomUUID();
+    const cast: PortableCampaignCast = { formatVersion: 7, revision: 2,
+      characters: [{ id: mara, origin: { kind: "manual" }, firstObservedTurn: 1 }],
+      events: [
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 1, commands: [{ characterId: mara, command: { kind: "create", name: "Mara", aliases: [], origin: { kind: "manual" } } }] },
+        { id: randomUUID(), effectiveTurnNumber: 1, revision: 2, commands: [
+          { command: { kind: "set_point_of_view_eligible", characterId: mara, value: true } },
+          { command: { kind: "learn_alias", characterId: mara, alias: "Red Hood", turnNumber: 1 } },
+          { command: { kind: "learn_alias", characterId: mara, alias: "The Widow", turnNumber: 1 } },
+          { command: { kind: "forget_alias", characterId: mara, alias: "The Widow" } }
+        ] }
+      ] };
+    campaignRecord.record.cast = cast;
+    const owner = { ownerUserId };
+    const restore = async (records: SystemRecordEnvelope[]) => {
+      await pool.query("TRUNCATE TABLE worlds,provider_profiles,prompt_template_overrides,imports,activity_events RESTART IDENTITY CASCADE");
+      await pool.query("DELETE FROM system_archive_jobs");
+      await pool.query("DELETE FROM system_archive_uploads");
+      const imports = createPostgresSystemArchiveImportRepository(pool);
+      const destination = await imports.destinationFingerprint(owner, {});
+      await imports.withAtomicImport(owner, { destination, ignore: {} }, tx => tx.insertLogicalDomains(records));
+      const person = (await createPostgresCampaignCastRepository(pool).current({ ownerUserId, campaignId })).characters.find(item => item.name === "Mara")!;
+      expect(person.id).not.toBe(mara);
+      expect(person).toMatchObject({ pointOfViewEligible: true, learnedAliases: [{ alias: "Red Hood", learnedFromTurn: 1 }] });
+    };
+    // Place the cast in the source installation, then export it through the System Archive projection.
+    await restore(fixtureRecords);
+    const exported: SystemRecordEnvelope[] = [];
+    await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot(owner, async (snapshot) => {
+      for (const domain of SYSTEM_ARCHIVE_DOMAINS.filter(domain => domain !== "illustrations")) for await (const record of snapshot.streamDomain(domain)) exported.push(record);
+    });
+    const exportedCampaign = exported.find(record => record.domain === "campaigns" && record.sourceId === campaignId)!;
+    expect(exportedCampaign.record).toHaveProperty("cast.formatVersion", 7);
+    expect(JSON.stringify(exportedCampaign.record)).toContain("\"learn_alias\"");
+    await restore(exported);
+  });
 
   it("restores global and campaign prompt overrides with the same key without collapsing scope", async () => {
     await pool.query("TRUNCATE TABLE worlds,provider_profiles,prompt_template_overrides,imports,activity_events RESTART IDENTITY CASCADE");
@@ -5095,6 +5179,9 @@ integration("deterministic owner-wide System Archive export", () => {
         )).resolves.toMatchObject({ rows: [{ count: "1" }] });
         const converted = await pool.query<{ content: { playableCharacters: unknown[]; entities: unknown[] } }>("SELECT content FROM world_versions WHERE id=$1", [worldVersionId]);
         expect(converted.rows[0]!.content.playableCharacters).toContainEqual(expect.objectContaining({ id: "roundtrip-character", source: { type: "world-entity", entityId: "roundtrip-entity" } }));
+        const importedRoster = converted.rows[0]!.content.playableCharacters as Record<string, unknown>[];
+        expect(importedRoster.find((character) => character.id === "roundtrip-character")).toMatchObject({ pointOfViewEligible: false });
+        for (const character of importedRoster.filter((candidate) => candidate.id !== "roundtrip-character")) expect(character).not.toHaveProperty("pointOfViewEligible");
         expect(converted.rows[0]!.content.entities[0]).toMatchObject({ id: "roundtrip-entity", linkedCharacterId: "roundtrip-character" });
         await expect(pool.query<{ enabled: boolean; health_status: string; encrypted_api_key: string | null }>(
           "SELECT enabled,health_status,encrypted_api_key FROM provider_profiles",

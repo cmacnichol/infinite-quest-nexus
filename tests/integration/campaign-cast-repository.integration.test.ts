@@ -77,7 +77,7 @@ integration("campaign cast PostgreSQL foundation", () => {
     expect(afterReplace).toMatchObject({ id: result.characterId, campaignUse: "both", rpgStats: [{ name: "Strength", value: 3 }], profile: { story: { goals: "" } } });
     await expect(repo.promotionPreview!(f.scope, created.character.id, randomUUID())).rejects.toMatchObject({ code: "cast_world_character_unavailable" });
     const protagonist = (await repo.current(f.scope)).characters.find(item => item.origin.kind === "protagonist")!;
-    await expect(repo.promotionPreview!(f.scope, protagonist.id, worldId)).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+    await expect(repo.promotionPreview!(f.scope, protagonist.id, worldId)).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
     await pool.query("UPDATE worlds SET status='archived' WHERE id=$1", [worldId]);
     await expect(repo.promotionPreview!(f.scope, created.character.id, worldId)).rejects.toMatchObject({ code: "cast_world_character_unavailable" });
     await expect(createPostgresCampaignCastRepository(pool, { editingEnabled: true }).promotionPreview!(f.scope, created.character.id, worldId)).rejects.toMatchObject({ code: "cast_lifecycle_disabled" });

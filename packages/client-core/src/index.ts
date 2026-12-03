@@ -100,7 +100,7 @@ export type {
 export * from "./campaign-cast-editor.js";
 export { createEditSession } from "./edit-session.js";
 export type { EditSession } from "./edit-session.js";
-export { buildCampaignCreateRequest, createCampaignCreationDraft } from "./campaign-creation-draft.js";
+export { buildCampaignCreateRequest, createCampaignCreationDraft, defaultStartingCastTick, STARTING_CAST_DEFAULT_LIMIT } from "./campaign-creation-draft.js";
 export type {
   CampaignCreationDraft,
   CampaignCreationUserSettings,
@@ -196,3 +196,4 @@ export * from "./characters/authoring-presentation.js";
 export * from "./characters/roster-presentation.js";
 export * from "./characters/sheet-changes.js";
 export * from "./characters/section-refine.js";
+export * from "./characters/world-roster.js";

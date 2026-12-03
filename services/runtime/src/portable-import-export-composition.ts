@@ -845,7 +845,7 @@ async function campaignZip(
         || !portableAcceptedGenerationPolicyProvenanceSchema.safeParse(recordValue(turn).portableAcceptedGenerationPolicyProvenance).success)) {
       throw new Error("archive_format_invalid");
     }
-    // Optional character settings: absent keys import as null/false, an unknown value is refused.
+    // Optional character settings: absent keys import as null/false/[], an unknown value is refused.
     try { parsePortableCampaignCharacterSettings(settings); } catch { throw new Error("archive_format_invalid"); }
   }
   // A pre-R0 reader cannot see these fields, so they may appear only under the payload version that declares them.

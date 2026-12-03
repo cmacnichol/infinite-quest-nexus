@@ -126,28 +126,63 @@ describe("Character Workspace page", () => {
       }
     }
   });
-  it("edits character use and supporting context flags on Identity", () => {
+  it("replaces Character use with Can start as and story placement, showing the notes", () => {
     const { document, window, root } = fixture();
     const sessionStore = store(session(generatedCharacter));
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate: vi.fn() });
     click(document, '[data-character-stage="method"]');
-    expect(document.querySelector('[data-character-use]')).toBeNull();
+    expect(document.querySelector("[data-character-placement]")).toBeNull();
     click(document, '[data-character-stage="identity"]');
-    const use = document.querySelector<HTMLSelectElement>('[data-character-use]')!;
-    expect(use.value).toBe("playable");
-    expect(document.querySelector('[data-character-starting-cast]')?.parentElement?.parentElement?.hasAttribute('hidden')).toBe(true);
-    use.querySelector('option[value="both"]')!.setAttribute("selected", ""); use.dispatchEvent(new window.Event("change", { bubbles: true }));
-    const starting = document.querySelector<HTMLInputElement>('[data-character-starting-cast]')!;
-    const context = document.querySelector<HTMLInputElement>('[data-character-always-context]')!;
-    expect(starting.checked).toBe(true); expect(context.checked).toBe(false);
-    starting.checked = false; starting.dispatchEvent(new window.Event("change", { bubbles: true }));
+    expect(document.querySelector("[data-character-use]")).toBeNull();
+    expect(document.querySelector("[data-character-starting-cast]")).toBeNull();
+    const placement = document.querySelector("[data-character-placement]")!;
+    expect(placement.textContent).toContain("Can start as");
+    expect(placement.textContent).toContain("Starts in the story");
+    expect(placement.textContent).toContain("Available to the story");
+    expect(placement.textContent).not.toMatch(/main character|Character use/iu);
+    const canStartAs = () => document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
+    const radio = (value: string) => document.querySelector<HTMLInputElement>(`[data-character-story][value="${value}"]`)!;
+    const notes = () => document.querySelector("[data-character-placement-notes]")!.textContent;
+    const choose = (value: string) => {
+      for (const option of document.querySelectorAll<HTMLInputElement>("[data-character-story]")) option.checked = option.value === value;
+      radio(value).dispatchEvent(new window.Event("change", { bubbles: true }));
+    };
+    // A Playable character is in Can start as only; it cannot leave its last list.
+    expect(canStartAs().checked).toBe(true);
+    expect(radio("none").checked).toBe(true);
+    expect(radio("none").disabled).toBe(false);
+    expect(canStartAs().disabled).toBe(true);
+    expect(notes()).toBe("");
+    choose("starts");
+    expect(notes()).toBe("Ticked by default in a new campaign's starting cast.");
+    expect(canStartAs().disabled).toBe(false);
+    expect(radio("none").disabled).toBe(false);
+    choose("available");
+    expect(notes()).toBe("Offered, unticked, in a new campaign's starting cast.");
+    canStartAs().checked = false; canStartAs().dispatchEvent(new window.Event("change", { bubbles: true }));
+    expect(notes()).toContain("No longer offered as a Starting Character. Its mechanics are kept but hidden.");
+    expect(radio("none").disabled).toBe(true);
+    expect(document.querySelector('[data-character-stage="mechanics"]')?.hasAttribute("hidden")).toBe(true);
+    // The supporting flag stays editable once the character is in the story.
+    const context = document.querySelector<HTMLInputElement>("[data-character-always-context]")!;
     context.checked = true; context.dispatchEvent(new window.Event("change", { bubbles: true }));
-    const updatedUse = document.querySelector<HTMLSelectElement>('[data-character-use]')!;
-    updatedUse.querySelectorAll("option[selected]").forEach((option) => option.removeAttribute("selected"));
-    updatedUse.querySelector('option[value="supporting"]')!.setAttribute("selected", ""); updatedUse.dispatchEvent(new window.Event("change", { bubbles: true }));
-    expect(document.querySelector('[data-character-stage="mechanics"]')?.hasAttribute('hidden')).toBe(true);
     click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
     expect(sessionStore.complete.mock.calls[0]?.[2].candidate).toMatchObject({ campaignUse: "supporting", startingCastDefault: false, alwaysInContext: true });
+  });
+
+  it("keeps a Both character's mechanics when it leaves Can start as and returns", () => {
+    const { document, window, root } = fixture();
+    const both = { ...generatedCharacter, campaignUse: "both" as const, startingCastDefault: false };
+    const sessionStore = store(session(both));
+    mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate: vi.fn() });
+    click(document, '[data-character-stage="identity"]');
+    const canStartAs = document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
+    expect(canStartAs.checked).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('[data-character-story][value="available"]')!.checked).toBe(true);
+    canStartAs.checked = false; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
+    canStartAs.checked = true; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
+    click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
+    expect(sessionStore.complete.mock.calls[0]?.[2].candidate).toMatchObject({ campaignUse: "both", startingCastDefault: false, rpgStats: both.rpgStats, defaultTriggers: both.defaultTriggers });
   });
 
   it("opens an existing character on Review with unlocked stages and edit-specific Method copy", () => {
@@ -160,13 +195,19 @@ describe("Character Workspace page", () => {
     expect(root.textContent).toContain("Describe changes and generate a replacement draft for review, or return to Review.");
   });
 
-  it("focuses the missing story field when accepting an incomplete existing character", () => {
+  it("focuses the missing name field when accepting an incomplete existing character", () => {
+    const { document, root } = fixture();
+    const candidate = { ...generatedCharacter, name: "" };
+    mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(session(candidate)) });
+    click(document, '[data-action="accept-character"]');
+    expect(document.activeElement).toBe(document.querySelector('[name="candidate.name"]'));
+  });
+
+  it("lets a name-only character be accepted and shows the duplicate-name refusal as an error", () => {
     const { document, root } = fixture();
     const candidate = { ...generatedCharacter, profile: { ...generatedCharacter.profile!, story: { ...generatedCharacter.profile!.story, role: "", personality: "" } } };
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(session(candidate)) });
-    expect(document.querySelector("[data-character-review]")?.textContent).toContain("story");
-    click(document, '[data-action="accept-character"]');
-    expect(document.activeElement).toBe(document.querySelector('[name="candidate.profile.story.role"]'));
+    expect(document.querySelector('[data-character-review-error-path="candidate.profile.story.role"]')).toBeNull();
   });
 
   it("opens optional story details when validation targets a hidden field", () => {
@@ -630,18 +671,18 @@ describe("Character Workspace page", () => {
     expect(document.querySelectorAll("[data-character-review-readiness] li")).toHaveLength(6);
     expect(document.querySelector<HTMLButtonElement>('[data-action="accept-character"]')?.textContent).toBe("Update world draft");
 
-    click(document, '[data-character-stage="story"]');
-    input(document, window, '[name="candidate.profile.story.role"]', "");
+    click(document, '[data-character-stage="identity"]');
+    input(document, window, '[name="candidate.name"]', "");
     click(document, '[data-character-stage="review"]');
-    const errorLink = document.querySelector<HTMLAnchorElement>('[data-character-review-error-path="candidate.profile.story.role"]');
-    expect(errorLink?.textContent).toContain("Add at least one structured story detail");
+    const errorLink = document.querySelector<HTMLAnchorElement>('[data-character-review-error-path="candidate.name"]');
+    expect(errorLink?.textContent).toContain("Character name is required");
     errorLink?.click();
-    expect(document.activeElement).toBe(document.querySelector('[name="candidate.profile.story.role"]'));
-    expect(document.querySelector('[name="candidate.profile.story.role"]')?.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(document.querySelector('[name="candidate.name"]'));
+    expect(document.querySelector('[name="candidate.name"]')?.getAttribute("aria-invalid")).toBe("true");
 
     click(document, '[data-character-stage="review"]');
     click(document, '[data-action="accept-character"]');
-    expect(document.activeElement).toBe(document.querySelector('[name="candidate.profile.story.role"]'));
+    expect(document.activeElement).toBe(document.querySelector('[name="candidate.name"]'));
 
     const createFixture = fixture();
     const createSession = session(generatedCharacter);
@@ -720,10 +761,10 @@ describe("durable character recovery", () => {
       click(document, '[data-action="review-character-job"]');
       click(document, '[data-character-stage="identity"]');
       input(document, window, '[name="candidate.name"]', "Edited name");
-      const use = document.querySelector<HTMLSelectElement>('[data-character-use]')!;
-      use.querySelectorAll("option[selected]").forEach((option) => option.removeAttribute("selected"));
-      use.querySelector('option[value="supporting"]')!.setAttribute("selected", "");
-      use.dispatchEvent(new window.Event("change", { bubbles: true }));
+      const starts = document.querySelector<HTMLInputElement>('[data-character-story][value="starts"]')!;
+      starts.checked = true; starts.dispatchEvent(new window.Event("change", { bubbles: true }));
+      const canStartAs = document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
+      canStartAs.checked = false; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
       expect(root.textContent).toContain("Saved proposals remain available. Supporting generation uses a local preview.");
       click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
       expect(sessionStore.complete.mock.calls[0]?.[2].candidate).toMatchObject({ name: "Edited name", campaignUse: "supporting" });

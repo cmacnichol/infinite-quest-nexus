@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import sharp from "sharp";
 import type { ArchiveEntry, ArchiveManifest } from "../../../packages/contracts/src/archives.js";
-import { campaignPayloadCarriesCharacterTracking, canonicalArchiveJson, CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION } from "../../../packages/contracts/src/archives.js";
+import {
+  campaignPayloadCarriesCharacterTracking, campaignPayloadCarriesMatchingSettings, canonicalArchiveJson,
+  CHARACTER_MATCHING_CAMPAIGN_PAYLOAD_VERSION, CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION
+} from "../../../packages/contracts/src/archives.js";
+import { campaignMatchingSettingsAreNonDefault } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { calculateContentFingerprint } from "../../../packages/contracts/src/archives-node.js";
 import {
   canonicalizeWorldContent,
@@ -98,6 +102,10 @@ function legacyPayload(snapshot: CampaignArchiveExportSnapshot, exportedAt: stri
   const { character: _storedCharacter, ...worldWithoutStoredCharacter } = sourceWorld as Record<string, unknown>;
   const profile = row.character_profile as Record<string, unknown> | null;
   const selectedCharacterText = characterLegacyText(row.character_profile, row.character_snapshot);
+  const matching = {
+    characterMatching: (row.character_matching ?? null) as string | null,
+    nonCharacterRules: (Array.isArray(row.non_character_rules) ? row.non_character_rules : []) as string[],
+  };
   return sanitizePortableValue({
     format: "infinite-quest-campaign",
     formatVersion: 5,
@@ -128,6 +136,7 @@ function legacyPayload(snapshot: CampaignArchiveExportSnapshot, exportedAt: stri
         autoFleshOutNewCharacters: row.auto_flesh_out_new_characters === true,
         autoPhotoNewCharacters: row.auto_photo_new_characters === true,
       } : {}),
+      ...(campaignMatchingSettingsAreNonDefault(matching) ? matching : {}),
     },
     turns: snapshot.turns.map((turn) => ({
       id: turn.id, turnNumber: turn.turn_number, action: turn.action,
@@ -178,8 +187,11 @@ export function campaignArchivePayloads(snapshot: CampaignArchiveExportSnapshot)
 
 function payloads(snapshot: CampaignArchiveExportSnapshot) {
   const legacy = legacyPayload(snapshot, String(iso(snapshot.campaign.updated_at)));
-  // Character tracking data needs a reader that knows it; without such data the payload stays version 5 byte for byte.
-  if (campaignPayloadCarriesCharacterTracking({ ...legacy, archiveRecords: snapshot.castPhotos ? { castPhotos: snapshot.castPhotos } : {} })) {
+  // Character tracking data and matching settings need a reader that knows them; without such data the payload stays
+  // version 5 byte for byte, and without matching settings it stays at most version 6.
+  if (campaignPayloadCarriesMatchingSettings(legacy)) {
+    legacy.formatVersion = CHARACTER_MATCHING_CAMPAIGN_PAYLOAD_VERSION;
+  } else if (campaignPayloadCarriesCharacterTracking({ ...legacy, archiveRecords: snapshot.castPhotos ? { castPhotos: snapshot.castPhotos } : {} })) {
     legacy.formatVersion = CHARACTER_TRACKING_CAMPAIGN_PAYLOAD_VERSION;
   }
   const content = portableWorldContent(snapshot.campaign.content);

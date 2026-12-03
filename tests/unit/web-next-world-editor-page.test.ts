@@ -12,6 +12,7 @@ import {
   type WorldCoverAssetResponse,
   type WorldDraftSaveResponse
 } from "../../apps/web-next/src/world-editor-api.js";
+import { applyWorldEditorCharacterResult } from "../../apps/web-next/src/world-editor-character-workspace.js";
 import { mountWorldEditorPage } from "../../apps/web-next/src/world-editor-page.js";
 
 const worldId = "22222222-2222-4222-8222-222222222222";
@@ -62,6 +63,15 @@ function reviewedCharacter(id: string, name: string, extra: Record<string, unkno
     source: {},
     ...extra
   };
+}
+
+function openMenus(document: Document): number {
+  return document.querySelectorAll("[data-roster-menu]:not([hidden])").length;
+}
+
+function addCharacter(document: Document, list = "canStartAs", option = "blank") {
+  if (document.querySelector<HTMLElement>(`[data-roster-menu="${list}"]`)?.hidden !== false) document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)?.click();
+  document.querySelector<HTMLButtonElement>(`[data-action="roster-add-option"][data-roster-list="${list}"][data-add-option="${option}"]`)?.click();
 }
 
 function handoffStore() {
@@ -1435,7 +1445,7 @@ describe("World Editor Overview page", () => {
     premise.dispatchEvent(new window.Event("input", { bubbles: true }));
     document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
 
-    document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+    addCharacter(document);
 
     const session = handoff.sessions.get("editor-handoff-1");
     expect(session).toMatchObject({
@@ -1503,7 +1513,7 @@ describe("World Editor Overview page", () => {
     premise.value = "Unsaved before the production navigation.";
     premise.dispatchEvent(new fixture.window.Event("input", { bubbles: true }));
     fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-    fixture.document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+    addCharacter(fixture.document);
     const session = handoff.sessions.get("editor-handoff-1");
     if (!session) throw new Error("Remount handoff missing.");
     expect(pointer.store.write).toHaveBeenCalledWith(worldId, {
@@ -1575,7 +1585,7 @@ describe("World Editor Overview page", () => {
     premise.value = "Unsaved before cancellation.";
     premise.dispatchEvent(new fixture.window.Event("input", { bubbles: true }));
     fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-    fixture.document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+    addCharacter(fixture.document);
     const session = handoff.sessions.get("editor-handoff-1");
     if (!session) throw new Error("Cancellation handoff missing.");
     first.dispose();
@@ -1704,7 +1714,7 @@ describe("World Editor Overview page", () => {
       });
       await settle();
       document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-      document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+      addCharacter(document);
       const session = handoff.sessions.get("editor-handoff-1");
       if (!session) throw new Error(`${outcome} handoff missing.`);
       if (outcome === "cancelled") {
@@ -1741,7 +1751,7 @@ describe("World Editor Overview page", () => {
     });
     await settle();
     document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-    document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+    addCharacter(document);
     const session = handoff.sessions.get("editor-handoff-1");
     if (!session) throw new Error("Malformed-result handoff missing.");
     handoff.invalidateResult(session.key);
@@ -1901,4 +1911,209 @@ it("P28 preserves editor changes made while a successful character apply respons
     await vi.waitFor(() => expect(root.textContent).toContain("Your local edits are still on this page"));
     expect(title.value).toBe("Typed during apply"); expect(load).toHaveBeenCalledOnce();
   } finally { mounted.dispose(); }
+});
+
+describe("world editor roster lists", () => {
+  const rosterDraft = () => ({
+    ...structuredClone(draft),
+    playableCharacters: [
+      reviewedCharacter("hero", "Hero", { campaignUse: "playable" }),
+      reviewedCharacter("ally", "Ally", { campaignUse: "both", startingCastDefault: true }),
+      reviewedCharacter("seer", "Seer", { campaignUse: "both", startingCastDefault: false }),
+      reviewedCharacter("guard", "Guard", { campaignUse: "supporting", startingCastDefault: true }),
+      reviewedCharacter("cook", "Cook", { campaignUse: "supporting", startingCastDefault: false }),
+      { id: "bare", name: "Bare", campaignUse: "playable", rpgStats: [], defaultTriggers: [], source: {}, characterText: "" }
+    ]
+  }) as EditableWorldDraft;
+
+  async function mountRoster(content: EditableWorldDraft = rosterDraft()) {
+    const fixture = editorFixture();
+    const handoff = handoffStore();
+    const navigate = vi.fn();
+    mountWorldEditorPage(fixture.root, worldId, {
+      loadWorld: vi.fn().mockResolvedValue({ ...world, draftContent: content }),
+      characterSessionStore: handoff.store,
+      characterWorkflowIdFactory: () => "roster-workflow",
+      navigate
+    });
+    await settle();
+    fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
+    return { ...fixture, handoff, navigate };
+  }
+
+  const names = (document: Document, list: string) =>
+    [...document.querySelectorAll(`[data-roster-list="${list}"] [data-collection-row] button`)].map((node) => node.textContent?.trim());
+
+  it("renders the three character lists from the roster", async () => {
+    const { document } = await mountRoster();
+    const headings = [...document.querySelectorAll("[data-roster-heading]")].map((node) => node.textContent);
+    expect(headings).toEqual(["Can start as (4)", "Starts in the story (2)", "Available to the story (2)"]);
+    expect(names(document, "canStartAs")).toEqual(["Hero", "Ally Both", "Seer Both", "Bare Only a name so far"]);
+    expect(names(document, "startsInStory")).toEqual(["Ally Both", "Guard"]);
+    expect(names(document, "availableToStory")).toEqual(["Seer Both", "Cook"]);
+    expect(document.querySelector('details[data-roster-list="availableToStory"]')?.hasAttribute("open")).toBe(false);
+    expect(document.querySelector("[data-collection-list]")?.textContent).not.toMatch(/main character/iu);
+  });
+
+  it("hands off each Add with its list preset and method", async () => {
+    const cases = [
+      ["canStartAs", "blank", { campaignUse: "playable", startingCastDefault: true }, "manual"],
+      ["startsInStory", "concept", { campaignUse: "supporting", startingCastDefault: true }, "ai"],
+      ["availableToStory", "blank", { campaignUse: "supporting", startingCastDefault: false }, "manual"]
+    ] as const;
+    for (const [list, option, preset, method] of cases) {
+      const { document, handoff, navigate } = await mountRoster();
+      document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)?.click();
+      const offered = [...document.querySelectorAll(`[data-roster-menu="${list}"] [role="menuitem"]`)].map((node) => node.textContent);
+      expect(offered).toEqual(["Blank character", "From a concept"]);
+      addCharacter(document, list, option);
+      expect(handoff.sessions.get("editor-handoff-1"), list).toMatchObject({ mode: "create", candidate: null, preset, method });
+      expect(navigate).toHaveBeenCalledWith("/app/characters/editor-handoff-1");
+    }
+  });
+
+  it("keeps edit and remove on every listed character", async () => {
+    const { document, handoff } = await mountRoster();
+    document.querySelector<HTMLButtonElement>('[data-roster-list="startsInStory"] [data-action="select-item"][data-item-index="3"]')?.click();
+    expect(document.querySelector('[data-action="remove-item"]')?.textContent).toBe("Remove character");
+    document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')?.click();
+    expect(handoff.sessions.get("editor-handoff-1")).toMatchObject({ mode: "edit", candidate: { id: "guard" } });
+    for (const list of ["canStartAs", "availableToStory"]) {
+      const { document: other } = await mountRoster();
+      other.querySelector(`[data-roster-list="${list}"]`)?.setAttribute("open", "");
+      other.querySelector<HTMLButtonElement>(`[data-roster-list="${list}"] [data-action="select-item"]`)?.click();
+      expect(other.querySelector('[data-action="edit-character"]'), list).not.toBeNull();
+      expect(other.querySelector('[data-action="remove-item"]'), list).not.toBeNull();
+    }
+  });
+
+  const isOpen = (document: Document) => document.querySelector('details[data-roster-list="availableToStory"]')?.hasAttribute("open");
+  const addTrigger = (document: Document, list: string) =>
+    document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)!;
+
+  it("opens the collapsed Available list when a search matches in it", async () => {
+    const { document, window } = await mountRoster();
+    expect(isOpen(document)).toBe(false);
+    const search = document.querySelector<HTMLInputElement>("[data-collection-search]")!;
+    search.value = "cook";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    expect(isOpen(document)).toBe(true);
+    expect(names(document, "availableToStory")).toEqual(["Cook"]);
+  });
+
+  it("opens the Available list after an accepted add lands only there", async () => {
+    const { document, window, handoff } = await mountRoster();
+    addCharacter(document, "availableToStory", "blank");
+    const session = handoff.sessions.get("editor-handoff-1")!;
+    expect(handoff.store.complete(session.key, session.workflowId, {
+      status: "accepted",
+      candidate: reviewedCharacter("newcomer", "Newcomer", { campaignUse: "supporting", startingCastDefault: false }) as never
+    })).toBe(true);
+    window.dispatchEvent(new window.Event("pageshow"));
+    expect(isOpen(document)).toBe(true);
+    expect(names(document, "availableToStory")).toContain("Newcomer");
+  });
+
+  it("edits a Both character from either of its lists", async () => {
+    const { document, handoff } = await mountRoster();
+    document.querySelector<HTMLButtonElement>('[data-roster-list="startsInStory"] [data-action="select-item"][data-item-index="1"]')?.click();
+    document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')?.click();
+    expect(handoff.sessions.get("editor-handoff-1")).toMatchObject({ mode: "edit", candidate: { id: "ally" } });
+    const second = await mountRoster();
+    second.document.querySelector('[data-roster-list="availableToStory"]')?.setAttribute("open", "");
+    second.document.querySelector<HTMLButtonElement>('[data-roster-list="availableToStory"] [data-action="select-item"][data-item-index="2"]')?.click();
+    second.document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')?.click();
+    expect(second.handoff.sessions.get("editor-handoff-1")).toMatchObject({ mode: "edit", candidate: { id: "seer" } });
+  });
+
+  it("edits and removes the selected character in each list", async () => {
+    const cases = [["canStartAs", "0", "hero"], ["startsInStory", "3", "guard"], ["availableToStory", "4", "cook"]] as const;
+    for (const [list, index, id] of cases) {
+      const { document, handoff } = await mountRoster();
+      document.querySelector(`[data-roster-list="${list}"]`)?.setAttribute("open", "");
+      document.querySelector<HTMLButtonElement>(`[data-roster-list="${list}"] [data-action="select-item"][data-item-index="${index}"]`)?.click();
+      document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')?.click();
+      expect(handoff.sessions.get("editor-handoff-1"), list).toMatchObject({ candidate: { id } });
+      document.querySelector<HTMLButtonElement>('[data-action="remove-item"]')?.click();
+      expect(names(document, list).join(" "), list).not.toContain(({ hero: "Hero", guard: "Guard", cook: "Cook" })[id]);
+    }
+  });
+
+  it("reflects the Add menu in aria-expanded and closes it on Escape, outside click and a failed handoff", async () => {
+    const { document, window } = await mountRoster();
+    expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("false");
+    addTrigger(document, "canStartAs").click();
+    expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("true");
+    addTrigger(document, "startsInStory").click();
+    expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("false");
+    expect(addTrigger(document, "startsInStory").getAttribute("aria-expanded")).toBe("true");
+    const escape = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" });
+    document.querySelector("[data-roster-menu]:not([hidden])")!.dispatchEvent(escape);
+    expect(openMenus(document)).toBe(0);
+    expect(addTrigger(document, "startsInStory").getAttribute("aria-expanded")).toBe("false");
+    addTrigger(document, "canStartAs").click();
+    document.querySelector<HTMLElement>("[data-collection-search]")!.click();
+    expect(openMenus(document)).toBe(0);
+    addTrigger(document, "canStartAs").click();
+    window.dispatchEvent(new window.Event("click"));
+    expect(openMenus(document)).toBe(0);
+  });
+
+  it("closes the Add menu when the handoff cannot begin", async () => {
+    const { document, handoff } = await mountRoster();
+    vi.mocked(handoff.store.create).mockImplementationOnce(() => { throw new Error("quota"); });
+    addCharacter(document, "canStartAs", "blank");
+    expect(openMenus(document)).toBe(0);
+    expect(addTrigger(document, "canStartAs").getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).toContain("could not be opened");
+  });
+
+  it("says No characters yet. only when the whole roster is empty", async () => {
+    const empty = await mountRoster({ ...rosterDraft(), playableCharacters: [] });
+    expect([...empty.document.querySelectorAll(".roster-empty")].map((node) => node.textContent)).toEqual(["No characters yet.", "No characters yet.", "No characters yet."]);
+    const full = await mountRoster();
+    expect(full.document.querySelector('[data-roster-list="startsInStory"] .roster-empty')).toBeNull();
+    const sparse = await mountRoster({ ...rosterDraft(), playableCharacters: [reviewedCharacter("hero", "Hero", { campaignUse: "playable" })] } as EditableWorldDraft);
+    expect(sparse.document.querySelector('[data-roster-list="startsInStory"] .roster-empty')?.textContent).toBe("No characters in this list yet.");
+  });
+
+  it("refuses applying a character whose name duplicates another, ignoring case and surrounding spaces", async () => {
+    const { document, window, handoff } = await mountRoster();
+    addCharacter(document, "canStartAs", "blank");
+    const session = handoff.sessions.get("editor-handoff-1")!;
+    const duplicate = reviewedCharacter("copy", "  hERO ", { campaignUse: "playable" }) as never;
+    expect(handoff.store.complete(session.key, session.workflowId, { status: "accepted", candidate: duplicate })).toBe(true);
+    window.dispatchEvent(new window.Event("pageshow"));
+    expect(document.querySelector("[data-character-handoff-error]")?.textContent).toContain("Another character is already called Hero.");
+    expect(names(document, "canStartAs")).toEqual(["Hero", "Ally Both", "Seer Both", "Bare Only a name so far"]);
+    expect(document.querySelector('[data-editor-state]')?.textContent).not.toContain("Unsaved changes");
+    expect(() => applyWorldEditorCharacterResult({ draft: rosterDraft(), session: { ...session, mode: "create" }, result: { status: "accepted", candidate: duplicate } }))
+      .toThrow("Another character is already called Hero");
+    // An edit may keep its own name, but not take another character's.
+    const own = reviewedCharacter("hero", "HERO", { campaignUse: "playable" }) as never;
+    expect(applyWorldEditorCharacterResult({ draft: rosterDraft(), session: { ...session, mode: "edit", candidate: own }, result: { status: "accepted", candidate: own } }).playableCharacters).toHaveLength(6);
+    const clash = reviewedCharacter("hero", "ally", { campaignUse: "playable" }) as never;
+    expect(() => applyWorldEditorCharacterResult({ draft: rosterDraft(), session: { ...session, mode: "edit", candidate: clash }, result: { status: "accepted", candidate: clash } }))
+      .toThrow("Another character is already called Ally");
+  });
+
+  it("reports the publish blocker and warns, with Refine, on a name-only starter", async () => {
+    const full = await mountRoster();
+    const warnings = [...full.document.querySelectorAll("[data-publish-warning]")];
+    expect(full.document.querySelector("[data-publish-blocker]")).toBeNull();
+    expect(warnings.map((node) => node.textContent)).toEqual(["Bare: Only a name so far. Publishing is still allowed. Refine with AI"]);
+    full.document.querySelector<HTMLButtonElement>('[data-action="refine-character"]')?.click();
+    expect(full.handoff.sessions.get("editor-handoff-1")).toMatchObject({ mode: "edit", candidate: { id: "bare" } });
+    // A name-only Can start as character warns, never blocks.
+    const onlyThin = await mountRoster({ ...rosterDraft(), playableCharacters: [rosterDraft().playableCharacters[5]!] } as EditableWorldDraft);
+    expect(onlyThin.document.querySelector("[data-publish-blocker]")).toBeNull();
+    expect(onlyThin.document.querySelectorAll("[data-publish-warning]")).toHaveLength(1);
+    const storyOnly = await mountRoster({ ...rosterDraft(), playableCharacters: [rosterDraft().playableCharacters[3]!, rosterDraft().playableCharacters[4]!] } as EditableWorldDraft);
+    expect(storyOnly.document.querySelector("[data-publish-blocker]")?.textContent).toBe("Add a character to Can start as before publishing. Publish stays off until then. Add to Can start as");
+    storyOnly.document.querySelector<HTMLButtonElement>('[data-action="add-can-start-as"]')?.click();
+    expect(storyOnly.document.querySelector<HTMLElement>('[data-roster-menu="canStartAs"]')?.hidden).toBe(false);
+    expect(storyOnly.document.querySelector("[data-publish-warning]")).toBeNull();
+    const empty = await mountRoster({ ...rosterDraft(), playableCharacters: [] });
+    expect(empty.document.querySelector("[data-publish-blocker]")?.textContent).toContain("Add a character to Can start as before publishing");
+  });
 });

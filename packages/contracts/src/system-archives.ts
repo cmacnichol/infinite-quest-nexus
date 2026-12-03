@@ -388,6 +388,7 @@ const systemWorldContentSchema = z.object({
     campaignUse: z.enum(["playable", "supporting", "both"]).optional(),
     startingCastDefault: z.boolean().optional(),
     alwaysInContext: z.boolean().optional(),
+    pointOfViewEligible: z.boolean().optional(),
     photoAssetId: z.string().uuid().nullable().optional(),
     source: z.discriminatedUnion("type", [z.object({ type: z.literal("world-entity"), entityId: identifierSchema }).strict(), z.object({ type: z.literal("campaign-promotion") }).strict()]).optional(),
     rpgStats: z.array(systemRpgStatSchema).max(10_000),
@@ -465,6 +466,7 @@ const systemCharacterSnapshotSchema = z.object({
   campaignUse: z.enum(["playable", "supporting", "both"]).optional(),
   startingCastDefault: z.boolean().optional(),
   alwaysInContext: z.boolean().optional(),
+  pointOfViewEligible: z.boolean().optional(),
   profile: z.object({
     identity: z.object({
       aliases: z.array(boundedStringSchema(200)).max(20).optional(),
@@ -570,7 +572,11 @@ const systemCampaignStateSnapshotSchema = z.object({
 const systemCampaignRecordSchema = z.object({
   cast: portableCampaignCastSchema.optional(),
   castPhotos: portableCastPhotosSchema.optional(),
-  characterSettings: campaignCharacterSettingsSchema.strict().optional(),
+  // The matching keys are written only when non-default, so they stay optional here; absent reads as null and [].
+  characterSettings: campaignCharacterSettingsSchema.extend({
+    characterMatching: characterMatchingSettingSchema.nullable().optional(),
+    nonCharacterRules: nonCharacterRulesSchema.optional()
+  }).strict().optional(),
   sourceId: z.string().uuid(),
   worldVersionId: z.string().uuid(),
   title: identifierSchema,
@@ -1660,4 +1666,4 @@ export type SystemArchiveAssetRecord =
   | SystemArchiveAssetRecordV2;
 import { portableCampaignCastSchema } from "./campaign-cast.js";
 import { portableCastPhotosSchema } from "./campaign-cast-photos.js";
-import { campaignCharacterSettingsSchema } from "./campaign-character-settings.js";
+import { campaignCharacterSettingsSchema, characterMatchingSettingSchema, nonCharacterRulesSchema } from "./campaign-character-settings.js";

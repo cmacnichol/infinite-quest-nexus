@@ -2571,11 +2571,13 @@ integration("durable Story Engine integration", () => {
         "turn_generation_started",
         "turn_generation_provider_started",
         "turn_generation_stream_progress",
+        "turn_generation_provider_result_received",
         "turn_generation_provider_completed",
         "turn_generation_validation_completed",
         "turn_generation_claimed",
         "turn_generation_started",
         "turn_generation_provider_started",
+        "turn_generation_provider_result_received",
         "turn_generation_provider_completed",
         "turn_generation_validation_completed",
         "turn_generation_completed"

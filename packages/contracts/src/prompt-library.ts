@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { sha256Hex } from "./hash.js";
+import { CastDiscoveryPolicyUpgradeRequiredError, type CastDiscoveryPromptIdentifier } from "./campaign-cast-discovery.js";
 import { ILLUSTRATION_REFINEMENT_DEFAULT } from "./illustration-refinement-default.js";
 import {
   LEGACY_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
@@ -11,7 +12,7 @@ import {
   STORY_PROSE_GUIDANCE,
   previousStoryMemoryPromptCompatibilityIdentity,
   storyMemoryPromptCompatibilityIdentity,
-  castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity, castV3StoryMemoryPromptCompatibilityIdentity,
+  castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity, castV3StoryMemoryPromptCompatibilityIdentity, pointOfViewStoryMemoryPromptCompatibilityIdentity,
   storyPromptCompatibilityIdentity
 } from "./story-prompt.js";
 
@@ -43,10 +44,12 @@ export const CAST_DISCOVERY_SYSTEM_PROMPT_V2 = CAST_DISCOVERY_SYSTEM_PROMPT_V1.r
   "Use existingCharacterId only for an unambiguous supplied campaign identity supported by a linked alias or directly attributed identifying detail beyond a shared name. Otherwise leave it null so the application can retain ambiguity for review.",
   "Use existingCharacterId only when the source identifies the supplied campaign person and that identity is unambiguous. A unique matching name or alias can support a returning identity, but leave it null when the person could be someone new or the match is uncertain."
 );
-export function castDiscoveryTrustedPrompt(identifier: "cast-discovery-prompt-v1" | "cast-discovery-prompt-v2"): string {
+export function castDiscoveryTrustedPrompt(identifier: CastDiscoveryPromptIdentifier): string {
   switch (identifier) {
     case "cast-discovery-prompt-v1": return CAST_DISCOVERY_SYSTEM_PROMPT_V1;
     case "cast-discovery-prompt-v2": return CAST_DISCOVERY_SYSTEM_PROMPT_V2;
+    // The v3 prompt ships with the binary that writes confident_v3.
+    case "cast-discovery-prompt-v3": throw new CastDiscoveryPolicyUpgradeRequiredError();
     default: throw new Error("Unknown cast discovery prompt.");
   }
 }
@@ -141,7 +144,8 @@ const storyMemoryCompatibilitySchema = z.object({
   protocolIdentity: z.union([
     z.literal(legacyStoryMemoryPromptCompatibilityIdentity),
     z.literal(previousStoryMemoryPromptCompatibilityIdentity()),
-    z.literal(storyMemoryPromptCompatibilityIdentity()), z.literal(castStoryMemoryPromptCompatibilityIdentity()), z.literal(castV2StoryMemoryPromptCompatibilityIdentity()), z.literal(castV3StoryMemoryPromptCompatibilityIdentity())
+    z.literal(storyMemoryPromptCompatibilityIdentity()), z.literal(castStoryMemoryPromptCompatibilityIdentity()), z.literal(castV2StoryMemoryPromptCompatibilityIdentity()), z.literal(castV3StoryMemoryPromptCompatibilityIdentity()),
+    z.literal(pointOfViewStoryMemoryPromptCompatibilityIdentity())
   ]),
   templateHashes: z.object({
     story_system: z.string().regex(/^[a-f0-9]{64}$/),

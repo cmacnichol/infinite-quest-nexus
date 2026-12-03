@@ -615,10 +615,29 @@ describe("playable character campaign readiness", () => {
       ready: false,
       issues: [
         { code: "duplicate-character-id", characterIndex: 1, characterId: "duplicate" },
-        { code: "missing-character-name", characterIndex: 1, characterId: "duplicate" },
+        { code: "missing-character-name", characterIndex: 1, characterId: "duplicate" }
+      ],
+      warnings: [
         { code: "missing-character-text", characterIndex: 1, characterId: "duplicate" }
       ]
     });
+  });
+
+  it("warns about a name-only playable character without blocking campaigns", () => {
+    for (const campaignUse of ["playable", "both"] as const) {
+      const content = worldContentSchema.parse({
+        world: { title: "Thin Roster" },
+        playableCharacters: [
+          { id: "hero", name: "Hero", characterText: "Hero guidance" },
+          { id: "thin", name: "Thin", characterText: "", campaignUse }
+        ]
+      });
+      expect(assessWorldCampaignReadiness(content)).toEqual({
+        ready: true,
+        issues: [],
+        warnings: [{ code: "missing-character-text", message: "Character 2 is missing character guidance.", characterIndex: 1, characterId: "thin" }]
+      });
+    }
   });
 
   it("accepts a complete structured roster", () => {

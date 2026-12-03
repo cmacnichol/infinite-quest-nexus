@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { castAuthoredValuesSchema, castBoundarySchema, castCharacterSchema, castEvidenceSchema, castObservationSchema, castProfileSchema, castScopeSchema, castCommandSchema, castDetailProfileSchema, castOverrideProfileSchema, castOverrideSchema, editCastCharacterSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS } from "../../packages/contracts/src/campaign-cast.js";
+import { castAuthoredValuesSchema, castBoundarySchema, castCharacterSchema, castEvidenceSchema, castObservationSchema, castProfileSchema, castScopeSchema, castCommandSchema, castDetailProfileSchema, castOverrideProfileSchema, castOverrideSchema, editCastCharacterSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS, castArchiveNeedsV7 } from "../../packages/contracts/src/campaign-cast.js";
 import { validateCampaignArchiveCast } from "../../packages/contracts/src/archives.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -155,7 +155,7 @@ it("validates v5 correction provenance through merge and unmerge", () => {
   ] };
   expect(portableCampaignCastSchema.safeParse(payload).success).toBe(true);
   expect(portableCampaignCastSchema.safeParse({ ...payload, formatVersion: 4 }).success).toBe(false);
-  expect(portableCampaignCastSchema.safeParse({ ...payload, formatVersion: 7 }).success).toBe(false);
+  expect(portableCampaignCastSchema.safeParse({ ...payload, formatVersion: 8 }).success).toBe(false);
   const bad =structuredClone(payload);
   (bad.events[4]!.commands[0]!.command as any).observationId = ids[0];
   expect(portableCampaignCastSchema.safeParse(bad).success).toBe(false);
@@ -257,9 +257,33 @@ describe("cast archive format v6", () => {
     for (const formatVersion of SUPPORTED_CAST_ARCHIVE_VERSIONS) {
       expect(portableCampaignCastSchema.safeParse({ formatVersion, revision: 0, characters: [], events: [] }).success).toBe(true);
     }
-    expect(portableCampaignCastSchema.safeParse({ formatVersion: 7, revision: 0, characters: [], events: [] }).success).toBe(false);
+    expect(portableCampaignCastSchema.safeParse({ formatVersion: 8, revision: 0, characters: [], events: [] }).success).toBe(false);
   });
-  it("reports formatVersion 7 as cast_archive_version_unsupported", () => {
-    expect(() => validateCampaignArchiveCast({ formatVersion: 7, revision: 0, characters: [], events: [] }, new Set())).toThrow("cast_archive_version_unsupported");
+  it("reports formatVersion 8 as cast_archive_version_unsupported", () => {
+    expect(() => validateCampaignArchiveCast({ formatVersion: 8, revision: 0, characters: [], events: [] }, new Set())).toThrow("cast_archive_version_unsupported");
+  });
+  it("requires formatVersion 7 for the new commands", () => {
+    const commands = [
+      { command: { kind: "set_point_of_view_eligible", characterId: manual, value: true } },
+      { command: { kind: "learn_alias", characterId: manual, alias: "the Ferrywoman", turnNumber: 1 } },
+      { command: { kind: "forget_alias", characterId: manual, alias: "the Ferrywoman" } }
+    ];
+    expect(portableCampaignCastSchema.safeParse(archive(7, ...commands)).success).toBe(true);
+    expect(() => validateCampaignArchiveCast(archive(7, ...commands), new Set())).not.toThrow();
+    for (const command of commands) {
+      expect(portableCampaignCastSchema.safeParse(archive(7, command)).success).toBe(true);
+      expect(portableCampaignCastSchema.safeParse(archive(6, command)).success).toBe(false);
+    }
+    expect(castArchiveNeedsV7(portableCampaignCastSchema.parse(archive(7, ...commands)).events, [])).toBe(true);
+    expect(castArchiveNeedsV7(portableCampaignCastSchema.parse(archive(6, { command: { kind: "pin", characterId: manual, value: true } })).events, [])).toBe(false);
+  });
+  it("refuses a stored eligibility value for the Starting Character at every version", () => {
+    for (const formatVersion of SUPPORTED_CAST_ARCHIVE_VERSIONS) {
+      for (const value of [true, false]) {
+        const cast = archive(formatVersion, { command: { kind: "set_point_of_view_eligible", characterId: pov, value } });
+        expect(portableCampaignCastSchema.safeParse(cast).success).toBe(false);
+        expect(() => validateCampaignArchiveCast(cast, new Set())).toThrow("cast_archive_reference_invalid");
+      }
+    }
   });
 });

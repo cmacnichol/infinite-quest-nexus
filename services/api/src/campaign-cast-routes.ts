@@ -67,7 +67,7 @@ export async function registerCampaignCastRoutes(app: FastifyInstance, options: 
           error: "CastValidationError", message: "Check the character fields and request limits.", correlationId: request.id, details: { fields: error.issues.map(issue => ({ path: issue.path.join("."), code: issue.code })) } });
         if (!(error instanceof CampaignCastError)) throw error;
         const status = ["cast_not_found", "cast_world_character_unavailable"].includes(error.code) ? 404 : ["cast_lifecycle_disabled", "cast_presets_disabled", "cast_editing_disabled", "cast_discovery_disabled", "cast_discovery_admission_required", "cast_discovery_unavailable"].includes(error.code) ? 503
-          : ["cast_merge_invalid", "cast_invalid_request", "cast_protagonist_read_only", "cast_invalid_field_class", "cast_not_seeded", "cast_fixed_field_override"].includes(error.code) ? 422 : 409;
+          : ["cast_merge_invalid", "cast_invalid_request", "cast_protagonist_read_only", "cast_starting_character_fixed", "cast_invalid_field_class", "cast_not_seeded", "cast_fixed_field_override"].includes(error.code) ? 422 : 409;
         return reply.code(status).send({ code: error.code, error: "CampaignCastError", message: error.message,
           correlationId: request.id, details: { code: error.code, ...(error.fields.length ? { fields: error.fields } : {}) }, ...(error.code === "cast_protagonist_read_only"
           ? { editorDestination: `/api/v1/campaigns/${params.parse(request.params).campaignId}/character-profile` } : {}) });

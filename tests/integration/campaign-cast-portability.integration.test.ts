@@ -18,7 +18,7 @@ import { createPostgresPortableFamilyMutationRepository } from "../../packages/d
 import { createPostgresWorldRepositoryAdapters } from "../../packages/database/src/world-repository.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { sha256 } from "../../packages/domain/src/text.js";
-import type { PortableCampaignCast } from "../../packages/contracts/src/campaign-cast.js";
+import type { CastCommand, PortableCampaignCast } from "../../packages/contracts/src/campaign-cast.js";
 import { applyCastBoundaryChange, copyCampaignCast } from "../../packages/database/src/campaign-cast-lifecycle.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -561,7 +561,7 @@ integration("campaign cast portable authority", () => {
       expect(found).toBe(true);
     });
   });
-  it("imports and re-exports a v6 cast with status, structured appearance, protagonist situation and automation", async () => {
+  async function v6Fixture() {
     const destination = await fixture(), turnId = randomUUID();
     await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [destination.campaignId]);
     await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,'Mara arrives.')", [turnId, ownerUserId, destination.campaignId]);
@@ -580,6 +580,81 @@ integration("campaign cast portable authority", () => {
         event(4, { command: { kind: "set_automation", characterId: mara, autoFleshOut: true } })
       ] };
     const maps = { turns: new Map([[turnId, turnId]]), worlds: new Map<string, string>() };
+    return { destination, payload, maps };
+  }
+  /** Canonical JSON with UUIDs renumbered by first appearance, so remapped archives compare equal. */
+  function canonicalWithoutIds(value: unknown, omit: readonly string[] = []) {
+    const sorted = (item: unknown): unknown => Array.isArray(item) ? item.map(sorted)
+      : item && typeof item === "object" ? Object.fromEntries(Object.entries(item).filter(([key]) => !omit.includes(key)).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, sorted(entry)])) : item;
+    const ids = new Map<string, string>();
+    return JSON.stringify(sorted(value))
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu, id => ids.get(id) ?? (ids.set(id, `id${ids.size}`), `id${ids.size - 1}`));
+  }
+  /** Journal fixture data: no writer produces the v7 commands in this release. */
+  async function insertCastEvent(scope: { campaignId: string }, effectiveTurnNumber: number, commands: CastCommand[]) {
+    const eventId = randomUUID();
+    const revision = Number((await pool.query("UPDATE campaign_cast_state SET revision=revision+1 WHERE campaign_id=$1 RETURNING revision", [scope.campaignId])).rows[0]!.revision);
+    await pool.query(`INSERT INTO campaign_cast_events(id,owner_user_id,campaign_id,effective_turn_number,timeline_revision,idempotency_key,request_hash,payload,receipt)
+      VALUES($1,$2,$3,$4,0,$5,$6,$7,$8)`, [eventId, ownerUserId, scope.campaignId, effectiveTurnNumber, `fixture:${eventId}`, "c".repeat(64),
+      JSON.stringify(commands.map(command => ({ command }))), JSON.stringify({ eventId, revision, characterIds: [], observationIds: [] })]);
+  }
+  it("round-trips v7 commands through Campaign Archive cast export and import", async () => {
+    const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
+    story.world.title = `Cast v7 ${randomUUID()}`;
+    const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "v7.story", story }));
+    const scope = { ownerUserId, campaignId: imported.campaignId };
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const initial = await repo.current(scope), turn = initial.boundary.turnNumber;
+    const mara = await repo.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary, idempotencyKey: randomUUID(),
+      name: "Mara", aliases: [], profile: {} });
+    const characterId = mara.character.id;
+    await insertCastEvent(scope, turn, [
+      { kind: "set_point_of_view_eligible", characterId, value: true },
+      { kind: "learn_alias", characterId, alias: "Red Hood", turnNumber: turn },
+      { kind: "learn_alias", characterId, alias: "The Widow", turnNumber: turn },
+      { kind: "forget_alias", characterId, alias: "The Widow" }
+    ]);
+    const source = (await withTransaction(pool, client => exportCampaignCast(client, scope)))!;
+    expect(source.formatVersion).toBe(7);
+    const projected = campaignArchivePayloads(await loadCampaignArchiveExportSnapshot(pool, ownerUserId, scope.campaignId));
+    expect(projected.campaign.archiveRecords).toHaveProperty("cast.formatVersion", 7);
+    const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
+    const restored = await withTransaction(pool, client => mutations.commitCampaignZip(client, {
+      owner: { ownerUserId }, destination: { kind: "existing_world_version", worldId: imported.worldId, worldVersionId: imported.worldVersionId },
+      authorityFingerprint: sha256(randomUUID()), publishedAssets: [],
+      payload: JSON.parse(JSON.stringify({ archiveFormat: "manifest_v1", sourceName: "v7.zip", ...projected }))
+    }));
+    const restoredScope = { ownerUserId, campaignId: restored.campaignId! };
+    const person = (await repo.current(restoredScope)).characters.find(character => character.name === "Mara")!;
+    expect(person.id).not.toBe(characterId);
+    expect(person).toMatchObject({ pointOfViewEligible: true, learnedAliases: [{ alias: "Red Hood", learnedFromTurn: turn }] });
+    const commands = (await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence", [restored.campaignId]))
+      .rows.flatMap(row => row.payload).filter((item: { command: CastCommand }) => ["set_point_of_view_eligible", "learn_alias", "forget_alias"].includes(item.command.kind));
+    expect(commands.map((item: { command: { characterId: string } }) => item.command.characterId)).toEqual([person.id, person.id, person.id, person.id]);
+    const roundTripped = (await withTransaction(pool, client => exportCampaignCast(client, restoredScope)))!;
+    expect(roundTripped.formatVersion).toBe(7);
+    expect(canonicalWithoutIds(roundTripped)).toBe(canonicalWithoutIds(source));
+  });
+  it("keeps a v6 export byte-identical when no v7 command exists", async () => {
+    const { destination, payload, maps } = await v6Fixture();
+    await withTransaction(pool, client => importCampaignCast(client, destination, payload, maps));
+    const exported = (await withTransaction(pool, client => exportCampaignCast(client, destination)))!;
+    expect(exported.formatVersion).toBe(6);
+    const bytes = JSON.stringify(exported);
+    expect(bytes).not.toMatch(/pointOfViewEligible|learnedAliases|set_point_of_view_eligible|learn_alias|forget_alias/u);
+    expect(JSON.stringify((await withTransaction(pool, client => exportCampaignCast(client, destination)))!)).toBe(bytes);
+    // A re-import and re-export of the same archive yields the same bytes apart from remapped identifiers.
+    const copy = await fixture();
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [copy.campaignId]);
+    const turnId = maps.turns.keys().next().value!, copyTurnId = randomUUID();
+    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,'Mara arrives.')", [copyTurnId, ownerUserId, copy.campaignId]);
+    await withTransaction(pool, client => importCampaignCast(client, copy, exported, { turns: new Map([[turnId, copyTurnId]]), worlds: new Map() }));
+    const reexported = (await withTransaction(pool, client => exportCampaignCast(client, copy)))!;
+    expect(reexported.formatVersion).toBe(6);
+    expect(canonicalWithoutIds(reexported)).toBe(canonicalWithoutIds(exported));
+  });
+  it("imports and re-exports a v6 cast with status, structured appearance, protagonist situation and automation", async () => {
+    const { destination, payload, maps } = await v6Fixture();
     await withTransaction(pool, client => importCampaignCast(client, destination, payload, maps));
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     expect((await repo.current(destination)).characters.find(person => person.name === "Mara")).toMatchObject({

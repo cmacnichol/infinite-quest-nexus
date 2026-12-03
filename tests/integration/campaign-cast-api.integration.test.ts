@@ -42,7 +42,8 @@ integration("campaign cast editing API", () => {
     expect(restored.statusCode).toBe(200); expect(restored.json().character.removed).toBeFalsy(); expect(JSON.stringify((await capture()).snapshot)).toContain("Keela");
     const main = (await app.inject({ url: base })).json().characters.find((row: {origin:{kind:string}}) => row.origin.kind === "protagonist");
     const rejected = await app.inject({ method: "POST", url: base + "/" + main.id + "/remove", payload: command(restored.json().revision,main.revision) });
-    expect(rejected.statusCode).toBe(422); expect(rejected.json().code).toBe("cast_protagonist_read_only"); await app.close();
+    expect(rejected.statusCode).toBe(422); expect(rejected.json().code).toBe("cast_starting_character_fixed");
+    expect(rejected.json()).not.toHaveProperty("editorDestination"); await app.close();
   });
   it("keeps lifecycle writers gated independently of cast editing and presets", async () => {
     const { app, base, write } = await fixture(true, true);
@@ -397,7 +398,11 @@ integration("campaign cast editing API", () => {
     try {
       const list = (await live.app.inject({ method: "GET", url: live.base })).json();
       const hero = list.characters.find((c: any) => c.origin.kind === "protagonist");
-      const patch = await live.app.inject({ method: "PATCH", url: `${live.base}/${hero.id}`, payload: { ...live.write, expectedCharacterRevision: 0, ignored: true } });
+      const ignore = await live.app.inject({ method: "PATCH", url: `${live.base}/${hero.id}`, payload: { ...live.write, expectedCharacterRevision: 0, ignored: true } });
+      expect(ignore.statusCode).toBe(422);
+      expect(ignore.json().code).toBe("cast_starting_character_fixed");
+      expect(ignore.json()).not.toHaveProperty("editorDestination");
+      const patch = await live.app.inject({ method: "PATCH", url: `${live.base}/${hero.id}`, payload: { ...live.write, expectedCharacterRevision: 0, setOverrides: { "appearance.description": "Tall" } } });
       expect(patch.statusCode).toBe(422);
       expect(patch.json()).toMatchObject({ code: "cast_protagonist_read_only", editorDestination: expect.stringContaining("character-profile") });
       expect((await live.app.inject({ method: "POST", url: live.base, payload: { ...live.write, ownerUserId: randomUUID(), name: "Mara", aliases: [], profile: {} } })).statusCode).toBe(422);

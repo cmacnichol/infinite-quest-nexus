@@ -41,6 +41,14 @@ describe("buildSubjectSheet", () => {
     const d = protagonist(); d.overrides = [{ field: "story.goals", value: "Sail home", evidence: { kind: "user", editId: id, effectiveTurnNumber: 8 } }];
     expect(field(sheetOf(startingSubject(profile(), d)), "story.goals")).toMatchObject({ value: "Sail home", origin: "user", editTurn: 8 });
   });
+  it("lets an observed goals fact replace the Starting Character's profile goals", () => {
+    const d = protagonist(); d.observations = [fact("a", "story.goals", "Find the crown", 9)]; d.character.profile["story.goals"] = "Find the crown";
+    expect(field(sheetOf(startingSubject(profile(), d)), "story.goals")).toMatchObject({ value: "Find the crown", origin: "observed", observedTurn: 9 });
+  });
+  it("keeps the Starting Character's profile goals when the cast holds only a claim", () => {
+    const d = protagonist(); d.observations = [{ ...fact("a", "story.goals", "Rule the city", 9), mode: "claim" }];
+    expect(field(sheetOf(startingSubject(profile(), d)), "story.goals")).toMatchObject({ value: "Find the map", origin: "user" });
+  });
   it("gives the same sheet through both entry points", () => {
     const manual = detail(); manual.observations = [fact("a", "story.role", "Smith", 4)]; manual.character.profile["story.role"] = "Smith";
     const seeded = detail({ kind: "world", worldVersionId: id, entityId: "mira" }), authored = characterProfileSchema.parse({ story: { role: "Guide" } });

@@ -3070,6 +3070,28 @@ describe("generation executor adapter", () => {
     expect(repository.markRecoverable).toHaveBeenCalledWith(expect.objectContaining({ errorCode: "generation_prompt_snapshot_invalid" }));
   });
 
+  it.each(["policy", "identity", "pointOfView"] as const)("parks a job frozen by a newer binary (%s) before any provider call", async (marker) => {
+    const policy = defaultStoryMemoryPolicy("r2");
+    const job = completeGenerationExecutionPayload();
+    const v19 = { policy, policyHash: storyMemoryPolicyHash(policy), castContext: true, castDiscoveryEnabled: true,
+      contextProtocol: "current-continuity-v8", promptProtocol: "story-v19-state-edit-precedence", providerConfigurationFingerprint: "a".repeat(64) };
+    job.generation_base_identity = { ...job.generation_base_identity, version: marker === "identity" ? "generation-base-v5" : "generation-base-v4" } as never;
+    job.context_options = { ...job.context_options,
+      storyMemoryPolicy: marker === "policy" ? { ...v19, contextProtocol: "current-continuity-v10", promptProtocol: "story-v20-point-of-view" } : v19,
+      ...(marker === "pointOfView" ? { pointOfView: { characterId: "11111111-1111-4111-8111-111111111111" } } : {}) } as never;
+    const repository = { ...guardedRepository(), loadExecutionPayload: vi.fn(async () => job), markRecoverable: vi.fn(async () => true) };
+    const collaborators = rejectedCollaborators();
+    await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+      .execute({ workerId: "newer-binary", leaseSeconds: 30, claim })).resolves.toBe(false);
+    expect(collaborators.loadTextExecution).not.toHaveBeenCalled();
+    expect(repository.markRecoverable).toHaveBeenCalledWith(expect.objectContaining({
+      errorCode: "story_memory_policy_worker_incompatible",
+      recoveryMetadata: { reason: "story_memory_policy_worker_incompatible", diagnostic: {
+        code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue"
+      } }
+    }));
+  });
+
   it("raises generation_cancelled when malformed snapshot recovery loses its lease", async () => {
     const malformedJob = { ...completeGenerationExecutionPayload(), prompt_snapshot: {} as never };
     const repository = {

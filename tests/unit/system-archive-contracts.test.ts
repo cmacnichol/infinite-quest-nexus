@@ -195,6 +195,34 @@ const validPayload = {
 };
 
 describe("System Archive contracts", () => {
+  it("accepts pointOfViewEligible in System Archive roster and snapshot", () => {
+    const [character] = validWorldContent.playableCharacters;
+    const worldVersion = {
+      formatVersion: 1, domain: "world-versions", sourceId: worldVersionId,
+      record: {
+        sourceId: worldVersionId, worldId, versionNumber: 3, title: "The Observatory",
+        content: { ...validWorldContent, playableCharacters: [{ ...character, pointOfViewEligible: false }] },
+        contentFingerprint: "c".repeat(64), releaseNotes: "", createdFromRevision: 2, publishedAt: "2026-08-25T12:00:00.000Z"
+      }
+    };
+    expect(systemRecordEnvelopeSchema.safeParse(worldVersion).success).toBe(true);
+    expect(systemRecordEnvelopeSchema.safeParse({ ...worldVersion, record: { ...worldVersion.record,
+      content: { ...validWorldContent, playableCharacters: [{ ...character, pointOfViewEligible: "no" }] } } }).success).toBe(false);
+    const campaign = { formatVersion: 1, domain: "campaigns", sourceId: campaignId, record: { ...validCampaignRecord, selectedCharacterId: "nia",
+      characterSnapshot: { id: "nia", name: "Nia", characterText: "Scholar", rpgStats: [], defaultTriggers: [], source: {}, pointOfViewEligible: false } } };
+    expect(systemRecordEnvelopeSchema.safeParse(campaign).success).toBe(true);
+  });
+  it("accepts optional matching settings in campaign characterSettings", () => {
+    const tracking = { characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false };
+    const envelope = (characterSettings: unknown) => ({ formatVersion: 1, domain: "campaigns", sourceId: campaignId, record: { ...validCampaignRecord, characterSettings } });
+    const parsed = systemRecordEnvelopeSchema.parse(envelope(tracking));
+    // The archive keeps the record as written: absent matching keys are not filled in.
+    expect((parsed.record as { characterSettings?: object }).characterSettings).toEqual(tracking);
+    expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, characterMatching: "strict", nonCharacterRules: ["the crowd"] })).success).toBe(true);
+    expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, characterMatching: "loose" })).success).toBe(false);
+    expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, nonCharacterRules: ["Guard", "the guard"] })).success).toBe(false);
+    expect(systemRecordEnvelopeSchema.safeParse(envelope({ ...tracking, unknownSetting: true })).success).toBe(false);
+  });
   it("accepts a UUID photo in the selected character snapshot and rejects malformed photos", () => {
     const record = { ...validCampaignRecord, selectedCharacterId: "nia", characterSnapshot: {
       id: "nia", name: "Nia", characterText: "Scholar", rpgStats: [], defaultTriggers: [], source: {},

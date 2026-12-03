@@ -142,6 +142,7 @@
           <label>Release notes for next version<input id="worldReleaseNotes" maxlength="10000" disabled placeholder="Describe this immutable publication"></label>
           <button id="publishWorld" class="button secondary" type="button" disabled>Publish version</button>
         </div>
+        <p id="worldPublishReason" class="field-note" role="status" hidden></p>
         <div class="button-row world-actions">
           <button id="createCampaignModalBtn" class="button secondary" type="button" disabled>Create campaign</button>
           <button id="forkWorldModalBtn" class="button secondary" type="button" disabled>Fork selected version</button>
@@ -850,14 +851,57 @@
         <div class="wide-field character-roster-field">
           <div class="character-roster-heading">
             <strong>Character roster</strong>
-            <button id="addPlayableCharacter" class="button secondary compact-button" type="button">+ Add character</button>
-            <button id="suggestCast" class="button secondary compact-button" type="button">Suggest cast</button>
             <button id="convertEntities" class="button secondary compact-button" type="button" hidden>Convert entities</button>
           </div>
-          <span class="field-note">A published version requires at least one complete selectable character before it can start a campaign.</span>
-          <p id="worldCharacterExistingNote" class="field-note" hidden>Existing characters stay Playable. Change one to Supporting to make it an NPC.</p>
+          <span class="field-note">A published version requires at least one character in Can start as before it can start a campaign. A name is enough.</span>
+          <p id="worldCharacterExistingNote" class="field-note" hidden>Existing characters appear in Can start as. Move one to Available to the story to make it an NPC.</p>
           <p id="worldCharacterPresetsUnavailable" class="field-note" hidden>New copies of world characters are disabled until character presets are enabled. <a href="/app/settings?section=characters">Open character settings</a>.</p>
-          <div id="playableCharacterRoster" class="character-roster"><span class="muted">No playable characters yet.</span></div>
+          <div class="character-roster-controls">
+            <label>Search characters<input id="worldCharacterSearch" type="search" aria-label="Search characters"></label>
+            <button id="clearWorldCharacterSearch" class="button secondary" type="button">Clear search</button>
+          </div>
+          <div id="playableCharacterRoster" class="character-roster world-roster-lists">
+            <section class="world-roster-list" data-roster-list="canStartAs" aria-labelledby="rosterCanStartAsTitle">
+              <div class="world-roster-list-heading">
+                <h4 id="rosterCanStartAsTitle">Can start as <span class="world-roster-count" data-roster-count>0</span></h4>
+                <div class="world-roster-add">
+                  <button id="addCanStartAs" class="button secondary compact-button" type="button" data-roster-add-trigger aria-haspopup="menu" aria-expanded="false" aria-controls="addCanStartAsMenu" aria-label="Add to Can start as">Add</button>
+                  <div id="addCanStartAsMenu" class="world-roster-add-menu" role="menu" aria-label="Add to Can start as" hidden>
+                    <button id="addCanStartAsBlank" class="button secondary compact-button" type="button" role="menuitem" data-add-option="blank">Blank character</button>
+                    <button id="addCanStartAsConcept" class="button secondary compact-button" type="button" role="menuitem" data-add-option="concept">From a concept</button>
+                  </div>
+                </div>
+              </div>
+              <div class="world-roster-cards" data-roster-cards></div>
+            </section>
+            <section class="world-roster-list" data-roster-list="startsInStory" aria-labelledby="rosterStartsInStoryTitle">
+              <div class="world-roster-list-heading">
+                <h4 id="rosterStartsInStoryTitle">Starts in the story <span class="world-roster-count" data-roster-count>0</span></h4>
+                <div class="world-roster-add">
+                  <button id="addStartsInStory" class="button secondary compact-button" type="button" data-roster-add-trigger aria-haspopup="menu" aria-expanded="false" aria-controls="addStartsInStoryMenu" aria-label="Add to Starts in the story">Add</button>
+                  <div id="addStartsInStoryMenu" class="world-roster-add-menu" role="menu" aria-label="Add to Starts in the story" hidden>
+                    <button id="addStartsInStoryBlank" class="button secondary compact-button" type="button" role="menuitem" data-add-option="blank">Blank character</button>
+                    <button id="addStartsInStoryConcept" class="button secondary compact-button" type="button" role="menuitem" data-add-option="concept">From a concept</button>
+                    <button id="suggestCast" class="button secondary compact-button" type="button" role="menuitem" data-add-option="suggest">Suggest cast</button>
+                  </div>
+                </div>
+              </div>
+              <div class="world-roster-cards" data-roster-cards></div>
+            </section>
+            <details class="world-roster-list" data-roster-list="availableToStory" aria-labelledby="rosterAvailableToStoryTitle">
+              <summary><h4 id="rosterAvailableToStoryTitle">Available to the story <span class="world-roster-count" data-roster-count>0</span></h4></summary>
+              <div class="world-roster-list-heading">
+                <div class="world-roster-add">
+                  <button id="addAvailableToStory" class="button secondary compact-button" type="button" data-roster-add-trigger aria-haspopup="menu" aria-expanded="false" aria-controls="addAvailableToStoryMenu" aria-label="Add to Available to the story">Add</button>
+                  <div id="addAvailableToStoryMenu" class="world-roster-add-menu" role="menu" aria-label="Add to Available to the story" hidden>
+                    <button id="addAvailableToStoryBlank" class="button secondary compact-button" type="button" role="menuitem" data-add-option="blank">Blank character</button>
+                    <button id="addAvailableToStoryConcept" class="button secondary compact-button" type="button" role="menuitem" data-add-option="concept">From a concept</button>
+                  </div>
+                </div>
+              </div>
+              <div class="world-roster-cards" data-roster-cards></div>
+            </details>
+          </div>
           <input id="worldCharacterRevision" type="hidden" value="0">
         </div>
       </div>
@@ -867,9 +911,10 @@
         <ul class="world-author-checklist">
           <li><span>Basics</span><strong id="worldAuthorBasicsStatus">Add a title</strong></li>
           <li><span>Lore</span><strong id="worldAuthorLoreStatus">Optional</strong></li>
-          <li><span>Characters</span><strong id="worldAuthorCharacterStatus">Add at least one playable character for a campaign-ready published version.</strong></li>
+          <li><span>Characters</span><strong id="worldAuthorCharacterStatus">Add at least one character to Can start as for a campaign-ready published version.</strong></li>
         </ul>
         <p class="field-note">Saving updates the editable draft. Publishing creates a new immutable version. Existing campaigns remain on their current version. Creating a campaign is a separate action.</p>
+        <div id="worldAuthorPublishChecks" class="status world-author-published-readiness" role="status" aria-live="polite" hidden></div>
         <div id="worldAuthorPublishedReadiness" class="status world-author-published-readiness" role="status" aria-live="polite">No published version has been assessed yet.</div>
       </section>
       <details id="worldCoverOptions" class="world-cover-editor">
@@ -900,6 +945,8 @@
   <dialog id="characterDialog" class="confirm-dialog character-dialog-modal" aria-labelledby="characterDialogTitle">
 
   </dialog>
+
+  <dialog id="worldCharacterEditor" class="confirm-dialog character-dialog-modal" aria-label="World character editor"></dialog>
 
   <dialog id="characterProfileReviewDialog" class="confirm-dialog character-profile-review-dialog" aria-labelledby="characterProfileReviewTitle">
     <div>
