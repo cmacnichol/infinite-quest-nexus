@@ -31,6 +31,7 @@ import {
   filterSortCampaigns,
   filterSortWorlds,
   resolveResumeCampaign,
+  worldPublishIssues,
 } from "@infinite-quest/client-core";
 import { bindEditDialogDismissal, requestEditDismissal } from "./legacy-edit-session.js";
 import { createLegacySectionLoader } from "./legacy-section-loader.js";
@@ -3555,7 +3556,7 @@ async function selectWorld(worldId, selectionOptions = {}) {
     elements.archiveWorld.textContent = archived ? "Restore" : "Archive";
     elements.editWorldDraft.disabled = archived;
     elements.worldReleaseNotes.disabled = archived;
-    elements.publishWorld.disabled = archived;
+    syncPublishWorldControl();
     elements.createCampaignModalBtn.disabled = true;
     elements.confirmCreateCampaign.disabled = true;
     elements.exportWorld.disabled = !selectedWorld.versions.length;
@@ -3688,7 +3689,62 @@ function renderWorldAuthorChecklist() {
         ? "A published version needs a complete playable character before a campaign can start. This checklist is guidance, not server validation."
         : "Review the current draft guidance and the separate server assessment for its published version.";
   elements.worldAuthorNextStep.textContent = step.nextLabel;
+  renderWorldAuthorPublishChecks();
   renderWorldAuthorPublishedReadiness();
+}
+
+/** Editor-side publish checks on the live draft: the Can start as rule blocks Publish; a name-only starter only warns. */
+function renderWorldAuthorPublishChecks() {
+  const container = elements.worldAuthorPublishChecks;
+  if (!container) return;
+  container.replaceChildren();
+  const characters = playableCharactersFromContent(worldAuthorWorkingContent || {});
+  const { blocking, warnings } = worldPublishIssues(characters);
+  container.hidden = !blocking.length && !warnings.length;
+  if (container.hidden) return;
+  const list = document.createElement("ul");
+  list.className = "world-author-readiness-issues";
+  for (const issue of blocking) {
+    const item = document.createElement("li");
+    item.dataset.severity = "error";
+    const text = document.createElement("span");
+    text.textContent = `${issue.message}. Publish stays off until then.`;
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "button secondary compact-button";
+    action.textContent = "Add to Can start as";
+    action.addEventListener("click", () => {
+      if (worldAuthorBusy) return;
+      setWorldAuthorStep("character");
+      elements.addCanStartAs.focus();
+    });
+    item.append(text, action);
+    list.append(item);
+  }
+  for (const warning of warnings) {
+    const character = characters.find((candidate) => candidate.id === warning.characterId);
+    if (!character) continue;
+    const item = document.createElement("li");
+    item.dataset.severity = "warning";
+    item.dataset.characterId = character.id;
+    const text = document.createElement("span");
+    text.textContent = `${character.name}: ${warning.message}. Publishing is still allowed.`;
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "button secondary compact-button";
+    action.textContent = "Refine with AI";
+    action.setAttribute("aria-label", `Refine ${character.name} with AI`);
+    action.disabled = worldAuthorBusy;
+    action.addEventListener("click", () => {
+      if (worldAuthorBusy) return;
+      setWorldAuthorStep("character");
+      openWorldCharacterEditor(character.id);
+      elements.worldCharacterEditor.querySelector("#worldCharacterThinWarning:not([hidden]) button")?.click();
+    });
+    item.append(text, action);
+    list.append(item);
+  }
+  container.append(list);
 }
 
 function renderWorldAuthorPublishedReadiness() {
@@ -3741,9 +3797,12 @@ function renderWorldAuthorPublishedReadiness() {
   message.textContent = `Server assessment for ${label}: ${worldVersionReadiness.ready ? "Campaign-ready" : "Not campaign-ready"}. This assessment applies to this immutable version only; current draft changes have not been assessed.`;
   container.append(message);
   const issues = Array.isArray(worldVersionReadiness.issues) ? worldVersionReadiness.issues : [];
+  const editorThinIds = new Set(worldPublishIssues(playableCharactersFromContent(worldAuthorWorkingContent || {})).warnings.map((warning) => warning.characterId));
   // Warnings never block a campaign; a name-only Can start as character is one (missing-character-text).
   const warnings = (Array.isArray(worldVersionReadiness.warnings) ? worldVersionReadiness.warnings : [])
-    .filter((warning) => WORLD_CHARACTER_READINESS_ISSUES.has(String(warning?.code || "")));
+    .filter((warning) => WORLD_CHARACTER_READINESS_ISSUES.has(String(warning?.code || "")))
+    // The live-draft publish checks above already list a name-only Can start as character, so list it once.
+    .filter((warning) => !editorThinIds.has(String(warning?.characterId || "")));
   if (!issues.length && !warnings.length) return;
   const list = document.createElement("ul");
   list.className = "world-author-readiness-issues";
@@ -4692,8 +4751,36 @@ async function deleteCharacterFromModal() {
   setWorldAuthorStatus(`${name} removed. Save the world form to persist this change.`, "success");
 }
 
+// Publishing sends the saved draft, so its Can start as list decides whether Publish is available.
+function worldPublishBlockers() {
+  return worldPublishIssues(playableCharactersFromContent(selectedWorld?.draftContent || {})).blocking;
+}
+
+function syncPublishWorldControl() {
+  const archived = selectedWorld?.status === "archived";
+  const blockers = selectedWorld && !archived ? worldPublishBlockers() : [];
+  elements.publishWorld.disabled = !selectedWorld || archived || blockers.length > 0;
+  const reason = blockers.map((issue) => issue.message).join(" ");
+  if (elements.worldPublishReason) {
+    elements.worldPublishReason.textContent = reason;
+    elements.worldPublishReason.hidden = !reason;
+  }
+  if (reason) {
+    elements.publishWorld.title = reason;
+    elements.publishWorld.setAttribute("aria-describedby", "worldPublishReason");
+  } else {
+    elements.publishWorld.removeAttribute("title");
+    elements.publishWorld.removeAttribute("aria-describedby");
+  }
+}
+
 async function publishSelectedWorld() {
   if (!selectedWorld) return;
+  const blockers = worldPublishBlockers();
+  if (blockers.length) {
+    worldMessage(blockers[0].message, "error");
+    return;
+  }
   const worldId = selectedWorld.id;
   const selectionIntentEpoch = worldSelectionIntentEpoch;
   const expectedRevision = selectedWorld.draftRevision;
@@ -4711,7 +4798,7 @@ async function publishSelectedWorld() {
   } catch (error) {
     worldMessage(error.message || String(error), "error");
   } finally {
-    elements.publishWorld.disabled = selectedWorld?.status === "archived";
+    syncPublishWorldControl();
   }
 }
 

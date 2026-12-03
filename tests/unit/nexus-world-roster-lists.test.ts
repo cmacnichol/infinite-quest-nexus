@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import type { PlayableCharacter } from "@infinite-quest/contracts";
-import { groupWorldRoster } from "../../packages/client-core/src/characters/world-roster.js";
+import { groupWorldRoster, worldPublishIssues } from "../../packages/client-core/src/characters/world-roster.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "../../apps/web/src/character-editor/world-roster-lists.js";
 
 const html = readFileSync("apps/web/public/index.html", "utf8");
@@ -171,5 +171,90 @@ describe("Nexus world roster lists", () => {
     render(roster, "a");
     for (const node of list("canStartAs").querySelectorAll('[aria-label^="Move"]')) expect((node as HTMLButtonElement).disabled).toBe(true);
     expect(list("canStartAs").textContent).toContain("Clear the search to reorder characters.");
+  });
+
+  describe("publish checks", () => {
+    const fn = (name: string) => {
+      let start = script.indexOf(`function ${name}(`);
+      if (start < 0) throw new Error(`Missing ${name}`);
+      if (script.startsWith("async ", start - 6)) start -= 6;
+      const next = /\n(?:async )?function |\n\/\*\*|\n\/\/ /u.exec(script.slice(start + 1));
+      return script.slice(start, start + 1 + next!.index);
+    };
+    const playableFromContent = (content: { playableCharacters?: PlayableCharacter[] } = {}) => content.playableCharacters ?? [];
+    const thinProfile = { identity: { aliases: [] }, story: {} } as unknown as PlayableCharacter["profile"];
+    const thin = person("thin", "Nameonly", { campaignUse: "playable", profile: thinProfile });
+    const thinSupporting = person("t2", "Thinsup", { campaignUse: "supporting", startingCastDefault: true, profile: thinProfile });
+    const starter = person("p", "Pia", { campaignUse: "playable", characterText: "A guide." });
+    const supporting = person("s", "Sela", { campaignUse: "supporting", startingCastDefault: true });
+
+    function publish(characters: PlayableCharacter[], archived = false) {
+      const { document } = parseHTML(html);
+      const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((node) => [node.id, node])) as Record<string, any>;
+      const api = vi.fn(async () => ({ versionNumber: 2 }));
+      const worldMessage = vi.fn();
+      const openWorldCharacterEditor = vi.fn();
+      const state = {
+        selectedWorld: { id: "w", status: archived ? "archived" : "active", draftRevision: 1, draftContent: { playableCharacters: characters } },
+        worldAuthorWorkingContent: { playableCharacters: characters }
+      };
+      const bindings = {
+        document, elements, api, worldMessage, worldPublishIssues, playableCharactersFromContent: playableFromContent, openWorldCharacterEditor,
+        setWorldAuthorStep: vi.fn(), worldAuthorBusy: false, worldSelectionIntentEpoch: 0,
+        invalidateDashboardWorldDetails: vi.fn(), loadWorlds: vi.fn(), loadCampaigns: vi.fn()
+      };
+      const source = ["worldPublishBlockers", "syncPublishWorldControl", "publishSelectedWorld", "renderWorldAuthorPublishChecks"].map(fn).join("\n")
+        .replace(/\bselectedWorld\b/gu, "state.selectedWorld").replace(/\bworldAuthorWorkingContent\b/gu, "state.worldAuthorWorkingContent");
+      const make = Function(...Object.keys(bindings), "state", `${source}\nreturn { sync: syncPublishWorldControl, publish: publishSelectedWorld, renderChecks: renderWorldAuthorPublishChecks };`);
+      return { elements, api, worldMessage, state, openWorldCharacterEditor, ...make(...Object.values(bindings), state) };
+    }
+
+    it("disables Publish with its reason when Can start as is empty", async () => {
+      const ctx = publish([supporting]);
+      ctx.sync();
+      expect(ctx.elements.publishWorld.disabled).toBe(true);
+      expect(ctx.elements.publishWorld.title).toBe("Add a character to Can start as before publishing");
+      expect(ctx.elements.worldPublishReason.textContent).toBe("Add a character to Can start as before publishing");
+      expect(ctx.elements.worldPublishReason.hidden).toBe(false);
+      await ctx.publish();
+      expect(ctx.api).not.toHaveBeenCalled();
+      expect(ctx.worldMessage).toHaveBeenCalledWith("Add a character to Can start as before publishing", "error");
+      ctx.renderChecks();
+      expect(ctx.elements.worldAuthorPublishChecks.textContent).toContain("Add a character to Can start as before publishing");
+    });
+
+    it("lists thin Can start as characters with a Refine shortcut without blocking Publish", async () => {
+      const ctx = publish([starter, thin, thinSupporting]);
+      ctx.sync();
+      expect(ctx.elements.publishWorld.disabled).toBe(false);
+      expect(ctx.elements.worldPublishReason.hidden).toBe(true);
+      ctx.renderChecks();
+      const items = [...ctx.elements.worldAuthorPublishChecks.querySelectorAll("li")];
+      expect(items).toHaveLength(1);
+      expect(items[0].textContent).toContain("Nameonly: Only a name so far");
+      const refine = items[0].querySelector("button");
+      expect(refine.textContent).toBe("Refine with AI");
+      refine.click();
+      expect(ctx.openWorldCharacterEditor).toHaveBeenCalledWith("thin");
+      await ctx.publish();
+      expect(ctx.api).toHaveBeenCalledTimes(1);
+    });
+
+    it("re-enables Publish when a character is added to Can start as", () => {
+      const ctx = publish([supporting]);
+      ctx.sync();
+      expect(ctx.elements.publishWorld.disabled).toBe(true);
+      ctx.state.selectedWorld.draftContent = { playableCharacters: [supporting, starter] };
+      ctx.sync();
+      expect(ctx.elements.publishWorld.disabled).toBe(false);
+      expect(ctx.elements.publishWorld.hasAttribute("title")).toBe(false);
+      expect(ctx.elements.worldPublishReason.hidden).toBe(true);
+    });
+
+    it("keeps Publish disabled for an archived world", () => {
+      const ctx = publish([starter], true);
+      ctx.sync();
+      expect(ctx.elements.publishWorld.disabled).toBe(true);
+    });
   });
 });

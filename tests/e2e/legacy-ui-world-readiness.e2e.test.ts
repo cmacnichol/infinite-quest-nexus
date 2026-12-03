@@ -540,3 +540,34 @@ test("conversion keeps selections across pages and detects a whitespace-equivale
   await expect(preview).toBeHidden(); await expect(page.locator("#worldAuthorDialog")).toContainText("Sailor 50");
   await expect(page.locator("#worldAuthorDialog")).toContainText("Watchkeeper"); expect(api.writes).toEqual([]);
 });
+
+test("Publish waits for a Can start as character and only warns about a name-only one", async ({ page }) => {
+  const fixture = publishedWorld();
+  const api = await installWorldApi(page, { initialWorld: fixture, assessment: { ready: true, issues: [] } });
+  await openExistingWorld(page, fixture);
+  await page.locator("#saveWorldDraft").click();
+  await expect(page.locator("#worldAuthorDialog")).toBeHidden();
+  await expect(page.locator("#publishWorld")).toBeDisabled();
+  await expect(page.locator("#worldPublishReason")).toHaveText("Add a character to Can start as before publishing");
+  await page.locator("#editWorldDraft").click();
+  await page.locator('[data-world-author-step="review"]').click();
+  await expect(page.locator("#worldAuthorPublishChecks")).toContainText("Add a character to Can start as before publishing");
+  await page.locator('[data-tab-target="world-author-mechanics"]').click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
+  await page.locator("#characterName").fill("Scout");
+  await page.locator("#saveCharacter").click();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
+  await page.locator('[data-world-author-step="review"]').click();
+  await expect(page.locator("#worldAuthorPublishChecks")).not.toContainText("before publishing");
+  await expect(page.locator('#worldAuthorPublishChecks li[data-severity="warning"]')).toContainText("Scout: Only a name so far");
+  await page.locator("#saveWorldDraft").click();
+  await expect(page.locator("#worldAuthorDialog")).toBeHidden();
+  await expect(page.locator("#publishWorld")).toBeEnabled();
+  await expect(page.locator("#worldPublishReason")).toBeHidden();
+  await page.locator("#editWorldDraft").click();
+  await page.locator('[data-world-author-step="review"]').click();
+  await page.getByRole("button", { name: "Refine Scout with AI" }).click();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
+  await expect(page.locator("#characterName")).toHaveValue("Scout");
+  expect(api.writes.some((write) => write.path.endsWith("/publish"))).toBe(false);
+});
