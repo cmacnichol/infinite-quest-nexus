@@ -77,6 +77,7 @@ export type WorldCharacterEditor = {
   sectionForPath(path: string): WorldEditorSectionId | undefined;
   setDisabled(disabled: boolean): void;
   refresh(): void;
+  openRefine(section: RefineSection): boolean;
   reveal(section: WorldEditorSectionId, control?: HTMLElement): void;
   destroy(): void;
 };
@@ -273,11 +274,16 @@ export function mountWorldCharacterEditor(root: HTMLElement, session: WorldFormS
     };
     const refresh = () => { refreshThin(); presentation?.refresh?.(); };
     function reveal(section: WorldEditorSectionId, control?: HTMLElement) { presentation?.reveal?.(section, control); }
-    thinRefine.addEventListener("click", () => {
-      continueDetailed(); reveal("story"); syncRefinements();
-      const open = refinements.get("story")?.host.querySelector<HTMLButtonElement>("[data-refine-open]");
-      if (open && !open.disabled) { open.click(); refinements.get("story")!.host.querySelector<HTMLElement>("textarea")?.focus(); }
-    });
+    /** Reveals a section and opens its Refine panel; true when the panel opened. */
+    function openRefine(section: RefineSection): boolean {
+      continueDetailed(); reveal(section); syncRefinements();
+      const entry = refinements.get(section);
+      const open = entry?.host.querySelector<HTMLButtonElement>("[data-refine-open]");
+      if (!entry || !open || open.disabled) return false;
+      open.click(); entry.host.querySelector<HTMLElement>("textarea")?.focus();
+      return true;
+    }
+    thinRefine.addEventListener("click", () => { openRefine("story"); });
     const captureInput = (event: Event) => {
       const target = event.target as HTMLElement;
       if (target.closest(".character-workspace-narrow")) return;
@@ -300,7 +306,7 @@ export function mountWorldCharacterEditor(root: HTMLElement, session: WorldFormS
       duplicateOf: (name) => duplicateNameOf(options.characters, name, options.characterId || undefined),
       sectionForPath: worldEditorSectionForPath,
       setDisabled: (disabled) => placement.setLocked(disabled),
-      refresh, reveal,
+      refresh, reveal, openRefine,
       destroy() {
         if (destroyed) return; destroyed = true;
         teardown();

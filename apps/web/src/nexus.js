@@ -3115,7 +3115,7 @@ let suggestionApply = null;
  * Open the world character editor in #worldCharacterEditor. A new character takes its list's preset; a concept
  * add opens with the AI generator focused; a cast suggestion is edited and handed back to `apply`.
  */
-function openWorldCharacterEditor(characterId = null, { preset = null, concept = false, suggestion = null, apply = null } = {}) {
+function openWorldCharacterEditor(characterId = null, { preset = null, concept = false, suggestion = null, apply = null, refine = false } = {}) {
   if (worldAuthorBusy || !elements.worldAuthorDialog.open || !worldAuthorWorkingContent || elements.worldCharacterEditor.open) return;
   const roster = playableCharactersFromContent(worldAuthorWorkingContent);
   const character = suggestion || (characterId ? roster.find((item) => item.id === characterId) : null);
@@ -3209,7 +3209,7 @@ function openWorldCharacterEditor(characterId = null, { preset = null, concept =
   if (concept && updateCharacterGeneratorAvailability()) {
     elements.characterGenerator.open = true;
     elements.characterGeneratorPrompt.focus();
-  } else elements.characterName.focus();
+  } else if (!(refine && worldCharacterEditor?.openRefine("story"))) elements.characterName.focus();
 }
 
 function addWorldRosterCharacter({ option, preset }) {
@@ -3690,6 +3690,7 @@ function renderWorldAuthorChecklist() {
         : "Review the current draft guidance and the separate server assessment for its published version.";
   elements.worldAuthorNextStep.textContent = step.nextLabel;
   renderWorldAuthorPublishChecks();
+  syncPublishWorldControl();
   renderWorldAuthorPublishedReadiness();
 }
 
@@ -3738,8 +3739,7 @@ function renderWorldAuthorPublishChecks() {
     action.addEventListener("click", () => {
       if (worldAuthorBusy) return;
       setWorldAuthorStep("character");
-      openWorldCharacterEditor(character.id);
-      elements.worldCharacterEditor.querySelector("#worldCharacterThinWarning:not([hidden]) button")?.click();
+      openWorldCharacterEditor(character.id, { refine: true });
     });
     item.append(text, action);
     list.append(item);
@@ -4760,7 +4760,10 @@ function syncPublishWorldControl() {
   const archived = selectedWorld?.status === "archived";
   const blockers = selectedWorld && !archived ? worldPublishBlockers() : [];
   elements.publishWorld.disabled = !selectedWorld || archived || blockers.length > 0;
-  const reason = blockers.map((issue) => issue.message).join(" ");
+  // Publish sends the saved draft; a Can start as character added in the open editor still needs saving.
+  const unsaved = blockers.length > 0 && Boolean(elements.worldAuthorDialog?.open)
+    && !worldPublishIssues(playableCharactersFromContent(worldAuthorWorkingContent || {})).blocking.length;
+  const reason = unsaved ? "Save the draft before publishing. The Can start as character you added is not saved yet." : blockers.map((issue) => issue.message).join(" ");
   if (elements.worldPublishReason) {
     elements.worldPublishReason.textContent = reason;
     elements.worldPublishReason.hidden = !reason;

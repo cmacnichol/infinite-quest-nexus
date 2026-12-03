@@ -569,5 +569,6 @@ test("Publish waits for a Can start as character and only warns about a name-onl
   await page.getByRole("button", { name: "Refine Scout with AI" }).click();
   await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   await expect(page.locator("#characterName")).toHaveValue("Scout");
+  await expect(page.locator("#worldCharacterEditor [data-refine-panel=story] [data-refine-open]")).toBeVisible();
   expect(api.writes.some((write) => write.path.endsWith("/publish"))).toBe(false);
 });

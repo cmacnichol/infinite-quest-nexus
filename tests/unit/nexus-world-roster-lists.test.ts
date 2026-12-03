@@ -206,7 +206,7 @@ describe("Nexus world roster lists", () => {
       const source = ["worldPublishBlockers", "syncPublishWorldControl", "publishSelectedWorld", "renderWorldAuthorPublishChecks"].map(fn).join("\n")
         .replace(/\bselectedWorld\b/gu, "state.selectedWorld").replace(/\bworldAuthorWorkingContent\b/gu, "state.worldAuthorWorkingContent");
       const make = Function(...Object.keys(bindings), "state", `${source}\nreturn { sync: syncPublishWorldControl, publish: publishSelectedWorld, renderChecks: renderWorldAuthorPublishChecks };`);
-      return { elements, api, worldMessage, state, openWorldCharacterEditor, ...make(...Object.values(bindings), state) };
+      return { elements, api, worldMessage, state, openWorldCharacterEditor, setWorldAuthorStep: bindings.setWorldAuthorStep, ...make(...Object.values(bindings), state) };
     }
 
     it("disables Publish with its reason when Can start as is empty", async () => {
@@ -235,7 +235,7 @@ describe("Nexus world roster lists", () => {
       const refine = items[0].querySelector("button");
       expect(refine.textContent).toBe("Refine with AI");
       refine.click();
-      expect(ctx.openWorldCharacterEditor).toHaveBeenCalledWith("thin");
+      expect(ctx.openWorldCharacterEditor).toHaveBeenCalledWith("thin", { refine: true });
       await ctx.publish();
       expect(ctx.api).toHaveBeenCalledTimes(1);
     });
@@ -249,6 +249,68 @@ describe("Nexus world roster lists", () => {
       expect(ctx.elements.publishWorld.disabled).toBe(false);
       expect(ctx.elements.publishWorld.hasAttribute("title")).toBe(false);
       expect(ctx.elements.worldPublishReason.hidden).toBe(true);
+    });
+
+    it("asks to save the draft when the open editor has a Can start as character the saved draft lacks", () => {
+      const ctx = publish([supporting]);
+      ctx.elements.worldAuthorDialog.open = true;
+      ctx.state.worldAuthorWorkingContent = { playableCharacters: [supporting, starter] };
+      ctx.sync();
+      expect(ctx.elements.publishWorld.disabled).toBe(true);
+      expect(ctx.elements.worldPublishReason.textContent).toContain("Save the draft before publishing");
+      ctx.state.worldAuthorWorkingContent = { playableCharacters: [supporting] };
+      ctx.sync();
+      expect(ctx.elements.worldPublishReason.textContent).toBe("Add a character to Can start as before publishing");
+    });
+
+    it("focuses the Can start as Add control from the blocking item", () => {
+      const ctx = publish([supporting]);
+      const focus = vi.spyOn(ctx.elements.addCanStartAs, "focus");
+      ctx.renderChecks();
+      const button = ctx.elements.worldAuthorPublishChecks.querySelector("li[data-severity=\"error\"] button");
+      expect(button.textContent).toBe("Add to Can start as");
+      button.click();
+      expect(ctx.setWorldAuthorStep).toHaveBeenCalledWith("character");
+      expect(focus).toHaveBeenCalledTimes(1);
+    });
+
+    describe("server readiness warnings", () => {
+      const serverWarning = (characterId: string) => ({ code: "missing-character-text", characterId, message: "Character is missing character guidance." });
+      function readiness(characters: PlayableCharacter[], warnings: unknown[]) {
+        const { document } = parseHTML(html);
+        const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((node) => [node.id, node])) as Record<string, any>;
+        const state = { selectedWorld: { title: "W", versions: [{ id: "v1", versionNumber: 1 }] }, worldAuthorWorkingContent: { playableCharacters: characters } };
+        const bindings = {
+          document, elements, worldPublishIssues, playableCharactersFromContent: playableFromContent, openWorldCharacterEditor: vi.fn(),
+          setWorldAuthorStep: vi.fn(), worldAuthorBusy: false, worldAuthorMode: "edit", selectedWorldVersionId: () => "v1",
+          worldVersionReadinessLoading: false, worldVersionReadinessCheckedId: "v1", worldVersionReadinessError: "", loadWorldVersionPlayableCharacters: vi.fn(),
+          worldSelectionEpoch: 0, worldVersionReadiness: { worldVersionId: "v1", ready: true, issues: [], warnings },
+          WORLD_CHARACTER_READINESS_ISSUES: new Set(["missing-character-text"])
+        };
+        const source = fn("renderWorldAuthorPublishedReadiness").replace(/\bselectedWorld\b/gu, "state.selectedWorld").replace(/\bworldAuthorWorkingContent\b/gu, "state.worldAuthorWorkingContent");
+        Function(...Object.keys(bindings), "state", `${source}
+renderWorldAuthorPublishedReadiness();`)(...Object.values(bindings), state);
+        return elements.worldAuthorPublishedReadiness;
+      }
+
+      it("lists a thin Can start as character once: the server warning is dropped for it", () => {
+        const container = readiness([starter, thin], [serverWarning("thin")]);
+        expect(container.querySelectorAll('li[data-severity="warning"]')).toHaveLength(0);
+      });
+
+      it("keeps the server warning for a character that is no longer thin in the draft", () => {
+        const container = readiness([starter, person("thin", "Nameonly", { campaignUse: "playable", characterText: "Now described." })], [serverWarning("thin")]);
+        const items = container.querySelectorAll('li[data-severity="warning"]');
+        expect(items).toHaveLength(1);
+        expect(items[0].textContent).toContain("Campaigns can still start.");
+      });
+
+      it("keeps server warnings for characters the editor list does not cover", () => {
+        const container = readiness([starter, thin, thinSupporting], [serverWarning("thin"), serverWarning("t2")]);
+        const items = [...container.querySelectorAll('li[data-severity="warning"]')];
+        expect(items).toHaveLength(1);
+        expect(items[0].textContent).toContain("Open character editor for Thinsup");
+      });
     });
 
     it("keeps Publish disabled for an archived world", () => {

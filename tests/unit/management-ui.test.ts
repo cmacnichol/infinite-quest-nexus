@@ -1589,7 +1589,7 @@ describe("Nexus management UI contracts", () => {
     expect(managementCss).toContain(".character-dialog-modal");
     expect(managementCss).toContain(".character-edit-row");
     expect(managementCss).toContain(".character-roster-card:hover");
-    expect(managementScript).toContain("function openWorldCharacterEditor(characterId = null, { preset = null, concept = false, suggestion = null, apply = null } = {})");
+    expect(managementScript).toContain("function openWorldCharacterEditor(characterId = null, { preset = null, concept = false, suggestion = null, apply = null, refine = false } = {})");
     expect(managementScript).toContain("edit: (characterId) => openWorldCharacterEditor(characterId),");
     expect(managementScript).toContain("bindWorldRosterAdd(elements.playableCharacterRoster, addWorldRosterCharacter);");
     expect(managementScript).toContain("function updateWorldAuthorCharacters(characters)");
