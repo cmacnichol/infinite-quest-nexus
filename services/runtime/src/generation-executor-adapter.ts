@@ -334,11 +334,39 @@ export type GenerationExecutorDependencies = Readonly<{
   collaborators: GenerationExecutionCollaborators;
   /** Present only while one leased executor invocation is active. */
   responseContractScope?: GenerationLeaseScope;
+  observeProviderPhaseFailure?(error: unknown, trace: ProviderPhaseFailure): void;
 }>;
 
 type StoryCostOperation = "rpg_assessment" | "event_trigger_before" | "story_generation"
   | "story_recovery" | "story_choice_repair" | "event_trigger_after" | "event_extension"
   | "scene_coverage_validation" | "event_coverage_validation" | "scene_coverage_rewrite" | "story_continuity_review" | "story_continuity_repair";
+
+type PostResponsePhase = "provider_returned_identity" | "provider_attempt_finalization"
+  | "provider_response_binding" | "provider_response_contract" | "provider_accounting";
+
+type ProviderPhaseFailure = Readonly<{
+  phase: PostResponsePhase;
+  storyOperation: StoryCostOperation;
+  providerResponseId: string | null;
+  invocationId: string | null;
+  physicalAttemptId: string | null;
+  errorCode: string;
+}>;
+
+function providerPhaseFailureFor(traces: ReadonlyMap<unknown, ProviderPhaseFailure>, error: unknown): ProviderPhaseFailure | undefined {
+  try {
+    let current = error;
+    for (let depth = 0; depth < 8; depth += 1) {
+      const trace = traces.get(current);
+      if (trace) return trace;
+      if (typeof current !== "object" || current === null || !("cause" in current)) return undefined;
+      current = current.cause;
+    }
+  } catch {
+    // Exception accessors are outside the diagnostics trust boundary.
+  }
+  return undefined;
+}
 
 type TurnGenerationPhase =
   | "provider_loading"
@@ -353,6 +381,8 @@ type TurnGenerationPhase =
   | "primary_result_checkpoint"
   | "primary_preview_flush"
   | "story_validation"
+  | "generation_validation_record"
+  | "generation_review_checkpoint"
   | "story_recovery"
   | "story_choice_repair"
   | "scene_coverage_validation"
@@ -361,6 +391,7 @@ type TurnGenerationPhase =
   | "event_extension"
   | "story_continuity_review"
   | "story_continuity_repair"
+  | "turn_commit_entry"
   | "turn_commit";
 
 type StoryResponseContractIdentity = Readonly<{ key: ResponseInvocationKeyV2; schemaOperation: string }>;
@@ -509,6 +540,8 @@ const SAFE_DIAGNOSTIC_ERROR_CODES = new Set([
   "lease_lost",
   "mechanics_leak",
   "output_limit",
+  "prepared_route_identity_mismatch",
+  "prepared_route_lease_lost",
   "provider_request_timeout",
   "provider_transport_error",
   "replacement_work_active",
@@ -1639,6 +1672,42 @@ export async function callCampaignTextProvider(
       physicalAttemptId: safeLogProviderIdentity(physicalAttemptId)
     }));
   };
+  const preparedFinalizationFailures = new Map<unknown, ProviderPhaseFailure>();
+  const reportPostResponseFailure = (
+    phase: PostResponsePhase,
+    error: unknown,
+    providerResponseId: unknown,
+    invocationId?: string,
+    physicalAttemptId?: string
+  ): ProviderPhaseFailure => {
+    const trace = {
+      phase, storyOperation: operation, errorCode: diagnosticErrorCode(error),
+      providerResponseId: safeLogProviderIdentity(providerResponseId),
+      invocationId: safeLogProviderIdentity(invocationId),
+      physicalAttemptId: safeLogProviderIdentity(physicalAttemptId)
+    };
+    emitDiagnostic(() => dependencies.observeProviderPhaseFailure?.(error, trace));
+    emitDiagnostic(() => logger.error({
+      event: "turn_generation_post_response_failed",
+      ...generationLogContext(job, scope?.workerId),
+      ...trace,
+      errorType: diagnosticErrorName(error)
+    }));
+    return trace;
+  };
+  const runPostResponsePhase = async <T>(
+    phase: PostResponsePhase,
+    result: ProviderResult,
+    invocationId: string | undefined,
+    run: () => T | Promise<T>
+  ): Promise<T> => {
+    try {
+      return await run();
+    } catch (error) {
+      reportPostResponseFailure(phase, error, result.responseId, invocationId, result.physicalAttemptId);
+      throw error;
+    }
+  };
   const logV2ProviderFailure = (error: unknown, startedAt: number) => {
     logProviderTransportError(error, {
       generationJobId: job.id,
@@ -1667,17 +1736,16 @@ export async function callCampaignTextProvider(
     });
   };
   const logAccountingFailure = (error: unknown, startedAt: number) => {
-    const rawErrorCode = errorCodeFrom(error);
-    logger.warn({
+    emitDiagnostic(() => logger.warn({
       event: "turn_generation_accounting_failed",
       ...generationLogContext(job),
       storyOperation: operation,
       streaming: typeof request.onChunk === "function",
       recovery: Boolean(request.recoveryInput),
       errorName: diagnosticErrorName(error),
-      ...(rawErrorCode ? { errorCode: safeLogErrorCode(rawErrorCode) } : {}),
+      errorCode: diagnosticErrorCode(error),
       durationMs: Date.now() - startedAt
-    });
+    }));
   };
   if (invocation) {
     const checkedPrepared = prepared!;
@@ -1728,6 +1796,9 @@ export async function callCampaignTextProvider(
           },
           observeResult: ({ providerResponseId, physicalAttemptId }) =>
             logResultReceived(providerResponseId, reserved.id, physicalAttemptId),
+          observeFinalizationFailure: ({ phase, providerResponseId, physicalAttemptId }, error) => {
+            preparedFinalizationFailures.set(error, reportPostResponseFailure(phase, error, providerResponseId, reserved.id, physicalAttemptId));
+          },
           ...(options?.bypassResponseCache ? { bypassResponseCache: true } : {}),
           ...(presetBinding ? {
             frozenResponseContracts: presetBinding.frozen,
@@ -1739,7 +1810,7 @@ export async function callCampaignTextProvider(
         : await provider.execute(transportRequest);
       if (!executionPlan) logResultReceived(result.responseId, reserved.id);
     } catch (error) {
-      logV2ProviderFailure(error, startedAt);
+      if (!providerPhaseFailureFor(preparedFinalizationFailures, error)) logV2ProviderFailure(error, startedAt);
       const preparedError = preparedResponseContractError(error) ?? undefined;
       let nextPreparedResponseFailures: NonNullable<GenerationOrchestrationState["preparedResponseFailures"]> | null = null;
       if (preparedError) {
@@ -1783,38 +1854,45 @@ export async function callCampaignTextProvider(
       }
       throw error;
     }
-    const returnedPrepared = result.preparedRequest;
-    if (!returnedPrepared || returnedPrepared.payloadHash !== sha256(returnedPrepared.body)
-      || (!result.physicalAttemptId && (returnedPrepared.body !== checkedPrepared.body
-        || returnedPrepared.payloadHash !== checkedPrepared.payloadHash))) {
-      throw Object.assign(new Error("The provider result does not match the reserved response-contract request."), {
-        code: "response_contract_identity_mismatch"
-      });
-    }
-    const completed = await dependencies.repository.completeResponseContractInvocation(scope, reserved.id, {
-      returnedModel: result.returnedModel ?? null,
-      returnedProviderRoute: result.returnedProviderRoute ?? null,
-      diagnosticCode: null,
-      ...(result.physicalAttemptId ? {
-        physicalAttemptId: result.physicalAttemptId,
-        physicalRequestPayloadHash: returnedPrepared.payloadHash
-      } : {}),
-      resultHash: operation === "scene_coverage_validation"
-        ? sceneCoverageReplayResultHash({
-          content: result.content,
-          outputLimited: result.outputLimited,
-          returnedModel: result.returnedModel ?? null,
-          returnedProviderRoute: result.returnedProviderRoute ?? null
-        })
-        : null
+    const returnedPrepared = await runPostResponsePhase("provider_response_binding", result, reserved.id, () => {
+      const returned = result.preparedRequest;
+      if (!returned || returned.payloadHash !== sha256(returned.body)
+        || (!result.physicalAttemptId && (returned.body !== checkedPrepared.body
+          || returned.payloadHash !== checkedPrepared.payloadHash))) {
+        throw Object.assign(new Error("The provider result does not match the reserved response-contract request."), {
+          code: "response_contract_identity_mismatch"
+        });
+      }
+      return returned;
     });
-    if (!completed || completed.status !== "completed") throw Object.assign(new Error("The response-contract completion lost its lease."), { code: "lease_lost" });
+    await runPostResponsePhase("provider_response_contract", result, reserved.id, async () => {
+      const completed = await dependencies.repository.completeResponseContractInvocation!(scope, reserved.id, {
+        returnedModel: result.returnedModel ?? null,
+        returnedProviderRoute: result.returnedProviderRoute ?? null,
+        diagnosticCode: null,
+        ...(result.physicalAttemptId ? {
+          physicalAttemptId: result.physicalAttemptId,
+          physicalRequestPayloadHash: returnedPrepared.payloadHash
+        } : {}),
+        resultHash: operation === "scene_coverage_validation"
+          ? sceneCoverageReplayResultHash({
+            content: result.content,
+            outputLimited: result.outputLimited,
+            returnedModel: result.returnedModel ?? null,
+            returnedProviderRoute: result.returnedProviderRoute ?? null
+          })
+          : null
+      });
+      if (!completed || completed.status !== "completed") {
+        throw Object.assign(new Error("The response-contract completion lost its lease."), { code: "lease_lost" });
+      }
+    });
     try {
-      await dependencies.collaborators.recordProfileCost(
+      await runPostResponsePhase("provider_accounting", result, reserved.id, () => dependencies.collaborators.recordProfileCost(
         dependencies.pool, provider, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id,
         generationJobId: job.id, category: "story", operation,
         ...(result.physicalAttemptId ? { localCallId: result.physicalAttemptId } : {}) }, result
-      );
+      ));
     } catch (error) {
       logAccountingFailure(error, startedAt);
       throw error;
@@ -1855,12 +1933,15 @@ export async function callCampaignTextProvider(
         providerProfileId: job.orchestration_private?.textExecutionRouteBasis?.credentialReference ?? job.provider_profile_id,
         request: transportRequest,
         observeResult: ({ providerResponseId, physicalAttemptId }) =>
-          logResultReceived(providerResponseId, undefined, physicalAttemptId)
+          logResultReceived(providerResponseId, undefined, physicalAttemptId),
+        observeFinalizationFailure: ({ phase, providerResponseId, physicalAttemptId }, error) => {
+          preparedFinalizationFailures.set(error, reportPostResponseFailure(phase, error, providerResponseId, undefined, physicalAttemptId));
+        }
       })
       : await provider.execute(transportRequest);
     providerReturned = true;
     if (!executionPlan) logResultReceived(result.responseId);
-    await dependencies.collaborators.recordProfileCost(
+    await runPostResponsePhase("provider_accounting", result, undefined, () => dependencies.collaborators.recordProfileCost(
       dependencies.pool,
       provider,
       {
@@ -1871,7 +1952,7 @@ export async function callCampaignTextProvider(
         operation
       },
       result
-    );
+    ));
     logger.info({
       event: "turn_generation_provider_completed",
       ...generationLogContext(job),
@@ -1895,6 +1976,7 @@ export async function callCampaignTextProvider(
       logAccountingFailure(error, startedAt);
       throw error;
     }
+    if (providerPhaseFailureFor(preparedFinalizationFailures, error)) throw error;
     logProviderTransportError(error, {
       generationJobId: job.id,
       campaignId: job.campaign_id,
@@ -1997,9 +2079,16 @@ async function executeLoadedGeneration(
 ): Promise<boolean> {
   const { repository, collaborators, pool } = dependencies;
   const scope = { jobId: job.id, ownerUserId: job.owner_user_id, workerId };
+  const providerPhaseFailures = new Map<unknown, ProviderPhaseFailure>();
   // Keep the lease scope invocation-local: a shared executor can process more
   // than one job concurrently, while an audit must never borrow another job's lease.
-  const ledgerDependencies: GenerationExecutorDependencies = { ...dependencies, responseContractScope: scope };
+  const ledgerDependencies: GenerationExecutorDependencies = {
+    ...dependencies,
+    responseContractScope: scope,
+    observeProviderPhaseFailure(error, trace) {
+      providerPhaseFailures.set(error, trace);
+    }
+  };
   const generationStartedAt = Date.now();
   const diagnosticContext: TurnGenerationDiagnosticContext = {
     generationJobId: job.id,
@@ -2015,6 +2104,13 @@ async function executeLoadedGeneration(
     activePhase = phaseName;
     return runTurnGenerationPhase(diagnosticContext, phaseName, generationStartedAt, operation);
   };
+  const enterCommit = (action: string) => phase("turn_commit_entry", async () => {
+    assertActiveGenerationUpdate(await repository.markCommitting(scope), action);
+  });
+  const saveReviewCheckpoint = (gate: Parameters<GenerationExecutionRepository["pauseForReview"]>[1], action: string) =>
+    phase("generation_review_checkpoint", async () => {
+      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), action);
+    });
   const frozenStoryMemoryPolicy = job.context_options && typeof job.context_options === "object" && "storyMemoryPolicy" in job.context_options
     ? storyMemoryPolicySnapshotSchema.safeParse((job.context_options as Record<string, unknown>).storyMemoryPolicy)
     : null;
@@ -2238,7 +2334,7 @@ async function executeLoadedGeneration(
       const chronicleRetrieval = chronicleRetrievalAuditSchema.parse(generation.chronicleRetrieval);
       assertActiveGenerationUpdate(await repository.markGenerating(scope), "resuming final Keep generation state");
       assertActiveGenerationUpdate(await repository.markValidating(scope), "resuming final Keep validation");
-      assertActiveGenerationUpdate(await repository.markCommitting(scope), "resuming final Keep commit");
+      await enterCommit("resuming final Keep commit");
       let illustrationTextExecutionSnapshot = job.streaming_segments_state?.illustrationTextExecutionSnapshot as IllustrationTextExecutionSnapshot | undefined;
       if (!illustrationTextExecutionSnapshot) {
         try {
@@ -2578,7 +2674,7 @@ async function executeLoadedGeneration(
         ...carriedAppliedFactFormatRepair(),
         retryFailure
       });
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "re-offering the original candidate after an authorized repair failed");
+      await saveReviewCheckpoint(gate, "re-offering the original candidate after an authorized repair failed");
       return true;
     };
     if (structureRetryReceipt) {
@@ -3277,12 +3373,12 @@ async function executeLoadedGeneration(
       const gate = prepareGenerationReview({ candidate, stage: "structure", reasons: ["output_incomplete"],
         operationKind: job.operation_kind, replacementTurnId: job.replacement_turn_id,
         eligibility: { complete: false, structurallyValid: false, mechanicsClean: false, authorityValid: true, stageComplete: false, retryAvailable: true } });
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing interrupted primary request for review");
+      await saveReviewCheckpoint(gate, "pausing interrupted primary request for review");
       return true;
     }
     const dispatchedPrimary = !validatedDraft && !savedChoiceRepair?.originalResponse && !capturedPrimary;
     let interruptedOutput = capturedPrimary?.interruptedOutput;
-    let result = validatedDraft?.response || savedChoiceRepair?.originalResponse || capturedPrimary?.response || await phase("story_generation", async () => {
+    let result: ProviderResult = validatedDraft?.response || savedChoiceRepair?.originalResponse || capturedPrimary?.response || await phase("story_generation", async () => {
       try {
         return await callCampaignTextProvider(ledgerDependencies, provider, job, "story_generation", primaryRequest, storyTextExecutionPlan,
           { bypassResponseCache: Boolean(primaryRetryReceipt) });
@@ -3311,7 +3407,25 @@ async function executeLoadedGeneration(
         } satisfies ProviderResult;
       }
     });
-    if (dispatchedPrimary) {
+    if (!dispatchedPrimary) {
+      const checkpoint = validatedDraft?.response ? "validated_draft"
+        : savedChoiceRepair?.originalResponse ? "choice_repair" : "primary_result";
+      const primaryReferencePrefix = `generation-primary:${job.id}:`;
+      const primaryReference = capturedPrimary?.rawOutputReference;
+      const attemptText = checkpoint === "primary_result" && primaryReference?.startsWith(primaryReferencePrefix)
+        ? primaryReference.slice(primaryReferencePrefix.length) : "";
+      const producingAttempt = /^[1-9]\d*$/u.test(attemptText) ? Number(attemptText) : null;
+      emitDiagnostic(() => logger.info({
+        event: "turn_generation_checkpoint_reused",
+        ...generationLogContext(job, workerId),
+        storyOperation: "story_generation",
+        checkpoint,
+        producingJobAttempt: producingAttempt !== null && Number.isSafeInteger(producingAttempt) && producingAttempt <= job.attempts
+          ? producingAttempt : null,
+        providerResponseId: safeLogProviderIdentity(result.responseId),
+        physicalAttemptId: safeLogProviderIdentity(result.physicalAttemptId)
+      }));
+    } else {
       orchestration = await phase("primary_result_checkpoint", () => {
         const preparedPrimary = preparedRequestForResult(result, provider, primaryRequest);
         return persistOrchestration(repository, scope, job, {
@@ -3370,7 +3484,7 @@ async function executeLoadedGeneration(
         validationErrorCount: initialValidationErrors.length,
         attemptNumber: initialAttemptNumber
       });
-      await repository.recordAttempt({
+      await phase("generation_validation_record", () => repository.recordAttempt({
         ...scope,
         attemptNumber: initialAttemptNumber,
         recoveryKind: "initial",
@@ -3390,7 +3504,7 @@ async function executeLoadedGeneration(
         rawOutput: interruptedOutput?.rawOutput ?? (result.content || null),
         validationErrors: initialValidationErrors,
         overwrite: true
-      });
+      }));
       return { parsed, firstReason, initialValidationErrors, initialAttemptNumber };
     });
     let { parsed, firstReason, initialValidationErrors, initialAttemptNumber } = validation;
@@ -3470,10 +3584,12 @@ async function executeLoadedGeneration(
           lastFailureDiagnostic: diagnostic
         });
       }
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing rejected primary candidate for review");
+      await saveReviewCheckpoint(gate, "pausing rejected primary candidate for review");
       return true;
     };
-    if (interruptedOutput && !interruptedOutput.recovered) return pauseRejectedMain("structure", "output_incomplete");
+    // Await review writes inside this try so their failures reach the job
+    // failure handler and the lease heartbeat stays active until they settle.
+    if (interruptedOutput && !interruptedOutput.recovered) return await pauseRejectedMain("structure", "output_incomplete");
     if (generationPolicy?.playMode === "story_only" && validatedDraft && parsed.ok) {
       const checkpointChoices = parseStoryOnlyOutput(JSON.stringify(parsed.story));
       if (!checkpointChoices.ok) {
@@ -3489,7 +3605,7 @@ async function executeLoadedGeneration(
     if (generationPolicy?.playMode === "story_only" && !validatedDraft) {
       const choiceOnly = parseStoryOnlyOutput(result.content, { validateOriginalChoices: resumingPendingChoiceRepair });
       if (!choiceOnly.ok && choiceOnly.kind === "choices") {
-        if (!choiceRetryReceipt) return pauseRejectedMain("choices", "invalid_choices");
+        if (!choiceRetryReceipt) return await pauseRejectedMain("choices", "invalid_choices");
       }
     }
     if (generationPolicy?.playMode === "story_only" && !validatedDraft
@@ -3588,7 +3704,7 @@ async function executeLoadedGeneration(
         : firstReason === "mechanics_leak"
           ? "mechanics_contamination" as const
           : "invalid_structure" as const;
-      return pauseRejectedMain("structure", reason);
+      return await pauseRejectedMain("structure", reason);
     }
     const validationFailure = "code" in parsed ? parsed : null;
     if (validationFailure) {
@@ -3677,7 +3793,7 @@ async function executeLoadedGeneration(
           ...(priorRetry ? { retryFailure: "The authorized scene rewrite did not produce a usable complete turn." } : {})
         } : {})
       });
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing incomplete scene candidate for review");
+      await saveReviewCheckpoint(gate, "pausing incomplete scene candidate for review");
       return true;
     };
 
@@ -3740,7 +3856,7 @@ async function executeLoadedGeneration(
         contradictionCount: coverage?.contradictions.length || 0
       });
       if (!coverage?.covered) {
-        if (!authorizedSceneRetry) return pauseSceneCoverage();
+        if (!authorizedSceneRetry) return await pauseSceneCoverage();
         const rejectedResponse = result.content;
         logger.warn({
           event: "turn_generation_recovery_started",
@@ -4013,7 +4129,7 @@ async function executeLoadedGeneration(
               ...carriedAppliedFactFormatRepair()
             } : {})
           });
-          assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing rejected before-event candidate for review");
+          await saveReviewCheckpoint(gate, "pausing rejected before-event candidate for review");
           return true;
         }
         if (orchestration.eventCoverageRepair?.mainRepairConsumed
@@ -4331,7 +4447,7 @@ async function executeLoadedGeneration(
               revision: savedReview.data.revision + 1,
               ...carriedAppliedFactFormatRepair()
             } : {}) });
-          assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing rejected event candidate for review");
+          await saveReviewCheckpoint(gate, "pausing rejected event candidate for review");
           return true;
         }
         const existingRepair = orchestration.eventCoverageRepair;
@@ -4689,7 +4805,8 @@ async function executeLoadedGeneration(
         ...(reviewBudgetDiagnostic ?? {}),
         review: { status: checkpoint.verdict === "pass" ? "passed" : checkpoint.verdict, automaticRepair: "not_consumed" }
       })!;
-      orchestration = await persistOrchestration(repository, scope, job, { continuityReview: checkpoint, ...(finalManifest ? { sourceEvidenceManifest: finalManifest } : {}), contextDiagnostic: reviewDiagnostic });
+      orchestration = await phase("generation_review_checkpoint", () =>
+        persistOrchestration(repository, scope, job, { continuityReview: checkpoint, ...(finalManifest ? { sourceEvidenceManifest: finalManifest } : {}), contextDiagnostic: reviewDiagnostic }));
       if (reviewMode === "enforce" && checkpoint.verdict !== "pass") {
         if (!job.world_id || !producingBody || !orchestration.validatedMainDraft) {
           throw Object.assign(new Error("The rejected final candidate is missing its frozen review binding."), {
@@ -4736,7 +4853,7 @@ async function executeLoadedGeneration(
         const retryAuthorizedRepair = Boolean(continuityRetryReceipt && savedReview.success
           && savedReview.data.reasons.includes("narrative_conflict"));
         if (!retryAuthorizedRepair) {
-          assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing rejected final candidate for review");
+          await saveReviewCheckpoint(gate, "pausing rejected final candidate for review");
           return true;
         }
         if (checkpoint.verdict === "conflict" && checkpoint.result && finalManifest && producingBody) {
@@ -4915,10 +5032,10 @@ async function executeLoadedGeneration(
       const gate = prepareGenerationReview({ candidate, stage: "continuity", reasons: ["provider_interrupted"],
         operationKind: job.operation_kind, replacementTurnId: job.replacement_turn_id,
         eligibility: { complete: true, structurallyValid: true, mechanicsClean: true, authorityValid: true, stageComplete: true, retryAvailable: false } });
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "preserving interrupted candidate for explicit Keep");
+      await saveReviewCheckpoint(gate, "preserving interrupted candidate for explicit Keep");
       return true;
     }
-    assertActiveGenerationUpdate(await repository.markCommitting(scope), "entering commit");
+    await enterCommit("entering commit");
     const acceptedCommitCollaborators: AcceptedGenerationCommitCollaborators = {
       memory: collaborators.memory,
       illustration: collaborators.illustration,
@@ -5032,11 +5149,18 @@ async function executeLoadedGeneration(
     }
     const responseContractDiagnostic = v2PreparedContractDiagnostic(error, job);
     const transportError = responseContractDiagnostic ? null : providerTransportErrorDetails(error);
-    const failureDiagnostic = failureDiagnosticFor(error, job.attempts, activePhase, responseContractDiagnostic);
-    const safeCode = diagnosticErrorCode(error);
+    const providerTrace = providerPhaseFailureFor(providerPhaseFailures, error);
+    const failureDiagnostic = failureDiagnosticFor(error, job.attempts, providerTrace?.phase ?? activePhase, responseContractDiagnostic);
+    const safeCode = providerTrace?.errorCode ?? diagnosticErrorCode(error);
     const failureLog = {
       ...generationLogContext(job, workerId),
       phase: failureDiagnostic.phase,
+      ...(providerTrace ? {
+        storyOperation: providerTrace.storyOperation,
+        invocationId: providerTrace.invocationId,
+        physicalAttemptId: providerTrace.physicalAttemptId,
+        providerResponseId: providerTrace.providerResponseId
+      } : {}),
       errorCode: responseContractDiagnostic ?? (transportError
         ? (transportError.timedOut ? "provider_request_timeout" : "provider_transport_error")
         : safeCode === "unclassified_error" ? failureDiagnostic.code : safeCode),
@@ -5045,8 +5169,10 @@ async function executeLoadedGeneration(
       durationMs: Date.now() - generationStartedAt,
       transportTimedOut: Boolean(transportError?.timedOut),
       ...(failureDiagnostic.providerFailure ? {
-        physicalAttemptId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.attemptId),
-        providerResponseId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.providerResponseId ?? preparedResponseContractError(error)?.responseId),
+        ...(!providerTrace ? {
+          physicalAttemptId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.attemptId),
+          providerResponseId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.providerResponseId ?? preparedResponseContractError(error)?.responseId)
+        } : {}),
         providerFailureSource: failureDiagnostic.providerFailure.source,
         providerFailureHttpStatus: failureDiagnostic.providerFailure.httpStatus,
         providerFailureUpstreamStatus: failureDiagnostic.providerFailure.upstreamStatus,

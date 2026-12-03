@@ -17,12 +17,14 @@ events are:
 - `turn_generation_started` — the worker has begun job execution.
 - `turn_generation_provider_started` — a provider call has begun.
 - `turn_generation_provider_result_received` - a provider invocation returned a result. In prepared execution this occurs before returned-identity checking and physical-attempt recording. For direct execution it occurs before applicable response-contract and cost writes.
+- `turn_generation_post_response_failed` - an operation failed after provider receipt. The phase identifies returned-identity checking, physical-attempt finalization, response-contract binding or completion, or accounting. The event carries the original error code when it is allowlisted.
 - `turn_generation_provider_completed` - the worker completed the provider call and its cost-recording step.
-- `turn_generation_provider_failed` - the provider execution path threw. If the same invocation has a result-received event, inspect prepared-attempt finalization and local processing.
+- `turn_generation_provider_failed` - the provider execution path threw. For output that predates post-response tracing, also check for a result-received event from the same invocation.
 - `turn_generation_accounting_failed` — the provider returned, but writing its reported cost failed. The generation retains its existing retry or terminal behavior; this event does not imply another provider call.
 - `turn_generation_stream_progress` — sampled primary-stream progress.
 - `turn_generation_stream_persist_failed` — persisting a primary-stream update failed.
 - `turn_generation_validation_completed` — output validation finished.
+- `turn_generation_checkpoint_reused` - the active claim reused a saved result. Its `producingJobAttempt` identifies the original primary claim when the saved evidence establishes it.
 - `turn_generation_scene_coverage_completed` — scene-coverage validation finished.
 - `turn_generation_recovery_started` — an invalid or incomplete result is being repaired.
 - `turn_generation_recoverable` — the job stopped in a retryable state.
@@ -63,6 +65,9 @@ Start with the job ID and claim attempt, then match provider events by operation
 and by invocation or physical attempt ID when available. A result-received
 event followed by a failure in `primary_result_checkpoint` or
 `primary_preview_flush` points to an application write after provider receipt.
+Use `generation_validation_record` for the initial validation evidence write,
+`generation_review_checkpoint` for a review write, `turn_commit_entry` for the
+transition into committing, and `turn_commit` for the accepted-turn transaction.
 Check `turn_generation_completed` and the durable result turn ID to confirm an
 accepted turn.
 

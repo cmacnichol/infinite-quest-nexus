@@ -91,6 +91,7 @@ export function createPreparedTextExecutor(input: Readonly<{
         logicalReservation: execution.logicalReservation,
         attempts: input.attempts,
         ...(execution.observeResult ? { observeResult: execution.observeResult } : {}),
+        ...(execution.observeFinalizationFailure ? { observeFinalizationFailure: execution.observeFinalizationFailure } : {}),
         totalDeadlineMs: requestTimeoutMs,
         ...(execution.request.abortSignal ? { signal: execution.request.abortSignal } : {}),
         prepareCandidate(candidate, candidateOrdinal) {

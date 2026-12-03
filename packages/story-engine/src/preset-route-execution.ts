@@ -291,6 +291,10 @@ export type PhysicalAttemptResultEvidence = Readonly<{
   providerResponseId: string | null;
 }>;
 
+export type PhysicalAttemptFinalizationFailure = PhysicalAttemptResultEvidence & Readonly<{
+  phase: "provider_returned_identity" | "provider_attempt_finalization";
+}>;
+
 export async function executePresetRoutes<T extends Readonly<{
   providerResponseId?: string | null;
   responseId?: string | null;
@@ -308,6 +312,7 @@ export async function executePresetRoutes<T extends Readonly<{
   prepareCandidate(candidate: TextRouteCandidate, candidateOrdinal: number): PreparedPhysicalRequest;
   beforeDispatch?(candidate: TextRouteCandidate, candidateOrdinal: number): Promise<void>;
   observeResult?(evidence: PhysicalAttemptResultEvidence): void;
+  observeFinalizationFailure?(evidence: PhysicalAttemptFinalizationFailure, error: unknown): void;
   invoke(request: Readonly<{
     candidate: TextRouteCandidate;
     candidateOrdinal: number;
@@ -374,6 +379,7 @@ export async function executePresetRoutes<T extends Readonly<{
     const wireRemaining = input.totalDeadlineMs - (now() - startedAt);
     const routeAbort = routeAbortSignal(input.signal, wireRemaining);
     let receivedValue: T | null = null;
+    let finalizationPhase: PhysicalAttemptFinalizationFailure["phase"] = "provider_returned_identity";
     try {
       if (wireRemaining <= 0) {
         throw Object.assign(new Error("The prepared route deadline elapsed after dispatch."), { routeFailureReason: "deadline" });
@@ -416,6 +422,7 @@ export async function executePresetRoutes<T extends Readonly<{
       const remotePreset = input.candidates.length === 1 && input.planProvenance.preset
         && candidate.modelId === `@preset/${input.planProvenance.preset.slug}`;
       if (!remotePreset) assertReturnedIdentity(candidate, value);
+      finalizationPhase = "provider_attempt_finalization";
       const providerResponseId = value.providerResponseId ?? value.responseId ?? responseEvidence.providerResponseId;
       const completed = await input.attempts.complete(input.logicalReservation, attempt.id, {
         outcome: "succeeded", providerResponseId: providerResponseId ?? null,
@@ -430,6 +437,17 @@ export async function executePresetRoutes<T extends Readonly<{
       return { value, attemptId: attempt.id, candidateOrdinal };
     } catch (error) {
       routeAbort.dispose();
+      if (receivedValue !== null) {
+        try {
+          input.observeFinalizationFailure?.({
+            phase: finalizationPhase,
+            physicalAttemptId: attempt.id,
+            providerResponseId: receivedValue.providerResponseId ?? receivedValue.responseId ?? responseEvidence.providerResponseId
+          }, error);
+        } catch {
+          // Logging must preserve the original error and existing attempt handling.
+        }
+      }
       if (error instanceof PreparedRouteTerminalError && error.code === "prepared_route_lease_lost") throw error;
       const classified = classifyPresetRouteFailure(error);
       const failure = routeAbort.timedOut()

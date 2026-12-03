@@ -407,6 +407,23 @@ describe("prepared text executor stream durability", () => {
     expect(observeResult.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
   });
 
+  it("forwards physical finalization evidence for the returned provider invocation", async () => {
+    const execute = vi.fn(async () => result());
+    const attempts = repository(vi.fn());
+    const failure = Object.assign(new Error("test checkpoint write rejected"), { code: "40001" });
+    vi.spyOn(attempts, "complete").mockRejectedValueOnce(failure);
+    const observeFinalizationFailure = vi.fn();
+    const executor = createPreparedTextExecutor({ attempts, loadAuthority: async () => authority(execute) });
+
+    await expect(executor.execute({ ...executionInput(vi.fn()), observeFinalizationFailure })).rejects.toMatchObject({
+      code: "prepared_route_terminal", attemptId: "attempt-0"
+    });
+    expect(observeFinalizationFailure).toHaveBeenCalledExactlyOnceWith({
+      phase: "provider_attempt_finalization", physicalAttemptId: "attempt-0", providerResponseId: "response-a"
+    }, failure);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
   it("keeps a prepared illustration schema request intact after a response-format rejection", async () => {
     const sentBodies: string[] = [];
     const completions: unknown[] = [];

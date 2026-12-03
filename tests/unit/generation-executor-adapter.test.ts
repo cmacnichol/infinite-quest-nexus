@@ -769,16 +769,19 @@ describe("generation executor adapter", () => {
     expect(completed).not.toHaveBeenCalled();
   });
 
-  it("does not replace completed response provenance when a post-success cost write fails", async () => {
+  it.each(["provider_response_contract", "provider_accounting"] as const)("correlates a %s failure after the provider returns", async (phase) => {
     const info = vi.spyOn(logger, "info").mockImplementation(() => undefined);
     const warnings = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
     const { job, provider, dependencies, completed } = contractDispatchFixture();
     provider.execute = vi.fn(async (request: any) => {
       const preparedRequest = serializeProviderRequest({ ...provider, baseUrl: "" }, request);
       return { content: "{}", responseId: "result", finishReason: "stop", outputLimited: false, modelInstanceId: "test", usage: {}, reportedCost: null, rawMetadata: {}, returnedModel: "returned", returnedProviderRoute: "route", preparedRequest };
     });
-    dependencies.collaborators.recordProfileCost.mockRejectedValueOnce(new Error("cost write failed"));
-    await expect(callCampaignTextProvider(dependencies, provider as never, job, "story_generation", { systemPrompt: "rules", input: "action" })).rejects.toThrow("cost write failed");
+    const injectedError = Object.assign(new Error("PRIVATE_WRITE_CANARY"), { code: "40001" });
+    if (phase === "provider_accounting") dependencies.collaborators.recordProfileCost.mockRejectedValueOnce(injectedError);
+    else completed.mockRejectedValueOnce(injectedError);
+    await expect(callCampaignTextProvider(dependencies, provider as never, job, "story_generation", { systemPrompt: "rules", input: "action" })).rejects.toBe(injectedError);
     expect(completed).toHaveBeenCalledTimes(1);
     expect(completed).toHaveBeenCalledWith(expect.any(Object), expect.any(String), {
       returnedModel: "returned",
@@ -786,9 +789,9 @@ describe("generation executor adapter", () => {
       diagnosticCode: null,
       resultHash: null
     });
-    expect(warnings.mock.calls.map(([event]) => event)).toContainEqual(expect.objectContaining({
-      event: "turn_generation_accounting_failed"
-    }));
+    if (phase === "provider_accounting") {
+      expect(warnings).toHaveBeenCalledWith(expect.objectContaining({ event: "turn_generation_accounting_failed" }));
+    } else expect(dependencies.collaborators.recordProfileCost).not.toHaveBeenCalled();
     expect(warnings.mock.calls.map(([event]) => event)).not.toContainEqual(expect.objectContaining({
       event: "turn_generation_provider_failed"
     }));
@@ -804,8 +807,14 @@ describe("generation executor adapter", () => {
     })]]);
     const receipt = info.mock.calls.findIndex(([event]) => (event as { event?: string }).event === "turn_generation_provider_result_received");
     expect(info.mock.invocationCallOrder[receipt]).toBeLessThan(completed.mock.invocationCallOrder[0]!);
+    expect(errors).toHaveBeenCalledWith(expect.objectContaining({
+      event: "turn_generation_post_response_failed", phase, errorCode: "40001", storyOperation: "story_generation",
+      generationJobId: job.id, jobAttempt: job.attempts, invocationId: "b".repeat(64), providerResponseId: "result"
+    }));
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("PRIVATE_WRITE_CANARY");
     info.mockRestore();
     warnings.mockRestore();
+    errors.mockRestore();
   });
 
   it("labels historical v1 post-response cost failure as accounting failure", async () => {
@@ -1478,10 +1487,15 @@ describe("generation executor adapter", () => {
     ["primary_result_checkpoint", "applied"],
     ["primary_result_checkpoint", "not_applied"],
     ["primary_result_checkpoint", "exception"],
-    ["story_validation", "applied"]
+    ["generation_validation_record", "applied"],
+    ["generation_review_checkpoint", "applied"],
+    ["provider_accounting", "applied"],
+    ["turn_commit_entry", "applied"],
+    ["turn_commit", "applied"]
   ] as const)("preserves a %s failure when recording is %s", async (failedPhase, recordingOutcome) => {
     const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
     const job = completeGenerationExecutionPayload();
+    job.generation_base_identity = { ...job.generation_base_identity!, stateFingerprint: "a".repeat(64) };
     const markFailed = vi.fn(async () => {
       if (recordingOutcome === "exception") throw new Error("PRIVATE_RECORDING_CANARY");
       return recordingOutcome === "applied";
@@ -1495,22 +1509,37 @@ describe("generation executor adapter", () => {
         return true;
       }), savePartialNarration: vi.fn(async () => true), saveStreamingSegments: vi.fn(async () => true),
       recordAttempt: vi.fn(async () => {
-        if (failedPhase === "story_validation") {
+        if (failedPhase === "generation_validation_record") {
           throw Object.assign(new Error("PRIVATE_VALIDATION_CANARY"), { code: "invalid_schema" });
         }
       }),
-      markRecoverable: vi.fn(async () => true), markValidating: vi.fn(async () => true), markCommitting: vi.fn(async () => true),
-      commitAcceptedTurn: vi.fn(async () => ({ turnId: "unexpected" })), markFailed
+      pauseForReview: vi.fn(async () => { throw Object.assign(new Error("PRIVATE_REVIEW_CANARY"), { code: "40001" }); }),
+      markRecoverable: vi.fn(async () => true), markValidating: vi.fn(async () => true),
+      markCommitting: vi.fn(async () => {
+        if (failedPhase === "turn_commit_entry") throw Object.assign(new Error("PRIVATE_COMMIT_ENTRY_CANARY"), { code: "40001" });
+        return true;
+      }),
+      commitAcceptedTurn: vi.fn(async () => { throw Object.assign(new Error("PRIVATE_COMMIT_CANARY"), { code: "40001" }); }), markFailed
     } as unknown as GenerationExecutionRepository;
     const provider = {
       id: claim.providerProfileId, name: "Validation phase provider", providerRole: "text" as const, providerType: "openai_compatible" as const,
       model: "test-model", contextWindowTokens: 16_000, maxOutputTokens: 2_000, temperature: 0, requestTimeoutMs: 1_000, configuration: {},
-      execute: vi.fn(async () => ({ content: JSON.stringify({ narration: "The moonlit observatory opens.", choices: ["Enter.", "Wait.", "Study.", "Call."], custom_action_suggestion: "Study the lens.", scratchpad: "", tracker_updates: [], image_prompt: "A moonlit observatory.", continuity_summary: "The observatory opens.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: [] }), responseId: "validation-phase", finishReason: "stop", outputLimited: false, modelInstanceId: "test", usage: {}, reportedCost: null, rawMetadata: {} }))
+      execute: vi.fn(async () => ({
+        content: failedPhase === "generation_review_checkpoint" ? "{" : JSON.stringify({
+          narration: "The moonlit observatory opens.", choices: ["Enter.", "Wait.", "Study.", "Call."],
+          custom_action_suggestion: "Study the lens.", scratchpad: "", tracker_updates: [], image_prompt: "A moonlit observatory.",
+          continuity_summary: "The observatory opens.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: []
+        }),
+        responseId: "validation-phase", finishReason: "stop", outputLimited: false, modelInstanceId: "test",
+        usage: {}, reportedCost: null, rawMetadata: {}
+      }))
     };
     const collaborators = {
       memory: { loadGenerationContext: vi.fn(async () => ({ authority: {}, candidates: [], baseIdentity: job.generation_base_identity, chronicleRetrieval: DEDICATED_CHUNKED_AUDIT })) },
       illustration: { loadStreamingIllustrationConfig: vi.fn(async () => null) }, loadTextExecution: vi.fn(async () => provider), promptFromSnapshot: vi.fn(() => "Write fiction."),
-      recordProfileCost: vi.fn(async () => undefined), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
+      recordProfileCost: vi.fn(async () => {
+        if (failedPhase === "provider_accounting") throw Object.assign(new Error("PRIVATE_ACCOUNTING_CANARY"), { code: "40001" });
+      }), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
     } as unknown as GenerationExecutionCollaborators;
 
     const execution = createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
@@ -1521,14 +1550,15 @@ describe("generation executor adapter", () => {
     expect(repository.markFailed).toHaveBeenCalledWith(expect.objectContaining({
       lastFailureDiagnostic: expect.objectContaining({
         phase: failedPhase, attemptNumber: 1,
-        ...(failedPhase === "story_validation" ? { category: "format", code: "invalid_schema" } : {})
+        ...(failedPhase === "generation_validation_record" ? { category: "format", code: "invalid_schema" } : {})
       })
     }));
     const records = errors.mock.calls.map(([record]) => record as { event?: string });
     const observation = records.findIndex(record => record.event === "turn_generation_failure_observed");
     expect(records[observation]).toMatchObject({
       generationJobId: job.id, campaignId: job.campaign_id, jobAttempt: 1, phase: failedPhase,
-      errorCode: failedPhase === "story_validation" ? "invalid_schema" : "40001"
+      errorCode: failedPhase === "generation_validation_record" ? "invalid_schema" : "40001",
+      ...(failedPhase === "provider_accounting" ? { storyOperation: "story_generation", providerResponseId: "validation-phase" } : {})
     });
     expect(errors.mock.invocationCallOrder[observation]).toBeLessThan(markFailed.mock.invocationCallOrder[0]!);
     expect(records.filter(record => record.event === "turn_generation_failed")).toHaveLength(recordingOutcome === "applied" ? 1 : 0);
@@ -1538,7 +1568,7 @@ describe("generation executor adapter", () => {
       }));
     }
     expect(JSON.stringify(records)).not.toContain("CANARY");
-    expect(repository.commitAcceptedTurn).not.toHaveBeenCalled();
+    expect(repository.commitAcceptedTurn).toHaveBeenCalledTimes(failedPhase === "turn_commit" ? 1 : 0);
     expect(provider.execute).toHaveBeenCalledTimes(1);
     errors.mockRestore();
   });
@@ -1897,6 +1927,7 @@ describe("generation executor adapter", () => {
     ["resolved Auto", "auto", "action", "auto"],
     ["new Action policy", "action", "action", "explicit"]
   ] as const)("reclaims a captured complete %s result without another narration call", async (label, requestedInputMode, resolvedInputMode, inputModeSource) => {
+    const info = vi.spyOn(logger, "info").mockImplementation(() => undefined);
     const job = completeGenerationExecutionPayload();
     job.requested_input_mode = requestedInputMode;
     job.resolved_input_mode = resolvedInputMode;
@@ -1976,6 +2007,15 @@ describe("generation executor adapter", () => {
     job.attempts = 2;
     await expect(executor.execute({ workerId: "worker-b", leaseSeconds: 30, claim: { ...claim, attempts: 2 } })).resolves.toBe(true);
 
+    const events = info.mock.calls.map(([event]) => event);
+    info.mockRestore();
+    expect(events).toContainEqual(expect.objectContaining({
+      event: "turn_generation_checkpoint_reused", generationJobId: job.id, jobAttempt: 2,
+      checkpoint: "primary_result", producingJobAttempt: 1, providerResponseId: "first-response"
+    }));
+    expect(events).not.toContainEqual(expect.objectContaining({
+      event: "turn_generation_provider_result_received", jobAttempt: 2, storyOperation: "story_generation"
+    }));
     const mainNarrationCalls = (provider.execute as ReturnType<typeof vi.fn>).mock.calls
       .filter(([request]) => request.systemPrompt === "story_system");
     expect(mainNarrationCalls).toHaveLength(1);

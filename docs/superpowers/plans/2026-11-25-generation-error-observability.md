@@ -16,7 +16,9 @@
 
 The first change records provider receipt in direct and prepared execution, names the primary checkpoint and preview phases, and records the terminal error before the guarded failure write. The worker's fallback logs carry job and claim identifiers when available. They use fixed error codes.
 
-The remaining Task 0 work covers phase attribution for physical-attempt and response-contract finalization, accounting, review, and commit. Verify the full trace against isolated PostgreSQL before moving on to player-facing diagnostics.
+The second change records post-response failures with the operation and invocation that received the provider result. It covers returned identity, attempt finalization, response-contract binding and completion, accounting, validation evidence, review writes, and commit. Review writes remain inside the worker's failure handler until they settle. Reclaimed primary checkpoints log their origin without reporting a new provider call.
+
+The isolated PostgreSQL cases cover checkpoint-write failure and commit rollback. The test database was unavailable in the local environment. Player-facing diagnostics remain a separate implementation task.
 
 ## First priority: trace failures after a provider response
 

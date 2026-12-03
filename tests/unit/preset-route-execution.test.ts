@@ -77,20 +77,27 @@ const rejectedEvidence = {
 };
 
 describe("preset route execution", () => {
-  it("observes a returned result before physical attempt recording fails", async () => {
+  it.each(["provider_returned_identity", "provider_attempt_finalization"] as const)("observes a returned result before %s fails", async (phase) => {
     const repository = attempts();
-    const complete = vi.spyOn(repository, "complete").mockRejectedValueOnce(new Error("database write failed"));
+    const complete = vi.spyOn(repository, "complete");
+    const writeError = Object.assign(new Error("private database detail"), { code: "40001" });
+    if (phase === "provider_attempt_finalization") complete.mockRejectedValueOnce(writeError);
     const observeResult = vi.fn();
-    const invoke = vi.fn(async () => ({ responseId: "upstream-result", returnedModel: "model-a", content: "A lighthouse is visible." }));
+    const observeFinalizationFailure = vi.fn();
+    const invoke = vi.fn(async () => ({ responseId: "upstream-result",
+      returnedModel: phase === "provider_returned_identity" ? "unexpected-model" : "model-a", content: "A lighthouse is visible." }));
 
     await expect(executePresetRoutes({
       candidates, planProvenance, logicalReservation: storyReservation, attempts: repository,
-      prepareCandidate: () => ({ body: "{}", payloadHash: "hash" }), invoke, observeResult, totalDeadlineMs: 1000
+      prepareCandidate: () => ({ body: "{}", payloadHash: "hash" }), invoke, observeResult, observeFinalizationFailure, totalDeadlineMs: 1000
     })).rejects.toBeInstanceOf(PreparedRouteTerminalError);
     expect(observeResult).toHaveBeenCalledExactlyOnceWith({
       physicalAttemptId: "attempt-0", providerResponseId: "upstream-result"
     });
     expect(observeResult.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
+    expect(observeFinalizationFailure).toHaveBeenCalledExactlyOnceWith({
+      phase, physicalAttemptId: "attempt-0", providerResponseId: "upstream-result"
+    }, phase === "provider_attempt_finalization" ? writeError : expect.objectContaining({ code: "prepared_route_identity_mismatch" }));
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
