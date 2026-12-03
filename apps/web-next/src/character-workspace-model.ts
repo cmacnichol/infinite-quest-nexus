@@ -28,6 +28,8 @@ export interface CreateCharacterWorkspaceOptions {
   mode?: "create" | "edit";
   candidate?: PlayableCharacter;
   method?: CharacterMethod | null;
+  /** Placement for a new character; ignored when a candidate is supplied. */
+  preset?: Pick<PlayableCharacter, "campaignUse" | "startingCastDefault">;
   idFactory?: () => string;
 }
 
@@ -196,7 +198,7 @@ export function createCharacterWorkspaceState(options: CreateCharacterWorkspaceO
   const roster = clone([...options.roster]);
   const candidate = options.candidate
     ? clone(options.candidate)
-    : emptyCandidate(createTrustedId(roster, options.idFactory ?? (() => crypto.randomUUID())));
+    : { ...emptyCandidate(createTrustedId(roster, options.idFactory ?? (() => crypto.randomUUID()))), ...(options.preset ?? {}) };
   if (candidate.profile === undefined) candidate.profile = characterProfileSchema.parse({});
   return {
     stage: options.mode === "edit" ? "review" : "method",

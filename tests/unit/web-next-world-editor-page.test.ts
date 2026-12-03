@@ -64,6 +64,11 @@ function reviewedCharacter(id: string, name: string, extra: Record<string, unkno
   };
 }
 
+function addCharacter(document: Document, list = "canStartAs", option = "blank") {
+  if (!document.querySelector(`[data-roster-menu="${list}"]`)) document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)?.click();
+  document.querySelector<HTMLButtonElement>(`[data-action="roster-add-option"][data-roster-list="${list}"][data-add-option="${option}"]`)?.click();
+}
+
 function handoffStore() {
   let sequence = 0;
   let expired = false;
@@ -1435,7 +1440,7 @@ describe("World Editor Overview page", () => {
     premise.dispatchEvent(new window.Event("input", { bubbles: true }));
     document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
 
-    document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+    addCharacter(document);
 
     const session = handoff.sessions.get("editor-handoff-1");
     expect(session).toMatchObject({
@@ -1503,7 +1508,7 @@ describe("World Editor Overview page", () => {
     premise.value = "Unsaved before the production navigation.";
     premise.dispatchEvent(new fixture.window.Event("input", { bubbles: true }));
     fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-    fixture.document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+    addCharacter(fixture.document);
     const session = handoff.sessions.get("editor-handoff-1");
     if (!session) throw new Error("Remount handoff missing.");
     expect(pointer.store.write).toHaveBeenCalledWith(worldId, {
@@ -1575,7 +1580,7 @@ describe("World Editor Overview page", () => {
     premise.value = "Unsaved before cancellation.";
     premise.dispatchEvent(new fixture.window.Event("input", { bubbles: true }));
     fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-    fixture.document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+    addCharacter(fixture.document);
     const session = handoff.sessions.get("editor-handoff-1");
     if (!session) throw new Error("Cancellation handoff missing.");
     first.dispose();
@@ -1704,7 +1709,7 @@ describe("World Editor Overview page", () => {
       });
       await settle();
       document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-      document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+      addCharacter(document);
       const session = handoff.sessions.get("editor-handoff-1");
       if (!session) throw new Error(`${outcome} handoff missing.`);
       if (outcome === "cancelled") {
@@ -1741,7 +1746,7 @@ describe("World Editor Overview page", () => {
     });
     await settle();
     document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
-    document.querySelector<HTMLButtonElement>('[data-action="add-item"]')?.click();
+    addCharacter(document);
     const session = handoff.sessions.get("editor-handoff-1");
     if (!session) throw new Error("Malformed-result handoff missing.");
     handoff.invalidateResult(session.key);
@@ -1901,4 +1906,79 @@ it("P28 preserves editor changes made while a successful character apply respons
     await vi.waitFor(() => expect(root.textContent).toContain("Your local edits are still on this page"));
     expect(title.value).toBe("Typed during apply"); expect(load).toHaveBeenCalledOnce();
   } finally { mounted.dispose(); }
+});
+
+describe("world editor roster lists", () => {
+  const rosterDraft = () => ({
+    ...structuredClone(draft),
+    playableCharacters: [
+      reviewedCharacter("hero", "Hero", { campaignUse: "playable" }),
+      reviewedCharacter("ally", "Ally", { campaignUse: "both", startingCastDefault: true }),
+      reviewedCharacter("seer", "Seer", { campaignUse: "both", startingCastDefault: false }),
+      reviewedCharacter("guard", "Guard", { campaignUse: "supporting", startingCastDefault: true }),
+      reviewedCharacter("cook", "Cook", { campaignUse: "supporting", startingCastDefault: false }),
+      { id: "bare", name: "Bare", campaignUse: "playable", rpgStats: [], defaultTriggers: [], source: {}, characterText: "" }
+    ]
+  }) as EditableWorldDraft;
+
+  async function mountRoster() {
+    const fixture = editorFixture();
+    const handoff = handoffStore();
+    const navigate = vi.fn();
+    mountWorldEditorPage(fixture.root, worldId, {
+      loadWorld: vi.fn().mockResolvedValue({ ...world, draftContent: rosterDraft() }),
+      characterSessionStore: handoff.store,
+      characterWorkflowIdFactory: () => "roster-workflow",
+      navigate
+    });
+    await settle();
+    fixture.document.querySelector<HTMLButtonElement>('[data-section-target="characters"]')?.click();
+    return { ...fixture, handoff, navigate };
+  }
+
+  const names = (document: Document, list: string) =>
+    [...document.querySelectorAll(`[data-roster-list="${list}"] [data-collection-row] button`)].map((node) => node.textContent?.trim());
+
+  it("renders the three character lists from the roster", async () => {
+    const { document } = await mountRoster();
+    const headings = [...document.querySelectorAll("[data-roster-heading]")].map((node) => node.textContent);
+    expect(headings).toEqual(["Can start as (4)", "Starts in the story (2)", "Available to the story (2)"]);
+    expect(names(document, "canStartAs")).toEqual(["Hero", "Ally Both", "Seer Both", "Bare Only a name so far"]);
+    expect(names(document, "startsInStory")).toEqual(["Ally Both", "Guard"]);
+    expect(names(document, "availableToStory")).toEqual(["Seer Both", "Cook"]);
+    expect(document.querySelector('details[data-roster-list="availableToStory"]')?.hasAttribute("open")).toBe(false);
+    expect(document.querySelector("[data-collection-list]")?.textContent).not.toMatch(/main character/iu);
+  });
+
+  it("hands off each Add with its list preset and method", async () => {
+    const cases = [
+      ["canStartAs", "blank", { campaignUse: "playable", startingCastDefault: true }, "manual"],
+      ["startsInStory", "concept", { campaignUse: "supporting", startingCastDefault: true }, "ai"],
+      ["availableToStory", "blank", { campaignUse: "supporting", startingCastDefault: false }, "manual"]
+    ] as const;
+    for (const [list, option, preset, method] of cases) {
+      const { document, handoff, navigate } = await mountRoster();
+      document.querySelector<HTMLButtonElement>(`[data-action="roster-add"][data-roster-list="${list}"]`)?.click();
+      const offered = [...document.querySelectorAll(`[data-roster-menu="${list}"] [role="menuitem"]`)].map((node) => node.textContent);
+      expect(offered).toEqual(["Blank character", "From a concept"]);
+      addCharacter(document, list, option);
+      expect(handoff.sessions.get("editor-handoff-1"), list).toMatchObject({ mode: "create", candidate: null, preset, method });
+      expect(navigate).toHaveBeenCalledWith("/app/characters/editor-handoff-1");
+    }
+  });
+
+  it("keeps edit and remove on every listed character", async () => {
+    const { document, handoff } = await mountRoster();
+    document.querySelector<HTMLButtonElement>('[data-roster-list="startsInStory"] [data-action="select-item"][data-item-index="3"]')?.click();
+    expect(document.querySelector('[data-action="remove-item"]')?.textContent).toBe("Remove character");
+    document.querySelector<HTMLButtonElement>('[data-action="edit-character"]')?.click();
+    expect(handoff.sessions.get("editor-handoff-1")).toMatchObject({ mode: "edit", candidate: { id: "guard" } });
+    for (const list of ["canStartAs", "availableToStory"]) {
+      const { document: other } = await mountRoster();
+      other.querySelector(`[data-roster-list="${list}"]`)?.setAttribute("open", "");
+      other.querySelector<HTMLButtonElement>(`[data-roster-list="${list}"] [data-action="select-item"]`)?.click();
+      expect(other.querySelector('[data-action="edit-character"]'), list).not.toBeNull();
+      expect(other.querySelector('[data-action="remove-item"]'), list).not.toBeNull();
+    }
+  });
 });

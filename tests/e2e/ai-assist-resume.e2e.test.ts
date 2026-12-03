@@ -329,7 +329,8 @@ test(`P2-F4 normal editor launch preserves parent edits and allows durable apply
   await page.goto(`${base}/app/worlds/${existingWorldId}`);
   if (changedParent) await page.locator('[name="world.title"]').fill("Local parent edit");
   await page.locator('[data-section-target="characters"]').click();
-  await page.locator('[data-action="add-item"]').click();
+  await page.locator('[data-action="roster-add"][data-roster-list="canStartAs"]').click();
+  await page.locator('[data-action="roster-add-option"][data-add-option="concept"]').click();
   await page.locator('[name="characterMethod"][value="ai"]').check();
   await page.locator('[data-character-prompt="compact"]').fill("A patient guide");
   await page.getByRole("button", { name: "Generate character", exact: true }).click();

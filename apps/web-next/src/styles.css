@@ -1998,7 +1998,8 @@ footer p:first-child {
   font-size: 0.78rem;
 }
 
-.collection-master ol {
+.collection-master ol,
+.collection-master ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2024,6 +2025,41 @@ footer p:first-child {
   color: var(--text-primary);
   background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.collection-master [data-roster-list] {
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.collection-master [data-roster-heading] {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.collection-master .roster-add {
+  padding: 0 14px 8px;
+}
+
+.collection-master .roster-add [role="menu"] {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.collection-master .roster-empty {
+  padding: 10px 14px;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.collection-master .world-roster-badge,
+.collection-master .world-roster-flag {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--rule-strong);
+  font-size: 0.7rem;
 }
 
 .collection-detail-host {

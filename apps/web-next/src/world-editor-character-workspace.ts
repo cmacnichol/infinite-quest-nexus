@@ -99,6 +99,7 @@ export function beginWorldEditorCharacterSession(input: {
   revision: number;
   draft: EditableWorldDraft;
   characterId?: string;
+  options?: { preset?: Pick<PlayableCharacter, "campaignUse" | "startingCastDefault">; method?: "manual" | "ai" };
 }): CharacterWorkspaceSession {
   const snapshot = parseEditableWorldDraft(
     sanitizeCharacterWorkspaceValue(structuredClone(input.draft))
@@ -119,7 +120,9 @@ export function beginWorldEditorCharacterSession(input: {
     parentDraft: snapshot,
     worldContext: snapshot,
     rosterSummaries: roster.map(({ id, name }) => ({ id, name })),
-    candidate
+    candidate,
+    ...(candidate === null && input.options?.preset ? { preset: { ...input.options.preset } } : {}),
+    ...(candidate === null && input.options?.method ? { method: input.options.method } : {})
   });
 }
 

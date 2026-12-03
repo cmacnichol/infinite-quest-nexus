@@ -1,3 +1,10 @@
+import {
+  addPreset,
+  groupWorldRoster,
+  isThinWorldCharacter,
+  type WorldRosterList
+} from "@infinite-quest/client-core";
+import type { PlayableCharacter } from "@infinite-quest/contracts";
 import { mountAppShell } from "./app-shell-lifecycle";
 import type { AuthoringJobsApi } from "./authoring-jobs-api";
 import type { AuthoringApply } from "../../../packages/contracts/src/authoring.js";
@@ -123,6 +130,12 @@ const SECTION_LABELS: Record<EditorSection, string> = {
   mechanics: "Mechanics",
   assets: "Assets"
 };
+
+const ROSTER_LISTS: readonly { list: WorldRosterList; label: string }[] = [
+  { list: "canStartAs", label: "Can start as" },
+  { list: "startsInStory", label: "Starts in the story" },
+  { list: "availableToStory", label: "Available to the story" }
+];
 
 const COLLECTIONS: Record<DraftCollectionName, CollectionSpec> = {
   playableCharacters: { collection: "playableCharacters", label: "Characters", singular: "character", kind: "character" },
@@ -384,6 +397,8 @@ export function mountWorldEditorPage(
   let currentCoverUrl = "";
   let activeSection: EditorSection = "overview";
   let activeCollection: DraftCollectionName = "playableCharacters";
+  let openRosterMenu: WorldRosterList | null = null;
+  let rosterAvailableOpen = false;
   let coverChoice: CoverChoice = "keep";
   let coverAssetId = "";
   let coverChanged = false;
@@ -892,7 +907,7 @@ export function mountWorldEditorPage(
 
   function renderCollectionResults(
     count: HTMLElement,
-    list: HTMLOListElement,
+    list: HTMLElement,
     spec: CollectionSpec,
     items: unknown[],
     selected: number,
@@ -905,6 +920,10 @@ export function mountWorldEditorPage(
     const visible = matches.slice(0, 100);
     count.textContent = `${visible.length} of ${items.length} items shown${matches.length !== items.length ? ` · ${matches.length} match` : ""}`;
     list.replaceChildren();
+    if (spec.collection === "playableCharacters") {
+      renderRosterLists(list, items, new Set(visible.map((item) => item.index)), selected, query.trim() !== "");
+      return;
+    }
     for (const item of visible) {
       const row = document.createElement("li");
       row.dataset.collectionRow = "";
@@ -913,6 +932,89 @@ export function mountWorldEditorPage(
       select.setAttribute("aria-current", String(item.index === selected));
       row.append(select);
       list.append(row);
+    }
+  }
+
+  function renderRosterLists(
+    host: HTMLElement,
+    items: unknown[],
+    visible: ReadonlySet<number>,
+    selected: number,
+    searching: boolean
+  ): void {
+    const groups = groupWorldRoster(items as PlayableCharacter[]);
+    for (const { list: listName, label } of ROSTER_LISTS) {
+      const entries = groups[listName];
+      const shown = entries.filter((item) => visible.has(item.index));
+      const collapsible = listName === "availableToStory";
+      const section = document.createElement(collapsible ? "details" : "section");
+      section.dataset.rosterList = listName;
+      if (collapsible) {
+        // Collapsed by default; a search match or the author's own choice opens it.
+        if (rosterAvailableOpen || (searching && shown.length > 0)) section.setAttribute("open", "");
+        section.addEventListener("toggle", () => {
+          if (!searching) rosterAvailableOpen = section.hasAttribute("open");
+        });
+      }
+      const heading = document.createElement(collapsible ? "summary" : "h4");
+      heading.dataset.rosterHeading = "";
+      heading.textContent = label;
+      const total = document.createElement("span");
+      total.dataset.rosterCount = "";
+      total.textContent = ` (${entries.length})`;
+      heading.append(total);
+      const addHost = document.createElement("div");
+      addHost.className = "roster-add";
+      const trigger = button("roster-add", "Add");
+      trigger.dataset.rosterList = listName;
+      trigger.setAttribute("aria-label", `Add to ${label}`);
+      trigger.setAttribute("aria-haspopup", "menu");
+      trigger.setAttribute("aria-expanded", String(openRosterMenu === listName));
+      addHost.append(trigger);
+      if (openRosterMenu === listName) {
+        const menu = document.createElement("div");
+        menu.setAttribute("role", "menu");
+        menu.dataset.rosterMenu = listName;
+        for (const [option, optionLabel] of [["blank", "Blank character"], ["concept", "From a concept"]] as const) {
+          const item = button("roster-add-option", optionLabel);
+          item.dataset.rosterList = listName;
+          item.dataset.addOption = option;
+          item.setAttribute("role", "menuitem");
+          menu.append(item);
+        }
+        addHost.append(menu);
+      }
+      const rows = document.createElement("ul");
+      rows.dataset.rosterRows = "";
+      for (const item of shown) {
+        const row = document.createElement("li");
+        row.dataset.collectionRow = "";
+        const select = button("select-item", textValue(item.entry.name).trim() || `Character ${item.index + 1}`);
+        select.dataset.itemIndex = String(item.index);
+        select.setAttribute("aria-current", String(item.index === selected));
+        if (item.both) {
+          const badge = document.createElement("span");
+          badge.className = "world-roster-badge";
+          badge.textContent = "Both";
+          select.append(" ", badge);
+        }
+        if (listName === "canStartAs" && isThinWorldCharacter(item.entry)) {
+          const flag = document.createElement("span");
+          flag.className = "world-roster-flag";
+          flag.textContent = "Only a name so far";
+          select.append(" ", flag);
+        }
+        row.append(select);
+        rows.append(row);
+      }
+      if (!shown.length) {
+        const empty = document.createElement("li");
+        empty.className = "roster-empty";
+        empty.textContent = searching && entries.length ? "No characters match this search." : "No characters in this list yet.";
+        rows.append(empty);
+      }
+      section.append(heading, addHost, rows);
+      host.append(section);
     }
   }
 
@@ -945,7 +1047,9 @@ export function mountWorldEditorPage(
       switchButton.setAttribute("aria-pressed", String(collection === activeCollection));
       switches.append(switchButton);
     }
-    toolbar.append(name, switches, button("add-item", `Add ${spec.singular}`));
+    toolbar.append(name, switches);
+    // Characters are added from their own list's Add menu, so that list's preset travels with the new character.
+    if (activeCollection !== "playableCharacters") toolbar.append(button("add-item", `Add ${spec.singular}`));
 
     const master = document.createElement("div");
     master.className = "collection-master";
@@ -957,7 +1061,7 @@ export function mountWorldEditorPage(
     search.setAttribute("aria-label", `Search ${spec.label.toLowerCase()}`);
     const count = document.createElement("p");
     count.dataset.resultCount = "";
-    const list = document.createElement("ol");
+    const list = document.createElement(activeCollection === "playableCharacters" ? "div" : "ol");
     list.dataset.collectionList = "";
     renderCollectionResults(count, list, spec, items, selected, query);
     master.append(search, count, list);
@@ -1328,7 +1432,7 @@ export function mountWorldEditorPage(
     }
   }
 
-  function beginCharacterHandoff(characterId?: string): void {
+  function beginCharacterHandoff(characterId?: string, options?: { preset?: ReturnType<typeof addPreset>; method?: "manual" | "ai" }): void {
     if (!state || state.revision === null || isReadOnly()) return;
     if (!characterSessionStore) {
       announcement.textContent = "Character editing is unavailable in this browser session. Your world draft is unchanged.";
@@ -1341,7 +1445,8 @@ export function mountWorldEditorPage(
         workflowId: characterWorkflowIdFactory(),
         revision: state.revision,
         draft: state.draft,
-        ...(characterId ? { characterId } : {})
+        ...(characterId ? { characterId } : {}),
+        ...(options ? { options } : {})
       });
       const pointer = { key: session.key, workflowId: session.workflowId };
       if (characterHandoffPointerStore && !characterHandoffPointerStore.write(worldId, pointer)) {
@@ -1483,6 +1588,12 @@ export function mountWorldEditorPage(
         typeof candidate === "object" && candidate !== null && (candidate as { id?: unknown }).id === acceptedId
       );
       selectedIndexes.set("playableCharacters", Math.max(acceptedIndex, 0));
+      const accepted = state.draft.playableCharacters[acceptedIndex] as PlayableCharacter | undefined;
+      // Show where the character landed: open the collapsed list when it is the only one holding it.
+      if (accepted) {
+        const placed = groupWorldRoster([accepted]);
+        if (placed.availableToStory.length && !placed.canStartAs.length) rosterAvailableOpen = true;
+      }
       announcement.textContent = pending.session.mode === "edit"
         ? "Character updated in the unsaved world draft. Save draft to persist it."
         : "Character added to the unsaved world draft. Save draft to persist it.";
@@ -1573,7 +1684,7 @@ export function mountWorldEditorPage(
     if (target.dataset.collectionSearch !== undefined) {
       searches.set(activeCollection, target.value);
       const count = sectionContent.querySelector<HTMLElement>("[data-result-count]");
-      const list = sectionContent.querySelector<HTMLOListElement>("[data-collection-list]");
+      const list = sectionContent.querySelector<HTMLElement>("[data-collection-list]");
       if (count && list) {
         const items = state.draft[activeCollection];
         const selected = selectedIndexes.get(activeCollection) ?? 0;
@@ -1637,16 +1748,30 @@ export function mountWorldEditorPage(
       renderCollectionEditor();
     }
     if (action === "add-item" && !isReadOnly()) {
-      if (activeCollection === "playableCharacters") {
-        beginCharacterHandoff();
-        return;
-      }
       state = addCollectionItem(state, activeCollection, {});
       itemIdentities.get(activeCollection)?.push(createItemIdentity());
       selectedIndexes.set(activeCollection, state.draft[activeCollection].length - 1);
       announcement.textContent = "";
       renderCollectionEditor();
       renderStatus();
+    }
+    if (action === "roster-add" && actionButton?.dataset.rosterList) {
+      const listName = actionButton.dataset.rosterList as WorldRosterList;
+      openRosterMenu = openRosterMenu === listName ? null : listName;
+      renderCollectionEditor();
+      sectionContent.querySelector<HTMLButtonElement>(
+        openRosterMenu ? `[data-roster-menu="${listName}"] [role="menuitem"]` : `[data-action="roster-add"][data-roster-list="${listName}"]`
+      )?.focus();
+      return;
+    }
+    if (action === "roster-add-option" && actionButton?.dataset.rosterList && !isReadOnly()) {
+      const listName = actionButton.dataset.rosterList as WorldRosterList;
+      openRosterMenu = null;
+      beginCharacterHandoff(undefined, {
+        preset: addPreset(listName),
+        method: actionButton.dataset.addOption === "concept" ? "ai" : "manual"
+      });
+      return;
     }
     if (action === "edit-character" && actionButton?.dataset.characterId && !isReadOnly()) {
       beginCharacterHandoff(actionButton.dataset.characterId);

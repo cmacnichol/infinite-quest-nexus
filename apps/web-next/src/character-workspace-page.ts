@@ -190,7 +190,8 @@ export function mountCharacterWorkspacePage(
     roster,
     candidate: activeSession.candidate ?? undefined,
     mode: activeSession.mode,
-    method: candidateMethod(activeSession) ?? "ai"
+    method: candidateMethod(activeSession) ?? activeSession.method ?? "ai",
+    ...(activeSession.preset ? { preset: activeSession.preset } : {})
   });
   let prompt = "";
   let dirty = false;
