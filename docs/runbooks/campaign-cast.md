@@ -67,16 +67,17 @@ Detail returns observations, current overrides, identity-event evidence, automat
   - Remove and Restore;
   - Merge on either side, including merge preview and a self-merge;
   - promotion preview and Promote;
-  - a PATCH containing `ignored`, `name` or `aliases`, with or without other fields.
+  - a PATCH containing `ignored`, `name` or `aliases`, with or without other fields;
+  - an authored-profile request containing `ignored`, `name`, `aliases` or `resetIdentity`, with or without other fields.
 - `cast_protagonist_read_only`, with `editorDestination` pointing to `/api/v1/campaigns/{id}/character-profile`, for every other refused write:
   - a PATCH of other fields;
-  - authored-profile;
+  - an authored-profile request of other fields;
   - draft preview;
   - observation decisions;
   - detach;
   - review detail accept and confirm.
 
-Compatibility window: `cast_protagonist_read_only` keeps its `editorDestination` until one release after Part 3b ships, then retires. No client reads either code today.
+Compatibility window: `cast_protagonist_read_only` keeps its `editorDestination` through a compatibility window, then retires. The window starts with the release that first lets the Starting Character retract facts, undo State Edits, accept or confirm review items and undo Automatic matches. It ends one release after that release. No client reads either code today.
 
 ## History and portability
 
@@ -214,7 +215,7 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 - System Archive world rosters and character snapshots accept `pointOfViewEligible`. Campaign records accept `characterSettings.characterMatching` and `characterSettings.nonCharacterRules`, written only when non-default.
 - An older binary refuses these archives instead of dropping data. It rejects cast format v7 and campaign payload v7 as unsupported versions, and its strict System Archive schemas reject the new keys. A newer unknown version fails with the existing `*_version_unsupported` code.
 - Cast archive `formatVersion: 7` also carries these Starting Character shapes: an Automatic match attachment and its `detach`, `retract_observation` and `restore_observation` of its turn facts, and `pin`. `castArchiveNeedsV7` raises export to v7 when any appear. No live code path writes pin, retract or detach on the Starting Character yet; only imports and the existing discovery attachment can produce them.
-- Fixed export bug: before this release, a campaign holding an Automatic match on the Starting Character failed to export, because discovery publication wrote an attachment that validation refused. It now exports as cast archive v7 and re-imports to the same projection.
+- Fixed export bug: before this release, a campaign holding an Automatic match on the Starting Character failed to export, because discovery publication wrote an attachment that validation refused. It now exports as cast archive v7 and re-imports to the same projection. Rolling back past this release to an older binary brings the failure back for every campaign with an Automatic match on the Starting Character, which live discovery keeps creating: that campaign's Campaign Archive export fails, and so does its owner's whole System Archive export.
 - The Starting Character is always a Point-of-View Candidate and its value is never stored, so a stored `set_point_of_view_eligible` for it is refused on import.
 
 **Held work after rollback.** After a rollback from a binary that writes these shapes to this reader binary, this binary never runs work frozen by the newer binary, and never fails it or charges it an attempt:
@@ -241,7 +242,8 @@ Before enabling any of them, replace every API, worker and import node with a bi
 Importing an archive into this binary is itself a rollback boundary for that installation when the archive carries any of the following, because an older binary cannot read them and down migration 0141 refuses while the settings are in use:
 
 - cast format v7 data: the three new journal commands, `pointOfViewEligible` or `learnedAliases`
+- cast format v7 Starting Character shapes: an Automatic match attachment and its `detach`, `retract_observation` and `restore_observation` of its facts, and `pin`
 - a non-default campaign matching setting or Non-character rules
 - a world roster or character snapshot `pointOfViewEligible`
 
-An older binary cannot parse v7 journal commands, so cast projection and generation for that campaign break. To roll back after such an import, restore a recovery set taken before the import and account for later writes; do not delete data to force a downgrade.
+An older binary cannot parse v7 journal commands, so cast projection and generation for that campaign break. The Starting Character shapes fail differently. A binary older than this release still reads and projects them, so projection and generation keep working, but it cannot export them. That campaign's Campaign Archive export fails, and so does its owner's whole System Archive export, which exports every campaign's cast. To roll back after such an import, restore a recovery set taken before the import and account for later writes; do not delete data to force a downgrade.
