@@ -8,10 +8,10 @@ const status = (changes: Partial<CastDiscoveryStatus> = {}): CastDiscoveryStatus
 
 describe("cast roster presentation", () => {
   it("labels each origin", () => {
-    expect(["protagonist", "world", "discovered", "manual"].map(kind => characterProvenanceLabel({ origin: origin(kind) }))).toEqual(["Main character", "From world", "Discovered", "Added by you"]);
+    expect(["protagonist", "world", "discovered", "manual"].map(kind => characterProvenanceLabel({ origin: origin(kind) }))).toEqual(["Starting character", "From world", "Discovered", "Added by you"]);
   });
   it("orders badges with counts", () => {
-    expect(castRosterRow(person({ origin: origin("protagonist"), pinned: true, ignored: true, removed: true }), { review: true, reviewCount: 3, conflict: true, conflictCount: 1 }).badges.map(b => b.label)).toEqual(["Main", "Pinned", "Ignored", "Removed", "Needs review (3)", "Conflict (1)"]);
+    expect(castRosterRow(person({ origin: origin("protagonist"), pinned: true, ignored: true, removed: true }), { review: true, reviewCount: 3, conflict: true, conflictCount: 1 }).badges.map(b => b.label)).toEqual(["Started as", "Pinned", "Ignored", "Removed", "Needs review (3)", "Conflict (1)"]);
   });
   it("truncates a role to at most 120 code points including the ellipsis", () => {
     const summary = castRosterRow(person({ profile: { "story.role": "🜂".repeat(130) } })).summary;
@@ -24,7 +24,7 @@ describe("cast roster presentation", () => {
   it("does not report a stale last-seen turn for the main character, who is in every turn", () => {
     const main = person({ origin: origin("protagonist"), lastObservedTurn: 0, lastMentionedTurn: 111 });
     expect(castRosterRow(main).lastSeen).toBe("In every turn");
-    expect(castActivityText(main)).toBe("Main character, in every turn");
+    expect(castActivityText(main)).toBe("Starting character, in every turn");
     expect(castActivityText(person({ lastMentionedTurn: 9 }))).toBe("Last observed turn 4 · Last mentioned turn 9");
     expect(castActivityText(person())).toBe("Last observed turn 4");
   });

@@ -1,7 +1,8 @@
 import type { CastCharacter, CastDiscoveryStatus } from "@infinite-quest/contracts";
+import { campaignOrigin } from "./subject.js";
 import { characterProvenanceLabel } from "./workspace.js";
 
-export type RosterBadgeKind = "main" | "pinned" | "ignored" | "removed" | "review" | "conflict";
+export type RosterBadgeKind = "started" | "pinned" | "ignored" | "removed" | "review" | "conflict";
 export type RosterBadge = { kind: RosterBadgeKind; label: string };
 export type CastAttention = { review: boolean; conflict: boolean; reviewCount?: number; conflictCount?: number };
 export type CastRosterRow = { id: string; name: string; summary: string; provenance: string; badges: RosterBadge[]; lastSeen: string };
@@ -10,7 +11,7 @@ export type TrackingSummary = { tone: TrackingTone; headline: string; details: s
 
 export function castRosterRow(person: CastCharacter, attention?: CastAttention): CastRosterRow {
   const badges: RosterBadge[] = [];
-  if (person.origin.kind === "protagonist") badges.push({ kind: "main", label: "Main" });
+  if (campaignOrigin(person) === "starting") badges.push({ kind: "started", label: "Started as" });
   if (person.pinned) badges.push({ kind: "pinned", label: "Pinned" });
   if (person.ignored) badges.push({ kind: "ignored", label: "Ignored" });
   if (person.removed) badges.push({ kind: "removed", label: "Removed" });
@@ -20,12 +21,12 @@ export function castRosterRow(person: CastCharacter, attention?: CastAttention):
   const points = Array.from(typeof role === "string" ? role : "");
   return { id: person.id, name: person.name, summary: points.length > 120 ? `${points.slice(0, 119).join("")}…` : points.join(""),
     provenance: characterProvenanceLabel(person), badges,
-    lastSeen: person.origin.kind === "protagonist" ? "In every turn" : `Last seen turn ${Math.max(person.lastObservedTurn, person.lastMentionedTurn ?? 0)}` };
+    lastSeen: campaignOrigin(person) === "starting" ? "In every turn" : `Last seen turn ${Math.max(person.lastObservedTurn, person.lastMentionedTurn ?? 0)}` };
 }
 
-/** Detail-page activity line. The main character is in every turn but is not observed by discovery, so its turn numbers are not meaningful. */
-export function castActivityText(person: Pick<CastCharacter, "origin" | "lastObservedTurn" | "lastMentionedTurn">): string {
-  if (person.origin.kind === "protagonist") return "Main character, in every turn";
+/** Detail-page activity line. The Starting Character is in every turn but is not observed by discovery, so its turn numbers are not meaningful. */
+export function castActivityText(person: Pick<CastCharacter, "origin" | "originProfile" | "lastObservedTurn" | "lastMentionedTurn">): string {
+  if (campaignOrigin(person) === "starting") return "Starting character, in every turn";
   return `Last observed turn ${person.lastObservedTurn}${person.lastMentionedTurn != null ? ` · Last mentioned turn ${person.lastMentionedTurn}` : ""}`;
 }
 
