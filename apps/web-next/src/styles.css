@@ -2042,7 +2042,7 @@ footer p:first-child {
   padding: 0 14px 8px;
 }
 
-.collection-master .roster-add [role="menu"] {
+.collection-master .roster-add [role="menu"]:not([hidden]) {
   display: grid;
   gap: 4px;
   margin-top: 4px;
