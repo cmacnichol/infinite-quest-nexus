@@ -1874,7 +1874,13 @@ export function mountWorldCreationPage(
       const restore = document.createElement("button"); restore.type = "button"; restore.dataset.action = "restore-reviewed-parent"; restore.textContent = "Restore reviewed parent draft";
       authoringResume.append(restore); authoringResumeStatus.textContent = "Your local draft differs from the character's saved parent. Restore the reviewed parent draft before creating the world.";
     } else if (authoringJobId) beginAuthoringSession(await authoringJobs.loadAuthoringJob(authoringJobId, authoringController.signal));
-  }).catch(() => { if (!disposed) { authoringResume.hidden = false; authoringResumeStatus.textContent = "Saved AI Assist proposal is unavailable, expired, or could not be loaded. Try again."; } });
+  }).catch((error) => {
+    if (disposed) return;
+    authoringResume.hidden = false;
+    authoringResumeStatus.textContent = error instanceof Error && error.message.startsWith("Another character is already called")
+      ? `${error.message}. The current draft was not changed.`
+      : "Saved AI Assist proposal is unavailable, expired, or could not be loaded. Try again.";
+  });
   renderStage();
 
   return {
