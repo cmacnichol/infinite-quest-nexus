@@ -35,11 +35,18 @@ function cardText(character: PlayableCharacter) {
   return { detail, description };
 }
 
-/** Swap an entry with its neighbour in one list, moving the two underlying roster entries. */
+/**
+ * Move an entry past its neighbour in one list. The entry is taken out of the roster and put back
+ * just before (up) or just after (down) the neighbour, so every other entry keeps its relative order
+ * and the other lists are unchanged. Swapping the two slots would reorder another list whenever the
+ * neighbour sits at a non-adjacent roster index.
+ */
 function moveWithinList(characters: PlayableCharacter[], items: WorldRosterItem[], position: number, offset: -1 | 1) {
-  const from = items[position]!.index, to = items[position + offset]!.index;
+  const from = items[position]!.index, neighbour = items[position + offset]!.index;
   const next = characters.map((entry) => structuredClone(entry));
-  [next[from], next[to]] = [next[to]!, next[from]!];
+  const [moved] = next.splice(from, 1);
+  const target = neighbour > from ? neighbour - 1 : neighbour;
+  next.splice(offset < 0 ? target : target + 1, 0, moved!);
   return next;
 }
 

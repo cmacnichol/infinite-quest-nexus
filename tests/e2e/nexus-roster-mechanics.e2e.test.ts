@@ -136,3 +136,24 @@ test("mechanics Undo restores imported extension and position and next removal r
   expect(saved.content.playableCharacters[0].rpgStats).toEqual([stats[0]]);
   expect(saved.content.playableCharacters[0].defaultTriggers).toEqual(trackers);
 });
+
+for (const [list, trigger, preset] of [
+  ["canStartAs", "addCanStartAs", { campaignUse: "playable", startingCastDefault: true }],
+  ["startsInStory", "addStartsInStory", { campaignUse: "supporting", startingCastDefault: true }],
+  ["availableToStory", "addAvailableToStory", { campaignUse: "supporting", startingCastDefault: false }]
+] as const) test(`a blank character added from ${list} saves with that list's preset`, async ({ page }) => {
+  const fixture = legacyUiFixture({ turnCount: 0, worldCount: 1, campaignCount: 0 });
+  const api = await installLegacyUiFixture(page, fixture);
+  await page.goto("http://127.0.0.1:43173/nexus/index.html#world-library");
+  await page.locator(`#worldManagementCarousel [data-world-id="${fixture.worldId}"]`).click(); await page.locator("#editWorldDraft").click();
+  await page.locator('[data-world-author-step="character"]').click();
+  if (list === "availableToStory") await page.locator('[data-roster-list="availableToStory"] > summary').click();
+  await page.locator(`#${trigger}`).click(); await page.locator(`#${trigger}Blank`).click();
+  await page.locator("#characterName").fill("Preset Person"); await page.locator("#characterRole").fill("Guide");
+  await page.locator("#saveCharacter").click(); await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator(`[data-roster-list="${list}"]`)).toContainText("Preset Person");
+  await page.locator("#saveWorldDraft").click();
+  await expect.poll(() => api.writes.some(write => write.path.endsWith("/draft"))).toBe(true);
+  const saved = (api.writes.find(write => write.path.endsWith("/draft"))?.body as any).content.playableCharacters;
+  expect(saved.find((entry: { name: string }) => entry.name === "Preset Person")).toMatchObject(preset);
+});

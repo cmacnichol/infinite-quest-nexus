@@ -3858,7 +3858,7 @@ function renderWorldAuthorPublishedReadiness() {
       action.addEventListener("click", () => {
         if (worldAuthorBusy) return;
         setWorldAuthorStep("character");
-        if (character) openCharacterDialog(character.id);
+        if (character) openWorldCharacterEditor(character.id);
         else elements.addCanStartAs.focus();
       });
       item.append(action);

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import type { PlayableCharacter } from "@infinite-quest/contracts";
+import { groupWorldRoster } from "../../packages/client-core/src/characters/world-roster.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "../../apps/web/src/character-editor/world-roster-lists.js";
 
 const html = readFileSync("apps/web/public/index.html", "utf8");
@@ -158,10 +159,26 @@ describe("Nexus world roster lists", () => {
       .querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
     expect(button("startsInStory", "b", "Move up Bram").disabled).toBe(true);
     expect(button("startsInStory", "t", "Move down Tam").disabled).toBe(true);
+    const lastIds = () => (handlers.reorder.mock.lastCall![0] as PlayableCharacter[]).map((entry) => entry.id);
+    const listIds = (ids: string[]) => {
+      const groups = groupWorldRoster(ids.map((id) => roster.find((entry) => entry.id === id)!));
+      return Object.fromEntries(Object.entries(groups).map(([name, items]) => [name, items.map((item) => item.entry.id)]));
+    };
+    const before = listIds(roster.map((entry) => entry.id));
     button("startsInStory", "t", "Move up Tam").click();
-    expect(handlers.reorder.mock.calls[0]![0].map((entry: PlayableCharacter) => entry.id)).toEqual(["p", "b", "t", "a", "x", "s"]);
+    expect(lastIds()).toEqual(["p", "b", "t", "s", "a", "x"]);
+    expect(listIds(lastIds())).toEqual({ ...before, startsInStory: ["b", "t", "s"] });
     button("canStartAs", "b", "Move down Bram").click();
-    expect(handlers.reorder.mock.calls[1]![0].map((entry: PlayableCharacter) => entry.id)).toEqual(["p", "x", "s", "a", "b", "t"]);
+    expect(lastIds()).toEqual(["p", "s", "a", "x", "b", "t"]);
+    // Available to the story keeps Aron before Xan; the move only carries Bram past Xan.
+    expect(listIds(lastIds())).toMatchObject({ canStartAs: ["p", "x", "b"], availableToStory: ["a", "x"] });
+    // The neighbour is the Both character Bram: every other list keeps its order.
+    button("startsInStory", "s", "Move up Sela").click();
+    expect(lastIds()).toEqual(["p", "s", "b", "a", "x", "t"]);
+    expect(listIds(lastIds())).toEqual({ ...before, startsInStory: ["s", "b", "t"] });
+    button("canStartAs", "p", "Move down Pia").click();
+    expect(lastIds()).toEqual(["b", "p", "s", "a", "x", "t"]);
+    expect(listIds(lastIds())).toEqual({ ...before, canStartAs: ["b", "p", "x"] });
     render(roster, "a");
     for (const node of list("canStartAs").querySelectorAll('[aria-label^="Move"]')) expect((node as HTMLButtonElement).disabled).toBe(true);
     expect(list("canStartAs").textContent).toContain("Clear the search to reorder characters.");
