@@ -525,7 +525,9 @@ integration("gameplay: complete Story Engine & Story Player API integration", ()
     // add 76 bytes to each of the four character records in both payloads.
     // The campaign character settings characterTracking (null), autoFleshOutNewCharacters (false) and
     // autoPhotoNewCharacters (false) appear in the sync status and in its campaign: 180 bytes in each payload.
-    expect({ initialPayloadBytes, unchangedPayloadBytes }).toEqual({ initialPayloadBytes: 20_262, unchangedPayloadBytes: 4_063 });
+    // The campaign matching settings characterMatching (null) and nonCharacterRules ([]) appear in the same
+    // two places: 96 bytes in each payload.
+    expect({ initialPayloadBytes, unchangedPayloadBytes }).toEqual({ initialPayloadBytes: 20_358, unchangedPayloadBytes: 4_159 });
     expect(unchangedPayloadBytes).toBeLessThan(initialPayloadBytes);
 
     replies.push({ content: validStory("A replacement changes the current history boundary.") });
