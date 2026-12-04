@@ -13,15 +13,25 @@ export const historicalCampaignTurnControlStyleSchema = z.enum([
   "flexible_scene"
 ]);
 
-/** v2 is read-only until the release that first writes it; every writer still emits v1. */
+/** v1 jobs keep executing as frozen; v2 is the protocol new Story Direction jobs freeze. */
 export const storyOnlyProtocolVersionSchema = z.enum(["story-only-v1", "story-only-v2"]);
+export type StoryOnlyProtocolVersion = z.infer<typeof storyOnlyProtocolVersionSchema>;
 
-/** The only Story Direction protocol this build can execute. v2 snapshots are read but never run. */
-export const EXECUTABLE_STORY_ONLY_PROTOCOL_VERSION = "story-only-v1" as const;
+/** The Story Direction protocol every new job freezes. */
+export const CURRENT_STORY_ONLY_PROTOCOL_VERSION = "story-only-v2" as const;
 
-/** True when a parsed job snapshot was frozen under a Story Direction protocol this build reads but must not execute. */
+/** The Story Direction protocols this build can execute. */
+export const EXECUTABLE_STORY_ONLY_PROTOCOL_VERSIONS: readonly StoryOnlyProtocolVersion[] = ["story-only-v1", "story-only-v2"];
+
+/** True when a parsed job snapshot was frozen under a Story Direction protocol this build reads but must not execute (the hook for a later v3). */
 export function generationPolicyRequiresProtocolUpgrade(policy: { playMode: string; protocolVersion?: string | null }): boolean {
-  return policy.playMode === "story_only" && policy.protocolVersion !== EXECUTABLE_STORY_ONLY_PROTOCOL_VERSION;
+  return policy.playMode === "story_only"
+    && !(EXECUTABLE_STORY_ONLY_PROTOCOL_VERSIONS as readonly (string | null | undefined)[]).includes(policy.protocolVersion);
+}
+
+/** True when trackers are inactive for this frozen policy: Storyteller frozen under v2 or later. */
+export function storytellerTrackersInactive(policy: GenerationPolicySnapshot | null): boolean {
+  return policy !== null && policy.playMode === "story_only" && policy.protocolVersion !== "story-only-v1";
 }
 
 export const storyOnlyPromptSnapshotSchema = z.object({

@@ -17,7 +17,7 @@ import { resolveStoryMemoryPromptSnapshot } from "../../../packages/database/src
 import { planGenerationPromptContext } from "./generation-context-planner.js";
 import { storyLengthProfileFromUnknown, storyLengthWordRange } from "../../../packages/contracts/src/story-settings.js";
 import { appendStoryOutputEncodingContract, storyOutputEncodingContract, STORY_PARAGRAPH_WIRE_SCHEMA_VERSION } from "../../../packages/contracts/src/story-prompt.js";
-import { composeEffectiveStorySystemPrompt, storyOnlyPromptSnapshot } from "../../../packages/story-engine/src/index.js";
+import { composeEffectiveStorySystemPrompt, currentStoryOnlyGenerationPolicy } from "../../../packages/story-engine/src/index.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 
 /** Provider-free estimate using current scoped authority and the generation planner.
@@ -89,7 +89,7 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
     const storyContract = frozenContracts?.version === 2 ? frozenContracts.contracts[streaming ? "story:stream" : "story:nonstream"] : undefined;
     if (frozenJob && !storyContract) return disabled("Saved route settings do not support the current delivery mode.");
     const systemPrompt = appendStoryOutputEncodingContract(composeEffectiveStorySystemPrompt({ writerPrompt: prompts.templates.story_system.content,
-      storyOnlyPolicy: campaign.turn_control_style === "flexible_scene" ? { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v1", prompts: storyOnlyPromptSnapshot() } : null, storyMemoryPromptProtocol: policy.promptProtocol, encodingContract: "" }), storyOutputEncodingContract(storyContract?.schemaVersion ?? STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
+      storyOnlyPolicy: campaign.turn_control_style === "flexible_scene" ? currentStoryOnlyGenerationPolicy() : null, storyMemoryPromptProtocol: policy.promptProtocol, encodingContract: "" }), storyOutputEncodingContract(storyContract?.schemaVersion ?? STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
     const inputMode = campaign.turn_control_style === "flexible_scene" ? "scene" : request.inputMode;
     const length = storyLengthWordRange(storyLengthProfileFromUnknown(campaign.story_length_profile));
     const inputLimit = provider.contextWindowTokens - provider.maxOutputTokens;

@@ -1996,7 +1996,7 @@ export function createPostgresGenerationExecutionRepository(
         return null;
       }
       const parsedPolicy = row.generation_policy === null ? null : generationPolicySnapshotSchema.safeParse(row.generation_policy);
-      // A newer Story Direction protocol (story-only-v2) is readable but must not be executed by this build.
+      // A Story Direction protocol this build reads but cannot execute (the hook for a later version) is parked, not run.
       const policyNeedsUpgrade = parsedPolicy?.success === true && generationPolicyRequiresProtocolUpgrade(parsedPolicy.data);
       if (parsedPolicy !== null && (!parsedPolicy.success || policyNeedsUpgrade)) {
         const transition = await client.query<{ id: string }>(

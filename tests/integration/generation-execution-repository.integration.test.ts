@@ -873,13 +873,13 @@ integration("PostgreSQL generation execution repository", () => {
       version: 1,
       playMode: "story_only",
       turnControlStyle: "flexible_scene",
-      protocolVersion: "story-only-v1"
+      protocolVersion: "story-only-v2"
     });
     expect(payload?.requested_input_mode).toBe("scene");
     expect(payload?.resolved_input_mode).toBe("scene");
   });
 
-  it("does not execute a story-only-v2 job: it lands recoverable with a protocol upgrade diagnostic and cannot be retried", async () => {
+  it("executes a story-only-v2 job: the claim hydrates its payload instead of parking it", async () => {
     const imported = await campaign();
     await pool.query("UPDATE campaigns SET turn_control_style='flexible_scene' WHERE id=$1", [imported.campaignId]);
     const queued = await commands().enqueueAppend(
@@ -890,26 +890,13 @@ integration("PostgreSQL generation execution repository", () => {
         context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
       })
     );
-    // Simulate the R1 migration that widens the protocol CHECK, then a rollback to this build.
-    const definition = (await pool.query<{ def: string }>(
-      "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname='generation_jobs_generation_policy_valid'")).rows[0]!.def;
-    await pool.query("ALTER TABLE generation_jobs DROP CONSTRAINT generation_jobs_generation_policy_valid");
-    try {
-      await pool.query("UPDATE generation_jobs SET generation_policy=jsonb_set(generation_policy,'{protocolVersion}','\"story-only-v2\"'::jsonb) WHERE id=$1", [queued.id]);
-      const repository = createPostgresGenerationExecutionRepository(pool);
-      const claim = await repository.claimNext({ workerId: "story-only-v2-worker", leaseSeconds: 30 });
-      expect(claim?.jobId).toBe(queued.id);
-      await expect(repository.loadExecutionPayload({ workerId: "story-only-v2-worker", leaseSeconds: 30, claim: claim! })).resolves.toBeNull();
-      const row = (await pool.query("SELECT status,error_code,error_message,recovery_metadata FROM generation_jobs WHERE id=$1", [queued.id])).rows[0];
-      expect(row).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible",
-        error_message: "Saved generation policy requires a newer protocol.",
-        recovery_metadata: expect.objectContaining({ reason: "generation_policy_invalid",
-          diagnostic: { code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue" } }) });
-      await expect(commands().retry({ ownerUserId, jobId: queued.id })).rejects.toMatchObject({ kind: "conflict", details: { reason: "retry_protocol_incompatible" } });
-    } finally {
-      await pool.query("UPDATE generation_jobs SET generation_policy=jsonb_set(generation_policy,'{protocolVersion}','\"story-only-v1\"'::jsonb) WHERE id=$1", [queued.id]);
-      await pool.query(`ALTER TABLE generation_jobs ADD CONSTRAINT generation_jobs_generation_policy_valid ${definition}`);
-    }
+    const repository = createPostgresGenerationExecutionRepository(pool);
+    const claim = await repository.claimNext({ workerId: "story-only-v2-worker", leaseSeconds: 30 });
+    expect(claim?.jobId).toBe(queued.id);
+    const payload = await repository.loadExecutionPayload({ workerId: "story-only-v2-worker", leaseSeconds: 30, claim: claim! });
+    expect(payload?.generation_policy).toMatchObject({ protocolVersion: "story-only-v2" });
+    const row = (await pool.query("SELECT status,error_code FROM generation_jobs WHERE id=$1", [queued.id])).rows[0];
+    expect(row.error_code).not.toBe("generation_checkpoint_incompatible");
   });
 
   it("parks a job frozen by a newer binary as recoverable without a provider call", async () => {

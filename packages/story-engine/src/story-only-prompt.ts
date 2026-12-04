@@ -1,4 +1,9 @@
-import type { GenerationPolicySnapshot, StoryOnlyPromptSnapshot } from "../../contracts/src/campaign-generation-policy.js";
+import {
+  CURRENT_STORY_ONLY_PROTOCOL_VERSION,
+  type GenerationPolicySnapshot,
+  type StoryOnlyPromptSnapshot,
+  type StoryOnlyProtocolVersion
+} from "../../contracts/src/campaign-generation-policy.js";
 import {
   composeStoryMemorySystemPrompt,
   composeStoryPromptSystemPrompt,
@@ -27,17 +32,37 @@ const CHOICE_REPAIR_SYSTEM = [
   "Trigger rules and hidden mechanics are inactive."
 ].join("\n");
 
-function frozenSnapshot(): StoryOnlyPromptSnapshot {
+/** v2 adds one line so the model neither emits nor mentions Game trackers; v1 text is frozen history. */
+const SYSTEM_SUPPLEMENT_V2 = `${SYSTEM_SUPPLEMENT}
+Game trackers are inactive for this turn. Return tracker_updates as an empty array and do not mention trackers.`;
+
+function frozenSnapshot(systemSupplement: string, choiceRepairSystem: string): StoryOnlyPromptSnapshot {
   return Object.freeze({
-    systemSupplement: SYSTEM_SUPPLEMENT,
-    systemSupplementHash: sha256(SYSTEM_SUPPLEMENT),
-    choiceRepairSystem: CHOICE_REPAIR_SYSTEM,
-    choiceRepairSystemHash: sha256(CHOICE_REPAIR_SYSTEM)
+    systemSupplement,
+    systemSupplementHash: sha256(systemSupplement),
+    choiceRepairSystem,
+    choiceRepairSystemHash: sha256(choiceRepairSystem)
   });
 }
 
-export function storyOnlyPromptSnapshot(): StoryOnlyPromptSnapshot {
-  return frozenSnapshot();
+const PROMPT_SNAPSHOTS: Readonly<Record<StoryOnlyProtocolVersion, StoryOnlyPromptSnapshot>> = Object.freeze({
+  "story-only-v1": frozenSnapshot(SYSTEM_SUPPLEMENT, CHOICE_REPAIR_SYSTEM),
+  "story-only-v2": frozenSnapshot(SYSTEM_SUPPLEMENT_V2, CHOICE_REPAIR_SYSTEM)
+});
+
+export function storyOnlyPromptSnapshot(version: StoryOnlyProtocolVersion = CURRENT_STORY_ONLY_PROTOCOL_VERSION): StoryOnlyPromptSnapshot {
+  return PROMPT_SNAPSHOTS[version];
+}
+
+/** The policy every new Story Direction job freezes. */
+export function currentStoryOnlyGenerationPolicy(): Extract<GenerationPolicySnapshot, { playMode: "story_only" }> {
+  return {
+    version: 1,
+    playMode: "story_only",
+    turnControlStyle: "flexible_scene",
+    protocolVersion: CURRENT_STORY_ONLY_PROTOCOL_VERSION,
+    prompts: storyOnlyPromptSnapshot(CURRENT_STORY_ONLY_PROTOCOL_VERSION)
+  };
 }
 
 function verifyPromptSnapshot(prompts: StoryOnlyPromptSnapshot): void {

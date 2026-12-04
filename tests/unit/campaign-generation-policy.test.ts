@@ -92,9 +92,10 @@ describe("campaign generation policy", () => {
     expect(generationPolicySnapshotSchema.safeParse(policy("story-only-v3")).success).toBe(false);
   });
 
-  it("executes only story-only-v1: a v2 snapshot requires a protocol upgrade", () => {
+  it("both protocol versions are executable", () => {
     expect(generationPolicyRequiresProtocolUpgrade({ playMode: "story_only", protocolVersion: "story-only-v1" })).toBe(false);
-    expect(generationPolicyRequiresProtocolUpgrade({ playMode: "story_only", protocolVersion: "story-only-v2" })).toBe(true);
+    expect(generationPolicyRequiresProtocolUpgrade({ playMode: "story_only", protocolVersion: "story-only-v2" })).toBe(false);
+    expect(generationPolicyRequiresProtocolUpgrade({ playMode: "story_only", protocolVersion: "story-only-v3" })).toBe(true);
     expect(generationPolicyRequiresProtocolUpgrade({ playMode: "legacy" })).toBe(false);
   });
 

@@ -3,6 +3,7 @@ import { Ajv } from "ajv";
 import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { makeStructuredOutputStory } from "../fixtures/generation-validation/structured-output-cases.js";
 import { describe, expect, it } from "vitest";
+import { storytellerTrackersInactive } from "../../packages/contracts/src/campaign-generation-policy.js";
 import { STORY_SYSTEM_PROMPT, composeStoryMemorySystemPrompt, storyPromptCompatibilityIdentity, STORY_FACT_DELTA_WIRE_CONTRACT } from "../../packages/contracts/src/story-prompt.js";
 import {
   composeStoryOnlyChoiceRepairSystemPrompt,
@@ -10,10 +11,46 @@ import {
   composeStoryOnlySystemPrompt,
   generationExecutionProtocolIdentity,
   generationPolicyIdentity,
+  currentStoryOnlyGenerationPolicy,
   storyOnlyPromptSnapshot
 } from "../../packages/story-engine/src/story-only-prompt.js";
 
 describe("story-only prompt policy", () => {
+  it("keeps the story-only-v1 prompt text byte-for-byte", () => {
+    const v1 = storyOnlyPromptSnapshot("story-only-v1");
+    expect(createHash("sha256").update(v1.systemSupplement).digest("hex")).toBe("aedf7a6849dddc050968aece609896b2106cc43b657adf6cbdcf9cc2e1695134");
+    expect(createHash("sha256").update(v1.choiceRepairSystem).digest("hex")).toBe("2400290cd6c13e02c42922b68e726f4ade2b1b3ff69c27331683e3b87fc34450");
+  });
+
+  it("freezes a v2 supplement that marks Game trackers inactive", () => {
+    const v1 = storyOnlyPromptSnapshot("story-only-v1");
+    const v2 = storyOnlyPromptSnapshot("story-only-v2");
+    expect(v2.systemSupplement).toBe(`${v1.systemSupplement}
+Game trackers are inactive for this turn. Return tracker_updates as an empty array and do not mention trackers.`);
+    expect(v2.systemSupplementHash).not.toBe(v1.systemSupplementHash);
+    expect(v2.choiceRepairSystem).toBe(v1.choiceRepairSystem);
+    expect(storyOnlyPromptSnapshot()).toEqual(v2);
+  });
+
+  it("currentStoryOnlyGenerationPolicy freezes story-only-v2", () => {
+    const policy = currentStoryOnlyGenerationPolicy();
+    expect(policy).toMatchObject({ version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2", prompts: storyOnlyPromptSnapshot("story-only-v2") });
+  });
+
+  it("generationExecutionProtocolIdentity differs between v1 and v2 policies", () => {
+    const v2 = currentStoryOnlyGenerationPolicy();
+    const v1 = { ...v2, protocolVersion: "story-only-v1" as const, prompts: storyOnlyPromptSnapshot("story-only-v1") };
+    expect(generationExecutionProtocolIdentity("legacy", v1)).not.toBe(generationExecutionProtocolIdentity("legacy", v2));
+  });
+
+  it("storytellerTrackersInactive is true only for story-only-v2 or later", () => {
+    const v2 = currentStoryOnlyGenerationPolicy();
+    expect(storytellerTrackersInactive(null)).toBe(false);
+    expect(storytellerTrackersInactive({ version: 1, playMode: "legacy", turnControlStyle: "flexible_action" })).toBe(false);
+    expect(storytellerTrackersInactive({ ...v2, protocolVersion: "story-only-v1" })).toBe(false);
+    expect(storytellerTrackersInactive(v2)).toBe(true);
+  });
+
   it("supplies a choices-repair example accepted by the API output schema", () => {
     const input = JSON.parse(buildStoryOnlyChoiceRepairInput(makeStructuredOutputStory()));
     const validate = new Ajv({ strict: false }).compile(getProviderOutputSchemaV2("choices").schema);

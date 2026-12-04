@@ -321,7 +321,7 @@ integration("Story Direction composed PostgreSQL generation", () => {
       "SELECT generation_policy FROM generation_jobs WHERE id=$1", [queued.id]
     )).rows[0]!.generation_policy);
     expect(queuedPolicy).toMatchObject({
-      playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v1"
+      playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2"
     });
     if (queuedPolicy.playMode !== "story_only") throw new Error("Expected the queued policy to be Story-only.");
     expect(queuedPolicy.prompts.systemSupplement).not.toBe("");
