@@ -50,7 +50,8 @@ function setup(character: PlayableCharacter, options: { roster?: PlayableCharact
     onPlacementChange: (fields) => {
       placements.push(fields);
       // Nexus captures the placement into the session as it does on every edit.
-      session.capture({ ...session.read(), pointOfViewEligible: undefined, ...fields, campaignUse: fields.campaignUse ?? "playable", startingCastDefault: fields.startingCastDefault ?? true, alwaysInContext: fields.alwaysInContext ?? false });
+      const { pointOfViewEligible: _previous, ...current } = session.read();
+      session.capture({ ...current, ...(fields.pointOfViewEligible !== undefined ? { pointOfViewEligible: fields.pointOfViewEligible } : {}), campaignUse: fields.campaignUse ?? "playable", startingCastDefault: fields.startingCastDefault ?? true, alwaysInContext: fields.alwaysInContext ?? false });
     },
     onSave, onCancel: async () => true,
     refine: { available: options.refineAvailable ?? true, unavailableText: "Unavailable", current: () => character, generate: async () => character, apply: () => {} }
