@@ -455,7 +455,15 @@ See [Character editor redesign readers](campaign-cast.md#character-editor-redesi
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.
 
-- **It is a rollback boundary.** From this release on, new Story Direction jobs freeze `story-only-v2`; `story-only-v1` jobs still execute as frozen. R0-or-later binaries read v2 but do not run it: they park a v2 job as `recoverable` with `generation_checkpoint_incompatible` and a `prompt_protocol_upgrade_required` diagnostic, and the player must discard it and submit the turn again. Drain or discard Story Direction jobs before rolling back.
+- **It is a rollback boundary.** From this release on, new Story Direction jobs freeze `story-only-v2`; `story-only-v1` jobs still execute as frozen. R0-or-later binaries read v2 but do not run it: they park a v2 job as `recoverable` with `generation_checkpoint_incompatible` and a `prompt_protocol_upgrade_required` diagnostic, and the player must discard it and submit the turn again. Drain or discard Story Direction jobs before rolling back. To find the jobs still in flight, list the unfinished `story-only-v2` jobs. The terminal statuses are `completed`, `failed`, `discarded` and `cancelled`; a `recoverable` job is unfinished because it still waits for the player to discard it.
+
+  ```sql
+  SELECT id, owner_user_id, campaign_id, status, created_at
+    FROM generation_jobs
+   WHERE generation_policy->>'protocolVersion' = 'story-only-v2'
+     AND status NOT IN ('completed', 'failed', 'discarded', 'cancelled')
+   ORDER BY created_at;
+  ```
 - **Down migration 0143 refuses while v2 data exists.** It raises `story-only-v2 policies in use` when any job or turn stores v2. Do not delete data to force a downgrade; restore a recovery set taken before the first v2 write if you must go further back.
 - **After a binary rollback the Play Mode lock is gone.** Older binaries allow Game and Storyteller changes again. No data needs repair: stored stats, triggers and trackers were never deleted.
 
