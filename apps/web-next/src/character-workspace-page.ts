@@ -1,11 +1,11 @@
 import { mountSectionRefine } from "../../web/src/character-editor/section-refine";
 import { sectionRefineRequest, type RefineSection } from "../../../packages/client-core/src/characters/section-refine";
-import { applyRosterPlacement, placementNotes, rosterPlacement, type RosterPlacement } from "@infinite-quest/client-core";
+import { applyRosterPlacement, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, type RosterPlacement } from "@infinite-quest/client-core";
 import { authoringJobLabel } from "./authoring-job-label";
 import { createNexusApiClient, createNoopSessionPort } from "@infinite-quest/client-web";
 import { renderOrganizePanel } from "./character-organize-panel";
 import { WORLD_EDITOR_FIELDS } from "../../../packages/client-core/src/characters/profile-fields";
-import { MAX_CHARACTER_MECHANICS_ITEMS, playableCharacterSchema, worldContentSchema } from "../../../packages/contracts/src/world-library";
+import { MAX_CHARACTER_MECHANICS_ITEMS, playableCharacterSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../../packages/contracts/src/world-library";
 import type { AuthoringJobView, AuthoringSubmit } from "../../../packages/contracts/src/authoring";
 import type { AuthoringJobsApi } from "./authoring-jobs-api";
 import { createAuthoringJobSession, type AuthoringJobSession } from "./authoring-job-session";
@@ -200,6 +200,9 @@ export function mountCharacterWorkspacePage(
   let candidateDirty = activeSession.candidate !== null;
   let candidateEdited = false;
   let placementBaseline: RosterPlacement | null = null;
+  // The Available as point of view value the candidate held when Identity first rendered, taken as the stored value; a session
+  // restored after an earlier edit therefore treats that edit as stored. The key is written only for a box that differs from the shown value.
+  let pointOfViewStored: { value: boolean | undefined } | null = null;
   let disposed = false;
   let refinePanel: { dispose(): void } | null = null;
   let organizePanel: { dispose(): void } | null = null;
@@ -495,6 +498,18 @@ export function mountCharacterWorkspacePage(
     syncPlacement();
     context.addEventListener("change", () => fieldChanged(["alwaysInContext"], context.checked));
     form.append(placement);
+    pointOfViewStored ??= { value: state.candidate.pointOfViewEligible };
+    const pointOfViewLabel = document.createElement("label"); pointOfViewLabel.dataset.characterPointOfView = "";
+    const pointOfView = document.createElement("input"); pointOfView.type = "checkbox"; pointOfView.dataset.characterPointOfViewEligible = "";
+    pointOfViewLabel.append(pointOfView, " Available as point of view");
+    pointOfView.checked = worldPointOfViewEligible(state.candidate);
+    // The key is written when the author's choice differs from the value shown without it; otherwise the stored value (or none) stands.
+    const writePointOfView = (campaignUse: PlayableCharacter["campaignUse"]) => {
+      const write = pointOfViewToWrite(pointOfViewStored!.value, pointOfView.checked, campaignUse);
+      fieldChanged(["pointOfViewEligible"], write === "omit" ? undefined : write);
+    };
+    pointOfView.addEventListener("change", () => writePointOfView(state.candidate.campaignUse));
+    form.append(pointOfViewLabel);
     stage.append(form, technical); canvas.replaceChildren(stage, actions()); bindCandidateInputs();
     placement.addEventListener("change", (event) => {
       if (event.target === context) return;
@@ -511,8 +526,11 @@ export function mountCharacterWorkspacePage(
         }
         durableStatus("Saved proposals remain available. Supporting generation uses a local preview.");
       }
+      const previousUse = state.candidate.campaignUse;
       fieldChanged(["campaignUse"], fields.campaignUse);
       fieldChanged(["startingCastDefault"], fields.startingCastDefault);
+      pointOfView.checked = pointOfViewAfterMove(pointOfViewStored!.value, pointOfView.checked, previousUse, fields.campaignUse);
+      writePointOfView(fields.campaignUse);
       syncPlacement();
       canvas.querySelector(".character-progress-ledger")?.replaceWith(actions());
       updateStageIndex();

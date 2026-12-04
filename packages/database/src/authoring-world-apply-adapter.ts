@@ -17,14 +17,16 @@ export function mergeCharacter(content: WorldContent, candidate: PlayableCharact
   const selected = characterId ?? candidate.id;
   const index = roster.findIndex((entry) => entry.id === selected);
   if (characterId !== undefined && (index < 0 || candidate.id !== characterId)) throw new AuthoringRepositoryError("invalid_state");
-  // Readers only: an authoring apply never writes pointOfViewEligible, for new or existing entries.
-  const { pointOfViewEligible: _candidateEligible, ...reviewed } = candidate;
+  // pointOfViewEligible is stored only when the candidate carries it; otherwise an existing entry keeps its stored value
+  // and a new entry has none (the defaulted reader applies).
+  const { pointOfViewEligible: candidateEligible, ...reviewed } = candidate;
   if (index >= 0) {
     const original = roster[index]!;
+    const eligible = candidateEligible ?? original.pointOfViewEligible;
     roster[index] = { ...reviewed, id: original.id, source: original.source, campaignUse: original.campaignUse, startingCastDefault: original.startingCastDefault, alwaysInContext: original.alwaysInContext,
-      ...(original.pointOfViewEligible !== undefined ? { pointOfViewEligible: original.pointOfViewEligible } : {}) };
+      ...(eligible !== undefined ? { pointOfViewEligible: eligible } : {}) };
   }
-  else roster.push(reviewed);
+  else roster.push(candidateEligible === undefined ? reviewed : { ...reviewed, pointOfViewEligible: candidateEligible });
   return worldContentSchema.parse({ ...content, playableCharacters: roster });
 }
 

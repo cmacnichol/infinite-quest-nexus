@@ -41,16 +41,26 @@ function setup(character: PlayableCharacter, options: { roster?: PlayableCharact
   let draft = createEditorDraft("world-draft", character);
   byId("characterName").value = character.name;
   const session = createWorldFormSession(character);
+  let editor: ReturnType<typeof mountWorldCharacterEditor>;
+  const bindings = {
+    worldCharacterSession: session, characterEditorDraft: draft, profileFromForm: () => {}, characterRowOriginals: new Map(), opaqueCharacterId: () => "row",
+    elements: { characterName: byId("characterName"), characterGuidance: byId("characterGuidance"), characterStats: byId("characterStats"), characterTrackers: byId("characterTrackers") },
+    get worldCharacterEditor() { return editor; }
+  };
+  const capture = Function("bindings", `with (bindings) { ${nexusFunction("captureWorldCharacterForm")}; return captureWorldCharacterForm; }`)(bindings) as () => void;
   const placements: WorldPlacementFields[] = [];
   const onSave = vi.fn(async () => true);
-  const editor = mountWorldCharacterEditor(worldEditor, session, {
+  editor = mountWorldCharacterEditor(worldEditor, session, {
     form, characters: options.roster ?? [character], characterId: character.id, detailed: options.detailed ?? true,
     state: () => ({ destination: "World draft: Test", status: "", dirty: false, busy: false, readOnly: false, values: draft.values, errorPaths: [], mechanicsRecovery: false }),
     flush: () => {}, onInput: () => {},
+    // Nexus captures the form into the session through its real captureWorldCharacterForm on every placement edit.
     onPlacementChange: (fields) => {
       placements.push(fields);
-      // Nexus captures the placement into the session as it does on every edit.
-      session.capture({ ...session.read(), ...fields, campaignUse: fields.campaignUse ?? "playable", startingCastDefault: fields.startingCastDefault ?? true, alwaysInContext: fields.alwaysInContext ?? false });
+      // The harness renders no mechanics rows, so the real capture would empty them; keep the session's rows.
+      const { statRows, trackerRows } = session.read();
+      capture();
+      session.capture({ ...session.read(), statRows, trackerRows });
     },
     onSave, onCancel: async () => true,
     refine: { available: options.refineAvailable ?? true, unavailableText: "Unavailable", current: () => character, generate: async () => character, apply: () => {} }
@@ -155,6 +165,51 @@ describe("Nexus world character editor", () => {
     expect(nexusFunction("updateCharacterUseControls")).toContain('elements.characterMechanics.classList.toggle("hidden", supporting && !worldCharacterMechanicsRecovery);');
     expect(nexusFunction("saveCharacterFromModal")).toContain("worldCharacterMechanicsRecovery = true;");
     expect(nexusFunction("characterMechanicsFromForm")).toContain('characterUseFromForm().campaignUse === "supporting"');
+  });
+
+  it("shows the defaulted checkbox in Identity and sends the key only after the author changes it", () => {
+    const { worldEditor, byId, click, editor, session } = setup(mira({ campaignUse: "supporting" }));
+    const box = byId("worldCharacterPointOfViewEligible");
+    expect(worldEditor.querySelector("[data-world-editor-section='identity'] #worldCharacterPointOfViewEligible")).not.toBeNull();
+    expect(box.closest("label")!.textContent!.trim()).toBe("Available as point of view");
+    expect(box.checked).toBe(false);
+    expect(editor.fields()).not.toHaveProperty("pointOfViewEligible");
+    click("worldCharacterPointOfViewEligible");
+    expect(editor.fields().pointOfViewEligible).toBe(true);
+    expect(session.projectForCommit().pointOfViewEligible).toBe(true);
+    // Toggling back to the shown value stops sending the key.
+    click("worldCharacterPointOfViewEligible");
+    expect(editor.fields()).not.toHaveProperty("pointOfViewEligible");
+    expect(session.projectForCommit()).not.toHaveProperty("pointOfViewEligible");
+    editor.destroy();
+  });
+
+  it("shows a stored value, follows the placement default until touched, and saves an untouched character unchanged", () => {
+    const stored = mira({ campaignUse: "playable", pointOfViewEligible: false });
+    const first = setup(stored);
+    expect(first.byId("worldCharacterPointOfViewEligible").checked).toBe(false);
+    expect(first.editor.fields().pointOfViewEligible).toBe(false);
+    expect(JSON.stringify(first.session.projectForCommit())).toBe(JSON.stringify(stored));
+    first.editor.destroy();
+    const plain = mira();
+    const second = setup(plain);
+    expect(second.byId("worldCharacterPointOfViewEligible").checked).toBe(true);
+    expect(JSON.stringify(second.session.projectForCommit())).toBe(JSON.stringify(plain));
+    second.click("worldCharacterStoryAvailable");
+    second.click("worldCharacterCanStartAs");
+    expect(second.byId("worldCharacterPointOfViewEligible").checked).toBe(false);
+    expect(second.editor.fields()).not.toHaveProperty("pointOfViewEligible");
+    second.editor.destroy();
+  });
+
+  it("settles untick, retick then move the same way as web-next: the box follows the new default and no key is written", () => {
+    const { byId, click, editor, session } = setup(mira());
+    click("worldCharacterPointOfViewEligible"); click("worldCharacterPointOfViewEligible");
+    click("worldCharacterStoryAvailable"); click("worldCharacterCanStartAs");
+    expect(byId("worldCharacterPointOfViewEligible").checked).toBe(false);
+    expect(editor.fields()).not.toHaveProperty("pointOfViewEligible");
+    expect(session.projectForCommit()).not.toHaveProperty("pointOfViewEligible");
+    editor.destroy();
   });
 
   it("refuses a duplicate name ignoring case and surrounding spaces", () => {

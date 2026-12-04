@@ -1,6 +1,6 @@
 import type { PlayableCharacter } from "@infinite-quest/contracts";
 import {
-  applyRosterPlacement, duplicateNameOf, isThinWorldCharacter, placementNotes, rosterPlacement, subjectFields,
+  applyRosterPlacement, duplicateNameOf, isThinWorldCharacter, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, shownPointOfView, subjectFields,
   WORLD_PROFILE_FIELDS, type EditorSectionId, type EditorSectionSummary, type EditorValue, type RefineSection, type RosterPlacement
 } from "@infinite-quest/client-core";
 import { mountCharacterWorkspace } from "./workspace.js";
@@ -10,7 +10,7 @@ import type { createWorldFormSession } from "./world-form-session.js";
 
 export type WorldFormSession = ReturnType<typeof createWorldFormSession>;
 export type WorldEditorSectionId = Extract<EditorSectionId, "identity" | "appearance" | "story" | "mechanics" | "notes">;
-export type WorldPlacementFields = Pick<PlayableCharacter, "campaignUse" | "startingCastDefault" | "alwaysInContext">;
+export type WorldPlacementFields = Pick<PlayableCharacter, "campaignUse" | "startingCastDefault" | "alwaysInContext" | "pointOfViewEligible">;
 
 const SECTIONS: readonly { id: WorldEditorSectionId; label: string }[] = [
   { id: "identity", label: "Identity" }, { id: "appearance", label: "Appearance" }, { id: "story", label: "Story" },
@@ -122,6 +122,29 @@ function placementControls(document: Document, initial: RosterPlacement, alwaysI
 }
 
 /**
+ * The Available as point of view checkbox shows the stored value, else the default for the current placement. The rule
+ * for what to write lives in client-core and is shared with web-next: only a box that differs from the shown value is a choice.
+ */
+function pointOfViewControl(document: Document, stored: boolean | undefined, initialUse: PlayableCharacter["campaignUse"]) {
+  const label = document.createElement("label"); label.dataset.worldCharacterPointOfView = "";
+  const input = document.createElement("input"); input.type = "checkbox"; input.id = "worldCharacterPointOfViewEligible";
+  label.append(input, " Available as point of view");
+  let use = initialUse;
+  input.checked = shownPointOfView(stored, use);
+  return {
+    label,
+    /** After a move between lists the box follows the new default unless the author made a choice. */
+    followPlacement(next: PlayableCharacter["campaignUse"]) { input.checked = pointOfViewAfterMove(stored, input.checked, use, next); use = next; },
+    /** The key to write, or undefined to send none. */
+    value(campaignUse: PlayableCharacter["campaignUse"]): boolean | undefined {
+      const write = pointOfViewToWrite(stored, input.checked, campaignUse);
+      return write === "omit" ? undefined : write;
+    },
+    setLocked(locked: boolean) { input.disabled = locked; }
+  };
+}
+
+/**
  * Mount the Nexus world character editor in its own element. The shared form controls move into root,
  * placement replaces Character use, and the sections follow the world field order.
  */
@@ -147,7 +170,12 @@ export function mountWorldCharacterEditor(root: HTMLElement, session: WorldFormS
     const opening = session.read();
     const stored = { campaignUse: opening.campaignUse, startingCastDefault: opening.startingCastDefault } as PlayableCharacter;
     const placement = placementControls(document, rosterPlacement(stored), opening.alwaysInContext);
-    const fields = (): WorldPlacementFields => ({ ...applyRosterPlacement(stored, placement.read()), alwaysInContext: placement.alwaysInContext() });
+    const placed = () => applyRosterPlacement(stored, placement.read());
+    const pointOfView = pointOfViewControl(document, opening.pointOfViewEligible, placed().campaignUse);
+    const fields = (): WorldPlacementFields => {
+      const eligible = pointOfView.value(placed().campaignUse);
+      return { ...placed(), alwaysInContext: placement.alwaysInContext(), ...(eligible !== undefined ? { pointOfViewEligible: eligible } : {}) };
+    };
     const thin = document.createElement("p"); thin.id = "worldCharacterThinWarning"; thin.className = "field-note world-character-thin";
     const thinRefine = document.createElement("button"); thinRefine.type = "button"; thinRefine.className = "button secondary compact-button"; thinRefine.textContent = "Refine with AI";
     thin.append("Only a name so far. ", thinRefine); thin.hidden = true;
@@ -168,8 +196,8 @@ export function mountWorldCharacterEditor(root: HTMLElement, session: WorldFormS
       if (section && label) move(label, sections.get(section)!);
     }
     const identity = sections.get("identity")!;
-    identity.append(placement.root, thin);
-    cleanup.push(() => { quickFields?.remove(); placement.root.remove(); thin.remove(); });
+    identity.append(placement.root, pointOfView.label, thin);
+    cleanup.push(() => { quickFields?.remove(); placement.root.remove(); pointOfView.label.remove(); thin.remove(); });
     move(byId("characterMechanics"), sections.get("mechanics")!);
     move(byId("characterImportedGuidance"), sections.get("notes")!);
     for (const id of ["characterGenerator", "characterGeneratorUnavailable", "characterStatus", "deleteCharacter", "characterWorldGuidanceHint"]) move(byId(id), identity);
@@ -292,8 +320,8 @@ export function mountWorldCharacterEditor(root: HTMLElement, session: WorldFormS
       refresh();
     };
     const placementChange = (event: Event) => {
-      if (!placement.root.contains(event.target as Node)) return;
-      placement.sync(); options.onPlacementChange(fields()); refresh();
+      if (!placement.root.contains(event.target as Node)) { if (pointOfView.label.contains(event.target as Node)) options.onPlacementChange(fields()); return; }
+      placement.sync(); pointOfView.followPlacement(placed().campaignUse); options.onPlacementChange(fields()); refresh();
     };
     form.addEventListener("input", captureInput);
     form.addEventListener("change", placementChange);
@@ -305,7 +333,7 @@ export function mountWorldCharacterEditor(root: HTMLElement, session: WorldFormS
       fields,
       duplicateOf: (name) => duplicateNameOf(options.characters, name, options.characterId || undefined),
       sectionForPath: worldEditorSectionForPath,
-      setDisabled: (disabled) => placement.setLocked(disabled),
+      setDisabled: (disabled) => { placement.setLocked(disabled); pointOfView.setLocked(disabled); },
       refresh, reveal, openRefine,
       destroy() {
         if (destroyed) return; destroyed = true;
