@@ -112,6 +112,11 @@ import { deriveTextExecutionPlan, textExecutionPlanSchema, textExecutionRouteBas
 import { continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";
 import { stableJsonHash } from "../../contracts/src/provider-output-schema.js";
 
+function storedJobTrackersInactive(value: unknown): boolean {
+  const parsed = value === null || value === undefined ? null : generationPolicySnapshotSchema.safeParse(value);
+  return storytellerTrackersInactive(parsed?.success === true ? parsed.data : null);
+}
+
 async function enqueueChunkIndexBestEffort(
   client: DatabaseClient,
   memory: MemoryGenerationTransactionPort,
@@ -1474,7 +1479,7 @@ async function commitAcceptedTurn(
         && review.data.decisionJournal.some((entry) => entry.reviewId === review.data.reviewId
           && entry.revision === review.data.revision - 1 && entry.decision === "keep");
       if (hasFinalContinuityReview) {
-        if (mechanicsLeakFields(story).length) {
+        if (mechanicsLeakFields(story, { trackersInactive: storedJobTrackersInactive(job.generation_policy) }).length) {
           throw Object.assign(new Error("A kept generation candidate contains mechanics language."), { code: "mechanics_leak" });
         }
         assertGenerationReviewAcceptance(review.data, {

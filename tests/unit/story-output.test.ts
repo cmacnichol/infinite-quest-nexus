@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { decryptCredential, encryptCredential } from "../../packages/story-engine/src/credentials.js";
 import {
   extractPartialNarration,
+  mechanicsLeakFields,
   parseHistoricalStoryOutput,
   parseStoryOutput
 } from "../../packages/story-engine/src/output.js";
@@ -218,6 +219,28 @@ describe("story output integrity", () => {
     ]) {
       expect(parseStoryOutput(story(contaminated))).toMatchObject({ ok: false, code: "mechanics_leak" });
     }
+  });
+
+  describe("tracker_updates under an inactive-tracker policy", () => {
+    const leaky = { tracker_updates: [{ name: "Resolve", value: "A successful d20 check raised it." }] };
+
+    it("still rejects mechanics wording in tracker_updates for Game and story-only-v1 jobs", () => {
+      expect(parseStoryOutput(story(leaky))).toMatchObject({ ok: false, code: "mechanics_leak" });
+      expect(parseStoryOutput(story(leaky), {}, { trackersInactive: false })).toMatchObject({ ok: false, code: "mechanics_leak" });
+      const parsed = parseStoryOutput(story({ ...leaky, tracker_updates: [] }));
+      expect(parsed.ok && mechanicsLeakFields({ ...parsed.story, ...leaky })).toEqual(["tracker_updates"]);
+    });
+
+    it("ignores tracker_updates when trackers are inactive (story-only-v2)", () => {
+      expect(parseStoryOutput(story(leaky), {}, { trackersInactive: true })).toMatchObject({ ok: true });
+      const parsed = parseStoryOutput(story({ ...leaky, tracker_updates: [] }));
+      expect(parsed.ok && mechanicsLeakFields({ ...parsed.story, ...leaky }, { trackersInactive: true })).toEqual([]);
+    });
+
+    it("still scans every other field when trackers are inactive", () => {
+      expect(parseStoryOutput(story({ ...leaky, narration: "Test Character rolls a 17." }), {}, { trackersInactive: true }))
+        .toMatchObject({ ok: false, code: "mechanics_leak" });
+    });
   });
 
   it("accepts ordinary roll and difficulty language in fiction and image prompts", () => {
