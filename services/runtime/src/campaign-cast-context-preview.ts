@@ -19,6 +19,18 @@ import { storyLengthProfileFromUnknown, storyLengthWordRange } from "../../../pa
 import { appendStoryOutputEncodingContract, storyOutputEncodingContract, STORY_PARAGRAPH_WIRE_SCHEMA_VERSION } from "../../../packages/contracts/src/story-prompt.js";
 import { composeEffectiveStorySystemPrompt, currentStoryOnlyGenerationPolicy } from "../../../packages/story-engine/src/index.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
+import { generationPolicySnapshotSchema, storytellerTrackersInactive, type GenerationPolicySnapshot } from "../../../packages/contracts/src/campaign-generation-policy.js";
+
+type StoryOnlyPolicy = Extract<GenerationPolicySnapshot, { playMode: "story_only" }>;
+
+/** A queued job's frozen policy decides the preview; only without one does the campaign's current setting apply. */
+export function castPreviewPolicy(turnControlStyle: string, frozen: { policy: GenerationPolicySnapshot | null } | undefined): { storyOnlyPolicy: StoryOnlyPolicy | null; trackersInactive: boolean } {
+  if (frozen) {
+    return { storyOnlyPolicy: frozen.policy?.playMode === "story_only" ? frozen.policy : null, trackersInactive: storytellerTrackersInactive(frozen.policy) };
+  }
+  const storyOnlyPolicy = turnControlStyle === "flexible_scene" ? currentStoryOnlyGenerationPolicy() : null;
+  return { storyOnlyPolicy, trackersInactive: storytellerTrackersInactive(storyOnlyPolicy) };
+}
 
 /** Provider-free estimate using current scoped authority and the generation planner.
  * Unsupported routes are explicitly unavailable rather than assigned a guessed budget. */
@@ -42,11 +54,12 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
     const selectedModel = providerRow?.text_selection?.kind === "model" ? providerRow.text_selection.modelId : providerRow?.default_model;
     if (!selectedModel) return disabled("Preview needs a configured text model.");
     const cached = (await client.query(`SELECT orchestration_private->'textExecutionRouteBasis' AS basis,
-      orchestration_private->'frozenResponseContracts' AS contracts, orchestration_private->'continuityReviewExecution' AS reviewer
+      orchestration_private->'frozenResponseContracts' AS contracts, orchestration_private->'continuityReviewExecution' AS reviewer, generation_policy AS policy
       FROM generation_jobs WHERE owner_user_id=$1 AND campaign_id=$2 AND provider_profile_id=$3
         AND created_at >= $4 AND orchestration_private ? 'frozenResponseContracts'
       ORDER BY created_at DESC LIMIT 1`, [ownerUserId, campaignId, providerRow.id, providerRow.updated_at])).rows[0];
     let frozenJob: Pick<GenerationExecutionPayload, "orchestration_private"> | undefined;
+    let frozenPolicy: { policy: GenerationPolicySnapshot | null } | undefined;
     let reviewer: ReturnType<typeof continuityReviewExecutionSnapshotSchema.parse>["primary"] | undefined;
     if (cached?.basis && cached.contracts) {
       try {
@@ -55,6 +68,7 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
           : providerRow.text_selection?.kind === "openrouter_preset" && basis.selection.slug === providerRow.text_selection.slug;
         if (basis.credentialReference === providerRow.id && contracts.queuedPolicy.providerProfileId === providerRow.id && selectionMatches) {
           frozenJob = { orchestration_private: { textExecutionRouteBasis: basis, frozenResponseContracts: contracts } };
+          frozenPolicy = { policy: cached.policy ? generationPolicySnapshotSchema.parse(cached.policy) : null };
           if (cached.reviewer) reviewer = continuityReviewExecutionSnapshotSchema.parse(cached.reviewer).primary;
         }
       } catch { /* Invalid cached metadata cannot grant a preview execution route. */ }
@@ -88,8 +102,9 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
       || provider.providerType === "openrouter" && (provider.configuration.streaming === true || provider.configuration.streamingSupport === true);
     const storyContract = frozenContracts?.version === 2 ? frozenContracts.contracts[streaming ? "story:stream" : "story:nonstream"] : undefined;
     if (frozenJob && !storyContract) return disabled("Saved route settings do not support the current delivery mode.");
+    const { storyOnlyPolicy, trackersInactive } = castPreviewPolicy(campaign.turn_control_style, frozenJob ? frozenPolicy : undefined);
     const systemPrompt = appendStoryOutputEncodingContract(composeEffectiveStorySystemPrompt({ writerPrompt: prompts.templates.story_system.content,
-      storyOnlyPolicy: campaign.turn_control_style === "flexible_scene" ? currentStoryOnlyGenerationPolicy() : null, storyMemoryPromptProtocol: policy.promptProtocol, encodingContract: "" }), storyOutputEncodingContract(storyContract?.schemaVersion ?? STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
+      storyOnlyPolicy, storyMemoryPromptProtocol: policy.promptProtocol, encodingContract: "" }), storyOutputEncodingContract(storyContract?.schemaVersion ?? STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
     const inputMode = campaign.turn_control_style === "flexible_scene" ? "scene" : request.inputMode;
     const length = storyLengthWordRange(storyLengthProfileFromUnknown(campaign.story_length_profile));
     const inputLimit = provider.contextWindowTokens - provider.maxOutputTokens;
@@ -112,8 +127,8 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
               serializeRequest: (request, plan) => serializeFrozenCampaignRequest(provider, frozenJob, "story_continuity_review", request, plan) } : {})
         }) : undefined,
         reviewer ? reviewer.effectiveContextWindowTokens - reviewer.effectiveOutputTokens : inputLimit, policy.contextProtocol,
-        // A Storyteller campaign now freezes story-only-v2, so its preview drops trackers like the real turn.
-        campaign.turn_control_style === "flexible_scene");
+        // The preview drops trackers exactly when the (frozen or current) policy would.
+        trackersInactive);
       return plan.castExplanation ? castContextExplanationSchema.parse({ ...plan.castExplanation, note: "Estimate using configured limits and locally available route settings. Final provider routing, verified output format, action assessment, and new story state may change selection." }) : disabled("No character context was selected.");
     } catch (error) {
       if (error instanceof Error && error.name === "ContextBudgetError") return disabled("The current story authority exceeds the available context budget.");
