@@ -1,4 +1,9 @@
-import { buildCurrentStateUpdate } from "@infinite-quest/client-core";
+import {
+  GAME_DATA_KEPT_NOTE,
+  GAME_TRACKERS_TITLE,
+  buildCurrentStateUpdate,
+  campaignHidesGameData
+} from "@infinite-quest/client-core";
 
 export function canonicalFactContent(value) {
   if (typeof value === "string") return value;
@@ -134,7 +139,7 @@ function createInspectorSection(document, title, content, open = false) {
   return details;
 }
 
-export function renderCampaignStateInspector(panel, runtimeState) {
+export function renderCampaignStateInspector(panel, runtimeState, options = {}) {
   if (!panel) return;
   const document = panel.ownerDocument;
   const runtime = runtimeState || {};
@@ -175,12 +180,15 @@ export function renderCampaignStateInspector(panel, runtimeState) {
     "No canonical facts recorded."
   );
 
+  const hidesGameData = campaignHidesGameData(options.turnControlStyle);
+  const gameDataNote = createInspectorText(document, "mini dim", GAME_DATA_KEPT_NOTE);
+
   panel.replaceChildren(
     title,
     guidance,
     createInspectorSection(document, "Continuity summary", continuitySummary, true),
     createInspectorSection(document, "Private scratchpad", scratchpad),
-    createInspectorSection(document, "Trackers", trackers),
+    hidesGameData ? gameDataNote : createInspectorSection(document, GAME_TRACKERS_TITLE, trackers),
     createInspectorSection(document, "Open threads", openThreads),
     createInspectorSection(document, "Canonical facts", canonicalFacts)
   );
@@ -263,7 +271,8 @@ export function buildCampaignStateUpdate(runtimeState, editorValues) {
     pendingEventTriggers: runtimeState.pendingEventTriggers ?? []
   };
   return buildCurrentStateUpdate(base, draft, {
-    trackers: Array.isArray(editorValues.trackers) ? editorValues.trackers : base.trackers
+    trackers: Array.isArray(editorValues.trackers) ? editorValues.trackers : base.trackers,
+    turnControlStyle: editorValues.turnControlStyle
   });
 }
 
@@ -290,6 +299,7 @@ export async function saveCampaignStateFromEditor(
   const draft = collectCampaignContinuityDraft(editor, seedDraft);
   return submitCampaignState(updateState, campaignId, runtimeState, {
     ...draft,
-    trackers: editor.trackers
+    trackers: editor.trackers,
+    turnControlStyle: editor.turnControlStyle
   }, onSaved);
 }

@@ -1,4 +1,4 @@
-import { PROFILE_FIELDS, generationProviderFailurePresentation, generationDiagnosticPresentation, generationResponseFormatPresentation, generationReviewPresentation, generationReviewTechnicalDiagnosticMessage, type CampaignProjection } from "@infinite-quest/client-core";
+import { GAME_DATA_KEPT_NOTE, GAME_TRACKERS_TITLE, PROFILE_FIELDS, campaignHidesGameData, generationProviderFailurePresentation, generationDiagnosticPresentation, generationResponseFormatPresentation, generationReviewPresentation, generationReviewTechnicalDiagnosticMessage, type CampaignProjection } from "@infinite-quest/client-core";
 import type { AcceptedTurnCorrectionView, CampaignCharacterProfileUpdate, CampaignRuntimeStateResponse, CampaignSummary, MetaResponse, StoryLengthProfile, StoryMemorySettings } from "@infinite-quest/contracts";
 import { storyPlayerPath, type StoryRoute } from "./story-route";
 import type { ReadingWidth, StoryUiState } from "./story-player-model";
@@ -860,25 +860,29 @@ function completeHistoryDialog(document: Document, state: StoryPlayerViewState):
       element(document, "h4", undefined, "Scratchpad"),
       element(document, "p", undefined, state.inspectedState.scratchpad || "No scratchpad entry.")
     );
-    appendList("Trackers", state.inspectedState.trackers.map((tracker) => (
-      `${tracker.name}: ${tracker.value}${tracker.rules ? ` — ${tracker.rules}` : ""}`
-    )));
-    appendList("RPG Stats", state.inspectedState.rpgStats.map((stat) => (
-      `${stat.name}: ${stat.value}${stat.note ? ` — ${stat.note}` : ""}`
-    )));
-    appendList("Event Triggers", state.inspectedState.eventTriggers.map((trigger) => (
-      `${trigger.label} (${trigger.timing}): ${trigger.condition} — ${trigger.effect}`
-    )));
-    appendList("Pending Triggers", state.inspectedState.pendingEventTriggers.map((trigger) => (
-      `${trigger.name} (${trigger.timing}): ${trigger.instructions}`
-    )));
-    if (state.inspectedState.recordedResolution !== null) {
-      const resolution = state.inspectedState.recordedResolution;
-      inspector.append(
-        element(document, "h4", undefined, "Resolve Check"),
-        element(document, "p", undefined, `${resolution.statName}: ${resolution.roll} / ${resolution.target} (${resolution.success ? "success" : "failure"})`),
-        element(document, "p", undefined, `Base ${resolution.base}; modifier ${resolution.modifier >= 0 ? "+" : ""}${resolution.modifier}; ${resolution.difficultyLabel}.`)
-      );
+    if (campaignHidesGameData(state.selectedCampaign?.turnControlStyle ?? state.projection.campaign?.turnControlStyle)) {
+      inspector.append(element(document, "p", undefined, GAME_DATA_KEPT_NOTE));
+    } else {
+      appendList(GAME_TRACKERS_TITLE, state.inspectedState.trackers.map((tracker) => (
+        `${tracker.name}: ${tracker.value}${tracker.rules ? ` — ${tracker.rules}` : ""}`
+      )));
+      appendList("RPG Stats", state.inspectedState.rpgStats.map((stat) => (
+        `${stat.name}: ${stat.value}${stat.note ? ` — ${stat.note}` : ""}`
+      )));
+      appendList("Event Triggers", state.inspectedState.eventTriggers.map((trigger) => (
+        `${trigger.label} (${trigger.timing}): ${trigger.condition} — ${trigger.effect}`
+      )));
+      appendList("Pending Triggers", state.inspectedState.pendingEventTriggers.map((trigger) => (
+        `${trigger.name} (${trigger.timing}): ${trigger.instructions}`
+      )));
+      if (state.inspectedState.recordedResolution !== null) {
+        const resolution = state.inspectedState.recordedResolution;
+        inspector.append(
+          element(document, "h4", undefined, "Resolve Check"),
+          element(document, "p", undefined, `${resolution.statName}: ${resolution.roll} / ${resolution.target} (${resolution.success ? "success" : "failure"})`),
+          element(document, "p", undefined, `Base ${resolution.base}; modifier ${resolution.modifier >= 0 ? "+" : ""}${resolution.modifier}; ${resolution.difficultyLabel}.`)
+        );
+      }
     }
     dialog.append(inspector);
   }

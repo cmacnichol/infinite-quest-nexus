@@ -75,7 +75,8 @@ import {
   settleStoryContinuousReaderAnchorRefreshFailure,
   reconcileStoryAcceptedSceneReplacement,
   DEFAULT_READER_PREFERENCES,
-  normalizeReaderPreferences
+  normalizeReaderPreferences,
+  campaignHidesGameData
 } from "@infinite-quest/client-core";
 
 "use strict";
@@ -4653,12 +4654,14 @@ async function openEditState() {
       id: `edit-state:${++nextEditStateSessionId}`,
       campaignId,
       base,
+      turnControlStyle: state.campaign?.turnControlStyle ?? null,
       draft: createCampaignContinuityDraft(base),
       trackers: (base.trackers || []).map(tracker => ({ ...tracker })),
       stale: false,
       saving: false
     };
     renderCurrentRuntimeState();
+    applyEditStateGameDataVisibility(state.editStateSession);
     switchEditStateTab("overview");
     openManagedModal(dlg);
     syncInputState();
@@ -4667,6 +4670,17 @@ async function openEditState() {
   } finally {
     hideBusy();
   }
+}
+
+/** Storyteller campaigns keep stats, triggers and Game trackers stored but do not show them. */
+function applyEditStateGameDataVisibility(session) {
+  const hidden = campaignHidesGameData(session?.turnControlStyle);
+  for (const id of ["editStateTabTrackers", "editStateTabMechanics"]) {
+    const tab = $(id);
+    if (tab) tab.hidden = hidden;
+  }
+  const note = $("editStateGameDataNote");
+  if (note) note.hidden = !hidden;
 }
 
 function switchEditStateTab(tabName) {
@@ -5841,7 +5855,7 @@ async function inspectTurnState(turnNumber) {
   try {
     const runtime = await apiClient.campaigns.state(state.campaignId, turnNumber);
     if (requestId !== state.historyInspectionRequestId) return;
-    renderCampaignStateInspector(panel, runtime);
+    renderCampaignStateInspector(panel, runtime, { turnControlStyle: state.campaign?.turnControlStyle });
   } catch (err) {
     if (requestId !== state.historyInspectionRequestId) return;
     panel.innerHTML = `<p class="mini">State could not be loaded: ${escapeHtml(err.message)}</p>`;
@@ -5870,7 +5884,8 @@ async function saveEditState() {
       threads: openThreads,
       facts: canonicalFacts,
       scratchpad: scratchpadEl,
-      trackers: collectTrackerEditorValues()
+      trackers: collectTrackerEditorValues(),
+      turnControlStyle: editSession.turnControlStyle
     }, savedState => {
       if (state.campaignId !== editSession.campaignId || state.editStateSession?.id !== editSession.id) return;
       accepted = true;
@@ -6036,6 +6051,11 @@ function openWorldSetup() {
   if ($("setupBackgroundStory")) $("setupBackgroundStory").textContent = world.backgroundStory || "No background story provided.";
   if ($("setupRules")) $("setupRules").textContent = world.rules || "No story rules specified.";
 
+  const gameDataHidden = campaignHidesGameData(state.campaign?.turnControlStyle);
+  const gameDataSection = $("setupGameDataSection");
+  if (gameDataSection) gameDataSection.hidden = gameDataHidden;
+  const gameDataNote = $("setupGameDataNote");
+  if (gameDataNote) gameDataNote.hidden = !gameDataHidden;
   const statsContainer = $("setupRpgStats");
   if (statsContainer) {
     const stats = pc.rpgStats || [];

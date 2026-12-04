@@ -325,10 +325,11 @@
           <span class="field-label-row"><span>Story Rules / Style Guide</span></span>
           <div id="setupRules" class="world-gen-box preserve-whitespace"></div>
         </div>
-        <div>
-          <span class="field-label-row"><span>RPG Statistics & Trackers</span></span>
+        <div id="setupGameDataSection">
+          <span class="field-label-row"><span>RPG Statistics & Game trackers</span></span>
           <div id="setupRpgStats" class="world-gen-box"></div>
         </div>
+        <p id="setupGameDataNote" class="mini dim" hidden>Stats and Game trackers are kept but not used in Storyteller campaigns.</p>
       </div>
       <div class="row wrap dialog-actions">
         <button id="btnDoneWorldSetup" class="primary" type="button">Done</button>
@@ -369,9 +370,10 @@
         <div id="editStateTabs" class="tabs" role="tablist" aria-label="Edit state sections">
           <button id="editStateTabOverview" class="tab active" data-tab="overview" aria-controls="tab-overview">Current State</button>
           <button id="editStateTabScratch" class="tab" data-tab="scratch" aria-controls="tab-scratch">Scratchpad</button>
-          <button id="editStateTabTrackers" class="tab" data-tab="trackers" aria-controls="tab-trackers">Trackers</button>
+          <button id="editStateTabTrackers" class="tab" data-tab="trackers" aria-controls="tab-trackers">Game trackers</button>
           <button id="editStateTabMechanics" class="tab" data-tab="mechanics" aria-controls="tab-mechanics">Mechanics</button>
         </div>
+        <p id="editStateGameDataNote" class="mini dim" hidden>Stats and Game trackers are kept but not used in Storyteller campaigns.</p>
         <div class="panel-body">
           <section id="tab-overview" class="stack" role="tabpanel" aria-labelledby="editStateTabOverview">
             <p id="editStateMeta" class="mini" role="status" aria-live="polite"></p>

@@ -4,6 +4,7 @@ import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import { renderPlayModeSelect } from "../../apps/web/src/play-mode-select.js";
 import { PLAY_MODE_LOCKED_NOTE } from "../../packages/client-core/src/play-mode.js";
+import { campaignCharacterProfileUpdateSchema } from "../../packages/contracts/src/world-library.js";
 import { createLegacySectionLoader } from "../../apps/web/src/legacy-section-loader.js";
 
 const storyHtml = readFileSync("apps/web/public/story.html", "utf8");
@@ -1570,6 +1571,30 @@ describe("Nexus management UI contracts", () => {
     });
     await openCampaignCharacterDialog();
     expect(elements.characterMechanics!.classList.contains("hidden")).toBe(true);
+  });
+
+  it("campaign-mode character dialog hides the stats and Game trackers sections for a Storyteller campaign and saves them unchanged", async () => {
+    const { document } = parseHTML(managementHtml);
+    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLInputElement & HTMLDetailsElement>;
+    elements.characterName!.focus = () => {};
+    const { openCampaignCharacterDialog } = managementFunctions<{ openCampaignCharacterDialog: () => Promise<void> }>(["openCampaignCharacterDialog"], {
+      elements, document, HTMLElement: document.defaultView!.HTMLElement, selectedCampaign: { id: "campaign", turnControlStyle: "flexible_scene" }, characterApi: { campaigns: { getCharacterProfile: async () => ({ name: "Mira", profile: {}, rpgStats: [{ id: "resolve", name: "Resolve", value: 61, note: "" }], defaultTriggers: [{ id: "trust", name: "Trust", value: "wary", rules: "" }] }) }, generation: { syncStatus: async () => ({ pendingGeneration: null, generationRecovery: null }) } },
+      campaignProfileEditorRecord: (profile: unknown) => profile, setCampaignCharacterReviewLock: () => {},
+      createCampaignMainController: () => ({ setLocked: () => {} }),
+      mountMainCharacterWorkspace: () => ({ refresh() {}, dispose() {} }), campaignCharacterPresentation: null,
+      campaignCharacterController: null, campaignCharacterLocked: false, campaignCharacterOpenEpoch: 0, campaignCharacterGenerationLocked: () => false,
+      campaignCharacterProfileRevision: 0, editingCharacterId: "", worldCharacterEditor: null,
+      characterProfileOrganizationResult: null,
+      populateCharacterForm: () => {}, setCharacterStatus: () => {}, setCharacterModalControls: () => {}, openEditDialog: () => {},
+      campaignMessage: (message: string) => { throw new Error(message); }
+    });
+    await openCampaignCharacterDialog();
+    expect(elements.characterMechanics!.classList.contains("hidden")).toBe(true);
+    expect(elements.characterMechanicsFields!.classList.contains("hidden")).toBe(true);
+    // The campaign profile save is name + profile only, so stored stats and trackers are never sent and cannot be replaced.
+    expect(campaignCharacterProfileUpdateSchema.safeParse({ name: "Mira", profile: {}, expectedRevision: 1, rpgStats: [], defaultTriggers: [] }).success).toBe(false);
+    expect(Object.keys(campaignCharacterProfileUpdateSchema.parse({ name: "Mira", profile: {}, expectedRevision: 1 })).sort())
+      .toEqual(["editSource", "expectedRevision", "name", "profile"]);
   });
 
   it("uses one reviewed character modal for adding, editing, generating, and deleting", () => {

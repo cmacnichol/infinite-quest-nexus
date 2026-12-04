@@ -501,7 +501,7 @@ describe("web-next campaign action feedback", () => {
     expect(markup).toContain("Continuity summary");
     expect(markup).toContain("Open threads");
     expect(markup).toContain("Canonical facts");
-    expect(markup).toContain("Trackers");
+    expect(markup).toContain("Game trackers");
     expect(markup).toContain("RPG stats");
     expect(markup).toContain("readonly");
     expect(markup).not.toContain("<pre");
@@ -1027,5 +1027,92 @@ describe("web-next campaign settings Play Mode", () => {
     await vi.waitFor(() => expect(host.querySelector("[data-play-mode-locked]")).toBeTruthy());
     expect(host.textContent).toContain(PLAY_MODE_LOCKED_NOTE);
     expect(host.querySelector("select[name=turnControlStyle] option[value=flexible_scene]")?.hasAttribute("disabled")).toBe(true);
+  });
+});
+
+describe("web-next Campaign State editor Play Mode gating", () => {
+  const stored = {
+    trackers: [{ id: "trust", name: "Trust", value: "wary", rules: "Changes through dialogue." }],
+    rpgStats: [{ id: "resolve", name: "Resolve", value: 61, note: "Steady." }],
+    eventTriggers: [{
+      id: "lens-lit", label: "Lens lit", timing: "after", condition: "The lens is lit.",
+      effect: "Reveal the sea road.", addTextAfter: true, triggeredCount: 0, lastTriggeredTurn: null, lastTriggeredAt: null
+    }],
+    pendingEventTriggers: []
+  };
+
+  async function mountState(turnControlStyle: string) {
+    const { document } = parseHTML("<body><div id=app></div></body>");
+    const root = document.querySelector<HTMLElement>("#app")!;
+    const campaign = {
+      id: "campaign-1", title: "Glass Harbor", status: "active", activeTurnNumber: 4,
+      worldId: "world-1", worldTitle: "World", worldVersionId: "version-1", worldVersionNumber: 1,
+      latestWorldVersionNumber: 1, worldUpdateAvailable: false, selectedCharacterName: null,
+      textProviderProfileId: null, imageProviderProfileId: null, turnControlStyle,
+      storyLengthProfile: "standard", storyContextBudgetTokens: 32000, costInformation: []
+    };
+    const state = {
+      campaignId: campaign.id, activeTurnNumber: 4, viewedTurnNumber: 4, isCurrent: true, revision: 8,
+      updatedAt: "2026-08-30T00:00:00.000Z", continuitySummary: "The harbor is quiet.",
+      openThreads: [], canonicalFacts: [], scratchpad: "Private continuity.", ...stored
+    };
+    const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/v1/campaigns") return new Response(JSON.stringify({ campaigns: [campaign] }), { status: 200 });
+      if (url === "/api/v1/campaigns/campaign-1/sync-status") return new Response(JSON.stringify({ pendingGeneration: null, generationRecovery: null }), { status: 200 });
+      if (url === "/api/v1/campaigns/campaign-1/state" && init.method === "PATCH") return new Response(JSON.stringify({ ...state, revision: 9 }), { status: 200 });
+      if (url === "/api/v1/campaigns/campaign-1/state") return new Response(JSON.stringify(state), { status: 200 });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const mounted = mountCampaignEditorPage(root, { campaignId: campaign.id, section: "state" });
+    await vi.waitFor(() => expect(root.querySelector("#state-form")).toBeTruthy());
+    return { document, root, fetchMock, mounted };
+  }
+
+  it("hides stats, triggers and Game trackers for a Storyteller campaign and saves them unchanged", async () => {
+    const { document, root, fetchMock, mounted } = await mountState("flexible_scene");
+    const hidden = root.querySelector<HTMLElement>("[data-game-data]")!;
+    expect(hidden.hasAttribute("hidden")).toBe(true);
+    expect(hidden.querySelector("textarea[name='trackers']")).not.toBeNull();
+    expect(root.querySelector("#state-form")!.textContent).toContain("Stats and Game trackers are kept but not used in Storyteller campaigns.");
+    expect(root.querySelector("[data-game-data-note]")?.hasAttribute("hidden")).toBe(false);
+
+    // A hidden draft must not be able to change what is stored.
+    root.querySelector<HTMLTextAreaElement>("textarea[name='trackers']")!.value = "[]";
+    const scratchpad = root.querySelector<HTMLTextAreaElement>("[data-scratchpad]")!;
+    scratchpad.value = "Private correction.";
+    scratchpad.dispatchEvent(new document.defaultView!.Event("input", { bubbles: true }));
+    root.querySelector<HTMLFormElement>("#state-form")!.dispatchEvent(new document.defaultView!.Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/v1/campaigns/campaign-1/state", expect.objectContaining({ method: "PATCH" })));
+
+    const request = JSON.parse(String((fetchMock.mock.calls.find(([url, init]) => url === "/api/v1/campaigns/campaign-1/state" && (init as RequestInit).method === "PATCH")?.[1] as RequestInit).body));
+    expect(request.scratchpad).toBe("Private correction.");
+    expect(request.trackers).toEqual(stored.trackers);
+    expect(request.rpgStats).toEqual(stored.rpgStats);
+    expect(request.eventTriggers).toEqual(stored.eventTriggers);
+    expect(request.pendingEventTriggers).toEqual(stored.pendingEventTriggers);
+    mounted.dispose();
+  });
+
+  it("a Game campaign still shows Game trackers", async () => {
+    const { root, mounted } = await mountState("flexible_action");
+    expect(root.querySelector("[data-game-data]")?.hasAttribute("hidden")).toBe(false);
+    expect(root.querySelector("#state-form")!.textContent).toContain("Game trackers — JSON");
+    expect(root.querySelector("[data-game-data-note]")?.hasAttribute("hidden")).toBe(true);
+    mounted.dispose();
+  });
+
+  it("the turn state inspector omits Game data for Storyteller and titles Game trackers for Game", () => {
+    const inspected = { campaignId: "campaign-1", activeTurnNumber: 4, viewedTurnNumber: 2, isCurrent: false, revision: 7, updatedAt: "2026-08-10T07:14:12.282Z", continuitySummary: "Quiet.", openThreads: [], canonicalFacts: [], scratchpad: "", ...stored };
+    const storyteller = campaignStateInspectorMarkup(inspected, { turnControlStyle: "flexible_scene" });
+    expect(storyteller).toContain("Stats and Game trackers are kept but not used in Storyteller campaigns.");
+    expect(storyteller).not.toContain("Trust");
+    expect(storyteller).not.toContain("Resolve");
+    expect(storyteller).not.toContain("Lens lit");
+    const game = campaignStateInspectorMarkup(inspected, { turnControlStyle: "action_only" });
+    expect(game).toContain("Game trackers");
+    expect(game).toContain("Trust");
+    expect(game).toContain("Resolve");
+    expect(game).not.toContain("kept but not used");
   });
 });

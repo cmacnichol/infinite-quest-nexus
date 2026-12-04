@@ -85,7 +85,10 @@ export {
 } from "./story-turn-window.js";
 export type { StoryCampaignWindow, StoryTurn } from "./story-turn-window.js";
 export {
+  GAME_DATA_KEPT_NOTE,
+  GAME_TRACKERS_TITLE,
   buildCurrentStateUpdate,
+  campaignHidesGameData,
   createCampaignContinuityDraft,
   hasCampaignContinuityChanges
 } from "./campaign-state-editor.js";
