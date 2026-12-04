@@ -501,6 +501,21 @@ integration("durable Story Engine integration", () => {
     expect(await generationAuthoritySnapshot(pool, imported.campaignId)).toEqual(before);
   });
 
+  it("shows Game trackers in the context preview for Game campaigns and hides them for Storyteller without touching stored data", async () => {
+    const imported = await campaign(undefined, `Preview trackers ${crypto.randomUUID()}`);
+    const stored = [{ id: "trust", name: "Trust", value: "wary", rules: "Changes through dialogue." }];
+    await pool.query("UPDATE campaign_state SET trackers=$2::jsonb WHERE campaign_id=$1", [imported.campaignId, JSON.stringify(stored)]);
+    const request = { budgetTokens: 4096, compression: "auto" as const, query: "Trust", recentTurns: 8 };
+    const game = await buildContextPreview(pool, imported.campaignId, request);
+    expect((game.scopes as { campaignCanon: { trackers?: unknown[] } }).campaignCanon.trackers).toHaveLength(1);
+
+    await pool.query("UPDATE campaigns SET turn_control_style='flexible_scene' WHERE id=$1", [imported.campaignId]);
+    const storyteller = await buildContextPreview(pool, imported.campaignId, request);
+    expect((storyteller.scopes as { campaignCanon: { trackers?: unknown[] } }).campaignCanon.trackers ?? []).toEqual([]);
+    const after = await pool.query<{ trackers: unknown }>("SELECT trackers FROM campaign_state WHERE campaign_id=$1", [imported.campaignId]);
+    expect(after.rows[0]!.trackers).toEqual(stored);
+  });
+
   it("assigns tracker IDs when committing an unchanged generated tracker snapshot", async () => {
     const imported = await campaign();
     await pool.query(

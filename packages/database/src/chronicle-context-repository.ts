@@ -150,6 +150,7 @@ type ContextCampaignRow = CampaignProjectionRow & Readonly<{
   scratchpad_private: string;
   scratchpad_safe_for_prompt: boolean;
   trackers: unknown;
+  turn_control_style: string;
 }>;
 
 type ContextMemoryRow = Readonly<{
@@ -406,7 +407,8 @@ function campaignFictionCanon(campaign: ContextCampaignRow, maximumTokens: numbe
     && budgetTokenEstimate(stableStringify({ ...result, continuityScratchpad: scratchpad })) <= maximumTokens) {
     result.continuityScratchpad = scratchpad;
   }
-  const trackers = Array.isArray(campaign.trackers) ? campaign.trackers : [];
+  // Storyteller hides Game trackers in the preview; the stored trackers are untouched.
+  const trackers = Array.isArray(campaign.trackers) && campaign.turn_control_style !== "flexible_scene" ? campaign.trackers : [];
   const accepted: unknown[] = [];
   for (const tracker of trackers.slice(0, 200)) {
     const sanitized = sanitizeChronicleFictionValue(tracker);
@@ -423,7 +425,7 @@ async function loadContextCampaign(
   scope: ChronicleRetrievalScope,
 ): Promise<ContextCampaignRow> {
   const result = await client.query<ContextCampaignRow>(
-    `SELECT c.id, c.title, c.active_turn_number, c.world_version_id, c.selected_character_id,
+    `SELECT c.id, c.title, c.active_turn_number, c.turn_control_style, c.world_version_id, c.selected_character_id,
             c.character_snapshot, c.character_profile, c.character_profile_revision,
             wv.content AS world_content,
             cs.scratchpad_private, cs.scratchpad_safe_for_prompt, cs.trackers
