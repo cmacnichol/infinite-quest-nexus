@@ -1,6 +1,6 @@
-import { worldPointOfViewEligible, type PlayableCharacter } from "@infinite-quest/contracts";
+import type { PlayableCharacter } from "@infinite-quest/contracts";
 import {
-  applyRosterPlacement, duplicateNameOf, isThinWorldCharacter, placementNotes, rosterPlacement, subjectFields,
+  applyRosterPlacement, duplicateNameOf, isThinWorldCharacter, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, shownPointOfView, subjectFields,
   WORLD_PROFILE_FIELDS, type EditorSectionId, type EditorSectionSummary, type EditorValue, type RefineSection, type RosterPlacement
 } from "@infinite-quest/client-core";
 import { mountCharacterWorkspace } from "./workspace.js";
@@ -122,25 +122,23 @@ function placementControls(document: Document, initial: RosterPlacement, alwaysI
 }
 
 /**
- * The Available as point of view checkbox shows the stored value, else the default for the current placement. The key
- * is written only once the author has changed the checkbox away from that shown value; toggling it back sends the
- * stored value (or no key) again.
+ * The Available as point of view checkbox shows the stored value, else the default for the current placement. The rule
+ * for what to write lives in client-core and is shared with web-next: only a box that differs from the shown value is a choice.
  */
 function pointOfViewControl(document: Document, stored: boolean | undefined, initialUse: PlayableCharacter["campaignUse"]) {
   const label = document.createElement("label"); label.dataset.worldCharacterPointOfView = "";
   const input = document.createElement("input"); input.type = "checkbox"; input.id = "worldCharacterPointOfViewEligible";
   label.append(input, " Available as point of view");
-  const shownDefault = (campaignUse: PlayableCharacter["campaignUse"]) => stored ?? worldPointOfViewEligible({ campaignUse });
-  let touched = false;
-  input.checked = shownDefault(initialUse);
-  input.addEventListener("change", () => { touched = true; });
+  let use = initialUse;
+  input.checked = shownPointOfView(stored, use);
   return {
     label,
-    /** An author who has not touched the checkbox sees the default follow the character's placement. */
-    followPlacement(campaignUse: PlayableCharacter["campaignUse"]) { if (!touched) input.checked = shownDefault(campaignUse); },
-    /** The key to write: the author's choice when it differs from the shown value, else the stored value (if any). */
+    /** After a move between lists the box follows the new default unless the author made a choice. */
+    followPlacement(next: PlayableCharacter["campaignUse"]) { input.checked = pointOfViewAfterMove(stored, input.checked, use, next); use = next; },
+    /** The key to write, or undefined to send none. */
     value(campaignUse: PlayableCharacter["campaignUse"]): boolean | undefined {
-      return touched && input.checked !== shownDefault(campaignUse) ? input.checked : stored;
+      const write = pointOfViewToWrite(stored, input.checked, campaignUse);
+      return write === "omit" ? undefined : write;
     },
     setLocked(locked: boolean) { input.disabled = locked; }
   };
