@@ -944,7 +944,7 @@ describe("web-next campaign settings Play Mode", () => {
     });
   }
 
-  async function mountStory(campaign: typeof base, patch: (body: unknown) => Response = () => new Response("{}", { status: 200 })) {
+  async function mountStory(campaign: typeof base, patch: (body: unknown) => Response = () => new Response("{}", { status: 200 }), reload: () => Promise<unknown[]> = async () => [campaign]) {
     const { document } = parseHTML("<body><div id=app></div></body>");
     const host = document.querySelector<HTMLElement>("#app")!;
     const patches: unknown[] = [];
@@ -974,7 +974,7 @@ describe("web-next campaign settings Play Mode", () => {
       option.textContent = label; option.setAttribute("value", value);
       return option;
     });
-    mountCampaignSettings(host, [campaign] as never, campaign.id, async () => [campaign] as never);
+    mountCampaignSettings(host, [campaign] as never, campaign.id, reload as never);
     await vi.waitFor(() => expect(host.querySelector("select[name=turnControlStyle]"), host.textContent ?? "").toBeTruthy());
     return { host, win, patches };
   }
@@ -1010,23 +1010,37 @@ describe("web-next campaign settings Play Mode", () => {
     expect(patches[0]).toMatchObject({ turnControlStyle: "flexible_action", expectedTurnControlStyle: "action_only", expectedActiveTurnNumber: 1, expectedStateRevision: 4 });
   });
 
-  it("shows the lock message and reloads the campaign when the server answers play_mode_locked", async () => {
-    let turns = 0;
-    const campaign = { ...base, activeTurnNumber: 0, turnControlStyle: "flexible_action" };
-    const { host, win, patches } = await mountStory(campaign, () => new Response(JSON.stringify({ message: PLAY_MODE_LOCKED_NOTE }), { status: 409 }));
-    turns += 1;
-    const reloaded = { ...campaign, activeTurnNumber: turns, turnControlStyle: "flexible_action" };
+  async function submitStoryteller(host: HTMLElement, win: Window & typeof globalThis) {
     const select = host.querySelector<HTMLSelectElement>("select[name=turnControlStyle]")!;
     const form = select.closest("form")! as HTMLFormElement;
     form.reportValidity = () => true;
-    Object.assign(campaign, reloaded);
     select.value = "flexible_scene";
     select.dispatchEvent(new win.Event("change", { bubbles: true }));
     form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+  }
+
+  for (const [label, message] of [["the standard message", PLAY_MODE_LOCKED_NOTE], ["a different message", "Something else entirely. Correlation ID: abc."]] as const) {
+    it(`shows the lock message and reloads a fresh campaign when the server answers details.code play_mode_locked with ${label}`, async () => {
+      const campaign = { ...base, activeTurnNumber: 0, turnControlStyle: "flexible_action" };
+      const reload = vi.fn(async () => [{ ...campaign, activeTurnNumber: 1 }]);
+      const { host, win, patches } = await mountStory(campaign, () => new Response(JSON.stringify({ message, details: { code: "play_mode_locked" } }), { status: 409 }), reload);
+      await submitStoryteller(host, win as never);
+      await vi.waitFor(() => expect(patches).toHaveLength(1));
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+      await vi.waitFor(() => expect(host.querySelector("[data-play-mode-locked]")).toBeTruthy());
+      expect(host.textContent).toContain(PLAY_MODE_LOCKED_NOTE);
+      expect(host.querySelector("select[name=turnControlStyle] option[value=flexible_scene]")?.hasAttribute("disabled")).toBe(true);
+    });
+  }
+
+  it("does not treat a matching message without the play_mode_locked code as the lock", async () => {
+    const campaign = { ...base, activeTurnNumber: 0, turnControlStyle: "flexible_action" };
+    const reload = vi.fn(async () => [{ ...campaign, activeTurnNumber: 1 }]);
+    const { host, win, patches } = await mountStory(campaign, () => new Response(JSON.stringify({ message: PLAY_MODE_LOCKED_NOTE }), { status: 409 }), reload);
+    await submitStoryteller(host, win as never);
     await vi.waitFor(() => expect(patches).toHaveLength(1));
-    await vi.waitFor(() => expect(host.querySelector("[data-play-mode-locked]")).toBeTruthy());
-    expect(host.textContent).toContain(PLAY_MODE_LOCKED_NOTE);
-    expect(host.querySelector("select[name=turnControlStyle] option[value=flexible_scene]")?.hasAttribute("disabled")).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reload).not.toHaveBeenCalled();
   });
 });
 

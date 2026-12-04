@@ -9,6 +9,10 @@ import { safeSettingsReturn } from "./sections";
 type Values = Record<string,string>;
 type Save = (values: Values) => Promise<string>;
 type UpdateInherited = (control: HTMLInputElement | HTMLSelectElement, update: () => void) => void;
+function playModeLockedCode(details: unknown): boolean {
+  return typeof details === "object" && details !== null && (details as { code?: unknown }).code === "play_mode_locked";
+}
+
 function valuesOf(form: HTMLFormElement): Values {
   return Object.fromEntries(new FormData(form).entries()) as Values;
 }
@@ -208,8 +212,8 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
         try {
           await campaignApi.saveSettings(id,"behavior",payload,signal);
         } catch (error) {
-          if (error instanceof CampaignEditorApiError && error.status === 409 && error.message === PLAY_MODE_LOCKED_NOTE && ctx.current()) {
-            playModeNotice = error.message;
+          if (error instanceof CampaignEditorApiError && error.status === 409 && playModeLockedCode(error.details) && ctx.current()) {
+            playModeNotice = PLAY_MODE_LOCKED_NOTE;
             void choose(id);
           }
           throw error;
