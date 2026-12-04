@@ -1,11 +1,11 @@
 import { mountSectionRefine } from "../../web/src/character-editor/section-refine";
 import { sectionRefineRequest, type RefineSection } from "../../../packages/client-core/src/characters/section-refine";
-import { applyRosterPlacement, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, type RosterPlacement } from "@infinite-quest/client-core";
+import { applyRosterPlacement, placementNotes, pointOfViewChoiceFromBox, pointOfViewChoiceOf, pointOfViewToWrite, rosterPlacement, shownPointOfView, type RosterPlacement } from "@infinite-quest/client-core";
 import { authoringJobLabel } from "./authoring-job-label";
 import { createNexusApiClient, createNoopSessionPort } from "@infinite-quest/client-web";
 import { renderOrganizePanel } from "./character-organize-panel";
 import { WORLD_EDITOR_FIELDS } from "../../../packages/client-core/src/characters/profile-fields";
-import { MAX_CHARACTER_MECHANICS_ITEMS, playableCharacterSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../../packages/contracts/src/world-library";
+import { MAX_CHARACTER_MECHANICS_ITEMS, playableCharacterSchema, worldContentSchema, type PlayableCharacter } from "../../../packages/contracts/src/world-library";
 import type { AuthoringJobView, AuthoringSubmit } from "../../../packages/contracts/src/authoring";
 import type { AuthoringJobsApi } from "./authoring-jobs-api";
 import { createAuthoringJobSession, type AuthoringJobSession } from "./authoring-job-session";
@@ -502,13 +502,13 @@ export function mountCharacterWorkspacePage(
     const pointOfViewLabel = document.createElement("label"); pointOfViewLabel.dataset.characterPointOfView = "";
     const pointOfView = document.createElement("input"); pointOfView.type = "checkbox"; pointOfView.dataset.characterPointOfViewEligible = "";
     pointOfViewLabel.append(pointOfView, " Available as point of view");
-    pointOfView.checked = worldPointOfViewEligible(state.candidate);
-    // The key is written when the author's choice differs from the value shown without it; otherwise the stored value (or none) stands.
-    const writePointOfView = (campaignUse: PlayableCharacter["campaignUse"]) => {
-      const write = pointOfViewToWrite(pointOfViewStored!.value, pointOfView.checked, campaignUse);
+    // The draft field holds the written value, so the author's choice survives re-renders and Undo; a move never changes it.
+    const pointOfViewChoice = () => pointOfViewChoiceOf(pointOfViewStored!.value, state.candidate.pointOfViewEligible);
+    pointOfView.checked = shownPointOfView(pointOfViewStored.value, state.candidate.campaignUse, pointOfViewChoice());
+    pointOfView.addEventListener("change", () => {
+      const write = pointOfViewToWrite(pointOfViewStored!.value, pointOfViewChoiceFromBox(pointOfViewStored!.value, pointOfView.checked, state.candidate.campaignUse));
       fieldChanged(["pointOfViewEligible"], write === "omit" ? undefined : write);
-    };
-    pointOfView.addEventListener("change", () => writePointOfView(state.candidate.campaignUse));
+    });
     form.append(pointOfViewLabel);
     stage.append(form, technical); canvas.replaceChildren(stage, actions()); bindCandidateInputs();
     placement.addEventListener("change", (event) => {
@@ -526,11 +526,9 @@ export function mountCharacterWorkspacePage(
         }
         durableStatus("Saved proposals remain available. Supporting generation uses a local preview.");
       }
-      const previousUse = state.candidate.campaignUse;
       fieldChanged(["campaignUse"], fields.campaignUse);
       fieldChanged(["startingCastDefault"], fields.startingCastDefault);
-      pointOfView.checked = pointOfViewAfterMove(pointOfViewStored!.value, pointOfView.checked, previousUse, fields.campaignUse);
-      writePointOfView(fields.campaignUse);
+      pointOfView.checked = shownPointOfView(pointOfViewStored!.value, fields.campaignUse, pointOfViewChoice());
       syncPlacement();
       canvas.querySelector(".character-progress-ledger")?.replaceWith(actions());
       updateStageIndex();

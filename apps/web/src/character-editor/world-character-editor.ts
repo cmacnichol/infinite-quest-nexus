@@ -1,7 +1,7 @@
 import type { PlayableCharacter } from "@infinite-quest/contracts";
 import {
-  applyRosterPlacement, duplicateNameOf, isThinWorldCharacter, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, shownPointOfView, subjectFields,
-  WORLD_PROFILE_FIELDS, type EditorSectionId, type EditorSectionSummary, type EditorValue, type RefineSection, type RosterPlacement
+  applyRosterPlacement, duplicateNameOf, isThinWorldCharacter, placementNotes, pointOfViewChoiceFromBox, pointOfViewToWrite, rosterPlacement, shownPointOfView, subjectFields,
+  WORLD_PROFILE_FIELDS, type PointOfViewChoice, type EditorSectionId, type EditorSectionSummary, type EditorValue, type RefineSection, type RosterPlacement
 } from "@infinite-quest/client-core";
 import { mountCharacterWorkspace } from "./workspace.js";
 import { mountQuickCharacterCreate } from "./quick-create.js";
@@ -122,22 +122,25 @@ function placementControls(document: Document, initial: RosterPlacement, alwaysI
 }
 
 /**
- * The Available as point of view checkbox shows the stored value, else the default for the current placement. The rule
- * for what to write lives in client-core and is shared with web-next: only a box that differs from the shown value is a choice.
+ * The Available as point of view checkbox shows the author's choice, else the stored value, else the default for the current
+ * placement. The rule lives in client-core and is shared with web-next: a click makes or clears the choice; a move never does.
  */
 function pointOfViewControl(document: Document, stored: boolean | undefined, initialUse: PlayableCharacter["campaignUse"]) {
   const label = document.createElement("label"); label.dataset.worldCharacterPointOfView = "";
   const input = document.createElement("input"); input.type = "checkbox"; input.id = "worldCharacterPointOfViewEligible";
   label.append(input, " Available as point of view");
   let use = initialUse;
-  input.checked = shownPointOfView(stored, use);
+  let choice: PointOfViewChoice = null;
+  input.checked = shownPointOfView(stored, use, choice);
+  // A direct listener runs before the editor's delegated change handler reads value().
+  input.addEventListener("change", () => { choice = pointOfViewChoiceFromBox(stored, input.checked, use); });
   return {
     label,
-    /** After a move between lists the box follows the new default unless the author made a choice. */
-    followPlacement(next: PlayableCharacter["campaignUse"]) { input.checked = pointOfViewAfterMove(stored, input.checked, use, next); use = next; },
+    /** After a move between lists the box shows the new default unless the author made a choice, which is kept. */
+    followPlacement(next: PlayableCharacter["campaignUse"]) { use = next; input.checked = shownPointOfView(stored, use, choice); },
     /** The key to write, or undefined to send none. */
-    value(campaignUse: PlayableCharacter["campaignUse"]): boolean | undefined {
-      const write = pointOfViewToWrite(stored, input.checked, campaignUse);
+    value(): boolean | undefined {
+      const write = pointOfViewToWrite(stored, choice);
       return write === "omit" ? undefined : write;
     },
     setLocked(locked: boolean) { input.disabled = locked; }
@@ -173,7 +176,7 @@ export function mountWorldCharacterEditor(root: HTMLElement, session: WorldFormS
     const placed = () => applyRosterPlacement(stored, placement.read());
     const pointOfView = pointOfViewControl(document, opening.pointOfViewEligible, placed().campaignUse);
     const fields = (): WorldPlacementFields => {
-      const eligible = pointOfView.value(placed().campaignUse);
+      const eligible = pointOfView.value();
       return { ...placed(), alwaysInContext: placement.alwaysInContext(), ...(eligible !== undefined ? { pointOfViewEligible: eligible } : {}) };
     };
     const thin = document.createElement("p"); thin.id = "worldCharacterThinWarning"; thin.className = "field-note world-character-thin";

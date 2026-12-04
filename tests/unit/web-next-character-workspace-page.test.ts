@@ -236,6 +236,27 @@ describe("Character Workspace page", () => {
     expect(sessionStore.complete.mock.calls[0]?.[2].candidate).not.toHaveProperty("pointOfViewEligible");
   });
 
+  it("keeps an explicit untick across playable → supporting → playable, re-renders included", () => {
+    const { document, window, root } = fixture();
+    const sessionStore = store(session(generatedCharacter));
+    mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate: vi.fn() });
+    click(document, '[data-character-stage="identity"]');
+    const box = () => document.querySelector<HTMLInputElement>("[data-character-point-of-view-eligible]")!;
+    box().checked = false; box().dispatchEvent(new window.Event("change", { bubbles: true }));
+    for (const option of document.querySelectorAll<HTMLInputElement>("[data-character-story]")) option.checked = option.value === "available";
+    document.querySelector<HTMLInputElement>('[data-character-story][value="available"]')!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    const canStartAs = () => document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
+    canStartAs().checked = false; canStartAs().dispatchEvent(new window.Event("change", { bubbles: true }));
+    expect(box().checked).toBe(false);
+    canStartAs().checked = true; canStartAs().dispatchEvent(new window.Event("change", { bubbles: true }));
+    expect(box().checked).toBe(false);
+    click(document, '[data-character-stage="story"]'); click(document, '[data-character-stage="identity"]');
+    expect(box().checked).toBe(false);
+    click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
+    expect(sessionStore.complete.mock.calls[0]?.[2].candidate).toMatchObject({ pointOfViewEligible: false });
+    expect(sessionStore.complete.mock.calls[0]?.[2].candidate.campaignUse).not.toBe("supporting");
+  });
+
   it("opens an existing character on Review with unlocked stages and edit-specific Method copy", () => {
     const { document, root } = fixture();
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(session(generatedCharacter)) });

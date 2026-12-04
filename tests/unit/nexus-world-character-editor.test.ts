@@ -212,6 +212,20 @@ describe("Nexus world character editor", () => {
     editor.destroy();
   });
 
+  it("keeps an explicit untick across playable → supporting → playable", () => {
+    const { byId, click, editor, session } = setup(mira());
+    click("worldCharacterPointOfViewEligible");
+    click("worldCharacterStoryAvailable"); click("worldCharacterCanStartAs");
+    expect(byId("worldCharacterPointOfViewEligible").checked).toBe(false);
+    expect(editor.fields().pointOfViewEligible).toBe(false);
+    click("worldCharacterCanStartAs");
+    expect(session.projectForCommit().campaignUse).not.toBe("supporting");
+    expect(byId("worldCharacterPointOfViewEligible").checked).toBe(false);
+    expect(editor.fields().pointOfViewEligible).toBe(false);
+    expect(session.projectForCommit().pointOfViewEligible).toBe(false);
+    editor.destroy();
+  });
+
   it("refuses a duplicate name ignoring case and surrounding spaces", () => {
     const other = mira({ id: "other", name: "Bram Holt" });
     const { editor } = setup(mira(), { roster: [mira(), other] });

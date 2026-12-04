@@ -2,22 +2,31 @@ import { worldPointOfViewEligible, type PlayableCharacter } from "@infinite-ques
 
 type Use = PlayableCharacter["campaignUse"];
 
-/** What the world editors' Available as point of view box shows without a choice: the stored value, else the default for the list. */
-export function shownPointOfView(stored: boolean | undefined, campaignUse: Use): boolean {
-  return stored ?? worldPointOfViewEligible({ campaignUse });
+/** The author's explicit Available as point of view choice, or null when the box shows the default. */
+export type PointOfViewChoice = boolean | null;
+
+/**
+ * What the world editors' box shows: the author's choice, else the stored value, else the default for the list.
+ * A move between lists never changes a choice; only a click on the box does (pointOfViewChoiceFromBox).
+ */
+export function shownPointOfView(stored: boolean | undefined, campaignUse: Use, choice: PointOfViewChoice = null): boolean {
+  return choice ?? stored ?? worldPointOfViewEligible({ campaignUse });
+}
+
+/** The choice after a click: a box that matches the value shown without a choice clears it; any other value is the choice. */
+export function pointOfViewChoiceFromBox(stored: boolean | undefined, checked: boolean, campaignUse: Use): PointOfViewChoice {
+  return checked === shownPointOfView(stored, campaignUse) ? null : checked;
 }
 
 /**
- * The value to write for the box, or "omit" to send no key. A box that matches the shown value is not a choice: it writes
- * the stored value, or nothing when the entry has none. A box that differs from it is the author's choice and is written.
- * Both world editors use this, so an untouched character round-trips byte-identical.
+ * The value to write, or "omit" to send no key: the choice, else the stored value, else nothing. Both world editors use this,
+ * so an untouched character round-trips byte-identical.
  */
-export function pointOfViewToWrite(stored: boolean | undefined, checked: boolean, campaignUse: Use): boolean | "omit" {
-  if (checked !== shownPointOfView(stored, campaignUse)) return checked;
-  return stored ?? "omit";
+export function pointOfViewToWrite(stored: boolean | undefined, choice: PointOfViewChoice): boolean | "omit" {
+  return choice ?? stored ?? "omit";
 }
 
-/** The box after a move between lists: it follows the new default unless the author had made a choice, which is kept. */
-export function pointOfViewAfterMove(stored: boolean | undefined, checked: boolean, from: Use, to: Use): boolean {
-  return checked === shownPointOfView(stored, from) ? shownPointOfView(stored, to) : checked;
+/** The choice carried by a written value (as kept in an editor's draft), so a re-rendered editor shows it. */
+export function pointOfViewChoiceOf(stored: boolean | undefined, written: boolean | undefined): PointOfViewChoice {
+  return written === undefined || written === stored ? null : written;
 }
