@@ -2779,7 +2779,14 @@ function setTurnInputMode(mode, options = {}) {
   if (options.persistDraft) setActionDraftValue(freeAction?.value || "", { inputMode: state.turnInputMode });
 }
 
+/** Storyteller campaigns do not use Game trackers, so the empty-story copy drops that clause. */
+function applyEmptyStoryGameDataCopy() {
+  const clause = $("storyEmptyTrackerCopy");
+  if (clause) clause.hidden = campaignHidesGameData(state.campaign?.turnControlStyle);
+}
+
 function syncTurnInputModeFromCampaign() {
+  applyEmptyStoryGameDataCopy();
   setTurnInputMode(defaultTurnInputMode(), { refreshPlaceholder: true });
   updateTurnInputCharacterCount();
 }
