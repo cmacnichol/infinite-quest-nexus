@@ -180,20 +180,76 @@ integration("PostgreSQL world campaign repository adapters", () => {
       expect((await pool.query("SELECT turn_control_style FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ turn_control_style: "flexible_action" });
     }
 
-    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [campaign.created.id]);
+    // Past the first turn only a change within a Play Mode reaches the fences, so stale fences use Action only to Flexible.
+    await pool.query("UPDATE campaigns SET turn_control_style='action_only', active_turn_number=1 WHERE id=$1", [campaign.created.id]);
     const staleTurn = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
-      turnControlStyle: "flexible_scene", expectedTurnControlStyle: "flexible_action", expectedActiveTurnNumber: 0, expectedStateRevision: 0
+      turnControlStyle: "flexible_action", expectedTurnControlStyle: "action_only", expectedActiveTurnNumber: 0, expectedStateRevision: 0
     }));
     expect(staleTurn).toMatchObject({ ok: false, failure: { reason: "active_turn_changed", details: { expectedTurnNumber: 0, actualTurnNumber: 1 } } });
-    expect((await pool.query("SELECT turn_control_style, active_turn_number FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ turn_control_style: "flexible_action", active_turn_number: 1 });
+    expect((await pool.query("SELECT turn_control_style, active_turn_number FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ turn_control_style: "action_only", active_turn_number: 1 });
 
-    await pool.query("UPDATE campaigns SET active_turn_number=0 WHERE id=$1", [campaign.created.id]);
+    await pool.query("UPDATE campaigns SET turn_control_style='flexible_action', active_turn_number=0 WHERE id=$1", [campaign.created.id]);
     await pool.query("UPDATE campaign_state SET revision=1 WHERE campaign_id=$1", [campaign.created.id]);
     const staleRevision = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
       turnControlStyle: "flexible_scene", expectedTurnControlStyle: "flexible_action", expectedActiveTurnNumber: 0, expectedStateRevision: 0
     }));
     expect(staleRevision).toMatchObject({ ok: false, failure: { reason: "state_revision_changed", details: { expectedStateRevision: 0, actualStateRevision: 1 } } });
     expect((await pool.query("SELECT turn_control_style FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ turn_control_style: "flexible_action" });
+  });
+
+  describe("Play Mode lock", () => {
+    async function lockedFixture(style: "action_only" | "flexible_action" | "flexible_scene", activeTurnNumber: number) {
+      const adapters = createAdapters();
+      const world = await createFixtureWorld(adapters, "Play Mode lock world");
+      const version = await publishFixtureWorld(adapters, world.created.id, world.created.draftRevision, "Play Mode lock version");
+      const campaign = await createFixtureCampaign(adapters, version.worldVersionId, "Play Mode lock campaign");
+      await pool.query("UPDATE campaigns SET turn_control_style=$2, active_turn_number=$3 WHERE id=$1", [campaign.created.id, style, activeTurnNumber]);
+      return { adapters, campaignId: campaign.created.id, scope: { ownerUserId, campaignId: campaign.created.id } };
+    }
+    const storedStyle = async (campaignId: string) => (await pool.query("SELECT turn_control_style FROM campaigns WHERE id=$1", [campaignId])).rows[0]?.turn_control_style;
+
+    it("refuses a Game to Storyteller change after the first accepted turn", async () => {
+      const { adapters, campaignId, scope } = await lockedFixture("flexible_action", 1);
+      const result = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
+        turnControlStyle: "flexible_scene", expectedTurnControlStyle: "flexible_action", expectedActiveTurnNumber: 1, expectedStateRevision: 0
+      }));
+      expect(result).toMatchObject({ ok: false, failure: { reason: "play_mode_locked", details: { campaignId, turnControlStyle: "flexible_action", activeTurnNumber: 1 } } });
+      expect(await storedStyle(campaignId)).toBe("flexible_action");
+    });
+
+    it("refuses a Storyteller to Game change after the first accepted turn", async () => {
+      const { adapters, campaignId, scope } = await lockedFixture("flexible_scene", 1);
+      const result = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
+        turnControlStyle: "flexible_action", expectedTurnControlStyle: "flexible_scene", expectedActiveTurnNumber: 1, expectedStateRevision: 0
+      }));
+      expect(result).toMatchObject({ ok: false, failure: { reason: "play_mode_locked" } });
+      expect(await storedStyle(campaignId)).toBe("flexible_scene");
+    });
+
+    it("allows Action only to Flexible after the first accepted turn", async () => {
+      const { adapters, campaignId, scope } = await lockedFixture("action_only", 1);
+      const updated = unwrap(await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
+        turnControlStyle: "flexible_action", expectedTurnControlStyle: "action_only", expectedActiveTurnNumber: 1, expectedStateRevision: 0
+      })));
+      expect(updated.turnControlStyle).toBe("flexible_action");
+      expect(await storedStyle(campaignId)).toBe("flexible_action");
+      expect((await pool.query("SELECT event_type FROM activity_events WHERE campaign_id=$1 AND event_type='campaign_turn_control_style_changed'", [campaignId])).rows).toHaveLength(1);
+    });
+
+    it("allows a Play Mode change before the first turn", async () => {
+      const { adapters, campaignId, scope } = await lockedFixture("flexible_action", 0);
+      const updated = unwrap(await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
+        turnControlStyle: "flexible_scene", expectedTurnControlStyle: "flexible_action", expectedActiveTurnNumber: 0, expectedStateRevision: 0
+      })));
+      expect(updated.turnControlStyle).toBe("flexible_scene");
+      expect(await storedStyle(campaignId)).toBe("flexible_scene");
+    });
+
+    it("checks the lock before the fences", async () => {
+      const { adapters, scope } = await lockedFixture("flexible_action", 1);
+      const result = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, { turnControlStyle: "flexible_scene" }));
+      expect(result).toMatchObject({ ok: false, failure: { reason: "play_mode_locked" } });
+    });
   });
 
   it("preserves mechanics, pending state, history, and revision across Action to Story to Action", async () => {

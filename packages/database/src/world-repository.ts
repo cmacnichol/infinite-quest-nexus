@@ -35,6 +35,11 @@ import {
   validateWorldCharacterLinks,
   type WorldContent
 } from "../../contracts/src/world-library.js";
+import {
+  changesPlayMode,
+  playModeLocked,
+  type CampaignTurnControlStyle
+} from "../../contracts/src/campaign-generation-policy.js";
 import { normalizeCampaignTrackers } from "../../domain/src/campaign-trackers.js";
 import { validateCampaignEventTriggers } from "../../domain/src/campaign-event-triggers.js";
 import { validateWorldSourceMaterialForContent } from "../../domain/src/source-authoring.js";
@@ -1384,6 +1389,17 @@ function createPostgresCampaignRepository(
       if (!current) return failure("campaign_not_found", { campaignId: scope.campaignId });
       const changingTurnControlStyle = request.turnControlStyle !== undefined
         && request.turnControlStyle !== current.turn_control_style;
+      if (
+        changingTurnControlStyle
+        && changesPlayMode(current.turn_control_style as CampaignTurnControlStyle, request.turnControlStyle!)
+        && playModeLocked(current.active_turn_number)
+      ) {
+        return failure("play_mode_locked", {
+          campaignId: scope.campaignId,
+          turnControlStyle: current.turn_control_style,
+          activeTurnNumber: current.active_turn_number
+        });
+      }
       if (changingTurnControlStyle) {
         const missingFences = [
           request.expectedTurnControlStyle === undefined ? "turn_control_style" : null,

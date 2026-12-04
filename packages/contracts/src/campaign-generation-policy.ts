@@ -105,6 +105,22 @@ export function portableAcceptedTurnModelMetadata(
 export type CampaignPlayMode = "legacy" | "story_only";
 export type CampaignTurnControlStyle = z.infer<typeof campaignTurnControlStyleSchema>;
 export type HistoricalCampaignTurnControlStyle = z.infer<typeof historicalCampaignTurnControlStyleSchema>;
+
+/** Game and Storyteller are presentations of the turn-control styles: Storyteller is `flexible_scene`. */
+export type PlayMode = "game" | "storyteller";
+
+export function playModeOfTurnControlStyle(style: CampaignTurnControlStyle): PlayMode {
+  return style === "flexible_scene" ? "storyteller" : "game";
+}
+
+export function changesPlayMode(from: CampaignTurnControlStyle, to: CampaignTurnControlStyle): boolean {
+  return playModeOfTurnControlStyle(from) !== playModeOfTurnControlStyle(to);
+}
+
+/** Play Mode is fixed once the first turn is accepted. */
+export function playModeLocked(activeTurnNumber: number): boolean {
+  return activeTurnNumber > 0;
+}
 export type StoryOnlyPromptSnapshot = Readonly<z.infer<typeof storyOnlyPromptSnapshotSchema>>;
 export type GenerationPolicySnapshot = Readonly<z.infer<typeof generationPolicySnapshotSchema>>;
 export type PortableAcceptedGenerationPolicyProvenance = Readonly<z.infer<typeof portableAcceptedGenerationPolicyProvenanceSchema>>;
