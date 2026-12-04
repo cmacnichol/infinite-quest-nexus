@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const campaignId = process.env.IQ_UI_TEST_CAMPAIGN_ID!;
+// Play Mode locks after the first turn: `campaignId` is the Storyteller campaign (already has a turn),
+// `gameCampaignId` is the Game campaign. Neither can change Play Mode; only Action only <-> Flexible on the Game one.
+const campaignId = process.env.IQ_UI_TEST_STORYTELLER_CAMPAIGN_ID!;
+const gameCampaignId = process.env.IQ_UI_TEST_CAMPAIGN_ID!;
+const PLAY_MODE_LOCKED_MESSAGE = "Play Mode can't change after the first turn. Action only and Flexible can still be switched.";
 const emptyStoryCampaignId = process.env.IQ_UI_TEST_EMPTY_STORY_CAMPAIGN_ID!;
 const emptyStoryCampaignMobileId = process.env.IQ_UI_TEST_EMPTY_STORY_MOBILE_CAMPAIGN_ID!;
 const actionOnlyCampaignId = process.env.IQ_UI_TEST_ACTION_ONLY_CAMPAIGN_ID!;
@@ -16,25 +20,25 @@ async function apiJson<T>(page: Page, path: string): Promise<T> {
 
 type TurnList = { turns: Array<{ id?: string; inputMode?: string; action?: string; customActionSuggestion?: string }> };
 
-async function turns(page: Page): Promise<TurnList> {
-  return apiJson<TurnList>(page, `/api/v1/campaigns/${campaignId}/turns`);
+async function turns(page: Page, id = campaignId): Promise<TurnList> {
+  return apiJson<TurnList>(page, `/api/v1/campaigns/${id}/turns`);
 }
 
-async function turnCount(page: Page): Promise<number> {
-  const payload = await turns(page);
+async function turnCount(page: Page, id = campaignId): Promise<number> {
+  const payload = await turns(page, id);
   return payload.turns.length;
 }
 
-async function waitForTurnIncrement(page: Page, before: number): Promise<void> {
-  await expect.poll(() => turnCount(page), { timeout: 30_000 }).toBe(before + 1);
+async function waitForTurnIncrement(page: Page, before: number, id = campaignId, inputMode = "scene"): Promise<void> {
+  await expect.poll(() => turnCount(page, id), { timeout: 30_000 }).toBe(before + 1);
   await expect(page.locator("#generationProgress")).toHaveClass(/hidden/, { timeout: 30_000 });
-  const accepted = await turns(page);
-  expect(accepted.turns.at(-1)?.inputMode).toBe("scene");
+  const accepted = await turns(page, id);
+  expect(accepted.turns.at(-1)?.inputMode).toBe(inputMode);
 }
 
-async function openNexusCampaign(page: Page): Promise<void> {
+async function openNexusCampaign(page: Page, id = campaignId): Promise<void> {
   await page.goto("/nexus/#campaigns");
-  const campaign = page.locator(`#campaignList .campaign-button[data-campaign-id="${campaignId}"]`);
+  const campaign = page.locator(`#campaignList .campaign-button[data-campaign-id="${id}"]`);
   await expect(campaign).toBeVisible();
   await campaign.click();
   await page.locator("#campaignTabStory").click();
@@ -50,8 +54,9 @@ test("legacy Nexus persists Story Direction and its profile without Auto", async
   });
 
   await openNexusCampaign(page);
-  await expect(page.locator("#story select[name=turnControlStyle] option")).toHaveCount(2);
-  await expect(page.locator("#story select[name=turnControlStyle]")).toHaveValue(/flexible_(action|scene)/);
+  await expect(page.locator("#story select[name=turnControlStyle] option")).toHaveCount(3);
+  await expect(page.locator("#story select[name=turnControlStyle]")).toHaveValue("flexible_scene");
+  await expect(page.locator("#story [data-play-mode-locked]")).toHaveText(PLAY_MODE_LOCKED_MESSAGE);
   if (await page.locator("#story select[name=turnControlStyle]").inputValue() !== "flexible_scene") {
     await page.locator("#story select[name=turnControlStyle]").selectOption("flexible_scene");
     await page.locator("#story button[type=submit]").click();
@@ -149,12 +154,22 @@ test("legacy Story profile exposes separate automatic choice submission preferen
   await page.screenshot({ path: `${screenshots}/player-profile-${testInfo.project.name}.png`, fullPage: true });
 });
 
-test("legacy campaign settings restore explicit Action controls after Story Direction", async ({ page }, testInfo) => {
-  await openNexusCampaign(page);
+test("legacy campaign settings switch Action only and Flexible but refuse Storyteller after turns", async ({ page }, testInfo) => {
+  await openNexusCampaign(page, gameCampaignId);
+  const style = page.locator("#story select[name=turnControlStyle]");
+  await expect(page.locator("#story [data-play-mode-locked]")).toHaveText(PLAY_MODE_LOCKED_MESSAGE);
+  await expect(style.locator("option[value=flexible_scene]")).toHaveAttribute("disabled", "");
+  await style.selectOption("action_only");
+  await page.locator("#story button[type=submit]").click();
+  await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
+  await page.goto(`/story/${gameCampaignId}`);
+  await expect(page.locator('[data-turn-input-mode="action"]')).toBeChecked();
+  await expect(page.locator('[data-turn-input-mode="scene"]')).toBeDisabled();
+  await openNexusCampaign(page, gameCampaignId);
   await page.locator("#story select[name=turnControlStyle]").selectOption("flexible_action");
   await page.locator("#story button[type=submit]").click();
   await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
-  await page.goto(`/story/${campaignId}`);
+  await page.goto(`/story/${gameCampaignId}`);
   await expect(page.locator("#turnInputModeField")).toBeVisible();
   const action = page.locator('[data-turn-input-mode="action"]');
   const scene = page.locator('[data-turn-input-mode="scene"]');
@@ -162,6 +177,22 @@ test("legacy campaign settings restore explicit Action controls after Story Dire
   await scene.check();
   await expect(scene).toBeChecked();
   await page.screenshot({ path: `${screenshots}/player-action-controls-${testInfo.project.name}.png`, fullPage: true });
+});
+
+test("the server refuses a Game to Storyteller change with play_mode_locked after the first turn", async ({ page }) => {
+  await page.goto("/nexus/#campaigns");
+  const result = await page.evaluate(async (id) => {
+    const campaigns = (await (await fetch("/api/v1/campaigns")).json()) as { campaigns: Array<{ id: string; turnControlStyle: string; activeTurnNumber: number }> };
+    const campaign = campaigns.campaigns.find((candidate) => candidate.id === id)!;
+    const state = (await (await fetch(`/api/v1/campaigns/${id}/state`)).json()) as { revision: number };
+    const response = await fetch(`/api/v1/campaigns/${id}`, {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ turnControlStyle: "flexible_scene", expectedTurnControlStyle: campaign.turnControlStyle, expectedActiveTurnNumber: campaign.activeTurnNumber, expectedStateRevision: state.revision })
+    });
+    return { status: response.status, body: await response.json() as { message?: string } };
+  }, gameCampaignId);
+  expect(result.status).toBe(409);
+  expect(result.body.message).toBe(PLAY_MODE_LOCKED_MESSAGE);
 });
 
 test("legacy player navigates accepted history without treating it as a new generation", async ({ page }) => {
@@ -195,14 +226,10 @@ test("action-only campaign keeps Action locked", async ({ page }) => {
 });
 
 test("stale Nexus settings save leaves the selected draft intact", async ({ page }) => {
-  await openNexusCampaign(page);
-  if (await page.locator("#story select[name=turnControlStyle]").inputValue() !== "flexible_scene") {
-    await page.locator("#story select[name=turnControlStyle]").selectOption("flexible_scene");
-    await page.locator("#story button[type=submit]").click();
-    await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
-  }
+  await openNexusCampaign(page, gameCampaignId);
+  await expect(page.locator("#story select[name=turnControlStyle]")).toHaveValue("flexible_action");
 
-  const draftAction = "flexible_action";
+  const draftAction = "action_only";
   await page.locator("#story select[name=turnControlStyle]").selectOption(draftAction);
   await page.locator("#story select[name=storyLengthProfile]").selectOption("long");
   const story = await page.context().newPage();
@@ -211,14 +238,15 @@ test("stale Nexus settings save leaves the selected draft intact", async ({ page
     if (/\/generations/.test(response.url())) generationDiagnostics.push(`${response.status()} ${await response.text()}`);
   });
   try {
-    await story.goto(`/story/${campaignId}`);
+    await story.goto(`/story/${gameCampaignId}`);
     await expect(story.locator("#btnTakeAction")).toBeEnabled();
-    await expect(story.locator("#turnInputModeField")).toBeHidden();
-    const before = await turnCount(story);
+    await expect(story.locator("#turnInputModeField")).toBeVisible();
+    await story.locator('[data-turn-input-mode="action"]').check();
+    const before = await turnCount(story, gameCampaignId);
     await story.locator("#freeAction").fill("Advance the authoritative campaign state.");
     await story.locator("#btnTakeAction").click();
     try {
-      await waitForTurnIncrement(story, before);
+      await waitForTurnIncrement(story, before, gameCampaignId, "action");
     } catch (error) {
       generationDiagnostics.push(await story.locator("body").innerText());
       await story.screenshot({ path: "docs/review/story-only-campaigns/screenshots/legacy/stale-generation-failure.png", fullPage: true });
@@ -234,12 +262,6 @@ test("stale Nexus settings save leaves the selected draft intact", async ({ page
 });
 
 test("retry replaces the latest accepted turn without appending history", async ({ page }) => {
-  await openNexusCampaign(page);
-  if (await page.locator("#story select[name=turnControlStyle]").inputValue() !== "flexible_scene") {
-    await page.locator("#story select[name=turnControlStyle]").selectOption("flexible_scene");
-    await page.locator("#story button[type=submit]").click();
-    await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
-  }
   await page.goto(`/story/${campaignId}`);
   await expect(page.locator("#btnTakeAction")).toContainText("Continue story");
   const beforeTurns = await turns(page);
