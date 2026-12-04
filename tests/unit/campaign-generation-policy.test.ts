@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   campaignTurnControlStyleSchema,
+  changesPlayMode,
   generationPolicyRequiresProtocolUpgrade,
+  playModeLocked,
+  playModeOfTurnControlStyle,
   generationPolicySnapshotSchema,
   historicalCampaignTurnControlStyleSchema
 } from "../../packages/contracts/src/campaign-generation-policy.js";
@@ -20,6 +23,23 @@ describe("campaign generation policy", () => {
     expect(campaignTurnControlStyleSchema.safeParse("flexible_action").success).toBe(true);
     expect(campaignTurnControlStyleSchema.safeParse("flexible_scene").success).toBe(true);
     expect(campaignTurnControlStyleSchema.safeParse("flexible_auto").success).toBe(false);
+  });
+
+  it("playModeOfTurnControlStyle maps the three styles", () => {
+    expect(playModeOfTurnControlStyle("action_only")).toBe("game");
+    expect(playModeOfTurnControlStyle("flexible_action")).toBe("game");
+    expect(playModeOfTurnControlStyle("flexible_scene")).toBe("storyteller");
+  });
+
+  it("changesPlayMode is true only across Game and Storyteller", () => {
+    expect(changesPlayMode("action_only", "flexible_action")).toBe(false);
+    expect(changesPlayMode("flexible_action", "flexible_scene")).toBe(true);
+    expect(changesPlayMode("flexible_scene", "action_only")).toBe(true);
+  });
+
+  it("playModeLocked is true once a turn has been accepted", () => {
+    expect(playModeLocked(0)).toBe(false);
+    expect(playModeLocked(1)).toBe(true);
   });
 
   it("keeps Auto readable only for historical normalization", () => {
@@ -72,9 +92,10 @@ describe("campaign generation policy", () => {
     expect(generationPolicySnapshotSchema.safeParse(policy("story-only-v3")).success).toBe(false);
   });
 
-  it("executes only story-only-v1: a v2 snapshot requires a protocol upgrade", () => {
+  it("both protocol versions are executable", () => {
     expect(generationPolicyRequiresProtocolUpgrade({ playMode: "story_only", protocolVersion: "story-only-v1" })).toBe(false);
-    expect(generationPolicyRequiresProtocolUpgrade({ playMode: "story_only", protocolVersion: "story-only-v2" })).toBe(true);
+    expect(generationPolicyRequiresProtocolUpgrade({ playMode: "story_only", protocolVersion: "story-only-v2" })).toBe(false);
+    expect(generationPolicyRequiresProtocolUpgrade({ playMode: "story_only", protocolVersion: "story-only-v3" })).toBe(true);
     expect(generationPolicyRequiresProtocolUpgrade({ playMode: "legacy" })).toBe(false);
   });
 

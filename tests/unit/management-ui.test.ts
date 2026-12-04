@@ -2,6 +2,9 @@ import { writeCampaignSettings } from "../../packages/client-web/src/campaign-se
 import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
+import { renderPlayModeSelect } from "../../apps/web/src/play-mode-select.js";
+import { PLAY_MODE_LOCKED_NOTE } from "../../packages/client-core/src/play-mode.js";
+import { campaignCharacterProfileUpdateSchema } from "../../packages/contracts/src/world-library.js";
 import { createLegacySectionLoader } from "../../apps/web/src/legacy-section-loader.js";
 
 const storyHtml = readFileSync("apps/web/public/story.html", "utf8");
@@ -39,7 +42,8 @@ function managementFunctionWithBindings<T extends (...args: never[]) => unknown>
 }
 
 function managementFunctions<T extends Record<string, (...args: never[]) => unknown>>(names: string[], bindings: Record<string, unknown>): T {
-  const sources = names.map((name) => {
+  // Play Mode rendering is shared by every campaign selection, so its helpers are always available.
+  const sources = [...names, "campaignTurnControlStyle", "renderCampaignPlayMode"].map((name) => {
     const start = splitEditorFunctions.indexOf(`function ${name}(`);
     const definitionStart = splitEditorFunctions.slice(start - 6, start) === "async " ? start - 6 : start;
     const nextFunction = /\n(?:async )?function /.exec(splitEditorFunctions.slice(start + 1));
@@ -71,6 +75,8 @@ function managementFunctions<T extends Record<string, (...args: never[]) => unkn
       "embeddingDocumentPrefix", "embeddingQueryPrefix", "embeddingBatchSize", "budgetTokens", "compression", "memoryQuery"
     ],
     renderCampaignStoryMemorySettings: vi.fn(),
+    renderPlayModeSelect,
+    PLAY_MODE_LOCKED_NOTE,
     ...bindings
   };
   const bindingNames = Object.keys(resolvedBindings);
@@ -1567,6 +1573,30 @@ describe("Nexus management UI contracts", () => {
     expect(elements.characterMechanics!.classList.contains("hidden")).toBe(true);
   });
 
+  it("campaign-mode character dialog hides the stats and Game trackers sections for a Storyteller campaign and saves them unchanged", async () => {
+    const { document } = parseHTML(managementHtml);
+    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLInputElement & HTMLDetailsElement>;
+    elements.characterName!.focus = () => {};
+    const { openCampaignCharacterDialog } = managementFunctions<{ openCampaignCharacterDialog: () => Promise<void> }>(["openCampaignCharacterDialog"], {
+      elements, document, HTMLElement: document.defaultView!.HTMLElement, selectedCampaign: { id: "campaign", turnControlStyle: "flexible_scene" }, characterApi: { campaigns: { getCharacterProfile: async () => ({ name: "Mira", profile: {}, rpgStats: [{ id: "resolve", name: "Resolve", value: 61, note: "" }], defaultTriggers: [{ id: "trust", name: "Trust", value: "wary", rules: "" }] }) }, generation: { syncStatus: async () => ({ pendingGeneration: null, generationRecovery: null }) } },
+      campaignProfileEditorRecord: (profile: unknown) => profile, setCampaignCharacterReviewLock: () => {},
+      createCampaignMainController: () => ({ setLocked: () => {} }),
+      mountMainCharacterWorkspace: () => ({ refresh() {}, dispose() {} }), campaignCharacterPresentation: null,
+      campaignCharacterController: null, campaignCharacterLocked: false, campaignCharacterOpenEpoch: 0, campaignCharacterGenerationLocked: () => false,
+      campaignCharacterProfileRevision: 0, editingCharacterId: "", worldCharacterEditor: null,
+      characterProfileOrganizationResult: null,
+      populateCharacterForm: () => {}, setCharacterStatus: () => {}, setCharacterModalControls: () => {}, openEditDialog: () => {},
+      campaignMessage: (message: string) => { throw new Error(message); }
+    });
+    await openCampaignCharacterDialog();
+    expect(elements.characterMechanics!.classList.contains("hidden")).toBe(true);
+    expect(elements.characterMechanicsFields!.classList.contains("hidden")).toBe(true);
+    // The campaign profile save is name + profile only, so stored stats and trackers are never sent and cannot be replaced.
+    expect(campaignCharacterProfileUpdateSchema.safeParse({ name: "Mira", profile: {}, expectedRevision: 1, rpgStats: [], defaultTriggers: [] }).success).toBe(false);
+    expect(Object.keys(campaignCharacterProfileUpdateSchema.parse({ name: "Mira", profile: {}, expectedRevision: 1 })).sort())
+      .toEqual(["editSource", "expectedRevision", "name", "profile"]);
+  });
+
   it("uses one reviewed character modal for adding, editing, generating, and deleting", () => {
     expect(managementHtml.match(/id="characterDialog"/g)).toHaveLength(1);
     expect(managementHtml).toContain('id="characterForm"');
@@ -1696,8 +1726,8 @@ describe("Nexus management UI contracts", () => {
     expect(managementHtml).toContain('id="campaignStoryLengthProfile"');
     expect(managementHtml).toContain('id="campaignTurnControlStyle"');
     expect(managementHtml).toContain('id="newCampaignTurnControlStyle"');
-    expect(managementHtml).toContain('value="flexible_action" selected>Action');
-    expect(managementHtml).toContain('value="flexible_scene">Story Direction');
+    expect(managementHtml).toContain('value="flexible_action" selected>Game');
+    expect(managementHtml).toContain('value="flexible_scene">Storyteller');
     expect(managementHtml).toContain('value="brief">Brief — 250–450 words');
     expect(managementHtml).toContain('value="extended">Extended — 1,200–2,000 words');
     expect(managementHtml).toContain('data-campaign-settings-group="story"');

@@ -86,6 +86,7 @@ export type WorldCampaignTransitionFailureReason =
   | "fact_campaign_mismatch"
   | "fact_already_replaced"
   | "turn_control_style_fence_required"
+  | "play_mode_locked"
   | "turn_control_style_changed"
   | "generation_in_progress"
   | "active_turn_changed"
@@ -118,6 +119,8 @@ export type WorldCampaignErrorDetails = Readonly<{
   actualStateRevision?: number;
   expectedTurnControlStyle?: string;
   actualTurnControlStyle?: string;
+  turnControlStyle?: string;
+  activeTurnNumber?: number;
   unresolvedGenerationStatuses?: readonly string[];
   blockers?: readonly string[];
   findings?: readonly CampaignTransferFinding[];

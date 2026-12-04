@@ -1,9 +1,9 @@
-import { isCastStateField, type CampaignTurnControlStyle } from "@infinite-quest/contracts";
+import { isCastStateField, playModeOfTurnControlStyle, type CampaignTurnControlStyle, type PlayMode } from "@infinite-quest/contracts";
 import { editorFieldsFor } from "./editor-fields.js";
 import { SUPPORTING_FIELDS, seededCharacterFieldPolicy, type ProfileFieldDescriptor } from "./profile-fields.js";
 import type { CharacterSubject } from "./subject.js";
 
-export type PlayMode = "game" | "storyteller";
+export type { PlayMode };
 export type CharacterPolicyContext = {
   playMode: PlayMode;
   editing: boolean;
@@ -22,7 +22,7 @@ const STARTING_SITUATION_PATHS = ["state.location", "state.condition", "state.cl
 const SEEDED_KINDS = { identity: "identity", fixed: "authored", updating: "state", observed: "correction", unknown: "correction" } as const;
 
 export function playModeForTurnControl(style: CampaignTurnControlStyle): PlayMode {
-  return style === "flexible_scene" ? "storyteller" : "game";
+  return playModeOfTurnControlStyle(style);
 }
 
 /** The Starting Character's situation is tracked on its cast record, so it only appears once that record has loaded. */

@@ -54,3 +54,17 @@ describe("evidence-grounded continuity review", () => {
     expect(validateContinuityReview({ ...input, draft: { ...input.draft, narration: "Changed." } }, pass).verdict).toBe("uncertain");
   });
 });
+
+describe("Storyteller continuity review projection", () => {
+  const withTrackers = storyTurnOutputSchema.parse({ ...draft, tracker_updates: [{ name: "west door", value: "open" }, { name: "alarm", value: "quiet" }] });
+  it("continuity review projects no tracker_updates when trackers are inactive", () => {
+    const active = build({ draft: withTrackers });
+    expect(active.draft.tracker_updates).toHaveLength(2);
+    expect(active.excluded.trackerFields).toBe(0);
+    const inactive = build({ draft: withTrackers, trackersInactive: true });
+    expect(inactive.draft.tracker_updates).toEqual([]);
+    expect(inactive.excluded.trackerFields).toBe(4);
+    expect(JSON.stringify(inactive.draft)).not.toContain("west door");
+    expect(inactive.draftHash).toBe(active.draftHash);
+  });
+});

@@ -12,8 +12,11 @@ export type ContinuityReviewInput = Readonly<{
 
 /** Only explicitly classified fiction fields enter a review. The complete original
  * draft remains hash-bound, including the excluded private scratchpad. */
-export function buildContinuityReviewInput(input: Readonly<{ evidence: readonly ContinuityReviewEvidence[]; requiredEvidenceIds: readonly string[]; direction: string; draft: StoryTurnOutput }>): ContinuityReviewInput {
+export function buildContinuityReviewInput(input: Readonly<{ evidence: readonly ContinuityReviewEvidence[]; requiredEvidenceIds: readonly string[]; direction: string; draft: StoryTurnOutput;
+  /** Storyteller jobs send no Game trackers: every tracker field is excluded from the projection. */
+  trackersInactive?: boolean }>): ContinuityReviewInput {
   const tracker_updates = input.draft.tracker_updates.flatMap((tracker) => {
+    if (input.trackersInactive) return [];
     if (typeof tracker.name !== "string" || typeof tracker.value !== "string") return [];
     const projection = { name: tracker.name, value: tracker.value };
     const text = stableStringify(projection);

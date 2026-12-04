@@ -27,21 +27,21 @@ const PRIVATE_MECHANICS_AUTHORITY_KEYS = new Set([
 export const MAX_HISTORY_COVERAGE_PARTIAL_CANDIDATE_PROBES = 8;
 
 /** Removes private mechanics/trigger state before any fiction-authority payload is rendered. */
-function fictionSafeAuthority<T>(value: T): T {
-  if (Array.isArray(value)) return value.map((entry) => fictionSafeAuthority(entry)) as T;
+function fictionSafeAuthority<T>(value: T, trackersInactive = false): T {
+  if (Array.isArray(value)) return value.map((entry) => fictionSafeAuthority(entry, trackersInactive)) as T;
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter(([key]) => !PRIVATE_MECHANICS_AUTHORITY_KEYS.has(key))
+    .filter(([key]) => !PRIVATE_MECHANICS_AUTHORITY_KEYS.has(key) && !(trackersInactive && key === "trackers"))
     .flatMap(([key, entry]) => {
       if (key === "trackers" && Array.isArray(entry)) {
         const fictionSafeTrackers = entry.filter((tracker) => {
           if (!tracker || typeof tracker !== "object") return false;
           const record = tracker as Record<string, unknown>;
           return typeof record.value !== "number" && !containsMechanicsLanguage(stableStringify(record));
-        }).map((tracker) => fictionSafeAuthority(tracker));
+        }).map((tracker) => fictionSafeAuthority(tracker, trackersInactive));
         return [[key, fictionSafeTrackers]];
       }
-      return [[key, fictionSafeAuthority(entry)]];
+      return [[key, fictionSafeAuthority(entry, trackersInactive)]];
     })) as T;
 }
 
@@ -200,7 +200,9 @@ export function planGenerationPromptContext(
   serializeStoryRequest?: (input: string) => string,
   reviewInputTokens?: (manifest: GenerationEvidenceManifest) => number,
   reviewInputLimit?: number,
-  frozenContextProtocol?: string
+  frozenContextProtocol?: string,
+  /** True for a Storyteller job under story-only-v2: every `trackers` key is dropped, not filtered. */
+  trackersInactive = false
 ) {
   const authority = context.authority;
   const historyCoverage = isHistoryCoverageContextProtocol(frozenContextProtocol);
@@ -254,16 +256,16 @@ export function planGenerationPromptContext(
     : authority.currentContinuity;
   const authorityContext = {
     authoritativeRules: Array.isArray(authority.rules) ? authority.rules : [],
-    worldCanon: hasGenerationCharacterAuthority(context.baseIdentity) ? worldFictionOverview(authority.worldCanon) : fictionSafeAuthority(authority.worldCanon ?? {}),
+    worldCanon: hasGenerationCharacterAuthority(context.baseIdentity) ? worldFictionOverview(authority.worldCanon) : fictionSafeAuthority(authority.worldCanon ?? {}, trackersInactive),
     selectedCharacterId: authority.selectedCharacterId ?? null,
     // This complete classified projection is distinct from world lore and
     // current continuity. The protected planner either sends it whole or
     // fails before provider I/O; it is never a bounded public preview.
     ...(hasGenerationCharacterAuthority(context.baseIdentity) && authority.characterAuthority
-      ? { selectedCharacterAuthority: fictionSafeAuthority(authority.characterAuthority) }
+      ? { selectedCharacterAuthority: fictionSafeAuthority(authority.characterAuthority, trackersInactive) }
       : {}),
-    currentContinuity: fictionSafeAuthority(currentContinuity ?? {}),
-    currentScene: fictionSafeAuthority(authority.latestTurn ?? null),
+    currentContinuity: fictionSafeAuthority(currentContinuity ?? {}, trackersInactive),
+    currentScene: fictionSafeAuthority(authority.latestTurn ?? null, trackersInactive),
     ...(hasGenerationCharacterAuthority(context.baseIdentity) ? { worldReferences: [] as readonly Readonly<{ sourceId: string; sourcePath: string; content: string }>[] } : {}),
     ...(layered ? { recentTurns: [] as typeof recentRecords } : {}),
     ...(historyCoverage ? { storyLedger: { version: "story-ledger-v1" as const, entries: [] as typeof ledgerRecords,

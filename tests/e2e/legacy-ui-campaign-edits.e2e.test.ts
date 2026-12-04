@@ -79,6 +79,13 @@ test.beforeEach(() => {
 });
 test.afterEach(({}, testInfo) => saveEvidence(testInfo.title));
 
+test("shows the Play Mode lock note for a campaign that already has turns", async ({ page }) => {
+  await openWorkspace(page);
+  await expect(page.locator("#campaignPlayModeNote")).toHaveText("Play Mode can't change after the first turn. Action only and Flexible can still be switched.");
+  const options = await page.locator("#campaignTurnControlStyle option").evaluateAll((nodes) => nodes.map((node) => [(node as HTMLOptionElement).value, node.textContent, (node as HTMLOptionElement).disabled]));
+  expect(options).toEqual([["action_only", "Game — Action only", false], ["flexible_action", "Game — Flexible", false], ["flexible_scene", "Storyteller", true]]);
+});
+
 test("keeps unsaved title and selection when Stay is chosen", async ({ page }) => {
   await openWorkspace(page);
   await page.locator("#campaignTitle").fill("Local Alpha title");

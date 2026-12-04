@@ -17,8 +17,18 @@ import { resolveStoryMemoryPromptSnapshot } from "../../../packages/database/src
 import { planGenerationPromptContext } from "./generation-context-planner.js";
 import { storyLengthProfileFromUnknown, storyLengthWordRange } from "../../../packages/contracts/src/story-settings.js";
 import { appendStoryOutputEncodingContract, storyOutputEncodingContract, STORY_PARAGRAPH_WIRE_SCHEMA_VERSION } from "../../../packages/contracts/src/story-prompt.js";
-import { composeEffectiveStorySystemPrompt, storyOnlyPromptSnapshot } from "../../../packages/story-engine/src/index.js";
+import { composeEffectiveStorySystemPrompt, currentStoryOnlyGenerationPolicy } from "../../../packages/story-engine/src/index.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
+import { storytellerTrackersInactive, type GenerationPolicySnapshot } from "../../../packages/contracts/src/campaign-generation-policy.js";
+
+type StoryOnlyPolicy = Extract<GenerationPolicySnapshot, { playMode: "story_only" }>;
+
+/** The preview estimates the next turn, which freezes the campaign's current policy. The cached route job only supplies
+ * routing metadata: it may be a completed job from an older protocol, so its generation policy never applies here. */
+export function castPreviewPolicy(turnControlStyle: string): { storyOnlyPolicy: StoryOnlyPolicy | null; trackersInactive: boolean } {
+  const storyOnlyPolicy = turnControlStyle === "flexible_scene" ? currentStoryOnlyGenerationPolicy() : null;
+  return { storyOnlyPolicy, trackersInactive: storytellerTrackersInactive(storyOnlyPolicy) };
+}
 
 /** Provider-free estimate using current scoped authority and the generation planner.
  * Unsupported routes are explicitly unavailable rather than assigned a guessed budget. */
@@ -88,8 +98,9 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
       || provider.providerType === "openrouter" && (provider.configuration.streaming === true || provider.configuration.streamingSupport === true);
     const storyContract = frozenContracts?.version === 2 ? frozenContracts.contracts[streaming ? "story:stream" : "story:nonstream"] : undefined;
     if (frozenJob && !storyContract) return disabled("Saved route settings do not support the current delivery mode.");
+    const { storyOnlyPolicy, trackersInactive } = castPreviewPolicy(campaign.turn_control_style);
     const systemPrompt = appendStoryOutputEncodingContract(composeEffectiveStorySystemPrompt({ writerPrompt: prompts.templates.story_system.content,
-      storyOnlyPolicy: campaign.turn_control_style === "flexible_scene" ? { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v1", prompts: storyOnlyPromptSnapshot() } : null, storyMemoryPromptProtocol: policy.promptProtocol, encodingContract: "" }), storyOutputEncodingContract(storyContract?.schemaVersion ?? STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
+      storyOnlyPolicy, storyMemoryPromptProtocol: policy.promptProtocol, encodingContract: "" }), storyOutputEncodingContract(storyContract?.schemaVersion ?? STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
     const inputMode = campaign.turn_control_style === "flexible_scene" ? "scene" : request.inputMode;
     const length = storyLengthWordRange(storyLengthProfileFromUnknown(campaign.story_length_profile));
     const inputLimit = provider.contextWindowTokens - provider.maxOutputTokens;
@@ -111,7 +122,9 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
             : frozenJob ? { prepareSystemPrompt: operationPrompt => { const plan = deriveCampaignTextExecutionPlan(frozenJob, operationPrompt); return { systemPrompt: operationPrompt, ...(plan ? { textExecutionPlan: plan } : {}) }; },
               serializeRequest: (request, plan) => serializeFrozenCampaignRequest(provider, frozenJob, "story_continuity_review", request, plan) } : {})
         }) : undefined,
-        reviewer ? reviewer.effectiveContextWindowTokens - reviewer.effectiveOutputTokens : inputLimit, policy.contextProtocol);
+        reviewer ? reviewer.effectiveContextWindowTokens - reviewer.effectiveOutputTokens : inputLimit, policy.contextProtocol,
+        // The preview drops trackers exactly when the next turn's policy would.
+        trackersInactive);
       return plan.castExplanation ? castContextExplanationSchema.parse({ ...plan.castExplanation, note: "Estimate using configured limits and locally available route settings. Final provider routing, verified output format, action assessment, and new story state may change selection." }) : disabled("No character context was selected.");
     } catch (error) {
       if (error instanceof Error && error.name === "ContextBudgetError") return disabled("The current story authority exceeds the available context budget.");

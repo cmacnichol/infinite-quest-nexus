@@ -66,6 +66,8 @@ function applicationErrorMessage(error: WorldCampaignApplicationError): string {
       return "The campaign world version changed. Reload it before continuing.";
     case "turn_control_style_fence_required":
       return "Reload the campaign before changing Story Direction.";
+    case "play_mode_locked":
+      return "Play Mode can't change after the first turn. Action only and Flexible can still be switched.";
     case "turn_control_style_changed":
       return "The campaign setting changed. Reload it before saving.";
     case "generation_in_progress":

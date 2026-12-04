@@ -40,7 +40,7 @@ import {
   PromptSnapshot,
   PromptTemplateKey
 } from "../../../packages/contracts/src/prompt-library.js";
-import { generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema } from "../../../packages/contracts/src/campaign-generation-policy.js";
+import { generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema, storytellerTrackersInactive } from "../../../packages/contracts/src/campaign-generation-policy.js";
 import { effectiveProviderConfigurationFingerprint, isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
 import { renderPromptTemplate } from "../../../packages/contracts/src/prompt-library.js";
 import {
@@ -1056,7 +1056,7 @@ function preparedRequestForResult(
   return { body, payloadHash: sha256(body) };
 }
 
-function choiceRepairPreparedRequest(
+export function choiceRepairPreparedRequest(
   provider: GenerationTextProvider,
   job: GenerationExecutionPayload,
   systemPrompt: string,
@@ -2270,6 +2270,7 @@ async function executeLoadedGeneration(
     return false;
   }
   const generationPolicy = parsedGenerationPolicy === null ? null : parsedGenerationPolicy.data;
+  const storyOutputOptions = { trackersInactive: storytellerTrackersInactive(generationPolicy) } as const;
   const hasFrozenStoryMemoryPolicy = frozenStoryMemoryPolicySnapshot !== null;
   const frozenStoryPromptContractProtocol = hasFrozenStoryMemoryPolicy
     ? undefined
@@ -2361,7 +2362,7 @@ async function executeLoadedGeneration(
           || candidate.protocol.promptHash !== (promptSnapshot.continuityReview?.review.hash ?? sha256(""))
           || candidate.policyHash !== frozenStoryMemoryPolicySnapshot?.policyHash
           || candidate.storyHash !== sha256(canonicalEvidenceJson(story))
-          || mechanicsLeakFields(story).length
+          || mechanicsLeakFields(story, storyOutputOptions).length
           || !providerDescriptor || typeof providerDescriptor !== "object" || typeof (providerDescriptor as { id?: unknown }).id !== "string"
           || typeof (providerDescriptor as { providerType?: unknown }).providerType !== "string" || typeof (providerDescriptor as { model?: unknown }).model !== "string"
           || !response || typeof response !== "object" || typeof (response as { content?: unknown }).content !== "string"
@@ -2873,7 +2874,8 @@ async function executeLoadedGeneration(
           planningReviewerRoute
             ? planningReviewerRoute.effectiveContextWindowTokens - planningReviewerRoute.effectiveOutputTokens
             : undefined,
-          frozenStoryMemoryPolicySnapshot?.contextProtocol
+          frozenStoryMemoryPolicySnapshot?.contextProtocol,
+          storytellerTrackersInactive(generationPolicy)
         );
         const reservation = {
           recentTurnIds: reservationPlan.promptContext.recentTurns?.map((turn) => turn.sourceId) ?? [],
@@ -2920,7 +2922,8 @@ async function executeLoadedGeneration(
         planningReviewerRoute
           ? planningReviewerRoute.effectiveContextWindowTokens - planningReviewerRoute.effectiveOutputTokens
           : undefined,
-        frozenStoryMemoryPolicySnapshot?.contextProtocol
+        frozenStoryMemoryPolicySnapshot?.contextProtocol,
+        storytellerTrackersInactive(generationPolicy)
       );
       promptContext = planned.promptContext;
       const { storyInput, contextPlan } = planned;
@@ -3012,10 +3015,10 @@ async function executeLoadedGeneration(
       const plan = applyAuthorizedFactFormatRepair({
         checkpoint: savedReview.data, rawOutput: primary.response.content, requestBody: primary.requestBody, sentFactIds: primary.sentFactIds
       });
-      const repaired = plan ? parseStoryOutput(JSON.stringify(plan.story), storyMemoryDefaults) : null;
+      const repaired = plan ? parseStoryOutput(JSON.stringify(plan.story), storyMemoryDefaults, storyOutputOptions) : null;
       const storyOnlyRepair = generationPolicy?.playMode === "story_only" && plan
-        ? parseStoryOnlyOutput(JSON.stringify(plan.story)) : null;
-      if (!plan || plan.resultHash !== repair.plan.resultHash || !repaired?.ok || mechanicsLeakFields(repaired.story).length
+        ? parseStoryOnlyOutput(JSON.stringify(plan.story), storyOutputOptions) : null;
+      if (!plan || plan.resultHash !== repair.plan.resultHash || !repaired?.ok || mechanicsLeakFields(repaired.story, storyOutputOptions).length
         || (generationPolicy?.playMode === "story_only" && !storyOnlyRepair?.ok)) {
         await incompatible(); return true;
       }
@@ -3125,12 +3128,12 @@ async function executeLoadedGeneration(
           || !sameFactIds(savedChoiceRepair.originalSentFactIds, sentCanonicalFactIds(savedChoiceRepair.originalRequestBody))) {
           throw new Error("Choice repair checkpoint provenance is incompatible.");
         }
-        const original = parseStoryOnlyOutput(savedChoiceRepair.originalResponse.content, { validateOriginalChoices: true });
+        const original = parseStoryOnlyOutput(savedChoiceRepair.originalResponse.content, { ...storyOutputOptions, validateOriginalChoices: true });
         if (original.ok || original.kind !== "choices" || stableStringify(original.base) !== stableStringify(savedChoiceRepair.base)) {
           throw new Error("Choice repair checkpoint does not match the original rejected draft.");
         }
         if (savedChoiceRepair.status === "validated") {
-          resumedChoiceStory = mergeChoiceRepair(savedChoiceRepair.base, savedChoiceRepair.fields!);
+          resumedChoiceStory = mergeChoiceRepair(savedChoiceRepair.base, savedChoiceRepair.fields!, storyOutputOptions);
         }
       } catch {
         assertActiveGenerationUpdate(await repository.markRecoverable({
@@ -3504,7 +3507,7 @@ async function executeLoadedGeneration(
           initialAttemptNumber: job.attempts * 2 - 1
         }
       : await phase("story_validation", async () => {
-      const parsed = parseStoryOutput(result.content, storyMemoryDefaults);
+      const parsed = parseStoryOutput(result.content, storyMemoryDefaults, storyOutputOptions);
       if (parsed.ok && parsed.formatSignals && (parsed.formatSignals.suspectedUnquotedSpeech || parsed.formatSignals.paragraphsSynthesized)) {
         logger.warn({
           event: "story_narration_format_signal",
@@ -3566,7 +3569,7 @@ async function executeLoadedGeneration(
       const proposedRepair = stage === "structure" && primary?.rawOutputReference
         ? prepareFactFormatRepair(result.content, primary.requestBody, primary.sentFactIds) : null;
       const offeredRepair = proposedRepair && (generationPolicy?.playMode !== "story_only"
-        || parseStoryOnlyOutput(JSON.stringify(proposedRepair.plan.story)).ok) ? proposedRepair : null;
+        || parseStoryOnlyOutput(JSON.stringify(proposedRepair.plan.story), storyOutputOptions).ok) ? proposedRepair : null;
       if (!offeredRepair && await reofferFailedAuthorizedRetry(
         stage, "The authorized retry did not produce a usable complete turn."
       )) return true;
@@ -3637,7 +3640,7 @@ async function executeLoadedGeneration(
     // failure handler and the lease heartbeat stays active until they settle.
     if (interruptedOutput && !interruptedOutput.recovered) return await pauseRejectedMain("structure", "output_incomplete");
     if (generationPolicy?.playMode === "story_only" && validatedDraft && parsed.ok) {
-      const checkpointChoices = parseStoryOnlyOutput(JSON.stringify(parsed.story));
+      const checkpointChoices = parseStoryOnlyOutput(JSON.stringify(parsed.story), storyOutputOptions);
       if (!checkpointChoices.ok) {
         assertActiveGenerationUpdate(await repository.markRecoverable({
           ...scope, providerResponseId: null, providerFinishReason: null,
@@ -3649,19 +3652,19 @@ async function executeLoadedGeneration(
       }
     }
     if (generationPolicy?.playMode === "story_only" && !validatedDraft) {
-      const choiceOnly = parseStoryOnlyOutput(result.content, { validateOriginalChoices: resumingPendingChoiceRepair });
+      const choiceOnly = parseStoryOnlyOutput(result.content, { ...storyOutputOptions, validateOriginalChoices: resumingPendingChoiceRepair });
       if (!choiceOnly.ok && choiceOnly.kind === "choices") {
         if (!choiceRetryReceipt) return await pauseRejectedMain("choices", "invalid_choices");
       }
     }
     if (generationPolicy?.playMode === "story_only" && !validatedDraft
         && (!result.outputLimited || resumingPendingChoiceRepair)) {
-      const choiceOnly = parseStoryOnlyOutput(result.content, { validateOriginalChoices: resumingPendingChoiceRepair });
+      const choiceOnly = parseStoryOnlyOutput(result.content, { ...storyOutputOptions, validateOriginalChoices: resumingPendingChoiceRepair });
       if (!choiceOnly.ok && choiceOnly.kind === "choices") {
         const existing = orchestration.choiceRepair;
         if (existing?.status === "validated") {
           try {
-            parsed = { ok: true, story: mergeChoiceRepair(existing.base, existing.fields!) };
+            parsed = { ok: true, story: mergeChoiceRepair(existing.base, existing.fields!, storyOutputOptions) };
             result = existing.originalResponse;
             firstReason = null;
           } catch {
@@ -3716,7 +3719,7 @@ async function executeLoadedGeneration(
             ));
             if (repairResponse.outputLimited) throw new Error("Choice repair reached its output limit.");
             const fields = parseChoiceRepair(repairResponse.content);
-            const story = mergeChoiceRepair(choiceOnly.base, fields);
+            const story = mergeChoiceRepair(choiceOnly.base, fields, storyOutputOptions);
             const actualRepairRequest = preparedRequestForResult(repairResponse, provider, repairRequest);
             orchestration = await persistOrchestration(repository, scope, job, {
               choiceRepair: {
@@ -3776,7 +3779,7 @@ async function executeLoadedGeneration(
       return true;
     }
     if (!parsed.ok) throw new Error("Story validation invariant failed.");
-    if (mechanicsLeakFields(parsed.story).length) {
+    if (mechanicsLeakFields(parsed.story, storyOutputOptions).length) {
       throw new Error("Mechanics validation invariant failed.");
     }
     const sceneStory = parsed.story;
@@ -3975,7 +3978,7 @@ async function executeLoadedGeneration(
           }
         });
         result = sceneRewriteResponse;
-        parsed = parseStoryOutput(result.content, storyMemoryDefaults);
+        parsed = parseStoryOutput(result.content, storyMemoryDefaults, storyOutputOptions);
         let repairedCoverage = null;
         let repairedCoverageOutputLimited = true;
         if (parsed.ok && !result.outputLimited) {
@@ -4224,7 +4227,7 @@ async function executeLoadedGeneration(
           ));
           repairedMain = (repairResult.outputLimited
             ? { ok: false as const, code: "output_limit", errors: ["The event-coverage rewrite reached its output limit."] }
-            : parseStoryOutput(repairResult.content, storyMemoryDefaults)) as ReturnType<typeof parseStoryOutput>;
+            : parseStoryOutput(repairResult.content, storyMemoryDefaults, storyOutputOptions)) as ReturnType<typeof parseStoryOutput>;
         } catch (error) {
           if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
           repairedMain = { ok: false as const, code: "invalid_schema", errors: ["The event-coverage rewrite could not be validated."] };
@@ -4415,7 +4418,7 @@ async function executeLoadedGeneration(
     }
     let committedStory: StoryTurnOutput = orchestration.extension?.story || parsed.story;
     let finalSentFactIds = orchestration.extension?.sentFactIds || sentFactIds;
-    if (mechanicsLeakFields(committedStory).length) {
+    if (mechanicsLeakFields(committedStory, storyOutputOptions).length) {
       throw new Error("Mechanics validation invariant failed after event extension.");
     }
     if (immediateEvents.length) {
@@ -4574,7 +4577,7 @@ async function executeLoadedGeneration(
               repairResponse.content,
               validatedMainStory.narration
             );
-            if (!mechanicsLeakFields(repaired).length) repairedStory = repaired;
+            if (!mechanicsLeakFields(repaired, storyOutputOptions).length) repairedStory = repaired;
           }
         } catch (error) {
           if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
@@ -4717,7 +4720,7 @@ async function executeLoadedGeneration(
             requestTimeoutMs: reviewerRoute.routeBasis.requestTimeoutMs, configuration: {}
           } as GenerationTextProvider : provider;
           const prepared = prepareContinuityReview({ provider: reviewerProvider, manifest: finalManifest, producingRequestHash: binding.producingRequestHash,
-            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction, draft: committedStory,
+            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction, draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy),
             effectiveContextWindowTokens: reviewerRoute?.effectiveContextWindowTokens ?? effectiveContextWindow,
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerRoute ? {
@@ -4792,7 +4795,7 @@ async function executeLoadedGeneration(
             } as GenerationTextProvider;
             const fallbackPrepared = prepareContinuityReview({ provider: fallbackProvider, manifest: finalManifest,
               producingRequestHash: binding.producingRequestHash, promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction,
-              draft: committedStory, effectiveContextWindowTokens: fallbackRoute.effectiveContextWindowTokens,
+              draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy), effectiveContextWindowTokens: fallbackRoute.effectiveContextWindowTokens,
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
               bindRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).request,
               serializeRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).preparedRequest });
@@ -4921,7 +4924,7 @@ async function executeLoadedGeneration(
             let preparedRepair;
             try {
               preparedRepair = prepareContinuityRepair({ provider, manifest: finalManifest, promptSnapshot: frozenPromptEnvelope,
-                direction: safeAction, rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, findings: checkpoint.result.findings,
+                direction: safeAction, rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, trackersInactive: storytellerTrackersInactive(generationPolicy), findings: checkpoint.result.findings,
                 effectiveContextWindowTokens: effectiveContextWindow,
                 encodingContract: storyOutputEncodingContract(frozenStorySchemaVersion(job)),
                 writerSystemPrompt: composedWriterSystemPrompt,
@@ -4968,7 +4971,7 @@ async function executeLoadedGeneration(
                   orchestration.validatedMainDraft?.story.narration ?? parsed.story.narration
                 );
                 else {
-                  const parsedRepair = parseStoryOutput(repairResponse.content, storyMemoryDefaults);
+                  const parsedRepair = parseStoryOutput(repairResponse.content, storyMemoryDefaults, storyOutputOptions);
                   repairedStory = parsedRepair.ok ? parsedRepair.story : null;
                   const originalMain = orchestration.validatedMainDraft?.story.narration ?? parsed.story.narration;
                   const oldAppend = committedStory.narration.startsWith(originalMain) ? committedStory.narration.slice(originalMain.length).trim() : "";

@@ -1,5 +1,6 @@
 import "./styles.css";
 import { MAX_PLAYABLE_CHARACTERS, playableCharacterSchema } from "@infinite-quest/contracts";
+import { renderPlayModeSelect } from "./play-mode-select.js";
 import { openCastSuggestions } from "./character-editor/suggest-cast.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "./character-editor/world-roster-lists.js";
 import { createLegacyCastPanel } from "./campaign-cast-panel.js";
@@ -35,6 +36,7 @@ import {
   worldPublishIssues,
   duplicateNameOf,
   groupWorldRoster,
+  PLAY_MODE_LOCKED_NOTE,
 } from "@infinite-quest/client-core";
 import { bindEditDialogDismissal, requestEditDismissal } from "./legacy-edit-session.js";
 import { createLegacySectionLoader } from "./legacy-section-loader.js";
@@ -175,6 +177,22 @@ let campaignCoreReady = false;
 
 function normalizedTurnControlStyle(value) {
   return value === "flexible_scene" ? "flexible_scene" : "flexible_action";
+}
+
+/** Campaign settings keep an existing `action_only`; the Play Mode select shows it as "Game — Action only". */
+function campaignTurnControlStyle(value) {
+  return value === "flexible_scene" || value === "action_only" ? value : "flexible_action";
+}
+
+function renderCampaignPlayMode(campaign) {
+  const controlStyle = campaignTurnControlStyle(campaign?.turnControlStyle);
+  const locked = renderPlayModeSelect(elements.campaignTurnControlStyle, {
+    current: campaign ? controlStyle : null,
+    activeTurnNumber: campaign?.activeTurnNumber ?? 0,
+    includeActionOnly: true,
+    value: controlStyle
+  });
+  elements.campaignPlayModeNote.textContent = locked ? PLAY_MODE_LOCKED_NOTE : "";
 }
 
 function savedTurnControlStyle(value, existingStyle) {
@@ -1219,6 +1237,10 @@ function initializeManagementHistory() {
 }
 
 initializeManagementHistory();
+for (const select of [elements.newCampaignTurnControlStyle, elements.nexusUserProfileDefaultTurnControlStyle]) {
+  renderPlayModeSelect(select, { current: null, includeActionOnly: false, value: "flexible_action" });
+}
+renderCampaignPlayMode(null);
 document.addEventListener("click", (event) => {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
@@ -5670,7 +5692,7 @@ async function selectCampaign(campaign, { explicit = true, preserveWorkflowFeedb
   elements.campaignStatus.value = campaign.status;
   elements.campaignTextProvider.value = campaign.textProviderProfileId || "";
   elements.campaignImageProvider.value = "";
-  elements.campaignTurnControlStyle.value = normalizedTurnControlStyle(campaign.turnControlStyle);
+  renderCampaignPlayMode(campaign);
   elements.campaignStoryLengthProfile.value = campaign.storyLengthProfile || "standard";
   elements.campaignStoryContextBudgetTokens.value = String(campaign.storyContextBudgetTokens || 32_000);
   campaignEditGuard.reset(campaign.id, selectionRequest, campaignSettingsSnapshot());
@@ -5797,7 +5819,7 @@ function restoreCampaignSettings() {
   elements.campaignTitle.value = selectedCampaign.title;
   elements.campaignStatus.value = selectedCampaign.status;
   elements.campaignTextProvider.value = selectedCampaign.textProviderProfileId || "";
-  elements.campaignTurnControlStyle.value = normalizedTurnControlStyle(selectedCampaign.turnControlStyle);
+  renderCampaignPlayMode(selectedCampaign);
   elements.campaignStoryLengthProfile.value = selectedCampaign.storyLengthProfile || "standard";
   elements.campaignStoryContextBudgetTokens.value = String(selectedCampaign.storyContextBudgetTokens || 32_000);
 }

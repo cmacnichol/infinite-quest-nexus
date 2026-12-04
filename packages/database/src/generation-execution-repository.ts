@@ -75,6 +75,7 @@ import type { PromptSnapshot } from "../../contracts/src/prompt-library.js";
 import {
   generationPolicyRequiresProtocolUpgrade,
   generationPolicySnapshotSchema,
+  storytellerTrackersInactive,
   type GenerationPolicySnapshot
 } from "../../contracts/src/campaign-generation-policy.js";
 import type { StoryLengthProfile } from "../../contracts/src/story-settings.js";
@@ -110,6 +111,11 @@ import { withTransaction } from "./pool.js";
 import { deriveTextExecutionPlan, textExecutionPlanSchema, textExecutionRouteBasisSchema, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
 import { continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";
 import { stableJsonHash } from "../../contracts/src/provider-output-schema.js";
+
+function storedJobTrackersInactive(value: unknown): boolean {
+  const parsed = value === null || value === undefined ? null : generationPolicySnapshotSchema.safeParse(value);
+  return storytellerTrackersInactive(parsed?.success === true ? parsed.data : null);
+}
 
 async function enqueueChunkIndexBestEffort(
   client: DatabaseClient,
@@ -1473,7 +1479,7 @@ async function commitAcceptedTurn(
         && review.data.decisionJournal.some((entry) => entry.reviewId === review.data.reviewId
           && entry.revision === review.data.revision - 1 && entry.decision === "keep");
       if (hasFinalContinuityReview) {
-        if (mechanicsLeakFields(story).length) {
+        if (mechanicsLeakFields(story, { trackersInactive: storedJobTrackersInactive(job.generation_policy) }).length) {
           throw Object.assign(new Error("A kept generation candidate contains mechanics language."), { code: "mechanics_leak" });
         }
         assertGenerationReviewAcceptance(review.data, {
@@ -1628,7 +1634,15 @@ async function commitAcceptedTurn(
   const trackerBase = isReplacement && Array.isArray(job.base_state_private?.trackers)
     ? job.base_state_private.trackers
     : stateResult.rows[0]?.trackers;
-  const trackers = applyCampaignTrackerUpdates(trackerBase, story.tracker_updates);
+  const parsedPolicy = job.generation_policy === null ? null : generationPolicySnapshotSchema.safeParse(job.generation_policy);
+  // Storyteller (story-only-v2) never sees or changes Game trackers, so whatever the provider returned is dropped.
+  const trackersInactive = storytellerTrackersInactive(parsedPolicy?.success === true ? parsedPolicy.data : null);
+  const trackers = trackersInactive ? trackerBase : applyCampaignTrackerUpdates(trackerBase, story.tracker_updates);
+  if (trackersInactive && Array.isArray(story.tracker_updates) && story.tracker_updates.length > 0) {
+    logger.warn({
+      event: "story_only_tracker_updates_ignored", jobId: job.id, campaignId: job.campaign_id, updateCount: story.tracker_updates.length
+    });
+  }
   const storyOnly = job.generation_policy?.playMode === "story_only";
   const lockedMechanics = stateResult.rows[0];
   if (orchestration.extension && (
@@ -1699,7 +1713,7 @@ async function commitAcceptedTurn(
       json({
         scratchpad: story.scratchpad,
         trackers,
-        ...(storedJob.orchestration_private.queuedResponsePolicy
+        ...(!trackersInactive && storedJob.orchestration_private.queuedResponsePolicy
           ? { acceptedTrackerUpdateEvidence: { version: 1, updates: story.tracker_updates } }
           : {}),
         eventTriggers,
@@ -1996,7 +2010,7 @@ export function createPostgresGenerationExecutionRepository(
         return null;
       }
       const parsedPolicy = row.generation_policy === null ? null : generationPolicySnapshotSchema.safeParse(row.generation_policy);
-      // A newer Story Direction protocol (story-only-v2) is readable but must not be executed by this build.
+      // A Story Direction protocol this build reads but cannot execute (the hook for a later version) is parked, not run.
       const policyNeedsUpgrade = parsedPolicy?.success === true && generationPolicyRequiresProtocolUpgrade(parsedPolicy.data);
       if (parsedPolicy !== null && (!parsedPolicy.success || policyNeedsUpgrade)) {
         const transition = await client.query<{ id: string }>(

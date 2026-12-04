@@ -1973,6 +1973,40 @@ describe("Story Player page shell", () => {
     mounted.dispose();
   });
 
+  it.each([
+    ["flexible_scene", false],
+    ["flexible_action", true]
+  ] as const)("the %s state inspector shows Game data: %s", async (turnControlStyle, showsGameData) => {
+    const page = fixture();
+    const loaded = sync({
+      campaign: { ...sync().campaign, activeTurnNumber: 7, turnControlStyle }, activeTurnNumber: 7,
+      turns: { campaignId, nextCursor: null, turns: [6, 7].map((turnNumber) => ({
+        id: `00000000-0000-4000-8000-${String(turnNumber).padStart(12, "0")}`,
+        turnNumber, action: `Action ${turnNumber}`, inputMode: "action" as const, inputModeSource: "explicit" as const,
+        narration: `Narration ${turnNumber}.`, choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
+        acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null
+      })) }
+    });
+    const state = vi.fn().mockResolvedValue(historicalState(6, "Mode-gated inspection."));
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: 6 }, composition({
+      list: vi.fn().mockResolvedValue({ campaigns: [campaignSummary({ activeTurnNumber: 7, turnControlStyle })] }), syncStatus: vi.fn().mockResolvedValue(loaded), state
+    }));
+    await settle();
+    page.document.querySelector<HTMLButtonElement>("[data-story-reader] [data-action='inspect-state']")?.click();
+    await settle();
+
+    const text = page.document.querySelector("[data-story-state-inspector]")?.textContent ?? "";
+    expect(text).toContain("Mode-gated inspection.");
+    for (const gameData of ["Moon phase", "Courage", "Midnight bell"]) {
+      expect(text.includes(gameData)).toBe(showsGameData);
+    }
+    const note = "Stats and Game trackers are kept but not used in Storyteller campaigns.";
+    expect(text.includes(note)).toBe(!showsGameData);
+    expect(text.replace(note, "").includes("Game trackers")).toBe(showsGameData);
+    expect(text.includes("Trackers")).toBe(false);
+    mounted.dispose();
+  });
+
   it("opens the isolated History inspector from the normal reader without leaking mechanics into the leaf", async () => {
     const page = fixture();
     const loaded = sync({

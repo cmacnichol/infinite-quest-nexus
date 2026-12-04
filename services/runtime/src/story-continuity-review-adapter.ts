@@ -122,6 +122,8 @@ function prepareSystemPrompt(
 export function prepareContinuityRepair(input: Readonly<{
   provider: RuntimeTextExecution; manifest: GenerationEvidenceManifest; promptSnapshot: unknown;
   direction: string; rejectedDraft: StoryTurnOutput; originalMain?: StoryTurnOutput; scope?: "main" | "extension_only";
+  /** True for a Storyteller job under story-only-v2: no Game tracker field reaches the repair request. */
+  trackersInactive?: boolean;
   findings: unknown; effectiveContextWindowTokens?: number; responseContract?: PreparedResponseContract;
   /** The frozen v3 output-encoding contract for this job, or "" for v2/absent. Appended after the repair boundary contract. */
   encodingContract?: string;
@@ -137,7 +139,7 @@ export function prepareContinuityRepair(input: Readonly<{
   const prompts = assertContinuityReviewPromptSnapshot(input.promptSnapshot, "enforce");
   const repairPrompt = prompts.continuityReview!.repair;
   const castContract = castAuthorityContract(prompts.storyMemoryCompatibility?.protocolIdentity, manifest);
-  const projection = (draft: StoryTurnOutput) => buildContinuityReviewInput({ draft, direction: input.direction, evidence: [], requiredEvidenceIds: [] });
+  const projection = (draft: StoryTurnOutput) => buildContinuityReviewInput({ draft, direction: input.direction, evidence: [], requiredEvidenceIds: [], ...(input.trackersInactive ? { trackersInactive: true } : {}) });
   const rejected = projection(input.rejectedDraft); const original = projection(input.originalMain ?? input.rejectedDraft);
   const required = new Set(manifest.requiredReviewEvidenceIds);
   for (const entry of manifest.entries) if (entry.selectionGroup === "protected" || entry.selectionGroup === "direction") required.add(entry.id);
@@ -189,6 +191,8 @@ export function prepareContinuityRepair(input: Readonly<{
 type ContinuityReviewPreparation = Readonly<{
   provider: RuntimeTextExecution; manifest: GenerationEvidenceManifest; producingRequestHash: string;
   promptSnapshot: unknown; reviewMode: "observe" | "enforce"; direction: string; draft: StoryTurnOutput; effectiveContextWindowTokens?: number;
+  /** True for a Storyteller job under story-only-v2: no Game tracker field reaches the review request. */
+  trackersInactive?: boolean;
   responseContract?: PreparedResponseContract;
   prepareSystemPrompt?: (operationPrompt: string) => PreparedContinuitySystemPrompt;
   /** Applies a frozen operation contract before this helper measures its body. */
@@ -204,7 +208,7 @@ function serializeContinuityReview(input: ContinuityReviewPreparation): Prepared
   const prompts = assertContinuityReviewPromptSnapshot(input.promptSnapshot, input.reviewMode);
   const reviewPrompt = prompts.continuityReview!.review;
   const castContract = castAuthorityContract(prompts.storyMemoryCompatibility?.protocolIdentity, manifest);
-  const projection = buildContinuityReviewInput({ draft: input.draft, direction: input.direction,
+  const projection = buildContinuityReviewInput({ draft: input.draft, direction: input.direction, ...(input.trackersInactive ? { trackersInactive: true } : {}),
     // All selected entries must be supplied; omitted retrieval candidates are not part of this review scope.
     requiredEvidenceIds: manifest.requiredReviewEvidenceIds,
     evidence: manifest.entries.map((entry) => ({ id: entry.id, content: entry.content, required: manifest.requiredReviewEvidenceIds.includes(entry.id), role: entry.semanticRole,

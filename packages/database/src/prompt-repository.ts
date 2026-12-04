@@ -39,7 +39,7 @@ import {
   buildSceneCoveragePrompt,
   buildStoryUserPrompt,
   composeEffectiveStorySystemPrompt,
-  storyOnlyPromptSnapshot
+  currentStoryOnlyGenerationPolicy
 } from "../../story-engine/src/index.js";
 import type { DatabaseClient } from "./pool.js";
 
@@ -300,7 +300,7 @@ async function withEffectiveStorySystemPreview(
   const usesPreset = selection.success && selection.data.kind === "openrouter_preset";
 
   const storyOnlyPolicy = campaign.turn_control_style === "flexible_scene"
-    ? { version: 1 as const, playMode: "story_only" as const, turnControlStyle: "flexible_scene" as const, protocolVersion: "story-only-v1" as const, prompts: storyOnlyPromptSnapshot() }
+    ? currentStoryOnlyGenerationPolicy()
     : null;
   const storyPromptContractProtocol = !enrolled && content !== PROMPT_TEMPLATE_CATALOG.story_system.defaultContent
     ? storyPromptCompatibilityIdentity()

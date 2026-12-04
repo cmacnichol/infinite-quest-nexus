@@ -31,7 +31,7 @@ import { campaignTurnControlStyleSchema, generationPolicyRequiresProtocolUpgrade
 import { storyLengthProfileFromUnknown, storyLengthWordRange } from "../../contracts/src/story-settings.js";
 import { parseStoredChronicleRetrievalAudit } from "../../contracts/src/memory.js";
 import { sha256, stableStringify } from "../../domain/src/index.js";
-import { extractPartialNarration, formatNarrationParagraphs, generationExecutionProtocolIdentity, storyOnlyPromptSnapshot } from "../../story-engine/src/index.js";
+import { extractPartialNarration, formatNarrationParagraphs, currentStoryOnlyGenerationPolicy, generationExecutionProtocolIdentity } from "../../story-engine/src/index.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
@@ -385,13 +385,7 @@ function generationPolicyForStyle(turnControlStyle: string): GenerationPolicySna
   }
   const style = parsedStyle.data;
   if (style === "flexible_scene") {
-    return {
-      version: 1,
-      playMode: "story_only",
-      turnControlStyle: style,
-      protocolVersion: "story-only-v1",
-      prompts: storyOnlyPromptSnapshot()
-    };
+    return currentStoryOnlyGenerationPolicy();
   }
   return {
     version: 1,

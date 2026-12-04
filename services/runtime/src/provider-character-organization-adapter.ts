@@ -392,9 +392,11 @@ export async function organizeCampaignCharacterProfileForOwner(
     rpg_stats: unknown[];
     default_triggers: unknown[];
     trackers: unknown[];
+    turn_control_style: string;
     world_id: string;
   }>(
     `SELECT campaigns.character_profile_revision, campaigns.text_provider_profile_id,
+            campaigns.turn_control_style,
             world_versions.world_id,
             world_versions.content AS world_content, campaign_state.rpg_stats,
             campaign_state.default_triggers, campaign_state.trackers
@@ -412,14 +414,18 @@ export async function organizeCampaignCharacterProfileForOwner(
   if (row.character_profile_revision !== request.expectedRevision) {
     throw httpError(409, "The campaign character profile changed. Reload it before organizing.", "character_profile_revision_conflict");
   }
+  // A Storyteller campaign keeps its stored stats, triggers and trackers, but
+  // Organize never reads them: the organized result carries only fiction
+  // fields, so nothing stored is changed or sent to the provider.
+  const storyteller = row.turn_control_style === "flexible_scene";
   return organize(
     pool,
     ownerUserId,
     worldContentSchema.parse(row.world_content),
     playableCharacterSchema.parse({
       ...request.character,
-      rpgStats: row.rpg_stats || [],
-      defaultTriggers: [...(row.default_triggers || []), ...(row.trackers || [])]
+      rpgStats: storyteller ? [] : row.rpg_stats || [],
+      defaultTriggers: storyteller ? [] : [...(row.default_triggers || []), ...(row.trackers || [])]
     }),
     providers,
     row.world_id,

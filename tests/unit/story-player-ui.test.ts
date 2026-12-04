@@ -2256,6 +2256,110 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
     }
   });
 
+  describe("Play Mode gating of stats, triggers and Game trackers", () => {
+    const stored = {
+      trackers: [{ id: "trust", name: "Trust", value: "wary", rules: "Changes through dialogue." }],
+      rpgStats: [{ id: "resolve", name: "Resolve", value: 61, note: "Steady." }],
+      eventTriggers: [{
+        id: "lens-lit", label: "Lens lit", timing: "after", condition: "The lens is lit.",
+        effect: "Reveal the sea road.", addTextAfter: true, triggeredCount: 0, lastTriggeredTurn: null, lastTriggeredAt: null
+      }],
+      pendingEventTriggers: []
+    };
+    const currentState = {
+      campaignId: "campaign-1", activeTurnNumber: 2, viewedTurnNumber: 2, isCurrent: true, revision: 4,
+      continuitySummary: "Current summary.", scratchpad: "Current scratchpad.", openThreads: [], canonicalFacts: [], ...stored
+    };
+    const syncFor = (turnControlStyle: string) => vi.fn().mockResolvedValue({
+      campaign: { id: "campaign-1", title: "Gated campaign", activeTurnNumber: 2, storyLengthProfile: "standard", turnControlStyle },
+      world: {},
+      turns: { campaignId: "campaign-1", turns: makeTurns(1, 2), nextCursor: null }
+    });
+    const openEditState = async (turnControlStyle: string) => {
+      const updateCampaignState = vi.fn().mockResolvedValue({ ...currentState, revision: 5 });
+      const booted = await bootLegacyStory({
+        turns: makeTurns(1, 2), syncStatus: syncFor(turnControlStyle),
+        fetchCampaignState: vi.fn().mockResolvedValue(currentState), updateCampaignState
+      });
+      booted.document.getElementById("btnOpenEditState")?.dispatchEvent(new booted.window.Event("click", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return { ...booted, updateCampaignState };
+    };
+
+    it("hides the Game trackers and Mechanics tabs for a Storyteller campaign and saves the stored values unchanged", async () => {
+      try {
+        const { document, window, updateCampaignState } = await openEditState("flexible_scene");
+        expect(document.getElementById("editStateTabTrackers")?.hasAttribute("hidden")).toBe(true);
+        expect(document.getElementById("editStateTabMechanics")?.hasAttribute("hidden")).toBe(true);
+        expect(document.getElementById("editStateTabOverview")?.hasAttribute("hidden")).toBe(false);
+        const note = document.getElementById("editStateGameDataNote");
+        expect(note?.hasAttribute("hidden")).toBe(false);
+        expect(note?.textContent).toBe("Stats and Game trackers are kept but not used in Storyteller campaigns.");
+
+        (document.getElementById("editStateContinuitySummary") as HTMLTextAreaElement).value = "Corrected summary.";
+        document.getElementById("btnSaveEditState")?.dispatchEvent(new window.Event("click", { bubbles: true }));
+        await vi.waitFor(() => expect(updateCampaignState).toHaveBeenCalled());
+        const [, request] = updateCampaignState.mock.calls[0] as [string, Record<string, unknown>];
+        expect(request.continuitySummary).toBe("Corrected summary.");
+        expect(request.trackers).toEqual(stored.trackers);
+        expect(request.rpgStats).toEqual(stored.rpgStats);
+        expect(request.eventTriggers).toEqual(stored.eventTriggers);
+        expect(request.pendingEventTriggers).toEqual(stored.pendingEventTriggers);
+        await vi.waitFor(() => expect(document.getElementById("editStateDialog")?.hasAttribute("open")).toBe(false));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("a Game campaign still shows Game trackers", async () => {
+      try {
+        const { document } = await openEditState("flexible_action");
+        expect(document.getElementById("editStateTabTrackers")?.textContent).toBe("Game trackers");
+        expect(document.getElementById("editStateTabTrackers")?.hasAttribute("hidden")).toBe(false);
+        expect(document.getElementById("editStateTabMechanics")?.hasAttribute("hidden")).toBe(false);
+        expect(document.getElementById("editStateGameDataNote")?.hasAttribute("hidden")).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("keeps the hidden attribute effective on the state editor's tabs and note", () => {
+      expect(storyCss).toMatch(/#editStateDialog \[hidden\][^{]*\{\s*display:\s*none\s*!important;?\s*\}/);
+      expect(storyHtml).toContain("Game trackers</button>");
+    });
+
+    it("the Storyteller state inspector omits Game trackers and says they are kept", () => {
+      const { document } = parseHTML('<section id="panel"></section>');
+      const panel = document.querySelector("#panel");
+      renderCampaignStateInspector(panel, { isCurrent: false, viewedTurnNumber: 3, continuitySummary: "Earlier.", scratchpad: "", openThreads: [], canonicalFacts: [], ...stored }, { turnControlStyle: "flexible_scene" });
+      expect(panel?.textContent).not.toContain("Trust");
+      expect(panel?.textContent).not.toContain("Trackers");
+      expect(panel?.textContent).toContain("Stats and Game trackers are kept but not used in Storyteller campaigns.");
+    });
+
+    it("the Game state inspector titles the list Game trackers", () => {
+      const { document } = parseHTML('<section id="panel"></section>');
+      const panel = document.querySelector("#panel");
+      renderCampaignStateInspector(panel, { isCurrent: false, viewedTurnNumber: 3, continuitySummary: "Earlier.", scratchpad: "", openThreads: [], canonicalFacts: [], ...stored }, { turnControlStyle: "action_only" });
+      expect(panel?.textContent).toContain("Game trackers");
+      expect(panel?.textContent).toContain("Trust: wary");
+    });
+
+    it("a Storyteller save helper ignores editor trackers and repeats the stored values", async () => {
+      const { document } = parseHTML(`
+        <textarea id="summary">Summary.</textarea><div id="threads"></div><div id="facts"></div><textarea id="scratchpad">Notes.</textarea>`);
+      const requests: unknown[] = [];
+      await saveCampaignStateFromEditor(
+        async (_id: string, value: unknown) => { requests.push(value); return currentState; },
+        "campaign-1", currentState,
+        { summary: document.querySelector("#summary"), threads: document.querySelector("#threads"), facts: document.querySelector("#facts"), scratchpad: document.querySelector("#scratchpad"), trackers: [], turnControlStyle: "flexible_scene" },
+        () => undefined
+      );
+      expect(requests[0]).toMatchObject({ trackers: stored.trackers, rpgStats: stored.rpgStats, eventTriggers: stored.eventTriggers, pendingEventTriggers: [] });
+    });
+  });
+
   it("opens the discard confirmation for a dirty Current State modal backdrop click", async () => {
     const currentState = {
       campaignId: "campaign-1",

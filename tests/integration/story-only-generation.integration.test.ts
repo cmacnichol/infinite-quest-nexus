@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
 import { generationPolicySnapshotSchema } from "../../packages/contracts/src/campaign-generation-policy.js";
+import { currentStoryOnlyGenerationPolicy, generationPolicyIdentity, storyOnlyPromptSnapshot } from "../../packages/story-engine/src/story-only-prompt.js";
+import { logger } from "../../packages/logger/src/index.js";
 import { PROMPT_TEMPLATE_CATALOG, type PromptTemplateKey } from "../../packages/contracts/src/prompt-library.js";
 import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
 import { createPostgresGenerationCommandRepository } from "../../packages/database/src/generation-repository.js";
@@ -104,12 +106,15 @@ integration("Story Direction composed PostgreSQL generation", () => {
     });
   }
 
+  let providerTrackerUpdates: unknown = [{ name: "west door", value: "open" }];
+  afterEach(() => { providerTrackerUpdates = [{ name: "west door", value: "open" }]; vi.restoreAllMocks(); });
+
   function story() {
     return JSON.stringify({
       narration: "Rain turns the observatory glass silver as Mara opens the west door.",
       choices: ["Enter the observatory.", "Call for the keeper.", "Study the wet threshold.", "Circle the tower."],
       custom_action_suggestion: "Ask why the lantern is burning.", scratchpad: "Mara opened the west door.",
-      tracker_updates: [{ name: "west door", value: "open" }], image_prompt: "Rainy moonlit observatory doorway.",
+      tracker_updates: providerTrackerUpdates, image_prompt: "Rainy moonlit observatory doorway.",
       continuity_summary: "Mara opened the west door in the rain.", canonical_facts: ["The west door is open."],
       superseded_facts: [], canonical_fact_updates: [], open_threads: ["Find the missing keeper."]
     });
@@ -222,15 +227,138 @@ integration("Story Direction composed PostgreSQL generation", () => {
     expect(accepted.rows).toHaveLength(1);
     expect(accepted.rows[0]).toMatchObject({ narration: expect.stringContaining("observatory glass"), choices: expect.any(Array),
       generation_policy: { playMode: "story_only" }, model_metadata: { generationPolicy: { playMode: "story_only" } },
-      private: { trackers: [{ id: "west-door", name: "west door", value: "open", rules: "Track whether the west door is open." }],
+      private: { trackers: currentTrackers,
         rpgStats: mechanics.rpgStats, eventTriggers: mechanics.eventTriggers, pendingEventTriggers: mechanics.pending } });
     expect((accepted.rows[0]?.choices as unknown[])).toHaveLength(4);
     await expect(pool.query("SELECT rpg_stats,event_triggers,pending_event_triggers,trackers FROM campaign_state WHERE campaign_id=$1", [primary.campaignId]))
       .resolves.toMatchObject({ rows: [{ rpg_stats: mechanics.rpgStats, event_triggers: mechanics.eventTriggers, pending_event_triggers: mechanics.pending,
-        trackers: [{ id: "west-door", name: "west door", value: "open", rules: "Track whether the west door is open." }] }] });
+        trackers: currentTrackers }] });
     await expect(pool.query("SELECT to_jsonb(campaign_state) AS state FROM campaign_state WHERE campaign_id=$1", [foreign.campaignId]))
       .resolves.toEqual(foreignBefore);
     await expect(pool.query("SELECT status FROM generation_jobs WHERE id=$1", [queued.id])).resolves.toMatchObject({ rows: [{ status: "completed" }] });
+  }, 60_000);
+
+  const closedDoorTrackers = [{ id: "west-door", name: "west door", value: "closed", rules: "Track whether the west door is open." }];
+
+  async function runAndReadTurn(campaignId: string, jobId: string, worker: string) {
+    const repository = createPostgresGenerationExecutionRepository(pool);
+    const claim = await repository.claimNext({ workerId: worker, leaseSeconds: 30 });
+    expect(claim?.jobId).toBe(jobId);
+    const executor = createGenerationExecutor({ pool, repository, collaborators: collaborators([], [], { count: 0 }) });
+    await expect(executor.execute({ workerId: worker, leaseSeconds: 30, claim: claim! })).resolves.toBe(true);
+    const turn = await pool.query<{ private: { trackers?: unknown; acceptedTrackerUpdateEvidence?: unknown } }>(
+      `SELECT t.state_snapshot_private AS private FROM generation_jobs j JOIN turns t ON t.id=j.result_turn_id WHERE j.id=$1 AND j.campaign_id=$2`,
+      [jobId, campaignId]
+    );
+    expect(turn.rows).toHaveLength(1);
+    const state = await pool.query<{ trackers: unknown }>("SELECT trackers FROM campaign_state WHERE campaign_id=$1 AND owner_user_id=$2", [campaignId, ownerUserId]);
+    return { turnPrivate: turn.rows[0]!.private, stateTrackers: state.rows[0]!.trackers };
+  }
+
+  async function seedDoorTracker(campaignId: string) {
+    await pool.query("UPDATE campaign_state SET trackers=$2::jsonb WHERE campaign_id=$1 AND owner_user_id=$3",
+      [campaignId, JSON.stringify(closedDoorTrackers), ownerUserId]);
+  }
+
+  it("a story-only-v2 turn leaves trackers, stats and triggers unchanged even when the provider returns tracker_updates", async () => {
+    const imported = await campaign();
+    await seedDoorTracker(imported.campaignId);
+    const warn = vi.spyOn(logger, "warn");
+    const queued = await enqueueStoryOnly(imported.campaignId);
+    const result = await runAndReadTurn(imported.campaignId, queued.id, "story-only-v2-trackers-worker");
+    expect(result.turnPrivate.trackers).toEqual(closedDoorTrackers);
+    expect(result.stateTrackers).toEqual(closedDoorTrackers);
+    expect(result.turnPrivate).not.toHaveProperty("acceptedTrackerUpdateEvidence");
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({
+      event: "story_only_tracker_updates_ignored", jobId: queued.id, campaignId: imported.campaignId, updateCount: 1
+    }));
+  }, 60_000);
+
+  it("a Storyteller turn's recorded provider request contains no game data", async () => {
+    const imported = await campaign();
+    const sentinels = ["SENTINEL_STAT_STRENGTH_17", "SENTINEL_TRIGGER_AMBUSH", "SENTINEL_PENDING_EVENT_FLOOD", "SENTINEL_TRACKER_WEST_DOOR"];
+    await pool.query(
+      `UPDATE campaign_state SET rpg_stats=$2::jsonb,event_triggers=$3::jsonb,pending_event_triggers=$4::jsonb,default_triggers=$5::jsonb,trackers=$6::jsonb
+        WHERE campaign_id=$1 AND owner_user_id=$7`,
+      [imported.campaignId,
+        JSON.stringify([{ id: "strength", name: "SENTINEL_STAT_STRENGTH_17", value: 17 }]),
+        JSON.stringify([{ id: "ambush", label: "SENTINEL_TRIGGER_AMBUSH", timing: "before", condition: "SENTINEL_TRIGGER_AMBUSH", effect: "A bell waits.", addTextAfter: false, triggeredCount: 0, lastTriggeredTurn: null, lastTriggeredAt: null }]),
+        JSON.stringify([{ id: "flood", sourceTriggerId: "ambush", name: "SENTINEL_PENDING_EVENT_FLOOD", timing: "before", condition: "", effect: "", instructions: "SENTINEL_PENDING_EVENT_FLOOD", reason: "awaiting fiction", sourceTurn: 1 }]),
+        JSON.stringify([{ id: "default", label: "SENTINEL_TRIGGER_AMBUSH", timing: "before", condition: "SENTINEL_TRIGGER_AMBUSH", effect: "x" }]),
+        JSON.stringify([{ id: "west-door", name: "west door", value: "closed", rules: "SENTINEL_TRACKER_WEST_DOOR" }]), ownerUserId]
+    );
+    const queued = await enqueueStoryOnly(imported.campaignId);
+    const repository = createPostgresGenerationExecutionRepository(pool);
+    const claim = await repository.claimNext({ workerId: "story-only-game-data-worker", leaseSeconds: 30 });
+    expect(claim?.jobId).toBe(queued.id);
+    const operations: string[] = [];
+    const requests: string[] = [];
+    const executor = createGenerationExecutor({ pool, repository, collaborators: collaborators(operations, requests, { count: 0 }) });
+    await expect(executor.execute({ workerId: "story-only-game-data-worker", leaseSeconds: 30, claim: claim! })).resolves.toBe(true);
+    expect(operations).toEqual(["story_generation"]);
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) for (const sentinel of sentinels) expect(request).not.toContain(sentinel);
+    const persisted = await pool.query<{ text: string }>("SELECT to_jsonb(generation_jobs)::text AS text FROM generation_jobs WHERE id=$1", [queued.id]);
+    for (const sentinel of sentinels) expect(persisted.rows[0]!.text).not.toContain(sentinel);
+  }, 60_000);
+
+  it("ignores malformed tracker_updates under story-only-v2", async () => {
+    const imported = await campaign();
+    await seedDoorTracker(imported.campaignId);
+    providerTrackerUpdates = [{ value: 3 }];
+    const queued = await enqueueStoryOnly(imported.campaignId);
+    const result = await runAndReadTurn(imported.campaignId, queued.id, "story-only-v2-malformed-worker");
+    expect(result.turnPrivate.trackers).toEqual(closedDoorTrackers);
+    expect(result.stateTrackers).toEqual(closedDoorTrackers);
+    await expect(pool.query("SELECT status FROM generation_jobs WHERE id=$1", [queued.id])).resolves.toMatchObject({ rows: [{ status: "completed" }] });
+  }, 60_000);
+
+  it("still applies tracker_updates for a job frozen under story-only-v1", async () => {
+    const imported = await campaign();
+    await seedDoorTracker(imported.campaignId);
+    const queued = await enqueueStoryOnly(imported.campaignId);
+    // Re-freeze the job as a pre-release v1 job: the policy and the execution protocol identity that embeds its hash.
+    const v1Policy = { ...currentStoryOnlyGenerationPolicy(), protocolVersion: "story-only-v1" as const, prompts: storyOnlyPromptSnapshot("story-only-v1") };
+    const frozen = (await pool.query<{ prompt_protocol_version: string }>("SELECT prompt_protocol_version FROM generation_jobs WHERE id=$1", [queued.id])).rows[0]!;
+    const v2Identity = generationPolicyIdentity(currentStoryOnlyGenerationPolicy());
+    expect(frozen.prompt_protocol_version).toContain(v2Identity);
+    await pool.query("UPDATE generation_jobs SET generation_policy=$2::jsonb,prompt_protocol_version=$3 WHERE id=$1", [
+      queued.id, JSON.stringify(v1Policy), frozen.prompt_protocol_version.replace(v2Identity, generationPolicyIdentity(v1Policy))
+    ]);
+    const warn = vi.spyOn(logger, "warn");
+    const result = await runAndReadTurn(imported.campaignId, queued.id, "story-only-v1-trackers-worker");
+    const opened = [{ ...closedDoorTrackers[0], value: "open" }];
+    expect(result.turnPrivate.trackers).toEqual(opened);
+    expect(result.stateTrackers).toEqual(opened);
+    expect(warn).not.toHaveBeenCalledWith(expect.objectContaining({ event: "story_only_tracker_updates_ignored" }));
+  }, 60_000);
+
+  it("a Game turn still applies tracker_updates", async () => {
+    const imported = await campaign();
+    await seedDoorTracker(imported.campaignId);
+    await pool.query("UPDATE campaigns SET turn_control_style='action_only' WHERE id=$1 AND owner_user_id=$2", [imported.campaignId, ownerUserId]);
+    const queued = await commands().enqueueAppend({ ownerUserId, campaignId: imported.campaignId }, generationRequestSchema.parse({
+      action: "Open the west door.", providerProfileId, idempotencyKey: crypto.randomUUID(),
+      requestedInputMode: "action", resolvedInputMode: "action", inputModeSource: "explicit",
+      context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+    }));
+    const result = await runAndReadTurn(imported.campaignId, queued.id, "game-trackers-worker");
+    expect(result.turnPrivate.trackers).toEqual([{ ...closedDoorTrackers[0], value: "open" }]);
+    expect(result.stateTrackers).toEqual([{ ...closedDoorTrackers[0], value: "open" }]);
+  }, 60_000);
+
+  it("a v2 replacement keeps the replaced turn's base trackers", async () => {
+    const imported = await campaign();
+    const target = (await pool.query<{ turn_number: number }>(
+      "SELECT turn_number FROM turns WHERE campaign_id=$1 ORDER BY turn_number DESC LIMIT 1", [imported.campaignId]
+    )).rows[0]!;
+    const queued = await enqueueStoryOnlyReplacement(imported.campaignId, target.turn_number);
+    const base = (await pool.query<{ base_state_private: { trackers?: unknown } | null }>(
+      "SELECT base_state_private FROM generation_jobs WHERE id=$1", [queued.id]
+    )).rows[0]!.base_state_private;
+    const result = await runAndReadTurn(imported.campaignId, queued.id, "story-only-v2-replacement-trackers-worker");
+    expect(result.turnPrivate.trackers).toEqual(base?.trackers);
+    expect(result.turnPrivate).not.toHaveProperty("acceptedTrackerUpdateEvidence");
   }, 60_000);
 
   it("replaces a Story-only turn from corrected continuity without changing dormant mechanics or other turns", async () => {
@@ -321,7 +449,7 @@ integration("Story Direction composed PostgreSQL generation", () => {
       "SELECT generation_policy FROM generation_jobs WHERE id=$1", [queued.id]
     )).rows[0]!.generation_policy);
     expect(queuedPolicy).toMatchObject({
-      playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v1"
+      playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2"
     });
     if (queuedPolicy.playMode !== "story_only") throw new Error("Expected the queued policy to be Story-only.");
     expect(queuedPolicy.prompts.systemSupplement).not.toBe("");

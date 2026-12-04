@@ -19,7 +19,7 @@ import { canonicalEvidenceJson, readStoryEvidenceFromSource } from "../../packag
 import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
 import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine/src/provider-request.js";
 import { continuityReviewCheckpointSchema, reviewBindingHash } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
-import { generationExecutionProtocolIdentity, PreparedResponseContractError, serializeProviderRequest, storyOnlyPromptSnapshot } from "../../packages/story-engine/src/index.js";
+import { currentStoryOnlyGenerationPolicy, generationExecutionProtocolIdentity, PreparedResponseContractError, serializeProviderRequest, storyOnlyPromptSnapshot } from "../../packages/story-engine/src/index.js";
 import {
   createGenerationExecutor,
   castAdmissionFailureReason,
@@ -1246,27 +1246,20 @@ describe("generation executor adapter", () => {
     expect(repository.markFailed).not.toHaveBeenCalled();
   });
 
-  it("reads but does not execute a story-only-v2 policy, publishing a protocol upgrade diagnostic", async () => {
+  it("executes a story-only-v2 policy instead of parking it for a protocol upgrade", async () => {
     const job = completeGenerationExecutionPayload();
-    const policy = {
-      version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2",
-      prompts: storyOnlyPromptSnapshot()
-    } as const;
+    const policy = currentStoryOnlyGenerationPolicy();
     job.generation_policy = policy;
     job.prompt_protocol_version = generationExecutionProtocolIdentity(snapshotProtocolIdentity(job.prompt_snapshot), policy);
     const repository = { ...guardedRepository(), loadExecutionPayload: vi.fn(async () => job), markRecoverable: vi.fn(async () => true) };
     const collaborators = rejectedCollaborators();
 
-    await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
-      .execute({ workerId: "story-only-v2", leaseSeconds: 30, claim })).resolves.toBe(false);
+    // The guarded fixture refuses any durable work, so execution gets past the policy gate and then stops.
+    await createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+      .execute({ workerId: "story-only-v2", leaseSeconds: 30, claim }).catch(() => undefined);
 
-    expect(collaborators.loadTextExecution).not.toHaveBeenCalled();
-    expect(repository.markRecoverable).toHaveBeenCalledWith(expect.objectContaining({
-      errorCode: "generation_policy_invalid",
-      errorMessage: "Saved generation policy requires a newer protocol.",
-      recoveryMetadata: expect.objectContaining({ diagnostic: {
-        code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue"
-      } })
+    expect(repository.markRecoverable).not.toHaveBeenCalledWith(expect.objectContaining({
+      errorMessage: "Saved generation policy requires a newer protocol."
     }));
   });
 
