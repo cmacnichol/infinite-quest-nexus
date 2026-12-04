@@ -1145,9 +1145,15 @@ integration("PostgreSQL generation execution repository", () => {
         continuitySummary: story.continuity_summary,
         canonicalFacts: story.canonical_facts,
         openThreads: story.open_threads,
-        trackers: expect.arrayContaining([expect.objectContaining({ name: "Observatory repair", value: "complete" })])
+        // Story-only-v2 ignores tracker_updates: the replacement keeps the replaced turn's base trackers.
+        trackers: job.base_state_private.trackers ?? expect.not.arrayContaining([expect.objectContaining({ name: "Observatory repair" })])
       })
     })] });
+    const replacedPrivate = (await pool.query<{ state_snapshot_private: Record<string, unknown> }>(
+      "SELECT state_snapshot_private FROM turns WHERE id=$1", [committed.turnId]
+    )).rows[0]!.state_snapshot_private;
+    expect(replacedPrivate).not.toHaveProperty("acceptedTrackerUpdateEvidence");
+    expect(JSON.stringify(replacedPrivate.trackers)).not.toContain("Observatory repair");
     await expect(pool.query<{ content: string }>(
       `SELECT content FROM campaign_canonical_facts
         WHERE campaign_id=$1 AND owner_user_id=$2 AND content=$3`,

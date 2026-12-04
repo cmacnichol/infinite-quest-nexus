@@ -75,6 +75,7 @@ import type { PromptSnapshot } from "../../contracts/src/prompt-library.js";
 import {
   generationPolicyRequiresProtocolUpgrade,
   generationPolicySnapshotSchema,
+  storytellerTrackersInactive,
   type GenerationPolicySnapshot
 } from "../../contracts/src/campaign-generation-policy.js";
 import type { StoryLengthProfile } from "../../contracts/src/story-settings.js";
@@ -1628,7 +1629,15 @@ async function commitAcceptedTurn(
   const trackerBase = isReplacement && Array.isArray(job.base_state_private?.trackers)
     ? job.base_state_private.trackers
     : stateResult.rows[0]?.trackers;
-  const trackers = applyCampaignTrackerUpdates(trackerBase, story.tracker_updates);
+  const parsedPolicy = job.generation_policy === null ? null : generationPolicySnapshotSchema.safeParse(job.generation_policy);
+  // Storyteller (story-only-v2) never sees or changes Game trackers, so whatever the provider returned is dropped.
+  const trackersInactive = storytellerTrackersInactive(parsedPolicy?.success === true ? parsedPolicy.data : null);
+  const trackers = trackersInactive ? trackerBase : applyCampaignTrackerUpdates(trackerBase, story.tracker_updates);
+  if (trackersInactive && Array.isArray(story.tracker_updates) && story.tracker_updates.length > 0) {
+    logger.warn({
+      event: "story_only_tracker_updates_ignored", jobId: job.id, campaignId: job.campaign_id, updateCount: story.tracker_updates.length
+    });
+  }
   const storyOnly = job.generation_policy?.playMode === "story_only";
   const lockedMechanics = stateResult.rows[0];
   if (orchestration.extension && (
@@ -1699,7 +1708,7 @@ async function commitAcceptedTurn(
       json({
         scratchpad: story.scratchpad,
         trackers,
-        ...(storedJob.orchestration_private.queuedResponsePolicy
+        ...(!trackersInactive && storedJob.orchestration_private.queuedResponsePolicy
           ? { acceptedTrackerUpdateEvidence: { version: 1, updates: story.tracker_updates } }
           : {}),
         eventTriggers,
