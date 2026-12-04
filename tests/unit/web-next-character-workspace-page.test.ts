@@ -185,6 +185,57 @@ describe("Character Workspace page", () => {
     expect(sessionStore.complete.mock.calls[0]?.[2].candidate).toMatchObject({ campaignUse: "both", startingCastDefault: false, rpgStats: both.rpgStats, defaultTriggers: both.defaultTriggers });
   });
 
+  it("shows the defaulted checkbox and sends the key only after the author changes it", () => {
+    const { document, window, root } = fixture();
+    const sessionStore = store(session({ ...generatedCharacter, campaignUse: "supporting" as const, startingCastDefault: false }));
+    mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate: vi.fn() });
+    click(document, '[data-character-stage="identity"]');
+    const box = () => document.querySelector<HTMLInputElement>("[data-character-point-of-view-eligible]")!;
+    const toggle = () => { box().checked = !box().checked; box().dispatchEvent(new window.Event("change", { bubbles: true })); };
+    expect(box().closest("label")!.textContent!.trim()).toBe("Available as point of view");
+    expect(box().checked).toBe(false);
+    toggle(); toggle();
+    click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
+    expect(sessionStore.complete.mock.calls[0]?.[2].candidate).not.toHaveProperty("pointOfViewEligible");
+  });
+
+  it("writes pointOfViewEligible once the author changes the checkbox, and follows the list until then", () => {
+    const { document, window, root } = fixture();
+    const sessionStore = store(session(generatedCharacter));
+    mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate: vi.fn() });
+    click(document, '[data-character-stage="identity"]');
+    const box = () => document.querySelector<HTMLInputElement>("[data-character-point-of-view-eligible]")!;
+    expect(box().checked).toBe(true);
+    const choose = (value: string) => {
+      for (const option of document.querySelectorAll<HTMLInputElement>("[data-character-story]")) option.checked = option.value === value;
+      document.querySelector<HTMLInputElement>(`[data-character-story][value="${value}"]`)!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    };
+    choose("available");
+    const canStartAs = document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
+    canStartAs.checked = false; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
+    expect(box().checked).toBe(false);
+    box().checked = true; box().dispatchEvent(new window.Event("change", { bubbles: true }));
+    click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
+    expect(sessionStore.complete.mock.calls[0]?.[2].candidate).toMatchObject({ campaignUse: "supporting", pointOfViewEligible: true });
+  });
+
+  it("settles untick, retick then move the same way as Nexus: the box follows the new default and no key is written", () => {
+    const { document, window, root } = fixture();
+    const sessionStore = store(session(generatedCharacter));
+    mountCharacterWorkspacePage(root, "opaque-key", { sessionStore, navigate: vi.fn() });
+    click(document, '[data-character-stage="identity"]');
+    const box = () => document.querySelector<HTMLInputElement>("[data-character-point-of-view-eligible]")!;
+    const toggle = () => { box().checked = !box().checked; box().dispatchEvent(new window.Event("change", { bubbles: true })); };
+    toggle(); toggle();
+    for (const option of document.querySelectorAll<HTMLInputElement>("[data-character-story]")) option.checked = option.value === "available";
+    document.querySelector<HTMLInputElement>('[data-character-story][value="available"]')!.dispatchEvent(new window.Event("change", { bubbles: true }));
+    const canStartAs = document.querySelector<HTMLInputElement>("[data-character-can-start-as]")!;
+    canStartAs.checked = false; canStartAs.dispatchEvent(new window.Event("change", { bubbles: true }));
+    expect(box().checked).toBe(false);
+    click(document, '[data-character-stage="review"]'); click(document, '[data-action="accept-character"]');
+    expect(sessionStore.complete.mock.calls[0]?.[2].candidate).not.toHaveProperty("pointOfViewEligible");
+  });
+
   it("opens an existing character on Review with unlocked stages and edit-specific Method copy", () => {
     const { document, root } = fixture();
     mountCharacterWorkspacePage(root, "opaque-key", { sessionStore: store(session(generatedCharacter)) });

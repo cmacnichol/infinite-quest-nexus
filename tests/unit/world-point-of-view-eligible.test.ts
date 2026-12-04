@@ -21,7 +21,7 @@ describe("world pointOfViewEligible", () => {
     expect(playableCharacterSchema.parse(entry)).not.toHaveProperty("pointOfViewEligible");
   });
 
-  it("mergeCharacter keeps pointOfViewEligible from the original roster entry", () => {
+  it("mergeCharacter keeps the stored pointOfViewEligible when the candidate omits it", () => {
     const content = worldContentSchema.parse({
       schemaVersion: 1,
       world: { title: "W", genre: "", tone: "", premise: "", backgroundStory: "", firstAction: "", rules: "" },
@@ -29,14 +29,16 @@ describe("world pointOfViewEligible", () => {
       entities: [], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [],
       defaults: { selectedCharacterId: null, initialLocation: "" }
     });
-    const candidate = playableCharacterSchema.parse({ ...entry, characterText: "Rewritten.", pointOfViewEligible: true });
+    const candidate = playableCharacterSchema.parse({ ...entry, characterText: "Rewritten." });
     const merged = mergeCharacter(content, candidate, "nia");
     expect(merged.playableCharacters[0]).toMatchObject({ characterText: "Rewritten.", pointOfViewEligible: false });
+    const changed = mergeCharacter(content, playableCharacterSchema.parse({ ...entry, pointOfViewEligible: true }), "nia");
+    expect(changed.playableCharacters[0]).toMatchObject({ pointOfViewEligible: true });
     const untouched = mergeCharacter(content, playableCharacterSchema.parse({ id: "other", name: "Other", characterText: "x" }), "other");
     expect(untouched.playableCharacters[1]).not.toHaveProperty("pointOfViewEligible");
   });
 
-  it("mergeCharacter does not persist a candidate-supplied flag on a new entry", () => {
+  it("mergeCharacter stores a candidate-supplied flag on a new entry and leaves an absent one absent", () => {
     const content = worldContentSchema.parse({
       schemaVersion: 1,
       world: { title: "W", genre: "", tone: "", premise: "", backgroundStory: "", firstAction: "", rules: "" },
@@ -45,7 +47,9 @@ describe("world pointOfViewEligible", () => {
     });
     const merged = mergeCharacter(content, playableCharacterSchema.parse({ ...entry, pointOfViewEligible: true }));
     expect(merged.playableCharacters).toHaveLength(1);
-    expect(merged.playableCharacters[0]).not.toHaveProperty("pointOfViewEligible");
+    expect(merged.playableCharacters[0]).toMatchObject({ pointOfViewEligible: true });
+    const plain = mergeCharacter(content, playableCharacterSchema.parse(entry));
+    expect(plain.playableCharacters[0]).not.toHaveProperty("pointOfViewEligible");
   });
 
   it("keeps the flag when photo links are stripped from a world write", () => {

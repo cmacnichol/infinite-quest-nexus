@@ -3279,7 +3279,8 @@ function captureWorldCharacterForm() {
   const use = worldCharacterEditor.fields();
   worldCharacterSession.capture({ profileDraft: characterEditorDraft, name: elements.characterName.value, guidance: elements.characterGuidance.value,
     campaignUse: use.campaignUse, startingCastDefault: use.startingCastDefault,
-    alwaysInContext: use.alwaysInContext, statRows: rows("stat"), trackerRows: rows("tracker") });
+    alwaysInContext: use.alwaysInContext, ...(use.pointOfViewEligible !== undefined ? { pointOfViewEligible: use.pointOfViewEligible } : {}),
+    statRows: rows("stat"), trackerRows: rows("tracker") });
 }
 
 /** Mechanics show only for Can start as characters; hidden mechanics are kept, and a mechanics error reveals them. */
@@ -3373,6 +3374,8 @@ function characterFromForm({ forOrganization = false, forRefinement = false } = 
       ? { startingCastDefault: use.startingCastDefault } : {}),
     ...(!editingCharacterId || base.alwaysInContext !== undefined || use.alwaysInContext
       ? { alwaysInContext: use.alwaysInContext } : {}),
+    // The world editor reports the key only when the author changed it (or the entry already stores one).
+    ...(use.pointOfViewEligible !== undefined ? { pointOfViewEligible: use.pointOfViewEligible } : {}),
     rpgStats: characterMechanicsFromForm("stat", id, base.rpgStats),
     defaultTriggers: characterMechanicsFromForm("tracker", id, base.defaultTriggers),
     source: base.source && typeof base.source === "object" ? base.source : {}
@@ -4692,7 +4695,7 @@ async function saveCharacterFromModal(event) {
     if (worldCharacterSession) {
       captureWorldCharacterForm();
       const projected = worldCharacterSession.projectForCommit();
-      for (const key of ["campaignUse", "startingCastDefault", "alwaysInContext"]) if (!(key in character)) delete projected[key];
+      for (const key of ["campaignUse", "startingCastDefault", "alwaysInContext", "pointOfViewEligible"]) if (!(key in character)) delete projected[key];
       character = { ...characterModalWorkingCharacter, ...projected, source: characterModalWorkingCharacter.source };
     }
   } catch (error) {

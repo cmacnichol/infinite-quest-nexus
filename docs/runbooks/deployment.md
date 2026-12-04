@@ -451,6 +451,16 @@ Phase 2 of the character editor redesign adds readers for cast archive format v7
 
 See [Character editor redesign readers](campaign-cast.md#character-editor-redesign-readers).
 
+### Character editor redesign world editor writer rollback boundary
+
+Phase 4 ships the first writer of the world `pointOfViewEligible` field: the Nexus world character editor and the web-next character workspace show **Available as point of view** in Identity and send the key when the author changes the checkbox. The server stores a key a create, draft update or authoring apply request carries, keeps the stored value by roster id when a draft update omits it, and leaves a new entry without the key when none is sent. An unchanged character saves without the key, so existing worlds keep their bytes.
+
+- **Before deploying this release,** replace every API, worker and import node with a binary that has the Phase 2 readers and verify no older image remains. Rolling deploys are not supported.
+- **After the first world is saved with the field, roll back only by redeploying a binary that has the Phase 2 readers, never an older one.** A binary older than Phase 2 still reads and saves world drafts and versions that carry the field, because its world character schema accepts unknown fields, so no read error warns the operator first. Two things break quietly after the rollback. The owner's System Archive export fails: the older world roster schema is strict and has no `pointOfViewEligible`. A campaign created from such a world copies the roster entry, key included, into its character snapshot, whose older System Archive schema is also strict, so that owner's System Archive export fails too. Campaign Archive export does not validate the snapshot against a strict schema and is not affected. To go further back, restore a recovery set taken before the first save and account for later writes.
+- **Exporting and importing** a world or System Archive that carries the field is unchanged from Phase 2; a binary older than Phase 2 refuses to import a System Archive that carries the field, and importing one into a binary that has the Phase 2 readers is itself a rollback boundary for that installation.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-readers).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.
