@@ -229,13 +229,14 @@
               <div data-campaign-section-body="story">
               <div class="campaign-panel-fields campaign-controls">
                 <div hidden inert class="retired-campaign-settings"><label>Text provider profile<select id="campaignTextProvider" form="campaignForm" disabled><option value="">Use default text provider</option></select></label>
-                <label title="Action preserves RPG mechanics. Story Direction continues the narrative without turn classification.">
-                  Turn input style
+                <label title="Game uses Action turns, stats and Game trackers. Storyteller continues the story from your directions; stats and Game trackers are kept but not used.">
+                  Play Mode
                   <select id="campaignTurnControlStyle" form="campaignForm" disabled>
-                    <option value="flexible_action" selected>Action</option>
-                    <option value="flexible_scene">Story Direction</option>
+                    <option value="flexible_action" selected>Game</option>
+                    <option value="flexible_scene">Storyteller</option>
                   </select>
                 </label>
+                <p id="campaignPlayModeNote" class="field-note"></p>
                 <label title="Sets the requested narration size for each new story turn. The provider maximum output remains a separate safety ceiling.">
                   Default story response length
                   <select id="campaignStoryLengthProfile" form="campaignForm" disabled>
@@ -713,10 +714,10 @@
       <label>Display name<input id="nexusUserProfileDisplayName" maxlength="120" autocomplete="off" required></label>
       <label class="nexus-profile-option"><input id="nexusUserProfileAutoSubmitChoices" type="checkbox"><span>Auto-submit story turns when selecting a choice</span></label>
       <label class="nexus-profile-option"><input id="nexusUserProfileContinuousReading" type="checkbox"><span>Show the story continuously on one page</span></label>
-      <label>Default turn input style for new campaigns
+      <label>Default Play Mode for new campaigns
         <select id="nexusUserProfileDefaultTurnControlStyle">
-          <option value="flexible_action" selected>Action</option>
-          <option value="flexible_scene">Story Direction</option>
+          <option value="flexible_action" selected>Game</option>
+          <option value="flexible_scene">Storyteller</option>
         </select>
       </label>
       <p id="nexusUserProfileStatus" class="status hidden" role="status" aria-live="polite"></p>
@@ -1006,12 +1007,12 @@
       </section>
       <details id="createCampaignAdvanced" class="campaign-create-advanced">
         <summary>Advanced settings</summary>
-        <label>Turn input style
+        <label>Play Mode
           <select id="newCampaignTurnControlStyle">
-            <option value="flexible_action">Action</option>
-            <option value="flexible_scene">Story Direction</option>
+            <option value="flexible_action">Game</option>
+            <option value="flexible_scene">Storyteller</option>
           </select>
-          <span class="field-note">Action preserves RPG mechanics. Story Direction continues the narrative from your directions and choices.</span>
+          <span class="field-note">Game uses Action turns, stats and Game trackers. Storyteller continues the story from your directions; stats and Game trackers are kept but not used.</span>
         </label>
       </details>
       <div id="createCampaignStatus" class="status error" role="alert" hidden></div>

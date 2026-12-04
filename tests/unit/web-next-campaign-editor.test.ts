@@ -5,6 +5,8 @@ import { campaignApi, CampaignEditorApiError, loadCampaign } from "../../apps/we
 import * as campaignEditorPageModule from "../../apps/web-next/src/campaign-editor-page.js";
 import { mountCampaignEditorPage } from "../../apps/web-next/src/campaign-editor-page.js";
 import { CAMPAIGN_SECTIONS, campaignEditorPath, campaignRouteFromPath, campaignStateInspectorMarkup, escapeCampaignText, firstNarrationSentence, narrationCorrectionDialogMarkup, withCampaignActionState } from "../../apps/web-next/src/campaign-editor-model.js";
+import { mountCampaignSettings } from "../../apps/web-next/src/settings/campaign-editor.js";
+import { PLAY_MODE_LOCKED_NOTE } from "../../packages/client-core/src/play-mode.js";
 import { storyPlayerPath } from "../../apps/web-next/src/story-route.js";
 import { DEDICATED_CHUNKED_AUDIT, TEXT_FALLBACK_LEGACY_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
 
@@ -919,5 +921,111 @@ describe("web-next campaign parity inventory", () => {
     expect(source).toContain('await monitorAndRefreshChronicle(queued.jobId, "Chronicle rebuild")');
     expect(source).toContain('await monitorAndRefreshChronicle(queued.jobId, "Semantic Retrieval reindex")');
     expect(source).toContain('campaignApi.get<JsonRecord>(campaign.id,"/memory/metrics",controller.signal)');
+  });
+});
+
+describe("web-next campaign settings Play Mode", () => {
+  const base = {
+    id: "0c1b2a3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", title: "Glass Harbor", status: "active", activeTurnNumber: 1,
+    worldId: "world-1", worldTitle: "World", worldVersionId: "version-1", worldVersionNumber: 1,
+    latestWorldVersionNumber: 1, worldUpdateAvailable: false, selectedCharacterName: null,
+    textProviderProfileId: null, imageProviderProfileId: null, turnControlStyle: "action_only",
+    storyLengthProfile: "standard", storyContextBudgetTokens: 64000
+  };
+
+  function installFormData(): void {
+    vi.stubGlobal("FormData", class {
+      readonly values: Array<[string, string]>;
+      constructor(form: HTMLFormElement) {
+        this.values = [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input[name], select[name], textarea[name]")]
+          .map((control) => [control.name, control.value] as [string, string]);
+      }
+      entries(): IterableIterator<[string, string]> { return this.values[Symbol.iterator](); }
+    });
+  }
+
+  async function mountStory(campaign: typeof base, patch: (body: unknown) => Response = () => new Response("{}", { status: 200 })) {
+    const { document } = parseHTML("<body><div id=app></div></body>");
+    const host = document.querySelector<HTMLElement>("#app")!;
+    const patches: unknown[] = [];
+    const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (url === `/api/v1/campaigns/${campaign.id}` && init.method === "PATCH") { patches.push(JSON.parse(String(init.body))); return patch(patches.at(-1)); }
+      if (url === `/api/v1/campaigns/${campaign.id}/state`) return new Response(JSON.stringify({ revision: 4 }), { status: 200 });
+      return new Response("{}", { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    installFormData();
+    const win = document.defaultView!;
+    Object.defineProperty(win, "location", { configurable: true, value: { href: "http://localhost/app/settings?section=campaign" } });
+    Object.defineProperty(win.HTMLSelectElement.prototype, "value", {
+      configurable: true,
+      get(this: HTMLSelectElement) {
+        const options = [...this.querySelectorAll("option")];
+        return (options.find((option) => option.hasAttribute("selected")) ?? options[0])?.getAttribute("value") ?? "";
+      },
+      set(this: HTMLSelectElement, value: string) {
+        for (const option of this.querySelectorAll("option")) {
+          if (option.getAttribute("value") === value) option.setAttribute("selected", ""); else option.removeAttribute("selected");
+        }
+      }
+    });
+    vi.stubGlobal("Option", function Option(label: string, value: string) {
+      const option = document.createElement("option");
+      option.textContent = label; option.setAttribute("value", value);
+      return option;
+    });
+    mountCampaignSettings(host, [campaign] as never, campaign.id, async () => [campaign] as never);
+    await vi.waitFor(() => expect(host.querySelector("select[name=turnControlStyle]"), host.textContent ?? "").toBeTruthy());
+    return { host, win, patches };
+  }
+
+  it("renders the Play Mode field with the locked note when the campaign has turns", async () => {
+    const { host } = await mountStory(base);
+    const select = host.querySelector<HTMLSelectElement>("select[name=turnControlStyle]")!;
+    expect(select.closest("label")?.textContent).toContain("Play Mode");
+    const options = [...select.querySelectorAll("option")].map((option) => [option.getAttribute("value"), option.textContent, option.hasAttribute("disabled")]);
+    expect(options).toEqual([
+      ["action_only", "Game — Action only", false],
+      ["flexible_action", "Game — Flexible", false],
+      ["flexible_scene", "Storyteller", true]
+    ]);
+    expect(host.querySelector("[data-play-mode-locked]")?.textContent).toBe(PLAY_MODE_LOCKED_NOTE);
+  });
+
+  it("shows no locked note before the first turn", async () => {
+    const { host } = await mountStory({ ...base, activeTurnNumber: 0 });
+    expect(host.querySelector("[data-play-mode-locked]")).toBeNull();
+    expect(host.querySelector("select[name=turnControlStyle] option[value=flexible_scene]")?.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("sends action_only → flexible_action after turn 1", async () => {
+    const { host, win, patches } = await mountStory(base);
+    const select = host.querySelector<HTMLSelectElement>("select[name=turnControlStyle]")!;
+    select.value = "flexible_action";
+    select.dispatchEvent(new win.Event("change", { bubbles: true }));
+    const form = select.closest("form")! as HTMLFormElement;
+    form.reportValidity = () => true;
+    form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toMatchObject({ turnControlStyle: "flexible_action", expectedTurnControlStyle: "action_only", expectedActiveTurnNumber: 1, expectedStateRevision: 4 });
+  });
+
+  it("shows the lock message and reloads the campaign when the server answers play_mode_locked", async () => {
+    let turns = 0;
+    const campaign = { ...base, activeTurnNumber: 0, turnControlStyle: "flexible_action" };
+    const { host, win, patches } = await mountStory(campaign, () => new Response(JSON.stringify({ message: PLAY_MODE_LOCKED_NOTE }), { status: 409 }));
+    turns += 1;
+    const reloaded = { ...campaign, activeTurnNumber: turns, turnControlStyle: "flexible_action" };
+    const select = host.querySelector<HTMLSelectElement>("select[name=turnControlStyle]")!;
+    const form = select.closest("form")! as HTMLFormElement;
+    form.reportValidity = () => true;
+    Object.assign(campaign, reloaded);
+    select.value = "flexible_scene";
+    select.dispatchEvent(new win.Event("change", { bubbles: true }));
+    form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(patches).toHaveLength(1));
+    await vi.waitFor(() => expect(host.querySelector("[data-play-mode-locked]")).toBeTruthy());
+    expect(host.textContent).toContain(PLAY_MODE_LOCKED_NOTE);
+    expect(host.querySelector("select[name=turnControlStyle] option[value=flexible_scene]")?.hasAttribute("disabled")).toBe(true);
   });
 });

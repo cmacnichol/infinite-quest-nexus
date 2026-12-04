@@ -15,6 +15,14 @@ export {
 export type {
   StoryContextBudgetTokens
 } from "./story-context-budget.js";
+export {
+  PLAY_MODE_DEFAULT_FIELD_LABEL,
+  PLAY_MODE_FIELD_LABEL,
+  PLAY_MODE_LOCKED_NOTE,
+  PLAY_MODE_NOTE,
+  playModeOptions
+} from "./play-mode.js";
+export type { PlayModeOption } from "./play-mode.js";
 export type { Immutable, Store } from "./store.js";
 export {
   CampaignProjectionProtocolError,

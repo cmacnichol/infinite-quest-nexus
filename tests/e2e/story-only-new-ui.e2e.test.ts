@@ -175,7 +175,7 @@ test("new UI saves Story Direction without Auto", async ({ page }, testInfo) => 
   const renderer = await page.locator(".app-shell").getAttribute("data-ui-implementation") ?? "native";
   const form = page.locator("#story form");
   await expect(form).toBeVisible();
-  await expect(form.locator('select[name="turnControlStyle"] option')).toHaveCount(2);
+  await expect(form.locator('select[name="turnControlStyle"] option')).toHaveCount(3);
   await expect(form.locator('select[name="turnControlStyle"]')).toHaveValue(/flexible_(action|scene)/);
   await form.locator('select[name="turnControlStyle"]').selectOption("flexible_scene");
   await form.locator('button[type="submit"]').click();

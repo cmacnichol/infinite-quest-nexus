@@ -1,6 +1,7 @@
 import { campaignEmbeddingConfigSchema, illustrationConfigResponseSchema, illustrationConfigSchema, type CampaignSummary } from "@infinite-quest/contracts";
 import { createStoryMemoryApi } from "@infinite-quest/client-web";
-import { campaignApi, createCampaignSettingsScope, type CampaignSettingsContext } from "../campaign-editor-api";
+import { PLAY_MODE_LOCKED_NOTE } from "@infinite-quest/client-core";
+import { campaignApi, CampaignEditorApiError, createCampaignSettingsScope, type CampaignSettingsContext } from "../campaign-editor-api";
 import { chronicleEmbeddingConfigPayload, chronicleFields, embeddingProviderOptions, illustrationFields, illustrationPayload, providerOptions, storyBehaviorFields, storyMemorySettingsMarkup, storyMemoryGuidance } from "./campaign-fields";
 import { createOwnerSettingsApis } from "./owner-settings-api";
 import { safeSettingsReturn } from "./sections";
@@ -23,6 +24,7 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
   const owner = createOwnerSettingsApis();
   const dirty = new Set<HTMLFormElement>();
   let selected = "";
+  let playModeNotice = "";
   const picker = doc.createElement("select");
   picker.setAttribute("aria-label", "Campaign");
   picker.append(new Option("Choose a campaign", ""));
@@ -118,7 +120,8 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
           const form = container.querySelector("form")!;
           form.append(status);
           if (win.location.hash === "#" + container.id) container.scrollIntoView();
-          status.textContent = "";
+          status.textContent = name === "Story behavior" ? playModeNotice : "";
+          if (name === "Story behavior") playModeNotice = "";
           const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
           baseline = valuesOf(form);
           let busy = false;
@@ -194,15 +197,23 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
       if (!Number.isSafeInteger(state.revision) || state.revision < 0) throw new Error("Reload the campaign state.");
       container.innerHTML = sectionForm("Story behavior", storyBehaviorFields(campaign,[],false), "Save story behavior");
       const help = doc.createElement("p");
-      help.textContent = "User Profile sets the turn input style for new campaigns. This campaign keeps its own saved style. The text provider limits the usable Story context.";
+      help.textContent = "User Profile sets the default Play Mode for new campaigns. This campaign keeps its own saved Play Mode. The text provider limits the usable Story context.";
       container.querySelector("h3")!.after(help);
       return async values => {
         const payload: Record<string,unknown> = {};
-        const style = values.turnControlStyle === "flexible_action" && campaign.turnControlStyle === "action_only" ? "action_only" : values.turnControlStyle;
+        const style = values.turnControlStyle!;
         if (style !== campaign.turnControlStyle) Object.assign(payload, {turnControlStyle:style, expectedTurnControlStyle:campaign.turnControlStyle, expectedActiveTurnNumber:campaign.activeTurnNumber, expectedStateRevision:state.revision});
         if (values.storyLengthProfile !== campaign.storyLengthProfile) payload.storyLengthProfile = values.storyLengthProfile;
         if (Number(values.storyContextBudgetTokens) !== campaign.storyContextBudgetTokens) payload.storyContextBudgetTokens = Number(values.storyContextBudgetTokens);
-        await campaignApi.saveSettings(id,"behavior",payload,signal);
+        try {
+          await campaignApi.saveSettings(id,"behavior",payload,signal);
+        } catch (error) {
+          if (error instanceof CampaignEditorApiError && error.status === 409 && error.message === PLAY_MODE_LOCKED_NOTE && ctx.current()) {
+            playModeNotice = error.message;
+            void choose(id);
+          }
+          throw error;
+        }
         if (ctx.current()) Object.assign(campaign,{turnControlStyle:style, storyLengthProfile:values.storyLengthProfile, storyContextBudgetTokens:Number(values.storyContextBudgetTokens)});
         return "Story behavior saved.";
       };

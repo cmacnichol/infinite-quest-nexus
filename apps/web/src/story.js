@@ -2,6 +2,7 @@
    Infinite Quest — Story Player
    ═══════════════════════════════════════════════════════════════ */
 import { browserDeviceStorage } from "@infinite-quest/client-web";
+import { renderPlayModeSelect } from "./play-mode-select.js";
 import { mountLegacyDeviceProfile } from "../../shared-ui/profile/legacy-device-profile.js";
 import { createStoryActivityView, safeActivityDiagnostic } from "./story-activity.js";
 import { branchCampaignFromTurn } from "./story-routing.js";
@@ -4911,7 +4912,7 @@ function openUserProfile() {
   if (nameInput) nameInput.value = state.user?.displayName || "Initial Owner";
   if (cbSubmit) cbSubmit.checked = state.user?.settings?.autoSubmitTurnChoices !== false;
   if (cbContinuous) cbContinuous.checked = Boolean(state.user?.settings?.continuousReading);
-  if (defaultTurnStyle) defaultTurnStyle.value = state.user?.settings?.defaultTurnControlStyle === "flexible_scene" ? "flexible_scene" : "flexible_action";
+  if (defaultTurnStyle) renderPlayModeSelect(defaultTurnStyle, { current: null, includeActionOnly: false, value: state.user?.settings?.defaultTurnControlStyle === "flexible_scene" ? "flexible_scene" : "flexible_action" });
   const readerPreferences = normalizeReaderPreferences(state.user?.settings?.readerPreferences);
   setReaderPreferenceControls(readerPreferences);
   applyReaderPreferences(readerPreferences);

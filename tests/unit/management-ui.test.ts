@@ -2,6 +2,8 @@ import { writeCampaignSettings } from "../../packages/client-web/src/campaign-se
 import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
+import { renderPlayModeSelect } from "../../apps/web/src/play-mode-select.js";
+import { PLAY_MODE_LOCKED_NOTE } from "../../packages/client-core/src/play-mode.js";
 import { createLegacySectionLoader } from "../../apps/web/src/legacy-section-loader.js";
 
 const storyHtml = readFileSync("apps/web/public/story.html", "utf8");
@@ -39,7 +41,8 @@ function managementFunctionWithBindings<T extends (...args: never[]) => unknown>
 }
 
 function managementFunctions<T extends Record<string, (...args: never[]) => unknown>>(names: string[], bindings: Record<string, unknown>): T {
-  const sources = names.map((name) => {
+  // Play Mode rendering is shared by every campaign selection, so its helpers are always available.
+  const sources = [...names, "campaignTurnControlStyle", "renderCampaignPlayMode"].map((name) => {
     const start = splitEditorFunctions.indexOf(`function ${name}(`);
     const definitionStart = splitEditorFunctions.slice(start - 6, start) === "async " ? start - 6 : start;
     const nextFunction = /\n(?:async )?function /.exec(splitEditorFunctions.slice(start + 1));
@@ -71,6 +74,8 @@ function managementFunctions<T extends Record<string, (...args: never[]) => unkn
       "embeddingDocumentPrefix", "embeddingQueryPrefix", "embeddingBatchSize", "budgetTokens", "compression", "memoryQuery"
     ],
     renderCampaignStoryMemorySettings: vi.fn(),
+    renderPlayModeSelect,
+    PLAY_MODE_LOCKED_NOTE,
     ...bindings
   };
   const bindingNames = Object.keys(resolvedBindings);
@@ -1696,8 +1701,8 @@ describe("Nexus management UI contracts", () => {
     expect(managementHtml).toContain('id="campaignStoryLengthProfile"');
     expect(managementHtml).toContain('id="campaignTurnControlStyle"');
     expect(managementHtml).toContain('id="newCampaignTurnControlStyle"');
-    expect(managementHtml).toContain('value="flexible_action" selected>Action');
-    expect(managementHtml).toContain('value="flexible_scene">Story Direction');
+    expect(managementHtml).toContain('value="flexible_action" selected>Game');
+    expect(managementHtml).toContain('value="flexible_scene">Storyteller');
     expect(managementHtml).toContain('value="brief">Brief — 250–450 words');
     expect(managementHtml).toContain('value="extended">Extended — 1,200–2,000 words');
     expect(managementHtml).toContain('data-campaign-settings-group="story"');

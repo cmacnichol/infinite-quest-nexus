@@ -178,16 +178,18 @@ test("campaign management routes retain operations and direct full configuration
 test("fences changes to the original turn style, turn number and state revision and preserves a conflicted draft",async({page})=>{
   const {writes} = await setup(page);
   await page.goto(url(a));
-  const style = page.getByRole("combobox",{name:"Turn input style",exact:true});
-  await style.selectOption("flexible_scene");
-  await page.getByRole("button",{name:"Save story behavior"}).click();
-  await expect.poll(()=>writes.length).toBe(1);
-  expect(writes[0]?.body).toEqual({turnControlStyle:"flexible_scene",expectedTurnControlStyle:"action_only",expectedActiveTurnNumber:1,expectedStateRevision:4});
-  await page.route("**/campaigns/"+a,route=>route.fulfill({status:409,json:{message:"Campaign changed."}}));
+  const style = page.getByRole("combobox",{name:"Play Mode",exact:true});
+  await expect(page.locator("[data-play-mode-locked]")).toHaveText("Play Mode can't change after the first turn. Action only and Flexible can still be switched.");
+  await expect(style.locator("option[value=flexible_scene]")).toHaveAttribute("disabled","");
   await style.selectOption("flexible_action");
   await page.getByRole("button",{name:"Save story behavior"}).click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0]?.body).toEqual({turnControlStyle:"flexible_action",expectedTurnControlStyle:"action_only",expectedActiveTurnNumber:1,expectedStateRevision:4});
+  await page.route("**/campaigns/"+a,route=>route.fulfill({status:409,json:{message:"Campaign changed."}}));
+  await style.selectOption("action_only");
+  await page.getByRole("button",{name:"Save story behavior"}).click();
   await expect(page.getByRole("status").filter({hasText:"Campaign changed"})).toBeVisible();
-  await expect(style).toHaveValue("flexible_action");
+  await expect(style).toHaveValue("action_only");
 });
 
 test("saves Chronicle retrieval independently and reports the queued indexing job", async ({page}) => {
