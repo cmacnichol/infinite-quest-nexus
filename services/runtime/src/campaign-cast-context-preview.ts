@@ -111,7 +111,9 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
             : frozenJob ? { prepareSystemPrompt: operationPrompt => { const plan = deriveCampaignTextExecutionPlan(frozenJob, operationPrompt); return { systemPrompt: operationPrompt, ...(plan ? { textExecutionPlan: plan } : {}) }; },
               serializeRequest: (request, plan) => serializeFrozenCampaignRequest(provider, frozenJob, "story_continuity_review", request, plan) } : {})
         }) : undefined,
-        reviewer ? reviewer.effectiveContextWindowTokens - reviewer.effectiveOutputTokens : inputLimit, policy.contextProtocol);
+        reviewer ? reviewer.effectiveContextWindowTokens - reviewer.effectiveOutputTokens : inputLimit, policy.contextProtocol,
+        // A Storyteller campaign now freezes story-only-v2, so its preview drops trackers like the real turn.
+        campaign.turn_control_style === "flexible_scene");
       return plan.castExplanation ? castContextExplanationSchema.parse({ ...plan.castExplanation, note: "Estimate using configured limits and locally available route settings. Final provider routing, verified output format, action assessment, and new story state may change selection." }) : disabled("No character context was selected.");
     } catch (error) {
       if (error instanceof Error && error.name === "ContextBudgetError") return disabled("The current story authority exceeds the available context budget.");

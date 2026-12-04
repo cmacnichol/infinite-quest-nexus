@@ -1888,6 +1888,49 @@ integration("World Library and campaign version integration", () => {
       .toMatchObject({ rows: campaignBefore.rows });
   });
 
+  it("Organize sends no game data for a Storyteller campaign and leaves stored stats, triggers and trackers unchanged", async () => {
+    const world = await publishedWorld("Organizer Storyteller");
+    const ownerUserId = await initialOwnerId(pool);
+    const stats = [{ id: "strength", name: "SENTINEL_STAT_STRENGTH_17", value: 17 }];
+    const triggers = [{ id: "ambush", label: "SENTINEL_TRIGGER_AMBUSH", timing: "before", condition: "SENTINEL_TRIGGER_AMBUSH", effect: "x" }];
+    const trackers = [{ id: "west-door", name: "west door", value: "closed", rules: "SENTINEL_TRACKER_WEST_DOOR" }];
+    const sent: string[] = [];
+    const providers = {
+      resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
+      execution: { text: async () => ({ execute: async (request: { input: string }) => {
+        sent.push(request.input);
+        return { content: JSON.stringify({ candidate: characterProfileSchema.parse({}), evidence: [], unassignedText: [], conflicts: [], warnings: [] }),
+          responseId: "response", finishReason: "stop", outputLimited: false, modelInstanceId: "model",
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {} };
+      } }) },
+      prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
+      promptTools: { content: () => "Organize supplied character facts." }
+    } as never;
+    const stored = async (campaignId: string) => (await pool.query(
+      "SELECT rpg_stats, default_triggers, trackers FROM campaign_state WHERE campaign_id = $1 AND owner_user_id = $2", [campaignId, ownerUserId])).rows;
+    for (const [style, sendsGameData] of [["flexible_scene", false], ["action_only", true]] as const) {
+      const campaign = await createCampaign(pool, campaignCreateSchema.parse({
+        title: `Organizer ${style} ${crypto.randomUUID()}`, worldVersionId: world.version.worldVersionId, selectedCharacterId: "character-one"
+      }));
+      await pool.query("UPDATE campaigns SET turn_control_style = $2 WHERE id = $1 AND owner_user_id = $3", [campaign.id, style, ownerUserId]);
+      await pool.query("UPDATE campaign_state SET rpg_stats = $2::jsonb, default_triggers = $3::jsonb, trackers = $4::jsonb WHERE campaign_id = $1 AND owner_user_id = $5",
+        [campaign.id, JSON.stringify(stats), JSON.stringify(triggers), JSON.stringify(trackers), ownerUserId]);
+      const before = await stored(campaign.id);
+      const revision = (await pool.query<{ character_profile_revision: number }>(
+        "SELECT character_profile_revision FROM campaigns WHERE id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId])).rows[0]!.character_profile_revision;
+      sent.length = 0;
+      await organizeCampaignCharacterProfileForOwner(pool, ownerUserId, campaign.id, { expectedRevision: revision, character: {
+        id: "character-one", name: "Character One", characterText: "Character One wears a blue coat.", campaignUse: "playable",
+        startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } }, providers);
+      expect(sent).toHaveLength(1);
+      for (const sentinel of ["SENTINEL_STAT_STRENGTH_17", "SENTINEL_TRIGGER_AMBUSH", "SENTINEL_TRACKER_WEST_DOOR"]) {
+        expect(sent[0]!.includes(sentinel), `${style} ${sentinel}`).toBe(sendsGameData);
+      }
+      expect(await stored(campaign.id)).toEqual(before);
+      expect(before).toEqual([{ rpg_stats: stats, default_triggers: triggers, trackers }]);
+    }
+  });
+
   it("keeps organizer previews local and records the reviewed protocol after a conflicting campaign edit is reapplied", async ({ onTestFinished }) => {
     const title = `Synthetic Organizer Save ${crypto.randomUUID()}`;
     const authored = worldContentSchema.parse({

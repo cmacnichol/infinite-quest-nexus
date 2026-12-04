@@ -274,6 +274,34 @@ integration("Story Direction composed PostgreSQL generation", () => {
     }));
   }, 60_000);
 
+  it("a Storyteller turn's recorded provider request contains no game data", async () => {
+    const imported = await campaign();
+    const sentinels = ["SENTINEL_STAT_STRENGTH_17", "SENTINEL_TRIGGER_AMBUSH", "SENTINEL_PENDING_EVENT_FLOOD", "SENTINEL_TRACKER_WEST_DOOR"];
+    await pool.query(
+      `UPDATE campaign_state SET rpg_stats=$2::jsonb,event_triggers=$3::jsonb,pending_event_triggers=$4::jsonb,default_triggers=$5::jsonb,trackers=$6::jsonb
+        WHERE campaign_id=$1 AND owner_user_id=$7`,
+      [imported.campaignId,
+        JSON.stringify([{ id: "strength", name: "SENTINEL_STAT_STRENGTH_17", value: 17 }]),
+        JSON.stringify([{ id: "ambush", label: "SENTINEL_TRIGGER_AMBUSH", timing: "before", condition: "SENTINEL_TRIGGER_AMBUSH", effect: "A bell waits.", addTextAfter: false, triggeredCount: 0, lastTriggeredTurn: null, lastTriggeredAt: null }]),
+        JSON.stringify([{ id: "flood", sourceTriggerId: "ambush", name: "SENTINEL_PENDING_EVENT_FLOOD", timing: "before", condition: "", effect: "", instructions: "SENTINEL_PENDING_EVENT_FLOOD", reason: "awaiting fiction", sourceTurn: 1 }]),
+        JSON.stringify([{ id: "default", label: "SENTINEL_TRIGGER_AMBUSH", timing: "before", condition: "SENTINEL_TRIGGER_AMBUSH", effect: "x" }]),
+        JSON.stringify([{ id: "west-door", name: "west door", value: "closed", rules: "SENTINEL_TRACKER_WEST_DOOR" }]), ownerUserId]
+    );
+    const queued = await enqueueStoryOnly(imported.campaignId);
+    const repository = createPostgresGenerationExecutionRepository(pool);
+    const claim = await repository.claimNext({ workerId: "story-only-game-data-worker", leaseSeconds: 30 });
+    expect(claim?.jobId).toBe(queued.id);
+    const operations: string[] = [];
+    const requests: string[] = [];
+    const executor = createGenerationExecutor({ pool, repository, collaborators: collaborators(operations, requests, { count: 0 }) });
+    await expect(executor.execute({ workerId: "story-only-game-data-worker", leaseSeconds: 30, claim: claim! })).resolves.toBe(true);
+    expect(operations).toEqual(["story_generation"]);
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) for (const sentinel of sentinels) expect(request).not.toContain(sentinel);
+    const persisted = await pool.query<{ text: string }>("SELECT to_jsonb(generation_jobs)::text AS text FROM generation_jobs WHERE id=$1", [queued.id]);
+    for (const sentinel of sentinels) expect(persisted.rows[0]!.text).not.toContain(sentinel);
+  }, 60_000);
+
   it("ignores malformed tracker_updates under story-only-v2", async () => {
     const imported = await campaign();
     await seedDoorTracker(imported.campaignId);

@@ -1012,3 +1012,22 @@ describe("layered generation context planner", () => {
     expect(first.contextPlan.serializedRequest).toBe(serializeProviderRequest({ ...plannerProvider() as any, baseUrl: "" }, { systemPrompt: "System", input: first.storyInput }).body);
   }, 30_000);
 });
+
+describe("Storyteller trackers", () => {
+  const plan = (trackersInactive?: boolean) => {
+    const context: any = plannerContext({ name: "Mira", profile: null });
+    context.authority.currentContinuity.trackers = [{ id: "west-door", name: "west door", value: "closed", rules: "SENTINEL_TRACKER_WEST_DOOR" }];
+    context.authority.worldCanon = { title: "World", trackers: [{ name: "alarm", value: "quiet" }] };
+    return planGenerationPromptContext(context, plannerProvider(), "System", "Continue", [], { profile: "brief", minWords: 100, maxWords: 120 },
+      "scene", 32_000, 31_900, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"), undefined, undefined, undefined, undefined, trackersInactive);
+  };
+  it("the planner drops trackers when trackersInactive", () => {
+    expect(plan().promptContext.currentContinuity.trackers).toEqual([{ id: "west-door", name: "west door", value: "closed", rules: "SENTINEL_TRACKER_WEST_DOOR" }]);
+    expect(plan(false).storyInput).toContain("SENTINEL_TRACKER_WEST_DOOR");
+    const inactive = plan(true);
+    expect(inactive.promptContext.currentContinuity).not.toHaveProperty("trackers");
+    expect(JSON.stringify(inactive.promptContext)).not.toContain("trackers");
+    expect(inactive.storyInput).not.toContain("SENTINEL_TRACKER_WEST_DOOR");
+    expect(inactive.contextPlan.serializedRequest).not.toContain("SENTINEL_TRACKER_WEST_DOOR");
+  });
+});

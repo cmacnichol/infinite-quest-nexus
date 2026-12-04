@@ -40,7 +40,7 @@ import {
   PromptSnapshot,
   PromptTemplateKey
 } from "../../../packages/contracts/src/prompt-library.js";
-import { generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema } from "../../../packages/contracts/src/campaign-generation-policy.js";
+import { generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema, storytellerTrackersInactive } from "../../../packages/contracts/src/campaign-generation-policy.js";
 import { effectiveProviderConfigurationFingerprint, isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
 import { renderPromptTemplate } from "../../../packages/contracts/src/prompt-library.js";
 import {
@@ -1056,7 +1056,7 @@ function preparedRequestForResult(
   return { body, payloadHash: sha256(body) };
 }
 
-function choiceRepairPreparedRequest(
+export function choiceRepairPreparedRequest(
   provider: GenerationTextProvider,
   job: GenerationExecutionPayload,
   systemPrompt: string,
@@ -2873,7 +2873,8 @@ async function executeLoadedGeneration(
           planningReviewerRoute
             ? planningReviewerRoute.effectiveContextWindowTokens - planningReviewerRoute.effectiveOutputTokens
             : undefined,
-          frozenStoryMemoryPolicySnapshot?.contextProtocol
+          frozenStoryMemoryPolicySnapshot?.contextProtocol,
+          storytellerTrackersInactive(generationPolicy)
         );
         const reservation = {
           recentTurnIds: reservationPlan.promptContext.recentTurns?.map((turn) => turn.sourceId) ?? [],
@@ -2920,7 +2921,8 @@ async function executeLoadedGeneration(
         planningReviewerRoute
           ? planningReviewerRoute.effectiveContextWindowTokens - planningReviewerRoute.effectiveOutputTokens
           : undefined,
-        frozenStoryMemoryPolicySnapshot?.contextProtocol
+        frozenStoryMemoryPolicySnapshot?.contextProtocol,
+        storytellerTrackersInactive(generationPolicy)
       );
       promptContext = planned.promptContext;
       const { storyInput, contextPlan } = planned;
@@ -4717,7 +4719,7 @@ async function executeLoadedGeneration(
             requestTimeoutMs: reviewerRoute.routeBasis.requestTimeoutMs, configuration: {}
           } as GenerationTextProvider : provider;
           const prepared = prepareContinuityReview({ provider: reviewerProvider, manifest: finalManifest, producingRequestHash: binding.producingRequestHash,
-            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction, draft: committedStory,
+            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction, draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy),
             effectiveContextWindowTokens: reviewerRoute?.effectiveContextWindowTokens ?? effectiveContextWindow,
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerRoute ? {
@@ -4792,7 +4794,7 @@ async function executeLoadedGeneration(
             } as GenerationTextProvider;
             const fallbackPrepared = prepareContinuityReview({ provider: fallbackProvider, manifest: finalManifest,
               producingRequestHash: binding.producingRequestHash, promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction,
-              draft: committedStory, effectiveContextWindowTokens: fallbackRoute.effectiveContextWindowTokens,
+              draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy), effectiveContextWindowTokens: fallbackRoute.effectiveContextWindowTokens,
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
               bindRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).request,
               serializeRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).preparedRequest });
@@ -4921,7 +4923,7 @@ async function executeLoadedGeneration(
             let preparedRepair;
             try {
               preparedRepair = prepareContinuityRepair({ provider, manifest: finalManifest, promptSnapshot: frozenPromptEnvelope,
-                direction: safeAction, rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, findings: checkpoint.result.findings,
+                direction: safeAction, rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, trackersInactive: storytellerTrackersInactive(generationPolicy), findings: checkpoint.result.findings,
                 effectiveContextWindowTokens: effectiveContextWindow,
                 encodingContract: storyOutputEncodingContract(frozenStorySchemaVersion(job)),
                 writerSystemPrompt: composedWriterSystemPrompt,
