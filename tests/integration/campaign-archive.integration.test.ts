@@ -444,7 +444,7 @@ integration("campaign archive export", () => {
             embedding_model,embedding_dimensions,embedding_protocol_version,embedding_provider_fingerprint,
             embedding_content_hash,embedding_updated_at)
          VALUES ($1,$2,$3,$4,$5,'chronicle-chunk-v1',0,'legacy_summary',$6,0,length($6),
-                 4,ARRAY[]::text[],ARRAY[]::text[],'[0.125,0.875]'::vector,'embedded',$7,
+                 4,ARRAY[]::text[],ARRAY[]::text[],'[0.1234567,0.7654321]'::vector,'embedded',$7,
                  'chunk-embed-v1',2,'chronicle-embedding-v1','archive-chunk-fingerprint',$8,now())`,
         [ownerUserId, campaignId, sourceWorldVersionId, memory.id, parentHash, chunkContent, provider.id, chunkContentHash]
       );
@@ -493,8 +493,8 @@ integration("campaign archive export", () => {
         for (const forbidden of [
           chunkContent,
           chunkContentHash,
-          "0.125",
-          "0.875",
+          "0.1234567",
+          "0.7654321",
           "archive-chunk-fingerprint",
           "chronicle-chunk-v1",
           "index_memory_chunks_v2",
