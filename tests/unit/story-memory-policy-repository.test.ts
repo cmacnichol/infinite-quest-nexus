@@ -7,7 +7,7 @@ describe("Story Memory new-job enrollment", () => {
       query: async () => ({ rows: [{
         capability: "r2", review_mode: "off", model: "writer", provider_type: "openai_compatible",
         base_url: "http://provider.example", context_window_tokens: 32_000, max_output_tokens: 4_096,
-        temperature: 0, request_timeout_ms: 30_000, configuration: {}
+        temperature: 0, request_timeout_ms: 30_000, configuration: {}, character_tracking: null
       }] })
     };
 
@@ -21,7 +21,7 @@ describe("Story Memory new-job enrollment", () => {
   });
 
   it("keeps V2 enrollment when the local observation decision capability is unavailable", async () => {
-    const client = { query: async () => ({ rows: [{ capability: "r2", review_mode: "off", model: "writer", provider_type: "openai_compatible", base_url: "http://provider.example", context_window_tokens: 32000, max_output_tokens: 4096, temperature: 0, request_timeout_ms: 30000, configuration: {} }] }) };
+    const client = { query: async () => ({ rows: [{ capability: "r2", review_mode: "off", model: "writer", provider_type: "openai_compatible", base_url: "http://provider.example", context_window_tokens: 32000, max_output_tokens: 4096, temperature: 0, request_timeout_ms: 30000, configuration: {}, character_tracking: null }] }) };
     const scope = { ownerUserId: "00000000-0000-4000-8000-000000000001", campaignId: "00000000-0000-4000-8000-000000000002", providerProfileId: "00000000-0000-4000-8000-000000000003", requestedModel: "" };
     for (const castEditingEnabled of [false, undefined]) {
       const policy = await resolveStoryMemoryPolicySnapshot(client as never, scope, { installedCapability: "r3", enforceEnabled: false, castContextEnabled: true, ...(castEditingEnabled === undefined ? {} : { castEditingEnabled }) });
@@ -34,7 +34,7 @@ describe("Story Memory new-job enrollment", () => {
       query: async () => ({ rows: [{
         capability: "r2", review_mode: "off", model: "writer", provider_type: "openai_compatible",
         base_url: "http://provider.example", context_window_tokens: 32_000, max_output_tokens: 4_096,
-        temperature: 0, request_timeout_ms: 30_000, configuration: {}
+        temperature: 0, request_timeout_ms: 30_000, configuration: {}, character_tracking: null
       }] })
     };
     const scope = {

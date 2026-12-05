@@ -1,8 +1,20 @@
 import { buildCastDiscoverySource } from "../../domain/src/campaign-cast-discovery.js";
 import { findCastMentions } from "../../domain/src/campaign-cast-mentions.js";
 import type { CastScope } from "../../contracts/src/campaign-cast.js";
+import { resolveCharacterTracking, type CharacterTrackingInstallation, type CharacterTrackingSetting, type EffectiveCharacterTracking } from "../../contracts/src/campaign-character-settings.js";
 import type { DatabaseClient } from "./pool.js";
 import { applyCastBatchWithClient, rebuildCastWithClient } from "./campaign-cast-repository.js";
+
+/**
+ * What a campaign's stored Character tracking level grants when a turn is committed or corrected.
+ * Without installation flags, the caller's prepared discovery admission and mention flag already carry the
+ * installation gate, so only the campaign level narrows them.
+ */
+export function campaignCharacterTracking(installation: CharacterTrackingInstallation | undefined,
+  setting: CharacterTrackingSetting | null): EffectiveCharacterTracking {
+  return resolveCharacterTracking(installation
+    ?? { castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: true, castContextEnabled: true }, setting);
+}
 
 /** Optional enrichment never prevents acceptance or correction of a turn. */
 export async function recordAcceptedTurnCastMentions(client: DatabaseClient, scope: CastScope, turnId: string,

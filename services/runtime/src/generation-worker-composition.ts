@@ -68,6 +68,7 @@ export function createGenerationExecutionCollaborators(
   return {
     ...(providers.prepareCastDiscoveryExecution ? { prepareCastDiscoveryExecution: providers.prepareCastDiscoveryExecution } : {}),
     ...(providers.castLexicalMentionsEnabled === true ? { castLexicalMentionsEnabled: true } : {}),
+    ...(providers.characterTracking ? { characterTracking: providers.characterTracking } : {}),
     memory: memory.generation,
     illustration: illustration.generation,
     prepareIllustrationTextExecution: async ({ ownerUserId, campaignId, operationPrompt }) => {

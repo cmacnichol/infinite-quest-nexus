@@ -78,13 +78,18 @@ function listModels(composition: ReturnType<typeof createApiProviderApplicationC
 
 describe("provider application composition capability cache transactions", () => {
   it.each([
-    { discovery: false, autoMatch: false }, { discovery: false, autoMatch: true },
-    { discovery: true, autoMatch: false }, { discovery: true, autoMatch: true }
-  ])("keeps discovery admission and optional lexical matching distinct: $discovery/$autoMatch", ({ discovery, autoMatch }) => {
+    { editing: true, discovery: false, autoMatch: false }, { editing: true, discovery: false, autoMatch: true },
+    { editing: true, discovery: true, autoMatch: false }, { editing: true, discovery: true, autoMatch: true },
+    { editing: false, discovery: false, autoMatch: false }
+  ])("keeps discovery admission distinct and offers mentions with editing: $editing/$discovery/$autoMatch", ({ editing, discovery, autoMatch }) => {
     const { pool } = controlledPool();
     for (const create of [createApiProviderApplicationComposition, createWorkerProviderApplicationComposition]) {
-      const graph = create(pool as never, { credentialSecret: "test-secret", transport: { fetch: vi.fn(), validateSdkEndpoint: vi.fn(), close: vi.fn() }, castDiscoveryEnabled: discovery, castAutoMatchEnabled: autoMatch });
-      expect(graph.generation.castLexicalMentionsEnabled).toBe(discovery && autoMatch);
+      const graph = create(pool as never, { credentialSecret: "test-secret", transport: { fetch: vi.fn(), validateSdkEndpoint: vi.fn(), close: vi.fn() },
+        castEditingEnabled: editing, castDiscoveryEnabled: discovery, castAutoMatchEnabled: autoMatch });
+      // Mentions are offered whenever editing is on; each campaign's Character tracking level decides at commit.
+      expect(graph.generation.castLexicalMentionsEnabled).toBe(editing);
+      expect(graph.generation.characterTracking).toEqual({ castEditingEnabled: editing, castDiscoveryEnabled: discovery,
+        castAutoMatchEnabled: autoMatch, castContextEnabled: false });
       expect(typeof graph.generation.prepareCastDiscoveryExecution).toBe(discovery ? "function" : "undefined");
       expect(pool.query).not.toHaveBeenCalled();
     }

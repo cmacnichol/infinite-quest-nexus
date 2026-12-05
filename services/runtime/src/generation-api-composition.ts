@@ -10,6 +10,7 @@ import type { PostgresGenerationCommandRepositoryDependencies, PreparedQueuedTex
 import { resolveStoryMemoryPromptSnapshot, resolveStoryPromptSnapshot } from "../../../packages/database/src/prompt-repository.js";
 import type { DatabasePool } from "../../../packages/database/src/pool.js";
 import { resolveStoryMemoryPolicySnapshot, type StoryMemoryOperatorConfig } from "../../../packages/database/src/story-memory-policy-repository.js";
+import { resolveCharacterTracking, type CharacterTrackingSetting } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { effectiveProviderConfigurationFingerprint } from "../../../packages/contracts/src/story-memory-policy.js";
 import { resolveEffectiveContextWindowTokens } from "../../../packages/story-engine/src/index.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
@@ -442,6 +443,8 @@ function createQueuedTextExecutionPreparation(
 export type ApiGenerationOperatorConfig = StoryMemoryOperatorConfig & Readonly<{
   /** Cast editing is installed. Independent of cast context and Story Memory (D33, R1c Ruling 5). */
   pointOfViewContextEnabled?: boolean;
+  /** Installation auto-match; with the other cast flags it resolves the campaign's Character tracking level. */
+  castAutoMatchEnabled?: boolean;
 }>;
 
 export function createApiGenerationApplication(
@@ -469,13 +472,22 @@ export function createApiGenerationApplication(
          castDiscoveryEnabled: resolvedOperatorConfig.castDiscoveryEnabled === true,
          historyCoverageEnabled: resolvedOperatorConfig.historyCoverageEnabled !== false
       }),
-      // R1c gate: cast editing is installed and the campaign has its Starting Character cast row. R1d replaces it.
-      usesPointOfViewContext: async (client, scope) => resolvedOperatorConfig.pointOfViewContextEnabled === true
-        && (await client.query(
-          `SELECT 1 FROM campaign_cast_characters
-            WHERE owner_user_id = $1 AND campaign_id = $2 AND origin->>'kind' = 'protagonist'`,
+      // The campaign's Character tracking level grants the Point-of-View block and it has its Starting Character cast row.
+      usesPointOfViewContext: async (client, scope) => {
+        const campaign = (await client.query<{ character_tracking: CharacterTrackingSetting | null; has_starting_character: boolean }>(
+          `SELECT campaign.character_tracking, EXISTS (SELECT 1 FROM campaign_cast_characters cast_character
+              WHERE cast_character.owner_user_id = campaign.owner_user_id AND cast_character.campaign_id = campaign.id
+                AND cast_character.origin->>'kind' = 'protagonist') AS has_starting_character
+             FROM campaigns campaign WHERE campaign.owner_user_id = $1 AND campaign.id = $2`,
           [scope.ownerUserId, scope.campaignId]
-        )).rowCount === 1,
+        )).rows[0];
+        return campaign !== undefined && campaign.has_starting_character && resolveCharacterTracking({
+          castEditingEnabled: resolvedOperatorConfig.pointOfViewContextEnabled === true,
+          castDiscoveryEnabled: resolvedOperatorConfig.castDiscoveryEnabled === true,
+          castAutoMatchEnabled: resolvedOperatorConfig.castAutoMatchEnabled === true,
+          castContextEnabled: resolvedOperatorConfig.castContextEnabled === true
+        }, campaign.character_tracking).pointOfView;
+      },
       resolveQueuedResponsePolicy: createQueuedResponsePolicyResolver(providers, nativeTextExecutionPlanAdmission),
       ...(nativeTextExecutionPlanAdmission ? createQueuedTextExecutionPreparation(pool, providers) : {}),
       readTurnReportedCosts: (ownerUserId, campaignId, turnIds) => providers.reads.getTurnCosts({
