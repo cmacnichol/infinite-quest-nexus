@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CHARACTER_TRACKING_LIMIT_COPY, campaignCreateSchema, campaignUpdateSchema, effectiveCharacterTrackingLevel,
+  CHARACTER_TRACKING_LIMIT_COPY, campaignCreateSchema, characterTrackingLimitSchema, campaignUpdateSchema, effectiveCharacterTrackingLevel,
   resolveCharacterTracking, type CharacterTrackingInstallation
 } from "../../packages/contracts/src/index.js";
 
@@ -43,11 +43,25 @@ describe("resolveCharacterTracking", () => {
     expect(resolveCharacterTracking({ ...all, castContextEnabled: false }, "track").limitedBy).toBeNull();
   });
 
-  it("track with discovery off reports discovery_disabled", () => {
+  it("track with discovery off reports discovery_disabled and keeps mentions (D24)", () => {
     for (const setting of ["track", "track_and_use"] as const) {
       expect(resolveCharacterTracking({ ...all, castDiscoveryEnabled: false, castContextEnabled: false }, setting))
-        .toMatchObject({ discovery: false, mentions: false, limitedBy: "discovery_disabled" });
+        .toMatchObject({ discovery: false, mentions: true, limitedBy: "discovery_disabled" });
     }
+    expect(effectiveCharacterTrackingLevel(resolveCharacterTracking({ ...all, castDiscoveryEnabled: false }, "track"))).toBe("track");
+  });
+
+  it("chosen levels record mentions whenever editing is on, independent of discovery and auto-match", () => {
+    const limited = { ...all, castDiscoveryEnabled: false, castAutoMatchEnabled: false };
+    expect(resolveCharacterTracking(limited, "track").mentions).toBe(true);
+    expect(resolveCharacterTracking(limited, "track_and_use").mentions).toBe(true);
+    expect(resolveCharacterTracking(limited, "off").mentions).toBe(false);
+    expect(resolveCharacterTracking(limited, null).mentions).toBe(false);
+    expect(resolveCharacterTracking({ ...all, castEditingEnabled: false }, "track").mentions).toBe(false);
+  });
+
+  it("derives the limit type from one schema", () => {
+    expect(characterTrackingLimitSchema.options).toEqual(["editing_disabled", "discovery_disabled", "context_disabled"]);
   });
 
   it("track_and_use with discovery off reports effective track_and_use and limitedBy discovery_disabled", () => {

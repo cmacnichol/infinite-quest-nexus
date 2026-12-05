@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { characterTrackingSettingSchema } from "./campaign-character-settings.js";
+import { characterTrackingLimitSchema, characterTrackingSettingSchema } from "./campaign-character-settings.js";
 import { castBoundarySchema } from "./campaign-cast.js";
 import { castDiscoveryStatusSchema } from "./campaign-cast-discovery.js";
 
@@ -21,7 +21,7 @@ export const charactersWorkspaceStatusSchema = z.object({
   characterTracking: z.object({
     setting: characterTrackingSettingSchema.nullable(),
     effective: characterTrackingSettingSchema,
-    limitedBy: z.enum(["editing_disabled", "discovery_disabled", "context_disabled"]).nullable()
+    limitedBy: characterTrackingLimitSchema.nullable()
   }).optional()
 });
 export type CharactersWorkspaceStatus = z.infer<typeof charactersWorkspaceStatusSchema>;

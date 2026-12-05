@@ -8,7 +8,8 @@ export type CharacterTrackingSetting = z.infer<typeof characterTrackingSettingSc
 export type CharacterTrackingInstallation = {
   castEditingEnabled: boolean; castDiscoveryEnabled: boolean; castAutoMatchEnabled: boolean; castContextEnabled: boolean;
 };
-export type CharacterTrackingLimit = "editing_disabled" | "discovery_disabled" | "context_disabled";
+export const characterTrackingLimitSchema = z.enum(["editing_disabled", "discovery_disabled", "context_disabled"]);
+export type CharacterTrackingLimit = z.infer<typeof characterTrackingLimitSchema>;
 export type EffectiveCharacterTracking = {
   setting: CharacterTrackingSetting | null;
   discovery: boolean; mentions: boolean; castContext: boolean; pointOfView: boolean;
@@ -24,6 +25,7 @@ export const CHARACTER_TRACKING_LIMIT_COPY: Record<CharacterTrackingLimit, strin
 /**
  * What a campaign's Character tracking setting grants under the installation flags. Every value requires editing.
  * A null setting keeps today's rules: mentions need auto-match and discovery, and the point-of-view block follows editing.
+ * A chosen level records mentions whenever editing is on, independent of installation discovery and auto-match (D24).
  */
 export function resolveCharacterTracking(
   installation: CharacterTrackingInstallation, setting: CharacterTrackingSetting | null
@@ -39,7 +41,7 @@ export function resolveCharacterTracking(
   const limitedBy: CharacterTrackingLimit | null = !editing ? "editing_disabled"
     : !installation.castDiscoveryEnabled ? "discovery_disabled"
       : useInStory && !installation.castContextEnabled ? "context_disabled" : null;
-  return { setting, discovery, mentions: discovery, castContext: useInStory && context, pointOfView: useInStory && editing, limitedBy };
+  return { setting, discovery, mentions: editing, castContext: useInStory && context, pointOfView: useInStory && editing, limitedBy };
 }
 
 /** The strongest level whose capabilities are all granted. */

@@ -189,7 +189,7 @@ integration("campaign Character tracking gates", () => {
   });
 
   it("an off campaign enqueues no discovery, records no mentions, freezes no cast context and no point-of-view marker", async () => {
-    const { scope, lastMentionedTurn } = await campaign("off");
+    const { scope, cast, lastMentionedTurn } = await campaign("off");
     const committed = await commitTurn(scope, allOn, "tracking-off");
     expect(committed.status).toBe("completed");
     expect(await discoveryJobs(scope.campaignId)).toBe(0);
@@ -199,6 +199,35 @@ integration("campaign Character tracking gates", () => {
     expect(frozen.storyMemoryPolicy).toBeDefined();
     expect(Object.hasOwn(frozen.storyMemoryPolicy, "castContext")).toBe(false);
     expect(frozen.storyMemoryPolicy.promptProtocol).toBe(STORY_MEMORY_PROMPT_PROTOCOL_VERSION);
+    const before = await cast.current(scope);
+    const mara = before.characters.find((item) => item.name === "Mara")!;
+    await cast.edit(scope, mara.id, { expectedCastRevision: before.revision, expectedBoundary: before.boundary,
+      expectedCharacterRevision: mara.revision, idempotencyKey: randomUUID(), name: "Mara", aliases: ["The Watcher"] });
+    expect((await cast.current(scope)).characters.find((item) => item.id === mara.id)!.aliases).toEqual(["The Watcher"]);
+  });
+
+  it("a chosen level records mentions while installation discovery is off (D24)", async () => {
+    const installation = { ...allOn, castDiscoveryEnabled: false, castAutoMatchEnabled: false };
+    for (const [tracking, mentioned] of [["track", true], ["track_and_use", true], [null, false], ["off", false]] as const) {
+      const { scope, lastMentionedTurn } = await campaign(tracking);
+      const committed = await commitTurn(scope, installation, `tracking-no-discovery-${tracking}`);
+      expect(committed.status).toBe("completed");
+      expect(await discoveryJobs(scope.campaignId)).toBe(0);
+      expect(await lastMentionedTurn()).toBe(mentioned ? 3 : null);
+    }
+  });
+
+  it("turn correction records mentions for a chosen level while installation discovery is off", async () => {
+    const { scope, lastMentionedTurn } = await campaign("track");
+    const active = (await pool.query<{ id: string; turn_number: number }>(
+      "SELECT t.id, t.turn_number FROM turns t JOIN campaigns c ON c.id=t.campaign_id AND t.turn_number=c.active_turn_number WHERE c.id=$1",
+      [scope.campaignId])).rows[0]!;
+    const corrected = await createPostgresTurnCorrectionRepository(pool, { memory: memoryGeneration(pool),
+      castLexicalMentionsEnabled: true, characterTracking: { ...allOn, castDiscoveryEnabled: false, castAutoMatchEnabled: false } }).correctNarration(scope,
+      { turnId: active.id, expectedActiveTurnNumber: active.turn_number, expectedCorrectionRevision: 0,
+        narration: "Mara returns to Location Gamma.", source: "user_edit" });
+    expect(corrected.ok).toBe(true);
+    expect(await lastMentionedTurn()).toBe(active.turn_number);
   });
 
   it("a track campaign records mentions with auto-match off and freezes no point-of-view marker", async () => {

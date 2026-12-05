@@ -7,13 +7,13 @@ import { applyCastBatchWithClient, rebuildCastWithClient } from "./campaign-cast
 
 /**
  * What a campaign's stored Character tracking level grants when a turn is committed or corrected.
- * Without installation flags, the caller's prepared discovery admission and mention flag already carry the
- * installation gate, so only the campaign level narrows them.
+ * The caller's mention flag is only `castEditingEnabled`; the campaign level decides through the resolver.
+ * Without installation flags nothing is granted, so a caller that forgets them fails closed.
  */
 export function campaignCharacterTracking(installation: CharacterTrackingInstallation | undefined,
   setting: CharacterTrackingSetting | null): EffectiveCharacterTracking {
   return resolveCharacterTracking(installation
-    ?? { castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: true, castContextEnabled: true }, setting);
+    ?? { castEditingEnabled: false, castDiscoveryEnabled: false, castAutoMatchEnabled: false, castContextEnabled: false }, setting);
 }
 
 /** Optional enrichment never prevents acceptance or correction of a turn. */

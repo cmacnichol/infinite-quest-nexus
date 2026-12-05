@@ -239,6 +239,7 @@ integration("campaign cast composed generation", () => {
     const requests: { operation: string; input: string; previousResponseId: unknown }[] = [];
     let operation = "";
     const collaborators: GenerationExecutionCollaborators = {
+      characterTracking: { castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: true, castContextEnabled: true },
       memory: memoryGeneration(pool, secret),
       illustration: { loadStreamingIllustrationConfig: async () => disabledIllustration,
         createProvisionalSet: async () => null, createProvisionalSegment: async () => false,

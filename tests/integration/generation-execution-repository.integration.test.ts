@@ -550,6 +550,7 @@ integration("PostgreSQL generation execution repository", () => {
         rawMetadata: {}
       },
       contextFingerprint: "canonical-fact-authorization-context",
+      characterTracking: { castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: true, castContextEnabled: true },
       contextDiagnostics: input.contextDiagnostics ?? { retrieval: { selectedMemoryCount: 0 } },
       ...(input.sentFactIds ? { sentFactIds: input.sentFactIds } : {}),
       chronicleRetrieval: DEDICATED_CHUNKED_AUDIT,
