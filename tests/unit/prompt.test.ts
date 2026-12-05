@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildStoryUserPrompt, compactStoryLengthWordRange } from "../../packages/story-engine/src/prompt.js";
+import { buildStoryMemoryUserPrompt, buildStoryUserPrompt, compactStoryLengthWordRange, projectHistoryCoverageContext } from "../../packages/story-engine/src/prompt.js";
 
 describe("compactStoryLengthWordRange", () => {
   it("caps large input limits to the compact profile limits", () => {
@@ -56,5 +56,38 @@ describe("current continuity prompt authority", () => {
 
     expect(input.authoritative_context.currentContinuity).toEqual(currentContinuity);
     expect(input.instructions.join(" ")).toContain("corrected current continuity");
+  });
+});
+
+describe("Point-of-View situation prompt authority", () => {
+  const precedence = "pointOfViewSituation is the point-of-view character's recorded situation as of turn asOfTurn. Narration after that turn, and the latest narration above all, takes precedence over it.";
+  const situation = { version: "point-of-view-situation-v1", characterId: "11111111-1111-4111-8111-111111111111", name: "Mira", asOfTurn: 4,
+    fields: [{ field: "state.location", value: "the lighthouse stair", source: "user_edit", turnNumber: 2 }] };
+
+  it("adds the exact precedence instruction only when pointOfViewSituation is present", () => {
+    for (const build of [
+      (context: unknown) => buildStoryUserPrompt(context, "Climb."),
+      (context: unknown) => buildStoryMemoryUserPrompt(context, "Climb."),
+      (context: unknown) => buildStoryMemoryUserPrompt(context, "Climb.", false, [], undefined, "scene", true)
+    ]) {
+      const marked = JSON.parse(build({ selectedCharacterId: "mira", pointOfViewSituation: situation, currentScene: null }));
+      expect(marked.instructions.filter((line: string) => line === precedence)).toHaveLength(1);
+      expect(marked.authoritative_context.pointOfViewSituation).toEqual(situation);
+      const unmarked = JSON.parse(build({ selectedCharacterId: "mira", currentScene: null }));
+      expect(unmarked.instructions).not.toContain(precedence);
+      expect(JSON.stringify(unmarked)).not.toContain("pointOfViewSituation");
+    }
+  });
+
+  it("v5 history key order places pointOfViewSituation after selectedCharacterAuthority", () => {
+    const projected = projectHistoryCoverageContext({
+      currentScene: null, chronicle: [], pointOfViewSituation: situation, cast: {}, selectedCharacterAuthority: {},
+      selectedCharacterId: "mira", worldCanon: {}, authoritativeRules: []
+    });
+    expect(Object.keys(projected)).toEqual([
+      "authoritativeRules", "worldCanon", "selectedCharacterId", "selectedCharacterAuthority", "pointOfViewSituation", "cast", "chronicle", "currentScene"
+    ]);
+    const withoutAuthority = projectHistoryCoverageContext({ currentScene: null, pointOfViewSituation: situation, selectedCharacterId: "mira" });
+    expect(Object.keys(withoutAuthority)).toEqual(["selectedCharacterId", "pointOfViewSituation", "currentScene"]);
   });
 });

@@ -279,3 +279,27 @@ it("keeps V3 legacy last-known dynamic observations with discovery off", () => {
   const result = selectCastContext({ snapshot: castGenerationSnapshotSchema.parse({ ...input, discoveryStatus: "off", trackedThroughTurn: null, coverageStartTurn: null }), contextProtocol: CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, budgetTokens: 3000, direction: "Mara", currentScene: "", openThreads: [] });
   expect(result.records[0]!.fields).toContainEqual(expect.objectContaining({ field: "state.location", value: "the gate", authority: "observation" }));
 });
+
+it("excludes the character named by pointOfViewCharacterId and keeps the Starting Character out when it is that id", () => {
+  const input = fixture();
+  const hero = { ...input.characters[0]!, id: id(2), name: "Iven", aliases: [], origin: { kind: "protagonist" as const, selectedCharacterId: null } };
+  const v1 = { ...input, characters: [...input.characters, hero] as unknown as typeof input.characters,
+    details: [...input.details, { characterId: id(2), overrides: [], observations: [] }] };
+  const v2 = { ...v1, version: "cast-context-v2" as const, details: v1.details.map((detail) => ({ ...detail, observations: [] })),
+    fiction: [id(1), id(2)].map((characterId) => ({ characterId, fields: [{ field: "story.role", value: `role of ${characterId}`, source: "authored", evidenceId: characterId }] })) };
+  for (const snapshot of [v1, v2]) {
+    const run = (pointOfViewCharacterId?: string) => selectCastContext({ snapshot: castGenerationSnapshotSchema.parse(snapshot), budgetTokens: 3000,
+      direction: "Mara meets Iven", currentScene: "", openThreads: [], ...(pointOfViewCharacterId ? { pointOfViewCharacterId } : {}) });
+    const ids = (result: ReturnType<typeof run>) => result.records.map((record) => record.characterId);
+    // Without an id the existing protagonist rule applies unchanged.
+    expect(ids(run())).toEqual([id(1)]);
+    // The Starting Character stays out when it is the Point-of-View Character.
+    expect(run(id(2))).toEqual(run());
+    // The named Point-of-View Character is excluded from ranked Supporting Characters; the Starting
+    // Character is never ranked, because the entity catalog has no campaign entry for it.
+    const other = run(id(1));
+    expect(ids(other)).toEqual([]);
+    expect(other.explanation.selected).toEqual([]);
+    expect(other.explanation.omitted.map((item) => item.characterId)).not.toContain(id(1));
+  }
+});

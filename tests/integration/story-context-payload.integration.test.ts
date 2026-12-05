@@ -1,5 +1,7 @@
 import { STORY_MEMORY_MANDATORY_CONTRACT, storyPromptCompatibilityIdentity } from "../../packages/contracts/src/story-prompt.js";
 import { createPromptRepository } from "../../packages/database/src/prompt-repository.js";
+import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
+import { POINT_OF_VIEW_SITUATION_VERSION } from "../../packages/contracts/src/campaign-cast-context.js";
 import { createApiGenerationApplication as composeGeneration } from "../../services/runtime/src/generation-api-composition.js";
 import { apiProviderGraph } from "../helpers/provider-application-fixtures.js";
 import { providerPromptProtocolVersion } from "../helpers/provider-application-fixtures.js";
@@ -530,11 +532,12 @@ integration("story context payload baseline shape", () => {
         ownerUserId]
     );
 
+    await withTransaction(pool, (client) => ensureStartingCharacterCastRow(client, { ownerUserId, campaignId: fixture.campaignId }));
     const context = await withAuthorityRead(async (client) => {
       const scope = { ownerUserId, campaignId: fixture.campaignId, worldVersionId: fixture.worldVersionId,
         operationKind: "append" as const, expectedTurnNumber: 1, query: "Ask the Sable Relay about its keeper." };
       const frozen = await resolveGenerationAuthoritySnapshot(client, { ...scope, baseIdentityVersion: "generation-base-v3" });
-      return loadPostgresChronicleGenerationAuthorityContext(client, { ...scope, expectedBaseIdentity: frozen.baseIdentity });
+      return loadPostgresChronicleGenerationAuthorityContext(client, { ...scope, expectedBaseIdentity: frozen.baseIdentity, pointOfView: { characterId: null } });
     });
     const provider = { id: providerId, providerType: "openai_compatible", model: "story-context-payload-baseline",
       contextWindowTokens: 1_048_576, maxOutputTokens: 4_096, temperature: 0, requestTimeoutMs: 1_000,
@@ -553,10 +556,78 @@ integration("story context payload baseline shape", () => {
     expect(planned.contextPlan.selected.some((block) => block.scope === "world")).toBe(true);
     expect(layerKeys.indexOf("worldReferences")).toBeGreaterThan(layerKeys.indexOf("selectedCharacterAuthority"));
     expect(layerKeys.indexOf("worldReferences")).toBeLessThan(layerKeys.indexOf("currentContinuity"));
+    expect(layerKeys.indexOf("pointOfViewSituation")).toBe(layerKeys.indexOf("selectedCharacterAuthority") + 1);
     expect(layerKeys.at(-1)).toBe("currentScene");
     expect(userContent.current_turn_input.text).toBe("Ask the Sable Relay about its keeper.");
     expect(planned.sourceManifest?.producingRequestHash).toBe(createHash("sha256").update(serialized).digest("hex"));
     expect(planned.sourceManifest?.entries.some((entry) => entry.sourcePath === "/currentScene/action")).toBe(true);
+  });
+
+  describe("Point-of-View situation", () => {
+    const precedence = "pointOfViewSituation is the point-of-view character's recorded situation as of turn asOfTurn. Narration after that turn, and the latest narration above all, takes precedence over it.";
+
+    async function startingCharacter(label: string) {
+      const fixture = await importedCampaign(label);
+      const scope = { ownerUserId, campaignId: fixture.campaignId };
+      const characterId = await withTransaction(pool, (client) => ensureStartingCharacterCastRow(client, scope));
+      const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
+      const current = await cast.current(scope);
+      await cast.edit(scope, characterId, {
+        expectedCastRevision: current.revision, expectedBoundary: current.boundary,
+        expectedCharacterRevision: current.characters.find((item) => item.id === characterId)!.revision,
+        idempotencyKey: randomUUID(), setOverrides: { "state.location": "the lighthouse stair" }
+      });
+      return { ...fixture, scope, characterId, baseTurn: current.boundary.turnNumber };
+    }
+
+    it("the serialized executor body carries pointOfViewSituation for a marked job", async () => {
+      const { campaignId, characterId, baseTurn } = await startingCharacter("pov-marked");
+      const before = requests.length;
+      const application = composeGeneration(pool, apiProviderGraph(pool, credentialSecret).generation, undefined,
+        { installedCapability: null, enforceEnabled: false, pointOfViewContextEnabled: true });
+      const job = await application.enqueueAppend({ ownerUserId, campaignId }, generationRequestSchema.parse({
+        action: "Climb toward the lantern.", providerProfileId: providerId, idempotencyKey: randomUUID(),
+        context: { budgetTokens: 1_000_000, compression: "full", recentTurns: 8 }
+      }));
+      expect(await runGenerationJob(pool, `payload-pov-${randomUUID()}`, 30, credentialSecret)).toBe(true);
+      expect(await application.getJob({ ownerUserId, jobId: job.id })).toMatchObject({ status: "completed" });
+      const captured = requests.at(before);
+      if (!captured) throw new Error("The real executor did not reach the fake provider boundary.");
+      const sent = authoritativeContext(captured);
+      const userContent = JSON.parse((captured.parsed.messages as { role: string; content: string }[]).find((message) => message.role === "user")!.content);
+
+      expect(sent.pointOfViewSituation).toEqual({
+        version: POINT_OF_VIEW_SITUATION_VERSION, characterId, name: expect.any(String), asOfTurn: baseTurn,
+        fields: [{ field: "state.location", value: "the lighthouse stair", source: "user_edit", turnNumber: baseTurn }]
+      });
+      // Story Memory off (D33): the block is sent and Supporting Character context is not.
+      expect(sent).not.toHaveProperty("cast");
+      expect(userContent.instructions).toContain(precedence);
+      expect(Object.keys(sent).indexOf("pointOfViewSituation")).toBe(Object.keys(sent).indexOf("selectedCharacterId") + 1);
+    });
+
+    it("an unmarked job sends no pointOfViewSituation or precedence instruction", async () => {
+      const { campaignId } = await startingCharacter("pov-unmarked");
+      const captured = await dispatch(campaignId, "Climb toward the lantern.");
+      expect(authoritativeContext(captured)).not.toHaveProperty("pointOfViewSituation");
+      expect(captured.body).not.toContain("pointOfViewSituation");
+    });
+
+    it("the story_system prompt preview shows the block only with cast editing and a Starting Character row", async () => {
+      const { campaignId } = await startingCharacter("pov-preview");
+      const unrowed = await importedCampaign("pov-preview-no-row");
+      await pool.query("DELETE FROM campaign_cast_characters WHERE campaign_id=$1", [unrowed.campaignId]);
+      const preview = (castEditingEnabled: boolean, id: string) => withTransaction(pool, (client) => createPromptRepository(client, { castEditingEnabled })
+        .previewPrompt({ ownerUserId, campaignId: id, key: "story_system", content: "WRITER" }));
+      const section = (view: Awaited<ReturnType<typeof preview>>) => view.sections.find((item) => item.label === "Point-of-View situation");
+
+      const shown = section(await preview(true, campaignId));
+      expect(shown?.role).toBe("input");
+      expect(shown?.content).toContain("the lighthouse stair");
+      expect(shown?.content).toContain(precedence);
+      expect(section(await preview(false, campaignId))).toBeUndefined();
+      expect(section(await preview(true, unrowed.campaignId))).toBeUndefined();
+    });
   });
 
   // These probes are intentionally red on the pinned baseline. They are

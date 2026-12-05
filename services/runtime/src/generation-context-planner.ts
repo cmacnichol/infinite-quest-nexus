@@ -11,6 +11,9 @@ import { selectWorldFictionReferences, sha256, stableStringify } from "../../../
 import type { RuntimeTextExecution as GenerationTextProvider } from "./provider-credential-transport-adapter.js";
 import { isGenerationBaseIdentityV4 } from "../../../packages/application/src/memory/generation-context.js";
 import { castContextTokenBudget, selectCastContext, type CastContextSelection } from "../../../packages/domain/src/campaign-cast-context.js";
+import { projectCastFictionText } from "../../../packages/domain/src/character-fiction-authority.js";
+import { CAST_POV_SITUATION_FIELDS } from "../../../packages/contracts/src/campaign-cast.js";
+import type { PointOfViewSituation } from "../../../packages/contracts/src/campaign-cast-context.js";
 import { reserveNewestWholeSuffix } from "../../../packages/application/src/memory/story-history-reservation.js";
 import type { ProtectedFact } from "../../../packages/application/src/memory/story-history-facts.js";
 
@@ -43,6 +46,32 @@ function fictionSafeAuthority<T>(value: T, trackersInactive = false): T {
       }
       return [[key, fictionSafeAuthority(entry, trackersInactive)]];
     })) as T;
+}
+
+/** The protected Point-of-View situation block. It sits outside the Supporting Character budget (D10). */
+const POINT_OF_VIEW_BLOCK_ID = "point-of-view-situation";
+
+/**
+ * Fiction-only provider projection of the Point-of-View situation (D16): only the schema's own keys,
+ * only situation fields, and every value through the cast fiction projection. Fields that project
+ * to nothing are dropped.
+ */
+function fictionSafePointOfViewSituation(situation: Readonly<Omit<PointOfViewSituation, "fields">> & { readonly fields: readonly PointOfViewSituation["fields"][number][] }): PointOfViewSituation {
+  const situationFields: readonly string[] = CAST_POV_SITUATION_FIELDS;
+  const fields = situation.fields.flatMap((entry) => {
+    const value = situationFields.includes(entry.field) ? projectCastFictionText(entry.value) : "";
+    return value ? [{ field: entry.field, value, source: entry.source, turnNumber: entry.turnNumber }] : [];
+  });
+  return { version: situation.version, characterId: situation.characterId,
+    name: projectCastFictionText(situation.name, 200) || "Unnamed character", asOfTurn: situation.asOfTurn, fields };
+}
+
+/** Places the block directly after the selected character's authority (or its id when no authority is sent). */
+function withPointOfViewSituation<T extends Record<string, unknown>>(context: T, situation: PointOfViewSituation | undefined): T & { pointOfViewSituation?: PointOfViewSituation } {
+  if (!situation) return context;
+  const anchor = Object.hasOwn(context, "selectedCharacterAuthority") ? "selectedCharacterAuthority" : "selectedCharacterId";
+  return Object.fromEntries(Object.entries(context).flatMap(([key, value]) => key === anchor
+    ? [[key, value], ["pointOfViewSituation", situation]] : [[key, value]])) as T & { pointOfViewSituation?: PointOfViewSituation };
 }
 
 export type PromptCandidate = Readonly<{ id: string; turnId: string | null; ordinal: number; kind: string; content: string; estimatedTokens: number; rank: number; evidenceForm?: "excerpt"; sourceHash?: string; sourceSpans?: readonly Readonly<{ start: number; end: number }>[] }>;
@@ -219,6 +248,8 @@ export function planGenerationPromptContext(
     : [];
   const withheldProtectedFactCount = historyCoverage ? (authority.protectedFacts?.length ?? 0) - protectedFactRecords.length : 0;
   const castSnapshot = isGenerationBaseIdentityV4(context.baseIdentity) ? authority.castSnapshot : undefined;
+  // Present only for a job frozen with the Point-of-View marker; an unmarked job sends unchanged bytes.
+  const pointOfViewSituation = authority.pointOfViewSituation ? fictionSafePointOfViewSituation(authority.pointOfViewSituation) : undefined;
   let castSelection: CastContextSelection | undefined;
   let castAllocatedTokens = 0;
   const layered = hasGenerationCharacterAuthority(context.baseIdentity) && policy?.recentTurnTarget === 3;
@@ -343,6 +374,8 @@ export function planGenerationPromptContext(
   const authorityRevision = sha256(stableStringify({ baseIdentity: context.baseIdentity, authority }));
   const blocks = [
     { id: "authority", revision: authorityRevision, content: stableStringify(authorityContext), protected: true, priority: 0, ordinal: 0, scope: "authority" },
+    ...(pointOfViewSituation ? [{ id: POINT_OF_VIEW_BLOCK_ID, revision: sha256(stableStringify(pointOfViewSituation)),
+      content: stableStringify(pointOfViewSituation), protected: true, priority: 0, ordinal: 0, scope: "point_of_view" }] : []),
     ...recentRecords.map((turn) => ({ id: `recent:${turn.sourceId}`, revision: context.recentTurns!.find((source) => source.turnId === turn.sourceId)!.sourceHash,
       content: stableStringify(turn), protected: false, priority: -turn.turnNumber, ordinal: turn.turnNumber, scope: "recent" })),
     ...ledgerRecords.map((entry) => ({ id: `ledger:${entry.turnId}`, revision: sha256(stableStringify(entry)),
@@ -398,7 +431,8 @@ export function planGenerationPromptContext(
       })() : {}),
       chronicle: candidates.filter((candidate) => selectedIds.has(candidate.id))
     };
-    return historyCoverage ? projectHistoryCoverageContext(sentContext) : sentContext;
+    const situatedContext = withPointOfViewSituation(sentContext, selectedIds.has(POINT_OF_VIEW_BLOCK_ID) ? pointOfViewSituation : undefined);
+    return historyCoverage ? projectHistoryCoverageContext(situatedContext) : situatedContext;
   };
   const planOptions = (planBlocks: readonly ContextBudgetBlock[]) => ({
     blocks: planBlocks,
@@ -470,18 +504,24 @@ export function planGenerationPromptContext(
   let plan;
   if (useWorldQuota || layered || castSnapshot || historyCoverage) {
     const authorityBlock = blocks[0]!;
+    const pointOfViewBlocks = blocks.filter((block) => block.scope === "point_of_view");
     let protectedPlan = measure([authorityBlock]);
+    // D10: the Supporting Character budget is set before the protected Point-of-View block is
+    // measured, so the block never reduces it.
+    if (castSnapshot) castAllocatedTokens = castContextTokenBudget(contextLimit - protectedPlan.contextTokens, requestHeadroom(protectedPlan));
+    if (pointOfViewBlocks.length) protectedPlan = measure([authorityBlock, ...pointOfViewBlocks]);
+    const fixedAuthority = [authorityBlock, ...pointOfViewBlocks];
     const castBlocks: typeof blocks = [];
     if (castSnapshot) {
-      castAllocatedTokens = castContextTokenBudget(contextLimit - protectedPlan.contextTokens, requestHeadroom(protectedPlan));
       let budgetTokens = castAllocatedTokens;
       for (;;) {
         castSelection = selectCastContext({ snapshot: castSnapshot, direction: action,
-          currentScene: authority.latestTurn?.narration ?? "", openThreads: authority.openThreads, budgetTokens, ...(frozenContextProtocol ? { contextProtocol: frozenContextProtocol } : {}) });
+          currentScene: authority.latestTurn?.narration ?? "", openThreads: authority.openThreads, budgetTokens, ...(frozenContextProtocol ? { contextProtocol: frozenContextProtocol } : {}),
+          ...(pointOfViewSituation ? { pointOfViewCharacterId: pointOfViewSituation.characterId } : {}) });
         if (!castSelection.content) break;
         const block = { id: "cast-context", revision: sha256(castSelection.content), content: castSelection.content,
           protected: false, priority: 0, ordinal: 0, scope: "cast" };
-        const trial = measure([authorityBlock, block]);
+        const trial = measure([...fixedAuthority, block]);
         const added = Math.max(trial.contextTokens - protectedPlan.contextTokens,
           requestCostDelta(trial, protectedPlan));
         if (trial.selected.some((entry) => entry.id === block.id) && added <= castAllocatedTokens) {
@@ -491,7 +531,7 @@ export function planGenerationPromptContext(
         budgetTokens = Math.max(0, budgetTokens - Math.max(1, added - castAllocatedTokens));
       }
     }
-    const reservedAuthority = [authorityBlock, ...castBlocks];
+    const reservedAuthority = [...fixedAuthority, ...castBlocks];
     const originalHeadroom = Math.max(0, Math.min(
       contextLimit - protectedPlan.contextTokens,
       requestHeadroom(protectedPlan)

@@ -39,8 +39,10 @@ import {
   buildSceneCoveragePrompt,
   buildStoryUserPrompt,
   composeEffectiveStorySystemPrompt,
-  currentStoryOnlyGenerationPolicy
+  currentStoryOnlyGenerationPolicy,
+  POINT_OF_VIEW_SITUATION_INSTRUCTION
 } from "../../story-engine/src/index.js";
+import { readPointOfViewSituationWithClient } from "./campaign-cast-repository.js";
 import type { DatabaseClient } from "./pool.js";
 
 const CATALOG_VERSION = "prompt-library-v1";
@@ -256,6 +258,39 @@ function establishedPromptPreview(key: PromptTemplateKey, content: string) {
 type PromptPreviewOptions = Readonly<{ castContextEnabled?: boolean; castEditingEnabled?: boolean }>;
 
 /**
+ * The Point-of-View situation a new job for this campaign would send, as of its next base turn.
+ * It uses the same gate as the enqueue marker: cast editing on and a Starting Character cast row.
+ */
+async function pointOfViewPreviewSection(
+  database: DatabaseClient,
+  ownerUserId: string,
+  campaignId: string,
+  options: PromptPreviewOptions
+): Promise<PromptPreviewView["sections"][number] | null> {
+  if (options.castEditingEnabled !== true) return null;
+  const gate = await database.query<{ active_turn_number: number; timeline_revision: number }>(
+    `SELECT c.active_turn_number, COALESCE(s.timeline_revision, 0) AS timeline_revision
+       FROM campaign_cast_characters p
+       JOIN campaigns c ON c.id = p.campaign_id AND c.owner_user_id = p.owner_user_id
+       LEFT JOIN campaign_cast_state s ON s.campaign_id = c.id AND s.owner_user_id = c.owner_user_id
+      WHERE p.campaign_id=$1 AND p.owner_user_id=$2 AND p.origin->>'kind' = 'protagonist'
+      LIMIT 1`,
+    [campaignId, ownerUserId]
+  );
+  const row = gate.rows[0];
+  if (!row) return null;
+  const situation = await readPointOfViewSituationWithClient(database, { ownerUserId, campaignId }, {
+    boundary: { turnNumber: row.active_turn_number, timelineRevision: row.timeline_revision }
+  });
+  if (!situation) return null;
+  return {
+    label: "Point-of-View situation",
+    role: "input",
+    content: `${JSON.stringify({ pointOfViewSituation: situation }, null, 2)}\n\n${POINT_OF_VIEW_SITUATION_INSTRUCTION}`
+  };
+}
+
+/**
  * Adds the effective (post-composition) writer system prompt to a story_system
  * preview for a specific campaign, a note naming the Story Memory protocol
  * source for an enrolled campaign, and a note when the campaign's text profile
@@ -335,6 +370,8 @@ async function withEffectiveStorySystemPreview(
       content: "Output encoding is selected when the turn is queued using the direct model's verified capabilities. This preview omits that contract; story-native-v3 adds paragraph-array and typographic-quotation rules."
     }])
   ];
+  const pointOfView = await pointOfViewPreviewSection(database, ownerUserId, campaignId, options);
+  if (pointOfView) sections.push(pointOfView);
   return {
     ...base,
     sections,

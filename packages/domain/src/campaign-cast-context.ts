@@ -35,9 +35,28 @@ function usable(evidence: CastEvidence, baseTurn: number) {
   return !(evidence.kind === "turn" && evidence.invalidated) && castEvidenceOrder(evidence)[0] <= baseTurn;
 }
 
+/**
+ * Matches the Point-of-View Character: the character with `pointOfViewCharacterId` when given,
+ * otherwise the protagonist-origin (Starting Character) row.
+ */
+function isPointOfViewCharacter(pointOfViewCharacterId: string | undefined) {
+  return (person: { id: string; origin: { kind: string } }) => pointOfViewCharacterId === undefined
+    ? person.origin.kind === "protagonist" : person.id === pointOfViewCharacterId;
+}
+
+/**
+ * Characters never ranked as Supporting Characters: the Point-of-View Character, and the Starting
+ * Character, which the scoped entity catalog never lists as a campaign character.
+ */
+function isUnranked(pointOfViewCharacterId: string | undefined) {
+  const pointOfView = isPointOfViewCharacter(pointOfViewCharacterId);
+  return (person: { id: string; origin: { kind: string } }) => person.origin.kind === "protagonist" || pointOfView(person);
+}
+
 /** Pure selection over captured authority; this function performs no discovery or mutable reads. */
 export function selectCastContext(input: {
   snapshot: CapturedReadonly<CastGenerationSnapshot>; direction: string; currentScene: string; openThreads: readonly string[]; budgetTokens: number; contextProtocol?: string; retractedObservationIds?: ReadonlySet<string>;
+  pointOfViewCharacterId?: string;
 }): CastContextSelection {
   const snapshot = castGenerationSnapshotSchema.parse(input.snapshot);
   if (snapshot.version === "cast-context-v2") return selectCastContextV2(snapshot, input);
@@ -46,15 +65,16 @@ export function selectCastContext(input: {
   const baseTurn = snapshot.boundary.turnNumber;
   const current = snapshot.discoveryStatus === "current" && snapshot.trackedThroughTurn === baseTurn;
   const coverage = { fromTurn: snapshot.coverageStartTurn, throughTurn: snapshot.trackedThroughTurn, baseTurn, current };
-  const protagonist = snapshot.characters.find((person) => person.origin.kind === "protagonist");
+  const unranked = isUnranked(input.pointOfViewCharacterId);
+  const viewpoint = snapshot.characters.find(isPointOfViewCharacter(input.pointOfViewCharacterId));
   const catalog = buildScopedEntityCatalog({ campaignCharacters: snapshot.characters,
-    ...(protagonist ? { characterSnapshot: { id: protagonist.id, name: protagonist.name, aliases: protagonist.aliases } } : {}) });
+    ...(viewpoint ? { characterSnapshot: { id: viewpoint.id, name: viewpoint.name, aliases: viewpoint.aliases } } : {}) });
   const direct = `${input.direction}\n${input.currentScene}`;
   const threads = input.openThreads.join("\n");
   const matched = (text: string) => new Set(findEntityReferences(text, catalog).map((entry) => entry.id));
   const directIds = matched(direct), threadIds = matched(threads);
-  const omitted: CastContextExplanation["omitted"] = snapshot.characters.filter((person) => person.ignored && person.origin.kind !== "protagonist").map((person) => ({ characterId: person.id, reason: "ignored" }));
-  const ranked = snapshot.characters.filter((person) => person.origin.kind !== "protagonist" && !person.ignored && !person.removed && !person.mergedIntoCharacterId).map((person) => {
+  const omitted: CastContextExplanation["omitted"] = snapshot.characters.filter((person) => person.ignored && !unranked(person)).map((person) => ({ characterId: person.id, reason: "ignored" }));
+  const ranked = snapshot.characters.filter((person) => !unranked(person) && !person.ignored && !person.removed && !person.mergedIntoCharacterId).map((person) => {
     const key = `campaign:${person.id}`;
     const reference = catalog.find((entry) => entry.id === key)!;
     const ambiguousOnly = !directIds.has(key) && !threadIds.has(key)
@@ -168,13 +188,14 @@ export function allocateCastFictionContext(candidates: readonly CastFictionCandi
 }
 
 /** New captures use their frozen, fiction-only values. Legacy captures continue through v1 above. */
-function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { direction: string; currentScene: string; openThreads: readonly string[]; budgetTokens: number; contextProtocol?: string }): CastContextSelection {
+function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { direction: string; currentScene: string; openThreads: readonly string[]; budgetTokens: number; contextProtocol?: string; pointOfViewCharacterId?: string }): CastContextSelection {
   const baseTurn = snapshot.boundary.turnNumber;
   const current = snapshot.discoveryStatus === "current" && snapshot.trackedThroughTurn === baseTurn;
   const coverage = { fromTurn: snapshot.coverageStartTurn, throughTurn: snapshot.trackedThroughTurn, baseTurn, current };
-  const protagonist = snapshot.characters.find(person => person.origin.kind === "protagonist");
+  const unranked = isUnranked(input.pointOfViewCharacterId);
+  const viewpoint = snapshot.characters.find(isPointOfViewCharacter(input.pointOfViewCharacterId));
   const catalog = buildScopedEntityCatalog({ campaignCharacters: snapshot.characters,
-    ...(protagonist ? { characterSnapshot: { id: protagonist.id, name: protagonist.name, aliases: protagonist.aliases } } : {}) });
+    ...(viewpoint ? { characterSnapshot: { id: viewpoint.id, name: viewpoint.name, aliases: viewpoint.aliases } } : {}) });
   const directText = `${input.direction}\n${input.currentScene}`;
   const threadText = input.openThreads.join("\n");
   const matches = (text: string) => new Set(findEntityReferences(text, catalog).map(item => item.id));
@@ -183,7 +204,7 @@ function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { directio
   // Campaigns without an active seed keep the ordering they had before presets.
   const usesPresets = snapshot.fiction!.some(item => item.fields.some(field => field.source === "authored" || field.source === "campaign_edit"));
   const ranked = snapshot.characters.filter(person => {
-    if (person.origin.kind === "protagonist" || person.removed || person.mergedIntoCharacterId) return false;
+    if (unranked(person) || person.removed || person.mergedIntoCharacterId) return false;
     if (person.ignored) { omitted.push({ characterId: person.id, reason: "ignored" }); return false; }
     return true;
   }).map(person => {

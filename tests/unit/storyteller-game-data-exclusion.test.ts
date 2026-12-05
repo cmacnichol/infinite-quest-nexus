@@ -92,6 +92,36 @@ describe("Storyteller prompts carry no game data", () => {
       const { planned } = storyRequest("v3", "story_memory", true);
       expectNoGameData(JSON.stringify(planned.sourceManifest));
     });
+
+    it.each([
+      ["legacy", "legacy"], ["v3", "story_memory"]
+    ] as const)("projects mechanics out of the Point-of-View situation for a %s context on the %s route", (version, route) => {
+      const context = storyContext(version);
+      // The block arrives unprojected here, with private mechanics keys a reader would never write.
+      Object.assign(context.authority, { pointOfViewSituation: {
+        version: "point-of-view-situation-v1", characterId: id, name: "Mira", asOfTurn: 0,
+        rpgStats: stats, eventTriggers: triggers, trackers,
+        fields: [
+          { field: "state.condition", value: "Her ankle is sprained. DC 15 Strength save to keep walking.", source: "observation", turnNumber: 0, rpgStats: stats },
+          { field: "state.location", value: "DC 15 Strength save", source: "user_edit", turnNumber: 0 },
+          { field: "state.clothing", value: "A grey cloak.", source: "user_edit", turnNumber: 0, trackers }
+        ]
+      } });
+      const planned = planGenerationPromptContext(context, provider, "System", "Set the scene.", [], length, "scene", 32_000, 31_900, "attempt",
+        route, route === "story_memory" ? defaultStoryMemoryPolicy("r2") : undefined, undefined, undefined, undefined, undefined, storytellerTrackersInactive(v2));
+      const body = serializeProviderRequest({ ...(provider as object), baseUrl: "" } as never, { systemPrompt: "System", input: planned.storyInput }).body;
+      for (const text of [body, planned.storyInput, planned.contextPlan.serializedRequest]) {
+        expect(text).not.toContain("DC 15");
+        expectNoGameData(text);
+      }
+      expect(JSON.parse(planned.storyInput).authoritative_context.pointOfViewSituation).toEqual({
+        version: "point-of-view-situation-v1", characterId: id, name: "Mira", asOfTurn: 0,
+        fields: [
+          { field: "state.condition", value: "Her ankle is sprained.", source: "observation", turnNumber: 0 },
+          { field: "state.clothing", value: "A grey cloak.", source: "user_edit", turnNumber: 0 }
+        ]
+      });
+    });
   });
 
   it("choice repair", () => {
