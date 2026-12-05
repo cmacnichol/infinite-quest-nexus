@@ -28,7 +28,7 @@ it("builds a conservative policy from all reviewed role seeds and exports only t
   const policy = createSeedPolicy([seed, seed], runtimePolicy().installationId);
   expect(policy.expectedRoles).toEqual([{ ...seed.role, replicas: 2 }]);
   expect(policy.numericBounds.workerPollIntervalMs).toEqual({ min: seed.snapshot.workerPollIntervalMs, max: seed.snapshot.workerPollIntervalMs });
-  expect(policy.featureGates.castDiscoveryEnabled).toBe(false);
+  expect(policy.featureGates.castDiscoveryEnabled).toBe(true);
   expect(() => createSeedPolicy([{ ...seed, digest: "0".repeat(64) }], policy.installationId)).toThrow();
   const entries = exportCompatibilityEnvironment(seed.snapshot);
   expect(Object.keys(entries)).toHaveLength(43);
