@@ -125,6 +125,31 @@ describe("Starting Character cast archive readers", () => {
     expect(await profile()).toBe("market");
   });
 
+  it("exports and re-imports a live Starting Character retraction and its restore", async () => {
+    const f = await fixture(), editing = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const observe = (index: number, value: string): CastCommand => ({ kind: "observe", characterId: f.protagonistId, field: "state.location", value,
+      mode: "fact", speakerCharacterId: null, evidence: f.evidence(index), supersedesObservationId: null });
+    await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: "harbor", commands: [observe(1, "harbor")] });
+    const observationId = (await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: "market", commands: [observe(2, "market")] })).observationIds[0]!;
+    const location = async (target: Fixture) => (await target.repo.detail(target.scope, target.protagonistId)).character.profile["state.location"];
+    const detail = await editing.detail(f.scope, f.protagonistId);
+    const retraction = await editing.applyObservationDecision(f.scope, f.protagonistId, observationId, { action: "retract", expectedCastRevision: detail.revision,
+      expectedCharacterRevision: detail.character.revision, expectedBoundary: f.boundary, idempotencyKey: randomUUID() });
+    expect(await location(f)).toBe("harbor");
+    const retracted = await roundTrip(f);
+    expect(retracted.payload.formatVersion).toBe(7);
+    expect(retracted.payload.events.flatMap(event => event.commands).some(item => item.command.kind === "retract_observation")).toBe(true);
+    expect(await location(retracted.destination)).toBe("harbor");
+    await editing.applyObservationDecision(f.scope, f.protagonistId, observationId, { action: "restore", retractionEventId: retraction.decisionEventId,
+      expectedCastRevision: retraction.revision, expectedCharacterRevision: retraction.character.revision, expectedBoundary: f.boundary, idempotencyKey: randomUUID() });
+    expect(await location(f)).toBe("market");
+    const restored = await roundTrip(f);
+    expect(restored.payload.formatVersion).toBe(7);
+    expect(restored.payload.events.flatMap(event => event.commands).some(item => item.command.kind === "restore_observation")).toBe(true);
+    expect(await location(restored.destination)).toBe("market");
+    expect((await restored.destination.repo.detail(restored.destination.scope, restored.destination.protagonistId)).character.profile["story.role"]).toBe("courier");
+  });
+
   it("projects a detached Automatic match without its observations", async () => {
     const f = await fixture();
     const { attachmentEventId, observationIds } = await publishAutomaticMatch(f);
