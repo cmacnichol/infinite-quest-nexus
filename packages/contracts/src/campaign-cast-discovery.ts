@@ -87,6 +87,8 @@ export type CastDiscoveryRetryResult = z.infer<typeof castDiscoveryRetryResultSc
 
 export const castCandidateQuerySchema = z.object({ cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(50).default(20),
   view: z.enum(["all", "matches", "details", "review"]).default("all") }).strict();
+/** Candidate and pending-detail `reason` for a lasting story change to a character with an authored profile; clients render it as a Profile Edit Proposal. */
+export const PROFILE_EDIT_PROPOSAL_REASON = "profile_edit_proposal";
 export const castPendingCandidateSchema = z.object({ id: z.uuid(), reason: z.string().min(1).max(100), proposal: castPersistedCandidateSchema,
   resolvedCharacterId: z.uuid().optional(), suggestedCharacterId: z.uuid().optional(),
   reviewRevision: z.number().int().nonnegative().optional(),

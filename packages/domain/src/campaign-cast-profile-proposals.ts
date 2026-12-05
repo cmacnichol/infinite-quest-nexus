@@ -1,9 +1,10 @@
 import { CAST_POV_SITUATION_FIELDS, type CastAuthoredPath, type CastField, type CastOrigin } from "../../contracts/src/campaign-cast.js";
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
+import { PROFILE_EDIT_PROPOSAL_REASON } from "../../contracts/src/campaign-cast-discovery.js";
 import { isSeededFixedCandidateHidden } from "./campaign-cast.js";
 
-/** Candidate and pending-detail `reason` for a lasting story change to a character with an authored profile. */
-export const PROFILE_EDIT_PROPOSAL_REASON = "profile_edit_proposal";
+/** Candidate and pending-detail `reason` for a lasting story change to a character with an authored profile (defined in contracts so clients share it). */
+export { PROFILE_EDIT_PROPOSAL_REASON };
 
 /** The character a discovered observation targets, as far as authorship is concerned. */
 export type AuthoredSubject = { origin: CastOrigin; campaignProfile?: CharacterProfile | undefined };

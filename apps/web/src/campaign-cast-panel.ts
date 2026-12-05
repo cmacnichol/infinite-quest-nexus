@@ -386,7 +386,7 @@ export function createLegacyCastPanel(options: {
     }
   }
   function renderSheet(detail: CastDetail & { capabilities?: List["capabilities"] }, profile: (CampaignCharacterProfile & { revision: number; inheritedFromSnapshot?: boolean; storedProfile?: unknown }) | null = null) {
-    const sheet = profile ? buildCharacterSheet({ kind: "protagonist", profile: { name: profile.name, profile: profile.profile }, revision: profile.revision }) : buildCharacterSheet({ kind: "supporting", detail });
+    const sheet = profile ? buildCharacterSheet({ kind: "protagonist", profile: { name: profile.name, profile: profile.profile }, revision: profile.revision, detail }) : buildCharacterSheet({ kind: "supporting", detail });
     shell(sheet.name); dialog.classList.add("cast-sheet-layout");
     const sidebar = node("nav"); sidebar.className = "cast-sheet-roster"; sidebar.setAttribute("aria-label", "Characters");
     const switcher = node("details");
@@ -445,7 +445,7 @@ export function createLegacyCastPanel(options: {
       })(); }), !enabled || options.generationActive()));
     }
     const token = epoch, characterId = detail.character.id, main = detail.character.origin.kind === "protagonist";
-    const target: SheetTarget | null = main ? (profile ? { kind: "main", profile } : null) : { kind: "cast", detail };
+    const target: SheetTarget | null = main ? (profile ? { kind: "main", profile, detail } : null) : { kind: "cast", detail };
     const stillCurrent = () => current(token) && dialog.hasAttribute("open") && editor?.characterId === characterId;
     const canEdit = () => Boolean(target && enabled && !locked() && !detail.character.removed && !detail.character.mergedIntoCharacterId && (!main || options.saveProfile) && (main || !detail.character.originProfile || options.api.editAuthoredProfile));
     const host = node("div"); dialog.append(host);
@@ -454,7 +454,7 @@ export function createLegacyCastPanel(options: {
         const next = await options.api.detail(campaign, characterId);
         const nextProfile = main && options.getProfile ? await options.getProfile(campaign) : null;
         if (!stillCurrent()) return;
-        const nextTarget: SheetTarget | null = main ? (nextProfile ? { kind: "main", profile: nextProfile } : null) : { kind: "cast", detail: next };
+        const nextTarget: SheetTarget | null = main ? (nextProfile ? { kind: "main", profile: nextProfile, detail: next } : null) : { kind: "cast", detail: next };
         if (sheetFeedback) {
           sheetFeedback.refreshFailed = false;
           sheetFeedback.message = sheetFeedback.message.replace(/\. Could not refresh this character\.$/, ".");

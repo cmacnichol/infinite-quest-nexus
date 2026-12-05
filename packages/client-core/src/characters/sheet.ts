@@ -1,10 +1,10 @@
 import { castEvidenceOrder, isCastStateField, stateEditReplacement, type CampaignCharacterProfile, type CastDetail, type CastEvidence, type CastObservation, type CastOverride } from "@infinite-quest/contracts";
-import { seededCharacterFieldPolicy, type CharacterSectionName } from "./profile-fields.js";
+import { STATUS_FIELD, seededCharacterFieldPolicy, type CharacterSectionName } from "./profile-fields.js";
 import { presetField, presetFields } from "./preset-editor.js";
 import { subjectFields } from "./field-policy.js";
 import { campaignOrigin, campaignSubject, startingSubject, type CampaignCharacterOrigin, type CampaignSubject, type StartingProfile } from "./subject.js";
 
-export type CharacterRecord = { kind: "protagonist"; profile: CampaignCharacterProfile; revision: number } | { kind: "supporting"; detail: CastDetail };
+export type CharacterRecord = { kind: "protagonist"; profile: CampaignCharacterProfile; revision: number; detail?: CastDetail | null } | { kind: "supporting"; detail: CastDetail };
 export type CharacterField = { path: string; label: string; value: string | string[] | null; origin: "unknown" | "observed" | "claim" | "user" | "conflicted"; observations: CastObservation[]; override?: CastOverride;
   editTurn: number | null; observedTurn: number | null; replacedEditTurn: number | null; storyDiffers: { value: string; turn: number } | null; retractable: CastObservation | null; retractableObservationIds: string[] };
 /** `locks` lists field paths held by a manual correction; automatic evidence cannot replace them. */
@@ -77,7 +77,7 @@ function castField(d: CastDetail, path: string, seeded: boolean, { history, retr
 
 /** Starting Character: authored fields stay with the profile; its cast record supplies the situation and any goals State Edit. */
 function startingField(profile: StartingProfile, detail: CastDetail | null, path: string, evidence: Evidence | null): FieldState {
-  if (!detail || !evidence || !isCastStateField(path)) return profileField(profile, path);
+  if (!detail || !evidence || !(isCastStateField(path) || path === STATUS_FIELD.path)) return profileField(profile, path);
   const tracked = castField(detail, path, false, evidence);
   // Authored goals carry no turn, so any tracked fact or State Edit is newer; a claim alone does not replace them.
   const applies = tracked.override || tracked.origin === "observed" || tracked.origin === "conflicted";
@@ -109,7 +109,7 @@ function sheetFor(subject: CampaignSubject, reportedOrigin: CampaignCharacterOri
 
 /** Today's callers; a Starting Character cast record opened before its profile loads keeps the cast-only fields it has always had. */
 export function buildCharacterSheet(record: CharacterRecord): OriginSheet {
-  if (record.kind === "protagonist") return buildSubjectSheet(startingSubject({ ...record.profile, revision: record.revision }, null));
+  if (record.kind === "protagonist") return buildSubjectSheet(startingSubject({ ...record.profile, revision: record.revision }, record.detail ?? null));
   const { detail } = record;
   if (campaignOrigin(detail.character) !== "starting") return buildSubjectSheet(campaignSubject(detail));
   return sheetFor({ host: "campaign", origin: detail.character.originProfile ? "startingCast" : "discovered", detail }, "starting");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { characterProfileSchema, type CastDetail } from "../../packages/contracts/src/index.js";
 import type { CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
-import { sectionRequest, sectionUndoOperations, sheetRequest, subjectTarget, type SheetChange, type SheetTarget, type SheetUndo } from "../../packages/client-core/src/characters/sheet-changes.js";
+import { sectionRequest, sectionUndoOperations, sheetMatchesFence, sheetRequest, sheetUndoOperation, subjectTarget, type SheetChange, type SheetTarget, type SheetUndo } from "../../packages/client-core/src/characters/sheet-changes.js";
 import { campaignSubject, startingSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
 
 const id = "10000000-0000-4000-8000-000000000001";
@@ -24,6 +24,24 @@ describe("sectionRequest", () => {
       .toEqual({ ok: true, request: { endpoint: "profile", body: { name: "Mira", profile: { ...p.profile, story: { ...p.profile.story, role: "Captain", goals: "Stay", background: "Pirate" } }, expectedRevision: 2, editSource: "manual" } } });
     expect(sectionRequest(campaignSubject(seeded()), [change("story.role", "Captain"), change("state.location", "Port")], permissive, "k"))
       .toEqual({ ok: true, request: { endpoint: "editAuthoredProfile", body: { ...base, set: { "story.role": "Captain" }, setOverrides: { "state.location": "Port" } } } });
+  });
+
+  it("the Starting Character's situation and status save as one State Edit request; its stable fields still route to profile", () => {
+    const d = detail({ kind: "protagonist", selectedCharacterId: null }), subject = startingSubject(profile(), d), on = context({ startingCharacterCastWrites: true });
+    expect(sectionRequest(subject, [change("state.location", "Port"), change("state.status", "missing"), change("story.goals", "Stay")], on, "k"))
+      .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, setOverrides: { "state.location": "Port", "state.status": "missing", "story.goals": "Stay" } } } });
+    expect(sectionRequest(subject, [change("state.status", "")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "edit", body: { ...base, clearOverrides: ["state.status"] } } });
+    expect(sectionRequest(subject, [change("story.role", "Captain")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "profile" } });
+    expect(sheetRequest({ kind: "main", profile: profile(), detail: d }, change("state.status", "dead"), "k")).toEqual({ endpoint: "edit", body: { ...base, setOverrides: { "state.status": "dead" } } });
+    expect(sheetRequest({ kind: "main", profile: profile(), detail: d }, change("story.role", "Captain"), "k")).toMatchObject({ endpoint: "profile" });
+    const target: SheetTarget = { kind: "main", profile: profile(), detail: d };
+    expect(sheetUndoOperation(target, change("state.status", "dead"))).toEqual({ kind: "restoreOverride", path: "state.status", value: null });
+    expect(sheetMatchesFence(target, { kind: "cast", revision: 4, characterRevision: 3, boundary: d.boundary })).toBe(true);
+  });
+
+  it("an Added Character routes appearance.hair as a cast-edit correction", () => {
+    expect(sectionRequest(campaignSubject(detail({ kind: "manual" })), [change("appearance.hair", "Red"), change("state.status", "dead")], permissive, "k"))
+      .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, setOverrides: { "appearance.hair": "Red", "state.status": "dead" } } } });
   });
 
   it("refuses a section that spans two write targets", () => {
@@ -50,7 +68,7 @@ describe("sectionRequest", () => {
     expect(sectionRequest(campaignSubject(detail()), [{ kind: "toggle", key: "pinned", value: true }], context({ pointOfViewCharacterId: id }), "k"))
       .toEqual({ ok: false, reason: "This action isn't available for this character." });
     expect(sectionRequest(startingSubject(profile()), [{ kind: "toggle", key: "pinned", value: true }], context({ pointOfViewCharacterId: "other", startingCharacterCastWrites: true }), "k"))
-      .toEqual({ ok: false, reason: "This character is still loading." });
+      .toEqual({ ok: false, reason: "This action isn't available for this character." });
   });
 
   it("undoes a section in one request", () => {

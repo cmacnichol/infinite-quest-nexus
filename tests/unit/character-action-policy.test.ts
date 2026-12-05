@@ -22,11 +22,9 @@ describe("actionPolicy", () => {
     for (const subject of [starting(), starting(false)]) for (const action of ACTIONS.filter((a) => a !== "pin")) expect(actionPolicy(subject, action, context({ pointOfViewCharacterId: otherId, startingCharacterCastWrites: true })).visible, action).toBe(false);
   });
 
-  it("shows Pin on the Starting Character only when another character has the point of view and the server allows it", () => {
-    expect(actionPolicy(starting(), "pin", context({ pointOfViewCharacterId: otherId, startingCharacterCastWrites: true }))).toMatchObject({ visible: true, enabled: true, reason: null });
-    expect(actionPolicy(starting(), "pin", context({ pointOfViewCharacterId: otherId })).visible).toBe(false);
-    expect(actionPolicy(starting(), "pin", context({ pointOfViewCharacterId: otherId, startingCharacterCastWrites: false })).visible).toBe(false);
-    expect(actionPolicy(starting(), "pin", context({ startingCharacterCastWrites: true })).visible).toBe(false);
+  it("never shows Pin on the Starting Character, even when the server accepts its cast writes", () => {
+    for (const pointOfViewCharacterId of [null, otherId]) for (const startingCharacterCastWrites of [true, false, undefined])
+      for (const subject of [starting(), starting(false)]) expect(actionPolicy(subject, "pin", context({ pointOfViewCharacterId, ...(startingCharacterCastWrites === undefined ? {} : { startingCharacterCastWrites }) })).visible).toBe(false);
   });
 
   it("hides Pin on the current Point-of-View Character", () => {

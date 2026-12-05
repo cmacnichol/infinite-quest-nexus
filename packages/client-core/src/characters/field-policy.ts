@@ -1,6 +1,6 @@
 import { isCastStateField, playModeOfTurnControlStyle, type CampaignTurnControlStyle, type PlayMode } from "@infinite-quest/contracts";
 import { editorFieldsFor } from "./editor-fields.js";
-import { SUPPORTING_FIELDS, seededCharacterFieldPolicy, type ProfileFieldDescriptor } from "./profile-fields.js";
+import { PROFILE_FIELDS, STATUS_FIELD, SUPPORTING_FIELDS, seededCharacterFieldPolicy, type ProfileFieldDescriptor } from "./profile-fields.js";
 import type { CharacterSubject } from "./subject.js";
 
 export type { PlayMode };
@@ -18,7 +18,10 @@ export type FieldWriteTarget = "world-draft" | "profile" | "cast-edit" | "author
 export type FieldPolicy = { path: string; visible: boolean; editable: boolean; kind: FieldKind; writeTarget: FieldWriteTarget; lockedReason: string | null };
 export const MECHANICS_PATH = "mechanics";
 
-const STARTING_SITUATION_PATHS = ["state.location", "state.condition", "state.clothing"];
+const STARTING_SITUATION_PATHS = ["state.location", "state.condition", "state.clothing", "state.status"];
+/** Structured appearance a cast correction can set when no authored profile owns it; the list field has no override form. */
+const CAST_APPEARANCE_FIELDS = PROFILE_FIELDS.filter((field) => field.path.startsWith("appearance.") && field.input !== "list");
+const isTrackedState = (path: string) => isCastStateField(path) || path === STATUS_FIELD.path;
 const SEEDED_KINDS = { identity: "identity", fixed: "authored", updating: "state", observed: "correction", unknown: "correction" } as const;
 
 export function playModeForTurnControl(style: CampaignTurnControlStyle): PlayMode {
@@ -29,15 +32,17 @@ export function playModeForTurnControl(style: CampaignTurnControlStyle): PlayMod
 export function subjectFields(subject: CharacterSubject): readonly ProfileFieldDescriptor[] {
   if (subject.host === "world") return editorFieldsFor("world", null);
   const fields = editorFieldsFor(subject.host, subject.origin);
-  if (subject.host !== "campaign" || subject.origin !== "starting" || !subject.detail) return fields;
-  return [...fields, ...SUPPORTING_FIELDS.filter((field) => STARTING_SITUATION_PATHS.includes(field.path))];
+  if (subject.host !== "campaign" || !subject.detail) return fields;
+  if (subject.origin === "starting") return [...fields, ...SUPPORTING_FIELDS.filter((field) => STARTING_SITUATION_PATHS.includes(field.path)), STATUS_FIELD];
+  // Discovered and Added Characters also take structured appearance corrections; a Starting Cast Character's already come from its profile.
+  return [...fields, ...(subject.origin === "startingCast" ? [] : CAST_APPEARANCE_FIELDS), STATUS_FIELD];
 }
 
 const isIdentityPath = (path: string) => path === "name" || path === "identity.aliases";
 const open = (path: string, kind: FieldKind, writeTarget: FieldWriteTarget, visible = true): FieldPolicy => ({ path, visible, editable: visible, kind, writeTarget, lockedReason: null });
 /** Discovered and Added Characters, and review candidates (which save through their own create request). */
 const castPolicy = (path: string, writeTarget: FieldWriteTarget): FieldPolicy =>
-  path === MECHANICS_PATH ? open(path, "mechanics", "none", false) : open(path, isIdentityPath(path) ? "identity" : isCastStateField(path) ? "state" : "correction", writeTarget);
+  path === MECHANICS_PATH ? open(path, "mechanics", "none", false) : open(path, isIdentityPath(path) ? "identity" : isTrackedState(path) ? "state" : "correction", writeTarget);
 
 function tablePolicy(subject: CharacterSubject, path: string, context: CharacterPolicyContext): FieldPolicy {
   if (subject.host === "world") {
@@ -56,7 +61,7 @@ function tablePolicy(subject: CharacterSubject, path: string, context: Character
     if (path === "story.goals") return open(path, "state", castWrites ? "cast-edit" : "profile");
     return open(path, isIdentityPath(path) ? "identity" : "authored", "profile");
   }
-  if (subject.origin === "startingCast") return open(path, SEEDED_KINDS[seededCharacterFieldPolicy(path)], "authored-profile");
+  if (subject.origin === "startingCast") return path === STATUS_FIELD.path ? open(path, "state", "cast-edit") : open(path, SEEDED_KINDS[seededCharacterFieldPolicy(path)], "authored-profile");
   return castPolicy(path, "cast-edit");
 }
 

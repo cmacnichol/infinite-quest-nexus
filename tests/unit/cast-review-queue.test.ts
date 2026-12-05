@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { parseHTML } from "linkedom";
+import { describe, expect, it, vi } from "vitest";
+import { renderCastReview } from "../../apps/web/src/cast-review-queue.js";
+import type { CampaignCastApi } from "../../packages/client-web/src/campaign-cast-api.js";
 import { buildReviewQueue, reviewPassProgress } from "../../packages/client-web/src/cast-review-queue.js";
 
 describe("character review queue", () => {
@@ -17,5 +20,34 @@ describe("character review queue", () => {
     expect(reviewPassProgress(grouped)).toBe("3 suggestions left in this pass, in 2 decisions.");
     expect(reviewPassProgress(buildReviewQueue([identity] as never, [candidate("one", 1)] as never))).toBe("2 suggestions left in this pass.");
     expect(reviewPassProgress(buildReviewQueue([identity] as never, []))).toBe("1 suggestion left in this pass.");
+  });
+
+  it("marks a profile_edit_proposal group so it renders apart from observations", () => {
+    const candidate = (reason: string) => ({ id: reason, resolvedCharacterId: "person", proposal: { name: "Ada" }, source: { turnNumber: 4 }, details: [{ observationIndex: 0, field: "story.role", value: "captain", quote: "q", reason }] });
+    const [proposal] = buildReviewQueue([], [candidate("profile_edit_proposal")] as never), [plain] = buildReviewQueue([], [candidate("claim")] as never);
+    expect(proposal).toMatchObject({ kind: "detail", profileProposal: true });
+    expect(plain).toMatchObject({ kind: "detail", profileProposal: false });
+  });
+
+  it("a profile_edit_proposal detail renders as Proposed profile change with Apply to profile and Dismiss and sends confirm", async () => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const boundary = { turnNumber: 6, timelineRevision: 0 };
+    const candidate = { id: "one", resolvedCharacterId: "ada", proposal: { name: "Ada" }, source: { turnNumber: 6 },
+      details: [{ field: "story.role", value: "Captain", observationIndex: 0, reason: "profile_edit_proposal", quote: "They crowned her captain.", sourceHash: "hash", allowedActions: ["dismiss", "confirm"] }] };
+    const resolveDetail = vi.fn(async () => { candidate.details = []; });
+    const person = { id: "ada", name: "Ada", revision: 2, origin: { kind: "protagonist", selectedCharacterId: null }, profile: {} };
+    const api = { candidates: async () => ({ revision: 3, boundary, candidates: candidate.details.length ? [candidate] : [], nextCursor: null }),
+      list: async () => ({ revision: 3, boundary, characters: [person], nextCursor: null }), detail: async () => ({ character: person }), resolveDetail };
+    renderCastReview({ document, container: document.body, api: api as unknown as CampaignCastApi, campaign: "campaign", current: () => true, editing: () => true, navigate() {}, back() {}, key: () => "test", clearKeys() {} });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Proposed profile change"));
+    const labels = [...document.querySelectorAll("button")].map(button => button.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["Apply to profile", "Dismiss"]));
+    expect(labels).not.toContain("Apply and next");
+    expect(labels).not.toContain("Keep as override");
+    expect(document.body.textContent).toContain('From turn 6: "They crowned her captain."');
+    [...document.querySelectorAll("button")].find(button => button.textContent === "Apply to profile")!.click();
+    await vi.waitFor(() => expect(resolveDetail).toHaveBeenCalledTimes(1));
+    expect(resolveDetail).toHaveBeenCalledWith("campaign", "one", expect.objectContaining({ action: "confirm", observationIndex: 0, sourceHash: "hash" }));
+    expect((resolveDetail.mock.calls as unknown[][])[0]![2]).not.toHaveProperty("confirmedValue");
   });
 });

@@ -166,6 +166,7 @@ export type CastScope = z.infer<typeof castScopeSchema>;
 export type CastBoundary = z.infer<typeof castBoundarySchema>;
 export type CastOrigin = z.infer<typeof castOriginSchema>;
 export type CastField = z.infer<typeof castFieldSchema>;
+export type CastTrackedField = z.infer<typeof castTrackedFieldSchema>;
 export type CastEvidence = z.infer<typeof castEvidenceSchema>;
 export type CastObservation = z.infer<typeof castObservationSchema>;
 export type CastOverride = z.infer<typeof castOverrideSchema>;

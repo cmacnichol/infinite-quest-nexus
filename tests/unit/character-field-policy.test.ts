@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { characterProfileSchema, playableCharacterSchema, type CastDetail } from "../../packages/contracts/src/index.js";
 import { fieldPolicy, MECHANICS_PATH, playModeForTurnControl, subjectFieldPolicies, subjectFields, type CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
-import { PROFILE_FIELDS, SUPPORTING_FIELDS } from "../../packages/client-core/src/characters/profile-fields.js";
+import { PROFILE_FIELDS, STATUS_FIELD, SUPPORTING_FIELDS } from "../../packages/client-core/src/characters/profile-fields.js";
 import { startingSubject, type CharacterSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
 
 const id = "10000000-0000-4000-8000-000000000001";
@@ -65,6 +65,35 @@ describe("fieldPolicy", () => {
     expect(fieldPolicy(starting(), "story.role", allowed).writeTarget).toBe("profile");
   });
 
+  it("the Starting Character's situation fields and status are editable State Edits routed to cast-edit", () => {
+    const allowed = context({ startingCharacterCastWrites: true });
+    for (const path of [...STATE_PATHS, "state.status", "story.goals"]) expect(pick(fieldPolicy(starting(), path, allowed)), path).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
+    expect(subjectFields(starting()).map((field) => field.path)).toContain("state.status");
+    expect(fieldPolicy(starting(), "state.status", context())).toMatchObject({ writeTarget: "none", editable: false, lockedReason: "Updated by the story." });
+  });
+
+  it("keeps the Starting Character's stable fields on the profile", () => {
+    const allowed = context({ startingCharacterCastWrites: true });
+    for (const path of ["name", "identity.aliases", "story.role", "story.background", "appearance.hair", "unclassifiedNotes"]) expect(fieldPolicy(starting(), path, allowed).writeTarget, path).toBe("profile");
+  });
+
+  it("the status field offers exactly Alive, Dead, Missing and Departed", () => {
+    expect(STATUS_FIELD).toMatchObject({ path: "state.status", label: "Status", section: "Current situation", input: "select" });
+    expect(STATUS_FIELD.options).toEqual([{ value: "alive", label: "Alive" }, { value: "dead", label: "Dead" }, { value: "missing", label: "Missing" }, { value: "departed", label: "Departed" }]);
+    for (const origin of ["startingCast", "discovered", "added"] as const) expect(subjectFields(cast(origin)).map((field) => field.path), origin).toContain("state.status");
+    expect(fieldPolicy(cast("startingCast"), "state.status", context())).toMatchObject({ kind: "state", writeTarget: "cast-edit", editable: true });
+    expect(fieldPolicy(cast("discovered"), "state.status", context())).toMatchObject({ kind: "state", writeTarget: "cast-edit", editable: true });
+  });
+
+  it("an Added Character shows and routes appearance.hair as a cast-edit correction", () => {
+    for (const origin of ["added", "discovered"] as const) {
+      expect(subjectFields(cast(origin)).map((field) => field.path), origin).toEqual(expect.arrayContaining(["appearance.hair", "appearance.eyes"]));
+      expect(pick(fieldPolicy(cast(origin), "appearance.hair", context())), origin).toEqual({ kind: "correction", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
+    }
+    expect(subjectFields(cast("startingCast")).filter((field) => field.path === "appearance.hair")).toHaveLength(1);
+    expect(fieldPolicy(cast("startingCast"), "appearance.hair", context()).writeTarget).toBe("authored-profile");
+  });
+
   it("maps Starting Cast fields through the seeded field policy", () => {
     const subject = cast("startingCast");
     const expected: Record<string, string> = { name: "identity", "identity.aliases": "identity", "story.role": "authored", unclassifiedNotes: "authored", "story.goals": "state", "state.location": "state", "appearance.description": "correction", "something.else": "correction" };
@@ -123,7 +152,7 @@ describe("subjectFields", () => {
   it("adds the Starting Character's situation only when the cast detail is present", () => {
     const situation = SUPPORTING_FIELDS.filter((field) => STATE_PATHS.includes(field.path));
     expect(subjectFields(starting(false))).toEqual(PROFILE_FIELDS);
-    expect(subjectFields(starting())).toEqual([...PROFILE_FIELDS, ...situation]);
+    expect(subjectFields(starting())).toEqual([...PROFILE_FIELDS, ...situation, STATUS_FIELD]);
     expect(situation.map((field) => field.path)).toEqual(STATE_PATHS);
   });
 
