@@ -81,7 +81,10 @@ function startingField(profile: StartingProfile, detail: CastDetail | null, path
   const tracked = castField(detail, path, false, evidence);
   // Authored goals carry no turn, so any tracked fact or State Edit is newer; a claim alone does not replace them.
   const applies = tracked.override || tracked.origin === "observed" || tracked.origin === "conflicted";
-  return path.startsWith("state.") || applies ? tracked : profileField(profile, path);
+  if (path.startsWith("state.")) return tracked;
+  if (!applies) return profileField(profile, path);
+  // Conflicting goals facts project no cast value, so the story still reads the profile goals: show those, keeping the conflict.
+  return !tracked.override && tracked.origin === "conflicted" ? { ...tracked, value: profileField(profile, path).value } : tracked;
 }
 
 type OriginSheet = CharacterSheet & { origin: CampaignCharacterOrigin };

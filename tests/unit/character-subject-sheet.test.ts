@@ -48,6 +48,13 @@ describe("buildSubjectSheet", () => {
   it("shows the profile goals when the cast holds no goals value", () => {
     expect(field(sheetOf(startingSubject(profile(), protagonist())), "story.goals")).toMatchObject({ value: "Find the map", origin: "user" });
   });
+  it("shows the profile goals the story receives while observed goals conflict, keeping the conflict", () => {
+    // The server projects no goals for conflicting facts, so the story still gets the authored goals.
+    const d = protagonist(); d.observations = [fact("a", "story.goals", "Find the crown", 9), fact("b", "story.goals", "Burn the crown", 10)];
+    const goals = field(sheetOf(startingSubject(profile(), d)), "story.goals");
+    expect(goals).toMatchObject({ value: "Find the map", origin: "conflicted" });
+    expect(goals.observations.map(item => item.value)).toEqual(["Find the crown", "Burn the crown"]);
+  });
   it("keeps the Starting Character's profile goals when the cast holds only a claim", () => {
     const d = protagonist(); d.observations = [{ ...fact("a", "story.goals", "Rule the city", 9), mode: "claim" }];
     expect(field(sheetOf(startingSubject(profile(), d)), "story.goals")).toMatchObject({ value: "Find the map", origin: "user" });
