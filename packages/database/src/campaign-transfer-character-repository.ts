@@ -27,6 +27,8 @@ import {
   playerRpgStatSchema
 } from "../../contracts/src/generation.js";
 import {
+  type CharacterProfile,
+  type CampaignCharacterProfileUpdate,
   campaignCharacterProfileSchema,
   campaignCharacterProfileUpdateSchema,
   characterProfileSchema,
@@ -184,46 +186,8 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
         name: request.name,
         profile: request.profile
       });
-      const revision = row.characterProfileRevision + 1;
-      await client.query(
-        `UPDATE campaigns
-            SET character_profile = $3,
-                character_profile_revision = $4,
-                updated_at = now()
-          WHERE id = $1 AND owner_user_id = $2`,
-        [scope.campaignId, scope.ownerUserId, json(nextProfile), revision],
-      );
-      await client.query(
-        `INSERT INTO campaign_character_profile_edits (
-           owner_user_id, campaign_id, revision, previous_profile, next_profile, edit_source
-         ) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-          scope.ownerUserId,
-          scope.campaignId,
-          revision,
-          row.characterProfile ? json(row.characterProfile) : null,
-          json(nextProfile),
-          request.editSource
-        ],
-      );
-      await client.query(
-        `UPDATE model_chains
-            SET active = false, updated_at = now()
-          WHERE campaign_id = $1 AND owner_user_id = $2`,
-        [scope.campaignId, scope.ownerUserId],
-      );
-      await client.query(
-        `INSERT INTO activity_events (
-           owner_user_id, campaign_id, event_type, correlation_id, details
-         ) VALUES ($1, $2, 'campaign_character_profile_updated', $4, $3)`,
-        [scope.ownerUserId, scope.campaignId, json({
-          characterProfileRevision: revision,
-          editSource: request.editSource,
-          organizerProtocolVersion: request.editSource === "ai_organized"
-            ? request.organizerProtocolVersion
-            : null
-        }), scope.campaignId],
-      );
+      const revision = await writeStartingCharacterProfile(client, scope, nextProfile, request.editSource,
+        request.editSource === "ai_organized" ? request.organizerProtocolVersion : undefined);
       return success({
         campaignId: scope.campaignId,
         revision,
@@ -231,6 +195,69 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
       });
     }
   };
+}
+
+/**
+ * Writes the campaign's Starting Character profile: the single authority for `campaigns.character_profile`. The caller
+ * holds the campaign row lock. Records the edit, deactivates cached model chains and returns the new profile revision.
+ */
+export async function writeStartingCharacterProfile(
+  client: DatabaseClient,
+  scope: CampaignScope,
+  next: { name: string; profile: CharacterProfile },
+  editSource: CampaignCharacterProfileUpdate["editSource"],
+  organizerProtocolVersion?: string
+): Promise<number> {
+  const current = parsePersisted(profileLockRowSchema, (await client.query(
+    `SELECT character_profile AS "characterProfile",
+            character_profile_revision AS "characterProfileRevision"
+       FROM campaigns
+      WHERE id = $1 AND owner_user_id = $2
+      FOR UPDATE`,
+    [scope.campaignId, scope.ownerUserId],
+  )).rows[0], scope);
+  const nextProfile = campaignCharacterProfileSchema.parse(next);
+  const revision = current.characterProfileRevision + 1;
+  await client.query(
+    `UPDATE campaigns
+        SET character_profile = $3,
+            character_profile_revision = $4,
+            updated_at = now()
+      WHERE id = $1 AND owner_user_id = $2`,
+    [scope.campaignId, scope.ownerUserId, json(nextProfile), revision],
+  );
+  await client.query(
+    `INSERT INTO campaign_character_profile_edits (
+       owner_user_id, campaign_id, revision, previous_profile, next_profile, edit_source
+     ) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      scope.ownerUserId,
+      scope.campaignId,
+      revision,
+      current.characterProfile ? json(current.characterProfile) : null,
+      json(nextProfile),
+      editSource
+    ],
+  );
+  await client.query(
+    `UPDATE model_chains
+        SET active = false, updated_at = now()
+      WHERE campaign_id = $1 AND owner_user_id = $2`,
+    [scope.campaignId, scope.ownerUserId],
+  );
+  await client.query(
+    `INSERT INTO activity_events (
+       owner_user_id, campaign_id, event_type, correlation_id, details
+     ) VALUES ($1, $2, 'campaign_character_profile_updated', $4, $3)`,
+    [scope.ownerUserId, scope.campaignId, json({
+      characterProfileRevision: revision,
+      editSource,
+      organizerProtocolVersion: editSource === "ai_organized"
+        ? organizerProtocolVersion ?? null
+        : null
+    }), scope.campaignId],
+  );
+  return revision;
 }
 
 const sourceRowSchema = z.object({

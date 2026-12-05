@@ -1,7 +1,9 @@
 import { reviewCastDetailSchema, reviewCastDetailResultSchema, type ReviewCastDetail } from "../../contracts/src/campaign-cast-discovery.js";
 import { isSeededFixedCandidateHidden, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { z } from "zod";
-import { characterProfileSchema, playableCharacterSchema } from "../../contracts/src/world-library.js";
+import { campaignCharacterProfileSchema, characterProfileSchema, playableCharacterSchema } from "../../contracts/src/world-library.js";
+import { effectiveCampaignCharacter } from "../../domain/src/world-characters.js";
+import { writeStartingCharacterProfile } from "./campaign-transfer-character-repository.js";
 import { randomUUID } from "node:crypto";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
@@ -12,11 +14,11 @@ import { CampaignCastError } from "../../application/src/campaign-cast/ports.js"
 import { buildCastDiscoverySource, canAcceptReviewedCastObservation, resolveCastDiscoveryEvidence } from "../../domain/src/campaign-cast-discovery.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
-import { initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWithClient, retractedDiscoveryFactFilterWithClient } from "./campaign-cast-repository.js";
+import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWithClient, retractedDiscoveryFactFilterWithClient } from "./campaign-cast-repository.js";
 import { withTransaction, type DatabasePool } from "./pool.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
-import { PROFILE_EDIT_PROPOSAL_REASON, isProfileEditProposalDetail } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, isProfileEditProposalDetail } from "../../domain/src/campaign-cast-profile-proposals.js";
 
 export function createCastCandidateRepository(pool: DatabasePool, editingEnabled: boolean, castPresetsEnabled = false) {
   return {
@@ -75,15 +77,18 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           const details = pending?.map(item => {
             const observation = row.proposal.observations[item.index];
             const source = castDiscoverySourceSchema.parse(row.source);
+            const proposal = item.reason === PROFILE_EDIT_PROPOSAL_REASON;
+            const fixedHidden = Boolean(currentCharacter?.campaignProfile) && isSeededFixedCandidateHidden(characterProfileSchema.parse(currentCharacter!.campaignProfile), observation.field);
             const writable = castFieldSchema.safeParse(observation.field).success
-              && Boolean(currentCharacter) && currentCharacter?.origin.kind !== "protagonist"
+              && Boolean(currentCharacter) && currentCharacter?.origin.kind !== "protagonist" && !fixedHidden
               && !(currentCharacter?.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field));
-            const eligible = writable && canAcceptReviewedCastObservation(source, row.effective_narration, observation, item.reason);
+            const eligible = !proposal && writable && canAcceptReviewedCastObservation(source, row.effective_narration, observation, item.reason);
             const canAccept = eligible && notRetracted({ kind: "observe", characterId: currentCharacter!.id, field: observation.field, value: observation.value,
               mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: source.turnId,
                 turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash,
                 paragraphId: observation.paragraphId, quote: observation.quote } });
-            const allowedActions = ["dismiss", ...(writable ? ["confirm"] : []), ...(canAccept ? ["accept"] : [])];
+            // A Profile Edit Proposal can only be applied or dismissed; every other detail keeps its own rules.
+            const allowedActions = proposal ? ["dismiss", "confirm"] : ["dismiss", ...(writable ? ["confirm"] : []), ...(canAccept ? ["accept"] : [])];
             return { observationIndex: item.index, field: observation.field, value: observation.value, quote: observation.quote,
               reason: item.reason, allowedActions, ...(query.view === "review" ? { canAcceptObservation: canAccept,
                 ...(!canAccept ? { acceptDisabledReason: eligible ? "retracted_source" : "source_not_eligible" } : {}) } : {}),
@@ -129,7 +134,11 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         if (character?.removed) throw new CampaignCastError("cast_character_removed");
         if (!character || !resolution?.pendingObservations?.some(item => item.index === request.observationIndex)
           || decisions.some(item => item.observationIndex === request.observationIndex)) throw new CampaignCastError("cast_invalid_request");
-        if (character.origin.kind === "protagonist" && request.action !== "dismiss") throw new CampaignCastError("cast_protagonist_read_only");
+        // A Profile Edit Proposal is applied through the character's profile authority, so it is exempt from the
+        // fixed-field and Starting Character refusals below. It can only be confirmed or dismissed, never accepted.
+        const proposalDetail = isProfileEditProposalDetail(row.resolution_receipt, request.observationIndex);
+        if (proposalDetail && request.action === "accept") throw new CampaignCastError("cast_invalid_request");
+        if (character.origin.kind === "protagonist" && request.action !== "dismiss" && !(proposalDetail && request.action === "confirm")) throw new CampaignCastError("cast_protagonist_read_only");
         if (request.expectedReviewRevision !== undefined && request.expectedReviewRevision !== await readReviewRevision(client, scope)) throw new CampaignCastError("cast_revision_conflict");
         if (row.status !== "pending" || character.revision !== request.expectedCharacterRevision || cast.revision !== request.expectedCastRevision
           || stableStringify(cast.boundary) !== stableStringify(request.expectedBoundary)) throw new CampaignCastError("cast_revision_conflict");
@@ -145,9 +154,28 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         // dismissed here: R0 cannot confirm it, and refusing dismissal too would leave a rollback inbox stuck.
         const r0Field = castFieldSchema.safeParse(observation.field).success;
         if (request.action !== "dismiss" && !r0Field) throw new CampaignCastError("cast_invalid_request");
-        const dismissingProposal = request.action === "dismiss" && isProfileEditProposalDetail(row.resolution_receipt, request.observationIndex);
-        if (r0Field && !dismissingProposal && isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
-        if (character.originProfile && request.action !== "dismiss" && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
+        const applyingProposal = proposalDetail && request.action === "confirm";
+        if (applyingProposal) {
+          const value = request.confirmedValue ?? observation.value;
+          try { validateCastFiction(value); } catch { throw new CampaignCastError("cast_invalid_request"); }
+          const path = authoredPathForCastField(observation.field), [section, key] = path.split(".") as [string, string];
+          if (character.origin.kind === "protagonist") {
+            const stored = (await client.query(`SELECT character_profile AS "characterProfile",character_snapshot AS "characterSnapshot" FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE`,
+              [scope.campaignId, scope.ownerUserId])).rows[0];
+            const effective = effectiveCampaignCharacter(stored?.characterProfile, stored?.characterSnapshot);
+            const next = structuredClone(effective.profile ?? characterProfileSchema.parse({})) as Record<string, any>;
+            next[section]![key] = value;
+            let parsed: { name: string; profile: z.infer<typeof characterProfileSchema> };
+            try { parsed = campaignCharacterProfileSchema.parse({ name: effective.name || character.name, profile: next }); } catch { throw new CampaignCastError("cast_invalid_request"); }
+            await writeStartingCharacterProfile(client, scope, parsed, "manual");
+          } else {
+            await applyAuthoredProfileEditWithClient(client, scope, character.id, { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary,
+              expectedCharacterRevision: character.revision, idempotencyKey: `detail:${id}:${sha256(request.idempotencyKey)}`, set: { [path]: value } }, editingEnabled);
+          }
+          cast = await initializeCastWithClient(client, scope);
+        }
+        if (r0Field && !proposalDetail &&isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
+        if (character.originProfile && !proposalDetail && request.action !== "dismiss" && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
         if (request.action === "dismiss") {
           const result = reviewCastDetailResultSchema.parse({ character, revision: cast.revision, boundary: cast.boundary, candidateId: id,
             observationIndex: request.observationIndex, disposition: "dismiss" });
@@ -169,7 +197,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           observationId = receipt.observationIds[0];
           cast = await initializeCastWithClient(client, scope);
         }
-        if (request.action === "confirm") {
+        if (request.action === "confirm" && !applyingProposal) {
           const value = request.confirmedValue ?? observation.value;
           try { validateCastFiction(value); } catch { throw new CampaignCastError("cast_invalid_request"); }
           await applyCastBatchWithClient(client, scope, { boundary: cast.boundary, idempotencyKey: `detail:${id}:${sha256(request.idempotencyKey)}`,
