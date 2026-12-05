@@ -923,6 +923,74 @@ describe("durable cast discovery", () => {
     const row = (await pool.query("SELECT proposal FROM campaign_cast_discovery_candidates WHERE campaign_id=$1", [f.scope.campaignId])).rows[0];
     expect(row.proposal.observations.map((item: { field: string }) => item.field)).toEqual(["story.role"]);
   });
+  it("a proposal published one turn late stays a proposal after rewinding to its source turn", async () => {
+    const f = await fixture(2), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    await pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify({ name: "Mara", profile: characterProfileSchema.parse({ story: { role: "farmhand" } }) })]);
+    const protagonist = (await editor.current(f.scope)).characters.find(person => person.origin.kind === "protagonist")!, who = protagonist.name;
+    await publishLastingChange(f, protagonist.id, who, `${who} is a knight.`, [{ field: "story.role", value: "knight", quote: `${who} is a knight.` }]);
+    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [f.scope.campaignId]);
+    await withTransaction(pool, client => applyCastBoundaryChange(client, f.scope, { turnNumber: 1, changeKey: "lagging-proposal" }));
+    const row = (await pool.query("SELECT reason,status,resolution_receipt FROM campaign_cast_discovery_candidates WHERE campaign_id=$1", [f.scope.campaignId])).rows[0];
+    expect(row).toMatchObject({ reason: "profile_edit_proposal", status: "pending" });
+    expect(row.resolution_receipt?.result.pendingObservations).toEqual([{ index: 0, reason: "profile_edit_proposal" }]);
+    const page = await editor.candidates(f.scope, { view: "review" });
+    expect(page.candidates).toHaveLength(1);
+    expect(page.candidates[0]).toMatchObject({ resolvedCharacterId: protagonist.id,
+      details: [{ field: "story.role", reason: "profile_edit_proposal", allowedActions: ["dismiss", "confirm"] }] });
+  });
+  it("attaching an identity candidate to the Starting Character records its situation and proposes its lasting change", async () => {
+    const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const authored = { name: "Mara", profile: characterProfileSchema.parse({ story: { background: "Raised on a farm" } }) };
+    await pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify(authored)]);
+    const protagonist = (await editor.current(f.scope)).characters.find(person => person.origin.kind === "protagonist")!, who = protagonist.name;
+    await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], `${who} stands at the garden. ${who} was born a noble.`]);
+    await f.enqueue(); const job = (await createCastDiscoveryJobRepository(pool, () => true).claim("attach-lasting"))!;
+    const id = randomUUID();
+    await pool.query(`INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,job_id,chunk_ordinal,local_key,source,proposal,reason)
+      VALUES($1,$2,$3,$4,0,'who',$5,$6,'identity_needs_review')`, [id, ownerUserId, f.scope.campaignId, job.id, JSON.stringify(job.source), JSON.stringify({
+      localKey: "who", name: who, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: `${who} stands at the garden.` }], observations: [
+        { field: "state.location", value: "the garden", mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote: `${who} stands at the garden.` },
+        { field: "story.background", value: "born a noble", mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote: `${who} was born a noble.` }] })]);
+    const inbox = await editor.candidates(f.scope, {});
+    await editor.resolveCandidate(f.scope, id, { action: "attach", characterId: protagonist.id, expectedCastRevision: inbox.revision, expectedBoundary: inbox.boundary, idempotencyKey: "attach-lasting" });
+    expect((await editor.detail(f.scope, protagonist.id)).observations.map(item => [item.field, item.value])).toEqual([["state.location", "the garden"]]);
+    const row = (await pool.query("SELECT status,resolution_receipt FROM campaign_cast_discovery_candidates WHERE id=$1", [id])).rows[0];
+    expect(row.status).toBe("pending");
+    expect(row.resolution_receipt.result.pendingObservations).toEqual([{ index: 1, reason: "profile_edit_proposal" }]);
+    const review = await editor.candidates(f.scope, { view: "review" });
+    expect(review.candidates.find(item => item.id === id)?.details).toMatchObject([{ observationIndex: 1, field: "story.background", reason: "profile_edit_proposal", allowedActions: ["dismiss", "confirm"] }]);
+    expect((await pool.query("SELECT character_profile FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0].character_profile).toEqual(authored);
+  });
+  it("seeding a Starting Cast Character from identity review proposes its lasting change instead of observing it", async () => {
+    const f = await fixture();
+    await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ world: { title: "Fixture" }, playableCharacters: [
+      { id: "mara", name: "Mara", campaignUse: "supporting", profile: { story: { role: "Guide" } } }] })]);
+    await pool.query("UPDATE campaigns SET first_appearance_eligible=true WHERE id=$1", [f.scope.campaignId]);
+    await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], "Mara has blue eyes. Mara is the captain."]);
+    await f.enqueue();
+    const jobs = createCastDiscoveryJobRepository(pool, () => true), job = (await jobs.claim("seed-review-lasting"))!;
+    await jobs.checkpoint(job, proposal()); expect(await jobs.publish(job)).toBe("complete");
+    const editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
+    const pending = await editor.candidates(f.scope, { view: "review" }), candidate = pending.candidates[0]!;
+    await pool.query("UPDATE campaign_cast_discovery_candidates SET proposal=jsonb_set(proposal,'{observations}',proposal->'observations' || $2::jsonb) WHERE id=$1", [candidate.id,
+      JSON.stringify([{ field: "story.role", value: "captain", mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote: "Mara is the captain." }])]);
+    const resolved = await editor.resolveCandidate(f.scope, candidate.id, { action: "create", expectedCastRevision: pending.revision, expectedBoundary: pending.boundary, idempotencyKey: "seed-review-lasting" });
+    expect(resolved.character.originProfile?.entityId).toBe("mara");
+    expect(resolved.pendingObservations).toEqual([{ index: 1, reason: "profile_edit_proposal" }]);
+    const detail = await editor.detail(f.scope, resolved.character.id);
+    expect(detail.observations.map(item => item.field)).toEqual(["appearance.description"]);
+    expect(detail.character.campaignProfile?.story.role).toBe("Guide");
+    expect((await editor.candidates(f.scope, { view: "review" })).candidates.find(item => item.id === candidate.id)?.details)
+      .toMatchObject([{ observationIndex: 1, field: "story.role", value: "captain", reason: "profile_edit_proposal", allowedActions: ["dismiss", "confirm"] }]);
+  });
+  it("does not propose a Starting Character value equal to the profile it inherits from the snapshot", async () => {
+    const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    await pool.query("UPDATE campaigns SET character_profile=NULL,character_snapshot=$2::jsonb WHERE id=$1", [f.scope.campaignId,
+      JSON.stringify({ name: "Mara", profile: characterProfileSchema.parse({ story: { role: "Knight" } }) })]);
+    const protagonist = (await editor.current(f.scope)).characters.find(person => person.origin.kind === "protagonist")!, who = protagonist.name;
+    await publishLastingChange(f, protagonist.id, who, `${who} is a knight.`, [{ field: "story.role", value: "knight", quote: `${who} is a knight.` }]);
+    expect((await pool.query("SELECT id FROM campaign_cast_discovery_candidates WHERE campaign_id=$1", [f.scope.campaignId])).rows).toEqual([]);
+  });
   it("keeps reviewed older observations historical and respects later observations and overrides in next-turn context", async () => {
     const f = await fixture(2), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const early = "You are in the garden.", later = "Mara is in the hall.";

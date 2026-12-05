@@ -18,7 +18,8 @@ import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCast
 import { withTransaction, type DatabasePool } from "./pool.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
-import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, isProfileEditProposalDetail } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, isProfileEditProposalDetail, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { assertStartingCharacterObservations, createAuthoredObservationSplitter, profileEditProposalPending } from "./campaign-cast-profile-proposal-split.js";
 
 export function createCastCandidateRepository(pool: DatabasePool, editingEnabled: boolean, castPresetsEnabled = false) {
   return {
@@ -256,9 +257,20 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         if (!validated.candidate) throw new CampaignCastError("cast_invalid_request");
         const dismissedIndexes = row.proposal.observations.flatMap((observation: any, index: number) =>
           isReviewDismissed(activeDismissals, source, { kind: "detail", proposal: row.proposal, observation }) ? [index] : []);
-        const candidate = { ...validated.candidate, observations: validated.candidate.observations.filter(observation =>
-          !isReviewDismissed(activeDismissals, source, { kind: "detail", proposal: row.proposal, observation })) };
+        // Validated observations keep proposal order without the held ones; recover each one's proposal index.
+        const heldIndexes = new Set(validated.pendingObservations.map(item => item.index));
+        const validatedIndexes = row.proposal.observations.map((_: unknown, index: number) => index).filter((index: number) => !heldIndexes.has(index));
+        const candidate = { ...validated.candidate, observations: validated.candidate.observations.map((observation, position) => ({ ...observation, index: validatedIndexes[position] as number }))
+          .filter(observation => !dismissedIndexes.includes(observation.index)) };
         for (const index of dismissedIndexes) if (!validated.pendingObservations.some(item => item.index === index)) validated.pendingObservations.push({ index, reason: "dismissed" });
+        // A lasting change to an authored character is held as a Profile Edit Proposal, exactly as publication holds it.
+        const splitAuthored = createAuthoredObservationSplitter(client, scope);
+        const observeFor = async (subject: AuthoredSubject | null) => {
+          const split = subject ? await splitAuthored(subject, candidate.observations) : { observe: candidate.observations, propose: [] };
+          assertStartingCharacterObservations(subject, split.observe);
+          validated.pendingObservations.push(...profileEditProposalPending(split.propose.map(observation => observation.index)));
+          return split.observe;
+        };
         const evidence = (quote: { paragraphId: string; quote: string }): Extract<CastEvidence, { kind: "turn" }> => ({ kind: "turn",
           turnId: source.turnId, turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash, ...quote });
         const key = `candidate:${id}:${sha256(request.idempotencyKey)}`;
@@ -289,11 +301,13 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
                 narrationRevision: source.narrationRevision, narration: turn.effective_narration }).paragraphs.find(item => item.id === citation.paragraphId);
               const start = narrated?.text.indexOf(citation.quote) ?? -1;
               if (start < 0) throw new CampaignCastError("cast_invalid_request");
+              const observed = await observeFor({ origin: { kind: "world", worldVersionId: pinned.world_version_id, entityId: entry.id },
+                campaignProfile: entry.profile ?? characterProfileSchema.parse({ unclassifiedNotes: entry.characterText }) });
               const receipt = await seedCampaignCastWithClient(client, scope, { characterId, worldVersionId: pinned.world_version_id, entry, index,
                 boundary: cast.boundary, idempotencyKey: `${key}:seed`, narrationAlias: candidate.name,
                 attachment: { basis: "unique_world_name", sourceRanges: [{ turnId: source.turnId, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash, paragraphId: citation.paragraphId, start, end: start + citation.quote.length }] }, evidenceCommands: [
                   { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
-                  ...candidate.observations.map(observation => ({ kind: "observe" as const, characterId: characterId!, field: observation.field,
+                  ...observed.map(observation => ({ kind: "observe" as const, characterId: characterId!, field: observation.field,
                     value: observation.value, mode: observation.mode, speakerCharacterId: observation.speakerCharacterId,
                     evidence: evidence({ paragraphId: observation.paragraphId, quote: observation.quote }), supersedesObservationId: null }))
                 ] });
@@ -311,9 +325,11 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
             commands: [{ kind: "create", name: candidate.name, aliases: candidate.aliases, origin: { kind: "discovered" }, evidence: evidence(candidate.identityEvidence[0]!) }] });
           characterId = receipt.characterIds[0]!;
         }
+        const subject = cast.characters.find(person => person.id === characterId);
+        const observed = await observeFor(subject ? { origin: subject.origin, campaignProfile: subject.campaignProfile ? characterProfileSchema.parse(subject.campaignProfile) : undefined } : null);
         const receipt = await applyCastBatchWithClient(client, scope, { boundary: cast.boundary, idempotencyKey: `${key}:evidence`, commands: [
           { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
-          ...candidate.observations.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field,
+          ...observed.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field,
             value: observation.value, mode: observation.mode, speakerCharacterId: observation.speakerCharacterId,
             evidence: evidence({ paragraphId: observation.paragraphId, quote: observation.quote }), supersedesObservationId: null }))
         ] }, { suppressRetractedFacts: true });

@@ -1,13 +1,14 @@
 import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
-import type { CastCharacter, CastEvidence, CastField, CastScope } from "../../contracts/src/campaign-cast.js";
+import type { CastCharacter, CastEvidence, CastScope } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
-import { authoredValueForCastField, partitionAuthoredObservations, PROFILE_EDIT_PROPOSAL_REASON, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { PROFILE_EDIT_PROPOSAL_REASON, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { assertStartingCharacterObservations, createAuthoredObservationSplitter, profileEditProposalPending } from "./campaign-cast-profile-proposal-split.js";
 import { castDiscoveryCharacterHints, castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { stableStringify } from "../../domain/src/text.js";
 import { randomUUID } from "node:crypto";
-import { campaignCharacterProfileSchema, characterProfileSchema, playableCharacterSchema, type CharacterProfile } from "../../contracts/src/world-library.js";
+import { characterProfileSchema, playableCharacterSchema } from "../../contracts/src/world-library.js";
 import { readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
 import { applyCastBatchWithClient, initializeCastWithClient, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
@@ -83,18 +84,8 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const activeDismissals = await readActiveReviewDismissals(client, claim.scope, current.characters);
   const characterIds: string[] = [], observationIds: string[] = [];
   let accepted = 0;
-  let startingProfile: CharacterProfile | undefined | null = null;
-  const readStartingProfile = async () => {
-    if (startingProfile !== null) return startingProfile;
-    const stored = (await client.query("SELECT character_profile FROM campaigns WHERE id=$1 AND owner_user_id=$2", [claim.scope.campaignId, claim.scope.ownerUserId])).rows[0]?.character_profile;
-    const parsed = campaignCharacterProfileSchema.safeParse(stored);
-    return startingProfile = parsed.success ? parsed.data.profile : undefined;
-  };
   /** Situation fields and unauthored characters record Observations; lasting changes to an authored profile become proposals. */
-  const splitAuthored = async <T extends { field: CastField; value: string }>(subject: AuthoredSubject, observations: readonly T[]) => {
-    const profile = subject.origin.kind === "protagonist" ? await readStartingProfile() : subject.campaignProfile;
-    return partitionAuthoredObservations(subject, observations, field => authoredValueForCastField(profile, field));
-  };
+  const splitAuthored = createAuthoredObservationSplitter(client, claim.scope);
   const subjectFor = (id: string | null | undefined): AuthoredSubject | null => {
     const person = current.characters.find(item => item.id === id);
     const target = current.characters.find(item => item.id === person?.mergedIntoCharacterId) ?? person;
@@ -109,8 +100,9 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const target = current.characters.find(item => item.id === person?.mergedIntoCharacterId) ?? person;
     if (!target) return;
     const candidateId = randomUUID();
-    const result = castCandidateResolutionSchema.parse({ character: target, revision: current.revision, boundary: current.boundary, candidateId, observationIds: [],
-      pendingObservations: proposed.map((_, index) => ({ index, reason: PROFILE_EDIT_PROPOSAL_REASON })) });
+    // Anchor the proposal at its source turn, like its Observations, so rewinding to that turn keeps it a proposal.
+    const result = castCandidateResolutionSchema.parse({ character: target, revision: current.revision, boundary: { ...current.boundary, turnNumber: claim.source.turnNumber },
+      candidateId, observationIds: [], pendingObservations: profileEditProposalPending(proposed.map((_, index) => index)) });
     await client.query(`INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,job_id,chunk_ordinal,local_key,source,proposal,reason,resolution_receipt)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(job_id,chunk_ordinal,local_key) DO NOTHING`,
     [candidateId, claim.scope.ownerUserId, claim.scope.campaignId, claim.id, claim.chunkOrdinal, candidate.localKey, JSON.stringify(claim.source),
@@ -207,6 +199,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     }
     const subject = subjectFor(characterId);
     const split = subject ? await splitAuthored(subject, eligibleObservations) : { observe: eligibleObservations, propose: [] };
+    assertStartingCharacterObservations(subject, split.observe);
     const receipt = await applyCastBatchWithClient(client, claim.scope, { boundary: current.boundary, idempotencyKey: `${key}:observations`, commands: [
       { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
       ...split.observe.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
