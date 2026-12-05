@@ -825,7 +825,9 @@ describe("durable cast discovery", () => {
     const candidate = page.candidates[0]!, detail = candidate.details![0]!, current = await editor.detail(f.scope, characterId);
     expect(detail.allowedActions).toEqual(["dismiss", "confirm"]);
     return { id: candidate.id, request: { expectedCastRevision: current.revision, expectedBoundary: current.boundary ?? page.boundary,
-      expectedCharacterRevision: current.character.revision, sourceHash: detail.sourceHash, observationIndex: detail.observationIndex, idempotencyKey: key } };
+      expectedCharacterRevision: current.character.revision, sourceHash: detail.sourceHash, observationIndex: detail.observationIndex, idempotencyKey: key },
+      // Applying a Starting Character proposal also fences on the profile revision the proposal was listed at.
+      profileFence: detail.profileRevision !== undefined ? { expectedProfileRevision: detail.profileRevision } : {} };
   }
   async function startingCharacterProposal(role = "knight") {
     const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
@@ -839,8 +841,9 @@ describe("durable cast discovery", () => {
     (await pool.query("SELECT character_profile,character_profile_revision FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0];
   it("confirming a Starting Character profile_edit_proposal writes the value into campaigns.character_profile", async () => {
     const { f, editor, protagonist } = await startingCharacterProposal();
-    const before = await profileRow(f), { id, request } = await proposalRequest(f, editor, protagonist.id, "apply-start");
-    const result = await editor.resolveDetail!(f.scope, id, { ...request, action: "confirm" });
+    const before = await profileRow(f), { id, request, profileFence } = await proposalRequest(f, editor, protagonist.id, "apply-start");
+    expect(profileFence).toEqual({ expectedProfileRevision: before.character_profile_revision });
+    const result = await editor.resolveDetail!(f.scope, id, { ...request, ...profileFence, action: "confirm" });
     expect(result.disposition).toBe("confirm");
     const after = await profileRow(f);
     expect(after.character_profile_revision).toBe(before.character_profile_revision + 1);
@@ -854,17 +857,36 @@ describe("durable cast discovery", () => {
   });
   it("confirming with confirmedValue saves the edited value", async () => {
     const { f, editor, protagonist } = await startingCharacterProposal();
-    const { id, request } = await proposalRequest(f, editor, protagonist.id, "apply-edited");
-    await editor.resolveDetail!(f.scope, id, { ...request, action: "confirm", confirmedValue: "master knight" });
+    const { id, request, profileFence } = await proposalRequest(f, editor, protagonist.id, "apply-edited");
+    await editor.resolveDetail!(f.scope, id, { ...request, ...profileFence, action: "confirm", confirmedValue: "master knight" });
     expect((await profileRow(f)).character_profile.profile.story.role).toBe("master knight");
+  });
+  it("applying a Starting Character proposal after the profile was edited elsewhere fails with cast_revision_conflict and keeps the newer edit", async () => {
+    const { f, editor, protagonist } = await startingCharacterProposal();
+    const { id, request, profileFence } = await proposalRequest(f, editor, protagonist.id, "apply-stale");
+    // Another tab edits the same authored field through the profile editor after the proposal was listed.
+    await pool.query(`UPDATE campaigns SET character_profile=jsonb_set(character_profile,'{profile,story,role}','"squire"'),
+      character_profile_revision=character_profile_revision+1 WHERE id=$1`, [f.scope.campaignId]);
+    const before = await profileRow(f);
+    await expect(editor.resolveDetail!(f.scope, id, { ...request, ...profileFence, action: "confirm" })).rejects.toMatchObject({ code: "cast_revision_conflict" });
+    await expect(editor.resolveDetail!(f.scope, id, { ...request, action: "confirm", idempotencyKey: "apply-unfenced" })).rejects.toMatchObject({ code: "cast_revision_conflict" });
+    const after = await profileRow(f);
+    expect(after.character_profile.profile.story.role).toBe("squire");
+    expect(after.character_profile_revision).toBe(before.character_profile_revision);
+    expect((await pool.query("SELECT status FROM campaign_cast_discovery_candidates WHERE id=$1", [id])).rows[0].status).toBe("pending");
+    // Listing again reads the newer revision, so the proposal can still be applied on purpose.
+    const fresh = await proposalRequest(f, editor, protagonist.id, "apply-fresh");
+    expect(fresh.profileFence).toEqual({ expectedProfileRevision: after.character_profile_revision });
+    await editor.resolveDetail!(f.scope, id, { ...fresh.request, ...fresh.profileFence, action: "confirm" });
+    expect((await profileRow(f)).character_profile.profile.story.role).toBe("knight");
   });
   it("confirming a Starting Character appearance proposal writes the mapped authored path", async () => {
     const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     await pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify({ name: "Mara", profile: characterProfileSchema.parse({}) })]);
     const protagonist = (await editor.current(f.scope)).characters.find(person => person.origin.kind === "protagonist")!, who = protagonist.name;
     await publishLastingChange(f, protagonist.id, who, `${who} is tall.`, [{ field: "appearance.description", value: "tall", quote: `${who} is tall.` }]);
-    const { id, request } = await proposalRequest(f, editor, protagonist.id, "apply-appearance");
-    await editor.resolveDetail!(f.scope, id, { ...request, action: "confirm" });
+    const { id, request, profileFence } = await proposalRequest(f, editor, protagonist.id, "apply-appearance");
+    await editor.resolveDetail!(f.scope, id, { ...request, ...profileFence, action: "confirm" });
     expect((await profileRow(f)).character_profile.profile.appearance.otherVisualDetails).toBe("tall");
   });
   it("confirming a Starting Cast proposal records edit_authored_profile on the mapped authored path", async () => {

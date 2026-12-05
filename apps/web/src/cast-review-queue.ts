@@ -229,7 +229,9 @@ export function renderCastReview(options: { document: Document; container: HTMLE
               if (!pending || pending.signature !== signature) {
                 const revision = person?.revision ?? (await api.detail(campaign, characterId)).character.revision;
                 if (!current() || !options.editing()) return;
-                const decision = action === "confirm" && confirmed !== null ? { action, confirmedValue: confirmed } as const : { action } as const;
+                // Applying a Starting Character proposal also fences on the profile revision its Current value was read at.
+                const profileFence = action === "confirm" && detail.profileRevision !== undefined ? { expectedProfileRevision: detail.profileRevision } : {};
+                const decision = action === "confirm" && confirmed !== null ? { action, confirmedValue: confirmed, ...profileFence } as const : { action, ...profileFence } as const;
                 const request = { ...decision, expectedCastRevision: matches.revision, expectedBoundary: matches.boundary,
                   expectedCharacterRevision: revision, ...(candidate.reviewRevision !== undefined ? { expectedReviewRevision: candidate.reviewRevision } : {}), observationIndex: detail.observationIndex, sourceHash: detail.sourceHash,
                   idempotencyKey: options.key("detail", [campaign, candidate.id, detail.observationIndex, detail.sourceHash, decision, candidate.reviewRevision, matches.revision, matches.boundary, revision]) };

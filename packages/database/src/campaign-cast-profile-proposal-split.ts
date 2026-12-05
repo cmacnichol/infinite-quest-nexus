@@ -9,8 +9,13 @@ import type { DatabaseClient } from "./pool.js";
 
 /** The Starting Character's effective profile: the stored campaign profile, or the snapshot it inherits until first edited. */
 export async function readEffectiveStartingProfile(client: DatabaseClient, scope: CastScope): Promise<CharacterProfile | undefined> {
-  const row = (await client.query("SELECT character_profile,character_snapshot FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
-  return effectiveCampaignCharacter(row?.character_profile, row?.character_snapshot).profile ?? undefined;
+  return (await readEffectiveStartingProfileAt(client, scope)).profile;
+}
+
+/** The effective Starting Character profile with the campaign profile revision it was read at, for fencing a Profile Edit Proposal's Apply. */
+export async function readEffectiveStartingProfileAt(client: DatabaseClient, scope: CastScope): Promise<{ profile: CharacterProfile | undefined; revision: number }> {
+  const row = (await client.query("SELECT character_profile,character_snapshot,character_profile_revision FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
+  return { profile: effectiveCampaignCharacter(row?.character_profile, row?.character_snapshot).profile ?? undefined, revision: Number(row?.character_profile_revision ?? 0) };
 }
 
 /**

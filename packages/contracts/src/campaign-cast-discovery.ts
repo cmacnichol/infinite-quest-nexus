@@ -100,7 +100,9 @@ export const castPendingCandidateSchema = z.object({ id: z.uuid(), reason: z.str
   details: z.array(z.object({ observationIndex: z.number().int().min(0).max(19), field: castTrackedFieldSchema,
     value: z.string().max(2000), quote: z.string().max(1000), reason: z.string(), canAcceptObservation: z.boolean().optional(), acceptDisabledReason: z.enum(["retracted_source", "source_not_eligible"]).optional(), allowedActions: z.array(z.enum(["accept", "confirm", "dismiss"])).optional(), sourceHash: z.string().regex(/^[a-f0-9]{64}$/u),
     /** Profile Edit Proposals only: the authored value at the path Apply replaces. A response field, never stored. */
-    currentValue: z.string().max(20_000).optional() }).strict()).optional(),
+    currentValue: z.string().max(20_000).optional(),
+    /** Starting Character Profile Edit Proposals only: the campaign profile revision `currentValue` was read at. A response field, never stored. */
+    profileRevision: z.number().int().nonnegative().optional() }).strict()).optional(),
   source: z.object({ turnId: z.uuid(), turnNumber: z.number().int().positive(), narrationRevision: z.number().int().nonnegative(), sourceHash: z.string().regex(/^[a-f0-9]{64}$/u).optional() }).strict() }).strict();
 export const castCandidateListSchema = z.object({ revision: z.number().int().nonnegative(), boundary: castBoundarySchema,
   candidates: z.array(castPendingCandidateSchema).max(50), nextCursor: z.uuid().nullable() }).strict();
@@ -118,7 +120,9 @@ export type CastCandidateResolution = z.infer<typeof castCandidateResolutionSche
 const reviewDetailBase = { ...castWriteBase, expectedReviewRevision: z.number().int().nonnegative().optional(), expectedCharacterRevision: z.number().int().nonnegative(),
   observationIndex: z.number().int().min(0).max(19), sourceHash: z.string().regex(/^[a-f0-9]{64}$/u) };
 export const reviewCastDetailSchema = z.discriminatedUnion("action", [
-  z.object({ ...reviewDetailBase, action: z.literal("confirm"), confirmedValue: z.string().max(2000).optional() }).strict(),
+  // Applying a Starting Character Profile Edit Proposal also fences on the campaign profile revision it was shown at.
+  z.object({ ...reviewDetailBase, action: z.literal("confirm"), confirmedValue: z.string().max(2000).optional(),
+    expectedProfileRevision: z.number().int().nonnegative().optional() }).strict(),
   z.object({ ...reviewDetailBase, action: z.literal("accept") }).strict(),
   z.object({ ...reviewDetailBase, action: z.literal("dismiss") }).strict()
 ]);

@@ -19,7 +19,7 @@ import { withTransaction, type DatabasePool } from "./pool.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
 import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, authoredValueForCastField, isProfileEditProposalDetail, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
-import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient, readEffectiveStartingProfile } from "./campaign-cast-profile-proposal-split.js";
+import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient, readEffectiveStartingProfileAt } from "./campaign-cast-profile-proposal-split.js";
 
 const optionalCurrentValue = (value: string | undefined) => value?.trim() ? { currentValue: value } : {};
 
@@ -70,7 +70,8 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         }
         const notRetracted = await retractedDiscoveryFactFilterWithClient(client, scope, cast.boundary);
         // "Current" for a proposal is the authored value its Apply replaces, read where the confirm path reads it.
-        const startingProfile = rows.some(row => row.resolution_receipt) ? await readEffectiveStartingProfile(client, scope) : undefined;
+        const starting = rows.some(row => row.resolution_receipt) ? await readEffectiveStartingProfileAt(client, scope) : undefined;
+        const startingProfile = starting?.profile;
         const candidates = rows.slice(0, query.limit).map((row) => {
           const saved = row.resolution_receipt ? castCandidateResolutionSchema.parse(row.resolution_receipt.result) : null;
           const pending = saved?.pendingObservations?.filter(item => row.pending_indexes.includes(item.index));
@@ -99,7 +100,8 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
                 ...(!canAccept ? { acceptDisabledReason: eligible ? "retracted_source" : "source_not_eligible" } : {}) } : {}),
               sourceHash: row.source.sourceHash,
               ...(proposal && currentCharacter ? optionalCurrentValue(authoredValueForCastField(currentCharacter.origin.kind === "protagonist" ? startingProfile
-                : currentCharacter.campaignProfile ? characterProfileSchema.parse(currentCharacter.campaignProfile) : undefined, observation.field)) : {}) };
+                : currentCharacter.campaignProfile ? characterProfileSchema.parse(currentCharacter.campaignProfile) : undefined, observation.field)) : {}),
+              ...(proposal && currentCharacter?.origin.kind === "protagonist" && starting ? { profileRevision: starting.revision } : {}) };
           });
           return { id: row.id, reason: row.reason, reviewRevision,
             ...(!saved ? { reviewDetails: row.proposal.observations.flatMap((observation: any, observationIndex: number) => isReviewDismissed(active, row.source, { kind: "detail", proposal: row.proposal, observation }) ? [] : [{ observationIndex, observation }]) } : {}), ...(suggested ? { suggestedCharacterId: suggested } : {}),
@@ -169,8 +171,13 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           try { validateCastFiction(value); } catch { throw new CampaignCastError("cast_invalid_request"); }
           const path = authoredPathForCastField(observation.field), [section, key] = path.split(".") as [string, string];
           if (character.origin.kind === "protagonist") {
-            const stored = (await client.query(`SELECT character_profile AS "characterProfile",character_snapshot AS "characterSnapshot" FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE`,
+            const stored = (await client.query(`SELECT character_profile AS "characterProfile",character_snapshot AS "characterSnapshot",
+              character_profile_revision AS "profileRevision" FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE`,
               [scope.campaignId, scope.ownerUserId])).rows[0];
+            // The cast fence does not move when the profile is edited elsewhere, so Apply also fences on the profile
+            // revision the proposal was shown at; a newer profile edit is never silently overwritten.
+            if (request.action !== "confirm" || request.expectedProfileRevision === undefined
+              || Number(stored?.profileRevision) !== request.expectedProfileRevision) throw new CampaignCastError("cast_revision_conflict");
             const effective = effectiveCampaignCharacter(stored?.characterProfile, stored?.characterSnapshot);
             const next = structuredClone(effective.profile ?? characterProfileSchema.parse({})) as Record<string, any>;
             next[section]![key] = value;

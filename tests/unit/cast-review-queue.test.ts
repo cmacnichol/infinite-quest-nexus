@@ -110,5 +110,28 @@ describe("character review queue", () => {
     await vi.waitFor(() => expect(resolveDetail).toHaveBeenCalledTimes(1));
     expect(resolveDetail).toHaveBeenCalledWith("campaign", "one", expect.objectContaining({ action: "confirm", observationIndex: 0, sourceHash: "hash" }));
     expect((resolveDetail.mock.calls as unknown[][])[0]![2]).not.toHaveProperty("confirmedValue");
+    expect((resolveDetail.mock.calls as unknown[][])[0]![2]).not.toHaveProperty("expectedProfileRevision");
+  });
+
+  it("Apply to profile on a Starting Character proposal sends the profile revision it was listed at, and Dismiss does not", async () => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const boundary = { turnNumber: 6, timelineRevision: 0 };
+    const candidate = { id: "one", resolvedCharacterId: "ada", proposal: { name: "Ada" }, source: { turnNumber: 6 },
+      details: [{ field: "story.role", value: "Captain", observationIndex: 0, reason: "profile_edit_proposal", quote: "They crowned her captain.", sourceHash: "hash",
+        allowedActions: ["dismiss", "confirm"], currentValue: "Deckhand", profileRevision: 7 }] };
+    const resolveDetail = vi.fn(async () => {});
+    const person = { id: "ada", name: "Ada", revision: 2, origin: { kind: "protagonist", selectedCharacterId: null }, profile: {} };
+    const api = { candidates: async () => ({ revision: 3, boundary, candidates: [candidate], nextCursor: null }),
+      list: async () => ({ revision: 3, boundary, characters: [person], nextCursor: null }), detail: async () => ({ character: person }), resolveDetail };
+    renderCastReview({ document, container: document.body, api: api as unknown as CampaignCastApi, campaign: "campaign", current: () => true, editing: () => true, navigate() {}, back() {}, key: () => "test", clearKeys() {} });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Apply to profile"));
+    [...document.querySelectorAll("button")].find(button => button.textContent === "Apply to profile")!.click();
+    await vi.waitFor(() => expect(resolveDetail).toHaveBeenCalledTimes(1));
+    expect((resolveDetail.mock.calls as unknown[][])[0]![2]).toMatchObject({ action: "confirm", expectedProfileRevision: 7 });
+    await vi.waitFor(() => expect([...document.querySelectorAll("button")].find(button => button.textContent === "Dismiss")!.disabled).toBe(false));
+    [...document.querySelectorAll("button")].find(button => button.textContent === "Dismiss")!.click();
+    await vi.waitFor(() => expect(resolveDetail).toHaveBeenCalledTimes(2));
+    expect((resolveDetail.mock.calls as unknown[][])[1]![2]).toMatchObject({ action: "dismiss" });
+    expect((resolveDetail.mock.calls as unknown[][])[1]![2]).not.toHaveProperty("expectedProfileRevision");
   });
 });
