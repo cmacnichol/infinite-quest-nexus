@@ -1,8 +1,20 @@
 import { buildCastDiscoverySource } from "../../domain/src/campaign-cast-discovery.js";
 import { findCastMentions } from "../../domain/src/campaign-cast-mentions.js";
 import type { CastScope } from "../../contracts/src/campaign-cast.js";
+import { resolveCharacterTracking, type CharacterTrackingInstallation, type CharacterTrackingSetting, type EffectiveCharacterTracking } from "../../contracts/src/campaign-character-settings.js";
 import type { DatabaseClient } from "./pool.js";
 import { applyCastBatchWithClient, rebuildCastWithClient } from "./campaign-cast-repository.js";
+
+/**
+ * What a campaign's stored Character tracking level grants when a turn is committed or corrected.
+ * The caller's mention flag is only `castEditingEnabled`; the campaign level decides through the resolver.
+ * Without installation flags nothing is granted, so a caller that forgets them fails closed.
+ */
+export function campaignCharacterTracking(installation: CharacterTrackingInstallation | undefined,
+  setting: CharacterTrackingSetting | null): EffectiveCharacterTracking {
+  return resolveCharacterTracking(installation
+    ?? { castEditingEnabled: false, castDiscoveryEnabled: false, castAutoMatchEnabled: false, castContextEnabled: false }, setting);
+}
 
 /** Optional enrichment never prevents acceptance or correction of a turn. */
 export async function recordAcceptedTurnCastMentions(client: DatabaseClient, scope: CastScope, turnId: string,

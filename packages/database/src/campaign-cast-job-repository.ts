@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CAST_DISCOVERY_PROTOCOL, castDiscoveryFrozenIdentitySchema, isCastDiscoveryTimeout, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, castDiscoverySourceSchema, type CastDiscoverySource } from "../../contracts/src/campaign-cast-discovery.js";
 import { castScopeSchema, type CastScope } from "../../contracts/src/campaign-cast.js";
+import { resolveCharacterTracking, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { deriveTextExecutionPlan, readTextExecutionPlan, readTextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
 import { assertDirectResponseContractRouteBasisAuthority, bindFrozenResponseContractInvocationV2, readFrozenResponseContractsV2 } from "../../contracts/src/generation-response-contract.js";
 import { castDiscoveryTrustedPrompt } from "../../contracts/src/prompt-library.js";
@@ -17,6 +18,22 @@ import type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../applicati
 export type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
 type AppliedDiscovery = { characterIds: string[]; observationIds: string[]; validationSummary?: { accepted: number; unresolved: number; rejected: { localKey: string; code: string }[] } };
 const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
+
+/**
+ * Whether a campaign's stored Character tracking level grants discovery. The caller's `enabled()` gate already
+ * refused with `cast_discovery_disabled` when the installation withholds discovery, so only the level decides here.
+ */
+export function campaignLevelGrantsDiscovery(setting: CharacterTrackingSetting | null): boolean {
+  return resolveCharacterTracking({ castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: false, castContextEnabled: false }, setting).discovery;
+}
+
+/** Refuses new discovery work for a campaign whose Character tracking level withholds discovery. */
+export async function assertCampaignTracksDiscovery(client: DatabaseClient, scope: CastScope): Promise<void> {
+  const campaign = (await client.query<{ character_tracking: CharacterTrackingSetting | null }>(
+    "SELECT character_tracking FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
+  if (!campaign) throw new CampaignCastError("cast_not_found");
+  if (!campaignLevelGrantsDiscovery(campaign.character_tracking)) throw new CampaignCastError("campaign_tracking_off");
+}
 
 export function readCastDiscoveryExecution(value: unknown): CastDiscoveryExecution {
   const parsed = z.object({ providerProfileId: z.uuid(), plan: z.unknown(), admission: z.object({
@@ -186,6 +203,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
       const retry = async (client: DatabaseClient) => {
         const cast = await initializeCastWithClient(client, scope);
         if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
+        await assertCampaignTracksDiscovery(client, scope);
         const job = (await client.query("SELECT * FROM campaign_cast_discovery_jobs WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3 FOR UPDATE",
           [id, scope.campaignId, scope.ownerUserId])).rows[0];
         if (!job) throw new CampaignCastError("cast_not_found");

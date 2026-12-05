@@ -158,6 +158,37 @@ integration("PostgreSQL world campaign repository adapters", () => {
     return { title, created };
   }
 
+  it("create without characterTracking stores track_and_use", async () => {
+    const adapters = createAdapters();
+    const world = await createFixtureWorld(adapters, "Tracking default world");
+    const version = await publishFixtureWorld(adapters, world.created.id, world.created.draftRevision, "Tracking default version");
+    const campaign = await createFixtureCampaign(adapters, version.worldVersionId, "Tracking default campaign");
+    expect((await pool.query("SELECT character_tracking FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ character_tracking: "track_and_use" });
+  });
+
+  it("create with track stores track", async () => {
+    const adapters = createAdapters();
+    const world = await createFixtureWorld(adapters, "Tracking chosen world");
+    const version = await publishFixtureWorld(adapters, world.created.id, world.created.draftRevision, "Tracking chosen version");
+    const created = unwrap(await adapters.transaction.command((transaction) => adapters.campaigns.createCampaign(transaction, { ownerUserId }, {
+      worldVersionId: version.worldVersionId, title: `Tracking chosen campaign ${crypto.randomUUID()}`, storyLengthProfile: "standard",
+      storyContextBudgetTokens: 32_000, turnControlStyle: "flexible_action", characterTracking: "track"
+    })));
+    expect((await pool.query("SELECT character_tracking FROM campaigns WHERE id=$1", [created.id])).rows[0]).toEqual({ character_tracking: "track" });
+  });
+
+  it("update after the first turn is allowed", async () => {
+    const adapters = createAdapters();
+    const world = await createFixtureWorld(adapters, "Tracking update world");
+    const version = await publishFixtureWorld(adapters, world.created.id, world.created.draftRevision, "Tracking update version");
+    const campaign = await createFixtureCampaign(adapters, version.worldVersionId, "Tracking update campaign");
+    await pool.query("UPDATE campaigns SET active_turn_number=3 WHERE id=$1", [campaign.created.id]);
+    const scope = { ownerUserId, campaignId: campaign.created.id };
+    const result = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, { characterTracking: "track" }));
+    expect(result).toMatchObject({ ok: true, value: { id: campaign.created.id, activeTurnNumber: 3 } });
+    expect((await pool.query("SELECT character_tracking FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ character_tracking: "track" });
+  });
+
   it("requires each turn-control-style fence and preserves rows for stale active turn and state revision", async () => {
     const adapters = createAdapters();
     const world = await createFixtureWorld(adapters, "Style fence world");

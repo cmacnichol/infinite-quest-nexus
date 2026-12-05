@@ -67,14 +67,32 @@ describe("runtime security configuration", () => {
     process.env.COMPOSE_APP_BIND_ADDRESS = "0.0.0.0";
     expect(loadRuntimeConfig().instanceSettingsAccessMode).toBe("protected");
   });
+  it("defaults cast editing, discovery, context and presets on and history scan off", () => {
+    minimumEnvironment();
+    expect(loadRuntimeConfig()).toMatchObject({
+      castEditingEnabled: true,
+      castDiscoveryEnabled: true,
+      castContextEnabled: true,
+      castPresetsEnabled: true,
+      castBackfillEnabled: false,
+      historyCoverageEnabled: true
+    });
+  });
+  it("an explicit CAST_DISCOVERY_ENABLED=false still turns discovery and dependent context off", () => {
+    minimumEnvironment();
+    process.env.CAST_DISCOVERY_ENABLED = "false";
+    expect(loadRuntimeConfig()).toMatchObject({ castEditingEnabled: true, castDiscoveryEnabled: false, castContextEnabled: false });
+  });
   it("requires discovery and editing before opting into cast context and history scans", () => {
     minimumEnvironment();
+    process.env.CAST_EDITING_ENABLED = "false";
     expect(loadRuntimeConfig()).toMatchObject({ castContextEnabled: false, castBackfillEnabled: false, historyCoverageEnabled: true });
     process.env.CAST_CONTEXT_ENABLED = "true";
     process.env.CAST_AUTO_MATCH_ENABLED = "true";
     process.env.CAST_BACKFILL_ENABLED = "true";
     expect(loadRuntimeConfig()).toMatchObject({ castContextEnabled: false, castAutoMatchEnabled: false, castBackfillEnabled: false });
     process.env.CAST_EDITING_ENABLED = "true";
+    process.env.CAST_DISCOVERY_ENABLED = "false";
     expect(loadRuntimeConfig()).toMatchObject({ castContextEnabled: false });
     process.env.CAST_DISCOVERY_ENABLED = "true";
     expect(loadRuntimeConfig()).toMatchObject({ castContextEnabled: true, castAutoMatchEnabled: true, castBackfillEnabled: true });
@@ -93,6 +111,7 @@ describe("runtime security configuration", () => {
   });
   it("requires editing capability before enabling automatic cast discovery", () => {
     minimumEnvironment();
+    process.env.CAST_EDITING_ENABLED = "false";
     expect(loadRuntimeConfig()).toMatchObject({ castDiscoveryEnabled: false });
     process.env.CAST_DISCOVERY_ENABLED = "true";
     expect(loadRuntimeConfig()).toMatchObject({ castDiscoveryEnabled: false, castEditingEnabled: false });
@@ -105,18 +124,19 @@ describe("runtime security configuration", () => {
     minimumEnvironment();
     expect(loadRuntimeConfig().castLifecycleEnabled).toBe(false);
     process.env.CAST_LIFECYCLE_ENABLED = "true";
+    process.env.CAST_EDITING_ENABLED = "false";
     expect(loadRuntimeConfig()).toMatchObject({ castLifecycleEnabled: true, castEditingEnabled: false });
     process.env.CAST_EDITING_ENABLED = "true";
     process.env.CAST_LIFECYCLE_ENABLED = "false";
     expect(loadRuntimeConfig()).toMatchObject({ castLifecycleEnabled: false, castEditingEnabled: true });
   });
-  it("keeps cast editing off until explicitly enabled by the operator", () => {
+  it("lets the operator turn cast editing off explicitly", () => {
     minimumEnvironment();
-    expect(loadRuntimeConfig()).toMatchObject({ castEditingEnabled: false });
-    process.env.CAST_EDITING_ENABLED = "true";
     expect(loadRuntimeConfig()).toMatchObject({ castEditingEnabled: true });
     process.env.CAST_EDITING_ENABLED = "false";
     expect(loadRuntimeConfig()).toMatchObject({ castEditingEnabled: false });
+    process.env.CAST_EDITING_ENABLED = "true";
+    expect(loadRuntimeConfig()).toMatchObject({ castEditingEnabled: true });
   });
   it("defaults Story Memory to Max and preserves explicit operator restrictions", () => {
     minimumEnvironment();

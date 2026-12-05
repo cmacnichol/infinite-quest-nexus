@@ -748,7 +748,8 @@ export async function buildServer({
   const memoryAdapter = createMemoryApplicationAdapter(pool, memory, createCastContextPreview(pool, { ...config, castEditingEnabled: config.castEditingEnabled === true && !!cast }));
   const turnCorrections = createTurnCorrectionApplication({
     corrections: createPostgresTurnCorrectionRepository(pool, { memory: memory.generation,
-      castLexicalMentionsEnabled: config.castAutoMatchEnabled === true && config.castDiscoveryEnabled === true })
+      castLexicalMentionsEnabled: config.castEditingEnabled === true, characterTracking: { castEditingEnabled: config.castEditingEnabled === true,
+        castDiscoveryEnabled: config.castDiscoveryEnabled === true, castAutoMatchEnabled: config.castAutoMatchEnabled === true, castContextEnabled: config.castContextEnabled === true } })
   });
   const readerHistory = createReaderHistoryApplication({
     turns: createPostgresReaderHistoryRepository(pool, {

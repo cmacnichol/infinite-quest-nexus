@@ -85,6 +85,13 @@ describe("shared roster", () => {
     expect(document.body.textContent).toContain("Add from world");
     expect([...document.querySelectorAll("option")].map(option => option.textContent)).toContain("Removed"); workspace.dispose();
   });
+  it("shows the Character tracking status line with its limit", async () => {
+    const characterTracking = { setting: "track_and_use", effective: "track_and_use", limitedBy: "context_disabled" };
+    const { document, workspace } = setup({ workspaceStatus: vi.fn(async () => ({ ...status, characterTracking })) }); workspace.open("one");
+    await vi.waitFor(() => expect(document.querySelector("[data-character-tracking-status]")).not.toBeNull());
+    expect(document.querySelector("[data-character-tracking-status]")!.textContent).toBe("Character tracking: Track and use in story. Character context is turned off for this installation.");
+    workspace.dispose();
+  });
   it("debounces live search into one request", async () => {
     const { document, workspace, api } = setup(); workspace.open("one");
     await vi.waitFor(() => expect(document.body.textContent).toContain("Mara"));

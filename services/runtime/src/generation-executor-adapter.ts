@@ -1,4 +1,5 @@
 import { projectProviderFailureEvidence } from "../../../packages/contracts/src/provider-failure.js";
+import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { nextContinuityReviewAction } from "../../../packages/application/src/memory/continuity-review-attempt-policy.js";
 import { estimateContinuityReviewPlanningTokens, prepareContinuityRepair, prepareContinuityReview, validatePreparedContinuityReviewResult, continuityReviewUnavailableReason, ContinuityReviewAttemptError } from "./story-continuity-review-adapter.js";
@@ -285,8 +286,10 @@ type GenerationCostAttribution = Readonly<{
 
 export type GenerationExecutionCollaborators = Readonly<{
   prepareCastDiscoveryExecution?(input: { ownerUserId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
-  /** Records provider-free lexical cast mentions with the accepted turn. Default off. */
+  /** Records provider-free lexical cast mentions with the accepted turn when the campaign's level grants them. Default off. */
   castLexicalMentionsEnabled?: boolean;
+  /** Installation flags the commit resolves each campaign's Character tracking level against. */
+  characterTracking?: CharacterTrackingInstallation;
   memory: MemoryGenerationTransactionPort;
   illustration: IllustrationGenerationTransactionPort;
   /** Resolves optional illustration route metadata before the accepted-turn transaction begins. */
@@ -5124,6 +5127,7 @@ async function executeLoadedGeneration(
       ...(castAdmission?.status === "ready" ? { castDiscoveryExecution: castAdmission.execution }
         : castAdmission?.status === "unavailable" ? { castDiscoveryUnavailable: true } : {}),
       ...(collaborators.castLexicalMentionsEnabled === true ? { castLexicalMentions: true } : {}),
+      ...(collaborators.characterTracking ? { characterTracking: collaborators.characterTracking } : {}),
       collaborators: acceptedCommitCollaborators,
       onIllustrationEnqueueError(error, acceptedTurnId) {
         logger.warn({

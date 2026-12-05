@@ -37,6 +37,8 @@ import {
   duplicateNameOf,
   groupWorldRoster,
   PLAY_MODE_LOCKED_NOTE,
+  CHARACTER_TRACKING_DEFAULT_LABEL,
+  trackingSettingView,
 } from "@infinite-quest/client-core";
 import { bindEditDialogDismissal, requestEditDismissal } from "./legacy-edit-session.js";
 import { createLegacySectionLoader } from "./legacy-section-loader.js";
@@ -193,6 +195,63 @@ function renderCampaignPlayMode(campaign) {
     value: controlStyle
   });
   elements.campaignPlayModeNote.textContent = locked ? PLAY_MODE_LOCKED_NOTE : "";
+}
+
+const CHARACTER_TRACKING_VALUES = Object.freeze(["off", "track", "track_and_use"]);
+
+/** Fills a Character tracking `<select>`; a legacy campaign (null) shows "Installation default" until a level is chosen. */
+function renderCharacterTrackingSelect(select, view) {
+  const placeholder = view.value === null ? [Object.assign(new Option(CHARACTER_TRACKING_DEFAULT_LABEL, ""), { disabled: true })] : [];
+  select.replaceChildren(...placeholder, ...view.options.map((choice) => Object.assign(new Option(choice.label, choice.value), { disabled: Boolean(choice.disabledReason) })));
+  select.value = view.value ?? "";
+  return view.options.find((choice) => choice.disabledReason)?.disabledReason ?? null;
+}
+
+let campaignCharacterTrackingStatus;
+
+function renderCampaignCharacterTracking({ draft = null, disabled = false, message = null } = {}) {
+  const view = trackingSettingView(campaignCharacterTrackingStatus, selectedCampaign?.characterTracking ?? null);
+  const reason = renderCharacterTrackingSelect(elements.campaignCharacterTracking, view);
+  if (draft) elements.campaignCharacterTracking.value = draft;
+  elements.campaignCharacterTracking.disabled = disabled || !selectedCampaign || Boolean(reason);
+  elements.campaignCharacterTrackingHelp.textContent = view.help;
+  elements.campaignCharacterTrackingStatus.textContent = message || reason || view.statusLine;
+}
+
+async function loadCampaignCharacterTracking(campaignId, selectionRequest, signal) {
+  const current = () => !signal?.aborted && selectionRequest === campaignSelectionRequest && selectedCampaign?.id === campaignId;
+  let status;
+  try {
+    status = (await campaignCastApi.workspaceStatus(campaignId, signal)).characterTracking;
+  } catch {
+    // Without the cast status the setting stays editable; only the limits are unknown.
+  }
+  if (!current()) return;
+  campaignCharacterTrackingStatus = status;
+  renderCampaignCharacterTracking();
+}
+
+async function saveCampaignCharacterTracking() {
+  const campaign = selectedCampaign;
+  const value = elements.campaignCharacterTracking.value;
+  const selectionRequest = campaignSelectionRequest;
+  if (!campaign || !CHARACTER_TRACKING_VALUES.includes(value) || value === campaign.characterTracking) return;
+  const current = () => selectionRequest === campaignSelectionRequest && selectedCampaign?.id === campaign.id;
+  renderCampaignCharacterTracking({ draft: value, disabled: true, message: "Saving Character tracking…" });
+  try {
+    const updated = await writeCampaignSettings(api, campaign.id, "behavior", { characterTracking: value });
+    if (!current()) return;
+    selectedCampaign = { ...selectedCampaign, ...updated, characterTracking: updated?.characterTracking ?? value };
+    campaigns = campaigns.map((item) => item.id === campaign.id ? { ...item, characterTracking: selectedCampaign.characterTracking } : item);
+    renderCampaignCharacterTracking();
+    await loadCampaignCharacterTracking(campaign.id, selectionRequest);
+    if (!current()) return;
+    campaignMessage("Character tracking saved. It applies to turns committed from now on.", "success");
+  } catch (error) {
+    if (!current()) return;
+    // Show the saved value again, so the select never claims an unsaved level; the message keeps the error.
+    renderCampaignCharacterTracking({ message: `Character tracking was not saved: ${error.message || String(error)}` });
+  }
 }
 
 function savedTurnControlStyle(value, existingStyle) {
@@ -535,7 +594,10 @@ async function loadCampaignSettingsSectionData(request) {
   if (!campaignSectionRequestIsCurrent(request)) throw new DOMException("The campaign selection changed.", "AbortError");
   const { campaignId, selectionEpoch, section, signal } = request;
   if (section === "story") {
-    const settings = await loadCampaignStoryMemory(campaignId, selectionEpoch, signal);
+    const [settings] = await Promise.all([
+      loadCampaignStoryMemory(campaignId, selectionEpoch, signal),
+      loadCampaignCharacterTracking(campaignId, selectionEpoch, signal)
+    ]);
     if (!campaignSectionRequestIsCurrent(request)) throw new DOMException("The campaign selection changed.", "AbortError");
     return settings;
   }
@@ -614,6 +676,8 @@ function clearCampaignEditorSelection({ focus = false } = {}) {
   renderCampaignSaveFeedback("saved");
   setCampaignSettingsAvailability(false);
   campaignStoryMemorySettings = null;
+  campaignCharacterTrackingStatus = undefined;
+  renderCampaignCharacterTracking();
   elements.memoryTitle.textContent = "Select a campaign";
   elements.campaignEditorSummary.textContent = "";
   elements.campaignWorldLink.hidden = true;
@@ -1241,6 +1305,12 @@ for (const select of [elements.newCampaignTurnControlStyle, elements.nexusUserPr
   renderPlayModeSelect(select, { current: null, includeActionOnly: false, value: "flexible_action" });
 }
 renderCampaignPlayMode(null);
+{
+  const view = trackingSettingView(undefined, "track_and_use");
+  renderCharacterTrackingSelect(elements.newCampaignCharacterTracking, view);
+  elements.newCampaignCharacterTrackingNote.textContent = view.help;
+}
+renderCampaignCharacterTracking();
 document.addEventListener("click", (event) => {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
@@ -2863,6 +2933,7 @@ function setWorldEditorDisabled(disabled) {
     elements.newCampaignTitle,
     elements.newCampaignCharacter,
     elements.newCampaignTurnControlStyle,
+    elements.newCampaignCharacterTracking,
     elements.publishWorld,
     elements.forkWorldModalBtn,
     elements.confirmForkWorld,
@@ -5256,6 +5327,7 @@ function setCampaignCreationFieldsDisabled(disabled) {
   elements.newCampaignTitle.disabled = disabled;
   elements.newCampaignCharacter.disabled = disabled || !campaignCreationDialogSession?.ready;
   elements.newCampaignTurnControlStyle.disabled = disabled;
+  elements.newCampaignCharacterTracking.disabled = disabled;
   elements.cancelCreateCampaign.disabled = disabled;
   elements.createCampaignAdvanced.querySelector("summary").setAttribute("aria-disabled", String(disabled));
   elements.startingCastSection.querySelectorAll("input, button").forEach((control) => { control.disabled = disabled; });
@@ -5359,7 +5431,8 @@ async function loadCampaignCreationCharacters(session) {
       ? `${characters[0].name} will be snapshotted into the campaign.`
       : `Choose one of ${characters.length} published playable characters. The selected character is snapshotted into this campaign.`;
     if (elements.newCampaignTitle.value === session.initialTitle
-      && normalizedTurnControlStyle(elements.newCampaignTurnControlStyle.value) === session.initialTurnControlStyle) {
+      && normalizedTurnControlStyle(elements.newCampaignTurnControlStyle.value) === session.initialTurnControlStyle
+      && elements.newCampaignCharacterTracking.value === session.initialCharacterTracking) {
       refreshModalBaseline(elements.createCampaignDialog);
     }
     renderStartingCast(session);
@@ -5382,6 +5455,7 @@ function openCampaignCreation({ worldId, worldVersionId, initialDraft = null }) 
     : dashboardWorld?.id === worldId && dashboardWorld.latestVersionId === worldVersionId ? { versionNumber: dashboardWorld.latestVersionNumber } : null;
   const title = typeof initialDraft?.title === "string" ? initialDraft.title : "";
   const initialTurnControlStyle = normalizedTurnControlStyle(initialDraft?.turnControlStyle || sessionUser?.settings?.defaultTurnControlStyle);
+  const initialCharacterTracking = CHARACTER_TRACKING_VALUES.includes(initialDraft?.characterTracking) ? initialDraft.characterTracking : "track_and_use";
   const session = {
     epoch: ++campaignCreationSessionEpoch,
     worldId,
@@ -5392,6 +5466,7 @@ function openCampaignCreation({ worldId, worldVersionId, initialDraft = null }) 
     initialDraft,
     initialTitle: title,
     initialTurnControlStyle,
+    initialCharacterTracking,
     characters: [],
     castCandidates: [], castSelections: new Map(), staleCast: false,
     draft: null,
@@ -5411,6 +5486,7 @@ function openCampaignCreation({ worldId, worldVersionId, initialDraft = null }) 
   elements.newCampaignCharacter.replaceChildren(new Option("Loading playable characters…", ""));
   elements.newCampaignCharacter.value = "";
   elements.newCampaignTurnControlStyle.value = initialTurnControlStyle;
+  elements.newCampaignCharacterTracking.value = initialCharacterTracking;
   elements.createCampaignAdvanced.open = false;
   elements.openCommittedCampaign.hidden = true;
   elements.openCommittedCampaign.disabled = false;
@@ -5447,6 +5523,7 @@ async function createCampaignFromWorld(event) {
     selectedCharacterId,
     startingCast: castPresetsAvailable ? (session.castCandidates || []).filter((item) => item.id !== selectedCharacterId && session.castSelections?.get(item.id)?.selected).map((item) => ({ characterId: item.id, alwaysInContext: session.castSelections.get(item.id).alwaysInContext })) : [],
     turnControlStyle: normalizedTurnControlStyle(elements.newCampaignTurnControlStyle.value),
+    characterTracking: CHARACTER_TRACKING_VALUES.includes(elements.newCampaignCharacterTracking.value) ? elements.newCampaignCharacterTracking.value : "track_and_use",
     startAfterCreate
   };
   let request;
@@ -5693,6 +5770,8 @@ async function selectCampaign(campaign, { explicit = true, preserveWorkflowFeedb
   elements.campaignTextProvider.value = campaign.textProviderProfileId || "";
   elements.campaignImageProvider.value = "";
   renderCampaignPlayMode(campaign);
+  campaignCharacterTrackingStatus = undefined;
+  renderCampaignCharacterTracking();
   elements.campaignStoryLengthProfile.value = campaign.storyLengthProfile || "standard";
   elements.campaignStoryContextBudgetTokens.value = String(campaign.storyContextBudgetTokens || 32_000);
   campaignEditGuard.reset(campaign.id, selectionRequest, campaignSettingsSnapshot());
@@ -8254,6 +8333,7 @@ for (const control of [elements.campaignTitle, elements.campaignStatus, elements
 elements.saveCampaignEditsDecision.addEventListener("click", () => elements.discardChangesDialog.close("save"));
 elements.campaignContinuityReviewEnabled.addEventListener("change", () => { void saveCampaignStoryMemory(); });
 elements.campaignStoryMemoryLevel.addEventListener("change", () => { void saveCampaignStoryMemory(); });
+elements.campaignCharacterTracking.addEventListener("change", () => { void saveCampaignCharacterTracking(); });
 const campaignSettingsRailMediaQuery = window.matchMedia("(max-width: 820px)");
 syncCampaignSettingsRailOrientation(campaignSettingsRailMediaQuery);
 campaignSettingsRailMediaQuery.addEventListener("change", syncCampaignSettingsRailOrientation);

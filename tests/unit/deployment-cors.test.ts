@@ -16,10 +16,15 @@ describe("deployment security configuration", () => {
     ["compose.yaml", "infinitequest-app"],
     ["deploy/swarm/stack.yaml", "infinitequest-api"],
     ["deploy/swarm/stack.yaml", "infinitequest-worker"]
-  ])("shares default-off cast capabilities and text capacity across %s %s", (path, service) => {
+  ])("shares the runtime cast defaults and text capacity across %s %s", (path, service) => {
     const environment = serviceEnvironment(readFileSync(path, "utf8"), service);
-    expect(environment).toContain("CAST_EDITING_ENABLED: ${CAST_EDITING_ENABLED:-false}");
-    expect(environment).toContain("CAST_DISCOVERY_ENABLED: ${CAST_DISCOVERY_ENABLED:-false}");
+    // Mirrors packages/database/src/config.ts: editing, discovery, presets and context on; the rest off.
+    for (const name of ["CAST_EDITING_ENABLED", "CAST_DISCOVERY_ENABLED", "CAST_PRESETS_ENABLED", "CAST_CONTEXT_ENABLED"]) {
+      expect(environment).toContain(`${name}: \${${name}:-true}`);
+    }
+    for (const name of ["CAST_LIFECYCLE_ENABLED", "CAST_CONTEXT_WITHOUT_DISCOVERY_ENABLED", "CAST_AUTO_MATCH_ENABLED", "CAST_BACKFILL_ENABLED"]) {
+      expect(environment).toContain(`${name}: \${${name}:-false}`);
+    }
     expect(environment).toContain("TEXT_PROVIDER_CONCURRENCY: ${TEXT_PROVIDER_CONCURRENCY:-2}");
   });
   it.each([

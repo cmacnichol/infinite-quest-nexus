@@ -270,6 +270,12 @@
                 <p class="field-note">Optional with Max memory. Disabled by default. Changes save immediately for future turns.</p></div>
         <p id="campaignStoryMemoryStatus" class="field-note" role="status" aria-live="polite">Loading the saved Story Memory level for this campaign.</p>
         <p class="field-note">Story Memory saves immediately when changed and stays separate from campaign metadata.</p>
+                <label>
+                  Character tracking
+                  <select id="campaignCharacterTracking" disabled aria-describedby="campaignCharacterTrackingHelp campaignCharacterTrackingStatus"></select>
+                </label>
+                <p id="campaignCharacterTrackingHelp" class="field-note"></p>
+                <p id="campaignCharacterTrackingStatus" class="field-note" role="status" aria-live="polite"></p>
               </div>
               </div>
             </section>
@@ -1013,6 +1019,10 @@
             <option value="flexible_scene">Storyteller</option>
           </select>
           <span class="field-note">Game uses Action turns, stats and Game trackers. Storyteller continues the story from your directions; stats and Game trackers are kept but not used.</span>
+        </label>
+        <label>Character tracking
+          <select id="newCampaignCharacterTracking"></select>
+          <span id="newCampaignCharacterTrackingNote" class="field-note"></span>
         </label>
       </details>
       <div id="createCampaignStatus" class="status error" role="alert" hidden></div>

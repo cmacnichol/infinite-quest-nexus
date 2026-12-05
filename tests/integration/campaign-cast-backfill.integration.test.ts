@@ -83,6 +83,69 @@ describe("accepted-history scan preview", () => {
     await scans.scheduleNext();
     expect((await jobs.claim("next-scan-turn"))?.source.turnNumber).toBe(2);
   });
+  describe("an Off campaign produces no new discovery work", () => {
+    const off = (campaignId: string) => pool.query("UPDATE campaigns SET character_tracking='off' WHERE id=$1", [campaignId]);
+    it("refuses to start a scan when the switch lands after the unlocked check", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+      await off(f.scope.campaignId);
+      await expect(scans.start(f.scope, f.request, f.execution)).rejects.toMatchObject({ code: "campaign_tracking_off" });
+      expect((await pool.query("SELECT id FROM campaign_cast_scans WHERE campaign_id=$1", [f.scope.campaignId])).rows).toEqual([]);
+    });
+    it("refuses to resume a paused scan", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await scans.control(f.scope, scan.id, "pause");
+      await off(f.scope.campaignId);
+      await expect(scans.control(f.scope, scan.id, "resume")).rejects.toMatchObject({ code: "campaign_tracking_off" });
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "paused" });
+      await expect(scans.control(f.scope, scan.id, "cancel")).resolves.toMatchObject({ status: "cancelled" });
+    });
+    it("refuses a scan retry", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await scans.scheduleNext();
+      await jobs.fail((await jobs.claim("off-retry"))!, "provider_timeout");
+      await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp() WHERE campaign_id=$1", [f.scope.campaignId]);
+      await jobs.fail((await jobs.claim("off-retry"))!, "provider_timeout");
+      await scans.scheduleNext();
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", firstFailedTurn: 1 });
+      await off(f.scope.campaignId);
+      const cast = await createPostgresCampaignCastRepository(pool).current(f.scope);
+      await expect(scans.retry(f.scope, scan.id, { turnNumber: 1, expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: "off-retry" }))
+        .rejects.toMatchObject({ code: "campaign_tracking_off" });
+      expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [f.scope.campaignId])).rows).toEqual([{ status: "failed" }]);
+    });
+    it("pauses a running scan instead of enqueuing after the switch, while already-queued work may finish", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await scans.scheduleNext();
+      await off(f.scope.campaignId);
+      const queued = (await jobs.claim("queued-before-off"))!;
+      expect(queued.source.turnNumber).toBe(1);
+      await jobs.checkpoint(queued, { version: 1, characters: [] });
+      expect(await jobs.publish(queued)).toBe("complete");
+      expect(await scans.scheduleNext()).toBe(true);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "paused", completeTurns: 1 });
+      expect((await pool.query("SELECT turn_number FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [f.scope.campaignId])).rows).toEqual([{ turn_number: 1 }]);
+      expect(await jobs.claim("after-off")).toBeNull();
+      await pool.query("UPDATE campaigns SET character_tracking='track' WHERE id=$1", [f.scope.campaignId]);
+      await scans.control(f.scope, scan.id, "resume");
+      await scans.scheduleNext();
+      expect((await jobs.claim("after-track"))?.source.turnNumber).toBe(2);
+    });
+    it("refuses a per-turn discovery retry", async () => {
+      const f = await fixture(), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
+      const jobId = await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client,
+        { scope: f.scope, turnId: f.turnIds[0]!, admissionUnavailable: true, enabled: true }));
+      await off(f.scope.campaignId);
+      const cast = await createPostgresCampaignCastRepository(pool).current(f.scope);
+      const request = { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: "off-forward-retry" };
+      await expect(jobs.retryFailed(f.scope, jobId!, request, f.execution)).rejects.toMatchObject({ code: "campaign_tracking_off" });
+      const application = createApiCampaignCastApplication(pool, { castEditingEnabled: true, castDiscoveryEnabled: true });
+      await expect(application.retryDiscovery(f.scope, jobId!, request)).rejects.toMatchObject({ code: "campaign_tracking_off" });
+      expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE id=$1", [jobId])).rows).toEqual([{ status: "failed" }]);
+    });
+  });
   it("adopts a new scan policy without resetting an exhausted job's explicit retry budget", async () => {
     const f = await fixture(), modern = await fixture(120000);
     const scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);

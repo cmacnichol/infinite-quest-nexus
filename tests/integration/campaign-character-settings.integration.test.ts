@@ -14,7 +14,7 @@ import { createPostgresSystemArchiveImportRepository } from "../../packages/data
 import { SYSTEM_ARCHIVE_DOMAINS, type SystemRecordEnvelope } from "../../packages/contracts/src/system-archives.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { campaignTransferPreviewRequestSchema, campaignTransferCommitRequestSchema } from "../../packages/contracts/src/campaign-transfer.js";
-import { importLegacyStory, branchCampaign, previewCampaignWorldTransfer, transferCampaignWorld, listCampaigns, createCampaign } from "../helpers/memory-aware-services.js";
+import { importLegacyStory, branchCampaign, previewCampaignWorldTransfer, transferCampaignWorld, listCampaigns, createCampaign, updateCampaign } from "../helpers/memory-aware-services.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 
@@ -55,14 +55,28 @@ integration("campaign character settings", () => {
     return { scope, payload, restore };
   }
 
-  it("new and imported campaigns leave the settings at their defaults", async () => {
+  it("imported campaigns leave the settings at their defaults and new campaigns track and use characters", async () => {
     const { scope } = await fixture();
     expect(await columns(scope.campaignId)).toEqual(DEFAULT_COLUMNS);
     const campaign = (await listCampaigns(pool)).find(candidate => candidate.id === scope.campaignId)!;
     expect(campaign).toMatchObject({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false });
     const created = await createCampaign(pool, { worldVersionId: (await pool.query("SELECT world_version_id FROM campaigns WHERE id=$1", [scope.campaignId])).rows[0].world_version_id,
       title: "Created settings", storyLengthProfile: "standard", storyContextBudgetTokens: 32_000, turnControlStyle: "flexible_action" } as never);
-    expect(await columns((created as { id: string }).id)).toEqual(DEFAULT_COLUMNS);
+    expect(await columns((created as { id: string }).id)).toEqual({ ...DEFAULT_COLUMNS, character_tracking: "track_and_use" });
+  });
+  it("update sets off and the campaign summary reads off", async () => {
+    const { scope } = await fixture(SET);
+    const before = (await pool.query("SELECT updated_at FROM campaigns WHERE id=$1", [scope.campaignId])).rows[0].updated_at as Date;
+    await updateCampaign(pool, scope.campaignId, { characterTracking: "off" });
+    expect(await columns(scope.campaignId)).toEqual({ ...SET_COLUMNS, character_tracking: "off" });
+    const after = (await pool.query("SELECT updated_at FROM campaigns WHERE id=$1", [scope.campaignId])).rows[0].updated_at as Date;
+    expect(after.getTime()).toBeGreaterThan(before.getTime());
+    expect((await listCampaigns(pool)).find(candidate => candidate.id === scope.campaignId)).toMatchObject({ characterTracking: "off" });
+  });
+  it("an existing campaign with null stays null after an unrelated update", async () => {
+    const { scope } = await fixture();
+    await updateCampaign(pool, scope.campaignId, { title: "Renamed legacy campaign" });
+    expect(await columns(scope.campaignId)).toEqual(DEFAULT_COLUMNS);
   });
   it("campaign list and sync snapshot read the stored settings", async () => {
     const { scope } = await fixture(SET);

@@ -64,6 +64,28 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     await page.screenshot({path:`test-results/review-assets/settings-panel/${mode}-campaign-${size}.png`,fullPage:true});
   });
 }
+test("Settings › Campaign shows and saves Character tracking", async ({page}) => {
+  const {writes} = await setup(page);
+  let tracking: Record<string, unknown> = {setting:null,effective:"track_and_use",limitedBy:null};
+  await page.route("**/campaigns/"+a+"/cast/workspace-status", route => route.fulfill({json:{revision:0,boundary:{turnNumber:0,timelineRevision:0},
+    capabilities:{editing:true,discovery:true,autoMatch:true,backfill:false,context:false},contextDisabledReason:null,
+    counts:{identities:0,details:0,conflicts:0},tracking:null,characterTracking:tracking}}));
+  await page.goto(url(a));
+  const select = page.getByRole("combobox",{name:"Character tracking",exact:true});
+  await expect(select.locator("option:checked")).toHaveText("Installation default");
+  await expect(select.locator("option:not([disabled])")).toHaveText(["Off","Track characters","Track and use in story"]);
+  const note = page.locator("[data-character-tracking-note]");
+  await expect(note).toContainText("Track and use in story sends supporting characters to the story only when Story Memory is on. The point-of-view character's situation is always sent.");
+  await expect(note).toContainText("Character tracking: Installation default (Track and use in story).");
+  tracking = {setting:"track_and_use",effective:"track_and_use",limitedBy:"context_disabled"};
+  await select.selectOption("track_and_use");
+  await page.getByRole("button",{name:"Save story behavior"}).click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0]).toEqual({path:"/campaigns/"+a,body:{characterTracking:"track_and_use"}});
+  await expect(note).toContainText("Character tracking: Track and use in story. Character context is turned off for this installation.");
+  await expect(page.getByRole("button",{name:"Save story behavior"})).toBeDisabled();
+});
+
 test("switching during a load or save ignores delayed old responses and preserves the new campaign", async ({page}) => {
   const {writes} = await setup(page);
   let delayedLoad!: () => void;

@@ -1,5 +1,6 @@
 import { logger } from "../../logger/src/index.js";
-import { recordAcceptedTurnCastMentions } from "./campaign-cast-mentions.js";
+import { campaignCharacterTracking, recordAcceptedTurnCastMentions } from "./campaign-cast-mentions.js";
+import type { CharacterTrackingInstallation, CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { captureGenerationActivity } from "./generation-activity.js";
 import { STORY_CONTEXT_BUDGET_TOKEN_VALUES } from "../../contracts/src/story-settings.js";
 import { applyCastBoundaryChange } from "./campaign-cast-lifecycle.js";
@@ -1149,8 +1150,10 @@ export type AcceptedGenerationCommit = Readonly<{
   /** Prepared before the transaction; absent while discovery is disabled. */
   castDiscoveryExecution?: CastDiscoveryExecution;
   castDiscoveryUnavailable?: boolean;
-  /** Optional provider-free mention tracking; only set while cast auto-match is enabled. */
+  /** Optional provider-free mention tracking; set while cast editing is enabled. */
   castLexicalMentions?: boolean;
+  /** Installation flags the campaign's Character tracking level resolves against at commit (R1d Ruling 4). */
+  characterTracking?: CharacterTrackingInstallation;
   scope: GenerationLeaseScope;
   job: GenerationExecutionPayload;
   story: StoryTurnOutput;
@@ -1572,9 +1575,10 @@ async function commitAcceptedTurn(
     world_version_id: string;
     character_snapshot: Record<string, unknown> | null;
     character_profile: Record<string, unknown> | null;
+    character_tracking: CharacterTrackingSetting | null;
     world_content: Record<string, unknown>;
   }>(
-    `SELECT c.active_turn_number, c.world_version_id, c.character_snapshot, c.character_profile,
+    `SELECT c.active_turn_number, c.world_version_id, c.character_snapshot, c.character_profile, c.character_tracking,
             wv.content AS world_content
        FROM campaigns c
        JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
@@ -1887,9 +1891,11 @@ async function commitAcceptedTurn(
     campaignId: job.campaign_id,
     worldVersionId: campaign.world_version_id
   });
-  if (input.castLexicalMentions === true) await recordAcceptedTurnCastMentions(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id }, turnId,
+  // Discovery and mentions follow the campaign's level as it stands on the locked row; the admission was prepared anyway.
+  const tracking = campaignCharacterTracking(input.characterTracking, campaign.character_tracking);
+  if (input.castLexicalMentions === true && tracking.mentions) await recordAcceptedTurnCastMentions(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id }, turnId,
     () => logger.warn({ event: "cast_lexical_mentions_failed", campaignId: job.campaign_id, turnId, code: "enrichment_failed" }));
-  if (input.castDiscoveryExecution || input.castDiscoveryUnavailable) {
+  if ((input.castDiscoveryExecution || input.castDiscoveryUnavailable) && tracking.discovery) {
     await enqueueCastDiscoveryWithClient(client, { scope: { ownerUserId: job.owner_user_id, campaignId: job.campaign_id },
       turnId, ...(input.castDiscoveryExecution ? { execution: input.castDiscoveryExecution } : { admissionUnavailable: true }), enabled: true });
   }

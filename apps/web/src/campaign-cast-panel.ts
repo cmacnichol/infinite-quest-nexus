@@ -8,7 +8,7 @@ import { renderStoryDraftPanel } from "./character-editor/story-draft-panel.js";
 import { createStoryDraftReview } from "./character-editor/story-draft.js";
 import { renderPresetFields } from "./character-editor/preset-fields.js";
 import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
-import { castNarratorNotice, buildPresetRequest, changePresetField, createPresetDraft, presetField, presetFields, SUPPORTING_FIELDS, type PresetDraft } from "@infinite-quest/client-core";
+import { castNarratorNotice, trackingSettingView, buildPresetRequest, changePresetField, createPresetDraft, presetField, presetFields, SUPPORTING_FIELDS, type PresetDraft } from "@infinite-quest/client-core";
 import { createCastTextField, listTextareaLimit, renderSupportingEditorFields } from "./character-editor/renderer.js";
 import { renderCastReview } from "./cast-review-queue.js";
 import { buildCharacterSheet, canSaveCastEditor, createCastEditor, changeCastEditor, setCastEditorField, prepareCastSubmission,
@@ -16,7 +16,7 @@ import { buildCharacterSheet, canSaveCastEditor, createCastEditor, changeCastEdi
 import { buildReviewQueue, createCharactersWorkspaceSession, type CampaignCastApi } from "@infinite-quest/client-web";
 import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastCandidateList, ResolveCastCandidate, CreateCastCharacter, EditCastCharacter } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
-import { castScanRecovery, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
+import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
 
 const fields = SUPPORTING_FIELDS.map(field => [field.path as CastField, field.label] as const);
 export function mainProfileSourceLabel(profile: { inheritedFromSnapshot?: boolean; storedProfile?: unknown } | null): string {
@@ -72,6 +72,7 @@ export function createLegacyCastPanel(options: {
   let latestRoster: List | null = null;
   let discovery: CastDiscoveryStatus | null = null;
   let narratorState: import("@infinite-quest/contracts").CastNarratorState | undefined;
+  let characterTracking: import("@infinite-quest/contracts").CharactersWorkspaceStatus["characterTracking"];
   let recovery: Awaited<ReturnType<CampaignCastApi["workspaceStatus"]>>["recovery"];
   let rosterVisible = false; let autoMatch: boolean | null = null;
   let attention: { identities: number | null; details: number | null; conflicts: number | null } | null = null;
@@ -84,6 +85,11 @@ export function createLegacyCastPanel(options: {
     attention = next.status?.counts ?? null; autoMatch = next.status?.capabilities.autoMatch ?? null;
     const notice = dialog.querySelector<HTMLElement>("[data-cast-attention]");
     if (notice) notice.textContent = attentionSummary();
+    if (next.status?.characterTracking) {
+      characterTracking = next.status.characterTracking;
+      const line = dialog.querySelector<HTMLElement>("[data-character-tracking-status]");
+      if (line) line.textContent = trackingSettingView(characterTracking, characterTracking.setting).statusLine;
+    }
     if (editor?.dirty && next.changedWhileEditing && !dialog.querySelector("[data-cast-stale]")) {
       const warning = node("p", "This character changed while you were editing. Your draft is preserved. Compare the latest version before saving."); warning.dataset.castStale = ""; dialog.prepend(warning);
     }
@@ -163,6 +169,7 @@ export function createLegacyCastPanel(options: {
         autoMatch = workspaceResult.value.capabilities.autoMatch;
       }
       narratorState = workspaceResult.status === "fulfilled" ? workspaceResult.value.narratorState : undefined;
+      characterTracking = workspaceResult.status === "fulfilled" ? workspaceResult.value.characterTracking : undefined;
       recovery = workspaceResult.status === "fulfilled" ? workspaceResult.value.recovery : undefined;
       scanData = scanResult.status === "fulfilled" ? scanResult.value : null;
       list = cursor && list ? { ...response, characters: [...list.characters, ...response.characters] } : response;
@@ -286,6 +293,8 @@ export function createLegacyCastPanel(options: {
     shell("Characters");
     const tools = node("div"), alerts: HTMLElement[] = [];
     const toolStatus = (text: string) => { const p = node("p", text); p.setAttribute("role", "status"); tools.append(p); return p; };
+    const trackingLine = trackingSettingView(characterTracking, characterTracking?.setting ?? null).statusLine;
+    if (trackingLine) toolStatus(trackingLine).dataset.characterTrackingStatus = "";
     const narrator = castNarratorNotice(narratorState, campaign);
     if (narrator) {
       const note = toolStatus(narrator.text);
@@ -318,10 +327,10 @@ export function createLegacyCastPanel(options: {
             } catch (error) {
               if (!current(token)) return;
               const code = (error as { statusCode?: number }).statusCode;
-              feedback.textContent = code === 409
+              feedback.textContent = castTrackingOffMessage(error) ?? (code === 409
                 ? "The story or cast changed, or generation is active. Refresh characters before retrying."
                 : code === 503 ? "Character tracking could not restart. Check the text provider settings and tracking availability, then try again. Your story is saved."
-                  : "Could not confirm the character tracking retry. Try again to check the same request. Your story is saved.";
+                  : "Could not confirm the character tracking retry. Try again to check the same request. Your story is saved.");
               retry.disabled = code === 409 || !enabled || options.generationActive();
             }
           }

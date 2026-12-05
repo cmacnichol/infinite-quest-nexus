@@ -288,7 +288,8 @@ integration("campaign cast lifecycle", () => {
       { turnId, expectedActiveTurnNumber: number, expectedCorrectionRevision: 0, narration: "Mara pauses.", source: "user_edit" });
     expect(gatedOff.ok).toBe(true);
     expect((await repo.current(scope)).characters.find((item) => item.id === person.id)!.lastMentionedTurn).toBeNull();
-    const correction = await createPostgresTurnCorrectionRepository(pool, { memory: memoryGeneration(pool), castLexicalMentionsEnabled: true }).correctNarration(scope,
+    const correction = await createPostgresTurnCorrectionRepository(pool, { memory: memoryGeneration(pool), castLexicalMentionsEnabled: true,
+      characterTracking: { castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: true, castContextEnabled: true } }).correctNarration(scope,
       { turnId, expectedActiveTurnNumber: number, expectedCorrectionRevision: 1, narration: "Mara returns.", source: "user_edit" });
     expect(correction.ok).toBe(true);
     expect((await repo.current(scope)).characters.find((item) => item.id === person.id)!.lastMentionedTurn).toBe(number);

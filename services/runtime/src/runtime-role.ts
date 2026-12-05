@@ -61,7 +61,8 @@ export type RuntimeRoleDependencies = Readonly<{
   createApiGeneration(
     pool: DatabasePool,
     providers: ApiProviderApplicationComposition["generation"],
-    operatorConfig: Readonly<{ installedCapability: "r1" | "r2" | "r3" | null; enforceEnabled: boolean; pointOfViewContextEnabled?: boolean }>
+    operatorConfig: Readonly<{ installedCapability: "r1" | "r2" | "r3" | null; enforceEnabled: boolean; pointOfViewContextEnabled?: boolean;
+      castDiscoveryEnabled?: boolean; castAutoMatchEnabled?: boolean }>
   ): GenerationApplication;
   createApiIllustration(
     pool: DatabasePool,
@@ -277,7 +278,9 @@ async function dispatchResolvedRuntimeRole(
       installedCapability: config.storyMemoryCapability ?? null,
       enforceEnabled: config.storyMemoryEnforceEnabled === true,
       pointOfViewContextEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast,
-      ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, castDiscoveryEnabled: config.castDiscoveryEnabled === true, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
+      castDiscoveryEnabled: config.castDiscoveryEnabled === true,
+      castAutoMatchEnabled: config.castAutoMatchEnabled === true,
+      ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
     });
     const illustration = dependencies.createApiIllustration(pool, providerGraph.illustration);
     const memory = dependencies.createApiMemory(pool, providerGraph.chronicle);
@@ -333,7 +336,9 @@ async function dispatchResolvedRuntimeRole(
     installedCapability: config.storyMemoryCapability ?? null,
     enforceEnabled: config.storyMemoryEnforceEnabled === true,
     pointOfViewContextEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast,
-    ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, castDiscoveryEnabled: config.castDiscoveryEnabled === true, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
+    castDiscoveryEnabled: config.castDiscoveryEnabled === true,
+    castAutoMatchEnabled: config.castAutoMatchEnabled === true,
+    ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
   });
   const illustration = dependencies.createApiIllustration(pool, apiProviderGraph.illustration);
   const memory = dependencies.createApiMemory(pool, apiProviderGraph.chronicle);

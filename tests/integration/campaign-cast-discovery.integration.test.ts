@@ -145,6 +145,7 @@ describe("durable cast discovery", () => {
         authorityRevision: revisionCase === "authority revision mismatch" ? "authority-r4" : "authority-r3",
         textSelection: { kind: "openrouter_preset" as const, slug: "night-shift" }, execute: async () => providerResult } satisfies RuntimeTextExecution;
       const collaborators = {
+        characterTracking: { castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: true, castContextEnabled: true },
         memory: memoryGeneration(pool, "cast-admission-test-secret"),
         illustration: { loadStreamingIllustrationConfig: async () => null, createProvisionalSet: async () => null,
           createProvisionalSegment: async () => false, promoteProvisionalSet: async () => undefined,

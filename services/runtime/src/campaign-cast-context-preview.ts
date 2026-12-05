@@ -1,4 +1,5 @@
 import { castStoryMemoryProtocolVersion } from "../../../packages/contracts/src/story-prompt.js";
+import { resolveCharacterTracking } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { randomUUID } from "node:crypto";
 import { estimateContinuityReviewPlanningTokens } from "./story-continuity-review-adapter.js";
 import { readTextExecutionRouteBasis } from "../../../packages/contracts/src/text-execution-plan.js";
@@ -44,6 +45,9 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
       castRevision: campaign.cast_revision ?? 0, budgetTokens: 0, usedTokens: 0, selected: [], omitted: [],
       coverage: { fromTurn: null, throughTurn: null, baseTurn: campaign.active_turn_number, current: false }, disabledReason: reason });
     if (!config.castContextEnabled || !config.storyMemoryCapability) return disabled("Character context is disabled by the operator.");
+    // The installation grants context here, so only the campaign's level can withhold it.
+    if (!resolveCharacterTracking({ castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: false, castContextEnabled: true },
+      campaign.character_tracking ?? null).castContext) return disabled("Character tracking for this campaign does not send supporting characters to the story.");
     const enrollment = (await client.query("SELECT capability,review_mode FROM campaign_story_memory_enrollments WHERE campaign_id=$1 AND owner_user_id=$2", [campaignId, ownerUserId])).rows[0];
     if (!enrollment) return disabled("Story Memory is off for this campaign.");
     const providerRow = (await client.query(`SELECT id,name,provider_type,default_model,text_selection,context_window_tokens,max_output_tokens,temperature,request_timeout_ms,configuration,updated_at

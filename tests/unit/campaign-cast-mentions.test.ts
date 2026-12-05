@@ -33,3 +33,12 @@ describe("lexical cast mentions", () => {
     for (const match of found) expect(text.slice(match.start, match.end)).toBe(match.quote);
   });
 });
+
+describe("campaignCharacterTracking at commit and correction", () => {
+  it("fails closed when the caller passes no installation flags", async () => {
+    const { campaignCharacterTracking } = await import("../../packages/database/src/campaign-cast-mentions.js");
+    for (const setting of [null, "off", "track", "track_and_use"] as const) {
+      expect(campaignCharacterTracking(undefined, setting)).toMatchObject({ discovery: false, mentions: false, castContext: false, pointOfView: false });
+    }
+  });
+});

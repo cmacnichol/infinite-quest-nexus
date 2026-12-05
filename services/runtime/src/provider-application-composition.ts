@@ -50,6 +50,7 @@ import type { CastDiscoveryExecution } from "../../../packages/application/src/c
 import { createPreparedTextExecutor } from "./prepared-text-executor.js";
 import { createTextProviderCapacityRepository } from "../../../packages/database/src/text-provider-capacity-repository.js";
 import { createSharedTextProviderCapacity } from "./text-provider-capacity.js";
+import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 
 type ProviderCompositionOptions = Readonly<{
   credentialSecret: string;
@@ -66,6 +67,11 @@ type ProviderCompositionOptions = Readonly<{
   castEditingEnabled?: boolean;
   textProviderConcurrency?: number;
 }>;
+
+function characterTrackingInstallation(options: ProviderCompositionOptions): CharacterTrackingInstallation {
+  return Object.freeze({ castEditingEnabled: options.castEditingEnabled === true, castDiscoveryEnabled: options.castDiscoveryEnabled === true,
+    castAutoMatchEnabled: options.castAutoMatchEnabled === true, castContextEnabled: options.castContextEnabled === true });
+}
 
 export type ProviderApplicationTransaction = Readonly<{
   application: ProviderApplication;
@@ -91,8 +97,10 @@ export type ProviderConsumerRuntime = Readonly<{
 export type ApiGenerationProviderCollaborators = ProviderConsumerRuntime & Readonly<{
   authoringTextPlans?: DirectAuthoringTextPlanOptions;
   prepareCastDiscoveryExecution?(input: { ownerUserId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
-  /** Provider-free lexical mention tracking; effective only with auto-match (and therefore discovery and editing) enabled. */
+  /** Provider-free lexical mention tracking is available while editing is enabled; the campaign's level decides at commit. */
   castLexicalMentionsEnabled?: boolean;
+  /** Installation flags each campaign's Character tracking level resolves against. */
+  characterTracking?: CharacterTrackingInstallation;
   prompts: GenerationPromptPort;
   costs: GenerationCostPort;
   reads: Pick<ProviderCostPort, "getTurnCosts">;
@@ -405,13 +413,13 @@ function createInternals(
       for (const providerProfileId of invalidatedProfileIds) responseFormatCapabilities.invalidate(providerProfileId);
       return result;
     },
-    generation: Object.freeze({ ...runtime, authoringTextPlans, castLexicalMentionsEnabled: options.castAutoMatchEnabled === true && options.castDiscoveryEnabled === true, prompts: generationPrompts, costs: generationCosts, reads: costs, responseFormatCapabilities, responseFormatInventory: base.runtime.inventory,
+    generation: Object.freeze({ ...runtime, authoringTextPlans, castLexicalMentionsEnabled: options.castEditingEnabled === true, characterTracking: characterTrackingInstallation(options), prompts: generationPrompts, costs: generationCosts, reads: costs, responseFormatCapabilities, responseFormatInventory: base.runtime.inventory,
       ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: (input: { ownerUserId: string; execution: RuntimeTextExecution }) =>
         prepareCastDiscoveryExecution({ ...input, identityPolicy: options.castAutoMatchEnabled === true ? "unique_name" : "strict", castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities }) } : {}),
       loadQueuedTextProfile: (client: DatabaseClient, ownerUserId: string, providerProfileId: string, model?: string) =>
         bind(client).runtime.execution.text({ ownerUserId }, providerProfileId, "text", model) }),
     workerGeneration: Object.freeze({
-      castLexicalMentionsEnabled: options.castAutoMatchEnabled === true && options.castDiscoveryEnabled === true,
+      castLexicalMentionsEnabled: options.castEditingEnabled === true, characterTracking: characterTrackingInstallation(options),
       ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: (input: { ownerUserId: string; execution: RuntimeTextExecution }) =>
         prepareCastDiscoveryExecution({ ...input, identityPolicy: options.castAutoMatchEnabled === true ? "unique_name" : "strict", castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities }) } : {}),
       ...runtime,

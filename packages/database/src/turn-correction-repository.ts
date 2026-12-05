@@ -1,5 +1,6 @@
 import { logger } from "../../logger/src/index.js";
-import { recordAcceptedTurnCastMentions } from "./campaign-cast-mentions.js";
+import { campaignCharacterTracking, recordAcceptedTurnCastMentions } from "./campaign-cast-mentions.js";
+import type { CharacterTrackingInstallation, CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { applyCastBoundaryChange } from "./campaign-cast-lifecycle.js";
 import type {
   CampaignWorldVersionMemoryScope,
@@ -22,6 +23,7 @@ import { withTransaction } from "./pool.js";
 type CampaignRow = Readonly<{
   activeTurnNumber: number;
   worldVersionId: string;
+  characterTracking: CharacterTrackingSetting | null;
 }>;
 
 type LockedTurnRow = Readonly<{
@@ -44,8 +46,10 @@ function failure(
 
 export type PostgresTurnCorrectionCollaborators = Readonly<{
   memory: Pick<MemoryGenerationTransactionPort, "rebuildCampaignMemories" | "enqueueChunkIndex">;
-  /** Reconcile provider-free lexical cast mentions for corrected narration. Default off; follows cast auto-match. */
+  /** Reconcile provider-free lexical cast mentions for corrected narration. Default off; set while cast editing is enabled. */
   castLexicalMentionsEnabled?: boolean;
+  /** Installation flags the campaign's Character tracking level resolves against. */
+  characterTracking?: CharacterTrackingInstallation;
 }>;
 
 async function enqueueChunkIndexBestEffort(
@@ -68,7 +72,8 @@ async function loadCampaignForUpdate(
   scope: TurnCorrectionScope,
 ): Promise<CampaignRow | null> {
   const result = await client.query<CampaignRow>(
-    `SELECT active_turn_number AS "activeTurnNumber", world_version_id AS "worldVersionId"
+    `SELECT active_turn_number AS "activeTurnNumber", world_version_id AS "worldVersionId",
+            character_tracking AS "characterTracking"
        FROM campaigns
       WHERE id = $1 AND owner_user_id = $2
       FOR UPDATE`,
@@ -152,7 +157,8 @@ export function createPostgresTurnCorrectionRepository(
 
         await applyCastBoundaryChange(client, scope, { turnNumber: campaign.activeTurnNumber,
           changeKey: `correction:${turn.id}:${nextRevision}` });
-        if (collaborators.castLexicalMentionsEnabled === true) await recordAcceptedTurnCastMentions(client, scope, turn.id, () => logger.warn({ event: "cast_lexical_mentions_failed", campaignId: scope.campaignId, turnId: turn.id, code: "enrichment_failed" }));
+        if (collaborators.castLexicalMentionsEnabled === true
+          && campaignCharacterTracking(collaborators.characterTracking, campaign.characterTracking).mentions) await recordAcceptedTurnCastMentions(client, scope, turn.id, () => logger.warn({ event: "cast_lexical_mentions_failed", campaignId: scope.campaignId, turnId: turn.id, code: "enrichment_failed" }));
         const memoryScope = {
           ownerUserId: scope.ownerUserId,
           campaignId: scope.campaignId,

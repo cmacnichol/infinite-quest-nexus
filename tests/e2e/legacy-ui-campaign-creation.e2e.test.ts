@@ -131,6 +131,29 @@ test("advanced settings collapse without losing entered campaign basics", async 
   expect(api.creates[0]).toMatchObject({ turnControlStyle: "flexible_action" });
 });
 
+test("creating a campaign defaults Character tracking to Track and use in story", async ({ page }) => {
+  const api = await installCreationApi(page);
+  await openManagementCreation(page);
+  await fillCampaignBasics(page);
+  await page.locator("#createCampaignAdvanced").locator("summary").click();
+  const tracking = page.locator("#newCampaignCharacterTracking");
+  await expect(tracking).toHaveValue("track_and_use");
+  await expect(tracking.locator("option")).toHaveText(["Off", "Track characters", "Track and use in story"]);
+  await expect(page.locator("#newCampaignCharacterTrackingNote")).toHaveText("Track and use in story sends supporting characters to the story only when Story Memory is on. The point-of-view character's situation is always sent.");
+  await page.getByRole("button", { name: "Create only" }).click();
+  await expect(page.locator("#createCampaignDialog")).toBeHidden();
+  expect(api.creates[0]).toMatchObject({ characterTracking: "track_and_use" });
+
+  await openManagementCreation(page);
+  await fillCampaignBasics(page);
+  await page.locator("#createCampaignAdvanced").locator("summary").click();
+  await expect(tracking).toHaveValue("track_and_use");
+  await tracking.selectOption("off");
+  await page.getByRole("button", { name: "Create only" }).click();
+  await expect(page.locator("#createCampaignDialog")).toBeHidden();
+  expect(api.creates[1]).toMatchObject({ characterTracking: "off" });
+});
+
 test("create and start opens the committed campaign ID", async ({ page }) => {
   const api = await installCreationApi(page);
   await openDashboardCreation(page);
