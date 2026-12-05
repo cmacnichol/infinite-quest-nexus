@@ -160,7 +160,22 @@ integration("cast observation decisions", () => {
     const observeHero = async (value: string, turnIndex: number) => (await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: randomUUID(), commands: [{ kind: "observe", characterId: hero.id, field: "state.location", value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: f.evidence[turnIndex]! }] })).observationIds[0]!;
     await observeHero("forest", 0);
     const latest = await observeHero("harbor", 1);
+    // The detail read offers what observationDecision accepts: a situation fact is eligible, and shows as retracted once retracted.
+    expect((await f.repo.detail(f.scope, hero.id)).observationDecisionStatus).toContainEqual({ observationId: latest, state: "eligible", retractionEventId: null, reason: null });
     await verifyDecisionCycle({ ...f, characterId: hero.id }, latest, "state.location", "harbor", "forest");
+    const detail = await f.repo.detail(f.scope, hero.id);
+    const retraction = await f.repo.applyObservationDecision(f.scope, hero.id, latest, { action: "retract", expectedCastRevision: detail.revision,
+      expectedCharacterRevision: detail.character.revision, expectedBoundary: f.boundary, idempotencyKey: randomUUID() });
+    expect((await f.repo.detail(f.scope, hero.id)).observationDecisionStatus).toContainEqual({ observationId: latest, state: "retracted", retractionEventId: retraction.decisionEventId, reason: null });
+  });
+
+  it("answers an unknown observation id on the Starting Character with cast_invalid_request, as for other characters", async () => {
+    const f = await projectionFixture();
+    const hero = (await f.repo.current(f.scope)).characters.find(item => item.origin.kind === "protagonist")!;
+    const detail = await f.repo.detail(f.scope, hero.id);
+    const request = { action: "retract" as const, expectedCastRevision: detail.revision, expectedCharacterRevision: detail.character.revision, expectedBoundary: f.boundary, idempotencyKey: randomUUID() };
+    await expect(f.repo.previewObservationDecision(f.scope, hero.id, randomUUID(), request)).rejects.toMatchObject({ code: "cast_invalid_request" });
+    await expect(f.repo.applyObservationDecision(f.scope, hero.id, randomUUID(), request)).rejects.toMatchObject({ code: "cast_invalid_request" });
   });
 
   it("refuses retraction of a Starting Character fact outside the situation fields with cast_protagonist_read_only", async () => {
@@ -168,6 +183,7 @@ integration("cast observation decisions", () => {
     const hero = (await f.repo.current(f.scope)).characters.find(item => item.origin.kind === "protagonist")!;
     const receipt = await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: randomUUID(), commands: [{ kind: "observe", characterId: hero.id, field: "appearance.description", value: "blue hair", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: f.evidence[0]! }] });
     const detail = await f.repo.detail(f.scope, hero.id);
+    expect(detail.observationDecisionStatus).toContainEqual({ observationId: receipt.observationIds[0], state: "read_only", retractionEventId: null, reason: "protagonist" });
     const request = { action: "retract" as const, expectedCastRevision: detail.revision, expectedCharacterRevision: detail.character.revision, expectedBoundary: f.boundary, idempotencyKey: randomUUID() };
     await expect(f.repo.previewObservationDecision(f.scope, hero.id, receipt.observationIds[0]!, request)).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
     await expect(f.repo.applyObservationDecision(f.scope, hero.id, receipt.observationIds[0]!, request)).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
