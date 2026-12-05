@@ -28,11 +28,8 @@ describe("sectionRequest", () => {
 
   it("the Starting Character's situation and status save as one State Edit request; its stable fields still route to profile", () => {
     const d = detail({ kind: "protagonist", selectedCharacterId: null }), subject = startingSubject(profile(), d), on = context({ startingCharacterCastWrites: true });
-    expect(sectionRequest(subject, [change("state.location", "Port"), change("state.status", "missing")], on, "k"))
-      .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, setOverrides: { "state.location": "Port", "state.status": "missing" } } } });
-    // Story generation reads the Starting Character's goals only from its profile until the Point-of-View block ships.
-    expect(sectionRequest(subject, [change("story.goals", "Stay")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "profile" } });
-    expect(sheetRequest({ kind: "main", profile: profile(), detail: d }, change("story.goals", "Stay"), "k")).toMatchObject({ endpoint: "profile" });
+    expect(sectionRequest(subject, [change("state.location", "Port"), change("state.status", "missing"), change("story.goals", "Stay")], on, "k"))
+      .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, setOverrides: { "state.location": "Port", "state.status": "missing", "story.goals": "Stay" } } } });
     expect(sectionRequest(subject, [change("state.status", "")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "edit", body: { ...base, clearOverrides: ["state.status"] } } });
     expect(sectionRequest(subject, [change("story.role", "Captain")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "profile" } });
     expect(sheetRequest({ kind: "main", profile: profile(), detail: d }, change("state.status", "dead"), "k")).toEqual({ endpoint: "edit", body: { ...base, setOverrides: { "state.status": "dead" } } });
@@ -89,7 +86,7 @@ describe("sectionRequest", () => {
   it("undoes a Starting Character section on the same targets its save used", () => {
     const d = detail({ kind: "protagonist", selectedCharacterId: null }), p = profile();
     const undo = sectionUndoOperations(startingSubject(p, d), [change("story.goals", "Stay"), change("state.location", "Port"), change("story.role", "Captain")]);
-    expect(undo).toEqual([{ kind: "restoreValue", path: "story.goals", value: "Escape" }, { kind: "restoreOverride", path: "state.location", value: null },
+    expect(undo).toEqual([{ kind: "restoreOverride", path: "story.goals", value: null }, { kind: "restoreOverride", path: "state.location", value: null },
       { kind: "restoreValue", path: "story.role", value: "Guide" }]);
     for (const [index, c] of [change("story.goals", "Stay"), change("state.location", "Port"), change("story.role", "Captain")].entries()) {
       expect(undo[index]).toEqual(sheetUndoOperation({ kind: "main", profile: p, detail: d }, c));
