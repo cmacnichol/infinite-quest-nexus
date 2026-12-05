@@ -12,7 +12,7 @@ import { buildCastDiscoverySource, supportsCastDraftFact, extractCastDraftFactSp
 import { castRangesOverlap, projectCastAttachments } from "../../domain/src/campaign-cast-attachments.js";
 import { randomUUID } from "node:crypto";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
-import { castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
+import { castContextFictionFieldSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, POINT_OF_VIEW_SITUATION_VERSION, pointOfViewSituationSchema, type CastGenerationSnapshot, type PointOfViewSituation } from "../../contracts/src/campaign-cast-context.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { createCastReviewDecisionRepository, readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { currentCastReviewCandidates } from "./campaign-cast-current-review.js";
@@ -514,6 +514,42 @@ async function collectDraftEvidence(client: DatabaseClient, scope: CastScope, bo
   return evidence.sort((a, b) => b.turnNumber - a.turnNumber).slice(0, 40);
 }
 
+/**
+ * Lock-free. The Starting Character's situation fields at `boundary` under "yield" precedence (D35), each dated by its
+ * evidence. Null when the campaign has no Starting Character cast row. A value with no Observation or State Edit behind it
+ * (such as a profile mirror) is left out.
+ */
+export async function readPointOfViewSituationWithClient(client: DatabaseClient, rawScope: CastScope,
+  options: { boundary: CastBoundary }): Promise<PointOfViewSituation | null> {
+  const scope = castScopeSchema.parse(rawScope), boundary = castBoundarySchema.parse(options.boundary);
+  const row = (await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
+    FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
+  if (!row) throw new CampaignCastError("cast_not_found");
+  const campaign = campaignSchema.parse(row), state = await readState(client, scope);
+  const projected = await snapshotProjection(client, scope, campaign, state, boundary, "yield");
+  const person = projected.snapshot.characters.find(item => item.origin.kind === "protagonist");
+  if (!person) return null;
+  const detail = projected.details.find(item => item.characterId === person.id);
+  const observations = detail?.observations ?? [];
+  const superseded = new Set(observations.flatMap(item => item.supersedesObservationId ? [item.supersedesObservationId] : []));
+  const fields: PointOfViewSituation["fields"] = [];
+  for (const field of CAST_POV_SITUATION_FIELDS) {
+    const raw = person.profile[field], source = person.fieldSources?.[field];
+    if (raw === undefined) continue;
+    let evidence: CastEvidence | undefined;
+    if (source === "override") evidence = detail?.overrides.find(item => item.field === field)?.evidence;
+    // Mirrors projectCastProfile: a superseded death (or user-evidenced status) still holds the status.
+    if (source === "observation") evidence = observations.filter(item => item.field === field && item.value === raw && item.mode === "fact" && !projected.retractedObservationIds.has(item.id)
+      && (!superseded.has(item.id) || field === "state.status" && (item.value === "dead" || item.evidence.kind === "user")))
+      .sort((a, b) => { const left = castEvidenceOrder(a.evidence), right = castEvidenceOrder(b.evidence); return left[0] - right[0] || left[1] - right[1]; }).at(-1)?.evidence;
+    const value = projectCastFictionText(raw);
+    if (!value || (evidence?.kind !== "turn" && evidence?.kind !== "user")) continue;
+    fields.push({ field, value, source: evidence.kind === "user" ? "user_edit" : "observation", turnNumber: castEvidenceOrder(evidence)[0] });
+  }
+  return pointOfViewSituationSchema.parse({ version: POINT_OF_VIEW_SITUATION_VERSION, characterId: person.id,
+    name: projectCastFictionText(person.name, 200) || "Unnamed character", asOfTurn: boundary.turnNumber, fields });
+}
+
 /** Caller owns the transaction. Lock and read retained authority without initializing cast rows. */
 export async function captureCastGenerationSnapshotWithClient(client: DatabaseClient, rawScope: CastScope,
   options: { discoveryEnabled: boolean; boundary?: CastBoundary; turnNumber?: number; version?: "cast-context-v1" | "cast-context-v2"; contextProtocol?: StoryMemoryPolicySnapshot["contextProtocol"] }): Promise<{ snapshot: CastGenerationSnapshot; fingerprint: string }> {
@@ -539,6 +575,8 @@ export async function captureCastGenerationSnapshotWithClient(client: DatabaseCl
       if (value && evidenceId) fields.push({ field, value, source, ...(evidenceKind ? { evidenceKind } : {}), ...(evidenceId ? { evidenceId } : {}), ...(effectiveTurn !== undefined ? { effectiveTurn } : {}) });
     };
     for (const [field, raw] of Object.entries(person.profile)) {
+      // Tracked fields outside the fiction enum (such as state.status) are not captured; widening the enum would break rollback.
+      if (!castContextFictionFieldSchema.safeParse(field).success) continue;
       const override = detail.overrides.find(item => item.field === field);
       const source: string = person.fieldSources?.[field as keyof typeof person.fieldSources] ?? (override ? "override" : "observation");
       const value = raw;
@@ -979,6 +1017,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           if (edit.ignored !== undefined || edit.name !== undefined || edit.aliases !== undefined) throw new CampaignCastError("cast_starting_character_fixed");
           const situation: readonly string[] = CAST_POV_SITUATION_FIELDS, touched = [...Object.keys(edit.setOverrides ?? {}), ...(edit.clearOverrides ?? [])];
           if (edit.pinned !== undefined || !touched.length || touched.some(field => !situation.includes(field))) throw new CampaignCastError("cast_protagonist_read_only");
+          // Its goals reach the story only through the Point-of-View block, which sends at most 600 characters.
+          if ((edit.setOverrides?.["story.goals"]?.length ?? 0) > POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH)
+            throw new CampaignCastError("cast_invalid_request", [{ path: "story.goals", code: "too_big" }]);
         }
         await verifyDraftFences(client, scope, campaign, state, request.expectedBoundary, person, edit.draftEvidenceFences, edit.setOverrides ?? {});
         if (person.revision !== edit.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");

@@ -37,15 +37,23 @@ describe("buildSubjectSheet", () => {
     d.observations = [fact("a", "state.location", "Harbour", 11)]; d.character.profile["state.location"] = "Harbour";
     expect(field(sheet(), "state.location")).toMatchObject({ value: "Harbour", origin: "observed", replacedEditTurn: 10 });
   });
-  // Story generation reads the Starting Character's goals only from its profile until the Point-of-View block ships,
-  // so the sheet shows those goals rather than a cast value the story would not receive.
-  it("keeps showing the Starting Character's profile goals over a cast State Edit on goals", () => {
+  it("lets a State Edit on goals replace the Starting Character's profile goals", () => {
     const d = protagonist(); d.overrides = [{ field: "story.goals", value: "Sail home", evidence: { kind: "user", editId: id, effectiveTurnNumber: 8 } }];
-    expect(field(sheetOf(startingSubject(profile(), d)), "story.goals")).toMatchObject({ value: "Find the map", origin: "user" });
+    expect(field(sheetOf(startingSubject(profile(), d)), "story.goals")).toMatchObject({ value: "Sail home", origin: "user", editTurn: 8 });
   });
-  it("keeps showing the Starting Character's profile goals over an observed goals fact", () => {
+  it("lets an observed goals fact replace the Starting Character's profile goals", () => {
     const d = protagonist(); d.observations = [fact("a", "story.goals", "Find the crown", 9)]; d.character.profile["story.goals"] = "Find the crown";
-    expect(field(sheetOf(startingSubject(profile(), d)), "story.goals")).toMatchObject({ value: "Find the map", origin: "user" });
+    expect(field(sheetOf(startingSubject(profile(), d)), "story.goals")).toMatchObject({ value: "Find the crown", origin: "observed", observedTurn: 9 });
+  });
+  it("shows the profile goals when the cast holds no goals value", () => {
+    expect(field(sheetOf(startingSubject(profile(), protagonist())), "story.goals")).toMatchObject({ value: "Find the map", origin: "user" });
+  });
+  it("shows the profile goals the story receives while observed goals conflict, keeping the conflict", () => {
+    // The server projects no goals for conflicting facts, so the story still gets the authored goals.
+    const d = protagonist(); d.observations = [fact("a", "story.goals", "Find the crown", 9), fact("b", "story.goals", "Burn the crown", 10)];
+    const goals = field(sheetOf(startingSubject(profile(), d)), "story.goals");
+    expect(goals).toMatchObject({ value: "Find the map", origin: "conflicted" });
+    expect(goals.observations.map(item => item.value)).toEqual(["Find the crown", "Burn the crown"]);
   });
   it("keeps the Starting Character's profile goals when the cast holds only a claim", () => {
     const d = protagonist(); d.observations = [{ ...fact("a", "story.goals", "Rule the city", 9), mode: "claim" }];

@@ -2143,10 +2143,12 @@ async function executeLoadedGeneration(
     ? frozenStoryMemoryPolicy.data
     : null;
   let needsNewerBinary: boolean;
+  let frozenPointOfView: { characterId: string | null } | null = null;
   try {
+    frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
     // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
     needsNewerBinary = generationJobNeedsNewerBinary({ storyMemoryPolicy: frozenStoryMemoryPolicySnapshot,
-      baseIdentity: job.generation_base_identity, pointOfView: readFrozenGenerationPointOfView(job.context_options) });
+      baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView });
     if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
   } catch {
     throw Object.assign(new Error("The frozen recent-window identity is incompatible with its policy."), {
@@ -2622,7 +2624,8 @@ async function executeLoadedGeneration(
         query: safeAction,
         retrievalBudgetTokens: safeContextBudget,
         expectedBaseIdentity: job.generation_base_identity,
-        ...(hasFrozenStoryMemoryPolicy ? { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot } : {})
+        ...(hasFrozenStoryMemoryPolicy ? { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot } : {}),
+        ...(frozenPointOfView ? { pointOfView: frozenPointOfView } : {})
       };
     const deferredHistoryCandidates = isHistoryCoverageContextProtocol(frozenStoryMemoryPolicySnapshot?.contextProtocol);
     let generationContext = await phase("context_retrieval", () => deferredHistoryCandidates

@@ -90,7 +90,8 @@ function config(role: RuntimeConfig["role"]): RuntimeConfig {
 
 const defaultStoryMemoryOperatorConfig = {
   installedCapability: null,
-  enforceEnabled: false
+  enforceEnabled: false,
+  pointOfViewContextEnabled: false
 } as const;
 
 function dependencies(controller: AbortController) {
@@ -151,6 +152,18 @@ describe("runtime role generation composition", () => {
         expect.objectContaining({ castContextEnabled: true, castEditingEnabled: editing && hasCast }));
       expect(values.createApiProviders).toHaveBeenCalledWith(pool, "role-secret", providerTransport,
         expect.objectContaining({ castEditingEnabled: editing && hasCast }));
+    }
+  });
+  it.each(["api", "all"] as const)("the Point-of-View marker is frozen with cast editing on and cast context off in the %s role", async (role) => {
+    for (const [editing, hasCast] of [[false, true], [true, false], [true, true]] as const) {
+      const controller = new AbortController(), { values } = dependencies(controller);
+      const createApiCast = vi.fn(() => ({} as never));
+      await dispatchRuntimeRole({ ...config(role), castContextEnabled: false, castEditingEnabled: editing }, pool, controller.signal,
+        { ...values, ...(hasCast ? { createApiCast } : {}) }, providerTransport, generationEvents);
+      expect(values.createApiGeneration).toHaveBeenLastCalledWith(pool, apiGenerationProviders,
+        expect.objectContaining({ pointOfViewContextEnabled: editing && hasCast }));
+      expect(values.createApiGeneration).toHaveBeenLastCalledWith(pool, apiGenerationProviders,
+        expect.not.objectContaining({ castContextEnabled: expect.anything(), castEditingEnabled: expect.anything() }));
     }
   });
   it.each(["api", "all"] as const)("supplies API discovery recovery collaborators in the %s role", async (role) => {
@@ -333,7 +346,8 @@ describe("runtime role generation composition", () => {
 
     expect(values.createApiGeneration).toHaveBeenCalledWith(pool, apiGenerationProviders, {
       installedCapability: "r3",
-      enforceEnabled: true
+      enforceEnabled: true,
+      pointOfViewContextEnabled: false
     });
   });
 

@@ -489,5 +489,6 @@ Release R1b (Starting Character tracking) is the first writer of the Starting Ch
 - **An R0 binary cannot apply a Profile Edit Proposal.** It lists a Starting Character proposal and can only dismiss it (confirm is refused with `cast_protagonist_read_only`). It hides a Starting Cast Character proposal from review and cannot dismiss it (`cast_fixed_field_override`). Both stay pending until an R1b binary is deployed again.
 - **Turns accepted by an R0 node after the rollback have a null Point-of-View id.** Readers treat null as the Starting Character, and the next turn accepted by an R1b binary fills every earlier null in that campaign.
 - **Archives need no new version.** The Campaign Archive payload and the cast block stay at version 6 and carry the ids and overrides; they do not carry pending proposals.
+- **R1c (Point-of-View context) writes only the job marker.** With `CAST_EDITING_ENABLED` on, enqueue writes `context_options.pointOfView = { "characterId": null }` for a campaign with a Starting Character cast row. It adds no new identifier: no migration, context policy, prompt protocol or base identity version. A Phase 2 or R0 rollback binary does not park a marked job; it runs it without the `pointOfViewSituation` block, like an unmarked job.
 
 See [Character tracking R1b writers](campaign-cast.md#character-tracking-r1b-writers).

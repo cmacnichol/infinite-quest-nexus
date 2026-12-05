@@ -113,6 +113,7 @@ const fieldCues: Record<CastField, RegExp> = {
 const instructions = /\b(?:ignore (?:all |previous |prior )?instructions|system prompt|edit another campaign|override (?:the )?(?:system|developer))\b/iu;
 const prospective = /\b(?:hopes? to meet|plans? to meet|imagines?|imagined|hypothetical|if\b)\b/iu;
 const speech = /[“”"]|\b(?:says?|said|claims?|claimed|rumou?r|alleges?|believes?)\b/iu;
+const negation = /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu;
 /** Review can resolve attribution, but cannot turn unsafe or unsupported source into a fact. */
 export function canAcceptReviewedCastObservation(source: CastDiscoverySource, narration: string,
   observation: CastDiscoveryCandidate["observations"][number], reason: string): boolean {
@@ -121,7 +122,7 @@ export function canAcceptReviewedCastObservation(source: CastDiscoverySource, na
   const paragraph = source.paragraphs.find(item => item.id === observation.paragraphId)?.text;
   if (!paragraph || !narration.includes(paragraph) || !paragraph.includes(observation.quote)
     || !contains(observation.quote, observation.value) || instructions.test(paragraph) || prospective.test(paragraph)
-    || speech.test(paragraph) || /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu.test(paragraph)) return false;
+    || speech.test(paragraph) || negation.test(paragraph)) return false;
   try { validateCastFiction(observation.value); return true; } catch { return false; }
 }
 function contains(text: string, term: string) {
@@ -149,7 +150,7 @@ export function supportsCastDraftFact(input: { paragraph: string; quote: string;
   if (!value.trim() || !quote || !paragraph.includes(quote) || !contains(quote, value)
     || projectCastFictionText(paragraph, paragraph.length + 1).replace(/\s+/gu, " ").trim() !== paragraph.replace(/\s+/gu, " ").trim()
     || instructions.test(paragraph) || prospective.test(paragraph) || speech.test(paragraph)
-    || /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu.test(paragraph)
+    || negation.test(paragraph)
     || (field.startsWith("appearance.") && !cue?.test(value))
     || !quote.split(/(?<=[.!?])\s+/u).some(sentence => !/(?:,|\b(?:and|but|while))\s+\p{Lu}[\p{L}\p{N}'’-]*\s+(?:has|had|is|was|wears|wore|wants|seeks)\b/u.test(sentence)
       && cue?.test(sentence) && directlyAttributes(sentence, names, value))) return false;
@@ -172,6 +173,48 @@ export function extractCastDraftFactSpan(paragraph: string, names: string[]): { 
   return null;
 }
 
+/** Second-person narration names the turn's Point-of-View Character (D41); after "you" the predicates take their plain forms. */
+const secondPersonWord = /(?:^|[^\p{L}\p{N}])(?:you|your)(?:$|[^\p{L}\p{N}])/u;
+function sentenceSpans(text: string) {
+  return [...text.matchAll(/[^.!?\n]+(?:[.!?]+[”"’']*)?/gu)].map(match => ({ text: match[0], start: match.index!, end: match.index! + match[0].length }));
+}
+/** "You" must be the subject: it opens the sentence, or a clause after leading words up to a comma.
+ * An object "you" ("The guard beside you is wounded.") describes someone else. */
+function secondPersonAttributes(sentence: string, value: string) {
+  const escaped = normalizeEntityTerm(value).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const predicates = "(?:have|had|are|were|wear|wore|want|wanted|seek|sought|speak|spoke|look|looked|work as|worked as|serve as|served as|stand at|stood at|sit at|sat at|live in|lived in|arrive at|arrived at)";
+  return new RegExp(`^[\\s"“‘'(]*(?:[^,]*,\\s*)?you\\s+${predicates}\\s+(?:(?:a|an|the)\\s+)?${escaped}(?:$|[^\\p{L}\\p{N}])`, "u").test(normalizeEntityTerm(sentence));
+}
+/** A straight single quote opens a quotation at the start of the text or after whitespace or an
+ * opening bracket, when a letter follows; inside a word ("Mara's", "don't") it is an apostrophe. */
+const straightSingleOpener = /(?<=^|[\s([{"“‘])'(?=\p{L})/gu;
+/** Quotation marks, a speech verb, or an opening single quote (‘ or a straight opener) mark dialogue on the "you" path. */
+const secondPersonDialogue = (sentence: string) => speech.test(sentence) || /‘/u.test(sentence) || new RegExp(straightSingleOpener.source, "u").test(sentence);
+/** Every paragraph sentence that holds part of any occurrence of the quote. A sentence that opens
+ * inside a quotation is dialogue even without its own quotation mark, so it carries the mark that opened it. */
+function sentencesHolding(paragraph: string, quote: string) {
+  const spans = sentenceSpans(paragraph), held: string[] = [];
+  const count = (text: string, mark: RegExp) => text.match(mark)?.length ?? 0;
+  const insideQuotation = (offset: number) => {
+    const before = paragraph.slice(0, offset);
+    // A ’ or ' followed by a letter is an apostrophe ("don’t", "Mara's"), not a closing quotation mark.
+    return count(before, /"/gu) % 2 === 1 || count(before, /“/gu) > count(before, /”/gu)
+      || count(before, /‘/gu) > count(before, /’(?![\p{L}\p{N}])/gu)
+      || count(before, straightSingleOpener) > count(before, /(?<!^|[\s([{"“‘])'(?![\p{L}\p{N}])/gu);
+  };
+  for (let start = paragraph.indexOf(quote); start >= 0; start = paragraph.indexOf(quote, start + 1)) {
+    const end = start + quote.length;
+    held.push(...spans.filter(span => span.start < end && span.end > start).map(span => insideQuotation(span.start) ? `"${span.text}` : span.text));
+  }
+  return held;
+}
+/** A "you" identity quote counts only outside dialogue: every paragraph sentence holding it must be free of speech. */
+function secondPersonNarration(paragraph: string | undefined, quote: string) {
+  if (paragraph === undefined || !sentenceSpans(quote).some(sentence => secondPersonWord.test(normalizeEntityTerm(sentence.text)))) return false;
+  const held = sentencesHolding(paragraph, quote);
+  return held.length > 0 && !held.some(secondPersonDialogue);
+}
+
 function explicitlyLinksAlias(text: string, name: string, alias: string) {
   const escape = (term: string) => normalizeEntityTerm(term).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escape(name)}(?:(?:,\\s+(?:also )?(?:known as|called))|(?:\\s+(?:is|was)\\s+(?:also )?(?:known as|called))|(?:\\s+aka))\\s+${escape(alias)}(?:$|[^\\p{L}\\p{N}])`, "u")
@@ -184,6 +227,8 @@ type DiscoveryValidationInput = {
   worldCharacters?: CastDiscoveryWorldIdentity[]; worldVersionId?: string; identityPolicy?: CastIdentityPolicy;
   identityHints?: CastDiscoveryIdentitySnapshot["identityHints"];
   historicalNames?: CastDiscoveryIdentitySnapshot["historicalNames"];
+  /** The source turn's Point-of-View Character, whom "you"/"your" in narration name. */
+  pointOfViewCharacterId?: string;
 };
 export function validateCastDiscovery(input: DiscoveryValidationInput): CastDiscoveryValidation {
   return validateDiscovery(input, false);
@@ -240,7 +285,15 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     // New aliases still require evidence because creation persists them.
     const confirmedIdentity = explicitIdentity && candidate.observations.length === 0;
     const confirmedAttachment = confirmedIdentity && candidate.existingCharacterId !== null;
-    if ((!confirmedIdentity && !contains(identityText, candidate.name))
+    const pointOfView = !!input.pointOfViewCharacterId && candidate.existingCharacterId === input.pointOfViewCharacterId;
+    // "You" vouches only for a candidate that names the Point-of-View Character: every name and alias is
+    // "you" or one of that character's names, aliases or historical names. Another name keeps the named guards.
+    const pointOfViewNames = new Set(pointOfView ? [known.get(input.pointOfViewCharacterId!)!.name, ...known.get(input.pointOfViewCharacterId!)!.aliases,
+      ...(input.historicalNames ?? []).filter(item => item.characterId === input.pointOfViewCharacterId).map(item => item.name)].map(normalizeEntityTerm) : []);
+    const secondPersonIdentity = pointOfView
+      && [candidate.name, ...candidate.aliases].map(normalizeEntityTerm).every(term => term === "you" || pointOfViewNames.has(term))
+      && candidate.identityEvidence.some(evidence => secondPersonNarration(paragraphs.get(evidence.paragraphId), evidence.quote));
+    if ((!confirmedIdentity && !secondPersonIdentity && !contains(identityText, candidate.name))
       || (!confirmedAttachment && candidate.aliases.some((alias) => !contains(identityText, alias)))) { hold("identity_not_supported"); continue; }
     if (!confirmedAttachment && candidate.aliases.some((alias) => !explicitlyLinksAlias(identityText, candidate.name, alias))) { hold("alias_not_supported"); continue; }
     if (candidate.identityEvidence.some((evidence) => prospective.test(paragraphs.get(evidence.paragraphId)!))) { hold("non_actual_identity"); continue; }
@@ -248,12 +301,13 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
     const matches = input.knownCharacters.filter((person) => [person.name, ...person.aliases, ...(input.historicalNames ?? []).filter(item => item.characterId === person.id).map(item => item.name)].some((alias) => terms.includes(normalizeEntityTerm(alias)) && contains(identityText, alias)));
     if (!explicitIdentity && (matches.length > 1 || matches.length === 1 && candidate.existingCharacterId !== matches[0]!.id
-      || candidate.existingCharacterId && !matches.some((person) => person.id === candidate.existingCharacterId))) { hold("identity_needs_review"); continue; }
+      || candidate.existingCharacterId && !secondPersonIdentity && !matches.some((person) => person.id === candidate.existingCharacterId))) { hold("identity_needs_review"); continue; }
     const corroborates = (person: { name: string; aliases: string[] }, hints: string[]) =>
       person.aliases.some((alias) => normalizeEntityTerm(alias) !== normalizeEntityTerm(person.name)
         && explicitlyLinksAlias(identityText, person.name, alias))
       || hints.some((value) => value.trim().length >= 3 && directlyAttributes(identityText, [person.name, ...person.aliases], value));
-    const campaignCorroborated = !!candidate.existingCharacterId && corroborates(known.get(candidate.existingCharacterId)!, [
+    // The turn's recorded Point-of-View id resolves "you", so that identity needs no name corroboration.
+    const campaignCorroborated = secondPersonIdentity || !!candidate.existingCharacterId && corroborates(known.get(candidate.existingCharacterId)!, [
       ...Object.values(known.get(candidate.existingCharacterId)!.profile),
       ...(input.identityHints?.find((item) => item.characterId === candidate.existingCharacterId)?.hints ?? [])
     ].map((hint) => safeHint(hint, 600)).filter(Boolean));
@@ -271,9 +325,16 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     for (const observation of candidate.observations) {
       const context = paragraphs.get(observation.paragraphId)!;
       if (!contains(observation.quote, observation.value) || !fieldCues[observation.field].test(observation.quote)) invalid = "unsupported_field";
-      if (!directlyAttributes(observation.quote, [candidate.name, ...candidate.aliases], observation.value)) invalid = "unsupported_subject";
-      if (observation.mode === "fact" && (observation.speakerCharacterId || speech.test(context))) invalid = "claim_not_fact";
-      if (observation.mode === "fact" && /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu.test(context)) invalid = "negated_evidence";
+      // On a "you" identity, named attribution may use only the Point-of-View Character's own names.
+      const attributionNames = [candidate.name, ...candidate.aliases].filter(term => !secondPersonIdentity || pointOfViewNames.has(normalizeEntityTerm(term)));
+      const named = directlyAttributes(observation.quote, attributionNames, observation.value);
+      const secondPerson = !named && pointOfView && observation.mode === "fact"
+        && sentenceSpans(observation.quote).some(sentence => secondPersonAttributes(sentence.text, observation.value));
+      if (!named && !secondPerson) invalid = "unsupported_subject";
+      // Only the "you" path judges speech and negation by the sentences holding the quote; named attribution keeps the paragraph-wide rules.
+      const vetoContext = secondPerson ? sentencesHolding(context, observation.quote) : [context];
+      if (observation.mode === "fact" && (observation.speakerCharacterId || vetoContext.some(secondPerson ? secondPersonDialogue : text => speech.test(text)))) invalid = "claim_not_fact";
+      if (observation.mode === "fact" && vetoContext.some(text => negation.test(text))) invalid = "negated_evidence";
       if (observation.mode === "claim" && (!observation.speakerCharacterId || !known.has(observation.speakerCharacterId))) invalid = "unknown_speaker";
       else if (observation.mode === "claim") {
         const speaker = known.get(observation.speakerCharacterId!)!;

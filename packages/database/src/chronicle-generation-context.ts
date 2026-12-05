@@ -13,6 +13,7 @@ import {
 import type { DatabaseClient } from "./pool.js";
 import { castGenerationSnapshotSchema } from "../../contracts/src/campaign-cast-context.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
+import { readPointOfViewSituationWithClient } from "./campaign-cast-repository.js";
 import { characterFictionAuthority, stableStringify, stripMechanicsLeakage } from "../../domain/src/index.js";
 import { isHistoryCoverageContextProtocol, isCastV2ContextProtocol } from "../../contracts/src/story-memory-policy.js";
 import { loadPostgresChronicleGenerationCandidates } from "./chronicle-context-repository.js";
@@ -29,6 +30,15 @@ function invalidRules(): never {
     code: "authoritative_context_invalid",
     field: "rules"
   });
+}
+
+/** The cast timeline revision the situation read must match; a campaign without cast state is at 0. */
+async function castTimelineRevision(client: DatabaseClient, scope: MemoryGenerationAuthorityScope): Promise<number> {
+  const state = await client.query<{ timeline_revision: number }>(
+    "SELECT timeline_revision FROM campaign_cast_state WHERE campaign_id = $1 AND owner_user_id = $2",
+    [scope.campaignId, scope.ownerUserId]
+  );
+  return state.rows[0]?.timeline_revision ?? 0;
 }
 
 function completeRules(value: unknown): readonly string[] {
@@ -158,12 +168,22 @@ export async function loadPostgresChronicleGenerationAuthorityContext(
       facts: optionalFactFrontierContinuity?.canonicalFacts.flatMap((fact) => fact.id ? [{ id: fact.id, content: fact.content }] : []) ?? []
     }
     : undefined;
+  // Only a job frozen with the marker reads the situation, dated by its base turn. It stays out of the
+  // base identity: V4 jobs are fenced by castFingerprint, other paths read it unfenced (R1c Ruling 2).
+  // The timeline revision is deliberately the current one, not one frozen at enqueue: the V4 cast capture
+  // reads the current timeline the same way, and castFingerprint is what fences a changed cast on that path.
+  const pointOfViewSituation = scope.pointOfView
+    ? await readPointOfViewSituationWithClient(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, {
+      boundary: { turnNumber: baseTurnNumber, timelineRevision: await castTimelineRevision(client, scope) }
+    })
+    : null;
   return memoryGenerationAuthorityContextSchema.parse({
     authority: {
       rules: completeRules(worldCanon.rules ?? worldCanon.story_rules ?? ""),
       worldCanon,
       selectedCharacterId: campaignRow.selected_character_id,
       ...(resolved.castSnapshot ? { castSnapshot: resolved.castSnapshot } : {}),
+      ...(pointOfViewSituation ? { pointOfViewSituation } : {}),
       ...(hasGenerationCharacterAuthority(resolved.baseIdentity)
         ? { characterAuthority: characterFictionAuthority(campaignRow.character_profile, campaignRow.character_snapshot),
           worldReferenceSource: { worldVersionId: scope.worldVersionId, worldContent: campaignRow.world_content } }

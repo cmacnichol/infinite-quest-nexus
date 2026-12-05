@@ -1,4 +1,4 @@
-import { CAST_POV_SITUATION_FIELDS, castEvidenceOrder, castFieldSchema, castTrackedFieldSchema, observationDecisionRequestSchema, stateEditReplacement,
+import { CAST_POV_SITUATION_FIELDS, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, castEvidenceOrder, castFieldSchema, castTrackedFieldSchema, observationDecisionRequestSchema, stateEditReplacement,
   type CampaignCharacterProfile, type CampaignCharacterProfileUpdate, type CastBoundary, type CastDetail, type CastTrackedField,
   type EditAuthoredCastProfile, type EditCastCharacter, type ObservationDecisionRequest } from "@infinite-quest/contracts";
 import { changeCastEditor, createCastEditor, prepareCastSubmission, setCastEditorField } from "../campaign-cast-editor.js";
@@ -107,11 +107,7 @@ export function subjectTarget(subject: CampaignSubject, context: CharacterPolicy
   const castWrites = subjectFieldPolicies(subject, context).some(policy => policy.writeTarget === "cast-edit");
   return castWrites && subject.detail ? { kind: "cast", detail: subject.detail } : { kind: "main", profile: subject.profile };
 }
-/**
- * Story generation reads the Starting Character's goals only from its campaign profile until the
- * Point-of-View block ships, so goals keep the profile route; a cast State Edit would not reach the story.
- */
-const SITUATION_PATHS: readonly string[] = CAST_POV_SITUATION_FIELDS.filter(path => path !== "story.goals");
+const SITUATION_PATHS: readonly string[] = CAST_POV_SITUATION_FIELDS;
 /** A Starting Character target that holds its cast record sends its situation and status there; everything else keeps the profile route. */
 function routedTarget(target: SheetTarget, change: SheetChange): SheetTarget {
   if (target.kind !== "main" || !target.detail || change.kind !== "field" || !SITUATION_PATHS.includes(change.path)) return target;
@@ -211,6 +207,8 @@ export function sheetFieldLimit(target: SheetTarget | null, path: string): { max
   const base = { maxLength: descriptor?.maxLength ?? 2_000, ...(descriptor?.maxItems ? { maxItems: descriptor.maxItems } : {}) };
   if (target) target = routedTarget(target, { kind: "field", path, value: null });
   if (!target || target.kind === "main" || path === "name" || path === "identity.aliases") return base;
+  // The Starting Character's goals State Edit reaches the story only through the Point-of-View block, which sends 600 characters.
+  if (path === "story.goals" && target.detail.character.origin.kind === "protagonist") return { ...base, maxLength: POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH };
   if (target.detail.character.originProfile && seededCharacterFieldPolicy(path) === "fixed") return base;
   return { ...base, maxLength: castOverrideLimit(path) };
 }

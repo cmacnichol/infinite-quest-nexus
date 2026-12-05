@@ -1,4 +1,4 @@
-import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationPointOfViewInputSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, sha256Hex, z, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
+import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationPointOfViewInputSchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, sha256Hex, z, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
 import { protectedFactSchema, protectedFactSourceCoverageSchema } from "./story-history-facts.js";
 export type { ReviewEvidenceReference } from "@infinite-quest/contracts";
@@ -124,6 +124,8 @@ export const generationContextAuthoritySchema = z.object({
   currentContinuity: campaignRuntimeStateContentSchema,
   characterAuthority: generationCharacterAuthoritySchema.optional(),
   castSnapshot: castGenerationSnapshotSchema.optional(),
+  /** Read at execution only for a job frozen with `context_options.pointOfView`; never part of the base identity. */
+  pointOfViewSituation: pointOfViewSituationSchema.optional(),
   /** Pinned world-version JSON only; adapter selection happens in the private v3 planner. */
   worldReferenceSource: z.object({ worldVersionId: z.string().uuid(), worldContent: z.unknown() }).strict().optional(),
   scratchpad: z.string(), openThreads: campaignRuntimeStateContentSchema.shape.openThreads,

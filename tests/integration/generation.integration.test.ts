@@ -47,6 +47,15 @@ import {
   createNexusApiClient,
   createNoopSessionPort
 } from "../../packages/client-web/src/index.js";
+import { createApiGenerationApplication as composeApiGenerationApplication } from "../../services/runtime/src/generation-api-composition.js";
+import { apiProviderGraph } from "../helpers/provider-application-fixtures.js";
+import { withTransaction } from "../../packages/database/src/pool.js";
+import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
+import { generationJobNeedsNewerBinary, readFrozenGenerationPointOfView, readGenerationBaseIdentity } from "../../packages/application/src/memory/generation-context.js";
+import type { MemoryApplication } from "../../packages/application/src/index.js";
+import type { MemoryGenerationAuthorityContext } from "../../packages/application/src/memory/types.js";
+import { POINT_OF_VIEW_SITUATION_VERSION } from "../../packages/contracts/src/campaign-cast-context.js";
+import { saveStoryMemoryEnrollment } from "../../packages/database/src/story-memory-policy-repository.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -2410,6 +2419,180 @@ integration("durable Story Engine integration", () => {
       preferred_max_words: 2000,
       policy: "soft_pacing_goal",
       early_stop_allowed: true
+    });
+  });
+
+  describe("Point-of-View context", () => {
+    function pointOfViewCommands(castEditingEnabled: boolean) {
+      return composeApiGenerationApplication(pool, apiProviderGraph(pool, credentialSecret).generation, undefined,
+        { installedCapability: null, enforceEnabled: false, pointOfViewContextEnabled: castEditingEnabled });
+    }
+
+    async function startingCharacterCampaign() {
+      const imported = await campaign();
+      const scope = { ownerUserId: await initialOwnerId(pool), campaignId: imported.campaignId };
+      const characterId = await withTransaction(pool, (client) => ensureStartingCharacterCastRow(client, scope));
+      return { ...imported, scope, characterId };
+    }
+
+    function appendRequest(action = "Open Location Gamma.") {
+      return generationRequestSchema.parse({
+        action, providerProfileId: providerId, idempotencyKey: crypto.randomUUID(),
+        context: { budgetTokens: 16000, compression: "full", recentTurns: 8 }
+      });
+    }
+
+    async function storedContextOptions(jobId: string) {
+      const stored = await pool.query<{ context_options: Record<string, unknown> }>(
+        "SELECT context_options FROM generation_jobs WHERE id = $1", [jobId]);
+      return stored.rows[0]!.context_options;
+    }
+
+    /** Runs the next job on a worker whose memory port records every resolved authority. */
+    async function runCapturingAuthority(workerId: string) {
+      const captured: MemoryGenerationAuthorityContext[] = [];
+      const memory = apiMemoryApplication(pool, credentialSecret);
+      const recordingMemory: MemoryApplication = {
+        ...memory,
+        generation: {
+          ...memory.generation,
+          loadGenerationContext: async (database, scope) => {
+            const resolved = await memory.generation.loadGenerationContext(database, scope);
+            captured.push(resolved);
+            return resolved;
+          },
+          captureGenerationAuthority: async (database, scope) => {
+            const resolved = await memory.generation.captureGenerationAuthority(database, scope);
+            captured.push(resolved);
+            return resolved;
+          }
+        }
+      };
+      const providers = workerProviderGraph(pool, credentialSecret);
+      const application = composeWorkerGenerationApplication(pool,
+        createApiIllustrationApplication(pool, credentialSecret), recordingMemory, providers.generation);
+      const started = await startNextGeneration(application, workerId, 30);
+      if (started) await started.execution;
+      return captured;
+    }
+
+    function storyPayloadAfter(requestOffset: number) {
+      const storyRequest = requests.slice(requestOffset).find((request) => JSON.stringify(request).includes("fiction writer for Infinite Quest"));
+      const storyUserMessage = storyRequest?.messages?.find((message: any) => message.role === "user");
+      return JSON.parse(storyUserMessage?.content || "{}");
+    }
+
+    it("enqueue freezes context_options.pointOfView { characterId: null } when the campaign uses Point-of-View context", async () => {
+      const { scope } = await startingCharacterCampaign();
+      const commands = pointOfViewCommands(true);
+      const job = await commands.enqueueAppend(scope, appendRequest());
+      await commands.cancel({ ownerUserId: scope.ownerUserId, jobId: job.id });
+      expect((await storedContextOptions(job.id)).pointOfView).toEqual({ characterId: null });
+    });
+
+    it("enqueue omits pointOfView when cast editing is off", async () => {
+      const { scope } = await startingCharacterCampaign();
+      const commands = pointOfViewCommands(false);
+      const job = await commands.enqueueAppend(scope, appendRequest());
+      await commands.cancel({ ownerUserId: scope.ownerUserId, jobId: job.id });
+      expect(Object.hasOwn(await storedContextOptions(job.id), "pointOfView")).toBe(false);
+    });
+
+    it("a job without the marker gets no pointOfViewSituation and an unchanged authoritative_context", async () => {
+      const { campaignId } = await startingCharacterCampaign();
+      replies.push({ content: validStory() });
+      const requestOffset = requests.length;
+      const job = await queue(campaignId);
+      expect(Object.hasOwn(await storedContextOptions(job.id), "pointOfView")).toBe(false);
+
+      const captured = await runCapturingAuthority("story-worker-pov-unmarked");
+      expect(await getGenerationJob(pool, job.id)).toMatchObject({ status: "completed" });
+      expect(captured.length).toBeGreaterThan(0);
+      for (const context of captured) expect(Object.hasOwn(context.authority, "pointOfViewSituation")).toBe(false);
+      const payload = storyPayloadAfter(requestOffset);
+      expect(payload.authoritative_context).toBeTypeOf("object");
+      expect(Object.hasOwn(payload.authoritative_context, "pointOfViewSituation")).toBe(false);
+    });
+
+    it("a job with the marker and Story Memory off sends pointOfViewSituation with asOfTurn equal to the base turn", async () => {
+      const { scope, characterId } = await startingCharacterCampaign();
+      const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
+      const current = await cast.current(scope);
+      await cast.edit(scope, characterId, {
+        expectedCastRevision: current.revision, expectedBoundary: current.boundary,
+        expectedCharacterRevision: current.characters.find((item) => item.id === characterId)!.revision,
+        idempotencyKey: crypto.randomUUID(), setOverrides: { "state.location": "the lighthouse stair" }
+      });
+      replies.push({ content: validStory() });
+      const job = await pointOfViewCommands(true).enqueueAppend(scope, appendRequest());
+      const captured = await runCapturingAuthority("story-worker-pov-marked");
+      const contextOptions = await storedContextOptions(job.id);
+      expect(contextOptions.pointOfView).toEqual({ characterId: null });
+      expect(Object.hasOwn(contextOptions, "storyMemoryPolicy")).toBe(false);
+      expect(await getGenerationJob(pool, job.id)).toMatchObject({ status: "completed", expectedTurnNumber: 3 });
+      expect(captured.length).toBeGreaterThan(0);
+      for (const context of captured) {
+        expect(context.baseIdentity.baseTurnNumber).toBe(2);
+        expect(context.authority.pointOfViewSituation).toEqual({
+          version: POINT_OF_VIEW_SITUATION_VERSION, characterId, name: expect.any(String), asOfTurn: 2,
+          fields: [{ field: "state.location", value: "the lighthouse stair", source: "user_edit", turnNumber: 2 }]
+        });
+      }
+    });
+
+    it("a marked Story Memory cast-context (V4) job sends the block and gives the reviewer a manifest entry for it", async () => {
+      const { scope, characterId } = await startingCharacterCampaign();
+      const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
+      const current = await cast.current(scope);
+      await cast.edit(scope, characterId, {
+        expectedCastRevision: current.revision, expectedBoundary: current.boundary,
+        expectedCharacterRevision: current.characters.find((item) => item.id === characterId)!.revision,
+        idempotencyKey: crypto.randomUUID(), setOverrides: { "state.location": "the lighthouse stair" }
+      });
+      const operator = { installedCapability: "r3" as const, enforceEnabled: false };
+      await saveStoryMemoryEnrollment(pool, scope, { capability: "r3", reviewMode: "off" }, operator);
+      replies.push({ content: validStory() });
+      const requestOffset = requests.length;
+      const job = await composeApiGenerationApplication(pool, apiProviderGraph(pool, credentialSecret).generation, undefined,
+        { ...operator, castContextEnabled: true, castEditingEnabled: true, pointOfViewContextEnabled: true }).enqueueAppend(scope, appendRequest());
+      await runCapturingAuthority("story-worker-pov-v4");
+      expect(await getGenerationJob(pool, job.id)).toMatchObject({ status: "completed" });
+      const stored = await pool.query<{ context_options: Record<string, any>; generation_base_identity: { version: string };
+        orchestration_private: { sourceEvidenceManifest?: { entries: { sourcePath: string; source: Record<string, unknown>; semanticRole: string; selectionGroup: string; id: string }[]; requiredReviewEvidenceIds: string[] } } }>(
+        "SELECT context_options, generation_base_identity, orchestration_private FROM generation_jobs WHERE id = $1", [job.id]);
+      const row = stored.rows[0]!;
+      expect(row.context_options.pointOfView).toEqual({ characterId: null });
+      expect(row.context_options.storyMemoryPolicy?.castContext).toBe(true);
+      expect(row.generation_base_identity.version).toBe("generation-base-v4");
+      const sent = storyPayloadAfter(requestOffset).authoritative_context;
+      expect(sent.pointOfViewSituation).toMatchObject({ characterId, asOfTurn: 2,
+        fields: [{ field: "state.location", value: "the lighthouse stair", source: "user_edit", turnNumber: 2 }] });
+      const manifest = row.orchestration_private.sourceEvidenceManifest!;
+      const entry = manifest.entries.find((item) => item.sourcePath === "/pointOfViewSituation");
+      expect(entry).toMatchObject({ source: { kind: "cast", id: characterId, turnNumber: 2 }, semanticRole: "current_continuity", selectionGroup: "protected" });
+      expect(manifest.requiredReviewEvidenceIds).toContain(entry!.id);
+    });
+
+    it("a replacement (regenerate) job freezes the marker too", async () => {
+      const { scope } = await startingCharacterCampaign();
+      const commands = pointOfViewCommands(true);
+      const job = await commands.enqueueReplacement(scope, replacementRequest("Open Location Gamma again."));
+      await commands.cancel({ ownerUserId: scope.ownerUserId, jobId: job.id });
+      expect((await storedContextOptions(job.id)).pointOfView).toEqual({ characterId: null });
+    });
+
+    it("a marked job runs on this binary", async () => {
+      const { scope } = await startingCharacterCampaign();
+      replies.push({ content: validStory() });
+      const job = await pointOfViewCommands(true).enqueueAppend(scope, appendRequest());
+      await runCapturingAuthority("story-worker-pov-binary");
+      expect(await getGenerationJob(pool, job.id)).toMatchObject({ status: "completed" });
+      const stored = await pool.query<{ context_options: Record<string, unknown>; generation_base_identity: unknown }>(
+        "SELECT context_options, generation_base_identity FROM generation_jobs WHERE id = $1", [job.id]);
+      const pointOfView = readFrozenGenerationPointOfView(stored.rows[0]!.context_options);
+      expect(pointOfView).toEqual({ characterId: null });
+      expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: null,
+        baseIdentity: readGenerationBaseIdentity(stored.rows[0]!.generation_base_identity), pointOfView })).toBe(false);
     });
   });
 

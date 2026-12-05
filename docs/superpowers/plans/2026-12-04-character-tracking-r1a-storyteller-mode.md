@@ -18,7 +18,7 @@ Tracking R1 is split into four plans shipped as two releases (user decision, 202
 | --- | --- | --- |
 | **R1 release 1** | **R1a — Storyteller mode (this plan)** | Game/Storyteller presentation, Play Mode lock (D40), Game Trackers off in Storyteller via `story-only-v2` (D27), Storyteller prompts carry no game data (D16) |
 | R1 release 2 | R1b — Starting Character tracking | Situation Observations and State Edits for the Starting Character, profile-edit proposals, status and structured appearance writers, cast row at creation and backfill, turn point-of-view id writer, cast archive v6 writer |
-| R1 release 2 | R1c — Point-of-view context | Context selection by point-of-view id, dated situation block outside the Supporting Character budget (also with Story Memory off), "you" resolution, `story-v20-point-of-view` / `current-continuity-v10`/`v11` writers |
+| R1 release 2 | R1c — Point-of-view context | Context selection by point-of-view id, dated situation block outside the Supporting Character budget (also with Story Memory off), "you" resolution. Writes no new identifier; see [Ruling 1](2026-12-05-character-tracking-r1c-point-of-view-context.md) |
 | R1 release 2 | R1d — Character tracking setting | One *Off / Track characters / Track and use in story* setting, new defaults (D24, D25, D32, D38), campaign creation and settings UI, minimal Characters workspace additions |
 
 R1b–R1d are written after this plan, against the code as it then stands.
