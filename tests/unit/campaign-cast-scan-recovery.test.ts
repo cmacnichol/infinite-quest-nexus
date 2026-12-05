@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { castScanRecovery } from "../../apps/web/src/campaign-cast-scan-panel.js";
-import { castScanRecovery as nextRecovery } from "../../apps/web-next/src/campaign-cast-scan-panel.js";
+import { castScanErrorMessage, castScanRecovery } from "../../apps/web/src/campaign-cast-scan-panel.js";
+import { castScanErrorMessage as nextErrorMessage, castScanRecovery as nextRecovery } from "../../apps/web-next/src/campaign-cast-scan-panel.js";
 
 for (const recovery of [castScanRecovery, nextRecovery]) describe("cast scan recovery", () => {
   const status = { enabled: true, activeTurnNumber: 12, coverageStartTurn: 5, trackedThroughTurn: 8, state: "failed" as const,
@@ -16,5 +16,17 @@ for (const recovery of [castScanRecovery, nextRecovery]) describe("cast scan rec
   });
   it("distinguishes an oversized turn from a provider failure", () => {
     expect(recovery({ ...status, firstGap: { ...status.firstGap, diagnosticCode: "source_requires_manual_scan" } }, 12).diagnostic).toContain("manual");
+  });
+});
+
+for (const message of [castScanErrorMessage, nextErrorMessage]) describe("cast scan error copy", () => {
+  it("names an Off campaign instead of reporting a conflict", () => {
+    expect(message(Object.assign(new Error("Conflict"), { statusCode: 409, domainCode: "campaign_tracking_off" })))
+      .toEqual({ text: "Character tracking is Off for this campaign.", conflict: false });
+  });
+  it("keeps the conflict and generic copy", () => {
+    expect(message(Object.assign(new Error("Changed"), { statusCode: 409, domainCode: "cast_revision_conflict" })))
+      .toEqual({ text: "The story or cast changed. Refresh scan before trying again.", conflict: true });
+    expect(message(new Error("Boom"))).toEqual({ text: "Could not update the scan. Boom", conflict: false });
   });
 });

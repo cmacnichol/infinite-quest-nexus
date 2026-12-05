@@ -25,9 +25,9 @@ describe("Character tracking setting view", () => {
     expect(view.options.find(option => option.value === "track_and_use")?.disabledReason).toBeNull();
   });
 
-  it("discovery_disabled names the level the campaign works as", () => {
-    const view = trackingSettingView({ setting: "track", effective: "off", limitedBy: "discovery_disabled" }, "track");
-    expect(view.statusLine).toBe("Character tracking: Track characters (working as Off). Character discovery is turned off for this installation.");
+  it("discovery_disabled keeps a track campaign working as Track characters (mentions still recorded)", () => {
+    const view = trackingSettingView({ setting: "track", effective: "track", limitedBy: "discovery_disabled" }, "track");
+    expect(view.statusLine).toBe("Character tracking: Track characters. Character discovery is turned off for this installation.");
     expect(view.options.every(option => option.disabledReason === null)).toBe(true);
   });
 

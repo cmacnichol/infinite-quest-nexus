@@ -249,7 +249,8 @@ async function saveCampaignCharacterTracking() {
     campaignMessage("Character tracking saved. It applies to turns committed from now on.", "success");
   } catch (error) {
     if (!current()) return;
-    renderCampaignCharacterTracking({ draft: value, message: `Character tracking was not saved: ${error.message || String(error)}` });
+    // Show the saved value again, so the select never claims an unsaved level; the message keeps the error.
+    renderCampaignCharacterTracking({ message: `Character tracking was not saved: ${error.message || String(error)}` });
   }
 }
 
@@ -5522,7 +5523,7 @@ async function createCampaignFromWorld(event) {
     selectedCharacterId,
     startingCast: castPresetsAvailable ? (session.castCandidates || []).filter((item) => item.id !== selectedCharacterId && session.castSelections?.get(item.id)?.selected).map((item) => ({ characterId: item.id, alwaysInContext: session.castSelections.get(item.id).alwaysInContext })) : [],
     turnControlStyle: normalizedTurnControlStyle(elements.newCampaignTurnControlStyle.value),
-    characterTracking: ["off", "track", "track_and_use"].includes(elements.newCampaignCharacterTracking.value) ? elements.newCampaignCharacterTracking.value : "track_and_use",
+    characterTracking: CHARACTER_TRACKING_VALUES.includes(elements.newCampaignCharacterTracking.value) ? elements.newCampaignCharacterTracking.value : "track_and_use",
     startAfterCreate
   };
   let request;

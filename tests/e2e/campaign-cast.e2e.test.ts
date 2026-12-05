@@ -301,7 +301,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
   let stalePreset = presetFixture;
   let liveLock = false;
   let revision = 0, enabled = true, conflict = false, trackingComplete = false, trackingUnavailable = false, pendingMatch = true;
-  let reviewDismissed = false; let reviewRevision = 0; let retracted = false; let sourceInvalid = false;
+  let reviewDismissed = false; let reviewRevision = 0; let retracted = false; let sourceInvalid = false; let campaignWriteFails = false;
   let resolvedCharacterId: string | undefined;
   const characters: any[] = [{ id: protagonistId, name: "Iven", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null },
     profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 1 }];
@@ -416,7 +416,9 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
     if (path === "/api/v1/providers") return send(route, { providers: [{ id: versionId, name: "Fixture text", providerType: "openai_compatible", providerRole: "text", enabled: true, isDefault: true }] });
     if (path === "/api/v1/campaigns") return send(route, { campaigns: [campaign] });
     if (path === `/api/v1/campaigns/${campaignId}` && request.method() === "PATCH") {
-      const input = request.postDataJSON(); campaignWrites.push(input); Object.assign(campaign, input); return send(route, campaign);
+      const input = request.postDataJSON(); campaignWrites.push(input);
+      if (campaignWriteFails) return send(route, { code: "internal_error", message: "Fixture write failed." }, 500);
+      Object.assign(campaign, input); return send(route, campaign);
     }
     if (path.endsWith("/sync-status")) return send(route, { ...campaign, campaign, world: { id: worldId, title: "Fixture world", versionNumber: 1, genre: "test", tone: "quiet", premise: "Fixture premise", backgroundStory: "", character: "Iven", firstAction: "Look around.", rules: "", playableCharacters: [] }, playerConfig: { selectedCharacterId: null, selectedCharacterName: "", characterSnapshot: null, characterProfile: null, characterProfileRevision: 0, rpgStats: [], trackers: [], eventTriggers: [], useRpgStats: false, suppressEventTriggers: false }, pendingGeneration: liveLock ? { id: candidateId, status: "generating", action: "Look", expectedTurnNumber: 2, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", operationKind: "append", replacementTurnId: null } : null, generationRecovery: null, syncToken: "fixture-1", turnWindowMode: "replace", turns: { campaignId, turns: [turn], nextCursor: null } });
     if (path.endsWith("/turns")) return send(route, { campaignId, turns: [turn], nextCursor: null });
@@ -437,7 +439,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
   await page.route(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/story/${campaignId}*`, (route) => route.fulfill({ contentType: "text/html", body: html }));
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/story/${campaignId}${deepLink ? `?character=${candidateId}` : ""}`);
   await expect(page.locator("#storyTitle")).toHaveText("Cast fixture");
-  return { characters, writes, profileWrites, campaignWrites, setInvalidSource: () => { sourceInvalid = true; retracted = true; }, advanceRevision: () => { revision++; }, setLock: (value: boolean) => { liveLock = value; }, conflict: () => { conflict = true; }, disable: () => { enabled = false; },
+  return { characters, writes, profileWrites, campaignWrites, failCampaignWrites: () => { campaignWriteFails = true; }, setInvalidSource: () => { sourceInvalid = true; retracted = true; }, advanceRevision: () => { revision++; }, setLock: (value: boolean) => { liveLock = value; }, conflict: () => { conflict = true; }, disable: () => { enabled = false; },
     publishDiscovery: () => {
       revision++; trackingComplete = true; pendingMatch = false;
       let person = characters.find((character) => character.origin.kind === "discovered");
@@ -633,6 +635,23 @@ test("changing Character tracking in campaign settings saves and the Characters 
   const dialog = page.locator("#campaignCastDialog");
   await openTrackingTools(dialog);
   await expect(dialog.locator("[data-character-tracking-status]")).toHaveText("Character tracking: Track characters.");
+});
+
+test("a failed Character tracking save shows the saved value and keeps the error", async ({ page }) => {
+  const api = await fixture(page);
+  api.failCampaignWrites();
+  await page.route(`**/worlds/${worldId}`, route => route.fulfill({ json: { versions: [{ id: versionId, versionNumber: 1 }] } }));
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#campaigns`);
+  await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
+  await page.locator("#campaignTabStory").click();
+  const select = page.locator("#campaignCharacterTracking");
+  await expect(select).toBeEnabled();
+  await select.selectOption("off");
+  await expect(page.locator("#campaignCharacterTrackingStatus")).toContainText("Character tracking was not saved:");
+  expect(api.campaignWrites).toEqual([{ characterTracking: "off" }]);
+  await expect(select).toHaveValue("");
+  await expect(select.locator("option:checked")).toHaveText("Installation default");
+  await expect(select).toBeEnabled();
 });
 
 test("legacy candidate review distinguishes same-name targets and previews their profiles", async ({ page }) => {

@@ -96,6 +96,11 @@ function deferred<T>() {
 }
 
 describe("Nexus management UI contracts", () => {
+  it("keeps the Story Memory group together and places Character tracking after it", () => {
+    const ids = [...managementDocument.querySelectorAll("#campaignStoryMemoryLevel, #campaignContinuityReviewEnabled, #campaignStoryMemoryStatus, #campaignCharacterTracking, #campaignCharacterTrackingHelp, #campaignCharacterTrackingStatus")].map(element => element.id);
+    expect(ids).toEqual(["campaignStoryMemoryLevel", "campaignContinuityReviewEnabled", "campaignStoryMemoryStatus", "campaignCharacterTracking", "campaignCharacterTrackingHelp", "campaignCharacterTrackingStatus"]);
+  });
+
   it("keeps text model and preset selection in settings rather than individual turns", () => {
     expect(storyScript).not.toContain("turnTextSelectionPanel");
     expect(storyScript).not.toContain("storyTextSelectionRequest");

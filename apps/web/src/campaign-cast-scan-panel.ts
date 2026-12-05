@@ -21,6 +21,14 @@ export function castScanRecovery(discovery: CastDiscoveryStatus | null, boundary
   return { fromTurn, throughTurn, diagnostic: gap?.diagnosticCode ? messages[gap.diagnosticCode] : null };
 }
 
+/** Scan failure copy. An Off campaign is named plainly; only a real revision conflict asks for a refresh. */
+export function castScanErrorMessage(error: unknown): { text: string; conflict: boolean } {
+  const failure = error as { statusCode?: number; domainCode?: string | null };
+  if (failure?.domainCode === "campaign_tracking_off") return { text: "Character tracking is Off for this campaign.", conflict: false };
+  if (failure?.statusCode === 409) return { text: "The story or cast changed. Refresh scan before trying again.", conflict: true };
+  return { text: `Could not update the scan. ${error instanceof Error ? error.message : "Please try again."}`, conflict: false };
+}
+
 export function renderLegacyCastScan(container: HTMLElement, options: {
   api: CampaignCastApi["scans"]; campaignId: string; authority: { revision: number; boundary: CastBoundary };
   data: Awaited<ReturnType<CampaignCastApi["scans"]["latest"]>>; discovery: CastDiscoveryStatus | null;
@@ -45,9 +53,9 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
       if (options.current()) { feedback.textContent = ""; if (refresh) await options.refresh(); }
     } catch (error) {
       if (!options.current()) return;
-      conflict = (error as { statusCode?: number }).statusCode === 409;
-      feedback.textContent = conflict ? "The story or cast changed. Refresh scan before trying again."
-        : `Could not update the scan. ${error instanceof Error ? error.message : "Please try again."}`;
+      const message = castScanErrorMessage(error);
+      conflict = message.conflict;
+      feedback.textContent = message.text;
     } finally {
       busy = false;
       if (options.current()) controls.forEach(({ control, disabled }) => { control.disabled = conflict || disabled; });

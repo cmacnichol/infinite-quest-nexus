@@ -58,6 +58,8 @@ function submitHarness(overrides: Record<string, unknown> = {}) {
     campaignCreationDialogSession: session,
     campaignCreationSessionIsCurrent: () => true,
     buildCampaignCreateRequest,
+    // The module-level constant from nexus.js, read from the source so the harness cannot drift from it.
+    CHARACTER_TRACKING_VALUES: Function(`${/const CHARACTER_TRACKING_VALUES = [^;]+;/.exec(script)![0]} return CHARACTER_TRACKING_VALUES;`)(),
     normalizedTurnControlStyle: (value: string) => value === "flexible_scene" ? "flexible_scene" : "flexible_action",
     setCreateCampaignStatus(message = "") { elements.createCampaignStatus!.textContent = message; elements.createCampaignStatus!.hidden = !message; },
     updateCampaignCreationDialogAvailability: vi.fn(),
