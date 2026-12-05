@@ -78,7 +78,6 @@ Detail returns observations, current overrides, identity-event evidence, automat
   - an authored-profile request of other fields;
   - draft preview;
   - an observation decision on a field outside the situation fields (Part 3b allows retract and restore on the situation fields only);
-  - detach of anything but an Automatic match attachment;
   - review detail confirm of a stable-field item (accept, and confirm of a situation-field item, are allowed from Part 3b).
 
 Compatibility window: `cast_protagonist_read_only` keeps its `editorDestination` through a compatibility window, then retires. The window starts with the release that first lets the Starting Character retract facts, undo State Edits, accept or confirm review items and undo Automatic matches. It ends one release after that release. That first release is Phase 3 Part 3b, described under Character editor redesign Starting Character writers below. No client reads either code today. `cast_protagonist_read_only` retires one release after Part 3b ships; its remaining uses then become `cast_starting_character_fixed` or a field-level code, so do not build a client on it.
@@ -260,11 +259,11 @@ Phase 3 Part 3b of the [character editor redesign](../superpowers/specs/2026-12-
 
 **Newly allowed for the Starting Character:**
 
-- **Retract and restore** an Observation on a situation field (`state.location`, `state.condition`, `state.clothing`, `story.goals`, `state.status`; `CAST_POV_SITUATION_FIELDS`). The projected situation falls back to the next fact, or to unknown, and restoring the fact brings it back. An observation on any other field is still refused with `cast_protagonist_read_only`.
-- **Accept** of any pending review item, as an Observation.
+- **Retract and restore** an Observation on a situation field (`state.location`, `state.condition`, `state.clothing`, `story.goals`, `state.status`; `CAST_POV_SITUATION_FIELDS`). The projected situation falls back to the next fact, or to unknown, and restoring the fact brings it back. An observation on any other field is still refused with `cast_protagonist_read_only`. An unknown or detached observation id returns `cast_invalid_request`, as for other characters. The detail read's `observationDecisionStatus` reports a situation fact as `eligible`, or `retracted` once retracted, so clients can offer Retract and Restore; a fact on any other field stays `read_only` with reason `protagonist`.
+- **Accept** of a pending review item (not a Profile Edit Proposal), as an Observation.
 - **Confirm** of a situation-field review item, as a State Edit. Confirm of a stable-field item still returns `cast_protagonist_read_only` with `editorDestination`, so no cast override that the validator refuses is written.
 - **Undo of its State Edits.** This was already allowed by the R1b writer.
-- **Detach** (undo) of an Automatic match attachment. The match's Observations leave the projection and the identity returns to review as an identity-only candidate. The Starting Character's profile and profile revision are never touched. The Starting Character has no identity or seed event, so detach has nothing else to target.
+- **Detach** (undo) of an Automatic match attachment. The match's Observations leave the projection and the identity returns to review as an identity-only candidate. The Starting Character's profile and profile revision are never touched. The Starting Character has no identity or seed event, so detach has nothing else to target. A detach of any other event, or a repeated detach, returns `cast_invalid_request` with no `editorDestination`, as for other characters. Detach is written only through the detach route; the generic batch port refuses it.
 
 The review candidate listing now offers accept for the Starting Character, and confirm only on situation fields. Profile Edit Proposals (R1b) keep their path: confirm or dismiss only.
 
