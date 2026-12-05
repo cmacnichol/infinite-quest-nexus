@@ -91,6 +91,20 @@ integration("campaign cast PostgreSQL foundation", () => {
     expect(await repo.promote!(f.scope, created.character.id, replace)).toEqual(replaced);
   });
 
+  it("cast status reports characterTracking setting, effective level and limit", async () => {
+    const f = await fixture();
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, discoveryEnabled: true, castContextEnabled: false });
+    expect((await repo.workspaceRead!(f.scope, true)).status.characterTracking).toEqual({ setting: null, effective: "track_and_use", limitedBy: null });
+    await pool.query("UPDATE campaigns SET character_tracking='track_and_use' WHERE id=$1", [f.scope.campaignId]);
+    // A cached status-only read must see the new setting.
+    expect((await repo.workspaceRead!(f.scope, true)).status.characterTracking).toEqual({ setting: "track_and_use", effective: "track_and_use", limitedBy: "context_disabled" });
+    await pool.query("UPDATE campaigns SET character_tracking='off' WHERE id=$1", [f.scope.campaignId]);
+    expect((await repo.workspaceRead!(f.scope, true)).status.characterTracking).toEqual({ setting: "off", effective: "off", limitedBy: null });
+    const noEditing = createPostgresCampaignCastRepository(pool, { editingEnabled: false, discoveryEnabled: true });
+    await pool.query("UPDATE campaigns SET character_tracking='track' WHERE id=$1", [f.scope.campaignId]);
+    expect((await noEditing.workspaceRead!(f.scope)).status.characterTracking).toEqual({ setting: "track", effective: "off", limitedBy: "editing_disabled" });
+  });
+
   it("rejects lifecycle commands through the generic batch path", async () => {
     const f = await fixture(), repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const created = await repo.create(f.scope, { expectedCastRevision: 0, expectedBoundary: f.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });

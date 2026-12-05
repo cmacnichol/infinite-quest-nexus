@@ -7,7 +7,7 @@ import { renderCharacterSheetView, type SheetFeedback } from "../../web/src/char
 import { renderObservationReview } from "../../web/src/character-editor/observation-review.js";
 import { castScanRecovery } from "./campaign-cast-scan-panel";
 import { createCharacterProfileForm } from "./character-profile-form";
-import { buildCharacterSheet, castActivityText, createCastEditor, recentFilterLabel, sheetRequest, sheetUndoOperation, sheetSavedMessage, sheetFieldLimit, sheetUndoRequest, sheetMatchesFence, retractionRequest, type SheetTarget, type SheetUndo, type SheetWriteFence, type SheetChange, type CastEditorState } from "@infinite-quest/client-core";
+import { buildCharacterSheet, castActivityText, trackingSettingView, createCastEditor, recentFilterLabel, sheetRequest, sheetUndoOperation, sheetSavedMessage, sheetFieldLimit, sheetUndoRequest, sheetMatchesFence, retractionRequest, type SheetTarget, type SheetUndo, type SheetWriteFence, type SheetChange, type CastEditorState } from "@infinite-quest/client-core";
 import { createCampaignCastApi, createCharactersWorkspaceSession, type CharactersWorkspaceState, type CampaignCastApi, type CharactersWorkspaceSessionOptions } from "@infinite-quest/client-web";
 import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CharacterFilter } from "@infinite-quest/contracts";
 
@@ -193,6 +193,8 @@ export function createCharactersWorkspace(document: Document, generationActive: 
       return;
     }
     const tools = node("div"), alerts: HTMLElement[] = [];
+    const trackingLine = trackingSettingView(state.status.characterTracking, state.status.characterTracking?.setting ?? null).statusLine;
+    if (trackingLine) { const line = node("p", trackingLine); line.setAttribute("role", "status"); line.dataset.characterTrackingStatus = ""; tools.append(line); }
     const tracking = state.status.tracking;
     if (tracking) {
       if (tracking.firstGap) {

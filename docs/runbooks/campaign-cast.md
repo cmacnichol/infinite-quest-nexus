@@ -18,7 +18,7 @@ Phases 02–03 provide manual supporting-character APIs, history/backup integrat
 
 `CAST_CONTEXT_ENABLED` defaults to `false` in runtime configuration, Compose and Swarm. It takes effect only when `CAST_EDITING_ENABLED` and `CAST_DISCOVERY_ENABLED` are also true. Configure all replicas consistently. The capability applies to newly queued jobs for campaigns enrolled in Story Memory; Story Memory Off retains its compatible generation path. The [phase-05 acceptance audit](../review/campaign-cast/phase-05-acceptance.md) records deterministic Action/Story Direction proof and the shared test-bootstrap limitation; this flag has not been enabled in a deployment.
 
-`CAST_EDITING_ENABLED` alone also changes the story prompt, for every campaign and with Story Memory off included: from R1c, a newly queued job for a campaign with a Starting Character cast row freezes the Point-of-View marker and sends the `pointOfViewSituation` block (see [Character tracking R1c Point-of-View context](#character-tracking-r1c-point-of-view-context)). Migration `0144_starting_character_cast_rows` backfilled that row for every campaign, so until R1d's Character tracking setting this is effectively one switch per installation.
+`CAST_EDITING_ENABLED` alone also changes the story prompt, for every campaign and with Story Memory off included: from R1c, a newly queued job for a campaign with a Starting Character cast row freezes the Point-of-View marker and sends the `pointOfViewSituation` block (see [Character tracking R1c Point-of-View context](#character-tracking-r1c-point-of-view-context)). Migration `0144_starting_character_cast_rows` backfilled that row for every campaign. From R1d the block also follows the campaign's Character tracking level: only a legacy campaign (no level) and **Track and use in story** get it (see [Character tracking R1d setting](#character-tracking-r1d-setting)).
 
 Enabled jobs freeze cast authority with `generation-base-v4`, `story-v17-campaign-cast` and `current-continuity-v4`. Both Action and Story Direction include selected, source-linked cast records within existing context ceilings. User field corrections take precedence from their effective turn. Incomplete tracking is disclosed in private context, with stale dynamic fields omitted rather than asserted as current. Existing history remains available as dated evidence. The initial cast allocation is at most 3,000 tokens and 10% of available context; it does not increase campaign or provider budgets.
 
@@ -40,7 +40,7 @@ Pause is checked again at physical reservation and dispatch. Responses already d
 
 `CAST_EDITING_ENABLED` defaults to `false` in runtime configuration, Compose, and Swarm. After applying migrations through `0103_campaign_cast_lifecycle`, an operator can set it to `true` and restart/redeploy the API through the existing [deployment procedure](deployment.md). `/api/v1/meta` exposes `capabilities.castEditing`; cast read responses also include this capability. No deployment was performed as part of implementation.
 
-From R1c this flag also changes the story prompt for every campaign, Story Memory off included. With it on, each newly queued job for a campaign that has a Starting Character cast row carries the Point-of-View marker and sends the `pointOfViewSituation` block. Migration `0144` backfilled that row for every campaign, so turning the flag on or off is effectively per installation until R1d's Character tracking setting replaces the gate. Jobs already queued keep the decision frozen in their marker.
+From R1c this flag also changes the story prompt for every campaign, Story Memory off included. With it on, each newly queued job for a campaign that has a Starting Character cast row carries the Point-of-View marker and sends the `pointOfViewSituation` block. Migration `0144` backfilled that row for every campaign. From R1d the campaign's Character tracking level narrows this further: an **Off** or **Track characters** campaign gets no marker (see [Character tracking R1d setting](#character-tracking-r1d-setting)). Every level still needs this flag. Jobs already queued keep the decision frozen in their marker.
 
 Set the flag to `false` to stop new cast mutations. Reads and Campaign/System Archive preservation remain available. Keep stored authority and the additive schema in place; do not narrow historical-provenance constraints or delete tables as a feature rollback. The SQL down section only removes the operational boundary key and intentionally retains the widened provenance constraints. Older application versions without cast-aware archive support must not be used to export these campaigns.
 
@@ -298,3 +298,52 @@ Release R1c of [character tracking](../superpowers/specs/2026-11-30-character-tr
 - **`state.status` capture fix.** Cast-context-v2 captures skip fields outside the fiction enum.
 
 **Rollback boundary.** R1c ships with R1b and R1d as R1 release 2; see [Tracking R1 release 2](deployment.md#tracking-r1-release-2). Older binaries ignore the marker, because `{ characterId: null }` does not park a job. Rolling deploys are not supported.
+
+## Character tracking R1d setting
+
+Release R1d of [character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) adds the campaign's **Character tracking** setting, stored in `campaigns.character_tracking`. R1d is the first writer of that column. It adds no migration and no new job or prompt identifier.
+
+**Values.** `off` (**Off**), `track` (**Track characters**) and `track_and_use` (**Track and use in story**). The help text under the setting reads: "Track and use in story sends supporting characters to the story only when Story Memory is on. The point-of-view character's situation is always sent."
+
+**Where it is set.**
+
+- The Nexus **Create campaign** dialog, under **Advanced settings** next to Play Mode. It defaults to **Track and use in story**.
+- The Nexus campaign workspace, under **Story behavior**. A change saves at once through the campaign update (`PATCH /api/v1/campaigns/:campaignId` with `characterTracking`).
+- Web-next **Settings › Campaign**, in **Story behavior** next to Play Mode. It saves with **Save story behavior**.
+- A create request that names no value stores `track_and_use`, so older clients get the default as well.
+- The setting can change at any time, including after the first turn. The Play Mode lock does not apply to it.
+
+**Level mapping.** "Installation" means the resolved runtime flags. Every value requires `CAST_EDITING_ENABLED`.
+
+| Campaign value | Discovery | Lexical mentions | Cast context (Story Memory only) | Point-of-View block |
+| --- | --- | --- | --- | --- |
+| `null` (legacy) | installation discovery | installation auto-match **and** discovery | installation cast context | installation editing (R1c) |
+| `off` | no | no | no | no |
+| `track` | installation discovery | yes, independent of auto-match | no | no |
+| `track_and_use` | installation discovery | yes | installation cast context | yes |
+
+- **Legacy campaigns (null).** No migration writes the column, and imports, branches and transfers keep whatever they carry, including null. A null campaign behaves exactly as before R1d. The clients show it as **Installation default** until the user picks a level. A campaign cannot return to null: the update accepts only the three values.
+- **The R1c Point-of-View gate now follows the level.** The `pointOfView` marker and the `pointOfViewSituation` block are written only for a null or `track_and_use` campaign, still only while cast editing is on. An `off` or `track` campaign gets neither.
+- **When a change takes effect.** Discovery and mentions are decided when a turn commits, so a change applies to turns committed after it. Cast context and the Point-of-View block are decided at enqueue and stay frozen per job, so a turn already in flight keeps its context.
+- **History scans.** Preview and Start of a history scan refuse with `campaign_tracking_off` when the campaign's level grants no discovery: an `off` campaign, or a `track` or `track_and_use` campaign while installation discovery is off.
+- **Off keeps the cast.** An `off` campaign stops discovery, mentions, cast context and the Point-of-View block for new turns. Its existing characters stay visible and editable.
+
+**Cast status.** `GET /api/v1/campaigns/:campaignId/cast/workspace-status` gains an optional `characterTracking` object. It is separate from the existing `tracking` key, which reports discovery progress.
+
+- `setting` is the stored value, or `null`.
+- `effective` is the strongest level the installation grants: `track_and_use` when the Point-of-View block is granted, `track` when discovery or mentions are, otherwise `off`.
+- `limitedBy` names the installation flag that limits the chosen level. It is `editing_disabled` whenever cast editing is off, since every level needs it, and otherwise `discovery_disabled`, `context_disabled` or `null`.
+
+The status cache fingerprint includes the stored setting, so a change shows on the next status read.
+
+The Characters workspace in Nexus, Story and web-next shows a status line under **Tracking and tools**, for example `Character tracking: Track and use in story. Character context is turned off for this installation.`
+
+| `limitedBy` | Message |
+| --- | --- |
+| `editing_disabled` | Character editing is turned off for this installation. |
+| `discovery_disabled` | Character discovery is turned off for this installation. |
+| `context_disabled` | Character context is turned off for this installation. |
+
+Only `editing_disabled` disables the setting. The other limits leave it editable and appear in the status line.
+
+**Rollback boundary.** R1d ships with R1b and R1c as R1 release 2; see [Tracking R1 release 2](deployment.md#tracking-r1-release-2). Down migration `0139` refuses while any campaign has a `character_tracking` value. Rolling deploys are not supported.

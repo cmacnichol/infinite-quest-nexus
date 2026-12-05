@@ -75,6 +75,8 @@ function managementFunctions<T extends Record<string, (...args: never[]) => unkn
       "embeddingDocumentPrefix", "embeddingQueryPrefix", "embeddingBatchSize", "budgetTokens", "compression", "memoryQuery"
     ],
     renderCampaignStoryMemorySettings: vi.fn(),
+    renderCampaignCharacterTracking: vi.fn(),
+    campaignCharacterTrackingStatus: undefined,
     renderPlayModeSelect,
     PLAY_MODE_LOCKED_NOTE,
     ...bindings

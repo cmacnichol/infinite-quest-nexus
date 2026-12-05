@@ -103,7 +103,8 @@ describe("legacy campaign creation dialog", () => {
       selectedCharacterId: "fixture-character",
       storyLengthProfile: "standard",
       storyContextBudgetTokens: 32_000,
-      turnControlStyle: "flexible_scene"
+      turnControlStyle: "flexible_scene",
+      characterTracking: "track_and_use"
     });
     expect(harness.loadCampaigns).toHaveBeenCalledWith(campaignId, { explicitPreselect: true });
   });
