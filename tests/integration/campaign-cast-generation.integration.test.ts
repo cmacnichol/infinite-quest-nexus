@@ -158,6 +158,12 @@ integration("campaign cast composed generation", () => {
     expect(changed.castRevision).toBe(updated.revision); expect(changed.castRevision).not.toBe(value.castRevision);
     expect(changed.omitted).toContainEqual({ characterId: person.character.id, reason: "ignored" });
     expect((await createCastContextPreview(pool, { castContextEnabled: false, storyMemoryCapability: "r3" })(scope.ownerUserId, scope.campaignId, { query: "Mara", inputMode: "action" })).disabledReason).toContain("disabled");
+    for (const level of ["off", "track"]) {
+      await pool.query("UPDATE campaigns SET character_tracking=$2 WHERE id=$1", [scope.campaignId, level]);
+      expect((await preview(scope.ownerUserId, scope.campaignId, { query: "Ask Mara.", inputMode: "action" })).disabledReason)
+        .toBe("Character tracking for this campaign does not send supporting characters to the story.");
+    }
+    await pool.query("UPDATE campaigns SET character_tracking=NULL WHERE id=$1", [scope.campaignId]);
     await saveStoryMemoryEnrollment(pool, scope, { capability: "r1", reviewMode: "off" }, { installedCapability: "r3", enforceEnabled: true });
     const providerBefore = (await pool.query("SELECT provider_type,text_selection,default_model FROM provider_profiles WHERE id=$1", [providerProfileId])).rows[0];
     try {
