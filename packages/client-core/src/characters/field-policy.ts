@@ -1,4 +1,4 @@
-import { isCastStateField, playModeOfTurnControlStyle, type CampaignTurnControlStyle, type PlayMode } from "@infinite-quest/contracts";
+import { castTrackedFieldSchema, isCastStateField, playModeOfTurnControlStyle, type CampaignTurnControlStyle, type PlayMode } from "@infinite-quest/contracts";
 import { editorFieldsFor } from "./editor-fields.js";
 import { PROFILE_FIELDS, STATUS_FIELD, SUPPORTING_FIELDS, seededCharacterFieldPolicy, type ProfileFieldDescriptor } from "./profile-fields.js";
 import type { CharacterSubject } from "./subject.js";
@@ -20,7 +20,7 @@ export const MECHANICS_PATH = "mechanics";
 
 const STARTING_SITUATION_PATHS = ["state.location", "state.condition", "state.clothing", "state.status"];
 /** Structured appearance a cast correction can set when no authored profile owns it; the list field has no override form. */
-const CAST_APPEARANCE_FIELDS = PROFILE_FIELDS.filter((field) => field.path.startsWith("appearance.") && field.input !== "list");
+const CAST_APPEARANCE_FIELDS = PROFILE_FIELDS.filter((field) => field.path.startsWith("appearance.") && field.input !== "list" && (castTrackedFieldSchema.options as readonly string[]).includes(field.path));
 const isTrackedState = (path: string) => isCastStateField(path) || path === STATUS_FIELD.path;
 const SEEDED_KINDS = { identity: "identity", fixed: "authored", updating: "state", observed: "correction", unknown: "correction" } as const;
 

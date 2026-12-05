@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { characterProfileSchema, playableCharacterSchema, type CastDetail } from "../../packages/contracts/src/index.js";
+import { castTrackedFieldSchema, characterProfileSchema, playableCharacterSchema, type CastDetail } from "../../packages/contracts/src/index.js";
 import { fieldPolicy, MECHANICS_PATH, playModeForTurnControl, subjectFieldPolicies, subjectFields, type CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
 import { PROFILE_FIELDS, STATUS_FIELD, SUPPORTING_FIELDS } from "../../packages/client-core/src/characters/profile-fields.js";
 import { startingSubject, type CharacterSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
@@ -83,6 +83,12 @@ describe("fieldPolicy", () => {
     for (const origin of ["startingCast", "discovered", "added"] as const) expect(subjectFields(cast(origin)).map((field) => field.path), origin).toContain("state.status");
     expect(fieldPolicy(cast("startingCast"), "state.status", context())).toMatchObject({ kind: "state", writeTarget: "cast-edit", editable: true });
     expect(fieldPolicy(cast("discovered"), "state.status", context())).toMatchObject({ kind: "state", writeTarget: "cast-edit", editable: true });
+  });
+
+  it("offers Discovered and Added Characters only fields the cast edit can save", () => {
+    for (const origin of ["added", "discovered"] as const) for (const field of subjectFields(cast(origin)))
+      if (field.path !== "name" && field.path !== "identity.aliases") expect(castTrackedFieldSchema.safeParse(field.path).success, `${origin} ${field.path}`).toBe(true);
+    for (const path of ["appearance.clothing", "appearance.equipmentAndAccessories"]) expect(subjectFields(cast("added")).map((field) => field.path)).not.toContain(path);
   });
 
   it("an Added Character shows and routes appearance.hair as a cast-edit correction", () => {

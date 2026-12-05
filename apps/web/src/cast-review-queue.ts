@@ -211,54 +211,22 @@ export function renderCastReview(options: { document: Document; container: HTMLE
           ? "Later observations can update this field. Compare the turn dates before deciding."
           : "These sources suggest different values for a stable detail. Conflicting observations stay unresolved unless you set an override."));
         for (const { candidate, detail } of item.entries) {
-          if (item.profileProposal) {
-            // Applying confirms the proposal's own value into the authored profile; `accept` is refused for it.
-            const row = node("section"); row.append(node("p", `Proposed: ${detail.value}`), node("p", `From turn ${candidate.source.turnNumber}: "${detail.quote}"`), createReviewSource(document, campaign, candidate.source, detail.quote, api.sourceTurn, options.current, options.navigate));
-            async function resolve(action: "confirm" | "dismiss") {
-              if (locked() || !(detail.allowedActions ?? ["dismiss", "confirm"]).includes(action)) return;
-              setBusy(true); feedback.textContent = "Saving…";
-              try {
-                if (!await canSubmit()) return;
-                const revision = person?.revision ?? (await api.detail(campaign, characterId)).character.revision;
-                if (!current() || !options.editing()) return;
-                const request = { action, expectedCastRevision: matches.revision, expectedBoundary: matches.boundary,
-                  expectedCharacterRevision: revision, ...(candidate.reviewRevision !== undefined ? { expectedReviewRevision: candidate.reviewRevision } : {}), observationIndex: detail.observationIndex, sourceHash: detail.sourceHash,
-                  idempotencyKey: options.key("detail", [campaign, candidate.id, detail.observationIndex, detail.sourceHash, { action }, candidate.reviewRevision, matches.revision, matches.boundary, revision]) };
-                await api.resolveDetail(campaign, candidate.id, request);
-                if (!current()) return;
-                options.clearKeys(); await load();
-              } catch (error) { failed(error); } finally { setBusy(false); }
-            }
-            if (!detail.allowedActions || detail.allowedActions.includes("confirm")) row.append(button("Apply to profile", () => { void resolve("confirm"); }, !options.editing()));
-            row.append(button("Dismiss", () => { if (options.reviewReadVersion === 1 && candidate.source.sourceHash && candidate.reviewRevision !== undefined && api.reviewDecision) void dismiss(candidate, "dismiss_detail", detail.observationIndex); else void resolve("dismiss"); }, !options.editing() || (options.reviewReadVersion === 1 && !options.reviewWrites)));
-            section.append(row); continue;
-          }
-          const row = node("section"); row.append(node("p", `Proposed: ${detail.value}`), node("blockquote", detail.quote), createReviewSource(document, campaign, candidate.source, detail.quote, api.sourceTurn, options.current, options.navigate));
-          const draftKey = JSON.stringify([candidate.id, detail.observationIndex, detail.sourceHash]);
-          const disclosure = node("details"), summary = node("summary", "Set an override");
-          const label = node("label", "Override value"), value = node("textarea");
-          value.maxLength = 2000; value.value = drafts.get(draftKey) ?? detail.value;
-          value.addEventListener("input", () => { drafts.set(draftKey, value.value); });
-          disclosure.open = drafts.has(draftKey);
-          label.append(value); disclosure.append(summary, node("p", "An override takes precedence until you clear it in the character editor."), label);
           const protagonist = person?.origin?.kind === "protagonist";
-          const permits = (action: "accept" | "confirm" | "dismiss") => detail.allowedActions ? detail.allowedActions.includes(action) : action === "dismiss" || !protagonist && (action !== "accept" || detail.canAcceptObservation === true);
-          if (detail.acceptDisabledReason === "retracted_source") row.append(node("p", "This source was retracted and cannot be accepted again as a fact. You can explicitly set an override instead."));
-          else if (detail.acceptDisabledReason === "source_not_eligible") row.append(node("p", "This source is no longer eligible to be accepted as a fact."));
-          if (permits("confirm")) row.append(disclosure);
-          else if (protagonist) row.append(node("p", "Use the main character profile to change this field, or dismiss the suggestion."));
-          else if (!permits("accept")) row.append(node("p", "This field belongs to the authored character profile."));
+          const draftKey = JSON.stringify([candidate.id, detail.observationIndex, detail.sourceHash]);
+          const permits = (action: "accept" | "confirm" | "dismiss") => detail.allowedActions ? detail.allowedActions.includes(action) : item.profileProposal ? action !== "accept" : action === "dismiss" || !protagonist && (action !== "accept" || detail.canAcceptObservation === true);
+          let confirmedValue: () => string | null = () => null;
           let pending: { signature: string; request: Parameters<typeof api.resolveDetail>[2] } | null = null;
           async function decide(action: "accept" | "confirm" | "dismiss") {
             if (locked() || !permits(action)) return;
             setBusy(true); feedback.textContent = "Saving…";
             try {
               if (!await canSubmit()) return;
-              const signature = JSON.stringify([action, action === "confirm" ? value.value : null]);
+              const confirmed = action === "confirm" ? confirmedValue() : null;
+              const signature = JSON.stringify([action, confirmed]);
               if (!pending || pending.signature !== signature) {
                 const revision = person?.revision ?? (await api.detail(campaign, characterId)).character.revision;
                 if (!current() || !options.editing()) return;
-                const decision = action === "confirm" ? { action, confirmedValue: value.value } as const : { action } as const;
+                const decision = action === "confirm" && confirmed !== null ? { action, confirmedValue: confirmed } as const : { action } as const;
                 const request = { ...decision, expectedCastRevision: matches.revision, expectedBoundary: matches.boundary,
                   expectedCharacterRevision: revision, ...(candidate.reviewRevision !== undefined ? { expectedReviewRevision: candidate.reviewRevision } : {}), observationIndex: detail.observationIndex, sourceHash: detail.sourceHash,
                   idempotencyKey: options.key("detail", [campaign, candidate.id, detail.observationIndex, detail.sourceHash, decision, candidate.reviewRevision, matches.revision, matches.boundary, revision]) };
@@ -269,6 +237,26 @@ export function renderCastReview(options: { document: Document; container: HTMLE
               drafts.delete(draftKey); pending = null; options.clearKeys(); await load();
             } catch (error) { failed(error); } finally { setBusy(false); }
           }
+          if (item.profileProposal) {
+            // Applying confirms the proposal's own value into the authored profile; `accept` is refused for it.
+            const row = node("section"); row.append(node("p", `Proposed: ${detail.value}`), node("p", `From turn ${candidate.source.turnNumber}: "${detail.quote}"`), createReviewSource(document, campaign, candidate.source, detail.quote, api.sourceTurn, options.current, options.navigate));
+            if (!detail.allowedActions || detail.allowedActions.includes("confirm")) row.append(button("Apply to profile", () => { void decide("confirm"); }, !options.editing()));
+            row.append(button("Dismiss", () => { if (options.reviewReadVersion === 1 && candidate.source.sourceHash && candidate.reviewRevision !== undefined && api.reviewDecision) void dismiss(candidate, "dismiss_detail", detail.observationIndex); else void decide("dismiss"); }, !options.editing() || (options.reviewReadVersion === 1 && !options.reviewWrites)));
+            section.append(row); continue;
+          }
+          const row = node("section"); row.append(node("p", `Proposed: ${detail.value}`), node("blockquote", detail.quote), createReviewSource(document, campaign, candidate.source, detail.quote, api.sourceTurn, options.current, options.navigate));
+          const disclosure = node("details"), summary = node("summary", "Set an override");
+          const label = node("label", "Override value"), value = node("textarea");
+          value.maxLength = 2000; value.value = drafts.get(draftKey) ?? detail.value;
+          value.addEventListener("input", () => { drafts.set(draftKey, value.value); });
+          disclosure.open = drafts.has(draftKey);
+          label.append(value); disclosure.append(summary, node("p", "An override takes precedence until you clear it in the character editor."), label);
+          if (detail.acceptDisabledReason === "retracted_source") row.append(node("p", "This source was retracted and cannot be accepted again as a fact. You can explicitly set an override instead."));
+          else if (detail.acceptDisabledReason === "source_not_eligible") row.append(node("p", "This source is no longer eligible to be accepted as a fact."));
+          if (permits("confirm")) row.append(disclosure);
+          else if (protagonist) row.append(node("p", "Use the main character profile to change this field, or dismiss the suggestion."));
+          else if (!permits("accept")) row.append(node("p", "This field belongs to the authored character profile."));
+          confirmedValue = () => value.value;
           if (permits("accept")) row.append(
             node("p", `Apply records this observation at turn ${candidate.source.turnNumber}; it does not lock the field.`),
             button("Apply and next", () => { void decide("accept"); }, !options.editing()));

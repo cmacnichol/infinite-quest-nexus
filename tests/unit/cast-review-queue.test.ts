@@ -29,6 +29,42 @@ describe("character review queue", () => {
     expect(plain).toMatchObject({ kind: "detail", profileProposal: false });
   });
 
+  const proposalReview = (resolveDetail: (...args: unknown[]) => Promise<void>, detailCalls: { count: number }) => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const boundary = { turnNumber: 6, timelineRevision: 0 };
+    const candidate = { id: "one", resolvedCharacterId: "ada", proposal: { name: "Ada" }, source: { turnNumber: 6 },
+      details: [{ field: "story.role", value: "Captain", observationIndex: 0, reason: "profile_edit_proposal", quote: "q", sourceHash: "hash", allowedActions: ["dismiss", "confirm"] }] };
+    const person = { id: "ada", name: "Ada", origin: { kind: "protagonist", selectedCharacterId: null }, profile: {} };
+    const api = { candidates: async () => ({ revision: 3, boundary, candidates: [candidate], nextCursor: null }), list: async () => ({ revision: 3, boundary, characters: [person], nextCursor: null }),
+      detail: async () => { detailCalls.count++; return { character: { ...person, revision: 2 } }; }, resolveDetail };
+    renderCastReview({ document, container: document.body, api: api as unknown as CampaignCastApi, campaign: "campaign", current: () => true, editing: () => true, navigate() {}, back() {}, key: () => "test", clearKeys() {} });
+    return document;
+  };
+
+  it("retrying Apply to profile reuses the pending request", async () => {
+    const calls: unknown[] = [], detailCalls = { count: 0 };
+    let fail = true;
+    const document = proposalReview(async (...args) => { calls.push(args[2]); if (fail) { fail = false; throw new Error("network"); } }, detailCalls);
+    const click = () => [...document.querySelectorAll("button")].find(button => button.textContent === "Apply to profile")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Apply to profile"));
+    click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await vi.waitFor(() => expect([...document.querySelectorAll("button")].find(button => button.textContent === "Apply to profile")!.disabled).toBe(false));
+    click();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]).toBe(calls[0]);
+    expect(detailCalls.count).toBe(1);
+  });
+
+  it("Dismiss on a proposal sends dismiss", async () => {
+    const calls: unknown[] = [];
+    const document = proposalReview(async (...args) => { calls.push(args[2]); }, { count: 0 });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Proposed profile change"));
+    [...document.querySelectorAll("button")].find(button => button.textContent === "Dismiss")!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toMatchObject({ action: "dismiss", observationIndex: 0, sourceHash: "hash" });
+  });
+
   it("a profile_edit_proposal detail renders as Proposed profile change with Apply to profile and Dismiss and sends confirm", async () => {
     const { document } = parseHTML("<html><body></body></html>");
     const boundary = { turnNumber: 6, timelineRevision: 0 };
