@@ -106,6 +106,13 @@ integration("Point-of-View situation read", () => {
     ]);
   });
 
+  it("rejects a Starting Character goals State Edit longer than the 600 characters the block sends", async () => {
+    const f = await fixture();
+    await expect(f.edit({ "story.goals": "g".repeat(601) })).rejects.toMatchObject({ code: "cast_invalid_request", fields: [{ path: "story.goals", code: "too_big" }] });
+    await f.edit({ "story.goals": "g".repeat(600) });
+    expect((await f.read(1))!.fields).toEqual([{ field: "story.goals", value: "g".repeat(600), source: "user_edit", turnNumber: 1 }]);
+  });
+
   it("cast-context-v2 capture does not throw when a character has a state.status State Edit", async () => {
     const f = await fixture();
     await f.observe("state.location", "the harbor", 1);

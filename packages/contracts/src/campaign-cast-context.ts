@@ -41,13 +41,15 @@ export const castGenerationSnapshotSchema = castSnapshotSchema.extend({
 export type CastGenerationSnapshot = z.infer<typeof castGenerationSnapshotSchema>;
 
 export const POINT_OF_VIEW_SITUATION_VERSION = "point-of-view-situation-v1";
+/** Each sent situation value is at most this many characters after the cast fiction projection (D10). */
+export const POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH = 600;
 /** The Point-of-View Character's recorded situation: only `CAST_POV_SITUATION_FIELDS`, each dated by the turn of its evidence. */
 export const pointOfViewSituationSchema = z.object({
   version: z.literal(POINT_OF_VIEW_SITUATION_VERSION),
   characterId: z.uuid(), name: z.string().min(1).max(200),
   asOfTurn: z.number().int().nonnegative(),
   fields: z.array(z.object({
-    field: z.enum(CAST_POV_SITUATION_FIELDS), value: z.string().min(1).max(600),
+    field: z.enum(CAST_POV_SITUATION_FIELDS), value: z.string().min(1).max(POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH),
     source: z.enum(["observation", "user_edit"]), turnNumber: z.number().int().nonnegative()
   }).strict()).max(5)
 }).strict();
