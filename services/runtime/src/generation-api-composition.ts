@@ -464,6 +464,13 @@ export function createApiGenerationApplication(
          castDiscoveryEnabled: resolvedOperatorConfig.castDiscoveryEnabled === true,
          historyCoverageEnabled: resolvedOperatorConfig.historyCoverageEnabled !== false
       }),
+      // R1c gate: cast editing is installed and the campaign has its Starting Character cast row. R1d replaces it.
+      usesPointOfViewContext: async (client, scope) => resolvedOperatorConfig.castEditingEnabled === true
+        && (await client.query(
+          `SELECT 1 FROM campaign_cast_characters
+            WHERE owner_user_id = $1 AND campaign_id = $2 AND origin->>'kind' = 'protagonist'`,
+          [scope.ownerUserId, scope.campaignId]
+        )).rowCount === 1,
       resolveQueuedResponsePolicy: createQueuedResponsePolicyResolver(providers, nativeTextExecutionPlanAdmission),
       ...(nativeTextExecutionPlanAdmission ? createQueuedTextExecutionPreparation(pool, providers) : {}),
       readTurnReportedCosts: (ownerUserId, campaignId, turnIds) => providers.reads.getTurnCosts({

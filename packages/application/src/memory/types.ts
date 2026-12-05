@@ -161,6 +161,8 @@ export type MemoryGenerationAuthorityScope = CampaignWorldVersionMemoryScope & R
   expectedBaseIdentity?: LegacyGenerationBaseIdentity | GenerationBaseIdentityV3;
   /** Frozen at enqueue; absence selects the named legacy reader, never implicit enrollment. */
   storyMemoryPolicy?: StoryMemoryPolicySnapshot;
+  /** Frozen `context_options.pointOfView`; absence means the job resolves no Point-of-View situation. */
+  pointOfView?: Readonly<{ characterId: string | null }>;
 }>;
 
 /** Exact v5 sources already selected by the captured writer/reviewer pass. */

@@ -145,6 +145,8 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
      * binds its final commit to the same frozen settings as dispatch. */
     textExecutionRouteBasis?: TextExecutionRouteBasis;
   }>) => Promise<StoryMemoryPolicySnapshot | null>;
+  /** Whether a new job freezes the Point-of-View marker (`context_options.pointOfView`). Absent means never. */
+  usesPointOfViewContext?: (client: DatabaseClient, scope: Readonly<{ ownerUserId: string; campaignId: string }>) => Promise<boolean>;
   /** Trusted, local-only queue metadata. It is deliberately not a browser request field. */
   resolveQueuedResponsePolicy?: (client: DatabaseClient, scope: Readonly<{
     ownerUserId: string; campaignId: string; providerProfileId: string; requestedModel: string;
@@ -449,6 +451,9 @@ export function createPostgresGenerationCommandRepository(
   pool: DatabasePool,
   dependencies: PostgresGenerationCommandRepositoryDependencies,
 ): GenerationCommandRepository {
+  const usesPointOfViewContext = async (client: DatabaseClient, scope: Readonly<{ ownerUserId: string; campaignId: string }>) =>
+    dependencies.usesPointOfViewContext !== undefined
+      && await dependencies.usesPointOfViewContext(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId });
   return {
     async enqueueAppend(scope, request) {
       const requestedModel = requestedModelFor(request);
@@ -561,6 +566,7 @@ export function createPostgresGenerationCommandRepository(
           narrationMinWords: storyLength.minWords,
           narrationMaxWords: storyLength.maxWords
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
+          , ...(await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: null } } : {})
         };
         await client.query("SAVEPOINT enqueue_generation_insert");
         try {
@@ -766,6 +772,7 @@ export function createPostgresGenerationCommandRepository(
           narrationMinWords: storyLength.minWords,
           narrationMaxWords: storyLength.maxWords
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
+          , ...(await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: null } } : {})
         };
         await client.query("SAVEPOINT enqueue_replacement_insert");
         try {
