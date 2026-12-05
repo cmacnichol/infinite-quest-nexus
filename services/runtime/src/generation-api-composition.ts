@@ -439,17 +439,22 @@ function createQueuedTextExecutionPreparation(
   };
 }
 
+export type ApiGenerationOperatorConfig = StoryMemoryOperatorConfig & Readonly<{
+  /** Cast editing is installed. Independent of cast context and Story Memory (D33, R1c Ruling 5). */
+  pointOfViewContextEnabled?: boolean;
+}>;
+
 export function createApiGenerationApplication(
   pool: DatabasePool,
   providers: ApiGenerationProviderCollaborators,
   factories: ApiGenerationCompositionFactories = productionFactories,
-  operatorConfig?: StoryMemoryOperatorConfig,
+  operatorConfig?: ApiGenerationOperatorConfig,
   /** Task 4/5 owns the production admission gate. Tests may opt in to exercise persistence. */
   nativeTextExecutionPlanAdmission = false
 ): GenerationApplication {
   // Callers may pass already-resolved operator settings. The safe legacy
   // default keeps isolated factory composition from reading process env.
-  const resolvedOperatorConfig = operatorConfig ?? { installedCapability: null, enforceEnabled: false };
+  const resolvedOperatorConfig: ApiGenerationOperatorConfig = operatorConfig ?? { installedCapability: null, enforceEnabled: false };
   const repository = factories === productionFactories
     ? createPostgresGenerationCommandRepository(pool, {
       resolvePromptSnapshot: async (client, ownerUserId, campaignId, storyMemoryPolicy) => storyMemoryPolicy
@@ -465,7 +470,7 @@ export function createApiGenerationApplication(
          historyCoverageEnabled: resolvedOperatorConfig.historyCoverageEnabled !== false
       }),
       // R1c gate: cast editing is installed and the campaign has its Starting Character cast row. R1d replaces it.
-      usesPointOfViewContext: async (client, scope) => resolvedOperatorConfig.castEditingEnabled === true
+      usesPointOfViewContext: async (client, scope) => resolvedOperatorConfig.pointOfViewContextEnabled === true
         && (await client.query(
           `SELECT 1 FROM campaign_cast_characters
             WHERE owner_user_id = $1 AND campaign_id = $2 AND origin->>'kind' = 'protagonist'`,

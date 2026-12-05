@@ -61,7 +61,7 @@ export type RuntimeRoleDependencies = Readonly<{
   createApiGeneration(
     pool: DatabasePool,
     providers: ApiProviderApplicationComposition["generation"],
-    operatorConfig: Readonly<{ installedCapability: "r1" | "r2" | "r3" | null; enforceEnabled: boolean }>
+    operatorConfig: Readonly<{ installedCapability: "r1" | "r2" | "r3" | null; enforceEnabled: boolean; pointOfViewContextEnabled?: boolean }>
   ): GenerationApplication;
   createApiIllustration(
     pool: DatabasePool,
@@ -276,6 +276,7 @@ async function dispatchResolvedRuntimeRole(
     const generation = dependencies.createApiGeneration(pool, providerGraph.generation, {
       installedCapability: config.storyMemoryCapability ?? null,
       enforceEnabled: config.storyMemoryEnforceEnabled === true,
+      pointOfViewContextEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast,
       ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, castDiscoveryEnabled: config.castDiscoveryEnabled === true, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
     });
     const illustration = dependencies.createApiIllustration(pool, providerGraph.illustration);
@@ -331,6 +332,7 @@ async function dispatchResolvedRuntimeRole(
   const apiGeneration = dependencies.createApiGeneration(pool, apiProviderGraph.generation, {
     installedCapability: config.storyMemoryCapability ?? null,
     enforceEnabled: config.storyMemoryEnforceEnabled === true,
+    pointOfViewContextEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast,
     ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, castDiscoveryEnabled: config.castDiscoveryEnabled === true, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
   });
   const illustration = dependencies.createApiIllustration(pool, apiProviderGraph.illustration);

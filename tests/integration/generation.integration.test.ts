@@ -2424,7 +2424,7 @@ integration("durable Story Engine integration", () => {
   describe("Point-of-View context", () => {
     function pointOfViewCommands(castEditingEnabled: boolean) {
       return composeApiGenerationApplication(pool, apiProviderGraph(pool, credentialSecret).generation, undefined,
-        { installedCapability: null, enforceEnabled: false, castEditingEnabled });
+        { installedCapability: null, enforceEnabled: false, pointOfViewContextEnabled: castEditingEnabled });
     }
 
     async function startingCharacterCampaign() {
