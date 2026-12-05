@@ -567,7 +567,7 @@ integration("campaign cast lifecycle", () => {
     expect(rows[0]).toMatchObject({ turn_number: 1, pov_character_id: copied.id });
     expect(rows.slice(1).every(row => row.pov_character_id === null)).toBe(true);
   });
-  it("branching at turn N gives the branch's turns the branch's Starting Character cast id and and does not copy Profile Edit Proposals", async () => {
+  it("branching at turn N gives the branch's turns the branch's Starting Character cast id and does not copy Profile Edit Proposals", async () => {
     const { scope: source } = await fixture(), campaignId = source.campaignId, providerProfileId = randomUUID();
     const turnIds = (await pool.query("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number LIMIT 2", [campaignId])).rows.map(row => row.id as string);
     expect(turnIds).toHaveLength(2);
