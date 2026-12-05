@@ -16,6 +16,7 @@ import { initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWit
 import { withTransaction, type DatabasePool } from "./pool.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
+import { PROFILE_EDIT_PROPOSAL_REASON } from "../../domain/src/campaign-cast-profile-proposals.js";
 
 export function createCastCandidateRepository(pool: DatabasePool, editingEnabled: boolean, castPresetsEnabled = false) {
   return {
@@ -31,9 +32,9 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           hiddenFields[person.id] = castFieldSchema.options.filter(field => isSeededFixedCandidateHidden(profile, field));
           for (const historical of cast.characters.filter(item => item.mergedIntoCharacterId === person.id)) hiddenFields[historical.id] = hiddenFields[person.id]!;
         }
-        const visiblePending = `${pendingCastDetailSql} AND NOT COALESCE(
+        const visiblePending = `${pendingCastDetailSql} AND (item.value->>'reason'='${PROFILE_EDIT_PROPOSAL_REASON}' OR NOT COALESCE(
           ($10::jsonb -> (p.resolution_receipt #>> '{result,character,id}'))
-          ? (p.proposal->'observations'->((item.value->>'index')::integer)->>'field'), false)`;
+          ? (p.proposal->'observations'->((item.value->>'index')::integer)->>'field'), false))`;
         const active = await readActiveReviewDismissals(client, scope, cast.characters), reviewRevision = await readReviewRevision(client, scope);
         const rows: any[] = [];
         let scanCursor = query.cursor ?? null;

@@ -17,6 +17,7 @@ import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { createCastReviewDecisionRepository, readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { currentCastReviewCandidates } from "./campaign-cast-current-review.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
+import { isProfileEditProposalDetail } from "../../domain/src/campaign-cast-profile-proposals.js";
 import { readCastPhotos } from "./campaign-cast-photo-repository.js";
 import { createCastCandidateRepository } from "./campaign-cast-candidate-repository.js";
 import { z } from "zod";
@@ -1559,8 +1560,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           let person = byId.get(id);
           while (person?.mergedIntoCharacterId) { id = person.mergedIntoCharacterId; person = byId.get(id); }
           if (person?.removed) continue;
-          const pendingIndexes = row.pending_indexes.filter((index: number) => !isReviewDismissed(activeReview, row.source, { kind: "detail", proposal: row.proposal, observation: row.proposal.observations[index] }) && !isSeededFixedCandidateHidden(
-            person?.campaignProfile && characterProfileSchema.parse(person.campaignProfile), row.proposal.observations[index].field));
+          const pendingIndexes = row.pending_indexes.filter((index: number) => !isReviewDismissed(activeReview, row.source, { kind: "detail", proposal: row.proposal, observation: row.proposal.observations[index] }) && (isProfileEditProposalDetail(row.resolution_receipt, index) || !isSeededFixedCandidateHidden(
+            person?.campaignProfile && characterProfileSchema.parse(person.campaignProfile), row.proposal.observations[index].field)));
           // Count the same actionable identity proposals that the review list returns.
           if (!row.resolution_receipt && person?.ignored) continue;
           if (id && (!row.resolution_receipt || pendingIndexes.length) && projected.snapshot.characters.some(person => person.id === id)) {

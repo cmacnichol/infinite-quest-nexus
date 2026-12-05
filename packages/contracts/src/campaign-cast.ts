@@ -121,6 +121,7 @@ export const castAuthoredPathSchema = z.enum([
   "appearance.skinOrComplexion", "appearance.face", "appearance.eyes", "appearance.hair", "appearance.distinguishingFeatures",
   "appearance.clothing", "appearance.equipmentAndAccessories", "appearance.otherVisualDetails", "unclassifiedNotes"
 ]);
+export type CastAuthoredPath = z.infer<typeof castAuthoredPathSchema>;
 // These edits are also accepted from portable archives, independently of the HTTP writer.
 export const castAuthoredValuesSchema = z.partialRecord(castAuthoredPathSchema,
   z.union([z.string().max(200_000), z.array(z.string().min(1).max(2_000)).max(50)])).superRefine((fields, ctx) => {
