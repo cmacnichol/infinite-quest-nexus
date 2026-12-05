@@ -113,11 +113,11 @@ function routedTarget(target: SheetTarget, change: SheetChange): SheetTarget {
   if (target.kind !== "main" || !target.detail || change.kind !== "field" || !SITUATION_PATHS.includes(change.path)) return target;
   return { kind: "cast", detail: target.detail };
 }
-/** The Starting Character's toggles and situation live on its cast record; the rest on its profile. */
+/** The Starting Character's toggles live on its cast record; its fields follow `routedTarget`, as its saves do. */
 function undoTarget(subject: CampaignSubject, change: SheetChange): SheetTarget {
   if (subject.origin !== "starting") return { kind: "cast", detail: subject.detail };
-  const onCast = change.kind === "toggle" || change.path.startsWith("state.");
-  return onCast && subject.detail ? { kind: "cast", detail: subject.detail } : { kind: "main", profile: subject.profile };
+  if (change.kind === "toggle" && subject.detail) return { kind: "cast", detail: subject.detail };
+  return routedTarget({ kind: "main", profile: subject.profile, detail: subject.detail ?? null }, change);
 }
 export function sectionUndoOperations(before: CampaignSubject, changes: readonly SheetChange[]): SheetUndo[] {
   return changes.map(change => sheetUndoOperation(undoTarget(before, change), change));

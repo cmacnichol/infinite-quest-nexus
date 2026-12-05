@@ -83,6 +83,16 @@ describe("sectionRequest", () => {
       .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, pinned: false, setOverrides: { "state.location": "Docks" }, clearOverrides: ["story.role"] } } });
   });
 
+  it("undoes a Starting Character section on the same targets its save used", () => {
+    const d = detail({ kind: "protagonist", selectedCharacterId: null }), p = profile();
+    const undo = sectionUndoOperations(startingSubject(p, d), [change("story.goals", "Stay"), change("state.location", "Port"), change("story.role", "Captain")]);
+    expect(undo).toEqual([{ kind: "restoreOverride", path: "story.goals", value: null }, { kind: "restoreOverride", path: "state.location", value: null },
+      { kind: "restoreValue", path: "story.role", value: "Guide" }]);
+    for (const [index, c] of [change("story.goals", "Stay"), change("state.location", "Port"), change("story.role", "Captain")].entries()) {
+      expect(undo[index]).toEqual(sheetUndoOperation({ kind: "main", profile: p, detail: d }, c));
+    }
+  });
+
   it("keeps single-field requests identical", () => {
     const cases: [SheetTarget, SheetChange][] = [];
     for (const d of [detail({ kind: "manual" }), detail()]) for (const c of [change("story.role", "Guide"), change("story.role", null), change("name", "Ada"), change("identity.aliases", ["A"]), change("state.location", ""), { kind: "toggle" as const, key: "pinned" as const, value: true }]) cases.push([{ kind: "cast", detail: d }, c]);
