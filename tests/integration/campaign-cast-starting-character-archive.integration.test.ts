@@ -148,6 +148,10 @@ describe("Starting Character cast archive readers", () => {
     const before = await f.repo.detail(f.scope, f.protagonistId);
     expect(before.observations.map(item => item.value)).toEqual(["a red coat"]);
     const editing = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    // detachAttachment is the only admission for a detach: the generic batch port refuses it.
+    await expect(editing.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: `generic-detach-${randomUUID()}`,
+      commands: [{ kind: "detach", characterId: f.protagonistId, eventId: attachmentEventId }] })).rejects.toThrow(/dedicated workflow/);
+    expect((await f.repo.detail(f.scope, f.protagonistId)).observations.map(item => item.value)).toEqual(["a red coat"]);
     const state = await f.repo.current(f.scope);
     const result = await editing.detachAttachment(f.scope, f.protagonistId, attachmentEventId, { idempotencyKey: `detach-${randomUUID()}`,
       expectedCastRevision: state.revision, expectedBoundary: f.boundary, expectedCharacterRevision: before.character.revision });

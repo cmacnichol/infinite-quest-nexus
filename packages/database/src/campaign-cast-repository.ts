@@ -687,7 +687,8 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
     return;
   }
   // The Starting Character holds evidence, and State Edits on its situation fields only; its stable fields stay with the campaign profile.
-  // Retract and restore carry no field: observationDecision admits them for situation-field observations only.
+  // Retract, restore and detach pass here because each is gated by its dedicated workflow, and applyCastBatchWithClient refuses all three:
+  // observationDecision admits retract and restore for situation-field observations only; detachAttachment admits a detach of its Automatic match only.
   await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention"
     || command.kind === "retract_observation" || command.kind === "restore_observation" || command.kind === "detach"
     || (command.kind === "override" || command.kind === "clear_override") && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
@@ -826,7 +827,7 @@ export async function retractedDiscoveryFactFilterWithClient(client: DatabaseCli
 export async function applyCastBatchWithClient(client: DatabaseClient, rawScope: CastScope, rawBatch: CastBatch,
   options: { suppressRetractedFacts?: boolean; deferMetadataRefresh?: boolean; attachment?: { characterId: string; basis: "unique_name" | "unique_world_name"; sourceRanges: import("../../contracts/src/campaign-cast.js").CastSourceRange[] } } = {}): Promise<CastBatchReceipt> {
   const scope = castScopeSchema.parse(rawScope), batch = castBatchSchema.parse(rawBatch);
-  if (batch.commands.some(command => ["merge", "unmerge", "remove", "restore", "retract_observation", "restore_observation"].includes(command.kind)
+  if (batch.commands.some(command => ["merge", "unmerge", "remove", "restore", "retract_observation", "restore_observation", "detach"].includes(command.kind)
     || command.kind === "identity" && command.aliasChanges)) throw new Error("Lifecycle cast writes require the dedicated workflow.");
   // Readers before writers: this release projects these commands but never writes them.
   if (batch.commands.some(command => ["set_point_of_view_eligible", "learn_alias", "forget_alias"].includes(command.kind))) throw new Error("Point-of-View and Learned alias cast writes are not available.");
