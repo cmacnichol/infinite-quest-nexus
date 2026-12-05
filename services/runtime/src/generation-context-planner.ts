@@ -74,7 +74,18 @@ function withPointOfViewSituation<T extends Record<string, unknown>>(context: T,
     ? [[key, value], ["pointOfViewSituation", situation]] : [[key, value]])) as T & { pointOfViewSituation?: PointOfViewSituation };
 }
 
-export type PromptCandidate = Readonly<{ id: string; turnId: string | null; ordinal: number; kind: string; content: string; estimatedTokens: number; rank: number; evidenceForm?: "excerpt"; sourceHash?: string; sourceSpans?: readonly Readonly<{ start: number; end: number }>[] }>;
+/**
+ * When the sent block carries `story.goals`, the authored goals in the sent profile are stale: the block's
+ * value replaces them. Only the sent projection changes; identity and fingerprints read the unmodified authority.
+ */
+function withoutSupersededGoals<T>(characterAuthority: T, situation: PointOfViewSituation | undefined): T {
+  const story = (characterAuthority as { profile?: { story?: Record<string, unknown> } | null }).profile?.story;
+  if (!situation?.fields.some((entry) => entry.field === "story.goals") || !story || !Object.hasOwn(story, "goals")) return characterAuthority;
+  const profile = (characterAuthority as { profile: Record<string, unknown> }).profile;
+  return { ...characterAuthority, profile: { ...profile, story: Object.fromEntries(Object.entries(story).filter(([key]) => key !== "goals")) } };
+}
+
+export type PromptCandidate =Readonly<{ id: string; turnId: string | null; ordinal: number; kind: string; content: string; estimatedTokens: number; rank: number; evidenceForm?: "excerpt"; sourceHash?: string; sourceSpans?: readonly Readonly<{ start: number; end: number }>[] }>;
 
 function completeEvidence(
   input: Omit<Parameters<typeof createStoryEvidence>[0], "form" | "spans" | "canonicalFactId"> & Readonly<{ canonicalFactId?: string | null }>,
@@ -161,6 +172,13 @@ function generationSourceManifest(
       // set, so it is protected once it has been sent.
       semanticRole: "canonical_fact", rank: index, selectionGroup: "protected", sourcePath: `/protectedFacts/${index}/content`,
       normalizationVersion: "fiction-safe-json-v1", canonicalFactId: fact.id }, sentAuthority, sentAuthorityEvidenceOptions));
+  }
+  // The writer follows the Point-of-View block, so the reviewer must see it too: a State Edit that the
+  // narration has not yet repeated is not a contradiction. It is dated continuity that later narration overrides.
+  const sentPointOfView = sentAuthority.pointOfViewSituation as PointOfViewSituation | undefined;
+  if (sentPointOfView) {
+    entries.push(completeEvidence({ source: { kind: "cast", id: sentPointOfView.characterId, revision: sha256(stableStringify(sentPointOfView)), turnNumber: sentPointOfView.asOfTurn },
+      semanticRole: "current_continuity", rank: 0, selectionGroup: "protected", sourcePath: "/pointOfViewSituation", normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
   }
   const historical = (sentAuthority.chronicle ?? []) as readonly PromptCandidate[];
   const sentCast = sentAuthority.cast as SentCast | undefined;
@@ -293,7 +311,7 @@ export function planGenerationPromptContext(
     // current continuity. The protected planner either sends it whole or
     // fails before provider I/O; it is never a bounded public preview.
     ...(hasGenerationCharacterAuthority(context.baseIdentity) && authority.characterAuthority
-      ? { selectedCharacterAuthority: fictionSafeAuthority(authority.characterAuthority, trackersInactive) }
+      ? { selectedCharacterAuthority: withoutSupersededGoals(fictionSafeAuthority(authority.characterAuthority, trackersInactive), pointOfViewSituation) }
       : {}),
     currentContinuity: fictionSafeAuthority(currentContinuity ?? {}, trackersInactive),
     currentScene: fictionSafeAuthority(authority.latestTurn ?? null, trackersInactive),

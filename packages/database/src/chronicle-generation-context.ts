@@ -170,6 +170,8 @@ export async function loadPostgresChronicleGenerationAuthorityContext(
     : undefined;
   // Only a job frozen with the marker reads the situation, dated by its base turn. It stays out of the
   // base identity: V4 jobs are fenced by castFingerprint, other paths read it unfenced (R1c Ruling 2).
+  // The timeline revision is deliberately the current one, not one frozen at enqueue: the V4 cast capture
+  // reads the current timeline the same way, and castFingerprint is what fences a changed cast on that path.
   const pointOfViewSituation = scope.pointOfView
     ? await readPointOfViewSituationWithClient(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, {
       boundary: { turnNumber: baseTurnNumber, timelineRevision: await castTimelineRevision(client, scope) }

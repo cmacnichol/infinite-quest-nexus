@@ -7,7 +7,7 @@ import { storyMemoryPolicySchema, defaultStoryMemoryPolicy } from "../../package
 import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { estimateStoryTokens, estimatedInputSafetyAllowanceTokens, serializeProviderRequest } from "../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
-import { sha256 } from "../../packages/domain/src/index.js";
+import { sha256, stableStringify } from "../../packages/domain/src/index.js";
 import { bindManifestToProducingRequest } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { castGenerationSnapshotFingerprint } from "../../packages/contracts/src/campaign-cast-context.js";
 import { sentCanonicalFactIds } from "../../services/runtime/src/generation-executor-adapter.js";
@@ -1071,6 +1071,39 @@ describe("Point-of-View situation block", () => {
     expect(JSON.parse(marked.storyInput).instructions).toContain(precedence);
     expect(Object.keys(sent).indexOf("pointOfViewSituation")).toBe(Object.keys(sent).indexOf("selectedCharacterId") + 1);
     expect(marked.layerDiagnostics.components.pointOfViewSituation).toBeGreaterThan(0);
+  });
+
+  it("gives the continuity reviewer a protected manifest entry for the sent block", () => {
+    const context = castContext();
+    context.authority.pointOfViewSituation = situation();
+    const planned = run(context, 8_000);
+    const entry = planned.sourceManifest!.entries.find((item) => item.sourcePath === "/pointOfViewSituation");
+    expect(entry).toMatchObject({ source: { kind: "cast", id: heroId, revision: sha256(stableStringify(situation())), turnNumber: 4 },
+      semanticRole: "current_continuity", selectionGroup: "protected", form: "complete" });
+    expect(planned.sourceManifest!.requiredReviewEvidenceIds).toContain(entry!.id);
+    // An unmarked job's manifest has no such entry.
+    expect(run(castContext(), 8_000).sourceManifest!.entries.some((item) => item.sourcePath === "/pointOfViewSituation")).toBe(false);
+  });
+
+  it("omits goals from the sent selectedCharacterAuthority only when the block carries story.goals", () => {
+    const authorityWithGoals = () => ({ name: "Mira", profile: { identity: { aliases: [] }, story: { goals: "STALE_AUTHORED_GOALS", motivation: "kin" } } });
+    const plan = (withBlock: boolean, fields?: string[]) => {
+      const context = castContext();
+      context.authority.characterAuthority = authorityWithGoals();
+      if (withBlock) {
+        const block = situation();
+        context.authority.pointOfViewSituation = fields ? { ...block, fields: block.fields.filter((item) => fields.includes(item.field)) } : block;
+      }
+      return planGenerationPromptContext(context, plannerProvider(), "System", "Continue", [], { profile: "brief", minWords: 100, maxWords: 120 },
+        "scene", 100_000, 99_900, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"));
+    };
+    const sentAuthority = (planned: ReturnType<typeof plan>) => sentContext(planned.storyInput).selectedCharacterAuthority as any;
+    const carried = plan(true);
+    expect(sentAuthority(carried).profile.story).toEqual({ motivation: "kin" });
+    expect(carried.storyInput).not.toContain("STALE_AUTHORED_GOALS");
+    // The block without story.goals, and an unmarked job, keep the authored goals.
+    expect(sentAuthority(plan(true, ["state.location"])).profile.story.goals).toBe("STALE_AUTHORED_GOALS");
+    expect(sentAuthority(plan(false)).profile.story.goals).toBe("STALE_AUTHORED_GOALS");
   });
 
   it("omits the key when authority has no block", () => {

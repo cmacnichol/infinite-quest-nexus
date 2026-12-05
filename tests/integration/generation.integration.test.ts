@@ -55,6 +55,7 @@ import { generationJobNeedsNewerBinary, readFrozenGenerationPointOfView, readGen
 import type { MemoryApplication } from "../../packages/application/src/index.js";
 import type { MemoryGenerationAuthorityContext } from "../../packages/application/src/memory/types.js";
 import { POINT_OF_VIEW_SITUATION_VERSION } from "../../packages/contracts/src/campaign-cast-context.js";
+import { saveStoryMemoryEnrollment } from "../../packages/database/src/story-memory-policy-repository.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -2537,6 +2538,39 @@ integration("durable Story Engine integration", () => {
           fields: [{ field: "state.location", value: "the lighthouse stair", source: "user_edit", turnNumber: 2 }]
         });
       }
+    });
+
+    it("a marked Story Memory cast-context (V4) job sends the block and gives the reviewer a manifest entry for it", async () => {
+      const { scope, characterId } = await startingCharacterCampaign();
+      const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
+      const current = await cast.current(scope);
+      await cast.edit(scope, characterId, {
+        expectedCastRevision: current.revision, expectedBoundary: current.boundary,
+        expectedCharacterRevision: current.characters.find((item) => item.id === characterId)!.revision,
+        idempotencyKey: crypto.randomUUID(), setOverrides: { "state.location": "the lighthouse stair" }
+      });
+      const operator = { installedCapability: "r3" as const, enforceEnabled: false };
+      await saveStoryMemoryEnrollment(pool, scope, { capability: "r3", reviewMode: "off" }, operator);
+      replies.push({ content: validStory() });
+      const requestOffset = requests.length;
+      const job = await composeApiGenerationApplication(pool, apiProviderGraph(pool, credentialSecret).generation, undefined,
+        { ...operator, castContextEnabled: true, castEditingEnabled: true, pointOfViewContextEnabled: true }).enqueueAppend(scope, appendRequest());
+      await runCapturingAuthority("story-worker-pov-v4");
+      expect(await getGenerationJob(pool, job.id)).toMatchObject({ status: "completed" });
+      const stored = await pool.query<{ context_options: Record<string, any>; generation_base_identity: { version: string };
+        orchestration_private: { sourceEvidenceManifest?: { entries: { sourcePath: string; source: Record<string, unknown>; semanticRole: string; selectionGroup: string; id: string }[]; requiredReviewEvidenceIds: string[] } } }>(
+        "SELECT context_options, generation_base_identity, orchestration_private FROM generation_jobs WHERE id = $1", [job.id]);
+      const row = stored.rows[0]!;
+      expect(row.context_options.pointOfView).toEqual({ characterId: null });
+      expect(row.context_options.storyMemoryPolicy?.castContext).toBe(true);
+      expect(row.generation_base_identity.version).toBe("generation-base-v4");
+      const sent = storyPayloadAfter(requestOffset).authoritative_context;
+      expect(sent.pointOfViewSituation).toMatchObject({ characterId, asOfTurn: 2,
+        fields: [{ field: "state.location", value: "the lighthouse stair", source: "user_edit", turnNumber: 2 }] });
+      const manifest = row.orchestration_private.sourceEvidenceManifest!;
+      const entry = manifest.entries.find((item) => item.sourcePath === "/pointOfViewSituation");
+      expect(entry).toMatchObject({ source: { kind: "cast", id: characterId, turnNumber: 2 }, semanticRole: "current_continuity", selectionGroup: "protected" });
+      expect(manifest.requiredReviewEvidenceIds).toContain(entry!.id);
     });
 
     it("a replacement (regenerate) job freezes the marker too", async () => {
