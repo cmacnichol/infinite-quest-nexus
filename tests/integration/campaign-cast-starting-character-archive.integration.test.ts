@@ -10,6 +10,8 @@ import { exportCampaignCast, importCampaignCast } from "../../packages/database/
 import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
 import { CAST_DISCOVERY_SYSTEM_PROMPT } from "../../packages/contracts/src/prompt-library.js";
 import { castArchiveNeedsV7, type CastCommand } from "../../packages/contracts/src/campaign-cast.js";
+import { castDiscoveryOutputSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { captureCastDiscoveryIdentities } from "../../packages/database/src/campaign-cast-discovery-publication.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 
 // "Starting Character" is the protagonist-origin cast character.
@@ -25,15 +27,15 @@ describe("Starting Character cast archive readers", () => {
   afterEach(async () => { await pool.query("DELETE FROM campaigns WHERE id=ANY($1::uuid[])", [campaignIds.splice(0)]); });
 
   const narrations = ["Mara wears a red coat.", "Mara waits at the harbor.", "Mara walks to the market."];
-  async function fixture(initialize = true) {
+  async function fixture(initialize = true, texts = narrations) {
     const worldId = randomUUID(), versionId = randomUUID(), campaignId = randomUUID(), providerProfileId = randomUUID();
     campaignIds.push(campaignId);
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Starting Character fixture')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,'{}')", [versionId, worldId, ownerUserId]);
     await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Starting Character fixture',$4,$5)",
-      [campaignId, ownerUserId, versionId, narrations.length, JSON.stringify({ name: "Mara", profile: { story: { role: "courier" } } })]);
+      [campaignId, ownerUserId, versionId, texts.length, JSON.stringify({ name: "Mara", profile: { story: { role: "courier" } } })]);
     const turnIds: string[] = [];
-    for (const [index, narration] of narrations.entries()) {
+    for (const [index, narration] of texts.entries()) {
       const id = randomUUID(); turnIds.push(id);
       await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,$4,$5)", [id, ownerUserId, campaignId, index + 1, narration]);
     }
@@ -41,13 +43,13 @@ describe("Starting Character cast archive readers", () => {
     const repo = createPostgresCampaignCastRepository(pool);
     const protagonistId = initialize ? (await repo.initialize(scope)).characters.find(person => person.origin.kind === "protagonist")!.id : "";
     const evidence = (index: number) => ({ kind: "turn" as const, turnId: turnIds[index]!, turnNumber: index + 1, narrationRevision: 0,
-      sourceHash: sha256(narrations[index]!), paragraphId: "p1", quote: narrations[index]! });
+      sourceHash: sha256(texts[index]!), paragraphId: "p1", quote: texts[index]! });
     const basis = { version: 2 as const, selection: { kind: "model" as const, modelId: "fixture" }, preset: null,
       candidates: [{ modelId: "fixture", providerPolicy: {}, contextWindowTokens: 8000, maxOutputTokens: 2000 }],
       presetSystemPrompt: "", parameters: {}, endpointReference: "fixture-endpoint", credentialReference: providerProfileId,
       profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs: 30000, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
     const execution = { providerProfileId, plan: deriveTextExecutionPlan({ ...basis, routeBasisHash: textExecutionRouteBasisHash(basis) }, CAST_DISCOVERY_SYSTEM_PROMPT) };
-    return { scope, repo, protagonistId, turnIds, evidence, execution, boundary: { turnNumber: narrations.length, timelineRevision: 0 } };
+    return { texts, scope, repo, protagonistId, turnIds, evidence, execution, boundary: { turnNumber: texts.length, timelineRevision: 0 } };
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -79,7 +81,7 @@ describe("Starting Character cast archive readers", () => {
   }
 
   async function roundTrip(source: Fixture) {
-    const destination = await fixture(false);
+    const destination = await fixture(false, source.texts);
     const payload = await withTransaction(pool, client => exportCampaignCast(client, source.scope));
     await withTransaction(pool, client => importCampaignCast(client, destination.scope, payload,
       { turns: new Map(source.turnIds.map((id, index) => [id, destination.turnIds[index]!])), worlds: new Map() }));
@@ -136,6 +138,32 @@ describe("Starting Character cast archive readers", () => {
     const { payload, destination } = await roundTrip(f);
     expect(payload.formatVersion).toBe(7);
     expect((await destination.repo.detail(destination.scope, destination.protagonistId)).observations).toEqual([]);
+  });
+
+  /** A lasting story change for the Starting Character, published through discovery, is held as a Profile Edit Proposal. */
+  async function publishProposal(f: Fixture, turnIndex: number, field: string, value: string) {
+    const quote = f.texts[turnIndex]!;
+    await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[turnIndex]!, execution: f.execution, enabled: true }));
+    const job = (await createCastDiscoveryJobRepository(pool, () => true).claim(`proposal-${randomUUID()}`))!;
+    job.output = castDiscoveryOutputSchema.parse({ version: 1, characters: [{ localKey: "mara", name: "Mara", aliases: [], existingCharacterId: f.protagonistId,
+      identityEvidence: [{ paragraphId: "p1", quote }], observations: [{ field, value, mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote }] }] });
+    job.execution.admission = { castPresetsEnabled: true, identityPolicy: "unique_name" } as NonNullable<typeof job.execution.admission>;
+    job.identities = await withTransaction(pool, client => captureCastDiscoveryIdentities(client, f.scope));
+    await withTransaction(pool, client => applyValidatedCastDiscovery(client, job, true));
+  }
+
+  it("a pending profile_edit_proposal is not carried by export and import, and the source keeps it", async () => {
+    const f = await fixture(true, ["Mara was born a noble.", ...narrations.slice(1)]), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    await publishProposal(f, 0, "story.background", "born a noble");
+    const before = await editor.candidates(f.scope, { view: "review" });
+    expect(before.candidates).toHaveLength(1);
+    expect(before.candidates[0]!.details).toMatchObject([{ field: "story.background", value: "born a noble", reason: "profile_edit_proposal" }]);
+    const { destination } = await roundTrip(f);
+    // A pending proposal is operational review state, like jobs and leases: archives omit it and import creates none.
+    const restored = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    expect((await restored.candidates(destination.scope, { view: "review" })).candidates).toEqual([]);
+    expect((await restored.detail(destination.scope, destination.protagonistId)).character.profile["story.background"]).toBeUndefined();
+    expect((await editor.candidates(f.scope, { view: "review" })).candidates).toHaveLength(1);
   });
 
   it("exports a campaign without the new shapes byte-identically, with the same version as before", async () => {

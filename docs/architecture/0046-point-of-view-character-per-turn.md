@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-11-30. Readers only: release R0 parses, carries and archives the recorded id, and no code path writes it yet. The writer ships in release R1 of the [character tracking design](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md). The design reserved the number 0045, which [ADR 0045](./0045-current-state-edits-yield-to-newer-story-evidence.md) had already taken, so this record is 0046.
+Accepted 2026-11-30. Release R0 shipped the readers: it parses, carries and archives the recorded id. The writer ships in release R1b: migration `0144` backfills every null id with the Starting Character's cast id, and the generation commit writes the id and fills any earlier null (see [Campaign cast operations](../runbooks/campaign-cast.md#character-tracking-r1b-writers)). It is part of release R1 of the [character tracking design](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md). The design reserved the number 0045, which [ADR 0045](./0045-current-state-edits-yield-to-newer-story-evidence.md) had already taken, so this record is 0046.
 
 ## Context
 
