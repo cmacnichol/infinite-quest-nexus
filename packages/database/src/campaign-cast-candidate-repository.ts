@@ -158,6 +158,8 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         const applyingProposal = proposalDetail && request.action === "confirm";
         if (applyingProposal) {
           const value = request.confirmedValue ?? observation.value;
+          // Applying a blank value would erase the authored field rather than change it.
+          if (!value.trim()) throw new CampaignCastError("cast_invalid_request");
           try { validateCastFiction(value); } catch { throw new CampaignCastError("cast_invalid_request"); }
           const path = authoredPathForCastField(observation.field), [section, key] = path.split(".") as [string, string];
           if (character.origin.kind === "protagonist") {

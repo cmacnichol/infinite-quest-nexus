@@ -884,6 +884,22 @@ describe("durable cast discovery", () => {
     expect(events[0].payload).toContain('"story.role": "the captain"');
     expect((await pool.query("SELECT status FROM campaign_cast_discovery_candidates WHERE id=$1", [id])).rows[0].status).toBe("resolved");
   });
+  it("refuses a blank Profile Edit Proposal value for both character kinds before any write", async () => {
+    const { f, editor, protagonist } = await startingCharacterProposal();
+    const before = await profileRow(f), { id, request } = await proposalRequest(f, editor, protagonist.id, "blank-start");
+    await expect(editor.resolveDetail!(f.scope, id, { ...request, action: "confirm", confirmedValue: "   " })).rejects.toMatchObject({ code: "cast_invalid_request" });
+    expect(await profileRow(f)).toEqual(before);
+    const g = await fixture(), castEditor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
+    await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [g.versionId, JSON.stringify({ world: { title: "Discovery fixture" }, playableCharacters: [
+      { id: "mara", name: "Mara", campaignUse: "supporting", profile: { story: { role: "Guide" } } }] })]);
+    const preview = await castEditor.fromWorldPreview!(g.scope, { characterId: "mara" });
+    const seeded = await castEditor.fromWorld!(g.scope, { characterId: "mara", expectedWorldVersionId: g.versionId, expectedCastRevision: preview.castRevision,
+      expectedBoundary: preview.boundary, idempotencyKey: "seed-blank", previewFingerprint: preview.previewFingerprint });
+    await publishLastingChange(g, seeded.character.id, "Mara", "Mara is the captain.", [{ field: "story.role", value: "the captain", quote: "Mara is the captain." }]);
+    const cast = await proposalRequest(g, castEditor, seeded.character.id, "blank-cast");
+    await expect(castEditor.resolveDetail!(g.scope, cast.id, { ...cast.request, action: "confirm", confirmedValue: "" })).rejects.toMatchObject({ code: "cast_invalid_request" });
+    expect((await castEditor.detail(g.scope, seeded.character.id)).character.campaignProfile?.story.role).toBe("Guide");
+  });
   it("refuses accept on a profile_edit_proposal and leaves the profile unchanged", async () => {
     const { f, editor, protagonist } = await startingCharacterProposal();
     const before = await profileRow(f), { id, request } = await proposalRequest(f, editor, protagonist.id, "accept-proposal");
