@@ -73,8 +73,13 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const ids = [...new Set([...historical, ...matches])];
     return historical.length && ids.length === 1 ? { ...candidate, existingCharacterId: ids[0]! } : candidate;
   }) };
+  // "You" in narration names the source turn's Point-of-View Character (D41). A turn from before R1b has none recorded: that was the Starting Character.
+  const recordedPointOfView = (await client.query<{ pov_character_id: string | null }>("SELECT pov_character_id FROM turns WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3",
+    [claim.source.turnId, claim.scope.campaignId, claim.scope.ownerUserId])).rows[0]?.pov_character_id ?? null;
+  const capturedPointOfView = recordedPointOfView ?? captured.characters.find(person => person.origin.kind === "protagonist")?.id;
   const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, knownCharacters: captured.characters,
-    worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames });
+    worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
+    ...(capturedPointOfView ? { pointOfViewCharacterId: capturedPointOfView } : {}) });
   let current = await initializeCastWithClient(client, claim.scope);
   const pinned = (await client.query(`SELECT c.world_version_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
   const capturedWorld = (await client.query("SELECT world_id FROM world_versions WHERE id=$1 AND owner_user_id=$2", [captured.worldVersionId, claim.scope.ownerUserId])).rows[0];
@@ -132,8 +137,11 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
         ? [...person.aliases.slice(0, 19), candidate.name] : person.aliases,
       profile: captured.characters.find((old) => old.id === person.id)?.profile ?? person.profile }));
     const effectiveNow = now?.mergedIntoCharacterId ?? now?.id;
+    const pointOfViewNow = current.characters.find(person => person.id === capturedPointOfView);
+    const currentPointOfView = pointOfViewNow?.mergedIntoCharacterId ?? pointOfViewNow?.id ?? capturedPointOfView;
     const checked = validateCastDiscovery({ source: claim.source, output: { version: 1, characters: [{ ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId }] }, knownCharacters: reconciled,
-      worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames });
+      worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
+      ...(currentPointOfView ? { pointOfViewCharacterId: currentPointOfView } : {}) });
     if (!checked.accepted.length) { rejected.push(...checked.rejected); unresolved.push(...checked.unresolved); continue; }
     let characterId = candidate.existingCharacterId;
     if (!characterId && resolvedOrigin.kind === "world") {

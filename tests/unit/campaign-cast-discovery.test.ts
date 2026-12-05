@@ -329,6 +329,64 @@ describe("cast discovery evidence boundary", () => {
   });
 });
 
+describe("second-person narration for the Point-of-View Character", () => {
+  const pov = known("44444444-4444-4444-8444-444444444444", "Aria Vale");
+  const other = known("55555555-5555-4555-8555-555555555555", "Iven");
+  const secondPerson = (narration: string, quote: string, field: string, value: string, characterId = pov.id, name = pov.name) =>
+    candidate({ localKey: "you", name, existingCharacterId: characterId, identityEvidence: [{ paragraphId: "p1", quote }],
+      observations: [{ field, value, mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote }] });
+  const validate = (narration: string, proposal: ReturnType<typeof candidate>, pointOfViewCharacterId: string | null = pov.id, identityPolicy?: "unique_name") =>
+    validateCastDiscovery({ source: source(narration), output: { version: 1, characters: [proposal] }, knownCharacters: [pov, other],
+      ...(pointOfViewCharacterId ? { pointOfViewCharacterId } : {}), ...(identityPolicy ? { identityPolicy } : {}) });
+  it('accepts "You wear a torn grey cloak." as state.clothing for the Point-of-View Character', () => {
+    const narration = "You wear a torn grey cloak.";
+    const result = validate(narration, secondPerson(narration, narration, "state.clothing", "torn grey cloak"));
+    expect(result.unresolved).toEqual([]);
+    expect(result.accepted).toHaveLength(1);
+    expect(result.accepted[0]).toMatchObject({ existingCharacterId: pov.id, observations: [{ field: "state.clothing", value: "torn grey cloak" }] });
+    // Without the turn's Point-of-View id the same candidate keeps today's behaviour.
+    expect(validate(narration, secondPerson(narration, narration, "state.clothing", "torn grey cloak"), null).accepted).toEqual([]);
+  });
+  it('rejects "\\"You look tired,\\" Mara says." for the Point-of-View Character', () => {
+    const narration = '"You look tired," Mara says.';
+    for (const quote of [narration, "You look tired,"]) {
+      const result = validate(narration, secondPerson(narration, quote, "state.condition", "tired"));
+      expect(result.accepted, quote).toEqual([]);
+      expect(result.unresolved[0]?.code, quote).toBe("claim_not_fact");
+    }
+    // A sentence in the middle of a longer line of dialogue is still dialogue.
+    const spoken = '"Sit. You look tired. Rest," Mara says.';
+    expect(validate(spoken, secondPerson(spoken, "You look tired.", "state.condition", "tired")).unresolved[0]?.code).toBe("claim_not_fact");
+  });
+  it('rejects a "you" quote for a candidate that is not the Point-of-View Character', () => {
+    const narration = "You wear a torn grey cloak.";
+    const result = validate(narration, secondPerson(narration, narration, "state.clothing", "torn grey cloak", other.id, other.name));
+    expect(result.accepted).toEqual([]);
+    expect(result.unresolved[0]?.code).toBe("identity_not_supported");
+  });
+  it('a quoted line in another sentence of the paragraph does not veto the "you" sentence', () => {
+    const narration = '"Hurry," Mara says. You stand at the north gate. Nobody is not watching.';
+    const quote = "You stand at the north gate.";
+    const result = validate(narration, secondPerson(narration, quote, "state.location", "north gate"));
+    expect(result.unresolved).toEqual([]);
+    expect(result.accepted[0]?.observations).toEqual([expect.objectContaining({ field: "state.location", value: "north gate" })]);
+    const negated = "You do not stand at the north gate.";
+    expect(validate(negated, secondPerson(negated, negated, "state.location", "north gate")).unresolved[0]?.code).toBe("negated_evidence");
+    const denied = "You stand at the north gate, never leaving.";
+    expect(validate(denied, secondPerson(denied, denied, "state.location", "north gate")).unresolved[0]?.code).toBe("negated_evidence");
+  });
+  it("keeps the paragraph-wide veto for named candidates", () => {
+    const narration = '"Hurry," Iven says. Aria Vale wears a torn grey cloak. Mara is never late.';
+    const quote = "Aria Vale wears a torn grey cloak.";
+    const named = (pointOfViewCharacterId: string | null) => validate(narration, secondPerson(narration, quote, "state.clothing", "torn grey cloak"), pointOfViewCharacterId, "unique_name");
+    for (const pointOfViewCharacterId of [null, pov.id]) {
+      const result = named(pointOfViewCharacterId);
+      expect(result.accepted, String(pointOfViewCharacterId)).toEqual([]);
+      expect(result.unresolved[0]?.code, String(pointOfViewCharacterId)).toBe("negated_evidence");
+    }
+  });
+});
+
 describe("draft story factual support", () => {
   it("requires extractive attributed factual evidence and rejects unsafe contexts", async () => {
     const { supportsCastDraftFact } = await import("../../packages/domain/src/campaign-cast-discovery.js");
