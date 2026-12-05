@@ -704,6 +704,22 @@ describe("durable cast discovery", () => {
     expect(after.character.profile["state.location"]).toBe("the harbor");
     expect(after.character.fieldSources?.["state.location"]).toBe("override");
   });
+  it("answers a stable-field confirm on the Starting Character over HTTP with 422 cast_protagonist_read_only and editorDestination", async () => {
+    const t = await protagonistReview("appearance.description", "blue eyes", "You have blue eyes.", "protagonist-confirm-http");
+    const before = await t.editor.detail(t.f.scope, t.protagonist.id);
+    const app = Fastify();
+    await app.register(registerCampaignCastRoutes, { application: createApiCampaignCastApplication(pool,
+      { castEditingEnabled: true, castDiscoveryEnabled: true }), enabled: true, resolveOwner: async () => ({ ownerUserId }) });
+    try {
+      const response = await app.inject({ method: "POST", url: `/api/v1/campaigns/${t.f.scope.campaignId}/cast/candidates/${t.id}/details/resolve`,
+        payload: { ...t.request, action: "confirm" } });
+      expect(response.statusCode).toBe(422);
+      expect(response.json()).toMatchObject({ code: "cast_protagonist_read_only", editorDestination: `/api/v1/campaigns/${t.f.scope.campaignId}/character-profile` });
+    } finally { await app.close(); }
+    const after = await t.editor.detail(t.f.scope, t.protagonist.id);
+    expect(after.overrides).toEqual(before.overrides);
+    expect(after.observations).toEqual(before.observations);
+  });
   it("allows dismissing protagonist detail without granting cast authority over the protagonist", async () => {
     const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const narration = "You have blue eyes.";
