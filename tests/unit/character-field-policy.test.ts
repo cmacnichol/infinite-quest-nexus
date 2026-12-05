@@ -60,14 +60,15 @@ describe("fieldPolicy", () => {
 
   it("routes Starting Character situation to cast once the server allows it", () => {
     const allowed = context({ startingCharacterCastWrites: true });
-    expect(pick(fieldPolicy(starting(), "story.goals", allowed))).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
+    // Story generation reads the Starting Character's goals only from its profile until the Point-of-View block ships.
+    expect(pick(fieldPolicy(starting(), "story.goals", allowed))).toEqual({ kind: "state", writeTarget: "profile", visible: true, editable: true, lockedReason: null });
     expect(pick(fieldPolicy(starting(), "state.location", allowed))).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
     expect(fieldPolicy(starting(), "story.role", allowed).writeTarget).toBe("profile");
   });
 
   it("the Starting Character's situation fields and status are editable State Edits routed to cast-edit", () => {
     const allowed = context({ startingCharacterCastWrites: true });
-    for (const path of [...STATE_PATHS, "state.status", "story.goals"]) expect(pick(fieldPolicy(starting(), path, allowed)), path).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
+    for (const path of [...STATE_PATHS, "state.status"]) expect(pick(fieldPolicy(starting(), path, allowed)), path).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
     expect(subjectFields(starting()).map((field) => field.path)).toContain("state.status");
     expect(fieldPolicy(starting(), "state.status", context())).toMatchObject({ writeTarget: "none", editable: false, lockedReason: "Updated by the story." });
   });

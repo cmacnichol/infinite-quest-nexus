@@ -75,13 +75,14 @@ function castField(d: CastDetail, path: string, seeded: boolean, { history, retr
   return field;
 }
 
-/** Starting Character: authored fields stay with the profile; its cast record supplies the situation and any goals State Edit. */
+/**
+ * Starting Character: authored fields stay with the profile and its cast record supplies the situation and status.
+ * Goals stay with the profile too: story generation reads them only from there until the Point-of-View block ships,
+ * so the sheet shows the goals the story actually receives.
+ */
 function startingField(profile: StartingProfile, detail: CastDetail | null, path: string, evidence: Evidence | null): FieldState {
-  if (!detail || !evidence || !(isCastStateField(path) || path === STATUS_FIELD.path)) return profileField(profile, path);
-  const tracked = castField(detail, path, false, evidence);
-  // Authored goals carry no turn, so any tracked fact or State Edit is newer; a claim alone does not replace them.
-  const applies = tracked.override || tracked.origin === "observed" || tracked.origin === "conflicted";
-  return path.startsWith("state.") || applies ? tracked : profileField(profile, path);
+  if (!detail || !evidence || path === "story.goals" || !(isCastStateField(path) || path === STATUS_FIELD.path)) return profileField(profile, path);
+  return castField(detail, path, false, evidence);
 }
 
 type OriginSheet = CharacterSheet & { origin: CampaignCharacterOrigin };

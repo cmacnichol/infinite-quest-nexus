@@ -58,7 +58,8 @@ function tablePolicy(subject: CharacterSubject, path: string, context: Character
       if (castWrites) return open(path, "state", "cast-edit", subject.detail !== null);
       return { path, visible: subject.detail !== null, editable: false, kind: "state", writeTarget: "none", lockedReason: "Updated by the story." };
     }
-    if (path === "story.goals") return open(path, "state", castWrites ? "cast-edit" : "profile");
+    // Story generation reads the Starting Character's goals only from its profile until the Point-of-View block ships.
+    if (path === "story.goals") return open(path, "state", "profile");
     return open(path, isIdentityPath(path) ? "identity" : "authored", "profile");
   }
   if (subject.origin === "startingCast") return path === STATUS_FIELD.path ? open(path, "state", "cast-edit") : open(path, SEEDED_KINDS[seededCharacterFieldPolicy(path)], "authored-profile");

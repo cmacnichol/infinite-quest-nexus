@@ -107,7 +107,11 @@ export function subjectTarget(subject: CampaignSubject, context: CharacterPolicy
   const castWrites = subjectFieldPolicies(subject, context).some(policy => policy.writeTarget === "cast-edit");
   return castWrites && subject.detail ? { kind: "cast", detail: subject.detail } : { kind: "main", profile: subject.profile };
 }
-const SITUATION_PATHS: readonly string[] = CAST_POV_SITUATION_FIELDS;
+/**
+ * Story generation reads the Starting Character's goals only from its campaign profile until the
+ * Point-of-View block ships, so goals keep the profile route; a cast State Edit would not reach the story.
+ */
+const SITUATION_PATHS: readonly string[] = CAST_POV_SITUATION_FIELDS.filter(path => path !== "story.goals");
 /** A Starting Character target that holds its cast record sends its situation and status there; everything else keeps the profile route. */
 function routedTarget(target: SheetTarget, change: SheetChange): SheetTarget {
   if (target.kind !== "main" || !target.detail || change.kind !== "field" || !SITUATION_PATHS.includes(change.path)) return target;
