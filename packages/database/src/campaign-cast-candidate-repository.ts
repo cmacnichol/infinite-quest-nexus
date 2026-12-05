@@ -18,8 +18,10 @@ import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCast
 import { withTransaction, type DatabasePool } from "./pool.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
-import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, isProfileEditProposalDetail, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
-import { assertStartingCharacterObservations, createAuthoredObservationSplitter, profileEditProposalPending } from "./campaign-cast-profile-proposal-split.js";
+import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, authoredValueForCastField, isProfileEditProposalDetail, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { assertStartingCharacterObservations, createAuthoredObservationSplitter, profileEditProposalPending, readEffectiveStartingProfile } from "./campaign-cast-profile-proposal-split.js";
+
+const optionalCurrentValue = (value: string | undefined) => value?.trim() ? { currentValue: value } : {};
 
 export function createCastCandidateRepository(pool: DatabasePool, editingEnabled: boolean, castPresetsEnabled = false) {
   return {
@@ -67,6 +69,8 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           scanCursor = batch.at(-1)!.id;
         }
         const notRetracted = await retractedDiscoveryFactFilterWithClient(client, scope, cast.boundary);
+        // "Current" for a proposal is the authored value its Apply replaces, read where the confirm path reads it.
+        const startingProfile = rows.some(row => row.resolution_receipt) ? await readEffectiveStartingProfile(client, scope) : undefined;
         const candidates = rows.slice(0, query.limit).map((row) => {
           const saved = row.resolution_receipt ? castCandidateResolutionSchema.parse(row.resolution_receipt.result) : null;
           const pending = saved?.pendingObservations?.filter(item => row.pending_indexes.includes(item.index));
@@ -93,7 +97,9 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
             return { observationIndex: item.index, field: observation.field, value: observation.value, quote: observation.quote,
               reason: item.reason, allowedActions, ...(query.view === "review" ? { canAcceptObservation: canAccept,
                 ...(!canAccept ? { acceptDisabledReason: eligible ? "retracted_source" : "source_not_eligible" } : {}) } : {}),
-              sourceHash: row.source.sourceHash };
+              sourceHash: row.source.sourceHash,
+              ...(proposal && currentCharacter ? optionalCurrentValue(authoredValueForCastField(currentCharacter.origin.kind === "protagonist" ? startingProfile
+                : currentCharacter.campaignProfile ? characterProfileSchema.parse(currentCharacter.campaignProfile) : undefined, observation.field)) : {}) };
           });
           return { id: row.id, reason: row.reason, reviewRevision,
             ...(!saved ? { reviewDetails: row.proposal.observations.flatMap((observation: any, observationIndex: number) => isReviewDismissed(active, row.source, { kind: "detail", proposal: row.proposal, observation }) ? [] : [{ observationIndex, observation }]) } : {}), ...(suggested ? { suggestedCharacterId: suggested } : {}),

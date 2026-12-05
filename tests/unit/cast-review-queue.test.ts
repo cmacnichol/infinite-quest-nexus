@@ -29,6 +29,31 @@ describe("character review queue", () => {
     expect(plain).toMatchObject({ kind: "detail", profileProposal: false });
   });
 
+  it("a proposal group carries the authored value Apply replaces and names a differing profile field", () => {
+    const candidate = (field: string, currentValue?: string) => ({ id: field, resolvedCharacterId: "person", proposal: { name: "Ada" }, source: { turnNumber: 4 },
+      details: [{ observationIndex: 0, field, value: "tall", quote: "q", reason: "profile_edit_proposal", ...(currentValue ? { currentValue } : {}) }] });
+    const [appearance] = buildReviewQueue([], [candidate("appearance.description", "a scar")] as never), [role] = buildReviewQueue([], [candidate("story.role")] as never);
+    expect(appearance).toMatchObject({ profileProposal: true, currentValue: "a scar", replacesField: "Other visual details" });
+    expect(role).toMatchObject({ profileProposal: true });
+    expect(role).not.toHaveProperty("currentValue");
+    expect(role).not.toHaveProperty("replacesField");
+  });
+
+  it("a Starting Character appearance proposal shows the authored value it replaces as Current", async () => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const boundary = { turnNumber: 6, timelineRevision: 0 };
+    const candidate = { id: "one", resolvedCharacterId: "ada", proposal: { name: "Ada" }, source: { turnNumber: 6 },
+      details: [{ field: "appearance.description", value: "tall", currentValue: "a scar", observationIndex: 0, reason: "profile_edit_proposal", quote: "q", sourceHash: "hash", allowedActions: ["dismiss", "confirm"] }] };
+    const person = { id: "ada", name: "Ada", revision: 2, origin: { kind: "protagonist", selectedCharacterId: null }, profile: { "appearance.description": "Hair: black braid. Other visual details: a scar" } };
+    const api = { candidates: async () => ({ revision: 3, boundary, candidates: [candidate], nextCursor: null }),
+      list: async () => ({ revision: 3, boundary, characters: [person], nextCursor: null }), detail: async () => ({ character: person }), resolveDetail: async () => {} };
+    renderCastReview({ document, container: document.body, api: api as unknown as CampaignCastApi, campaign: "campaign", current: () => true, editing: () => true, navigate() {}, back() {}, key: () => "test", clearKeys() {} });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Proposed profile change"));
+    expect(document.body.textContent).toContain("Current: a scar");
+    expect(document.body.textContent).toContain("Replaces Other visual details");
+    expect(document.body.textContent).not.toContain("black braid");
+  });
+
   const proposalReview = (resolveDetail: (...args: unknown[]) => Promise<void>, detailCalls: { count: number }) => {
     const { document } = parseHTML("<html><body></body></html>");
     const boundary = { turnNumber: 6, timelineRevision: 0 };

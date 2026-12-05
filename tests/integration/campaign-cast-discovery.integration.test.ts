@@ -884,6 +884,24 @@ describe("durable cast discovery", () => {
     expect(events[0].payload).toContain('"story.role": "the captain"');
     expect((await pool.query("SELECT status FROM campaign_cast_discovery_candidates WHERE id=$1", [id])).rows[0].status).toBe("resolved");
   });
+  it("a proposal detail carries the authored value its Apply replaces", async () => {
+    const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    await pool.query("UPDATE campaigns SET character_profile=NULL,character_snapshot=$2::jsonb WHERE id=$1", [f.scope.campaignId,
+      JSON.stringify({ name: "Mara", profile: characterProfileSchema.parse({ appearance: { hair: "black braid", otherVisualDetails: "a scar" } }) })]);
+    const protagonist = (await editor.current(f.scope)).characters.find(person => person.origin.kind === "protagonist")!, who = protagonist.name;
+    await publishLastingChange(f, protagonist.id, who, `${who} is tall.`, [{ field: "appearance.description", value: "tall", quote: `${who} is tall.` }]);
+    expect((await editor.candidates(f.scope, { view: "review" })).candidates[0]!.details).toMatchObject([{ field: "appearance.description", currentValue: "a scar" }]);
+    const g = await fixture(), castEditor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
+    await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [g.versionId, JSON.stringify({ world: { title: "Discovery fixture" }, playableCharacters: [
+      { id: "mara", name: "Mara", campaignUse: "supporting", profile: { story: { role: "Guide" } } }] })]);
+    const preview = await castEditor.fromWorldPreview!(g.scope, { characterId: "mara" });
+    const seeded = await castEditor.fromWorld!(g.scope, { characterId: "mara", expectedWorldVersionId: g.versionId, expectedCastRevision: preview.castRevision,
+      expectedBoundary: preview.boundary, idempotencyKey: "seed-current", previewFingerprint: preview.previewFingerprint });
+    await publishLastingChange(g, seeded.character.id, "Mara", "Mara is the captain.", [{ field: "story.role", value: "the captain", quote: "Mara is the captain." }]);
+    for (const view of ["review", "details"] as const) {
+      expect((await castEditor.candidates(g.scope, { view })).candidates[0]!.details).toMatchObject([{ field: "story.role", currentValue: "Guide" }]);
+    }
+  });
   it("refuses a blank Profile Edit Proposal value for both character kinds before any write", async () => {
     const { f, editor, protagonist } = await startingCharacterProposal();
     const before = await profileRow(f), { id, request } = await proposalRequest(f, editor, protagonist.id, "blank-start");

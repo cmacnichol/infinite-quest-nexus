@@ -203,7 +203,10 @@ export function renderCastReview(options: { document: Document; container: HTMLE
         }
         section.append(attach, button("Create separate character", () => { void decide("create"); }, !options.editing()));
       } else {
-        const characterId = item.characterId; const person = targets.find(target => target.id === characterId); const personName = person?.name ?? item.entries[0]!.candidate.proposal.name; section.append(node("h3", item.profileProposal ? "Proposed profile change" : `${personName} · ${labelField(item.field)}`), ...(item.profileProposal ? [node("p", `${personName} · ${labelField(item.field)}`)] : []), node("p", `Current: ${person?.profile[item.field as keyof typeof person.profile] || "Unknown"}`));
+        const characterId = item.characterId; const person = targets.find(target => target.id === characterId); const personName = person?.name ?? item.entries[0]!.candidate.proposal.name; section.append(node("h3", item.profileProposal ? "Proposed profile change" : `${personName} · ${labelField(item.field)}`), ...(item.profileProposal ? [node("p", `${personName} · ${labelField(item.field)}`)] : []),
+          // A proposal's Current is the authored value its Apply replaces, which can differ from the cast field's display value.
+          node("p", `Current: ${item.profileProposal ? item.currentValue || "Not set" : person?.profile[item.field as keyof typeof person.profile] || "Unknown"}`),
+          ...(item.profileProposal && item.replacesField ? [node("p", `Replaces ${item.replacesField}`)] : []));
         const proposedValues = new Set(item.entries.map(entry => entry.detail.value));
         const currentValue = person?.profile[item.field as keyof typeof person.profile];
         if (currentValue) proposedValues.add(currentValue);

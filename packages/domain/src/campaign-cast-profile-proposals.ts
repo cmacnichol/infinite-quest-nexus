@@ -1,10 +1,12 @@
-import { CAST_POV_SITUATION_FIELDS, type CastAuthoredPath, type CastField, type CastOrigin } from "../../contracts/src/campaign-cast.js";
+import { CAST_POV_SITUATION_FIELDS, type CastField, type CastOrigin } from "../../contracts/src/campaign-cast.js";
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
-import { PROFILE_EDIT_PROPOSAL_REASON } from "../../contracts/src/campaign-cast-discovery.js";
+import { authoredPathForCastField, PROFILE_EDIT_PROPOSAL_REASON } from "../../contracts/src/campaign-cast-discovery.js";
 import { isSeededFixedCandidateHidden } from "./campaign-cast.js";
 
 /** Candidate and pending-detail `reason` for a lasting story change to a character with an authored profile (defined in contracts so clients share it). */
 export { PROFILE_EDIT_PROPOSAL_REASON };
+/** The authored profile path that backs a cast field (defined in contracts so clients can label it). */
+export { authoredPathForCastField };
 
 /** The character a discovered observation targets, as far as authorship is concerned. */
 export type AuthoredSubject = { origin: CastOrigin; campaignProfile?: CharacterProfile | undefined };
@@ -17,11 +19,6 @@ export type AuthoredSubject = { origin: CastOrigin; campaignProfile?: CharacterP
 export function isLastingFieldFor(subject: AuthoredSubject, field: CastField): boolean {
   if (subject.origin.kind === "protagonist") return !(CAST_POV_SITUATION_FIELDS as readonly string[]).includes(field);
   return Boolean(subject.campaignProfile) && isSeededFixedCandidateHidden(subject.campaignProfile, field);
-}
-
-/** The authored profile path that backs a cast field. */
-export function authoredPathForCastField(field: CastField): CastAuthoredPath {
-  return (field === "appearance.description" ? "appearance.otherVisualDetails" : field) as CastAuthoredPath;
 }
 
 /** The authored value behind a cast field, or undefined when the profile has none. */
