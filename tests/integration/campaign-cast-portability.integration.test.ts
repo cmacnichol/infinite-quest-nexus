@@ -776,9 +776,34 @@ integration("campaign cast portable authority", () => {
     const detail = await repo.detail(destination, imported.id);
     expect(detail.overrides.map(item => item.field).sort()).toEqual(["appearance.eyes", "state.status"]);
     expect((await withTransaction(pool, client => exportCampaignCast(client, destination)))?.formatVersion).toBe(6);
-    // The HTTP writer still refuses a State Edit on a tracked-only field.
-    await expect(repo.edit(destination, imported.id, { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary,
-      expectedCharacterRevision: detail.character.revision, idempotencyKey: "r0-status-edit", setOverrides: { "state.status": "dead" } } as never)).rejects.toThrow();
+    // The HTTP writer now accepts a State Edit on a tracked-only field.
+    const edited = await repo.edit(destination, imported.id, { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary,
+      expectedCharacterRevision: detail.character.revision, idempotencyKey: "r0-status-edit", setOverrides: { "state.status": "dead" } });
+    expect(edited.character.profile["state.status"]).toBe("dead");
+  });
+  it("a campaign with a Starting Character State Edit or a status override exports cast archive v6 and re-imports to the same projection", async () => {
+    const source = await fixture(), destination = await fixture();
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const initial = await repo.current(source);
+    const hero = initial.characters.find(person => person.origin.kind === "protagonist")!;
+    const edited = await repo.edit(source, hero.id, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary,
+      expectedCharacterRevision: hero.revision, idempotencyKey: randomUUID(), setOverrides: { "state.location": "the harbor", "state.status": "missing" } });
+    const created = await repo.create(source, { expectedCastRevision: edited.revision, expectedBoundary: edited.boundary,
+      idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} });
+    const mara = await repo.edit(source, created.character.id, { expectedCastRevision: created.revision, expectedBoundary: created.boundary,
+      expectedCharacterRevision: created.character.revision, idempotencyKey: randomUUID(), setOverrides: { "state.status": "dead", "appearance.hair": "red" } });
+    const archive = (await withTransaction(pool, client => exportCampaignCast(client, source)))!;
+    expect(archive.formatVersion).toBe(6);
+    await withTransaction(pool, client => importCampaignCast(client, destination, archive, { turns: new Map(), worlds: new Map() }));
+    const restored = await repo.current(destination);
+    const project = (people: { name: string; origin: { kind: string }; profile: Record<string, string> }[]) =>
+      people.filter(person => person.origin.kind === "protagonist" || person.name === "Mara").map(person => ({ kind: person.origin.kind, name: person.name, profile: person.profile }))
+        .sort((a, b) => a.kind.localeCompare(b.kind));
+    expect(project(restored.characters)).toEqual(project((await repo.current(source)).characters));
+    const restoredHero = restored.characters.find(person => person.origin.kind === "protagonist")!;
+    expect(restoredHero.profile).toMatchObject({ "state.location": "the harbor", "state.status": "missing" });
+    expect(mara.character.profile).toMatchObject({ "state.status": "dead", "appearance.hair": "red" });
+    expect((await withTransaction(pool, client => exportCampaignCast(client, destination)))!.formatVersion).toBe(6);
   });
   it("keeps a legacy protagonist observe on a v5 field exporting as format 5", async () => {
     const destination = await fixture(), turnId = randomUUID();

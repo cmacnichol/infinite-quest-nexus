@@ -647,7 +647,9 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
       [stored.characterId, scope.ownerUserId, scope.campaignId, JSON.stringify(command.origin), first]);
     return;
   }
-  await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention");
+  // The Starting Character holds evidence, and State Edits on its situation fields only; its stable fields stay with the campaign profile.
+  await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention"
+    || (command.kind === "override" || command.kind === "clear_override") && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
   // Seed and authored-profile writes require the dedicated fenced workflow (3E).
   // Until that workflow is installed, generic batch callers cannot create authority.
   if (!trustedAuthored && (command.kind === "seed_profile" || command.kind === "edit_authored_profile")) throw new Error("Authored cast writes require the dedicated workflow.");
@@ -971,14 +973,18 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         if (!person) throw new CampaignCastError("cast_not_found");
         if (person.removed) throw new CampaignCastError("cast_character_removed");
         if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
-        // Ignore and identity reassignment are never available to the Starting Character; other fields belong to the profile editor.
-        if (person.origin.kind === "protagonist") throw new CampaignCastError(edit.ignored !== undefined || edit.name !== undefined || edit.aliases !== undefined
-          ? "cast_starting_character_fixed" : "cast_protagonist_read_only");
+        // Ignore and identity reassignment are never available to the Starting Character. Its State Edits are limited to the
+        // situation fields; its stable fields belong to the campaign character profile.
+        if (person.origin.kind === "protagonist") {
+          if (edit.ignored !== undefined || edit.name !== undefined || edit.aliases !== undefined) throw new CampaignCastError("cast_starting_character_fixed");
+          const situation: readonly string[] = CAST_POV_SITUATION_FIELDS, touched = [...Object.keys(edit.setOverrides ?? {}), ...(edit.clearOverrides ?? [])];
+          if (edit.pinned !== undefined || !touched.length || touched.some(field => !situation.includes(field))) throw new CampaignCastError("cast_protagonist_read_only");
+        }
         await verifyDraftFences(client, scope, campaign, state, request.expectedBoundary, person, edit.draftEvidenceFences, edit.setOverrides ?? {});
         if (person.revision !== edit.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
         if (person.originProfile) {
           const invalid = [...Object.keys(edit.setOverrides ?? {}), ...(edit.clearOverrides ?? [])].filter(field =>
-            !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(field));
+            !["story.goals", "state.location", "state.condition", "state.clothing", "state.status", "appearance.description"].includes(field));
           if (invalid.length) throw new CampaignCastError("cast_fixed_field_override", invalid.map(path => ({ path, code: "fixed_field" })));
         }
         if (edit.name !== undefined || edit.aliases !== undefined) {
