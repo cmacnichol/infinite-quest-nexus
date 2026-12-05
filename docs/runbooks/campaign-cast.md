@@ -2,7 +2,7 @@
 
 ## Discovery rollout status
 
-Automatic discovery has passed the phase-04 legacy-surface acceptance audit. `CAST_DISCOVERY_ENABLED` defaults to `false` and takes effect only while `CAST_EDITING_ENABLED` is also `true`. The worker and combined runtime roles process durable discovery jobs through a capacity-one optional lane when enabled. The API-only role does not run that lane. Accepted append and replacement commits enqueue discovery atomically using preparation saved outside the commit transaction. If preparation is unavailable, the story still commits with a failed discovery job labeled `admission_unavailable`. Lifecycle, coverage, retry controls, and physical-attempt limits are implemented. See the [acceptance evidence](../review/campaign-cast/phase-04-acceptance.md). Deployment remains an explicit operator action.
+Automatic discovery has passed the phase-04 legacy-surface acceptance audit. `CAST_DISCOVERY_ENABLED` defaults to `true` in runtime configuration and stays `false` in Compose and Swarm (see the [deployment note](deployment.md#tracking-r1-release-2)). It takes effect only while `CAST_EDITING_ENABLED` is also `true`. The worker and combined runtime roles process durable discovery jobs through a capacity-one optional lane when enabled. The API-only role does not run that lane. Accepted append and replacement commits enqueue discovery atomically using preparation saved outside the commit transaction. If preparation is unavailable, the story still commits with a failed discovery job labeled `admission_unavailable`. Lifecycle, coverage, retry controls, and physical-attempt limits are implemented. See the [acceptance evidence](../review/campaign-cast/phase-04-acceptance.md). Deployment remains an explicit operator action.
 
 When discovery is enabled, API and worker text calls share PostgreSQL capacity leases. Apply migration `0109_text_provider_capacity` first. Set `TEXT_PROVIDER_CONCURRENCY` consistently on every API/worker replica (default `2`, range `1`–`1000`) and enable discovery consistently across those replicas; a replica with discovery disabled does not participate in this guard. The limit covers text/intent generation, including text preparation for illustrations, but not image or embedding requests. Waiting consumes the request deadline and does not reserve or dispatch a prepared physical attempt. Sequential fallback candidates retain the same capacity slot. Provider work holds no database connection for this guard.
 
@@ -16,7 +16,7 @@ Phases 02–03 provide manual supporting-character APIs, history/backup integrat
 
 ## Generation context gate
 
-`CAST_CONTEXT_ENABLED` defaults to `false` in runtime configuration, Compose and Swarm. It takes effect only when `CAST_EDITING_ENABLED` and `CAST_DISCOVERY_ENABLED` are also true. Configure all replicas consistently. The capability applies to newly queued jobs for campaigns enrolled in Story Memory; Story Memory Off retains its compatible generation path. The [phase-05 acceptance audit](../review/campaign-cast/phase-05-acceptance.md) records deterministic Action/Story Direction proof and the shared test-bootstrap limitation; this flag has not been enabled in a deployment.
+`CAST_CONTEXT_ENABLED` defaults to `true` in runtime configuration and stays `false` in Compose and Swarm (see the [deployment note](deployment.md#tracking-r1-release-2)). It takes effect only when `CAST_EDITING_ENABLED` and `CAST_DISCOVERY_ENABLED` are also true. Configure all replicas consistently. The capability applies to newly queued jobs for campaigns enrolled in Story Memory; Story Memory Off retains its compatible generation path. The [phase-05 acceptance audit](../review/campaign-cast/phase-05-acceptance.md) records deterministic Action/Story Direction proof and the shared test-bootstrap limitation; this flag has not been enabled in a deployment.
 
 `CAST_EDITING_ENABLED` alone also changes the story prompt, for every campaign and with Story Memory off included: from R1c, a newly queued job for a campaign with a Starting Character cast row freezes the Point-of-View marker and sends the `pointOfViewSituation` block (see [Character tracking R1c Point-of-View context](#character-tracking-r1c-point-of-view-context)). Migration `0144_starting_character_cast_rows` backfilled that row for every campaign. From R1d the block also follows the campaign's Character tracking level: only a legacy campaign (no level) and **Track and use in story** get it (see [Character tracking R1d setting](#character-tracking-r1d-setting)).
 
@@ -38,7 +38,7 @@ Pause is checked again at physical reservation and dispatch. Responses already d
 
 ## Enable and disable editing
 
-`CAST_EDITING_ENABLED` defaults to `false` in runtime configuration, Compose, and Swarm. After applying migrations through `0103_campaign_cast_lifecycle`, an operator can set it to `true` and restart/redeploy the API through the existing [deployment procedure](deployment.md). `/api/v1/meta` exposes `capabilities.castEditing`; cast read responses also include this capability. No deployment was performed as part of implementation.
+`CAST_EDITING_ENABLED` defaults to `true` in runtime configuration and stays `false` in Compose and Swarm (see the [deployment note](deployment.md#tracking-r1-release-2)). After applying migrations through `0103_campaign_cast_lifecycle`, an operator can set it to `true` and restart/redeploy the API through the existing [deployment procedure](deployment.md). `/api/v1/meta` exposes `capabilities.castEditing`; cast read responses also include this capability. No deployment was performed as part of implementation.
 
 From R1c this flag also changes the story prompt for every campaign, Story Memory off included. With it on, each newly queued job for a campaign that has a Starting Character cast row carries the Point-of-View marker and sends the `pointOfViewSituation` block. Migration `0144` backfilled that row for every campaign. From R1d the campaign's Character tracking level narrows this further: an **Off** or **Track characters** campaign gets no marker (see [Character tracking R1d setting](#character-tracking-r1d-setting)). Every level still needs this flag. Jobs already queued keep the decision frozen in their marker.
 
@@ -319,13 +319,19 @@ Release R1d of [character tracking](../superpowers/specs/2026-11-30-character-tr
 | --- | --- | --- | --- | --- |
 | `null` (legacy) | installation discovery | installation auto-match **and** discovery | installation cast context | installation editing (R1c) |
 | `off` | no | no | no | no |
-| `track` | installation discovery | yes, independent of auto-match | no | no |
-| `track_and_use` | installation discovery | yes | installation cast context | yes |
+| `track` | installation discovery | yes, independent of auto-match and installation discovery | no | no |
+| `track_and_use` | installation discovery | yes, independent of auto-match and installation discovery | installation cast context | yes |
 
 - **Legacy campaigns (null).** No migration writes the column, and imports, branches and transfers keep whatever they carry, including null. A null campaign behaves exactly as before R1d. The clients show it as **Installation default** until the user picks a level. A campaign cannot return to null: the update accepts only the three values.
 - **The R1c Point-of-View gate now follows the level.** The `pointOfView` marker and the `pointOfViewSituation` block are written only for a null or `track_and_use` campaign, still only while cast editing is on. An `off` or `track` campaign gets neither.
 - **When a change takes effect.** Discovery and mentions are decided when a turn commits, so a change applies to turns committed after it. Cast context and the Point-of-View block are decided at enqueue and stay frozen per job, so a turn already in flight keeps its context.
-- **History scans.** Preview and Start of a history scan refuse with `campaign_tracking_off` when the campaign's level grants no discovery: an `off` campaign, or a `track` or `track_and_use` campaign while installation discovery is off.
+- **Installation discovery off comes first.** While installation discovery (or editing, or backfill for scans) is off, history scans and discovery retries are refused earlier with `cast_discovery_disabled`, whatever the campaign's level.
+- **An `off` campaign produces no new discovery work.** Only an `off` campaign gets `campaign_tracking_off`:
+  - Preview and Start of a history scan are refused.
+  - Resume of a paused scan and a scan's failed-turn retry are refused.
+  - A running scan is paused instead of enqueuing its next turn. Switching the level back and resuming continues it.
+  - A per-turn discovery retry (`retryFailed`) is refused.
+  - Discovery jobs already queued before the switch may still finish.
 - **Off keeps the cast.** An `off` campaign stops discovery, mentions, cast context and the Point-of-View block for new turns. Its existing characters stay visible and editable.
 
 **Cast status.** `GET /api/v1/campaigns/:campaignId/cast/workspace-status` gains an optional `characterTracking` object. It is separate from the existing `tracking` key, which reports discovery progress.
