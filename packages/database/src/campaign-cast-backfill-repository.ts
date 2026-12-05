@@ -198,6 +198,8 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           if (prior.request_hash !== requestHash) throw new CampaignCastError("cast_idempotency_conflict");
           return readProgress(client, scope, prior.id);
         }
+        // Recheck under the campaign lock: the application's check runs before provider preparation, unlocked.
+        await assertCampaignTracksDiscovery(client, scope);
         if ((await client.query("SELECT id FROM campaign_cast_scans WHERE campaign_id=$1 AND status IN ('queued','running','paused','failed')", [scope.campaignId])).rows.length) {
           throw new CampaignCastError("cast_revision_conflict");
         }

@@ -85,6 +85,12 @@ describe("accepted-history scan preview", () => {
   });
   describe("an Off campaign produces no new discovery work", () => {
     const off = (campaignId: string) => pool.query("UPDATE campaigns SET character_tracking='off' WHERE id=$1", [campaignId]);
+    it("refuses to start a scan when the switch lands after the unlocked check", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+      await off(f.scope.campaignId);
+      await expect(scans.start(f.scope, f.request, f.execution)).rejects.toMatchObject({ code: "campaign_tracking_off" });
+      expect((await pool.query("SELECT id FROM campaign_cast_scans WHERE campaign_id=$1", [f.scope.campaignId])).rows).toEqual([]);
+    });
     it("refuses to resume a paused scan", async () => {
       const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
       const scan = await scans.start(f.scope, f.request, f.execution);
