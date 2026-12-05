@@ -74,9 +74,10 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     return historical.length && ids.length === 1 ? { ...candidate, existingCharacterId: ids[0]! } : candidate;
   }) };
   // "You" in narration names the source turn's Point-of-View Character (D41). A turn from before R1b has none recorded: that was the Starting Character.
-  const recordedPointOfView = (await client.query<{ pov_character_id: string | null }>("SELECT pov_character_id FROM turns WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3",
-    [claim.source.turnId, claim.scope.campaignId, claim.scope.ownerUserId])).rows[0]?.pov_character_id ?? null;
-  const capturedPointOfView = recordedPointOfView ?? captured.characters.find(person => person.origin.kind === "protagonist")?.id;
+  // Without the source turn row there is no Point-of-View Character at all.
+  const sourceTurn = (await client.query<{ pov_character_id: string | null }>("SELECT pov_character_id FROM turns WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3",
+    [claim.source.turnId, claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
+  const capturedPointOfView = sourceTurn ? sourceTurn.pov_character_id ?? captured.characters.find(person => person.origin.kind === "protagonist")?.id : undefined;
   const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, knownCharacters: captured.characters,
     worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
     ...(capturedPointOfView ? { pointOfViewCharacterId: capturedPointOfView } : {}) });

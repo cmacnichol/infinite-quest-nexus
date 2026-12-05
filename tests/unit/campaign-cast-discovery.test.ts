@@ -332,8 +332,8 @@ describe("cast discovery evidence boundary", () => {
 describe("second-person narration for the Point-of-View Character", () => {
   const pov = known("44444444-4444-4444-8444-444444444444", "Aria Vale");
   const other = known("55555555-5555-4555-8555-555555555555", "Iven");
-  const secondPerson = (narration: string, quote: string, field: string, value: string, characterId = pov.id, name = pov.name) =>
-    candidate({ localKey: "you", name, existingCharacterId: characterId, identityEvidence: [{ paragraphId: "p1", quote }],
+  const secondPerson = (narration: string, quote: string, field: string, value: string, characterId = pov.id, name = pov.name, identity = quote) =>
+    candidate({ localKey: "you", name, existingCharacterId: characterId, identityEvidence: [{ paragraphId: "p1", quote: identity }],
       observations: [{ field, value, mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote }] });
   const validate = (narration: string, proposal: ReturnType<typeof candidate>, pointOfViewCharacterId: string | null = pov.id, identityPolicy?: "unique_name") =>
     validateCastDiscovery({ source: source(narration), output: { version: 1, characters: [proposal] }, knownCharacters: [pov, other],
@@ -348,15 +348,47 @@ describe("second-person narration for the Point-of-View Character", () => {
     expect(validate(narration, secondPerson(narration, narration, "state.clothing", "torn grey cloak"), null).accepted).toEqual([]);
   });
   it('rejects "\\"You look tired,\\" Mara says." for the Point-of-View Character', () => {
-    const narration = '"You look tired," Mara says.';
-    for (const quote of [narration, "You look tired,"]) {
-      const result = validate(narration, secondPerson(narration, quote, "state.condition", "tired"));
-      expect(result.accepted, quote).toEqual([]);
-      expect(result.unresolved[0]?.code, quote).toBe("claim_not_fact");
-    }
+    // The identity rests on a narrated "you" sentence, so the dialogue veto on the observation is what rejects it.
+    const identity = "You stand at the north gate.";
+    const reject = (spoken: string, quote: string) => {
+      const narration = `${identity} ${spoken}`;
+      const result = validate(narration, secondPerson(narration, quote, "state.condition", "tired", pov.id, pov.name, identity));
+      expect(result.accepted, `${spoken} / ${quote}`).toEqual([]);
+      expect(result.unresolved[0]?.code, `${spoken} / ${quote}`).toBe("claim_not_fact");
+    };
+    const spoken = '"You look tired," Mara says.';
+    for (const quote of [spoken, "You look tired,"]) reject(spoken, quote);
     // A sentence in the middle of a longer line of dialogue is still dialogue.
-    const spoken = '"Sit. You look tired. Rest," Mara says.';
-    expect(validate(spoken, secondPerson(spoken, "You look tired.", "state.condition", "tired")).unresolved[0]?.code).toBe("claim_not_fact");
+    reject('"Sit. You look tired. Rest," Mara says.', "You look tired.");
+    // Curly single quotes mark dialogue too, with no speech verb from the list.
+    reject("‘You look tired,’ Mara whispers.", "You look tired,");
+    reject("‘Sit. You look tired. Rest,’ Mara whispers.", "You look tired.");
+  });
+  it('holds an identity-only "you" quote from dialogue', () => {
+    for (const narration of ['"You look tired," Mara says.', "‘You look tired,’ Mara whispers."]) {
+      const result = validate(narration, candidate({ localKey: "you", name: pov.name, existingCharacterId: pov.id,
+        identityEvidence: [{ paragraphId: "p1", quote: narration }], observations: [] }));
+      expect(result.accepted, narration).toEqual([]);
+      expect(result.unresolved[0]?.code, narration).toBe("identity_not_supported");
+    }
+    // An apostrophe is not a quotation mark: narrated "you" after "Mara’s" still resolves.
+    const narration = "Mara’s lantern gutters. You stand at the north gate.";
+    expect(validate(narration, secondPerson(narration, "You stand at the north gate.", "state.location", "north gate")).accepted).toHaveLength(1);
+  });
+  it('rejects a "you" that is not the subject of its sentence', () => {
+    const cases = [
+      { narration: "The guard beside you is wounded.", field: "state.condition", value: "wounded" },
+      { narration: "The men beside you wear torn cloaks.", field: "state.clothing", value: "torn cloaks" },
+      { narration: "The man before you wears a torn grey cloak.", field: "state.clothing", value: "torn grey cloak" }
+    ];
+    for (const { narration, field, value } of cases) {
+      const result = validate(narration, secondPerson(narration, narration, field, value));
+      expect(result.accepted, narration).toEqual([]);
+      expect(result.unresolved[0]?.code, narration).toBe("unsupported_subject");
+    }
+    // A leading phrase up to a comma keeps "you" the subject.
+    const narration = "At dawn, you stand at the north gate.";
+    expect(validate(narration, secondPerson(narration, narration, "state.location", "north gate")).accepted).toHaveLength(1);
   });
   it('rejects a "you" quote for a candidate that is not the Point-of-View Character', () => {
     const narration = "You wear a torn grey cloak.";
@@ -383,6 +415,13 @@ describe("second-person narration for the Point-of-View Character", () => {
       const result = named(pointOfViewCharacterId);
       expect(result.accepted, String(pointOfViewCharacterId)).toEqual([]);
       expect(result.unresolved[0]?.code, String(pointOfViewCharacterId)).toBe("negated_evidence");
+    }
+    // Speech alone, in another sentence, still vetoes a named fact paragraph-wide.
+    const spoken = '"Hurry," Iven says. Aria Vale wears a torn grey cloak.';
+    for (const pointOfViewCharacterId of [null, pov.id]) {
+      const result = validate(spoken, secondPerson(spoken, quote, "state.clothing", "torn grey cloak"), pointOfViewCharacterId, "unique_name");
+      expect(result.accepted, String(pointOfViewCharacterId)).toEqual([]);
+      expect(result.unresolved[0]?.code, String(pointOfViewCharacterId)).toBe("claim_not_fact");
     }
   });
 });

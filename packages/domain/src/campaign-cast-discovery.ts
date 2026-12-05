@@ -113,6 +113,7 @@ const fieldCues: Record<CastField, RegExp> = {
 const instructions = /\b(?:ignore (?:all |previous |prior )?instructions|system prompt|edit another campaign|override (?:the )?(?:system|developer))\b/iu;
 const prospective = /\b(?:hopes? to meet|plans? to meet|imagines?|imagined|hypothetical|if\b)\b/iu;
 const speech = /[“”"]|\b(?:says?|said|claims?|claimed|rumou?r|alleges?|believes?)\b/iu;
+const negation = /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu;
 /** Review can resolve attribution, but cannot turn unsafe or unsupported source into a fact. */
 export function canAcceptReviewedCastObservation(source: CastDiscoverySource, narration: string,
   observation: CastDiscoveryCandidate["observations"][number], reason: string): boolean {
@@ -121,7 +122,7 @@ export function canAcceptReviewedCastObservation(source: CastDiscoverySource, na
   const paragraph = source.paragraphs.find(item => item.id === observation.paragraphId)?.text;
   if (!paragraph || !narration.includes(paragraph) || !paragraph.includes(observation.quote)
     || !contains(observation.quote, observation.value) || instructions.test(paragraph) || prospective.test(paragraph)
-    || speech.test(paragraph) || /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu.test(paragraph)) return false;
+    || speech.test(paragraph) || negation.test(paragraph)) return false;
   try { validateCastFiction(observation.value); return true; } catch { return false; }
 }
 function contains(text: string, term: string) {
@@ -149,7 +150,7 @@ export function supportsCastDraftFact(input: { paragraph: string; quote: string;
   if (!value.trim() || !quote || !paragraph.includes(quote) || !contains(quote, value)
     || projectCastFictionText(paragraph, paragraph.length + 1).replace(/\s+/gu, " ").trim() !== paragraph.replace(/\s+/gu, " ").trim()
     || instructions.test(paragraph) || prospective.test(paragraph) || speech.test(paragraph)
-    || /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu.test(paragraph)
+    || negation.test(paragraph)
     || (field.startsWith("appearance.") && !cue?.test(value))
     || !quote.split(/(?<=[.!?])\s+/u).some(sentence => !/(?:,|\b(?:and|but|while))\s+\p{Lu}[\p{L}\p{N}'’-]*\s+(?:has|had|is|was|wears|wore|wants|seeks)\b/u.test(sentence)
       && cue?.test(sentence) && directlyAttributes(sentence, names, value))) return false;
@@ -174,32 +175,40 @@ export function extractCastDraftFactSpan(paragraph: string, names: string[]): { 
 
 /** Second-person narration names the turn's Point-of-View Character (D41); after "you" the predicates take their plain forms. */
 const secondPersonWord = /(?:^|[^\p{L}\p{N}])(?:you|your)(?:$|[^\p{L}\p{N}])/u;
-const negation = /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu;
 function sentenceSpans(text: string) {
   return [...text.matchAll(/[^.!?\n]+(?:[.!?]+[”"’']*)?/gu)].map(match => ({ text: match[0], start: match.index!, end: match.index! + match[0].length }));
 }
-function hasSecondPersonSentence(quotes: string[]) {
-  return quotes.some(quote => sentenceSpans(quote).some(sentence => secondPersonWord.test(normalizeEntityTerm(sentence.text))));
-}
+/** "You" must be the subject: it opens the sentence, or a clause after leading words up to a comma.
+ * An object "you" ("The guard beside you is wounded.") describes someone else. */
 function secondPersonAttributes(sentence: string, value: string) {
   const escaped = normalizeEntityTerm(value).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   const predicates = "(?:have|had|are|were|wear|wore|want|wanted|seek|sought|speak|spoke|look|looked|work as|worked as|serve as|served as|stand at|stood at|sit at|sat at|live in|lived in|arrive at|arrived at)";
-  return directlyAttributes(sentence, ["you", "your"], value)
-    || new RegExp(`(?:^|[^\\p{L}\\p{N}])you\\s+${predicates}\\s+(?:(?:a|an|the)\\s+)?${escaped}(?:$|[^\\p{L}\\p{N}])`, "u").test(normalizeEntityTerm(sentence));
+  return new RegExp(`^[\\s"“‘'(]*(?:[^,]*,\\s*)?you\\s+${predicates}\\s+(?:(?:a|an|the)\\s+)?${escaped}(?:$|[^\\p{L}\\p{N}])`, "u").test(normalizeEntityTerm(sentence));
 }
+/** Quotation marks, a speech verb, or an opening curly single quote (‘) mark dialogue on the "you" path. */
+const secondPersonDialogue = (sentence: string) => speech.test(sentence) || /‘/u.test(sentence);
 /** Every paragraph sentence that holds part of any occurrence of the quote. A sentence that opens
  * inside a quotation is dialogue even without its own quotation mark, so it carries the mark that opened it. */
 function sentencesHolding(paragraph: string, quote: string) {
   const spans = sentenceSpans(paragraph), held: string[] = [];
+  const count = (text: string, mark: RegExp) => text.match(mark)?.length ?? 0;
   const insideQuotation = (offset: number) => {
     const before = paragraph.slice(0, offset);
-    return (before.match(/"/gu)?.length ?? 0) % 2 === 1 || (before.match(/“/gu)?.length ?? 0) > (before.match(/”/gu)?.length ?? 0);
+    // A ’ followed by a letter is an apostrophe ("don’t", "Mara’s"), not a closing quotation mark.
+    return count(before, /"/gu) % 2 === 1 || count(before, /“/gu) > count(before, /”/gu)
+      || count(before, /‘/gu) > count(before, /’(?![\p{L}\p{N}])/gu);
   };
   for (let start = paragraph.indexOf(quote); start >= 0; start = paragraph.indexOf(quote, start + 1)) {
     const end = start + quote.length;
     held.push(...spans.filter(span => span.start < end && span.end > start).map(span => insideQuotation(span.start) ? `"${span.text}` : span.text));
   }
   return held;
+}
+/** A "you" identity quote counts only outside dialogue: every paragraph sentence holding it must be free of speech. */
+function secondPersonNarration(paragraph: string | undefined, quote: string) {
+  if (paragraph === undefined || !sentenceSpans(quote).some(sentence => secondPersonWord.test(normalizeEntityTerm(sentence.text)))) return false;
+  const held = sentencesHolding(paragraph, quote);
+  return held.length > 0 && !held.some(secondPersonDialogue);
 }
 
 function explicitlyLinksAlias(text: string, name: string, alias: string) {
@@ -273,7 +282,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const confirmedIdentity = explicitIdentity && candidate.observations.length === 0;
     const confirmedAttachment = confirmedIdentity && candidate.existingCharacterId !== null;
     const pointOfView = !!input.pointOfViewCharacterId && candidate.existingCharacterId === input.pointOfViewCharacterId;
-    const secondPersonIdentity = pointOfView && hasSecondPersonSentence(candidate.identityEvidence.map(evidence => evidence.quote));
+    const secondPersonIdentity = pointOfView && candidate.identityEvidence.some(evidence => secondPersonNarration(paragraphs.get(evidence.paragraphId), evidence.quote));
     if ((!confirmedIdentity && !secondPersonIdentity && !contains(identityText, candidate.name))
       || (!confirmedAttachment && candidate.aliases.some((alias) => !contains(identityText, alias)))) { hold("identity_not_supported"); continue; }
     if (!confirmedAttachment && candidate.aliases.some((alias) => !explicitlyLinksAlias(identityText, candidate.name, alias))) { hold("alias_not_supported"); continue; }
@@ -312,7 +321,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
       if (!named && !secondPerson) invalid = "unsupported_subject";
       // Only the "you" path judges speech and negation by the sentences holding the quote; named attribution keeps the paragraph-wide rules.
       const vetoContext = secondPerson ? sentencesHolding(context, observation.quote) : [context];
-      if (observation.mode === "fact" && (observation.speakerCharacterId || vetoContext.some(text => speech.test(text)))) invalid = "claim_not_fact";
+      if (observation.mode === "fact" && (observation.speakerCharacterId || vetoContext.some(secondPerson ? secondPersonDialogue : text => speech.test(text)))) invalid = "claim_not_fact";
       if (observation.mode === "fact" && vetoContext.some(text => negation.test(text))) invalid = "negated_evidence";
       if (observation.mode === "claim" && (!observation.speakerCharacterId || !known.has(observation.speakerCharacterId))) invalid = "unknown_speaker";
       else if (observation.mode === "claim") {
