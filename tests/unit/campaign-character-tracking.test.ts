@@ -39,7 +39,7 @@ describe("resolveCharacterTracking", () => {
   it("track_and_use with context off reports context_disabled and keeps pointOfView", () => {
     const resolved = resolveCharacterTracking({ ...all, castContextEnabled: false }, "track_and_use");
     expect(resolved).toMatchObject({ discovery: true, mentions: true, castContext: false, pointOfView: true, limitedBy: "context_disabled" });
-    expect(effectiveCharacterTrackingLevel(resolved)).toBe("track");
+    expect(effectiveCharacterTrackingLevel(resolved)).toBe("track_and_use");
     expect(resolveCharacterTracking({ ...all, castContextEnabled: false }, "track").limitedBy).toBeNull();
   });
 
@@ -48,6 +48,12 @@ describe("resolveCharacterTracking", () => {
       expect(resolveCharacterTracking({ ...all, castDiscoveryEnabled: false, castContextEnabled: false }, setting))
         .toMatchObject({ discovery: false, mentions: false, limitedBy: "discovery_disabled" });
     }
+  });
+
+  it("track_and_use with discovery off reports effective track_and_use and limitedBy discovery_disabled", () => {
+    const resolved = resolveCharacterTracking({ ...all, castDiscoveryEnabled: false }, "track_and_use");
+    expect(resolved.limitedBy).toBe("discovery_disabled");
+    expect(effectiveCharacterTrackingLevel(resolved)).toBe("track_and_use");
   });
 
   it("carries the exact limit copy", () => {

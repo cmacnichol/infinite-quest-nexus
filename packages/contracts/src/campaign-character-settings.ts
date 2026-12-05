@@ -44,8 +44,8 @@ export function resolveCharacterTracking(
 
 /** The strongest level whose capabilities are all granted. */
 export function effectiveCharacterTrackingLevel(resolved: EffectiveCharacterTracking): CharacterTrackingSetting {
-  if (resolved.discovery && resolved.castContext && resolved.pointOfView) return "track_and_use";
-  return resolved.discovery ? "track" : "off";
+  if (resolved.pointOfView) return "track_and_use";
+  return resolved.discovery || resolved.mentions ? "track" : "off";
 }
 
 /** Campaign matching setting. A campaign with no value (null) lets the installation decide. */
