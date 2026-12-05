@@ -461,6 +461,16 @@ Phase 4 ships the first writer of the world `pointOfViewEligible` field: the Nex
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-readers).
 
+### Character editor redesign Starting Character writers rollback boundary
+
+Phase 3 Part 3b ships the first writers of retract, restore and detach on the Starting Character, and lets it accept and confirm review items. It adds no migration. The Starting Character can now retract and restore Observations on its situation fields, accept any pending review item, confirm a situation-field item as a State Edit, and detach an Automatic match attachment; State Edit undo was already allowed. Stable-field confirm still returns `cast_protagonist_read_only`.
+
+- **Before deploying this release,** replace every API, worker and import node with a binary that has Part 3a and verify no older image remains. Rolling deploys are not supported.
+- **After the first such write, roll back only by redeploying a binary that has Part 3a, never an older one.** A binary older than Part 3a still reads and projects the stored journal shapes, so no read error warns the operator first, but it cannot export them: the campaign's Campaign Archive export fails, and so does its owner's whole System Archive export. A binary with Part 3a but without Part 3b reads and exports these shapes and refuses the new writes with `cast_protagonist_read_only`. To go further back, restore a recovery set taken before the first write and account for later writes. Do not delete data to force a downgrade.
+- **`cast_protagonist_read_only` retires one release after Part 3b ships.** Its remaining uses then become `cast_starting_character_fixed` or a field-level code. No client reads either code today.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-writers).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

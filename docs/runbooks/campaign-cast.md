@@ -77,11 +77,11 @@ Detail returns observations, current overrides, identity-event evidence, automat
   - a PATCH of other fields;
   - an authored-profile request of other fields;
   - draft preview;
-  - observation decisions;
-  - detach;
-  - review detail accept and confirm.
+  - an observation decision on a field outside the situation fields (Part 3b allows retract and restore on the situation fields only);
+  - detach of anything but an Automatic match attachment;
+  - review detail confirm of a stable-field item (accept, and confirm of a situation-field item, are allowed from Part 3b).
 
-Compatibility window: `cast_protagonist_read_only` keeps its `editorDestination` through a compatibility window, then retires. The window starts with the release that first lets the Starting Character retract facts, undo State Edits, accept or confirm review items and undo Automatic matches. It ends one release after that release. No client reads either code today.
+Compatibility window: `cast_protagonist_read_only` keeps its `editorDestination` through a compatibility window, then retires. The window starts with the release that first lets the Starting Character retract facts, undo State Edits, accept or confirm review items and undo Automatic matches. It ends one release after that release. That first release is Phase 3 Part 3b, described under Character editor redesign Starting Character writers below. No client reads either code today. `cast_protagonist_read_only` retires one release after Part 3b ships; its remaining uses then become `cast_starting_character_fixed` or a field-level code, so do not build a client on it.
 
 ## History and portability
 
@@ -218,7 +218,7 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 - Campaign Archive payload version 7 carries the matching setting and Non-character rules. The payload stays at version 6 or lower, byte for byte, when the setting is null and the rules are empty.
 - System Archive world rosters and character snapshots accept `pointOfViewEligible`. Campaign records accept `characterSettings.characterMatching` and `characterSettings.nonCharacterRules`, written only when non-default.
 - An older binary refuses these archives instead of dropping data. It rejects cast format v7 and campaign payload v7 as unsupported versions, and its strict System Archive schemas reject the new keys. A newer unknown version fails with the existing `*_version_unsupported` code.
-- Cast archive `formatVersion: 7` also carries these Starting Character shapes: an Automatic match attachment and its `detach`, `retract_observation` and `restore_observation` of its turn facts, and `pin`. `castArchiveNeedsV7` raises export to v7 when any appear. No live code path writes pin, retract or detach on the Starting Character yet; only imports and the existing discovery attachment can produce them.
+- Cast archive `formatVersion: 7` also carries these Starting Character shapes: an Automatic match attachment and its `detach`, `retract_observation` and `restore_observation` of its turn facts, and `pin`. `castArchiveNeedsV7` raises export to v7 when any appear. From Part 3b, retract, restore and detach on the Starting Character are live writers; pin still has none (Phase 8), so only imports can produce it.
 - Fixed export bug: before this release, a campaign holding an Automatic match on the Starting Character failed to export, because discovery publication wrote an attachment that validation refused. It now exports as cast archive v7 and re-imports to the same projection. Rolling back past this release to an older binary brings the failure back for every campaign with an Automatic match on the Starting Character, which live discovery keeps creating: that campaign's Campaign Archive export fails, and so does its owner's whole System Archive export.
 - The Starting Character is always a Point-of-View Candidate and its value is never stored, so a stored `set_point_of_view_eligible` for it is refused on import.
 
@@ -253,6 +253,24 @@ Importing an archive into this binary is itself a rollback boundary for that ins
 - a world roster or character snapshot `pointOfViewEligible`
 
 An older binary cannot parse v7 journal commands, so cast projection and generation for that campaign break. The Starting Character shapes fail differently. A binary older than this release still reads and projects them, so projection and generation keep working, but it cannot export them. That campaign's Campaign Archive export fails, and so does its owner's whole System Archive export, which exports every campaign's cast. To roll back after such an import, restore a recovery set taken before the import and account for later writes; do not delete data to force a downgrade.
+
+## Character editor redesign Starting Character writers
+
+Phase 3 Part 3b of the [character editor redesign](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) is the first release in which the cast API writes to the Starting Character beyond State Edits. Part 3a (the readers, the `cast_starting_character_fixed` code and the v7 export fix) is described under Character editor redesign readers above. Part 3b adds no migration and no new persisted shape: every value it writes is one the Part 3a readers already accept.
+
+**Newly allowed for the Starting Character:**
+
+- **Retract and restore** an Observation on a situation field (`state.location`, `state.condition`, `state.clothing`, `story.goals`, `state.status`; `CAST_POV_SITUATION_FIELDS`). The projected situation falls back to the next fact, or to unknown, and restoring the fact brings it back. An observation on any other field is still refused with `cast_protagonist_read_only`.
+- **Accept** of any pending review item, as an Observation.
+- **Confirm** of a situation-field review item, as a State Edit. Confirm of a stable-field item still returns `cast_protagonist_read_only` with `editorDestination`, so no cast override that the validator refuses is written.
+- **Undo of its State Edits.** This was already allowed by the R1b writer.
+- **Detach** (undo) of an Automatic match attachment. The match's Observations leave the projection and the identity returns to review as an identity-only candidate. The Starting Character's profile and profile revision are never touched. The Starting Character has no identity or seed event, so detach has nothing else to target.
+
+The review candidate listing now offers accept for the Starting Character, and confirm only on situation fields. Profile Edit Proposals (R1b) keep their path: confirm or dismiss only.
+
+**Still refused.** Remove, Restore, Merge, Promote, Ignore and name or alias changes return `cast_starting_character_fixed`. Other Starting Character writes keep `cast_protagonist_read_only` with `editorDestination` through the compatibility window described under API contract. Behaviour for Discovered, Added and Starting Cast characters is unchanged.
+
+**Rollback boundary.** Part 3b is the first release that writes retract, restore and detach on the Starting Character, and it is a rollback boundary. After it ships, roll back only to a binary that has Part 3a, never an earlier one. A binary older than Part 3a still reads these journal shapes but cannot export them, so that campaign's Campaign Archive export and its owner's System Archive export fail; see [Deployment and rollback](deployment.md#character-editor-redesign-starting-character-writers-rollback-boundary). Do not delete data to force a downgrade.
 
 ## Character tracking R1b writers
 
