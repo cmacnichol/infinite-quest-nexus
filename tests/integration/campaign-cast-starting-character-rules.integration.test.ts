@@ -203,6 +203,19 @@ integration("Starting Character lifecycle and identity refusals", () => {
       expect(after.profile["state.location"]).toBe("the square");
       expect(after.fieldSources?.["state.location"]).toBe("observation");
     });
+    it("undoes a Starting Character State Edit with clearOverrides when there was no earlier edit, and with the prior value otherwise", async () => {
+      const f = await fixture(), hero = await f.protagonist();
+      const before = (await f.find(hero.id)).fieldSources?.["state.location"];
+      await f.patch(hero.id, { setOverrides: { "state.location": "the harbor" } });
+      const undone = await f.patch(hero.id, { clearOverrides: ["state.location"] });
+      expect(undone.character.fieldSources?.["state.location"]).toBe(before);
+      expect(undone.character.fieldSources?.["state.location"]).not.toBe("override");
+      await f.patch(hero.id, { setOverrides: { "state.condition": "winded" } });
+      await f.patch(hero.id, { setOverrides: { "state.condition": "rested" } });
+      const restored = await f.patch(hero.id, { setOverrides: { "state.condition": "winded" } });
+      expect(restored.character.profile["state.condition"]).toBe("winded");
+      expect(restored.character.fieldSources?.["state.condition"]).toBe("override");
+    });
     it("a Starting Character State Edit on story.background is refused with cast_protagonist_read_only and stores nothing", async () => {
       const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
       await expect(f.patch(hero.id, { setOverrides: { "story.background": "Orphan" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });

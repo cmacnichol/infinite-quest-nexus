@@ -7,7 +7,7 @@ import { writeStartingCharacterProfile } from "./campaign-transfer-character-rep
 import { randomUUID } from "node:crypto";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
-import { castFieldSchema, castScopeSchema, type CastCharacter, type CastScope, type CastEvidence } from "../../contracts/src/campaign-cast.js";
+import { CAST_POV_SITUATION_FIELDS, castFieldSchema, castScopeSchema, type CastCharacter, type CastScope, type CastEvidence } from "../../contracts/src/campaign-cast.js";
 import { castCandidateQuerySchema, castCandidateListSchema, castCandidateResolutionSchema, castDiscoverySourceSchema, castPersistedCandidateSchema,
   resolveCastCandidateSchema, type CastCandidateQuery, type CastPersistedCandidate, type ResolveCastCandidate } from "../../contracts/src/campaign-cast-discovery.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
@@ -86,7 +86,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
             const proposal = item.reason === PROFILE_EDIT_PROPOSAL_REASON;
             const fixedHidden = Boolean(currentCharacter?.campaignProfile) && isSeededFixedCandidateHidden(characterProfileSchema.parse(currentCharacter!.campaignProfile), observation.field);
             const writable = castFieldSchema.safeParse(observation.field).success
-              && Boolean(currentCharacter) && currentCharacter?.origin.kind !== "protagonist" && !fixedHidden
+              && Boolean(currentCharacter) && !fixedHidden
               && !(currentCharacter?.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field));
             const eligible = !proposal && writable && canAcceptReviewedCastObservation(source, row.effective_narration, observation, item.reason);
             const canAccept = eligible && notRetracted({ kind: "observe", characterId: currentCharacter!.id, field: observation.field, value: observation.value,
@@ -94,7 +94,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
                 turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash,
                 paragraphId: observation.paragraphId, quote: observation.quote } });
             // A Profile Edit Proposal can only be applied or dismissed; every other detail keeps its own rules.
-            const allowedActions = proposal ? ["dismiss", "confirm"] : ["dismiss", ...(writable ? ["confirm"] : []), ...(canAccept ? ["accept"] : [])];
+            const allowedActions = proposal ? ["dismiss", "confirm"] : ["dismiss", ...(writable && (currentCharacter?.origin.kind !== "protagonist" || (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(observation.field)) ? ["confirm"] : []), ...(canAccept ? ["accept"] : [])];
             return { observationIndex: item.index, field: observation.field, value: observation.value, quote: observation.quote,
               reason: item.reason, allowedActions, ...(query.view === "review" ? { canAcceptObservation: canAccept,
                 ...(!canAccept ? { acceptDisabledReason: eligible ? "retracted_source" : "source_not_eligible" } : {}) } : {}),
@@ -147,7 +147,11 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         // fixed-field and Starting Character refusals below. It can only be confirmed or dismissed, never accepted.
         const proposalDetail = isProfileEditProposalDetail(row.resolution_receipt, request.observationIndex);
         if (proposalDetail && request.action === "accept") throw new CampaignCastError("cast_invalid_request");
-        if (character.origin.kind === "protagonist" && request.action !== "dismiss" && !(proposalDetail && request.action === "confirm")) throw new CampaignCastError("cast_protagonist_read_only");
+        // The Starting Character accepts a review item as evidence for any field and confirms one only on a situation field
+        // (a State Edit); confirming a stable field belongs to the profile authority, so it keeps the editor refusal.
+        const reviewedField = row.proposal.observations[request.observationIndex]?.field as string | undefined;
+        const startingConfirmAllowed = request.action === "confirm" && reviewedField !== undefined && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(reviewedField);
+        if (character.origin.kind === "protagonist" && request.action === "confirm" && !proposalDetail && !startingConfirmAllowed) throw new CampaignCastError("cast_protagonist_read_only");
         if (request.expectedReviewRevision !== undefined && request.expectedReviewRevision !== await readReviewRevision(client, scope)) throw new CampaignCastError("cast_revision_conflict");
         if (row.status !== "pending" || character.revision !== request.expectedCharacterRevision || cast.revision !== request.expectedCastRevision
           || stableStringify(cast.boundary) !== stableStringify(request.expectedBoundary)) throw new CampaignCastError("cast_revision_conflict");

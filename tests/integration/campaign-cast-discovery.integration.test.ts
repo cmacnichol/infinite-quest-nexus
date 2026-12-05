@@ -668,6 +668,42 @@ describe("durable cast discovery", () => {
       }
     } finally { await app.close(); }
   });
+  async function protagonistReview(field: string, value: string, narration: string, key: string) {
+    const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], narration]);
+    const protagonist = (await editor.current(f.scope)).characters.find(person => person.origin.kind === "protagonist")!;
+    const output = castDiscoveryOutputSchema.parse(proposal());
+    Object.assign(output.characters[0]!, { name: "Mara", aliases: [], identityEvidence: [{ paragraphId: "p1", quote: narration }],
+      observations: [{ field, value, mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote: narration }] });
+    await f.enqueue(); const jobs = createCastDiscoveryJobRepository(pool, () => true), job = (await jobs.claim(key))!;
+    await jobs.checkpoint(job, output); await jobs.publish(job);
+    const inbox = await editor.candidates(f.scope, {}), id = inbox.candidates[0]!.id;
+    const saved = await editor.resolveCandidate(f.scope, id, { action: "attach", characterId: protagonist.id,
+      expectedCastRevision: inbox.revision, expectedBoundary: inbox.boundary, idempotencyKey: `${key}-identity` });
+    const detail = (await editor.candidates(f.scope, { view: "review" })).candidates[0]!.details![0]!;
+    const request = { expectedCastRevision: saved.revision, expectedBoundary: saved.boundary,
+      expectedCharacterRevision: saved.character.revision, observationIndex: detail.observationIndex, sourceHash: detail.sourceHash,
+      idempotencyKey: `${key}-detail` };
+    return { f, editor, protagonist, id, detail, request };
+  }
+  it("accepts a Starting Character review item as an observation, for a stable field", async () => {
+    const t = await protagonistReview("appearance.description", "blue eyes", "You have blue eyes.", "protagonist-accept");
+    expect(t.detail.allowedActions).toContain("accept");
+    const result = await t.editor.resolveDetail!(t.f.scope, t.id, { ...t.request, action: "accept" });
+    expect(result.disposition).toBe("accept");
+    const detail = await t.editor.detail(t.f.scope, t.protagonist.id);
+    expect(detail.observations.filter(item => item.field === "appearance.description" && item.value === "blue eyes")).toHaveLength(1);
+    expect(detail.overrides).toEqual([]);
+  });
+  it("confirms a Starting Character situation review item as a State Edit", async () => {
+    const t = await protagonistReview("state.location", "the harbor", "You stand at the harbor.", "protagonist-confirm");
+    expect(t.detail.allowedActions).toContain("confirm");
+    const result = await t.editor.resolveDetail!(t.f.scope, t.id, { ...t.request, action: "confirm" });
+    expect(result.disposition).toBe("confirm");
+    const after = await t.editor.detail(t.f.scope, t.protagonist.id);
+    expect(after.character.profile["state.location"]).toBe("the harbor");
+    expect(after.character.fieldSources?.["state.location"]).toBe("override");
+  });
   it("allows dismissing protagonist detail without granting cast authority over the protagonist", async () => {
     const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const narration = "You have blue eyes.";
@@ -683,11 +719,11 @@ describe("durable cast discovery", () => {
     const saved = await editor.resolveCandidate(f.scope, id, { action: "attach", characterId: protagonist.id,
       expectedCastRevision: inbox.revision, expectedBoundary: inbox.boundary, idempotencyKey: "protagonist-identity" });
     const detail = (await editor.candidates(f.scope, { view: "review" })).candidates[0]!.details![0]!;
-    expect(detail.canAcceptObservation).toBe(false);
+    expect(detail.canAcceptObservation).toBe(true);
+    expect(detail.allowedActions).not.toContain("confirm");
     const request = { expectedCastRevision: saved.revision, expectedBoundary: saved.boundary,
       expectedCharacterRevision: saved.character.revision, observationIndex: detail.observationIndex, sourceHash: detail.sourceHash,
       idempotencyKey: "protagonist-detail" };
-    await expect(editor.resolveDetail!(f.scope, id, { ...request, action: "accept" })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
     await expect(editor.resolveDetail!(f.scope, id, { ...request, action: "confirm" })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
     const before = await editor.detail(f.scope, protagonist.id);
     const result = await editor.resolveDetail!(f.scope, id, { ...request, action: "dismiss" });
