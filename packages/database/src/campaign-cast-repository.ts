@@ -687,7 +687,9 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
     return;
   }
   // The Starting Character holds evidence, and State Edits on its situation fields only; its stable fields stay with the campaign profile.
+  // Retract and restore carry no field: observationDecision admits them for situation-field observations only.
   await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention"
+    || command.kind === "retract_observation" || command.kind === "restore_observation"
     || (command.kind === "override" || command.kind === "clear_override") && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
   // Seed and authored-profile writes require the dedicated fenced workflow (3E).
   // Until that workflow is installed, generic batch callers cannot create authority.
@@ -1259,10 +1261,11 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       if (!person) throw new CampaignCastError("cast_not_found");
       if (person.removed) throw new CampaignCastError("cast_character_removed");
       if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
-      if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
-      if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
       const detail = projected.details.find(item => item.characterId === id)!;
       const source = detail.observations.find(item => item.id === observationId);
+      // The Starting Character accepts retract and restore only on its situation fields; every other field stays with the profile authority.
+      if (person.origin.kind === "protagonist" && !(source && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(source.field))) throw new CampaignCastError("cast_protagonist_read_only");
+      if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
       if (!source || source.mode !== "fact" || source.evidence.kind !== "turn") throw new CampaignCastError("cast_invalid_request");
       if (isSeededFixedCandidateHidden(person.campaignProfile && characterProfileSchema.parse(person.campaignProfile), source.field) || person.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(source.field)) throw new CampaignCastError("cast_fixed_field_override");
       const activeEvent = activeRetractionEvents(projected.journal.filter(event => event.effective_turn_number <= request.expectedBoundary.turnNumber)).get(observationId);

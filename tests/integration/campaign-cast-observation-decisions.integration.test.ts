@@ -42,8 +42,6 @@ integration("cast observation decisions", () => {
     const job = (await pool.query("INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status) VALUES($1,$2,$3,$4,2,'fixture','queued') RETURNING id", [ownerUserId, campaignId, providerId, randomUUID()])).rows[0];
     await expect(decisions.applyObservationDecision(scope, created.character.id, fact.observationIds[0], request)).rejects.toMatchObject({ code: "cast_generation_active" });
     await pool.query("UPDATE generation_jobs SET status='cancelled' WHERE id=$1", [job.id]);
-    const protagonist = (await repo.current(scope)).characters.find(item => item.origin.kind === "protagonist")!;
-    await expect(decisions.previewObservationDecision(scope, protagonist.id, fact.observationIds[0], request)).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
     const app = Fastify();
     await app.register(registerCampaignCastRoutes, { application: createCampaignCastApplication(repo), enabled: true, resolveOwner: async () => ({ ownerUserId }) });
     const decisionUrl = `/api/v1/campaigns/${campaignId}/cast/characters/${created.character.id}/observations/${fact.observationIds[0]}`;
@@ -155,6 +153,25 @@ integration("cast observation decisions", () => {
     expect((await repo.detail(scope, characterId)).character.profile[field]).toBe(restorePreview.projectedValue);
     expect((await repo.workspaceRead!(scope)).conflictIds).not.toContain(characterId);
   }
+
+  it("retracts and restores a Starting Character situation fact", async () => {
+    const f = await projectionFixture();
+    const hero = (await f.repo.current(f.scope)).characters.find(item => item.origin.kind === "protagonist")!;
+    const observeHero = async (value: string, turnIndex: number) => (await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: randomUUID(), commands: [{ kind: "observe", characterId: hero.id, field: "state.location", value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: f.evidence[turnIndex]! }] })).observationIds[0]!;
+    await observeHero("forest", 0);
+    const latest = await observeHero("harbor", 1);
+    await verifyDecisionCycle({ ...f, characterId: hero.id }, latest, "state.location", "harbor", "forest");
+  });
+
+  it("refuses retraction of a Starting Character fact outside the situation fields with cast_protagonist_read_only", async () => {
+    const f = await projectionFixture();
+    const hero = (await f.repo.current(f.scope)).characters.find(item => item.origin.kind === "protagonist")!;
+    const receipt = await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: randomUUID(), commands: [{ kind: "observe", characterId: hero.id, field: "appearance.description", value: "blue hair", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: f.evidence[0]! }] });
+    const detail = await f.repo.detail(f.scope, hero.id);
+    const request = { action: "retract" as const, expectedCastRevision: detail.revision, expectedCharacterRevision: detail.character.revision, expectedBoundary: f.boundary, idempotencyKey: randomUUID() };
+    await expect(f.repo.previewObservationDecision(f.scope, hero.id, receipt.observationIds[0]!, request)).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+    await expect(f.repo.applyObservationDecision(f.scope, hero.id, receipt.observationIds[0]!, request)).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+  });
 
   it("reveals an older dynamic fact when the latest is retracted and restores the latest", async () => {
     const f = await projectionFixture();
