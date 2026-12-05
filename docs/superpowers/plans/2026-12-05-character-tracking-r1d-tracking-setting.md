@@ -9,7 +9,7 @@
 - Existing campaigns and installations keep their current behaviour.
 
 **Architecture:**
-- A pure domain resolver turns the installation flags and the campaign's `character_tracking` (null means legacy) into the effective tracking capabilities, plus a reason when a capability is limited.
+- A pure resolver in contracts turns the installation flags and the campaign's `character_tracking` (null means legacy) into the effective tracking capabilities, plus a reason when a capability is limited.
 - Each existing gate asks the resolver instead of reading installation flags directly:
   - the R1c Point-of-View seam;
   - the Story Memory cast-context policy at enqueue;
@@ -113,11 +113,11 @@
 ### Task 1: Effective tracking resolver and contracts
 
 **Files:**
-- Create: `packages/domain/src/campaign-character-tracking.ts`, exported from the domain index
+- Modify: `packages/contracts/src/campaign-character-settings.ts`. The resolver and copy constants live in contracts, so `packages/client-core` (which depends only on contracts) can use them.
 - Modify: `packages/contracts/src/world-library.ts`
   - `campaignCreateSchema`: add `characterTracking: characterTrackingSettingSchema.optional()`
   - `campaignUpdateSchema`: add the same field, and include it in the refine's "at least one field" list
-- Modify: `packages/contracts/src/campaign-cast.ts`, or wherever the cast status schema lives. Add an optional `characterTracking` status object.
+- Modify: `packages/contracts/src/characters-workspace.ts` (cast status schema). Add an optional `characterTracking` status object.
 - Test: `tests/unit/campaign-character-tracking.test.ts` (new); extend `tests/unit/client-api-contracts.test.ts`
 
 **Interfaces:**
