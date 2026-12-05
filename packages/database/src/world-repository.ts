@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { seedCampaignCastWithClient } from "./campaign-cast-repository.js";
+import { ensureStartingCharacterCastRow, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import type {
   CampaignCreateView,
@@ -1271,6 +1271,7 @@ function createPostgresCampaignRepository(
       );
       const campaignId = campaign.rows[0]?.id;
       if (!campaignId) throw new Error("Could not create campaign.");
+      await ensureStartingCharacterCastRow(client, { ownerUserId: scope.ownerUserId, campaignId });
       if (campaignProfile) {
         await client.query(
           `INSERT INTO campaign_character_profile_edits (

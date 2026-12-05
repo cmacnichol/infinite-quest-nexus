@@ -61,11 +61,24 @@ async function readState(client: DatabaseClient, scope: CastScope): Promise<Stat
   return result.rows[0] ? stateSchema.parse(result.rows[0]) : null;
 }
 
-async function initialize(client: DatabaseClient, scope: CastScope, campaign: Campaign): Promise<State> {
+/**
+ * Creates the campaign's cast state and its Starting Character (protagonist-origin) cast row when they are
+ * missing, and returns the Starting Character's cast id. The campaign row must already exist.
+ */
+export async function ensureStartingCharacterCastRow(client: DatabaseClient, rawScope: CastScope): Promise<string> {
+  const scope = castScopeSchema.parse(rawScope);
   await client.query("INSERT INTO campaign_cast_state(owner_user_id,campaign_id) VALUES($1,$2) ON CONFLICT(campaign_id) DO NOTHING", [scope.ownerUserId, scope.campaignId]);
   await client.query(`INSERT INTO campaign_cast_characters(owner_user_id,campaign_id,origin,first_observed_turn)
-    VALUES($1,$2,$3,0) ON CONFLICT(campaign_id) WHERE origin->>'kind'='protagonist' DO NOTHING`,
-  [scope.ownerUserId, scope.campaignId, JSON.stringify({ kind: "protagonist", selectedCharacterId: campaign.selected_character_id })]);
+    SELECT c.owner_user_id,c.id,jsonb_build_object('kind','protagonist','selectedCharacterId',c.selected_character_id),0
+    FROM campaigns c WHERE c.id=$1 AND c.owner_user_id=$2
+    ON CONFLICT(campaign_id) WHERE origin->>'kind'='protagonist' DO NOTHING`, [scope.campaignId, scope.ownerUserId]);
+  const row = await client.query<{ id: string }>("SELECT id FROM campaign_cast_characters WHERE campaign_id=$1 AND owner_user_id=$2 AND origin->>'kind'='protagonist'", [scope.campaignId, scope.ownerUserId]);
+  if (!row.rows[0]) throw new CampaignCastError("cast_not_found");
+  return row.rows[0].id;
+}
+
+async function initialize(client: DatabaseClient, scope: CastScope, _campaign: Campaign): Promise<State> {
+  await ensureStartingCharacterCastRow(client, scope);
   return (await readState(client, scope))!;
 }
 
