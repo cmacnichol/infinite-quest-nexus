@@ -21,10 +21,16 @@ export function castScanRecovery(discovery: CastDiscoveryStatus | null, boundary
   return { fromTurn, throughTurn, diagnostic: gap?.diagnosticCode ? messages[gap.diagnosticCode] : null };
 }
 
+/** Copy for a request refused because the campaign's Character tracking is Off; null for any other failure. */
+export function castTrackingOffMessage(error: unknown): string | null {
+  return (error as { domainCode?: string | null } | null)?.domainCode === "campaign_tracking_off" ? "Character tracking is Off for this campaign." : null;
+}
+
 /** Scan failure copy. An Off campaign is named plainly; only a real revision conflict asks for a refresh. */
 export function castScanErrorMessage(error: unknown): { text: string; conflict: boolean } {
   const failure = error as { statusCode?: number; domainCode?: string | null };
-  if (failure?.domainCode === "campaign_tracking_off") return { text: "Character tracking is Off for this campaign.", conflict: false };
+  const trackingOff = castTrackingOffMessage(error);
+  if (trackingOff) return { text: trackingOff, conflict: false };
   if (failure?.statusCode === 409) return { text: "The story or cast changed. Refresh scan before trying again.", conflict: true };
   return { text: `Could not update the scan. ${error instanceof Error ? error.message : "Please try again."}`, conflict: false };
 }

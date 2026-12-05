@@ -16,7 +16,7 @@ import { buildCharacterSheet, canSaveCastEditor, createCastEditor, changeCastEdi
 import { buildReviewQueue, createCharactersWorkspaceSession, type CampaignCastApi } from "@infinite-quest/client-web";
 import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastCandidateList, ResolveCastCandidate, CreateCastCharacter, EditCastCharacter } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
-import { castScanRecovery, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
+import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
 
 const fields = SUPPORTING_FIELDS.map(field => [field.path as CastField, field.label] as const);
 export function mainProfileSourceLabel(profile: { inheritedFromSnapshot?: boolean; storedProfile?: unknown } | null): string {
@@ -327,10 +327,10 @@ export function createLegacyCastPanel(options: {
             } catch (error) {
               if (!current(token)) return;
               const code = (error as { statusCode?: number }).statusCode;
-              feedback.textContent = code === 409
+              feedback.textContent = castTrackingOffMessage(error) ?? (code === 409
                 ? "The story or cast changed, or generation is active. Refresh characters before retrying."
                 : code === 503 ? "Character tracking could not restart. Check the text provider settings and tracking availability, then try again. Your story is saved."
-                  : "Could not confirm the character tracking retry. Try again to check the same request. Your story is saved.";
+                  : "Could not confirm the character tracking retry. Try again to check the same request. Your story is saved.");
               retry.disabled = code === 409 || !enabled || options.generationActive();
             }
           }

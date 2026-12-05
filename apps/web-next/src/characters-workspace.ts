@@ -5,7 +5,7 @@ import { renderCastEditor } from "./characters-workspace-editor";
 import { openCastTool } from "./characters-workspace-tools";
 import { renderCharacterSheetView, type SheetFeedback } from "../../web/src/character-editor/character-sheet-view.js";
 import { renderObservationReview } from "../../web/src/character-editor/observation-review.js";
-import { castScanRecovery } from "./campaign-cast-scan-panel";
+import { castScanRecovery, castTrackingOffMessage } from "./campaign-cast-scan-panel";
 import { createCharacterProfileForm } from "./character-profile-form";
 import { buildCharacterSheet, castActivityText, trackingSettingView, createCastEditor, recentFilterLabel, sheetRequest, sheetUndoOperation, sheetSavedMessage, sheetFieldLimit, sheetUndoRequest, sheetMatchesFence, retractionRequest, type SheetTarget, type SheetUndo, type SheetWriteFence, type SheetChange, type CastEditorState } from "@infinite-quest/client-core";
 import { createCampaignCastApi, createCharactersWorkspaceSession, type CharactersWorkspaceState, type CampaignCastApi, type CharactersWorkspaceSessionOptions } from "@infinite-quest/client-web";
@@ -213,7 +213,7 @@ export function createCharactersWorkspace(document: Document, generationActive: 
             } catch (error) {
               if (state.campaignId !== campaign || !dialog.open) return;
               const conflict = (error as { statusCode?: number }).statusCode === 409;
-              feedback.textContent = conflict ? "The story or cast changed. Refresh characters before retrying." : "Could not confirm the retry. Try again to check the same request.";
+              feedback.textContent = castTrackingOffMessage(error) ?? (conflict ? "The story or cast changed. Refresh characters before retrying." : "Could not confirm the retry. Try again to check the same request.");
               retry.disabled = conflict || generationActive();
             }
           }, status.capabilities.editing !== true || generationActive());
