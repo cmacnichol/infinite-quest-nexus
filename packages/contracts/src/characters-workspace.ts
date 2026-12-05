@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { characterTrackingSettingSchema } from "./campaign-character-settings.js";
 import { castBoundarySchema } from "./campaign-cast.js";
 import { castDiscoveryStatusSchema } from "./campaign-cast-discovery.js";
 
@@ -16,6 +17,11 @@ export const charactersWorkspaceStatusSchema = z.object({
   legacyServer: z.boolean().optional(),
   recovery: z.object({ kind: z.enum(["forward", "scan", "manual", "none"]), turnNumber: z.number().int().positive(),
     jobId: z.uuid().nullable(), scanId: z.uuid().nullable(), scanStatus: z.enum(["queued", "running", "paused", "complete", "failed", "cancelled"]).nullable() }).optional(),
-  tracking: castDiscoveryStatusSchema.nullable()
+  tracking: castDiscoveryStatusSchema.nullable(),
+  characterTracking: z.object({
+    setting: characterTrackingSettingSchema.nullable(),
+    effective: characterTrackingSettingSchema,
+    limitedBy: z.enum(["editing_disabled", "discovery_disabled", "context_disabled"]).nullable()
+  }).optional()
 });
 export type CharactersWorkspaceStatus = z.infer<typeof charactersWorkspaceStatusSchema>;

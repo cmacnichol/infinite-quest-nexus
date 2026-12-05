@@ -34,6 +34,16 @@ import {
 } from "../../packages/contracts/src/index.js";
 import { DEDICATED_CHUNKED_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
 
+describe("cast status Character tracking", () => {
+  it("accepts the optional characterTracking status and rejects unknown limits", () => {
+    const field = contracts.charactersWorkspaceStatusSchema.shape.characterTracking;
+    expect(field.parse(undefined)).toBeUndefined();
+    expect(field.parse({ setting: null, effective: "track", limitedBy: "context_disabled" }))
+      .toEqual({ setting: null, effective: "track", limitedBy: "context_disabled" });
+    expect(field.safeParse({ setting: "track", effective: "off", limitedBy: "nope" }).success).toBe(false);
+  });
+});
+
 const CAMPAIGN_ID = "11111111-1111-4111-8111-111111111111";
 const WORLD_ID = "22222222-2222-4222-8222-222222222222";
 const WORLD_VERSION_ID = "33333333-3333-4333-8333-333333333333";
