@@ -16,7 +16,7 @@ import { initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWit
 import { withTransaction, type DatabasePool } from "./pool.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
-import { PROFILE_EDIT_PROPOSAL_REASON } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { PROFILE_EDIT_PROPOSAL_REASON, isProfileEditProposalDetail } from "../../domain/src/campaign-cast-profile-proposals.js";
 
 export function createCastCandidateRepository(pool: DatabasePool, editingEnabled: boolean, castPresetsEnabled = false) {
   return {
@@ -145,7 +145,8 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         // dismissed here: R0 cannot confirm it, and refusing dismissal too would leave a rollback inbox stuck.
         const r0Field = castFieldSchema.safeParse(observation.field).success;
         if (request.action !== "dismiss" && !r0Field) throw new CampaignCastError("cast_invalid_request");
-        if (r0Field && isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
+        const dismissingProposal = request.action === "dismiss" && isProfileEditProposalDetail(row.resolution_receipt, request.observationIndex);
+        if (r0Field && !dismissingProposal && isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
         if (character.originProfile && request.action !== "dismiss" && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
         if (request.action === "dismiss") {
           const result = reviewCastDetailResultSchema.parse({ character, revision: cast.revision, boundary: cast.boundary, candidateId: id,

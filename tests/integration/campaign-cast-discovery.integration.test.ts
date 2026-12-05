@@ -785,6 +785,40 @@ describe("durable cast discovery", () => {
     expect(page.candidates[0]).toMatchObject({ reason: "profile_edit_proposal", resolvedCharacterId: person.id,
       details: [{ field: "story.role", value: "captain", reason: "profile_edit_proposal" }] });
   });
+  async function dismissOnlyProposal(f: Awaited<ReturnType<typeof fixture>>, editor: ReturnType<typeof createPostgresCampaignCastRepository>, characterId: string, field: string) {
+    const page = await editor.candidates(f.scope, { view: "review" });
+    expect(page.candidates).toHaveLength(1);
+    const candidate = page.candidates[0]!, detail = candidate.details![0]!;
+    expect(detail).toMatchObject({ field, allowedActions: expect.arrayContaining(["dismiss"]) });
+    const current = await editor.detail(f.scope, characterId), before = JSON.stringify(current.character);
+    const request = { expectedCastRevision: current.revision, expectedBoundary: current.boundary ?? page.boundary, expectedCharacterRevision: current.character.revision,
+      sourceHash: detail.sourceHash, observationIndex: detail.observationIndex, idempotencyKey: `dismiss-${field}` };
+    const done = await editor.resolveDetail!(f.scope, candidate.id, { ...request, action: "dismiss" });
+    expect(done.disposition).toBe("dismiss");
+    expect((await editor.candidates(f.scope, { view: "review" })).candidates).toEqual([]);
+    expect((await editor.workspaceRead!(f.scope)).reviewIds).not.toContain(characterId);
+    expect(JSON.stringify((await editor.detail(f.scope, characterId)).character)).toBe(before);
+  }
+  it("dismisses a Starting Character Profile Edit Proposal and leaves the profile unchanged", async () => {
+    const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const authored = { name: "Mara", profile: characterProfileSchema.parse({ story: { role: "farmhand" } }) };
+    await pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify(authored)]);
+    const protagonist = (await editor.current(f.scope)).characters.find(person => person.origin.kind === "protagonist")!, who = protagonist.name;
+    await publishLastingChange(f, protagonist.id, who, `${who} is a knight.`, [{ field: "story.role", value: "knight", quote: `${who} is a knight.` }]);
+    await dismissOnlyProposal(f, editor, protagonist.id, "story.role");
+    expect((await pool.query("SELECT character_profile FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0].character_profile).toEqual(authored);
+  });
+  it("dismisses a Starting Cast Profile Edit Proposal and leaves the profile unchanged", async () => {
+    const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
+    await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ world: { title: "Discovery fixture" }, playableCharacters: [
+      { id: "mara", name: "Mara", campaignUse: "supporting", profile: { story: { role: "Guide" } } }] })]);
+    const preview = await editor.fromWorldPreview!(f.scope, { characterId: "mara" });
+    const seeded = await editor.fromWorld!(f.scope, { characterId: "mara", expectedWorldVersionId: f.versionId, expectedCastRevision: preview.castRevision,
+      expectedBoundary: preview.boundary, idempotencyKey: "seed-dismiss", previewFingerprint: preview.previewFingerprint });
+    await publishLastingChange(f, seeded.character.id, "Mara", "Mara is the captain.", [{ field: "story.role", value: "the captain", quote: "Mara is the captain." }]);
+    await dismissOnlyProposal(f, editor, seeded.character.id, "story.role");
+    expect((await editor.detail(f.scope, seeded.character.id)).character.campaignProfile?.story.role).toBe("Guide");
+  });
   it("the Starting Character's authored profile is unchanged after publication", async () => {
     const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const authored = { name: "Mara", profile: characterProfileSchema.parse({ story: { background: "Raised on a farm", role: "farmhand" } }) };
