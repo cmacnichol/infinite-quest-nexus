@@ -3,6 +3,7 @@ import { recordAcceptedTurnCastMentions } from "./campaign-cast-mentions.js";
 import { captureGenerationActivity } from "./generation-activity.js";
 import { STORY_CONTEXT_BUDGET_TOKEN_VALUES } from "../../contracts/src/story-settings.js";
 import { applyCastBoundaryChange } from "./campaign-cast-lifecycle.js";
+import { ensureStartingCharacterCastRow } from "./campaign-cast-repository.js";
 import { enqueueCastDiscoveryWithClient, type CastDiscoveryExecution } from "./campaign-cast-job-repository.js";
 import { assertContinuityReviewCommit, assertGenerationReviewAcceptance, bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, type ContinuityReviewCheckpoint } from "../../application/src/memory/continuity-review-checkpoint.js";
 import { generationReviewCheckpointSchema, generationReviewFindingsHash, type GenerationReviewCheckpoint } from "../../application/src/generation/review-checkpoint.js";
@@ -1703,10 +1704,14 @@ async function commitAcceptedTurn(
       [job.replacement_turn_id, job.campaign_id, job.owner_user_id]
     );
   }
+  // R1b: the Point-of-View Character is always the Starting Character. Creating its cast row here covers
+  // campaigns imported without one and keeps the commit self-sufficient.
+  const povCharacterId = await ensureStartingCharacterCastRow(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id });
   const turnResult = await client.query<{ id: string }>(
     `INSERT INTO turns (owner_user_id, campaign_id, turn_number, action, input_mode, input_mode_source, narration, choices,
-       custom_action_suggestion, image_prompt, mechanics_private, state_snapshot_private, model_metadata, generation_policy)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+       custom_action_suggestion, image_prompt, mechanics_private, state_snapshot_private, model_metadata, generation_policy,
+       pov_character_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
     [job.owner_user_id, job.campaign_id, job.expected_turn_number, job.action,
       job.resolved_input_mode, job.input_mode_source, story.narration, json(story.choices),
       story.custom_action_suggestion, story.image_prompt, json(mechanicsPrivate),
@@ -1741,10 +1746,15 @@ async function commitAcceptedTurn(
         contextDiagnostics: input.contextDiagnostics,
         chronicleRetrieval,
         ...(reviewAcceptanceAudit ? { reviewAcceptance: reviewAcceptanceAudit } : {})
-      }), job.generation_policy === null ? null : json(job.generation_policy)]
+      }), job.generation_policy === null ? null : json(job.generation_policy), povCharacterId]
   );
   const turnId = turnResult.rows[0]?.id;
   if (!turnId) throw new Error("Story turn insert did not return an ID.");
+  // ADR 0046: an R0 node may have accepted turns after a binary rollback, so fill every earlier null.
+  await client.query(
+    "UPDATE turns SET pov_character_id=$1 WHERE campaign_id=$2 AND owner_user_id=$3 AND pov_character_id IS NULL",
+    [povCharacterId, job.campaign_id, job.owner_user_id]
+  );
   await collaborators.attributeGenerationCostsToTurn(
     client,
     job.owner_user_id,
