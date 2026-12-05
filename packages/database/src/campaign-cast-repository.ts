@@ -689,7 +689,7 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
   // The Starting Character holds evidence, and State Edits on its situation fields only; its stable fields stay with the campaign profile.
   // Retract and restore carry no field: observationDecision admits them for situation-field observations only.
   await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention"
-    || command.kind === "retract_observation" || command.kind === "restore_observation"
+    || command.kind === "retract_observation" || command.kind === "restore_observation" || command.kind === "detach"
     || (command.kind === "override" || command.kind === "clear_override") && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
   // Seed and authored-profile writes require the dedicated fenced workflow (3E).
   // Until that workflow is installed, generic batch callers cannot create authority.
@@ -1517,7 +1517,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
         const person = current.characters.find((item) => item.id === characterId);
         if (!person) throw new CampaignCastError("cast_not_found");
-        if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
+        // The Starting Character may undo an Automatic match: its only attachment kind, checked below against the target event.
         if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
         const target = (await client.query("SELECT attachment,payload FROM campaign_cast_events WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3", [eventId, scope.campaignId, scope.ownerUserId])).rows[0];
         // Merge choices depend on the target's seed, so the merge must be undone first.

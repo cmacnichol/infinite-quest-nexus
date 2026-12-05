@@ -140,6 +140,32 @@ describe("Starting Character cast archive readers", () => {
     expect((await destination.repo.detail(destination.scope, destination.protagonistId)).observations).toEqual([]);
   });
 
+  it("detaches an Automatic match from the Starting Character", async () => {
+    const f = await fixture();
+    const { attachmentEventId } = await publishAutomaticMatch(f);
+    const campaignProfile = async () => (await pool.query("SELECT character_profile,character_profile_revision FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0];
+    const profileBefore = await campaignProfile();
+    const before = await f.repo.detail(f.scope, f.protagonistId);
+    expect(before.observations.map(item => item.value)).toEqual(["a red coat"]);
+    const editing = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const state = await f.repo.current(f.scope);
+    const result = await editing.detachAttachment(f.scope, f.protagonistId, attachmentEventId, { idempotencyKey: `detach-${randomUUID()}`,
+      expectedCastRevision: state.revision, expectedBoundary: f.boundary, expectedCharacterRevision: before.character.revision });
+    expect(result.detachedEventId).toBe(attachmentEventId);
+    const detail = await f.repo.detail(f.scope, f.protagonistId);
+    expect(detail.observations).toEqual([]);
+    expect(detail.autoMatches).toEqual([]);
+    expect(detail.character.profile["state.clothing"]).toBeUndefined();
+    // The identity returns to review as an identity-only candidate, as for other characters.
+    const candidates = (await pool.query("SELECT proposal FROM campaign_cast_discovery_candidates WHERE campaign_id=$1 AND reason='detached_attachment'", [f.scope.campaignId])).rows;
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].proposal).toMatchObject({ name: "Mara", existingCharacterId: null, observations: [] });
+    // The Starting Character's campaign profile and its revision are untouched.
+    expect(await campaignProfile()).toEqual(profileBefore);
+    const { payload } = await roundTrip(f);
+    expect(payload.formatVersion).toBe(7);
+  });
+
   /** A lasting story change for the Starting Character, published through discovery, is held as a Profile Edit Proposal. */
   async function publishProposal(f: Fixture, turnIndex: number, field: string, value: string) {
     const quote = f.texts[turnIndex]!;
