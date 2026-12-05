@@ -988,11 +988,16 @@ describe("durable cast discovery", () => {
     const inbox = await editor.candidates(f.scope, {});
     await editor.resolveCandidate(f.scope, id, { action: "attach", characterId: protagonist.id, expectedCastRevision: inbox.revision, expectedBoundary: inbox.boundary, idempotencyKey: "attach-lasting" });
     expect((await editor.detail(f.scope, protagonist.id)).observations.map(item => [item.field, item.value])).toEqual([["state.location", "the garden"]]);
-    const row = (await pool.query("SELECT status,resolution_receipt FROM campaign_cast_discovery_candidates WHERE id=$1", [id])).rows[0];
-    expect(row.status).toBe("pending");
-    expect(row.resolution_receipt.result.pendingObservations).toEqual([{ index: 1, reason: "profile_edit_proposal" }]);
+    expect((await pool.query("SELECT status,resolution_receipt FROM campaign_cast_discovery_candidates WHERE id=$1", [id])).rows[0])
+      .toMatchObject({ status: "resolved", resolution_receipt: { result: { pendingObservations: [] } } });
+    const proposals = (await pool.query("SELECT id,status,reason,proposal,resolution_receipt FROM campaign_cast_discovery_candidates WHERE campaign_id=$1 AND id<>$2", [f.scope.campaignId, id])).rows;
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({ status: "pending", reason: "profile_edit_proposal", proposal: { existingCharacterId: protagonist.id, observations: [{ field: "story.background", value: "born a noble" }] } });
+    expect(proposals[0].resolution_receipt.result).toMatchObject({ character: { id: protagonist.id }, observationIds: [], pendingObservations: [{ index: 0, reason: "profile_edit_proposal" }] });
     const review = await editor.candidates(f.scope, { view: "review" });
-    expect(review.candidates.find(item => item.id === id)?.details).toMatchObject([{ observationIndex: 1, field: "story.background", reason: "profile_edit_proposal", allowedActions: ["dismiss", "confirm"] }]);
+    expect(review.candidates.map(item => item.id)).toEqual([proposals[0].id]);
+    expect(review.candidates[0]).toMatchObject({ reason: "profile_edit_proposal", resolvedCharacterId: protagonist.id,
+      details: [{ observationIndex: 0, field: "story.background", reason: "profile_edit_proposal", allowedActions: ["dismiss", "confirm"] }] });
     expect((await pool.query("SELECT character_profile FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0].character_profile).toEqual(authored);
   });
   it("seeding a Starting Cast Character from identity review proposes its lasting change instead of observing it", async () => {
@@ -1010,12 +1015,14 @@ describe("durable cast discovery", () => {
       JSON.stringify([{ field: "story.role", value: "captain", mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote: "Mara is the captain." }])]);
     const resolved = await editor.resolveCandidate(f.scope, candidate.id, { action: "create", expectedCastRevision: pending.revision, expectedBoundary: pending.boundary, idempotencyKey: "seed-review-lasting" });
     expect(resolved.character.originProfile?.entityId).toBe("mara");
-    expect(resolved.pendingObservations).toEqual([{ index: 1, reason: "profile_edit_proposal" }]);
+    expect(resolved.pendingObservations).toEqual([]);
     const detail = await editor.detail(f.scope, resolved.character.id);
     expect(detail.observations.map(item => item.field)).toEqual(["appearance.description"]);
     expect(detail.character.campaignProfile?.story.role).toBe("Guide");
-    expect((await editor.candidates(f.scope, { view: "review" })).candidates.find(item => item.id === candidate.id)?.details)
-      .toMatchObject([{ observationIndex: 1, field: "story.role", value: "captain", reason: "profile_edit_proposal", allowedActions: ["dismiss", "confirm"] }]);
+    const review = await editor.candidates(f.scope, { view: "review" });
+    expect(review.candidates).toHaveLength(1);
+    expect(review.candidates[0]).toMatchObject({ reason: "profile_edit_proposal", resolvedCharacterId: resolved.character.id,
+      details: [{ observationIndex: 0, field: "story.role", value: "captain", reason: "profile_edit_proposal", allowedActions: ["dismiss", "confirm"] }] });
   });
   it("does not propose a Starting Character value equal to the profile it inherits from the snapshot", async () => {
     const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });

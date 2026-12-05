@@ -7,9 +7,9 @@ import { writeStartingCharacterProfile } from "./campaign-transfer-character-rep
 import { randomUUID } from "node:crypto";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
-import { castFieldSchema, castScopeSchema, type CastScope, type CastEvidence } from "../../contracts/src/campaign-cast.js";
-import { castCandidateQuerySchema, castCandidateListSchema, castCandidateResolutionSchema, castDiscoverySourceSchema,
-  resolveCastCandidateSchema, type CastCandidateQuery, type ResolveCastCandidate } from "../../contracts/src/campaign-cast-discovery.js";
+import { castFieldSchema, castScopeSchema, type CastCharacter, type CastScope, type CastEvidence } from "../../contracts/src/campaign-cast.js";
+import { castCandidateQuerySchema, castCandidateListSchema, castCandidateResolutionSchema, castDiscoverySourceSchema, castPersistedCandidateSchema,
+  resolveCastCandidateSchema, type CastCandidateQuery, type CastPersistedCandidate, type ResolveCastCandidate } from "../../contracts/src/campaign-cast-discovery.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { buildCastDiscoverySource, canAcceptReviewedCastObservation, resolveCastDiscoveryEvidence } from "../../domain/src/campaign-cast-discovery.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
@@ -19,7 +19,7 @@ import { withTransaction, type DatabasePool } from "./pool.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
 import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, authoredValueForCastField, isProfileEditProposalDetail, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
-import { assertStartingCharacterObservations, createAuthoredObservationSplitter, profileEditProposalPending, readEffectiveStartingProfile } from "./campaign-cast-profile-proposal-split.js";
+import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient, readEffectiveStartingProfile } from "./campaign-cast-profile-proposal-split.js";
 
 const optionalCurrentValue = (value: string | undefined) => value?.trim() ? { currentValue: value } : {};
 
@@ -271,13 +271,22 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         const candidate = { ...validated.candidate, observations: validated.candidate.observations.map((observation, position) => ({ ...observation, index: validatedIndexes[position] as number }))
           .filter(observation => !dismissedIndexes.includes(observation.index)) };
         for (const index of dismissedIndexes) if (!validated.pendingObservations.some(item => item.index === index)) validated.pendingObservations.push({ index, reason: "dismissed" });
-        // A lasting change to an authored character is held as a Profile Edit Proposal, exactly as publication holds it.
+        // A lasting change to an authored character is held as a Profile Edit Proposal, exactly as publication holds it;
+        // only the other observations are recorded on this identity.
         const splitAuthored = createAuthoredObservationSplitter(client, scope);
+        let lasting: CastPersistedCandidate["observations"] = [];
         const observeFor = async (subject: AuthoredSubject | null) => {
           const split = subject ? await splitAuthored(subject, candidate.observations) : { observe: candidate.observations, propose: [] };
           assertStartingCharacterObservations(subject, split.observe);
-          validated.pendingObservations.push(...profileEditProposalPending(split.propose.map(observation => observation.index)));
+          lasting = split.propose.map(observation => row.proposal.observations[observation.index]);
           return split.observe;
+        };
+        const proposeFor = async (character: CastCharacter | undefined) => {
+          if (!character || !lasting.length) return;
+          const { observations: _observations, ...proposal } = castPersistedCandidateSchema.parse(row.proposal);
+          // The identity row keeps its own key; this one is unique per identity candidate and resolves once.
+          await insertProfileEditProposalWithClient(client, { scope, jobId: row.job_id, chunkOrdinal: row.chunk_ordinal, localKey: `review:${id}`,
+            source, proposal, character, revision: cast.revision, boundary: cast.boundary, observations: lasting });
         };
         const evidence = (quote: { paragraphId: string; quote: string }): Extract<CastEvidence, { kind: "turn" }> => ({ kind: "turn",
           turnId: source.turnId, turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash, ...quote });
@@ -320,6 +329,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
                     evidence: evidence({ paragraphId: observation.paragraphId, quote: observation.quote }), supersedesObservationId: null }))
                 ] });
               cast = await initializeCastWithClient(client, scope);
+              await proposeFor(cast.characters.find(person => person.id === characterId));
               const result = castCandidateResolutionSchema.parse({ candidateId: id, character: cast.characters.find(person => person.id === characterId),
                 revision: cast.revision, boundary: cast.boundary, observationIds: receipt.observationIds, pendingObservations: validated.pendingObservations });
               await client.query("UPDATE campaign_cast_discovery_candidates SET status=$3,resolution_receipt=$2 WHERE id=$1 AND campaign_id=$4 AND owner_user_id=$5",
@@ -342,6 +352,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
             evidence: evidence({ paragraphId: observation.paragraphId, quote: observation.quote }), supersedesObservationId: null }))
         ] }, { suppressRetractedFacts: true });
         cast = await initializeCastWithClient(client, scope);
+        await proposeFor(cast.characters.find(person => person.id === characterId));
         const result = castCandidateResolutionSchema.parse({ candidateId: id, character: cast.characters.find((person) => person.id === characterId),
           revision: cast.revision, boundary: cast.boundary, observationIds: receipt.observationIds, pendingObservations: validated.pendingObservations });
         await client.query("UPDATE campaign_cast_discovery_candidates SET status=$3,resolution_receipt=$2 WHERE id=$1 AND campaign_id=$4 AND owner_user_id=$5",
