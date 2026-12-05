@@ -185,8 +185,11 @@ function secondPersonAttributes(sentence: string, value: string) {
   const predicates = "(?:have|had|are|were|wear|wore|want|wanted|seek|sought|speak|spoke|look|looked|work as|worked as|serve as|served as|stand at|stood at|sit at|sat at|live in|lived in|arrive at|arrived at)";
   return new RegExp(`^[\\s"“‘'(]*(?:[^,]*,\\s*)?you\\s+${predicates}\\s+(?:(?:a|an|the)\\s+)?${escaped}(?:$|[^\\p{L}\\p{N}])`, "u").test(normalizeEntityTerm(sentence));
 }
-/** Quotation marks, a speech verb, or an opening curly single quote (‘) mark dialogue on the "you" path. */
-const secondPersonDialogue = (sentence: string) => speech.test(sentence) || /‘/u.test(sentence);
+/** A straight single quote opens a quotation at the start of the text or after whitespace or an
+ * opening bracket, when a letter follows; inside a word ("Mara's", "don't") it is an apostrophe. */
+const straightSingleOpener = /(?<=^|[\s([{"“‘])'(?=\p{L})/gu;
+/** Quotation marks, a speech verb, or an opening single quote (‘ or a straight opener) mark dialogue on the "you" path. */
+const secondPersonDialogue = (sentence: string) => speech.test(sentence) || /‘/u.test(sentence) || new RegExp(straightSingleOpener.source, "u").test(sentence);
 /** Every paragraph sentence that holds part of any occurrence of the quote. A sentence that opens
  * inside a quotation is dialogue even without its own quotation mark, so it carries the mark that opened it. */
 function sentencesHolding(paragraph: string, quote: string) {
@@ -194,9 +197,10 @@ function sentencesHolding(paragraph: string, quote: string) {
   const count = (text: string, mark: RegExp) => text.match(mark)?.length ?? 0;
   const insideQuotation = (offset: number) => {
     const before = paragraph.slice(0, offset);
-    // A ’ followed by a letter is an apostrophe ("don’t", "Mara’s"), not a closing quotation mark.
+    // A ’ or ' followed by a letter is an apostrophe ("don’t", "Mara's"), not a closing quotation mark.
     return count(before, /"/gu) % 2 === 1 || count(before, /“/gu) > count(before, /”/gu)
-      || count(before, /‘/gu) > count(before, /’(?![\p{L}\p{N}])/gu);
+      || count(before, /‘/gu) > count(before, /’(?![\p{L}\p{N}])/gu)
+      || count(before, straightSingleOpener) > count(before, /(?<!^|[\s([{"“‘])'(?![\p{L}\p{N}])/gu);
   };
   for (let start = paragraph.indexOf(quote); start >= 0; start = paragraph.indexOf(quote, start + 1)) {
     const end = start + quote.length;
@@ -282,7 +286,13 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const confirmedIdentity = explicitIdentity && candidate.observations.length === 0;
     const confirmedAttachment = confirmedIdentity && candidate.existingCharacterId !== null;
     const pointOfView = !!input.pointOfViewCharacterId && candidate.existingCharacterId === input.pointOfViewCharacterId;
-    const secondPersonIdentity = pointOfView && candidate.identityEvidence.some(evidence => secondPersonNarration(paragraphs.get(evidence.paragraphId), evidence.quote));
+    // "You" vouches only for a candidate that names the Point-of-View Character: every name and alias is
+    // "you" or one of that character's names, aliases or historical names. Another name keeps the named guards.
+    const pointOfViewNames = new Set(pointOfView ? [known.get(input.pointOfViewCharacterId!)!.name, ...known.get(input.pointOfViewCharacterId!)!.aliases,
+      ...(input.historicalNames ?? []).filter(item => item.characterId === input.pointOfViewCharacterId).map(item => item.name)].map(normalizeEntityTerm) : []);
+    const secondPersonIdentity = pointOfView
+      && [candidate.name, ...candidate.aliases].map(normalizeEntityTerm).every(term => term === "you" || pointOfViewNames.has(term))
+      && candidate.identityEvidence.some(evidence => secondPersonNarration(paragraphs.get(evidence.paragraphId), evidence.quote));
     if ((!confirmedIdentity && !secondPersonIdentity && !contains(identityText, candidate.name))
       || (!confirmedAttachment && candidate.aliases.some((alias) => !contains(identityText, alias)))) { hold("identity_not_supported"); continue; }
     if (!confirmedAttachment && candidate.aliases.some((alias) => !explicitlyLinksAlias(identityText, candidate.name, alias))) { hold("alias_not_supported"); continue; }
@@ -315,7 +325,9 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     for (const observation of candidate.observations) {
       const context = paragraphs.get(observation.paragraphId)!;
       if (!contains(observation.quote, observation.value) || !fieldCues[observation.field].test(observation.quote)) invalid = "unsupported_field";
-      const named = directlyAttributes(observation.quote, [candidate.name, ...candidate.aliases], observation.value);
+      // On a "you" identity, named attribution may use only the Point-of-View Character's own names.
+      const attributionNames = [candidate.name, ...candidate.aliases].filter(term => !secondPersonIdentity || pointOfViewNames.has(normalizeEntityTerm(term)));
+      const named = directlyAttributes(observation.quote, attributionNames, observation.value);
       const secondPerson = !named && pointOfView && observation.mode === "fact"
         && sentenceSpans(observation.quote).some(sentence => secondPersonAttributes(sentence.text, observation.value));
       if (!named && !secondPerson) invalid = "unsupported_subject";
