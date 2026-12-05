@@ -125,6 +125,31 @@ describe("Starting Character cast archive readers", () => {
     expect(await profile()).toBe("market");
   });
 
+  it("exports and re-imports a live Starting Character retraction and its restore", async () => {
+    const f = await fixture(), editing = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const observe = (index: number, value: string): CastCommand => ({ kind: "observe", characterId: f.protagonistId, field: "state.location", value,
+      mode: "fact", speakerCharacterId: null, evidence: f.evidence(index), supersedesObservationId: null });
+    await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: "harbor", commands: [observe(1, "harbor")] });
+    const observationId = (await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: "market", commands: [observe(2, "market")] })).observationIds[0]!;
+    const location = async (target: Fixture) => (await target.repo.detail(target.scope, target.protagonistId)).character.profile["state.location"];
+    const detail = await editing.detail(f.scope, f.protagonistId);
+    const retraction = await editing.applyObservationDecision(f.scope, f.protagonistId, observationId, { action: "retract", expectedCastRevision: detail.revision,
+      expectedCharacterRevision: detail.character.revision, expectedBoundary: f.boundary, idempotencyKey: randomUUID() });
+    expect(await location(f)).toBe("harbor");
+    const retracted = await roundTrip(f);
+    expect(retracted.payload.formatVersion).toBe(7);
+    expect(retracted.payload.events.flatMap(event => event.commands).some(item => item.command.kind === "retract_observation")).toBe(true);
+    expect(await location(retracted.destination)).toBe("harbor");
+    await editing.applyObservationDecision(f.scope, f.protagonistId, observationId, { action: "restore", retractionEventId: retraction.decisionEventId,
+      expectedCastRevision: retraction.revision, expectedCharacterRevision: retraction.character.revision, expectedBoundary: f.boundary, idempotencyKey: randomUUID() });
+    expect(await location(f)).toBe("market");
+    const restored = await roundTrip(f);
+    expect(restored.payload.formatVersion).toBe(7);
+    expect(restored.payload.events.flatMap(event => event.commands).some(item => item.command.kind === "restore_observation")).toBe(true);
+    expect(await location(restored.destination)).toBe("market");
+    expect((await restored.destination.repo.detail(restored.destination.scope, restored.destination.protagonistId)).character.profile["story.role"]).toBe("courier");
+  });
+
   it("projects a detached Automatic match without its observations", async () => {
     const f = await fixture();
     const { attachmentEventId, observationIds } = await publishAutomaticMatch(f);
@@ -138,6 +163,36 @@ describe("Starting Character cast archive readers", () => {
     const { payload, destination } = await roundTrip(f);
     expect(payload.formatVersion).toBe(7);
     expect((await destination.repo.detail(destination.scope, destination.protagonistId)).observations).toEqual([]);
+  });
+
+  it("detaches an Automatic match from the Starting Character", async () => {
+    const f = await fixture();
+    const { attachmentEventId } = await publishAutomaticMatch(f);
+    const campaignProfile = async () => (await pool.query("SELECT character_profile,character_profile_revision FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0];
+    const profileBefore = await campaignProfile();
+    const before = await f.repo.detail(f.scope, f.protagonistId);
+    expect(before.observations.map(item => item.value)).toEqual(["a red coat"]);
+    const editing = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    // detachAttachment is the only admission for a detach: the generic batch port refuses it.
+    await expect(editing.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: `generic-detach-${randomUUID()}`,
+      commands: [{ kind: "detach", characterId: f.protagonistId, eventId: attachmentEventId }] })).rejects.toThrow(/dedicated workflow/);
+    expect((await f.repo.detail(f.scope, f.protagonistId)).observations.map(item => item.value)).toEqual(["a red coat"]);
+    const state = await f.repo.current(f.scope);
+    const result = await editing.detachAttachment(f.scope, f.protagonistId, attachmentEventId, { idempotencyKey: `detach-${randomUUID()}`,
+      expectedCastRevision: state.revision, expectedBoundary: f.boundary, expectedCharacterRevision: before.character.revision });
+    expect(result.detachedEventId).toBe(attachmentEventId);
+    const detail = await f.repo.detail(f.scope, f.protagonistId);
+    expect(detail.observations).toEqual([]);
+    expect(detail.autoMatches).toEqual([]);
+    expect(detail.character.profile["state.clothing"]).toBeUndefined();
+    // The identity returns to review as an identity-only candidate, as for other characters.
+    const candidates = (await pool.query("SELECT proposal FROM campaign_cast_discovery_candidates WHERE campaign_id=$1 AND reason='detached_attachment'", [f.scope.campaignId])).rows;
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].proposal).toMatchObject({ name: "Mara", existingCharacterId: null, observations: [] });
+    // The Starting Character's campaign profile and its revision are untouched.
+    expect(await campaignProfile()).toEqual(profileBefore);
+    const { payload } = await roundTrip(f);
+    expect(payload.formatVersion).toBe(7);
   });
 
   /** A lasting story change for the Starting Character, published through discovery, is held as a Profile Edit Proposal. */

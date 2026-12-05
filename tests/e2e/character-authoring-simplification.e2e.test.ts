@@ -16,7 +16,8 @@ for (const width of [1440, 390]) {
     await page.locator("#characterName").fill("Mira");
     await page.locator("#characterRole").fill("Guide");
     await page.locator("#saveCharacter").click();
-    await expect(page.getByRole("button", { name: "Edit Mira", exact: true })).toContainText("Playable · Guide");
+    // The list a card sits in names its use (Phase 4a), so the card detail starts with the authored role.
+    await expect(page.locator("#playableCharacterRoster").getByRole("button", { name: "Edit Mira", exact: true })).toContainText("Guide · ");
     await page.screenshot({ path: screenshots ? `${screenshots}/roster-role-${width}.png` : info.outputPath("roster-role.png") });
   });
 

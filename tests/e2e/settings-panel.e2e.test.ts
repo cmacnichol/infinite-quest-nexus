@@ -231,15 +231,16 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     const fixture = await api(page);
     await page.goto(`${base}/app/settings?section=characters`);
-    await page.getByRole("checkbox", { name: "Character editing", exact: true }).check();
+    // Editing and presets are on by default (tracking R1d), so only merging and context without discovery change.
+    await expect(page.getByRole("checkbox", { name: "Character editing", exact: true })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Character presets", exact: true })).toBeChecked();
     await page.getByRole("checkbox", { name: "Character merging", exact: true }).check();
-    await page.getByRole("checkbox", { name: "Character presets", exact: true }).check();
     await page.getByRole("checkbox", { name: "Character context without discovery", exact: true }).check();
     await page.getByRole("textbox", { name: "Reason for this change" }).fill("Enable character options");
     await page.getByRole("button", { name: "Save section", exact: true }).click();
     await expect(page.getByRole("status")).toHaveText("Saved — restart required");
     expect(fixture.patches()).toBe(1);
-    expect(fixture.lastChanges()).toMatchObject({ castEditingEnabled: true, castLifecycleEnabled: true, castPresetsEnabled: true, castContextWithoutDiscoveryEnabled: true });
+    expect(fixture.lastChanges()).toEqual({ castLifecycleEnabled: true, castContextWithoutDiscoveryEnabled: true });
     await page.screenshot({ path: `test-results/review-assets/settings-panel/${mode}-character-options-${width}.png`, fullPage: true });
   });
 }

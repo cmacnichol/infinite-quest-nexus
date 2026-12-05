@@ -203,6 +203,33 @@ integration("Starting Character lifecycle and identity refusals", () => {
       expect(after.profile["state.location"]).toBe("the square");
       expect(after.fieldSources?.["state.location"]).toBe("observation");
     });
+    it("undoes a Starting Character State Edit with clearOverrides when there was no earlier edit, and with the prior value otherwise", async () => {
+      const f = await fixture(), hero = await f.protagonist();
+      const before = (await f.find(hero.id)).fieldSources?.["state.location"];
+      await f.patch(hero.id, { setOverrides: { "state.location": "the harbor" } });
+      const undone = await f.patch(hero.id, { clearOverrides: ["state.location"] });
+      expect(undone.character.fieldSources?.["state.location"]).toBe(before);
+      expect(undone.character.fieldSources?.["state.location"]).not.toBe("override");
+      // An edit over a story Observation: clearing it brings back the Observation's value and source.
+      const narration = "Corin waits at the harbor.";
+      await f.repo.applyBatch(f.scope, { boundary: (await f.latest()).boundary, idempotencyKey: randomUUID(), commands: [{ kind: "observe", characterId: hero.id, field: "state.condition", value: "tired",
+        mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
+        evidence: { kind: "turn", turnId: (await pool.query("SELECT id FROM turns WHERE campaign_id=$1 AND turn_number=1", [f.campaignId])).rows[0].id, turnNumber: 1, narrationRevision: 0, sourceHash: sha256(narration), paragraphId: "p1", quote: narration } }] });
+      const observed = await f.find(hero.id);
+      expect([observed.profile["state.condition"], observed.fieldSources?.["state.condition"]]).toEqual(["tired", "observation"]);
+      await f.patch(hero.id, { setOverrides: { "state.condition": "winded" } });
+      const cleared = await f.patch(hero.id, { clearOverrides: ["state.condition"] });
+      expect([cleared.character.profile["state.condition"], cleared.character.fieldSources?.["state.condition"]]).toEqual(["tired", "observation"]);
+      // An edit over an earlier edit: undo writes the earlier value back, and the field shows that value again.
+      await f.patch(hero.id, { setOverrides: { "state.condition": "winded" } });
+      const prior = await f.find(hero.id);
+      const changed = await f.patch(hero.id, { setOverrides: { "state.condition": "rested" } });
+      expect(changed.character.profile["state.condition"]).toBe("rested");
+      const restored = await f.patch(hero.id, { setOverrides: { "state.condition": prior.profile["state.condition"] } });
+      expect(restored.character.profile["state.condition"]).toBe("winded");
+      expect([restored.character.profile["state.condition"], restored.character.fieldSources?.["state.condition"]])
+        .toEqual([prior.profile["state.condition"], prior.fieldSources?.["state.condition"]]);
+    });
     it("a Starting Character State Edit on story.background is refused with cast_protagonist_read_only and stores nothing", async () => {
       const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
       await expect(f.patch(hero.id, { setOverrides: { "story.background": "Orphan" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });

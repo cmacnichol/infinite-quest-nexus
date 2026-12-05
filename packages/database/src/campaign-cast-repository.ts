@@ -687,7 +687,10 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
     return;
   }
   // The Starting Character holds evidence, and State Edits on its situation fields only; its stable fields stay with the campaign profile.
+  // Retract, restore and detach pass here because each is gated by its dedicated workflow, and applyCastBatchWithClient refuses all three:
+  // observationDecision admits retract and restore for situation-field observations only; detachAttachment admits a detach of its Automatic match only.
   await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention"
+    || command.kind === "retract_observation" || command.kind === "restore_observation" || command.kind === "detach"
     || (command.kind === "override" || command.kind === "clear_override") && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
   // Seed and authored-profile writes require the dedicated fenced workflow (3E).
   // Until that workflow is installed, generic batch callers cannot create authority.
@@ -824,7 +827,7 @@ export async function retractedDiscoveryFactFilterWithClient(client: DatabaseCli
 export async function applyCastBatchWithClient(client: DatabaseClient, rawScope: CastScope, rawBatch: CastBatch,
   options: { suppressRetractedFacts?: boolean; deferMetadataRefresh?: boolean; attachment?: { characterId: string; basis: "unique_name" | "unique_world_name"; sourceRanges: import("../../contracts/src/campaign-cast.js").CastSourceRange[] } } = {}): Promise<CastBatchReceipt> {
   const scope = castScopeSchema.parse(rawScope), batch = castBatchSchema.parse(rawBatch);
-  if (batch.commands.some(command => ["merge", "unmerge", "remove", "restore", "retract_observation", "restore_observation"].includes(command.kind)
+  if (batch.commands.some(command => ["merge", "unmerge", "remove", "restore", "retract_observation", "restore_observation", "detach"].includes(command.kind)
     || command.kind === "identity" && command.aliasChanges)) throw new Error("Lifecycle cast writes require the dedicated workflow.");
   // Readers before writers: this release projects these commands but never writes them.
   if (batch.commands.some(command => ["set_point_of_view_eligible", "learn_alias", "forget_alias"].includes(command.kind))) throw new Error("Point-of-View and Learned alias cast writes are not available.");
@@ -1259,10 +1262,12 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       if (!person) throw new CampaignCastError("cast_not_found");
       if (person.removed) throw new CampaignCastError("cast_character_removed");
       if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
-      if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
-      if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
       const detail = projected.details.find(item => item.characterId === id)!;
       const source = detail.observations.find(item => item.id === observationId);
+      // The Starting Character accepts retract and restore only on its situation fields; every other field stays with the profile authority.
+      // An unknown or detached observation falls through to cast_invalid_request below, as for every other origin.
+      if (person.origin.kind === "protagonist" && source && !(CAST_POV_SITUATION_FIELDS as readonly string[]).includes(source.field)) throw new CampaignCastError("cast_protagonist_read_only");
+      if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
       if (!source || source.mode !== "fact" || source.evidence.kind !== "turn") throw new CampaignCastError("cast_invalid_request");
       if (isSeededFixedCandidateHidden(person.campaignProfile && characterProfileSchema.parse(person.campaignProfile), source.field) || person.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(source.field)) throw new CampaignCastError("cast_fixed_field_override");
       const activeEvent = activeRetractionEvents(projected.journal.filter(event => event.effective_turn_number <= request.expectedBoundary.turnNumber)).get(observationId);
@@ -1514,7 +1519,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
         const person = current.characters.find((item) => item.id === characterId);
         if (!person) throw new CampaignCastError("cast_not_found");
-        if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
+        // The Starting Character may undo an Automatic match: its only attachment kind, checked below against the target event.
         if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
         const target = (await client.query("SELECT attachment,payload FROM campaign_cast_events WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3", [eventId, scope.campaignId, scope.ownerUserId])).rows[0];
         // Merge choices depend on the target's seed, so the merge must be undone first.
@@ -1738,7 +1743,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const observationDecisionStatus: NonNullable<CastDetail["observationDecisionStatus"]> = history.map(item => {
           const retractionEventId = activeRetractions.get(item.id) ?? null;
           const reason = !currentIds.has(item.id) ? "source_invalid" : character.removed ? "removed" : character.mergedIntoCharacterId ? "merged"
-            : character.origin.kind === "protagonist" ? "protagonist" : isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), item.field) || character.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(item.field) ? "fixed_field" : item.mode !== "fact" || item.evidence.kind !== "turn" ? "not_turn_fact" : null;
+            // The Starting Character's situation facts take the same status as other origins' facts; observationDecision accepts retract and restore on them.
+            : character.origin.kind === "protagonist" && !(CAST_POV_SITUATION_FIELDS as readonly string[]).includes(item.field) ? "protagonist" : isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), item.field) || character.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(item.field) ? "fixed_field" : item.mode !== "fact" || item.evidence.kind !== "turn" ? "not_turn_fact" : null;
           return { observationId: item.id, state: reason ? "read_only" : retractionEventId ? "retracted" : "eligible", retractionEventId, reason };
         });
         const unresolvedCandidateIds = (await currentCastReviewCandidates(client, scope, value)).filter(item => item.characterId === id).map(item => item.id);
