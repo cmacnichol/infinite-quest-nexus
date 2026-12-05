@@ -4,6 +4,7 @@ import {
   playableCharacterSchema,
   type CampaignCreateRequest,
   type CampaignTurnControlStyle,
+  type CharacterTrackingSetting,
   type HistoricalCampaignTurnControlStyle
 } from "@infinite-quest/contracts";
 
@@ -13,6 +14,7 @@ export type CampaignCreationDraft = {
   title: string;
   selectedCharacterId: string | null;
   turnControlStyle: CampaignTurnControlStyle;
+  characterTracking: CharacterTrackingSetting;
   startAfterCreate: boolean;
   startingCast?: { characterId: string; alwaysInContext: boolean }[];
 };
@@ -48,6 +50,7 @@ export function createCampaignCreationDraft(input: {
     title: "",
     selectedCharacterId,
     turnControlStyle: normalizeHistoricalDefaultTurnControlStyle(input.userSettings?.defaultTurnControlStyle),
+    characterTracking: "track_and_use",
     startAfterCreate: true
   };
 }
@@ -62,6 +65,7 @@ export function buildCampaignCreateRequest(draft: CampaignCreationDraft): Campai
     title: draft.title,
     selectedCharacterId: draft.selectedCharacterId,
     turnControlStyle: draft.turnControlStyle,
+    characterTracking: draft.characterTracking,
     ...(draft.startingCast?.length ? { startingCast: draft.startingCast } : {})
   });
 }
