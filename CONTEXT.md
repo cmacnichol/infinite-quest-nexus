@@ -138,6 +138,9 @@ _Avoid_: Override, current-state correction
 The user's ruling that one Observation is wrong, so it stops contributing to the character's profile while remaining in history.
 _Avoid_: Delete fact, dismissal (reserved for pending review proposals)
 
+**Profile Edit Proposal**:
+A lasting change the story reported for a character with an authored profile, held for review. Applying it saves through that character's profile; dismissing it leaves the profile unchanged.
+
 **Character tracking**:
 Recording Observations and mentions of Cast members from accepted narration so their profiles stay current. It is fiction-only and applies in both Play Modes.
 _Avoid_: Trackers, cast discovery (in user-facing prose)

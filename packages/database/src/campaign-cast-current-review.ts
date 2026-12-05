@@ -1,5 +1,6 @@
 import { type CastScope, type CastSnapshot } from "../../contracts/src/campaign-cast.js";
 import { isSeededFixedCandidateHidden } from "../../domain/src/campaign-cast.js";
+import { isProfileEditProposalDetail } from "../../domain/src/campaign-cast-profile-proposals.js";
 import { characterProfileSchema } from "../../contracts/src/world-library.js";
 import { readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
@@ -26,8 +27,8 @@ export async function currentCastReviewCandidates(client: DatabaseClient | Datab
     const originalId = row.resolution_receipt?.result?.character?.id ?? row.proposal?.existingCharacterId;
     const original = snapshot.characters.find(person => person.id === originalId);
     const person = snapshot.characters.find(item => item.id === (original?.mergedIntoCharacterId ?? original?.id));
-    const pending = (row.pending_indexes as number[]).filter(index => !isReviewDismissed(active, row.source, { kind: "detail", proposal: row.proposal, observation: row.proposal.observations[index] }) && !isSeededFixedCandidateHidden(
-      person?.campaignProfile && characterProfileSchema.parse(person.campaignProfile), row.proposal.observations[index].field));
+    const pending = (row.pending_indexes as number[]).filter(index => !isReviewDismissed(active, row.source, { kind: "detail", proposal: row.proposal, observation: row.proposal.observations[index] }) && (isProfileEditProposalDetail(row.resolution_receipt, index) || !isSeededFixedCandidateHidden(
+      person?.campaignProfile && characterProfileSchema.parse(person.campaignProfile), row.proposal.observations[index].field)));
     if (person?.removed || row.resolution_receipt && !pending.length) return [];
     return [{ id: row.id as string, characterId: person?.id as string | undefined }];
   });

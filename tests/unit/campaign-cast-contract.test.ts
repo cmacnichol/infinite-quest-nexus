@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { castAuthoredValuesSchema, castBoundarySchema, castCharacterSchema, castEvidenceSchema, castObservationSchema, castProfileSchema, castScopeSchema, castCommandSchema, castDetailProfileSchema, castOverrideProfileSchema, castOverrideSchema, editCastCharacterSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS, castArchiveNeedsV7 } from "../../packages/contracts/src/campaign-cast.js";
+import { castAuthoredValuesSchema, castBoundarySchema, castCharacterSchema, castEvidenceSchema, castObservationSchema, castProfileSchema, castScopeSchema, castCommandSchema, castDetailProfileSchema, castOverrideProfileSchema, castOverrideSchema, castTrackedFieldSchema, CAST_STATUS_VALUES, editCastCharacterSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS, castArchiveNeedsV7 } from "../../packages/contracts/src/campaign-cast.js";
 import { validateCampaignArchiveCast } from "../../packages/contracts/src/archives.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -204,12 +204,20 @@ describe("cast archive format v6", () => {
     expect(castCommandSchema.safeParse({ kind: "set_automation", characterId: manual }).success).toBe(false);
     expect(castCommandSchema.safeParse({ kind: "set_automation", characterId: manual, autoPhoto: false }).success).toBe(true);
   });
-  it("keeps write schemas on the original fields and reads automation when present", () => {
-    expect(castOverrideProfileSchema.safeParse({ "appearance.hair": "red" }).success).toBe(false);
-    expect(editCastCharacterSchema.safeParse({ expectedCastRevision: 0, expectedBoundary: { turnNumber: 0, timelineRevision: 0 }, idempotencyKey: "k",
-      expectedCharacterRevision: 0, setOverrides: { "state.status": "dead" } }).success).toBe(false);
-    expect(editCastCharacterSchema.safeParse({ expectedCastRevision: 0, expectedBoundary: { turnNumber: 0, timelineRevision: 0 }, idempotencyKey: "k",
-      expectedCharacterRevision: 0, clearOverrides: ["appearance.hair"] }).success).toBe(false);
+  it("accepts tracked fields in State Edits, validates status values, and reads automation when present", () => {
+    const base = { expectedCastRevision: 0, expectedBoundary: { turnNumber: 0, timelineRevision: 0 }, idempotencyKey: "k", expectedCharacterRevision: 0 };
+    expect(castOverrideProfileSchema.safeParse({ "appearance.hair": "red" }).success).toBe(true);
+    expect(editCastCharacterSchema.safeParse({ ...base, setOverrides: { "state.status": "dead" } }).success).toBe(true);
+    expect(editCastCharacterSchema.safeParse({ ...base, setOverrides: { "appearance.hair": "red", "appearance.eyes": "grey" } }).success).toBe(true);
+    expect(editCastCharacterSchema.safeParse({ ...base, clearOverrides: ["appearance.hair"] }).success).toBe(true);
+    expect(editCastCharacterSchema.safeParse({ ...base, clearOverrides: [...castTrackedFieldSchema.options] }).success).toBe(true);
+    expect(editCastCharacterSchema.safeParse({ ...base, clearOverrides: [...castTrackedFieldSchema.options, "state.location"] }).success).toBe(false);
+    expect(editCastCharacterSchema.safeParse({ ...base, clearOverrides: ["story.nonsense"] }).success).toBe(false);
+    for (const status of CAST_STATUS_VALUES) expect(editCastCharacterSchema.safeParse({ ...base, setOverrides: { "state.status": status } }).success).toBe(true);
+    // An invalid status value is a 400 at the HTTP boundary because the request schema rejects it.
+    expect(editCastCharacterSchema.safeParse({ ...base, setOverrides: { "state.status": "asleep" } }).success).toBe(false);
+    expect(editCastCharacterSchema.safeParse({ ...base, setOverrides: { "state.status": "" } }).success).toBe(false);
+    expect(castOverrideProfileSchema.safeParse({ "state.status": "Dead" }).success).toBe(false);
     expect(castDetailProfileSchema.safeParse({ "state.status": "dead" }).success).toBe(true);
     const character = { id: manual, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 0 };
     expect(castCharacterSchema.parse(character).automation).toBeUndefined();

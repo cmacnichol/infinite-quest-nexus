@@ -1,12 +1,14 @@
-import { castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
+import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
 import type { CastCharacter, CastEvidence, CastScope } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
+import type { AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient } from "./campaign-cast-profile-proposal-split.js";
 import { castDiscoveryCharacterHints, castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { stableStringify } from "../../domain/src/text.js";
 import { randomUUID } from "node:crypto";
-import { playableCharacterSchema } from "../../contracts/src/world-library.js";
+import { characterProfileSchema, playableCharacterSchema } from "../../contracts/src/world-library.js";
 import { readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
 import { applyCastBatchWithClient, initializeCastWithClient, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
@@ -82,9 +84,24 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const activeDismissals = await readActiveReviewDismissals(client, claim.scope, current.characters);
   const characterIds: string[] = [], observationIds: string[] = [];
   let accepted = 0;
+  /** Situation fields and unauthored characters record Observations; lasting changes to an authored profile become proposals. */
+  const splitAuthored = createAuthoredObservationSplitter(client, claim.scope);
+  const subjectFor = (id: string | null | undefined): AuthoredSubject | null => {
+    const person = current.characters.find(item => item.id === id);
+    const target = current.characters.find(item => item.id === person?.mergedIntoCharacterId) ?? person;
+    return target ? { origin: target.origin, campaignProfile: target.campaignProfile ? characterProfileSchema.parse(target.campaignProfile) : undefined } : null;
+  };
   const evidence = (citation: { paragraphId: string; quote: string }): Extract<CastEvidence, { kind: "turn" }> => ({ kind: "turn", turnId: claim.source.turnId,
     turnNumber: claim.source.turnNumber, narrationRevision: claim.source.narrationRevision, sourceHash: claim.source.sourceHash,
     paragraphId: sourceParagraphId(citation.paragraphId), quote: citation.quote });
+  const proposeProfileEdits = async (id: string, candidate: typeof first.accepted[number], proposed: typeof first.accepted[number]["observations"], proposal: Omit<typeof first.accepted[number], "resolvedOrigin" | "identityBasis">) => {
+    if (!proposed.length) return;
+    const person = current.characters.find(item => item.id === id);
+    const target = current.characters.find(item => item.id === person?.mergedIntoCharacterId) ?? person;
+    if (!target) return;
+    await insertProfileEditProposalWithClient(client, { scope: claim.scope, jobId: claim.id, chunkOrdinal: claim.chunkOrdinal, localKey: candidate.localKey,
+      source: claim.source, proposal, character: target, revision: current.revision, boundary: current.boundary, observations: proposed });
+  };
   for (const candidate of first.accepted) {
     const { resolvedOrigin, identityBasis, ...proposal } = candidate;
     const originalProposal = output.characters.find(item => item.localKey === candidate.localKey)!;
@@ -153,15 +170,18 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
         if (decision === "seed") {
           if (sourceRanges.length !== candidate.identityEvidence.length) { unresolved.push({ candidate: proposal, code: "identity_changed" }); continue; }
           characterId = randomUUID();
+          const seedSplit = await splitAuthored({ origin: { kind: "world", worldVersionId: pinned.world_version_id, entityId: entry.id },
+            campaignProfile: entry.profile ?? characterProfileSchema.parse({ unclassifiedNotes: entry.characterText }) }, eligibleObservations);
           const receipt = await seedCampaignCastWithClient(client, claim.scope, { characterId, worldVersionId: pinned.world_version_id, entry, index, boundary: current.boundary,
             idempotencyKey: `${key}:seed`, narrationAlias: candidate.name,
             attachment: { basis: "unique_world_name", sourceRanges }, evidenceCommands: [
               { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
-              ...eligibleObservations.map(observation => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
+              ...seedSplit.observe.map(observation => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
                 mode: observation.mode, speakerCharacterId: observation.speakerCharacterId, evidence: evidence(observation), supersedesObservationId: null }))
             ] });
           characterIds.push(characterId); observationIds.push(...receipt.observationIds); accepted++;
-          current = await initializeCastWithClient(client, claim.scope); continue;
+          current = await initializeCastWithClient(client, claim.scope);
+          await proposeProfileEdits(characterId, candidate, seedSplit.propose, proposal); continue;
         }
       }
     }
@@ -171,14 +191,18 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
       { deferMetadataRefresh: true });
       characterId = receipt.characterIds[0]!; characterIds.push(characterId);
     }
+    const subject = subjectFor(characterId);
+    const split = subject ? await splitAuthored(subject, eligibleObservations) : { observe: eligibleObservations, propose: [] };
+    assertStartingCharacterObservations(subject, split.observe);
     const receipt = await applyCastBatchWithClient(client, claim.scope, { boundary: current.boundary, idempotencyKey: `${key}:observations`, commands: [
       { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
-      ...eligibleObservations.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
+      ...split.observe.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
         mode: observation.mode, speakerCharacterId: observation.speakerCharacterId, evidence: evidence(observation), supersedesObservationId: null }))
     ] }, automatic ? { suppressRetractedFacts: true, attachment: { characterId, basis: identityBasis, sourceRanges } } : { suppressRetractedFacts: true });
     observationIds.push(...receipt.observationIds);
     accepted++;
     current = await initializeCastWithClient(client, claim.scope);
+    await proposeProfileEdits(characterId, candidate, split.propose, proposal);
   }
   // Refresh once using the complete roster, so shared aliases remain ambiguous.
   if (characterIds.length) await refreshCastChronicleMetadata(client, claim.scope, current);

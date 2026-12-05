@@ -66,7 +66,8 @@ export const castDetailProfileSchema = z.partialRecord(castTrackedFieldSchema, z
   for (const [field, value] of Object.entries(profile)) if ((field === "identity.pronouns" || field.startsWith("state.") || field === "appearance.description") && value.length > 2_000)
     context.addIssue({ code: "custom", path: [field], message: "Field exceeds 2,000 characters." });
 });
-export const castOverrideProfileSchema = z.partialRecord(castFieldSchema, z.string().max(20_000)).superRefine((profile, context) => {
+export const castOverrideProfileSchema = z.partialRecord(castTrackedFieldSchema, z.string().max(20_000)).superRefine((profile, context) => {
+  if (profile["state.status"] !== undefined && !isCastStatusValue(profile["state.status"])) context.addIssue({ code: "custom", path: ["state.status"], message: "Invalid character status." });
   for (const [field, value] of Object.entries(profile)) {
     if (field !== "story.goals" && value.length > 2_000) context.addIssue({ code: "custom", path: [field], message: "Override exceeds field limit." });
     if (!value.trim() && (field === "story.goals" || field.startsWith("state."))) context.addIssue({ code: "custom", path: [field], message: "Clear this override instead of saving it empty." });
@@ -121,6 +122,7 @@ export const castAuthoredPathSchema = z.enum([
   "appearance.skinOrComplexion", "appearance.face", "appearance.eyes", "appearance.hair", "appearance.distinguishingFeatures",
   "appearance.clothing", "appearance.equipmentAndAccessories", "appearance.otherVisualDetails", "unclassifiedNotes"
 ]);
+export type CastAuthoredPath = z.infer<typeof castAuthoredPathSchema>;
 // These edits are also accepted from portable archives, independently of the HTTP writer.
 export const castAuthoredValuesSchema = z.partialRecord(castAuthoredPathSchema,
   z.union([z.string().max(200_000), z.array(z.string().min(1).max(2_000)).max(50)])).superRefine((fields, ctx) => {
@@ -164,6 +166,7 @@ export type CastScope = z.infer<typeof castScopeSchema>;
 export type CastBoundary = z.infer<typeof castBoundarySchema>;
 export type CastOrigin = z.infer<typeof castOriginSchema>;
 export type CastField = z.infer<typeof castFieldSchema>;
+export type CastTrackedField = z.infer<typeof castTrackedFieldSchema>;
 export type CastEvidence = z.infer<typeof castEvidenceSchema>;
 export type CastObservation = z.infer<typeof castObservationSchema>;
 export type CastOverride = z.infer<typeof castOverrideSchema>;
@@ -280,7 +283,7 @@ export const createCastCharacterSchema = z.object({ ...castWriteBase, name,
   aliases: z.array(name).max(20), profile: castOverrideProfileSchema }).strict();
 export const editCastCharacterSchema = z.object({ ...castWriteBase,
   expectedCharacterRevision: ordinal, name: name.optional(), aliases: z.array(name).max(20).optional(),
-  setOverrides: castOverrideProfileSchema.optional(), clearOverrides: z.array(castFieldSchema).max(11).optional(),
+  setOverrides: castOverrideProfileSchema.optional(), clearOverrides: z.array(castTrackedFieldSchema).max(castTrackedFieldSchema.options.length).optional(),
   pinned: z.boolean().optional(), ignored: z.boolean().optional(), draftEvidenceFences: castDraftEvidenceFencesSchema.optional()
 }).strict().refine((value) => !value.clearOverrides?.some((field) => Object.hasOwn(value.setOverrides ?? {}, field)),
   "Cannot set and clear the same override.").refine((value) => value.name !== undefined || value.aliases !== undefined

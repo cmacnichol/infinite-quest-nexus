@@ -1,11 +1,13 @@
 import { createCastCharacterSchema, editCastCharacterSchema, type CastBoundary, type CastDetail,
-  type CastField, type CastProfile, type CreateCastCharacter, type EditCastCharacter } from "@infinite-quest/contracts";
+  type CastTrackedField, type CreateCastCharacter, type EditCastCharacter } from "@infinite-quest/contracts";
 
-export type CastEditorDraft = { name: string; aliases: string[]; profile: CastProfile; pinned: boolean; ignored: boolean };
+/** Tracked fields include status and structured appearance; only an existing character's edit may set them. */
+export type CastOverrideValues = Partial<Record<CastTrackedField, string>>;
+export type CastEditorDraft = { name: string; aliases: string[]; profile: CastOverrideValues; pinned: boolean; ignored: boolean };
 export type CastEditorState = {
   characterId: string | null; draft: CastEditorDraft; dirty: boolean; saving: boolean; conflict: boolean; error: string | null;
   authority: { revision: number; boundary: CastBoundary }; loaded: CastDetail | null;
-  changes: Partial<CastEditorDraft>; setOverrides: CastProfile; clearOverrides: CastField[];
+  changes: Partial<CastEditorDraft>; setOverrides: CastOverrideValues; clearOverrides: CastTrackedField[];
   submission: CreateCastCharacter | EditCastCharacter | null;
 };
 export function createCastEditor(authority: CastEditorState["authority"], detail: CastDetail | null = null): CastEditorState {
@@ -20,7 +22,7 @@ export function canSaveCastEditor(state: Pick<CastEditorState, "draft" | "dirty"
 export function changeCastEditor(state: CastEditorState, changes: Partial<Omit<CastEditorDraft, "profile">>): CastEditorState {
   return { ...state, draft: { ...state.draft, ...changes }, changes: { ...state.changes, ...changes }, dirty: true, submission: null, error: null };
 }
-export function setCastEditorField(state: CastEditorState, field: CastField, value: string | null): CastEditorState {
+export function setCastEditorField(state: CastEditorState, field: CastTrackedField, value: string | null): CastEditorState {
   const setOverrides = { ...state.setOverrides }, profile = { ...state.draft.profile };
   const clearOverrides = state.clearOverrides.filter((item) => item !== field);
   // Emptying an updating field returns it to the story value; only observed appearance has an empty override.
@@ -48,7 +50,7 @@ export function reapplyNewCastDraft(state: CastEditorState, authority: CastEdito
 /** Explicit user action: keep only the touched values, using freshly compared server authority. */
 export function reapplyCastDraft(state: CastEditorState, latest: CastDetail): CastEditorState {
   let next = changeCastEditor(createCastEditor(latest, latest), state.changes);
-  for (const [field, value] of Object.entries(state.setOverrides)) next = setCastEditorField(next, field as CastField, value);
+  for (const [field, value] of Object.entries(state.setOverrides)) next = setCastEditorField(next, field as CastTrackedField, value);
   for (const field of state.clearOverrides) next = setCastEditorField(next, field, null);
   return next;
 }

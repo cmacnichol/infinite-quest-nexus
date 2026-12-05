@@ -520,6 +520,26 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect(selected).toMatchObject({ ok: true, value: { selectedCharacterId: "second" } });
   });
 
+  it("createCampaign creates the cast state and the Starting Character cast row", async () => {
+    const adapters = createAdapters();
+    const authored = content("Starting character cast row", "Starting");
+    const world = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.createWorld(
+      transaction, { ownerUserId }, { title: authored.world.title, content: authored }
+    )));
+    const version = await publishFixtureWorld(adapters, world.id, world.draftRevision, "Starting row");
+    const created = unwrap(await adapters.transaction.command((transaction) => adapters.campaigns.createCampaign(transaction, { ownerUserId }, {
+      worldVersionId: version.worldVersionId, title: "Starting row campaign", storyLengthProfile: "standard",
+      storyContextBudgetTokens: 32_000, turnControlStyle: "flexible_action"
+    })));
+    const rows = (await pool.query<{ selected: string | null }>(
+      `SELECT origin->>'selectedCharacterId' AS selected FROM campaign_cast_characters WHERE campaign_id=$1 AND origin->>'kind'='protagonist'`, [created.id])).rows;
+    expect(rows).toHaveLength(1);
+    const campaign = (await pool.query<{ selected_character_id: string | null }>("SELECT selected_character_id FROM campaigns WHERE id=$1", [created.id])).rows[0]!;
+    expect(rows[0]!.selected).toBe(campaign.selected_character_id);
+    expect(campaign.selected_character_id).not.toBeNull();
+    expect((await pool.query("SELECT 1 FROM campaign_cast_state WHERE campaign_id=$1", [created.id])).rowCount).toBe(1);
+  });
+
   it("creates from historical named event rules and retains the published version", async () => {
     const adapters = createAdapters();
     const authored = content("Historical opening rules", "Historical");

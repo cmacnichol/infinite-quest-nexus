@@ -16,7 +16,8 @@ export function isPointOfViewCharacter(subject: CharacterSubject, context: Chara
 
 function isVisible(subject: CharacterSubject, action: CharacterAction, context: CharacterPolicyContext): boolean {
   if (subject.host !== "campaign") return false;
-  if (subject.origin === "starting") return action === "pin" && !isPointOfViewCharacter(subject, context) && context.startingCharacterCastWrites === true;
+  // The server refuses Pin on the Starting Character whatever the Point-of-View Character is, so no context makes it visible.
+  if (subject.origin === "starting") return false;
   const { removed, mergedIntoCharacterId } = subject.detail.character;
   if (action === "restore") return Boolean(removed);
   if (action === "undoMerge") return Boolean(mergedIntoCharacterId);

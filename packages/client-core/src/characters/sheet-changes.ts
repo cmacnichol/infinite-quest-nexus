@@ -1,5 +1,5 @@
-import { castEvidenceOrder, castFieldSchema, observationDecisionRequestSchema, stateEditReplacement,
-  type CampaignCharacterProfile, type CampaignCharacterProfileUpdate, type CastBoundary, type CastDetail, type CastField,
+import { CAST_POV_SITUATION_FIELDS, castEvidenceOrder, castFieldSchema, castTrackedFieldSchema, observationDecisionRequestSchema, stateEditReplacement,
+  type CampaignCharacterProfile, type CampaignCharacterProfileUpdate, type CastBoundary, type CastDetail, type CastTrackedField,
   type EditAuthoredCastProfile, type EditCastCharacter, type ObservationDecisionRequest } from "@infinite-quest/contracts";
 import { changeCastEditor, createCastEditor, prepareCastSubmission, setCastEditorField } from "../campaign-cast-editor.js";
 import { buildPresetRequest, changePresetField, createPresetDraft, presetField } from "./preset-editor.js";
@@ -11,9 +11,10 @@ import { campaignOrigin, campaignSubject, startingSubject, type CampaignSubject 
 
 export type SheetChange = { kind: "field"; path: string; value: string | string[] | null } | { kind: "toggle"; key: "pinned" | "ignored"; value: boolean };
 export type SheetRequest = { endpoint: "edit"; body: EditCastCharacter } | { endpoint: "editAuthoredProfile"; body: EditAuthoredCastProfile } | { endpoint: "profile"; body: CampaignCharacterProfileUpdate };
-export type SheetTarget = { kind: "cast"; detail: CastDetail } | { kind: "main"; profile: CampaignCharacterProfile & { revision: number } };
+/** A Starting Character target may carry its cast record: its situation and status are State Edits there, the rest stays on the profile. */
+export type SheetTarget = { kind: "cast"; detail: CastDetail } | { kind: "main"; profile: CampaignCharacterProfile & { revision: number }; detail?: CastDetail | null };
 export type SheetWriteFence = { kind: "cast"; revision: number; characterRevision: number; boundary: CastBoundary } | { kind: "main"; revision: number };
-export type SheetUndo = { kind: "restoreValue"; path: string; value: string | string[] } | { kind: "restoreOverride"; path: CastField; value: string | null } | { kind: "restoreAuthored"; path: string; value: string | string[] | null } | { kind: "toggle"; key: "pinned" | "ignored"; value: boolean };
+export type SheetUndo = { kind: "restoreValue"; path: string; value: string | string[] } | { kind: "restoreOverride"; path: CastTrackedField; value: string | null } | { kind: "restoreAuthored"; path: string; value: string | string[] | null } | { kind: "toggle"; key: "pinned" | "ignored"; value: boolean };
 
 function identityValue(path: string, value: string | string[] | null): string | string[] {
   if (value === null || (path === "name" ? typeof value !== "string" : !Array.isArray(value))) throw new Error("Invalid identity value.");
@@ -64,7 +65,7 @@ function castEditRequest(detail: CastDetail, changes: readonly SheetChange[], id
       const value = identityValue(change.path, change.value);
       draft = changeCastEditor(draft, change.path === "name" ? { name: value as string } : { aliases: value as string[] });
     } else {
-      const field = castFieldSchema.parse(change.path);
+      const field = castTrackedFieldSchema.parse(change.path);
       if (Array.isArray(change.value)) throw new Error("Invalid field value.");
       draft = setCastEditorField(draft, field, change.value);
     }
@@ -106,17 +107,28 @@ export function subjectTarget(subject: CampaignSubject, context: CharacterPolicy
   const castWrites = subjectFieldPolicies(subject, context).some(policy => policy.writeTarget === "cast-edit");
   return castWrites && subject.detail ? { kind: "cast", detail: subject.detail } : { kind: "main", profile: subject.profile };
 }
-/** The Starting Character's toggles and situation live on its cast record; the rest on its profile. */
+/**
+ * Story generation reads the Starting Character's goals only from its campaign profile until the
+ * Point-of-View block ships, so goals keep the profile route; a cast State Edit would not reach the story.
+ */
+const SITUATION_PATHS: readonly string[] = CAST_POV_SITUATION_FIELDS.filter(path => path !== "story.goals");
+/** A Starting Character target that holds its cast record sends its situation and status there; everything else keeps the profile route. */
+function routedTarget(target: SheetTarget, change: SheetChange): SheetTarget {
+  if (target.kind !== "main" || !target.detail || change.kind !== "field" || !SITUATION_PATHS.includes(change.path)) return target;
+  return { kind: "cast", detail: target.detail };
+}
+/** The Starting Character's toggles live on its cast record; its fields follow `routedTarget`, as its saves do. */
 function undoTarget(subject: CampaignSubject, change: SheetChange): SheetTarget {
   if (subject.origin !== "starting") return { kind: "cast", detail: subject.detail };
-  const onCast = change.kind === "toggle" || change.path.startsWith("state.");
-  return onCast && subject.detail ? { kind: "cast", detail: subject.detail } : { kind: "main", profile: subject.profile };
+  if (change.kind === "toggle" && subject.detail) return { kind: "cast", detail: subject.detail };
+  return routedTarget({ kind: "main", profile: subject.profile, detail: subject.detail ?? null }, change);
 }
 export function sectionUndoOperations(before: CampaignSubject, changes: readonly SheetChange[]): SheetUndo[] {
   return changes.map(change => sheetUndoOperation(undoTarget(before, change), change));
 }
 /** Today's single-field callers keep their routing and acceptance; the apps still apply their own lock checks. */
 export function sheetRequest(target: SheetTarget, change: SheetChange, idempotencyKey: string): SheetRequest {
+  target = routedTarget(target, change);
   if (target.kind === "main") return buildSectionRequest(startingSubject(target.profile), [change], idempotencyKey);
   const { detail } = target;
   // A Starting Character cast record opened without its profile keeps the cast route it has always used.
@@ -125,6 +137,7 @@ export function sheetRequest(target: SheetTarget, change: SheetChange, idempoten
   return buildSectionRequest(subject, [change], idempotencyKey);
 }
 export function sheetUndoOperation(before: SheetTarget, change: SheetChange): SheetUndo {
+  before = routedTarget(before, change);
   if (change.kind === "toggle") {
     if (before.kind !== "cast") throw new Error("Invalid Main Character change.");
     return { kind: "toggle", key: change.key, value: before.detail.character[change.key] };
@@ -144,13 +157,15 @@ export function sheetUndoOperation(before: SheetTarget, change: SheetChange): Sh
     }
     return { kind: "restoreAuthored", path: change.path, value: Array.isArray(value) ? [...value] : value };
   }
-  const path = castFieldSchema.parse(change.path), edit = d.overrides.find(item => item.field === path);
+  const path = castTrackedFieldSchema.parse(change.path), edit = d.overrides.find(item => item.field === path);
   const history = [...d.observations, ...(d.retractedObservationHistory ?? [])];
   return { kind: "restoreOverride", path, value: edit && !stateEditReplacement(edit, history, activeRetractedIds(d)) ? edit.value : null };
 }
 export function sheetMatchesFence(target: SheetTarget, fence: SheetWriteFence): boolean {
   if (target.kind === "main" && fence.kind === "main") return target.profile.revision === fence.revision;
-  if (target.kind !== "cast" || fence.kind !== "cast") return false;
+  const cast = target.kind === "cast" ? target : target.detail ? { detail: target.detail } : null;
+  if (!cast || fence.kind !== "cast") return false;
+  target = { kind: "cast", detail: cast.detail };
   return target.detail.revision === fence.revision && target.detail.character.revision === fence.characterRevision && target.detail.boundary.turnNumber === fence.boundary.turnNumber && target.detail.boundary.timelineRevision === fence.boundary.timelineRevision;
 }
 export function sheetUndoRequest(target: SheetTarget, undo: SheetUndo, fence: SheetWriteFence, idempotencyKey: string): SheetRequest {
@@ -194,6 +209,7 @@ export function castOverrideLimit(path: string): number {
 export function sheetFieldLimit(target: SheetTarget | null, path: string): { maxLength: number; maxItems?: number } {
   const descriptor = CHARACTER_FIELD_DESCRIPTORS.find(item => item.path === path);
   const base = { maxLength: descriptor?.maxLength ?? 2_000, ...(descriptor?.maxItems ? { maxItems: descriptor.maxItems } : {}) };
+  if (target) target = routedTarget(target, { kind: "field", path, value: null });
   if (!target || target.kind === "main" || path === "name" || path === "identity.aliases") return base;
   if (target.detail.character.originProfile && seededCharacterFieldPolicy(path) === "fixed") return base;
   return { ...base, maxLength: castOverrideLimit(path) };

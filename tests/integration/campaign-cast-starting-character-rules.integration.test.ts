@@ -41,7 +41,7 @@ integration("Starting Character lifecycle and identity refusals", () => {
     const latest = () => repo.current(scope);
     const find = async (id: string) => (await latest()).characters.find(item => item.id === id)!;
     const protagonist = async () => (await latest()).characters.find(item => item.origin.kind === "protagonist")!;
-    const added = async (name = `Added ${randomUUID().slice(0, 8)}`) => {
+    const added = async (name = `Added ${randomUUID().replace(/\d/gu, digit => "ghijklmnop"[Number(digit)]!).slice(0, 8)}`) => {
       const current = await latest();
       return (await repo.create(scope, { expectedCastRevision: current.revision, expectedBoundary: boundary, idempotencyKey: randomUUID(), name, aliases: [], profile: {} })).character.id;
     };
@@ -175,6 +175,89 @@ integration("Starting Character lifecycle and identity refusals", () => {
     await expect(f.repo.mergePreview!(f.scope, hero.id, hero.id)).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
     await expect(f.repo.merge!(f.scope, hero.id, await f.mergeRequest(hero.id, hero.id))).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
     expect(await f.latest()).toEqual(before);
+  });
+
+  describe("State Edits", () => {
+    const situation = { "state.location": "the harbor", "state.condition": "winded", "state.clothing": "a grey cloak", "story.goals": "Find the ferryman", "state.status": "missing" } as const;
+    it("the Starting Character accepts State Edits on state.location, state.condition, state.clothing, story.goals and state.status", async () => {
+      const f = await fixture(), hero = await f.protagonist();
+      const edited = await f.patch(hero.id, { setOverrides: situation });
+      expect(edited.character.profile).toMatchObject(situation);
+      for (const field of (Object.keys(situation) as (keyof typeof situation)[])) expect(edited.character.fieldSources?.[field]).toBe("override");
+      const cleared = await f.patch(hero.id, { clearOverrides: ["state.clothing", "state.status"] });
+      expect(cleared.character.fieldSources?.["state.clothing"]).not.toBe("override");
+      expect(cleared.character.fieldSources?.["state.status"]).not.toBe("override");
+      expect(cleared.character.profile["state.location"]).toBe("the harbor");
+    });
+    it("a later story Observation replaces a Starting Character State Edit", async () => {
+      const f = await fixture(), hero = await f.protagonist();
+      await f.patch(hero.id, { setOverrides: { "state.location": "the harbor" } });
+      const turnId = randomUUID(), narration = "Iven crosses the square.";
+      await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,2,$4)", [turnId, ownerUserId, f.campaignId, narration]);
+      await pool.query("UPDATE campaigns SET active_turn_number=2 WHERE id=$1", [f.campaignId]);
+      const current = await f.latest();
+      await f.repo.applyBatch(f.scope, { boundary: current.boundary, idempotencyKey: randomUUID(), commands: [{ kind: "observe", characterId: hero.id, field: "state.location", value: "the square",
+        mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
+        evidence: { kind: "turn", turnId, turnNumber: 2, narrationRevision: 0, sourceHash: sha256(narration), paragraphId: "p1", quote: narration } }] });
+      const after = await f.find(hero.id);
+      expect(after.profile["state.location"]).toBe("the square");
+      expect(after.fieldSources?.["state.location"]).toBe("observation");
+    });
+    it("a Starting Character State Edit on story.background is refused with cast_protagonist_read_only and stores nothing", async () => {
+      const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
+      await expect(f.patch(hero.id, { setOverrides: { "story.background": "Orphan" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+      await expect(f.patch(hero.id, { setOverrides: { "state.location": "harbor", "story.background": "Orphan" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+      await expect(f.patch(hero.id, { clearOverrides: ["story.background"] })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+      await expect(f.patch(hero.id, { setOverrides: { "state.location": "harbor" }, pinned: true })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+      await expect(f.patch(hero.id, { setOverrides: { "appearance.hair": "red" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+      expect(await f.latest()).toEqual(before);
+    });
+    it("name, aliases and ignored on the Starting Character still answer cast_starting_character_fixed", async () => {
+      const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
+      for (const change of [{ name: "Renamed" }, { aliases: ["Nickname"] }, { ignored: true }, { ignored: false }])
+        await expect(f.patch(hero.id, { ...change, setOverrides: { "state.location": "harbor" } })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+      expect(await f.latest()).toEqual(before);
+    });
+    it("status can be set on every origin and reverted from dead by the user", async () => {
+      const f = await fixture(), ids = [(await f.protagonist()).id];
+      for (const origin of origins) ids.push(await f.make(origin));
+      for (const id of ids) {
+        expect((await f.patch(id, { setOverrides: { "state.status": "dead" } })).character.profile["state.status"]).toBe("dead");
+        const revived = await f.patch(id, { setOverrides: { "state.status": "alive" } });
+        expect(revived.character.profile["state.status"]).toBe("alive");
+        expect(revived.character.fieldSources?.["state.status"]).toBe("override");
+      }
+    });
+    it("Discovered and Added Characters accept structured appearance overrides (appearance.hair, appearance.eyes)", async () => {
+      const f = await fixture();
+      for (const origin of ["Added", "Discovered"] as const) {
+        const id = await f.make(origin);
+        const edited = await f.patch(id, { setOverrides: { "appearance.hair": "red", "appearance.eyes": "grey" } });
+        expect(edited.character.profile).toMatchObject({ "appearance.hair": "red", "appearance.eyes": "grey" });
+        expect(edited.character.fieldSources?.["appearance.hair"]).toBe("override");
+        const cleared = await f.patch(id, { clearOverrides: ["appearance.hair"] });
+        expect(cleared.character.profile["appearance.hair"]).toBeUndefined();
+        expect(cleared.character.profile["appearance.eyes"]).toBe("grey");
+      }
+    });
+    it("a Starting Cast Character's structured appearance still saves through the authored-profile path", async () => {
+      const f = await fixture(), id = await f.startingCast();
+      await expect(f.patch(id, { setOverrides: { "appearance.hair": "red" } })).rejects.toMatchObject({ code: "cast_fixed_field_override" });
+      const saved = await f.authored(id, { set: { "appearance.hair": "red" } });
+      expect(saved.character.fieldSources?.["appearance.hair"]).toBe("campaign_edit");
+      expect((await f.patch(id, { setOverrides: { "state.status": "missing" } })).character.profile["state.status"]).toBe("missing");
+    });
+    it("an invalid status value is rejected by the request schema over HTTP (the routes answer schema errors 422 cast_invalid_request)", async () => {
+      const f = await fixture(), app = Fastify(), hero = await f.protagonist();
+      await app.register(registerCampaignCastRoutes, { application: createCampaignCastApplication(f.repo), enabled: true, lifecycleEnabled: true, resolveOwner: async () => ({ ownerUserId }) });
+      try {
+        const current = await f.latest();
+        const response = await app.inject({ method: "PATCH", url: `/api/v1/campaigns/${f.campaignId}/cast/${hero.id}`, payload: { expectedCastRevision: current.revision,
+          expectedBoundary: current.boundary, expectedCharacterRevision: hero.revision, idempotencyKey: randomUUID(), setOverrides: { "state.status": "asleep" } } });
+        expect(response.statusCode).toBe(422);
+        expect(response.json().code).toBe("cast_invalid_request");
+      } finally { await app.close(); }
+    });
   });
 
   describe("authored-profile", () => {

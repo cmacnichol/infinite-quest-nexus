@@ -70,7 +70,7 @@ export function createCharactersWorkspace(document: Document, generationActive: 
         protagonistLoading = true; const campaign = state.campaignId, epoch = openEpoch;
         void getProfile(campaign).then(value => { if (epoch === openEpoch && state.campaignId === campaign && state.selectedId === detail.character.id && dialog.open) { protagonist = value; protagonistLoading = false; render(); } }).catch(() => { if (epoch === openEpoch) protagonistLoading = false; });
       }
-      const sheet = protagonist && detail.character.origin.kind === "protagonist" ? buildCharacterSheet({ kind: "protagonist", profile: { name: protagonist.name, profile: protagonist.profile }, revision: protagonist.revision }) : buildCharacterSheet({ kind: "supporting", detail });
+      const sheet = protagonist && detail.character.origin.kind === "protagonist" ? buildCharacterSheet({ kind: "protagonist", profile: { name: protagonist.name, profile: protagonist.profile }, revision: protagonist.revision, detail }) : buildCharacterSheet({ kind: "supporting", detail });
       dialog.append(node("p", castActivityText(detail.character)));
       if (detail.character.origin.kind === "protagonist") dialog.append(button("Edit main character", () => { if (sheetView?.pending() || !protagonist || !state.campaignId || !discard()) return; sheetView?.dispose(); sheetView = null; renderProfileEditor(state.campaignId, protagonist); }, generationActive() || !protagonist));
       else dialog.append(button("Edit character", () => { if (sheetView?.pending() || !discard()) return; sheetView?.dispose(); sheetView = null; editor = createCastEditor(detail, detail); session.setDraft(editor); renderEditor(); }, state.status.capabilities.editing !== true || generationActive()));
@@ -102,7 +102,7 @@ export function createCharactersWorkspace(document: Document, generationActive: 
       }
       const campaign = state.campaignId!, id = detail.character.id, epoch = openEpoch;
       const main = detail.character.origin.kind === "protagonist";
-      const target: SheetTarget | null = main ? (protagonist ? { kind: "main", profile: protagonist } : null) : { kind: "cast", detail };
+      const target: SheetTarget | null = main ? (protagonist ? { kind: "main", profile: protagonist, detail } : null) : { kind: "cast", detail };
       const current = () => epoch === openEpoch && state.selectedId === id && state.campaignId === campaign && dialog.open;
       const editable = () => Boolean(target && state.status?.capabilities.editing === true && !generationActive() && !detail.character.removed && !detail.character.mergedIntoCharacterId);
       const dispatch = async (request: ReturnType<typeof sheetRequest>) => request.endpoint === "profile" ? saveProfile(campaign, request.body) : request.endpoint === "editAuthoredProfile" ? api.editAuthoredProfile(campaign, id, request.body) : api.edit(campaign, id, request.body);
@@ -114,7 +114,7 @@ export function createCharactersWorkspace(document: Document, generationActive: 
           const nextProfile = main ? await getProfile(campaign) : null;
           if (!current()) return;
           if (nextProfile) protagonist = nextProfile;
-          const refreshed: SheetTarget | null = main ? (nextProfile ? { kind: "main", profile: nextProfile } : null) : { kind: "cast", detail: state.detail };
+          const refreshed: SheetTarget | null = main ? (nextProfile ? { kind: "main", profile: nextProfile, detail: state.detail } : null) : { kind: "cast", detail: state.detail };
           if (sheetFeedback) {
             sheetFeedback.refreshFailed = false;
             sheetFeedback.message = sheetFeedback.message.replace(/\. Could not refresh this character\.$/, ".");

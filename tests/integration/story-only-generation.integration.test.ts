@@ -431,8 +431,10 @@ integration("Story Direction composed PostgreSQL generation", () => {
       "SELECT id,turn_number,to_jsonb(turn_row) AS row FROM turns turn_row WHERE campaign_id=$1 ORDER BY turn_number,id", [imported.campaignId]
     );
     expect(turnsAfter.rows).toHaveLength(turnsBefore.rows.length);
-    expect(turnsAfter.rows.filter((turn) => turn.turn_number !== replacementTarget.turn_number))
-      .toEqual(turnsBefore.rows.filter((turn) => turn.turn_number !== replacementTarget.turn_number));
+    // The commit fills earlier null pov_character_id values (ADR 0046); every other column stays untouched.
+    const withoutPov = (turn: { row: unknown }) => ({ ...turn, row: { ...(turn.row as Record<string, unknown>), pov_character_id: null } });
+    expect(turnsAfter.rows.filter((turn) => turn.turn_number !== replacementTarget.turn_number).map(withoutPov))
+      .toEqual(turnsBefore.rows.filter((turn) => turn.turn_number !== replacementTarget.turn_number).map(withoutPov));
     const acceptedReplacement = await pool.query<{ id: string; generation_policy: unknown }>(
       `SELECT t.id,t.generation_policy FROM generation_jobs j JOIN turns t ON t.id=j.result_turn_id
         WHERE j.id=$1 AND j.campaign_id=$2`, [queued.id, imported.campaignId]

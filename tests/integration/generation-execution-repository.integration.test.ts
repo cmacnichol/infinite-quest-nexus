@@ -47,6 +47,7 @@ import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../pack
 import { CAST_DISCOVERY_SYSTEM_PROMPT } from "../../packages/contracts/src/prompt-library.js";
 import { resolveGenerationAuthoritySnapshot } from "../../packages/database/src/generation-authority.js";
 import { withTransaction } from "../../packages/database/src/pool.js";
+import { ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -281,6 +282,74 @@ integration("PostgreSQL generation execution repository", () => {
     expect(discovery[0]).toMatchObject({ turn_id: accepted.turnId, owner_user_id: ownerUserId, status: "queued", execution_snapshot: execution });
     expect(discovery[0].source.paragraphs.map((p: { text: string }) => p.text).join("")).toBe(input.story.narration);
     expect((await pool.query("SELECT count(*)::int AS count FROM turns WHERE campaign_id=$1", [imported.campaignId])).rows[0].count).toBe(before + 1);
+  });
+  describe("Point-of-View Character on accepted turns", () => {
+    const startingCharacterId = async (campaignId: string) => (await pool.query<{ id: string }>(
+      "SELECT id FROM campaign_cast_characters WHERE campaign_id=$1 AND origin->>'kind'='protagonist'", [campaignId])).rows[0]?.id;
+    const povOf = async (campaignId: string) => (await pool.query<{ turn_number: number; pov_character_id: string | null }>(
+      "SELECT turn_number,pov_character_id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [campaignId])).rows;
+
+    it("a committed turn records the Starting Character's cast id as pov_character_id", async () => {
+      const imported = await campaign(), ready = await readyAcceptedCommit(imported.campaignId, "pov-commit");
+      const committed = await ready.repository.commitAcceptedTurn({ ...acceptedCommitInput({ ...ready, story: supersedingStory([]) }), castDiscoveryUnavailable: true });
+      const castId = await startingCharacterId(imported.campaignId);
+      expect(castId).toBeTruthy();
+      expect((await pool.query("SELECT pov_character_id FROM turns WHERE id=$1", [committed.turnId])).rows[0].pov_character_id).toBe(castId);
+    });
+
+    it("a replacement (regenerated) turn records the same id", async () => {
+      const imported = await campaign();
+      const first = await readyAcceptedCommit(imported.campaignId, "pov-replace-first");
+      await first.repository.commitAcceptedTurn({ ...acceptedCommitInput({ ...first, story: supersedingStory([]) }), castDiscoveryUnavailable: true });
+      const queued = await commands().enqueueReplacement(
+        { ownerUserId, campaignId: imported.campaignId },
+        generationRetryLatestRequestSchema.parse({
+          action: "Replace the latest scene.", providerProfileId, idempotencyKey: crypto.randomUUID(),
+          expectedCurrentTurnNumber: first.job.expected_turn_number,
+          requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "explicit",
+          context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+        })
+      );
+      const repository = createPostgresGenerationExecutionRepository(pool);
+      const workerId = "pov-replace-second";
+      const claim = await repository.claimNext({ workerId, leaseSeconds: 30 });
+      expect(claim).toMatchObject({ jobId: queued.id, operationKind: "replace_latest" });
+      const scope = { jobId: queued.id, ownerUserId, workerId };
+      const job = await repository.loadExecutionPayload({ workerId, leaseSeconds: 30, claim: claim! });
+      if (!job) throw new Error("Expected a replacement payload.");
+      expect(await repository.markGenerating(scope)).toBe(true);
+      expect(await repository.markValidating(scope)).toBe(true);
+      expect(await repository.markCommitting(scope)).toBe(true);
+      const committed = await repository.commitAcceptedTurn({ ...acceptedCommitInput({ scope, job, story: supersedingStory([]) }), castDiscoveryUnavailable: true });
+      const castId = await startingCharacterId(imported.campaignId);
+      expect((await pool.query("SELECT pov_character_id FROM turns WHERE id=$1", [committed.turnId])).rows[0].pov_character_id).toBe(castId);
+    });
+
+    it("committing in a campaign without cast rows creates the Starting Character row and fills every earlier null pov_character_id in that campaign", async () => {
+      const imported = await campaign();
+      await extendAcceptedHistory(imported.campaignId, 5);
+      await pool.query("DELETE FROM campaign_cast_characters WHERE campaign_id=$1", [imported.campaignId]);
+      await pool.query("DELETE FROM campaign_cast_state WHERE campaign_id=$1", [imported.campaignId]);
+      await pool.query("UPDATE turns SET pov_character_id=NULL WHERE campaign_id=$1", [imported.campaignId]);
+      const ready = await readyAcceptedCommit(imported.campaignId, "pov-fill-nulls");
+      await ready.repository.commitAcceptedTurn({ ...acceptedCommitInput({ ...ready, story: supersedingStory([]) }), castDiscoveryUnavailable: true });
+      const castId = await startingCharacterId(imported.campaignId);
+      expect(castId).toBeTruthy();
+      const rows = await povOf(imported.campaignId);
+      expect(rows.length).toBeGreaterThan(5);
+      expect(rows.every((row) => row.pov_character_id === castId)).toBe(true);
+    });
+
+    it("turns in other campaigns are untouched", async () => {
+      const imported = await campaign(), other = await campaign();
+      await pool.query("UPDATE turns SET pov_character_id=NULL WHERE campaign_id=$1", [other.campaignId]);
+      const before = await povOf(other.campaignId);
+      expect(before.length).toBeGreaterThan(0);
+      const ready = await readyAcceptedCommit(imported.campaignId, "pov-other-campaign");
+      await ready.repository.commitAcceptedTurn({ ...acceptedCommitInput({ ...ready, story: supersedingStory([]) }), castDiscoveryUnavailable: true });
+      expect(await povOf(other.campaignId)).toEqual(before);
+      expect(before.every((row) => row.pov_character_id === null)).toBe(true);
+    });
   });
   it("preserves an accepted story and records failed discovery when admission is unavailable", async () => {
     const imported = await campaign(), ready = await readyAcceptedCommit(imported.campaignId, "cast-admission-outage");
@@ -1661,6 +1730,9 @@ integration("PostgreSQL generation execution repository", () => {
 
   it("queues chunk work after accepting a turn without rewriting the accepted row", async () => {
     const imported = await campaign();
+    // Earlier turns already carry the Starting Character id (as after migration 0144), so the commit's null fill leaves them alone.
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1",
+      [imported.campaignId, await withTransaction(pool, (client) => ensureStartingCharacterCastRow(client, { ownerUserId, campaignId: imported.campaignId }))]);
     const earlierTurns = await turnVersionSnapshot(imported.campaignId);
     const queued = await queue(imported.campaignId, "Open the chunk lifecycle observatory.");
     const repository = createPostgresGenerationExecutionRepository(pool);

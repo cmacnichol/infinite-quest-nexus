@@ -1,7 +1,7 @@
-import { campaignCharacterProfileUpdateSchema, isCastStateField, type CampaignCharacterProfile, type CampaignCharacterProfileUpdate } from "@infinite-quest/contracts";
+import { CAST_STATUS_VALUES, campaignCharacterProfileUpdateSchema, isCastStateField, type CampaignCharacterProfile, type CampaignCharacterProfileUpdate } from "@infinite-quest/contracts";
 
 export type CharacterSectionName = "Identity" | "Personality and voice" | "Appearance" | "Current situation" | "History" | "Mechanics";
-export type ProfileFieldDescriptor = { path: string; label: string; section: CharacterSectionName; input: "text" | "textarea" | "list" };
+export type ProfileFieldDescriptor = { path: string; label: string; section: CharacterSectionName; input: "text" | "textarea" | "list" | "select"; options?: readonly { value: string; label: string }[] };
 export type CharacterEditorFieldDescriptor = ProfileFieldDescriptor & {
   maxLength: number; maxItems?: number; profileOrder?: number; supportingOrder?: number;
   world?: { placement: "core" | "optional"; group: "name" | "core" | "identity" | "story" | "appearance" | "notes"; order: number; id: string; label: string; input: "text" | "textarea"; title: string; placeholder: string };
@@ -523,6 +523,14 @@ const legacyView = (order: "profileOrder" | "supportingOrder"): readonly Profile
   .map(({ path, label, section, input }) => ({ path, label, section, input }));
 export const PROFILE_FIELDS = legacyView("profileOrder");
 export const SUPPORTING_FIELDS = legacyView("supportingOrder");
+const STATUS_LABELS: Readonly<Record<(typeof CAST_STATUS_VALUES)[number], string>> = { alive: "Alive", dead: "Dead", missing: "Missing", departed: "Departed" };
+/** Tracked on the cast record only; it has no authored profile field, so it stays out of the registry the editors share. */
+export const STATUS_FIELD: CharacterEditorFieldDescriptor & { options: readonly { value: string; label: string }[] } = {
+  path: "state.status", label: "Status", section: "Current situation", input: "select", maxLength: 20,
+  options: CAST_STATUS_VALUES.map((value) => ({ value, label: STATUS_LABELS[value] }))
+};
+/** The descriptors a character sheet can render: the shared registry plus cast-only fields. */
+export const SHEET_FIELD_DESCRIPTORS: readonly CharacterEditorFieldDescriptor[] = [...CHARACTER_FIELD_DESCRIPTORS, STATUS_FIELD];
 export const WORLD_EDITOR_FIELDS = CHARACTER_FIELD_DESCRIPTORS.filter((field) => field.world);
 
 // Side-by-side views (merge, promotion) list paths from every section at once, so labels that
@@ -563,7 +571,7 @@ export function buildProfileUpdate(draft: ProfileDraft, expectedRevision: number
 export function seededCharacterFieldPolicy(path: string): "identity" | "fixed" | "updating" | "observed" | "unknown" {
   if (path === "name" || path === "identity.aliases") return "identity";
   if (path === "appearance.description") return "observed";
-  if (isCastStateField(path)) return "updating";
+  if (isCastStateField(path) || path === "state.status") return "updating";
   if (path === "unclassifiedNotes" || path.startsWith("identity.") || path.startsWith("story.") || path.startsWith("appearance.")) return "fixed";
   return "unknown";
 }

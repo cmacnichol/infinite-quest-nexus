@@ -14,7 +14,11 @@ import { memoryGeneration } from "../helpers/memory-applications.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 import { campaignTransferPreviewRequestSchema, campaignTransferCommitRequestSchema } from "../../packages/contracts/src/campaign-transfer.js";
 import { readCastDiscoveryStatus } from "../../packages/database/src/campaign-cast-status-repository.js";
-import { enqueueCastDiscoveryWithClient } from "../../packages/database/src/campaign-cast-job-repository.js";
+import { createCastDiscoveryJobRepository, enqueueCastDiscoveryWithClient } from "../../packages/database/src/campaign-cast-job-repository.js";
+import { applyValidatedCastDiscovery, captureCastDiscoveryIdentities } from "../../packages/database/src/campaign-cast-discovery-publication.js";
+import { castDiscoveryOutputSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
+import { CAST_DISCOVERY_SYSTEM_PROMPT } from "../../packages/contracts/src/prompt-library.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("campaign cast lifecycle", () => {
@@ -562,6 +566,46 @@ integration("campaign cast lifecycle", () => {
     const rows = await povByTurn(transfer.targetCampaignId);
     expect(rows[0]).toMatchObject({ turn_number: 1, pov_character_id: copied.id });
     expect(rows.slice(1).every(row => row.pov_character_id === null)).toBe(true);
+  });
+  it("branching at turn N gives the branch's turns the branch's Starting Character cast id and does not copy Profile Edit Proposals", async () => {
+    const { scope: source } = await fixture(), campaignId = source.campaignId, providerProfileId = randomUUID();
+    const turnIds = (await pool.query("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number LIMIT 2", [campaignId])).rows.map(row => row.id as string);
+    expect(turnIds).toHaveLength(2);
+    const texts = ["Mara was born a noble.", "Mara is a courier."];
+    for (const [index, narration] of texts.entries()) await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [turnIds[index], narration]);
+    await pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [campaignId, JSON.stringify({ name: "Mara", profile: { story: { role: "farmhand" } } })]);
+    const scope = { ownerUserId, campaignId }, editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const hero = (await editor.initialize(scope)).characters.find(person => person.origin.kind === "protagonist")!;
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1", [campaignId, hero.id]);
+    const basis = { version: 2 as const, selection: { kind: "model" as const, modelId: "fixture" }, preset: null,
+      candidates: [{ modelId: "fixture", providerPolicy: {}, contextWindowTokens: 8000, maxOutputTokens: 2000 }],
+      presetSystemPrompt: "", parameters: {}, endpointReference: "fixture-endpoint", credentialReference: providerProfileId,
+      profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs: 30000, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
+    const execution = { providerProfileId, plan: deriveTextExecutionPlan({ ...basis, routeBasisHash: textExecutionRouteBasisHash(basis) }, CAST_DISCOVERY_SYSTEM_PROMPT) };
+    const lasting: Record<number, readonly [string, string]> = { 0: ["story.background", "born a noble"], 1: ["story.role", "a courier"] };
+    // Automatic jobs run in turn order.
+    for (const index of [0, 1]) {
+      await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope, turnId: turnIds[index]!, execution, enabled: true }));
+      const job = (await createCastDiscoveryJobRepository(pool, () => true).claim(`branch-proposal-${index}`))!;
+      const [field, value] = lasting[index] ?? [];
+      job.output = castDiscoveryOutputSchema.parse({ version: 1, characters: field ? [{ localKey: "mara", name: "Mara", aliases: [], existingCharacterId: hero.id,
+        identityEvidence: [{ paragraphId: "p1", quote: texts[index]! }],
+        observations: [{ field, value, mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote: texts[index]! }] }] : [] });
+      job.execution.admission = { castPresetsEnabled: true, identityPolicy: "unique_name" } as NonNullable<typeof job.execution.admission>;
+      job.identities = await withTransaction(pool, client => captureCastDiscoveryIdentities(client, scope));
+      await withTransaction(pool, client => applyValidatedCastDiscovery(client, job, true));
+      await pool.query("UPDATE campaign_cast_discovery_jobs SET status='complete',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL WHERE id=$1", [job.id]);
+    }
+    expect((await editor.candidates(scope, { view: "review" })).candidates).toHaveLength(2);
+    const branch = await branchCampaign(pool, campaignId, { targetTurnNumber: 1, title: "Proposal branch" });
+    const branchScope = { ownerUserId, campaignId: branch.id };
+    const branchHero = (await editor.current(branchScope)).characters.find(person => person.origin.kind === "protagonist")!;
+    expect(branchHero.id).not.toBe(hero.id);
+    expect((await povByTurn(branch.id)).map(row => [row.turn_number, row.pov_character_id])).toEqual([[1, branchHero.id]]);
+    // Pending proposals are operational review state, like jobs and leases: a branch does not copy them, and its profile is unchanged.
+    expect((await editor.candidates(branchScope, { view: "review" })).candidates).toEqual([]);
+    expect((await editor.detail(branchScope, branchHero.id)).character.profile["story.background"]).toBeUndefined();
+    expect((await editor.candidates(scope, { view: "review" })).candidates).toHaveLength(2);
   });
   it("branches only retained identities, remaps IDs and preserves user blanks", async () => {
     const { scope, repo } = await fixture();

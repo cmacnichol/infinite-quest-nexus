@@ -2307,7 +2307,12 @@ integration("durable Story Engine integration", () => {
       "SELECT to_jsonb(t) AS value FROM turns t WHERE campaign_id=$1 AND turn_number<=$2 ORDER BY turn_number",
       [imported.campaignId, before.activeTurnNumber]
     );
-    expect(acceptedAfter.rows).toEqual(acceptedBefore.rows);
+    // The generation commit fills the imported legacy turns' null Point-of-View id with the Starting Character;
+    // every other column of the accepted rows is unchanged.
+    const withoutPov = (rows: { value: Record<string, unknown> }[]) => rows.map(({ value: { pov_character_id: _pov, ...rest } }) => rest);
+    expect(withoutPov(acceptedAfter.rows)).toEqual(withoutPov(acceptedBefore.rows));
+    const startingCharacter = (await pool.query("SELECT id FROM campaign_cast_characters WHERE campaign_id=$1 AND origin->>'kind'='protagonist'", [imported.campaignId])).rows[0]!.id;
+    expect(acceptedAfter.rows.map(({ value }) => value.pov_character_id)).toEqual(acceptedAfter.rows.map(() => startingCharacter));
 
     await rewindCampaign(pool, imported.campaignId, { targetTurnNumber: before.activeTurnNumber });
     expect(await getCampaignRuntimeState(pool, imported.campaignId)).toMatchObject({

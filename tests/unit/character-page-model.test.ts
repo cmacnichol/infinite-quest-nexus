@@ -60,6 +60,13 @@ describe("buildCharacterPage", () => {
     expect(buildCharacterPage(cast(), context()).sections.map((item) => item.name)).toEqual(buildSubjectSheet(cast()).sections.map((item) => item.name));
   });
 
+  it("renders Status in the Current situation section for characters with a cast record", () => {
+    const paths = (page: ReturnType<typeof buildCharacterPage>) => section(page, "Current situation")?.fields.map((field) => field.path) ?? [];
+    expect(paths(buildCharacterPage(startingSubject(profile(), protagonist()), context({ startingCharacterCastWrites: true })))).toContain("state.status");
+    expect(paths(buildCharacterPage(cast(), context()))).toContain("state.status");
+    expect(paths(buildCharacterPage(startingSubject(profile(), null), context()))).not.toContain("state.status");
+  });
+
   it("dates the situation from its newest field", () => {
     const d = protagonist();
     d.observations = [fact("a", "state.location", "Harbour", 12), fact("b", "state.condition", "Tired", 9)];
@@ -76,7 +83,7 @@ describe("buildCharacterPage", () => {
     expect(actions(cast())).toEqual(["pin", "ignore", "remove", "merge", "promote", "addToWorldDraft"]);
     expect(actions(cast((c) => { c.removed = true; }))).toEqual(["restore"]);
     expect(actions(startingSubject(profile(), protagonist()))).toEqual([]);
-    expect(actions(startingSubject(profile(), protagonist()), context({ pointOfViewCharacterId: otherId, startingCharacterCastWrites: true }))).toEqual(["pin"]);
+    expect(actions(startingSubject(profile(), protagonist()), context({ pointOfViewCharacterId: otherId, startingCharacterCastWrites: true }))).toEqual([]);
     expect(buildCharacterPage(cast(), context({ generationActive: true })).actions.every((item) => item.visible && !item.enabled)).toBe(true);
   });
 });

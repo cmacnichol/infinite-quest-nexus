@@ -478,3 +478,16 @@ Release R1a locks the Play Mode after the first accepted turn and is the first w
 - **After a binary rollback the Play Mode lock is gone.** Older binaries allow Game and Storyteller changes again. No data needs repair: stored stats, triggers and trackers were never deleted.
 
 See [Story-only campaign policy](../architecture/story-only-campaign-policy.md).
+
+## Tracking R1 release 2
+
+Release R1b (Starting Character tracking) is the first writer of the Starting Character shapes that R0 added readers for. Apply migration `0144_starting_character_cast_rows`. It backfills a cast state row and a Starting Character cast row for every campaign, and fills every null `turns.pov_character_id`. Rolling deploys are not supported: replace every API and worker node together, and verify no older image remains.
+
+- **It is a rollback boundary.** From this release on, the generation commit writes `turns.pov_character_id`, and the Starting Character holds State Edits on its situation fields and status, plus Profile Edit Proposals for lasting story changes. Roll back only to a binary that has the R0 readers, never an older one.
+- **Down migration `0144` leaves data in place.** It is a no-op, because the R0 readers already accept the backfilled rows and ids. Do not delete data to force a downgrade; restore a recovery set taken before this release if you must go further back.
+- **Cast down migration 0136 still refuses** while the journal holds a Starting Character situation override or a `state.status` command, as in the R0 section above.
+- **An R0 binary cannot apply a Profile Edit Proposal.** It lists a Starting Character proposal and can only dismiss it (confirm is refused with `cast_protagonist_read_only`). It hides a Starting Cast Character proposal from review and cannot dismiss it (`cast_fixed_field_override`). Both stay pending until an R1b binary is deployed again.
+- **Turns accepted by an R0 node after the rollback have a null Point-of-View id.** Readers treat null as the Starting Character, and the next turn accepted by an R1b binary fills every earlier null in that campaign.
+- **Archives need no new version.** The Campaign Archive payload and the cast block stay at version 6 and carry the ids and overrides; they do not carry pending proposals.
+
+See [Character tracking R1b writers](campaign-cast.md#character-tracking-r1b-writers).
