@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { campaignId, fixture } from "./helpers/web-next-sheet-fixture.js";
 
-for (const width of [1280, 390]) test(`Web-Next lifecycle review and navigation at ${width}px`, async ({ page }, info) => {
+/** Web-next's story view hosts the shared Characters panel: lifecycle actions live in the page's More actions menu. */
+for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo merge, Remove and Restore at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await fixture(page, false, true);
   const id = "88888888-8888-4888-8888-888888888888", sourceId = "99999999-9999-4999-8999-999999999999", mergeId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -23,23 +24,38 @@ for (const width of [1280, 390]) test(`Web-Next lifecycle review and navigation 
     return route.fallback();
   });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click();
-  const workspace = page.locator("dialog.characters-workspace"); await workspace.getByRole("button", { name: "Mara", exact: true }).click();
-  await workspace.getByRole("button", { name: "Edit Name" }).click(); await workspace.getByRole("textbox", { name: "Name", exact: true }).fill("Draft");
-  page.once("dialog", dialog => dialog.dismiss()); await workspace.getByRole("button", { name: "Merge with another character" }).click();
-  await expect(workspace.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Draft");
-  page.once("dialog", dialog => dialog.accept()); await workspace.getByRole("button", { name: "Merge with another character" }).click();
-  await expect(workspace.getByRole("textbox", { name: "Name", exact: true })).toHaveCount(0); let modal = page.locator("dialog.cast-lifecycle");
+  await expect(page.locator("[data-story-characters]")).toBeEnabled();
+  await page.locator("[data-story-characters]").click();
+  const workspace = page.locator("dialog.cast-dialog");
+  await workspace.locator(`.cast-roster-card[data-character-id="${id}"]`).getByRole("button", { name: "Mara", exact: true }).click();
+  await expect(workspace.locator(".character-page h1")).toHaveText("Mara");
+  const more = workspace.getByRole("button", { name: "More actions", exact: true });
+  const menuAction = async (name: string) => { await more.click(); await workspace.getByRole("menuitem", { name, exact: true }).click(); };
+  // An unsaved section edit guards Merge: Keep editing keeps the draft; Discard goes ahead.
+  const identity = workspace.locator('.character-page-section[data-section="Identity"]');
+  await identity.getByRole("button", { name: "Edit", exact: true }).click();
+  await identity.getByLabel("Name", { exact: true }).fill("Draft");
+  await menuAction("Merge");
+  const prompt = identity.getByRole("alertdialog");
+  await expect(prompt).toContainText("Discard unsaved changes to Identity?");
+  await expect(page.locator("dialog.cast-lifecycle")).toHaveCount(0);
+  await prompt.getByRole("button", { name: "Keep editing", exact: true }).click();
+  await expect(identity.getByLabel("Name", { exact: true })).toHaveValue("Draft");
+  await menuAction("Merge");
+  await identity.getByRole("alertdialog").getByRole("button", { name: "Discard changes", exact: true }).click();
+  let modal = page.locator("dialog.cast-lifecycle");
   await modal.getByRole("button", { name: "Sera", exact: true }).click(); await expect(modal).toContainText("Merge Sera into Mara.");
   await page.screenshot({ path: info.outputPath(`lifecycle-merge-${width}.png`) });
   await modal.locator("select").selectOption("source"); await modal.getByRole("button", { name: "Confirm merge" }).click();
-  await expect(workspace.getByText("Merged from Sera")).toBeVisible();
+  await expect(modal).toHaveCount(0);
   await workspace.getByRole("button", { name: "Undo merge" }).click(); modal = page.locator("dialog.cast-lifecycle"); await modal.getByRole("button", { name: "Confirm undo merge" }).click(); await expect(modal).toHaveCount(0);
-  await workspace.getByRole("button", { name: "Remove from cast" }).click(); modal = page.locator("dialog.cast-lifecycle"); await page.screenshot({ path: info.outputPath(`lifecycle-remove-${width}.png`) }); await modal.getByRole("button", { name: "Confirm remove" }).click();
-  await expect(workspace).toContainText("Mara removed.");
-  await workspace.locator("select").selectOption("removed"); await workspace.getByRole("button", { name: "Mara", exact: true }).click();
-  await workspace.getByRole("button", { name: "Restore", exact: true }).click(); modal = page.locator("dialog.cast-lifecycle"); await modal.getByRole("button", { name: "Restore character" }).click();
-  await expect(workspace).toContainText("Mara restored."); await expect(workspace.getByRole("button", { name: "Remove from cast" })).toBeVisible();
+  await menuAction("Remove"); modal = page.locator("dialog.cast-lifecycle"); await page.screenshot({ path: info.outputPath(`lifecycle-remove-${width}.png`) }); await modal.getByRole("button", { name: "Confirm remove" }).click();
+  await expect(modal).toHaveCount(0);
+  // A removed character is found under the Removed filter and restored from its page.
+  await workspace.locator('.cast-roster-chip[data-filter="removed"]').click();
+  await workspace.getByRole("button", { name: "Mara", exact: true }).click();
+  await expect(workspace.locator(".character-page-badges")).toContainText("Removed");
+  await menuAction("Restore"); modal = page.locator("dialog.cast-lifecycle"); await modal.getByRole("button", { name: "Restore character" }).click(); await expect(modal).toHaveCount(0);
   expect(writes.map(write => write.tail.split("/").at(-1))).toEqual(["merge", "unmerge", "remove", "restore"]);
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
 });

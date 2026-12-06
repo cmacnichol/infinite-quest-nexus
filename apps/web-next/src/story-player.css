@@ -406,6 +406,18 @@ main[data-page="story-player"] :is(button, a, input, select, textarea, summary):
   outline-offset: 3px;
 }
 
+/* The story header holds Characters and Campaign Tools in their own columns. Enter story is the current page, so it is hidden. */
+.app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .site-header {
+  grid-template-columns: minmax(210px, 1fr) auto auto auto 48px 48px;
+}
+
+.app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .story-link { display: none; }
+
+.app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) :is(.story-characters, .story-campaign-tools) {
+  align-self: center;
+  margin-inline-start: 8px;
+}
+
 @media (max-width: 1180px) {
   .story-foldout {
     --story-reader-gutter: 24px;
@@ -423,7 +435,8 @@ main[data-page="story-player"] :is(button, a, input, select, textarea, summary):
   }
 }
 
-@media (max-width: 1080px) {
+/* Below this width the navigation, Characters and Campaign Tools do not fit on one row, so the navigation moves to its own. */
+@media (max-width: 1300px) {
   .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .site-header {
     grid-template-columns: minmax(0, 1fr) auto auto 48px 48px;
     grid-template-rows: minmax(64px, auto) 44px;
@@ -439,7 +452,6 @@ main[data-page="story-player"] :is(button, a, input, select, textarea, summary):
     min-width: 0;
     overflow-x: auto;
   }
-  .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .story-link { display: none; }
   .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .story-characters { grid-area: characters; }
   .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .story-campaign-tools { grid-area: tools; }
   .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .theme-toggle { grid-area: theme; }

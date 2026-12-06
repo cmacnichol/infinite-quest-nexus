@@ -581,10 +581,13 @@ integration("World Library and campaign version integration", () => {
     const nextPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const nextErrors: string[] = [];
     nextPage.on("pageerror", error => nextErrors.push(error.message));
+    const openNextCharacters = async (activePage: import("@playwright/test").Page) => {
+      await browserExpect(activePage.locator("[data-story-characters]")).toBeEnabled();
+      await activePage.locator("[data-story-characters]").click();
+    };
     await nextPage.goto(`${origin}/app/story/${campaignId}`);
-    await nextPage.locator("[data-campaign-tools] summary").click();
-    await nextPage.locator("[data-tool-action='open-characters']").click();
-    const nextSheet = nextPage.locator("dialog.characters-workspace");
+    await openNextCharacters(nextPage);
+    const nextSheet = nextPage.locator("dialog.cast-dialog");
     await nextSheet.getByRole("button", { name: "Review Mara", exact: true }).click();
     await nextSheet.getByRole("button", { name: "Edit Name", exact: true }).click();
     await nextSheet.getByRole("textbox", { name: "Name", exact: true }).fill("Review Marin");
@@ -595,8 +598,7 @@ integration("World Library and campaign version integration", () => {
     await browserExpect(nextSheet.getByText("Undone", { exact: true })).toBeVisible();
     expect((await isolationRepository.detail(scope, mara.id)).character.name).toBe("Review Mara");
     await nextPage.reload();
-    await nextPage.locator("[data-campaign-tools] summary").click();
-    await nextPage.locator("[data-tool-action='open-characters']").click();
+    await openNextCharacters(nextPage);
     await nextSheet.getByRole("button", { name: "Review Mara", exact: true }).click();
     await nextSheet.getByText("Sources and edit history").click();
     await nextSheet.getByRole("button", { name: "Retract fact" }).click();
@@ -604,8 +606,7 @@ integration("World Library and campaign version integration", () => {
     await browserExpect(nextSheet.getByRole("button", { name: "Restore fact" })).toBeVisible();
     expect((await isolationRepository.detail(scope, mara.id)).character.profile["appearance.description"]).toBeUndefined();
     await nextPage.reload();
-    await nextPage.locator("[data-campaign-tools] summary").click();
-    await nextPage.locator("[data-tool-action='open-characters']").click();
+    await openNextCharacters(nextPage);
     await nextSheet.getByRole("button", { name: "Review Mara", exact: true }).click();
     await nextSheet.getByText("Sources and edit history").click();
     const retractedLabel = nextSheet.getByText("Retracted fact", { exact: true });
@@ -626,8 +627,7 @@ integration("World Library and campaign version integration", () => {
         await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
       } else {
         await activePage.goto(`${origin}/app/story/${campaignId}`);
-        await activePage.locator("[data-campaign-tools] summary").click();
-        await activePage.locator("[data-tool-action='open-characters']").click();
+        await openNextCharacters(activePage);
         await nextSheet.getByRole("button", { name: person.name, exact: true }).first().click();
       }
       const panel = client === "nexus" ? review : nextSheet;
@@ -648,8 +648,7 @@ integration("World Library and campaign version integration", () => {
       if (client === "nexus") {
         await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
       } else {
-        await activePage.locator("[data-campaign-tools] summary").click();
-        await activePage.locator("[data-tool-action='open-characters']").click();
+        await openNextCharacters(activePage);
         await nextSheet.getByRole("button", { name: person.name, exact: true }).first().click();
       }
       await browserExpect(panel.getByRole("heading", { name: person.name, exact: true })).toBeVisible();
@@ -669,7 +668,7 @@ integration("World Library and campaign version integration", () => {
       const activePage = client === "nexus" ? page : nextPage;
       const name = (await isolationRepository.detail(scope, addedId)).character.name;
       if (client === "nexus") await activePage.goto(`${webOrigin}/story/${campaignId}?character=${addedId}`);
-      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await activePage.locator("[data-campaign-tools] summary").click(); await activePage.locator("[data-tool-action='open-characters']").click(); await nextSheet.getByRole("button", { name, exact: true }).first().click(); }
+      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await openNextCharacters(activePage); await nextSheet.getByRole("button", { name, exact: true }).first().click(); }
       const panel = client === "nexus" ? review : nextSheet;
       await panel.getByRole("button", { name: "Edit Name", exact: true }).click();
       await panel.getByRole("textbox", { name: "Name", exact: true }).fill(`${name}x`);
@@ -716,7 +715,7 @@ integration("World Library and campaign version integration", () => {
       expect((await isolationRepository.detail(scope, person.id)).character.profile["state.location"]).toBe("the palace");
       const activePage = person.client === "nexus" ? page : nextPage;
       if (person.client === "nexus") await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
-      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await activePage.locator("[data-campaign-tools] summary").click(); await activePage.locator("[data-tool-action='open-characters']").click(); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
+      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await openNextCharacters(activePage); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
       const panel = person.client === "nexus" ? review : nextSheet;
       const row = panel.locator('[data-path="state.location"]');
       await browserExpect(row).toContainText("the palace");
@@ -728,7 +727,7 @@ integration("World Library and campaign version integration", () => {
       expect((await isolationRepository.detail(scope, person.id)).character.profile["state.location"]).toBe("the docks");
       await activePage.reload();
       if (person.client === "nexus") await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
-      else { await activePage.locator("[data-campaign-tools] summary").click(); await activePage.locator("[data-tool-action='open-characters']").click(); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
+      else { await openNextCharacters(activePage); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
       await browserExpect(panel.locator('[data-path="state.location"]')).toContainText("the docks");
     }
     expect(await isolationRepository.current(otherScope)).toEqual(otherSnapshot);

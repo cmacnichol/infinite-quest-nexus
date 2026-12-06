@@ -101,12 +101,8 @@ for (const surface of ["legacy", "next"]) test(`history scan updates progress an
   await page.route("**/cast/scans**", route => route.fulfill({ json: route.request().url().endsWith("/scans")
     ? { scan, capabilities: { castBackfill: true } } : scan }));
   if (surface === "legacy") await open(page);
-  else {
-    await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-    await page.locator("[data-campaign-tools] summary").click();
-    await page.locator("[data-tool-action='open-characters']").click();
-  }
-  const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace");
+  else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   await openTrackingTools(dialog);
   await dialog.getByRole("button", { name: "Scan earlier story", exact: true }).click();
   await expect(dialog).toContainText("processing turn 9");
@@ -273,47 +269,6 @@ test("legacy Add asks only for a name and the page offers clear-edit only for an
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/simplified-supporting-legacy.png` });
 });
 
-for (const surface of ["next"] as const) test(`supporting editor keeps optional controls contextual ${surface}`, async ({ page }) => {
-  const api = await fixture(page);
-  api.characters.push({ id: candidateId, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 });
-  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  await page.locator("[data-campaign-tools] summary").click();
-  await page.locator("[data-tool-action='open-characters']").click();
-  const dialog = page.locator("dialog.characters-workspace");
-  await dialog.getByRole("button", { name: "Add character", exact: true }).click();
-  await expect(dialog.getByLabel("Role", { exact: true })).toBeVisible();
-  await expect(dialog).toContainText("Only a name is required");
-  await expect(dialog.getByRole("button", { name: /Use discovered value/ })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await dialog.getByRole("button", { name: "Mara", exact: true }).click();
-  await dialog.getByRole("button", { name: "Edit character", exact: true }).click();
-  await expect(dialog.getByRole("button", { name: /Use discovered value/ })).toHaveCount(0);
-  await dialog.getByLabel("Role", { exact: true }).fill("Guide");
-  await dialog.getByRole("button", { name: "Use discovered value for role", exact: true }).click();
-  await expect(dialog).toContainText("Will use the discovered value after saving.");
-  await expect(dialog.getByRole("button", { name: "Use discovered value for role", exact: true })).toHaveCount(0);
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/simplified-supporting-${surface}.png` });
-});
-
-test("replacement cast recovers a new character draft after a revision conflict", async ({ page }) => {
-  const api = await fixture(page);
-  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  await page.locator("[data-campaign-tools] summary").click();
-  await page.locator("[data-tool-action='open-characters']").click();
-  const dialog = page.locator("dialog.characters-workspace");
-  await dialog.getByRole("button", { name: "Add character", exact: true }).click();
-  await dialog.getByLabel("Name", { exact: true }).fill("New guide");
-  api.conflict();
-  await dialog.getByRole("button", { name: "Save character", exact: true }).click();
-  await dialog.getByRole("button", { name: "Compare latest", exact: true }).click();
-  await expect(dialog).toContainText("Your new character has not been saved.");
-  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("New guide");
-  await dialog.getByRole("button", { name: "Reapply my changes", exact: true }).click();
-  await dialog.getByRole("button", { name: "Save character", exact: true }).click();
-  await expect(dialog.getByRole("button", { name: "Edit character", exact: true })).toBeVisible();
-  expect(api.characters.filter(person => person.name === "New guide")).toHaveLength(1);
-});
-
 async function fixture(page: Page, deferredDetails = false, conflictFixture = false, presetFixture = false, applyFixture = false, seededFixture = false, deepLink = false, eligible = false, reviewFixture = false, observationFixture = false) {
   let stalePreset = presetFixture;
   let liveLock = false;
@@ -477,6 +432,15 @@ async function open(page: Page) {
   // The Story view's Characters button sits beside the story, outside the Setup menu.
   await page.locator("#storyContainer").getByRole("button", { name: "Characters", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Characters", exact: true })).toBeVisible();
+}
+
+/** Web-next's story view: the header's Characters button opens the shared Characters workspace. */
+async function openNext(page: Page) {
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
+  const characters = page.locator("[data-story-characters]");
+  await expect(characters).toBeEnabled();
+  await characters.click();
+  await expect(page.locator("#campaignCastDialog")).toBeVisible();
 }
 
 async function openNexusCampaignCharacters(page: Page) {
@@ -777,17 +741,11 @@ test("legacy cast creates separate same-name people after a conflict and edits t
 for (const surface of ["legacy", "next"] as const) for (const width of [1440, 390]) test(`shared character sheet and profile fields ${surface} ${width}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 }); const api = await fixture(page); api.characters.push({ id: candidateId, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 });
   if (surface === "legacy") await open(page);
-  else {
-    await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-    await page.locator("[data-campaign-tools] summary").click();
-    await page.locator("[data-tool-action='open-characters']").click();
-  }
-  const dialog = surface === "legacy" ? page.locator("#campaignCastDialog") : page.locator("dialog.characters-workspace");
+  else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(surface === "next" ? "Conflict (1)" : "conflicts: 1");
-  if (surface === "next") { await openTrackingTools(dialog); await dialog.getByRole("button", { name: "Review conflicts", exact: true }).click(); }
+  await expect(dialog).toContainText("conflicts: 1");
   await expect(dialog.getByRole("button", { name: "Iven", exact: true })).toBeVisible();
-  if (surface === "next") await expect(dialog).toContainText("Needs review (2)");
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/roster-${surface}-${width}.png` });
   await openTrackingTools(dialog);
   await dialog.getByRole("button", { name: "Likely included for this input", exact: true }).click();
@@ -798,48 +756,16 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1440, 39
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/context-${surface}-${width}.png` });
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await dialog.getByRole("button", { name: "Iven", exact: true }).click();
-  if (surface === "legacy") {
-    // The Story view edits the Starting Character on its page, section by section.
-    const identity = dialog.locator('.character-page-section[data-section="Identity"]');
-    if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/sheet-${surface}-${width}.png` });
-    await identity.getByRole("button", { name: "Edit", exact: true }).click();
-    await expect(identity.getByText("Profile JSON", { exact: true })).toHaveCount(0);
-    await identity.getByLabel("Pronouns", { exact: true }).fill("they/them");
-    await identity.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(identity.getByRole("status")).toContainText("Saved Pronouns.");
-    await expect.poll(() => api.profileWrites.length).toBe(1);
-    expect(api.profileWrites[0].profile.identity.pronouns).toBe("they/them");
-    return;
-  }
-  await dialog.getByRole("button", { name: "Show empty fields", exact: true }).click();
-  await expect(dialog).toContainText("Unknown");
+  // The Story view edits the Starting Character on its page, section by section.
+  const identity = dialog.locator('.character-page-section[data-section="Identity"]');
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/sheet-${surface}-${width}.png` });
-  await dialog.getByRole("button", { name: "Edit main character", exact: true }).click();
-  // The replacement client edits the main character inside the Characters sheet.
-  const profile = dialog;
-  await expect(profile).toBeVisible();
-  await expect(profile.getByText("Pronouns", { exact: true })).toBeVisible();
-  await expect(profile.getByText("Profile JSON", { exact: true })).toHaveCount(0);
-  if (screenshotRoot) await profile.screenshot({ path: `${screenshotRoot}/profile-${surface}-${width}.png` });
-  await profile.getByLabel("Pronouns", { exact: true }).fill("they/them");
-  let releaseSave: (() => void) | undefined;
-  if (surface === "next" && width === 1440) {
-    const gate = new Promise<void>(resolve => { releaseSave = resolve; });
-    await page.route(`**/character-profile`, async route => {
-      if (route.request().method() !== "PUT") return route.fallback();
-      await gate; return route.fallback();
-    });
-  }
-  await profile.getByRole("button", { name: /Save character profile/i }).click();
-  if (releaseSave) {
-    await expect(profile.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
-    await expect(profile.getByRole("button", { name: "Close", exact: true })).toBeDisabled();
-    await expect(profile.getByLabel("Pronouns", { exact: true })).toBeDisabled();
-    releaseSave();
-  }
+  await identity.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(identity.getByText("Profile JSON", { exact: true })).toHaveCount(0);
+  await identity.getByLabel("Pronouns", { exact: true }).fill("they/them");
+  await identity.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(identity.getByRole("status")).toContainText("Saved Pronouns.");
   await expect.poll(() => api.profileWrites.length).toBe(1);
   expect(api.profileWrites[0].profile.identity.pronouns).toBe("they/them");
-  if (surface === "next") { await expect(dialog.getByRole("button", { name: "Edit main character", exact: true })).toBeVisible(); await expect(dialog).toContainText("they/them"); }
 });
 
 for (const surface of ["legacy", "next", "campaign"] as const) for (const width of [1440, 390]) test(`shared review and undo ${surface} ${width}`, async ({ page }) => {
@@ -863,8 +789,8 @@ for (const surface of ["legacy", "next", "campaign"] as const) for (const width 
   await page.route(`**/cast/candidates/${candidateId}/details/resolve`, route => { const input = route.request().postDataJSON(); decisions.push(input); remainingDetails--; return send(route, { revision: 0, boundary, character: supporting, candidateId, observationIndex: input.observationIndex, disposition: input.action }); });
   if (surface === "campaign") await openNexusCampaignCharacters(page);
   else if (surface === "legacy") await open(page);
-  else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = surface === "next" ? page.locator("dialog.characters-workspace") : page.locator("#campaignCastDialog");
+  else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
   await expect(dialog).toContainText("gatekeeper");
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/review-${surface}-${width}.png` });
@@ -877,47 +803,40 @@ for (const surface of ["legacy", "next", "campaign"] as const) for (const width 
   await dialog.getByRole("button", { name: "Dismiss detail", exact: true }).click();
   await expect.poll(() => decisions.length).toBe(2); expect(decisions.map(item => item.action)).toEqual(["accept", "dismiss"]); expect(decisions[0]).not.toHaveProperty("confirmedValue");
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
-  if (surface !== "next") await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
+  await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await dialog.getByRole("button", { name: "Iven", exact: true }).first().click();
-  if (surface === "next") { const sources = dialog.locator("details").first(); await sources.locator("summary").click(); await expect(sources).toHaveAttribute("open", ""); await page.waitForTimeout(5500); await expect(sources).toHaveAttribute("open", ""); }
   await dialog.getByRole("button", { name: "Not this character", exact: true }).click();
   await expect.poll(() => writes.length).toBe(1); await expect(dialog.getByRole("button", { name: "Not this character", exact: true })).toHaveCount(0);
 });
 
 for (const surface of ["legacy", "next"] as const) test(`character accessibility at 200 percent ${surface}`, async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 500 }); await page.emulateMedia({ reducedMotion: "reduce" }); await fixture(page);
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = surface === "legacy" ? page.locator("#campaignCastDialog") : page.locator("dialog.characters-workspace");
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   await expect(dialog.getByRole("button", { name: "Iven", exact: true })).toBeVisible();
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/zoom-${surface}.png` });
   await dialog.getByRole("button", { name: "Close", exact: true }).click(); await expect(dialog).not.toBeVisible();
   if (surface === "legacy") await expect(page.locator("#storyContainer").getByRole("button", { name: "Characters", exact: true })).toBeFocused();
-  else await expect(page.locator("[data-campaign-tools] summary")).toBeFocused();
+  else await expect(page.locator("[data-story-characters]")).toBeFocused();
 });
 
 for (const surface of ["legacy", "next"] as const) test(`conflict field can be corrected ${surface}`, async ({ page }) => {
   await fixture(page, false, true);
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = surface === "legacy" ? page.locator("#campaignCastDialog") : page.locator("dialog.characters-workspace");
-  if (surface === "legacy") {
-    await dialog.getByRole("button", { name: /^Needs attention(?: \(\d+\))?$/ }).click();
-    await dialog.getByRole("button", { name: "Mara · Role", exact: true }).click();
-    // The conflict opens Mara's page focused on the conflicting row, which lists both story values.
-    const row = dialog.locator('.character-page [data-path="story.role"]');
-    await expect(row).toBeFocused();
-    await expect(row.locator(".character-page-choice")).toHaveCount(2);
-    const identity = dialog.locator('.character-page-section[data-section="Identity"]');
-    await identity.getByRole("button", { name: "Edit", exact: true }).click();
-    await identity.getByRole("button", { name: "Use this", exact: true }).first().click();
-    await expect(identity.getByLabel("Role", { exact: true })).toHaveValue(/^(guide|guard)$/);
-    await identity.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(identity.getByRole("status")).toContainText("Saved Role.");
-    return;
-  } else {
-    await openTrackingTools(dialog); await dialog.getByRole("button", { name: "Review conflicts", exact: true }).click(); await expect(dialog.getByRole("button", { name: "Mara", exact: true })).toBeVisible(); await expect(dialog.getByRole("button", { name: "Iven", exact: true })).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Mara", exact: true }).click(); await expect(dialog.getByRole("button", { name: "Resolve conflict" })).toBeVisible(); await dialog.getByRole("button", { name: "Edit Role", exact: true }).click();
-  } await dialog.getByLabel("Role", { exact: true }).fill("guide"); await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
+  await dialog.getByRole("button", { name: /^Needs attention(?: \(\d+\))?$/ }).click();
+  await dialog.getByRole("button", { name: "Mara · Role", exact: true }).click();
+  // The conflict opens Mara's page focused on the conflicting row, which lists both story values.
+  const row = dialog.locator('.character-page [data-path="story.role"]');
+  await expect(row).toBeFocused();
+  await expect(row.locator(".character-page-choice")).toHaveCount(2);
+  const identity = dialog.locator('.character-page-section[data-section="Identity"]');
+  await identity.getByRole("button", { name: "Edit", exact: true }).click();
+  await identity.getByRole("button", { name: "Use this", exact: true }).first().click();
+  await expect(identity.getByLabel("Role", { exact: true })).toHaveValue(/^(guide|guard)$/);
+  await identity.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(identity.getByRole("status")).toContainText("Saved Role.");
 });
 
 test("legacy exposes recovery for a failed tracking gap", async ({ page }) => {
@@ -967,12 +886,8 @@ for (const surface of ["legacy", "next"] as const) test(`starting another scan f
     return route.fulfill({ json: scan });
   });
   if (surface === "legacy") await open(page);
-  else {
-    await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-    await page.locator("[data-campaign-tools] summary").click();
-    await page.locator("[data-tool-action='open-characters']").click();
-  }
-  const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace");
+  else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   const button = (name: string) => dialog.getByRole("button", { name, exact: true });
   await openTrackingTools(dialog);
   await button("Open tracking recovery").click();
@@ -1001,9 +916,8 @@ for (const kind of ["forward", "scan"] as const) test(`next routes ${kind} recov
     const scan = { id: candidateId, fromTurn: 1, throughTurn: 1, completeTurns: 0, failedTurns: 1, firstFailedTurn: 1, pendingReviewCount: 0, status: "failed" };
     return route.fulfill({ contentType: "application/json", body: JSON.stringify(new URL(route.request().url()).pathname.endsWith("/scans") ? { scan, capabilities: { castBackfill: true } } : scan) });
   });
-  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click();
-  const dialog = page.locator("dialog.characters-workspace");
+  await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   if (kind === "forward") {
     await expect(dialog.getByRole("button", { name: "Open tracking recovery" })).toHaveCount(0);
   await openTrackingTools(dialog);
@@ -1032,12 +946,12 @@ for (const surface of ["legacy", "next"] as const) test(`review paginates and gr
     return send(route, { revision: 0, boundary, nextCursor: null, capabilities: { castEditing: true }, characters: [{ id: protagonistId, name: "Iven", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null }, profile: { "story.role": "watcher" }, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 2 }] }); });
   await page.route("**/reader/turns/1**", route => send(route, { campaignId, turn: { id: turnId1, turnNumber: 1, action: "Look", inputMode: "action", inputModeSource: "explicit", narration: "Before. Earlier evidence. After.", choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null, acceptedAt: "2026-09-16T12:00:00.000Z", chronicleRetrieval: null, reportedCost: null } }));
   await page.route("**/cast/candidates/**/details/resolve", route => { writes.push(route.request().postDataJSON()); return send(route, {}, 500); });
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = surface === "legacy" ? page.locator("#campaignCastDialog") : page.locator("dialog.characters-workspace");
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
   await expect(dialog).toContainText("2 suggestions left in this pass, in 1 decision."); await expect(dialog).toContainText("Current: watcher");
   const evidence = dialog.locator("section blockquote"); await expect(evidence).toHaveText(["Earlier evidence.", "Later evidence."]);
-  const expectedRequests = surface === "legacy" ? 4 : 2;
+  const expectedRequests = 4;
   expect(requests).toHaveLength(expectedRequests); expect(requests.every(query => new URLSearchParams(query).get("view") === "review")).toBe(true);
   await dialog.getByRole("button", { name: "Source turn 1", exact: true }).click();
   await expect(dialog.locator("mark")).toHaveText("Earlier evidence."); await expect(dialog).toContainText("Before. Earlier evidence. After.");
@@ -1061,10 +975,12 @@ for (const mode of ["stale", "fallback"] as const) test(`review handles ${mode =
 test("replacement character tools ignore a scan response after closing and reopening", async ({ page }) => {
   await fixture(page); let release!: () => void; let started!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; }), received = new Promise<void>(resolve => { started = resolve; });
-  await page.route("**/cast/scans**", async route => { started(); await gate; return route.fulfill({ contentType: "application/json", body: JSON.stringify({ scan: null, capabilities: { castBackfill: true } }) }); });
+  // The roster reads the latest scan when it opens; only the read that Scan earlier story starts is held back.
+  let scanReads = 0;
+  await page.route("**/cast/scans**", async route => { if (++scanReads === 2) { started(); await gate; } return route.fulfill({ contentType: "application/json", body: JSON.stringify({ scan: null, capabilities: { castBackfill: true } }) }); });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  const openWorkspace = async () => { await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); };
-  await openWorkspace(); const dialog = page.locator("dialog.characters-workspace");
+  const openWorkspace = async () => { await expect(page.locator("[data-story-characters]")).toBeEnabled(); await page.locator("[data-story-characters]").click(); };
+  await openWorkspace(); const dialog = page.locator("#campaignCastDialog");
   await openTrackingTools(dialog);
   await dialog.getByRole("button", { name: "Scan earlier story", exact: true }).click(); await received;
   await page.keyboard.press("Escape"); await expect(dialog).not.toBeVisible(); await openWorkspace();
@@ -1080,8 +996,8 @@ for (const surface of ["legacy", "next"] as const) for (const suggested of [true
   api.characters.push({ id: targetId, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 });
   const boundary = { turnNumber: 1, timelineRevision: 0 };
   await page.route("**/cast/candidates?**", route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ revision: 0, boundary, nextCursor: null, candidates: [{ id: candidateId, reason: "identity_needs_review", ...(suggested ? { suggestedCharacterId: targetId } : {}), proposal: { localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: "Mara waits at the gate." }], observations: [] }, source: { turnId: "55555555-5555-4555-8555-555555555555", turnNumber: 1, narrationRevision: 0 } }] }) }));
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = surface === "legacy" ? page.locator("#campaignCastDialog") : page.locator("dialog.characters-workspace");
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
   await expect(dialog.getByLabel("Existing character", { exact: true })).toHaveValue(suggested ? targetId : "");
   if (suggested) await expect(dialog.getByRole("button", { name: "Attach to selected character", exact: true })).toBeEnabled();
@@ -1703,14 +1619,12 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1440, 39
   await page.setViewportSize({ width, height: 900 });
   const api = await fixture(page, false, false, false, false, false, false, false, true);
   api.characters.push({ id: candidateId, name: "Supporting", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 });
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace");
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   await dialog.getByRole("button", { name: "Supporting", exact: true }).click();
-  if (surface === "legacy") {
-    // Without the lifecycle capability the page offers no Remove or Restore.
-    await dialog.getByRole("button", { name: "More actions", exact: true }).click();
-    await expect(dialog.getByRole("menuitem", { name: /^(Remove|Restore)$/ })).toHaveCount(0);
-  } else await expect(dialog).toContainText("Removing and restoring characters is disabled on this server.");
+  // Without the lifecycle capability the page offers no Remove or Restore.
+  await dialog.getByRole("button", { name: "More actions", exact: true }).click();
+  await expect(dialog.getByRole("menuitem", { name: /^(Remove|Restore)$/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await openReview(dialog);
   await expect(dialog.getByRole("button", { name: "Dismiss discovery" })).toBeVisible();
@@ -1749,8 +1663,8 @@ for (const surface of ["legacy", "next"] as const) test(`review waits for dismis
   await page.route(`**/cast/candidates/${candidateId}/review-decisions`, async route => {
     calls++; if (calls > 1) return route.fallback(); await gate; return route.fulfill({ status: 503, json: { code: "unavailable" } });
   });
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace");
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
   const dismiss = dialog.getByRole("button", { name: "Dismiss discovery" }); await dismiss.click();
   await expect.poll(() => calls).toBe(1);
@@ -1775,8 +1689,8 @@ for (const surface of ["legacy", "next"] as const) test(`review focuses the next
   const makeCandidate = (id: string, name: string) => ({ id, reason: "identity_needs_review", reviewRevision: dismissed ? 1 : 0, reviewDetails: [], proposal: { localKey: name, name, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: `${name} waits.` }], observations: [] }, source: { turnId: "55555555-5555-4555-8555-555555555555", turnNumber: 1, narrationRevision: 0, sourceHash: hash } });
   await page.route("**/cast/candidates?**", route => route.fulfill({ json: { revision: 0, boundary, nextCursor: null, candidates: dismissed ? [makeCandidate(secondId, "Bea")] : [makeCandidate(candidateId, "Ada"), makeCandidate(secondId, "Bea")] } }));
   await page.route(`**/cast/candidates/${candidateId}/review-decisions`, route => { dismissed = true; return route.fulfill({ json: { decisionId: versionId, candidateId, reviewRevision: 1, revision: 0, boundary, disposition: "dismiss_identity" } }); });
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace"); await openReview(dialog);
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog"); await openReview(dialog);
   await expect(dialog.getByRole("heading", { name: "Identity: Ada" })).toBeFocused();
   const dismiss = dialog.getByRole("button", { name: "Dismiss discovery" }); await tabTo(page, dismiss); await page.keyboard.press("Enter");
   await expect(dialog.getByRole("heading", { name: "Identity: Bea" })).toBeFocused();
@@ -1831,8 +1745,8 @@ test("review controls work at native Chromium 200 percent zoom", async ({}, info
 for (const surface of ["legacy", "next"] as const) for (const width of [1440, 390]) test(`fact correction preview ${surface} ${width}`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   const api = await fixture(page, false, true, false, false, false, false, false, false, true);
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace");
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
   await dialog.getByRole("button", { name: "Mara", exact: true }).click();
   await dialog.getByText("Sources and edit history").click();
   await dialog.getByRole("button", { name: "Retract fact" }).click();
@@ -1859,8 +1773,8 @@ for (const surface of ["legacy", "next"] as const) test(`fact correction native 
   const context = await chromium.launchPersistentContext(resolve(owned, "profile"), options);
   try {
     const page = context.pages()[0] ?? await context.newPage(); await fixture(page, false, true, false, false, false, false, false, false, true);
-    if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-    const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace");
+    if (surface === "legacy") await open(page); else await openNext(page);
+    const dialog = page.locator("#campaignCastDialog");
     await dialog.getByRole("button", { name: "Mara", exact: true }).click(); await dialog.getByText("Sources and edit history").click();
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
     const tab = await worker.evaluate(async origin => { const chrome = (globalThis as any).chrome; const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); const found = tabs.find((item: any) => item.url && new URL(item.url).origin === origin); if (!found) throw new Error("Owned tab missing"); await chrome.tabs.setZoomSettings(found.id, { mode: "automatic", scope: "per-tab" }); await chrome.tabs.setZoom(found.id, 2); return found.id; }, new URL(page.url()).origin);
@@ -1881,8 +1795,8 @@ for (const surface of ["legacy", "next"] as const) test(`fact correction safegua
     return route.fulfill({ json: { field: "story.role", currentValue: "captain", projectedValue: restore ? null : "captain", currentConflict: false, projectedConflict: restore, source, castRevision: 0, characterRevision: 0, boundary } });
   });
   await page.route("**/decision", async route => { const input = route.request().postDataJSON(); if (input.action === "restore") return route.fallback(); keys.push(input.idempotencyKey); if (keys.length === 1) { await gate; return route.fulfill({ status: 503, json: { code: "unavailable" } }); } if (keys.length === 2) return route.fulfill({ status: 409, json: { code: "cast_revision_conflict" } }); return route.fallback(); });
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace"); await dialog.getByRole("button", { name: "Mara", exact: true }).click(); await dialog.getByText("Sources and edit history").click();
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog"); await dialog.getByRole("button", { name: "Mara", exact: true }).click(); await dialog.getByText("Sources and edit history").click();
   await dialog.getByRole("button", { name: "Retract fact" }).click(); await expect(dialog).toContainText("Refresh before trying again"); await expect(dialog.getByRole("button", { name: "Confirm retraction" })).toHaveCount(0);
   const reload = dialog.getByRole("button", { name: "Reload character" }); await expect(reload).toBeFocused();
   await dialog.screenshot({ path: info.outputPath(`fact-stale-reload-${surface}.png`) });
@@ -1899,8 +1813,8 @@ for (const surface of ["legacy", "next"] as const) test(`fact correction safegua
 
 for (const surface of ["legacy", "next"] as const) for (const invalid of [false, true]) test(`fact correction ${invalid ? "invalid history" : "old API"} ${surface}`, async ({ page }) => {
   const api = await fixture(page, false, true, false, false, false, false, false, false, invalid); if (invalid) api.setInvalidSource();
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace"); await dialog.getByRole("button", { name: "Mara", exact: true }).click(); await dialog.getByText("Sources and edit history").click();
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog"); await dialog.getByRole("button", { name: "Mara", exact: true }).click(); await dialog.getByText("Sources and edit history").click();
   if (invalid) { await expect(dialog).toContainText("Retracted fact"); await expect(dialog).toContainText("no longer eligible for restoration"); }
   await expect(dialog.getByRole("button", { name: "Restore fact" })).toHaveCount(0); await expect(dialog.getByRole("button", { name: "Retract fact" })).toHaveCount(0); expect(api.writes).toHaveLength(0);
 });
@@ -1908,8 +1822,8 @@ for (const surface of ["legacy", "next"] as const) test(`pending retracted sourc
   const api = await fixture(page, false, true); const boundary = { turnNumber: 1, timelineRevision: 0 };
   const candidate = { id: candidateId, reason: "detail_needs_review", resolvedCharacterId: candidateId, proposal: { localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: "Mara waits." }], observations: [] }, source: { turnId: "55555555-5555-4555-8555-555555555555", turnNumber: 1, narrationRevision: 0 }, details: [{ observationIndex: 4, field: "story.role", value: "guide", quote: "Mara waits.", reason: "unverified", canAcceptObservation: false, acceptDisabledReason: "retracted_source", allowedActions: ["confirm", "dismiss"], sourceHash: "a".repeat(64) }] };
   await page.route("**/cast/candidates?**", route => route.fulfill({ json: { revision: 0, boundary, nextCursor: null, candidates: [candidate] } }));
-  if (surface === "legacy") await open(page); else { await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`); await page.locator("[data-campaign-tools] summary").click(); await page.locator("[data-tool-action='open-characters']").click(); }
-  const dialog = page.locator(surface === "legacy" ? "#campaignCastDialog" : "dialog.characters-workspace"); await openReview(dialog);
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog"); await openReview(dialog);
   await expect(dialog).toContainText("This source was retracted"); await expect(dialog.getByRole("button", { name: "Apply and next" })).toHaveCount(0); await dialog.getByText("Set an override", { exact: true }).click(); await expect(dialog.getByRole("button", { name: "Keep as override" })).toBeVisible(); expect(api.writes).toHaveLength(0);
 });
 
@@ -1919,17 +1833,15 @@ for (const width of [1280, 390]) test(`web-next roster search and world picker a
   page.on("console", message => { if (message.type() === "error" && !(message.location().url.endsWith("/vendor/photoswipe/photoswipe.css") && message.text() === "Failed to load resource: the server responded with a status of 404 (Not Found)") && !(message.location().url.endsWith("/nexus/@vite/client") && (message.text().includes("ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS") || message.text().startsWith("[vite] failed to connect to websocket") || message.text().startsWith("Failed to send error to Vite server")))) errors.push(message.text() + " @ " + message.location().url); });
   await page.setViewportSize({ width, height: 1000 });
   await fixture(page, false, false, true);
-  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}/app/story/${campaignId}`);
-  await page.locator("[data-campaign-tools] summary").click();
-  await page.locator("[data-tool-action='open-characters']").click();
+  await openNext(page);
   await expect(page).toHaveURL(new RegExp(`/app/story/${campaignId}$`));
   expect(await page.title()).not.toBe("");
-  const dialog = page.locator("dialog.characters-workspace");
+  const dialog = page.locator("#campaignCastDialog");
   await expect(dialog.locator(".cast-roster-row").first()).toBeVisible();
   await expect(dialog.locator(".cast-roster-status")).toBeVisible();
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/web-next-roster-${width}.png` });
-  const search = dialog.locator('.cast-roster-search input');
+  const search = dialog.locator("#cast-search");
   await search.fill("Iven");
   await expect(dialog.locator(".cast-roster-row")).toHaveCount(1);
   await expect(search).toBeFocused();
