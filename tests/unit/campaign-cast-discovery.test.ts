@@ -455,6 +455,154 @@ describe("second-person narration for the Point-of-View Character", () => {
   });
 });
 
+describe("confident_v3 matching", () => {
+  const aldousId = "44444444-4444-4444-8444-444444444444", elenaId = "55555555-5555-4555-8555-555555555555";
+  const worldVersionId = "66666666-6666-4666-8666-666666666666";
+  const aldous: CastCharacter = { ...known(aldousId, "Aldous Vane"), aliases: [] };
+  const elena: CastCharacter = { ...known(elenaId, "Elena Vane"), aliases: [] };
+  type Input = Parameters<typeof validateCastDiscovery>[0];
+  const named = (name: string, quote: string, existingCharacterId: string | null, overrides = {}) =>
+    candidate({ localKey: name, name, existingCharacterId, identityEvidence: [{ paragraphId: "p1", quote }], observations: [], ...overrides });
+  const run = (narration: string, characters: unknown[], overrides: Partial<Input> = {}) => validateCastDiscovery({ source: source(narration),
+    output: { version: 1, characters }, knownCharacters: [aldous], identityPolicy: "confident_v3", ...overrides });
+  const expectHeld = (result: ReturnType<typeof run>, name = "Vane") => {
+    expect(result.accepted.map(item => item.name)).not.toContain(name);
+    expect(result.unresolved).toContainEqual({ candidate: expect.objectContaining({ name }), code: "identity_needs_review" });
+  };
+  const vane = named("Vane", "Vane nodded.", aldousId);
+
+  it("accepts a name part that fits exactly one campaign person", () => {
+    const result = run("Vane nodded.", [vane]);
+    expect(result.accepted).toEqual([expect.objectContaining({ name: "Vane", existingCharacterId: aldousId, identityBasis: "unique_name" })]);
+    expect(run("Vane nodded.", [vane], { identityPolicy: "unique_name" }).accepted).toEqual([]);
+    const detail = "Vane has blue eyes.";
+    expect(run(detail, [named("Vane", detail, aldousId, { observations: [{ field: "appearance.description", value: "blue eyes", mode: "fact",
+      speakerCharacterId: null, paragraphId: "p1", quote: detail }] })]).accepted[0]?.observations).toHaveLength(1);
+  });
+  it("accepts a name part of the Starting Character", () => {
+    const starting: CastCharacter = { ...aldous, origin: { kind: "protagonist", selectedCharacterId: "aldous" } };
+    expect(run("Vane nodded.", [vane], { knownCharacters: [starting] }).accepted[0]?.identityBasis).toBe("unique_name");
+  });
+  it("holds a name part when the model declined or chose someone else", () => {
+    expectHeld(run("Vane nodded.", [named("Vane", "Vane nodded.", null)]));
+    expectHeld(run("Vane nodded.", [named("Vane", "Vane nodded.", elenaId)], { knownCharacters: [aldous, { ...elena, name: "Elena Marsh" }] }));
+  });
+  it("holds a name part shared with an ignored, removed or world-only person", () => {
+    const worldElena = { entityId: "elena", name: "Elena Vane", aliases: [], identityHints: [] };
+    expectHeld(run("Vane nodded.", [vane], { knownCharacters: [aldous, { ...elena, ignored: true }] }));
+    expectHeld(run("Vane nodded.", [vane], { knownCharacters: [aldous, { ...elena, removed: true }] }));
+    expectHeld(run("Vane nodded.", [vane], { worldCharacters: [worldElena], worldVersionId }));
+  });
+  it("tells a person's own world entry from a world-only person by its owner", () => {
+    const worldAldous = { entityId: "aldous", name: "Aldous Vane", aliases: [], identityHints: [] };
+    const owned = { worldCharacters: [worldAldous], worldVersionId, worldIdentityOwners: [{ entityId: "aldous", characterId: aldousId }] };
+    expect(run("Vane nodded.", [vane], owned).accepted[0]?.existingCharacterId).toBe(aldousId);
+    expect(run("Vane nodded.", [vane], { ...owned, worldCharacters: [{ ...worldAldous, entityId: "copy", equivalentEntityIds: ["aldous"] }] }).accepted).toHaveLength(1);
+    expectHeld(run("Vane nodded.", [vane], { ...owned, worldIdentityOwners: [] }));
+    expectHeld(run("Vane nodded.", [vane], { ...owned, worldIdentityOwners: [...owned.worldIdentityOwners, { entityId: "aldous", characterId: elenaId }] }));
+    // Two different people declared under one world id cannot both be Aldous.
+    expectHeld(run("Vane nodded.", [vane], { ...owned, worldCharacters: [worldAldous, { ...worldAldous, name: "Elena Vane" }] }));
+  });
+  it("counts another person's historical names against uniqueness", () => {
+    expectHeld(run("Vane nodded.", [vane], { knownCharacters: [aldous, { ...elena, name: "Elena Marsh" }],
+      historicalNames: [{ characterId: elenaId, name: "Elena Vane" }] }));
+  });
+  it("holds a name part whose person is removed", () => {
+    expectHeld(run("Vane nodded.", [vane], { knownCharacters: [{ ...aldous, removed: true }] }));
+  });
+  it("holds a name part when another candidate carries the token or the same person", () => {
+    const narration = "Vane nodded. Elena Vane smiled. The Fox left.";
+    const result = run(narration, [vane, named("Elena Vane", "Elena Vane smiled.", null)]);
+    expectHeld(result);
+    expect(result.accepted.map(item => item.name)).toEqual(["Elena Vane"]);
+    expectHeld(run(narration, [vane, named("The Fox", "The Fox left.", aldousId)]));
+  });
+  it("holds a name part that belongs to a longer name in the narration", () => {
+    for (const [narration, quote] of [["Elena Vane nodded.", "Elena Vane nodded."], ["Elena Vane nodded.", "Vane nodded."], ["Mrs. Vane nodded.", "Vane nodded."]] as const) {
+      expectHeld(run(narration, [named("Vane", quote, aldousId)]));
+    }
+    // Every identity quote must hold the name standing alone; a longer name elsewhere does not matter.
+    const two = "Aldous Vane entered. Vane nodded. He sat.";
+    expect(run(two, [vane]).accepted).toHaveLength(1);
+    expectHeld(run(two, [{ ...vane, identityEvidence: [{ paragraphId: "p1", quote: "Vane nodded." }, { paragraphId: "p1", quote: "He sat." }] }]));
+  });
+  it("holds a name part whose linked alias points at someone else", () => {
+    const quote = "Vane, known as Marsh, nodded.";
+    const proposal = named("Vane", quote, aldousId, { aliases: ["Marsh"] });
+    expect(run(quote, [proposal]).accepted).toHaveLength(1);
+    expectHeld(run(quote, [proposal], { knownCharacters: [aldous, { ...elena, name: "Elena Marsh" }] }));
+  });
+  it("matches a Learned alias under v3 only", () => {
+    const learned: CastCharacter = { ...aldous, learnedAliases: [{ alias: "your father", learnedFromTurn: 1 }] };
+    const father = named("your father", "Your father nodded.", aldousId);
+    expect(run("Your father nodded.", [father], { knownCharacters: [learned] }).accepted[0]).toMatchObject({ existingCharacterId: aldousId, identityBasis: "unique_name" });
+    expectHeld(run("Your father nodded.", [father], { knownCharacters: [learned], identityPolicy: "unique_name" }), "your father");
+  });
+  it("rejects a generic person phrase under v3 only", () => {
+    const manager = named("the manager", "The manager nodded.", null);
+    const result = run("The manager nodded.", [manager]);
+    expect(result).toEqual({ accepted: [], unresolved: [], rejected: [{ localKey: "the manager", code: "non_character_phrase" }] });
+    expect(run("The manager nodded.", [manager], { identityPolicy: "unique_name" }).accepted[0]?.identityBasis).toBe("new_identity");
+    expect(run("Two guards nodded.", [named("guards", "Two guards nodded.", null)]).rejected[0]?.code).toBe("non_character_phrase");
+    expect(run("Two guards nodded.", [named("guards", "Two guards nodded.", null)], { identityPolicy: "unique_name" }).unresolved[0]?.code).toBe("insufficient_identity");
+    // A world character with that label is a supplied name.
+    expect(run("The manager nodded.", [manager], { worldVersionId, worldCharacters: [{ entityId: "manager", name: "The Manager", aliases: [], identityHints: [] }] })
+      .accepted[0]?.identityBasis).toBe("unique_world_name");
+  });
+  it("applies Non-character rules under every policy but never to a known name", () => {
+    const narration = "The Beacon is a tall woman.", beacon = named("The Beacon", narration, null);
+    const nonCharacterRules = ["beacon"];
+    for (const identityPolicy of ["strict", "unique_name", "confident_v3"] as const) {
+      expect(run(narration, [beacon], { identityPolicy, nonCharacterRules }), identityPolicy)
+        .toEqual({ accepted: [], unresolved: [], rejected: [{ localKey: "The Beacon", code: "non_character_rule" }] });
+      expect(run(narration, [beacon], { identityPolicy }).accepted, identityPolicy).toHaveLength(1);
+      // A blocked phrase stays out of review even when its evidence is weak.
+      expect(run("If the Beacon burns, run.", [named("the Beacon", "If the Beacon burns, run.", null)], { identityPolicy, nonCharacterRules }).rejected[0]?.code).toBe("non_character_rule");
+      const keeper: CastCharacter = { ...known(elenaId, "Vess"), aliases: ["the Beacon"], profile: { "appearance.description": "tall woman" } };
+      const matched = named("The Beacon", narration, elenaId);
+      const before = run(narration, [matched], { identityPolicy, knownCharacters: [keeper] });
+      expect(before.accepted, identityPolicy).toHaveLength(1);
+      expect(run(narration, [matched], { identityPolicy, nonCharacterRules, knownCharacters: [keeper] }), identityPolicy).toEqual(before);
+    }
+    expect(run(narration, [beacon], { nonCharacterRules: ["the beacon keeper"] }).accepted).toHaveLength(1);
+    expect(run(narration, [beacon], { nonCharacterRules, worldVersionId, worldCharacters: [{ entityId: "beacon", name: "Beacon", aliases: ["The Beacon"] }] }).rejected).toEqual([]);
+  });
+  it("always gives an existing or world match an undoable basis under v3", () => {
+    const person = { ...known(aldousId), profile: { "appearance.description": "blue eyes" } };
+    const corroborated = (identityPolicy: "strict" | "confident_v3") => run("Mara has blue eyes.", [candidate({ existingCharacterId: aldousId })],
+      { knownCharacters: [person], identityPolicy }).accepted[0]?.identityBasis;
+    expect(corroborated("strict")).toBe("corroborated");
+    expect(corroborated("confident_v3")).toBe("unique_name");
+    const world = { knownCharacters: [], worldVersionId, worldCharacters: [{ entityId: "mara", name: "Mara", aliases: [], identityHints: ["blue eyes"] }] };
+    expect(run("Mara has blue eyes.", [candidate()], { ...world, identityPolicy: "strict" }).accepted[0]?.identityBasis).toBe("corroborated");
+    expect(run("Mara has blue eyes.", [candidate()], world).accepted[0]?.identityBasis).toBe("unique_world_name");
+  });
+  it('keeps the corroborated basis for a "you" identity', () => {
+    expect(run("You nod.", [named("you", "You nod.", aldousId)], { pointOfViewCharacterId: aldousId }).accepted[0]?.identityBasis).toBe("corroborated");
+  });
+  it("sends a person named by part or Learned alias to the provider under v3 only", () => {
+    const people: CastCharacter[] = [{ ...aldous, aliases: ["One", "Two", "Three", "Four"], learnedAliases: [{ alias: "your father", learnedFromTurn: 1 }] },
+      { ...elena, name: "Elena Marsh", learnedAliases: [{ alias: "the Fox", learnedFromTurn: 1 }] }];
+    const wire = (narration: string, identityPolicy?: Input["identityPolicy"]) => buildCastDiscoveryInput({ source: source(narration), knownCharacters: people,
+      ...(identityPolicy ? { identityPolicy } : {}) });
+    const sent = (narration: string) => JSON.parse(wire(narration, "confident_v3")).knownCharacters as { id: string; aliases: string[] }[];
+    expect(sent("Vane nodded.").map(person => person.id)).toEqual([aldousId]);
+    expect(sent("The Fox nodded.")).toEqual([expect.objectContaining({ id: elenaId, aliases: ["the Fox"] })]);
+    // The alias the narration uses is always among the four listed.
+    expect(sent("Your father nodded.")[0]).toMatchObject({ id: aldousId, aliases: ["your father", "One", "Two", "Three"] });
+    for (const narration of ["Vane nodded.", "Your father nodded.", "Aldous Vane nodded at the Fox."]) {
+      for (const policy of ["strict", "unique_name"] as const) expect(wire(narration, policy)).toBe(wire(narration));
+    }
+    expect(JSON.parse(wire("Vane nodded.")).knownCharacters).toEqual([]);
+  });
+  it("keeps the provider identity limit and prefers full names over name parts", () => {
+    const crowd = Array.from({ length: 30 }, (_, index): CastCharacter => ({ ...known(`11111111-4444-4444-8444-${String(index).padStart(12, "0")}`, `Person${index} Vane`), aliases: [] }));
+    const wire = JSON.parse(buildCastDiscoveryInput({ source: source("Elena Marsh saw Vane."), knownCharacters: [...crowd, { ...elena, name: "Elena Marsh" }], identityPolicy: "confident_v3" }));
+    expect(wire.knownCharacters[0].id).toBe(elenaId);
+    expect(wire.knownCharacters.length).toBeLessThanOrEqual(24);
+  });
+});
+
 describe("draft story factual support", () => {
   it("requires extractive attributed factual evidence and rejects unsafe contexts", async () => {
     const { supportsCastDraftFact } = await import("../../packages/domain/src/campaign-cast-discovery.js");

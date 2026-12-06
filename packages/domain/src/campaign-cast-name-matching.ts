@@ -48,7 +48,7 @@ export function nameParts(name: string): string[] {
 }
 
 /** Conservative: whole whitespace tokens and every piece split on non-letters ("Smith-Vane", "Vane's") count. */
-function hasToken(names: readonly string[], token: string): boolean {
+export function hasToken(names: readonly string[], token: string): boolean {
   return names.some(name => tokens(name).some(word => normalizeEntityTerm(word) === token
     || word.split(/[^\p{L}\p{N}\p{M}]+/u).some(piece => piece !== "" && normalizeEntityTerm(piece) === token)));
 }
@@ -72,14 +72,17 @@ export function matchPartialName(form: string, cast: readonly NamedIdentity[], w
   return { kind: "ambiguous", characterIds: [...new Set([...ids, ...conflicts])].sort() };
 }
 
-/** True when the part appears, never beside another capitalised word, and (for common words) somewhere other than sentence start. */
-export function partStandsAlone(text: string, part: string): boolean {
+/**
+ * True when the part appears, never beside another capitalised word, and (for common words) somewhere other than sentence start.
+ * A range limits which occurrences count; the text around it still supplies the neighbouring words.
+ */
+export function partStandsAlone(text: string, part: string, from = 0, to = text.length): boolean {
   if (!part) return false;
   let found = false, sentenceMedial = false;
   for (const match of text.matchAll(wordRegExp(part))) {
-    if (!capitalised(match[0])) continue;
-    found = true;
     const start = match.index, end = start + match[0].length;
+    if (start < from || end > to || !capitalised(match[0])) continue;
+    found = true;
     let previous = /(\p{L}[\p{L}\p{N}\p{M}'’-]*)(\.?)[^\S\r\n]+$/u.exec(text.slice(0, start));
     if (previous?.[2] && !abbreviatedHonorifics.has(lower(previous[1]!))) previous = null;
     if (previous && capitalised(previous[1]!)
