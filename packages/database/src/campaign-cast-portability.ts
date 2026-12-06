@@ -49,7 +49,8 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
       || event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "seed_profile" || command.kind === "edit_authored_profile"
         || command.kind === "override" && command.value.length > 2_000);
   });
-  const needsV4 = retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => ["merge", "unmerge", "remove", "restore"].includes(command.kind) || command.kind === "identity" && command.aliasChanges));
+  // An undo that took a character out of the cast marks the person in its receipt as removed, without a remove command.
+  const needsV4 = retained.some(event => castBatchReceiptSchema.parse(event.receipt).result?.character.removed || event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => ["merge", "unmerge", "remove", "restore"].includes(command.kind) || command.kind === "identity" && command.aliasChanges));
   const needsV5 = retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "retract_observation" || command.kind === "restore_observation"));
   const protagonistIds = new Set(characters.filter(person => person.origin.kind === "protagonist").map(person => person.id));
   const needsV6 = retained.some(event => {

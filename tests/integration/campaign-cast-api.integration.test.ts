@@ -14,7 +14,8 @@ import { buildServer } from "../../services/api/src/server.js";
 import { loadRuntimeConfig } from "../../packages/database/src/config.js";
 import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { sha256 } from "../../packages/domain/src/text.js";
-import { updateCampaign } from "../helpers/memory-aware-services.js";
+import { branchCampaign, updateCampaign } from "../helpers/memory-aware-services.js";
+import { applyCastBoundaryChange } from "../../packages/database/src/campaign-cast-lifecycle.js";
 import { createApiCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
 import { loadCampaignArchiveExportSnapshot } from "../../packages/database/src/campaign-archive-export-repository.js";
 import { campaignArchivePayloads } from "../../services/runtime/src/campaign-archive-export-composition.js";
@@ -364,7 +365,7 @@ integration("campaign cast editing API", () => {
         return { sourceRanges: castCitationRanges(source, quotes.map(quote => ({ paragraphId: "p1", quote })))!,
           evidence: quotes.map(quote => ({ kind: "turn" as const, turnId, turnNumber, narrationRevision, sourceHash, paragraphId: "p1", quote })) };
       };
-      return { ...f, scope, read, fence, post,
+      return { ...f, scope, turnIds, read, fence, post,
         feed: (query = ""): Promise<Page> => read(`${f.base}/matches${query}`),
         create: async (name: string, aliases: string[] = []) => (await post("", { ...await fence(), name, aliases, profile: {} })).character as { id: string },
         /** Records what publication writes for an Automatic match. */
@@ -389,8 +390,20 @@ integration("campaign cast editing API", () => {
             VALUES($1,$2,$3,0,$4,$5,$6,'identity_needs_review')`, [id, ownerUserId, f.campaignId, id, JSON.stringify(sourceOf(turn)), JSON.stringify(proposal)]);
           await post(`/candidates/${id}/resolve`, { ...await fence(), action: "attach", characterId });
         },
-        correct: (turn: number) => pool.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id)
-          VALUES($1,$2,$3,1,'Nobody is here.',$4,'user_edit',$1)`, [ownerUserId, f.campaignId, turnIds[turn - 1], sha256(narrations[turn - 1]!)]),
+        /** Records what discovery writes for a new character. */
+        discovered: async (name: string, turn: number, quote: string) => {
+          const { expectedBoundary: boundary } = await fence();
+          return (await withTransaction(pool, client => applyCastBatchWithClient(client, scope, { boundary, idempotencyKey: randomUUID(),
+            commands: [{ kind: "create", name, aliases: [], origin: { kind: "discovered" }, evidence: cited(turn, [quote]).evidence[0]! }] }))).characterIds[0]!;
+        },
+        rewind: (turn: number) => withTransaction(pool, async client => {
+          await client.query("UPDATE campaigns SET active_turn_number=$2 WHERE id=$1", [f.campaignId, turn]);
+          await applyCastBoundaryChange(client, scope, { turnNumber: turn, changeKey: randomUUID() });
+        }),
+        correct: (turn: number) => withTransaction(pool, async client => { await client.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id)
+          VALUES($1,$2,$3,1,'Nobody is here.',$4,'user_edit',$1)`, [ownerUserId, f.campaignId, turnIds[turn - 1], sha256(narrations[turn - 1]!)]);
+          await applyCastBoundaryChange(client, scope, { turnNumber: narrations.length, changeKey: randomUUID() });
+        }),
         merge: async (targetId: string, sourceId: string) => {
           const target = await read(`${f.base}/${targetId}`), source = await read(`${f.base}/${sourceId}`);
           return post(`/${targetId}/merge`, { ...await fence(), sourceCharacterId: sourceId, expectedCharacterRevision: target.character.revision,
@@ -489,6 +502,80 @@ integration("campaign cast editing API", () => {
         expect((await undo(f, page, page.matches[0]!)).statusCode).toBe(200);
         expect(turnsOf(await f.feed())).toEqual([1]);
       } finally { await f.app.close(); }
+    });
+
+    describe("when the match is all that keeps its character", () => {
+      /** Aldous is discovered in turn 1 and matched in turn 2; then turn 1 is corrected. */
+      async function kept(kind: "automatic" | "confirmed") {
+        const f = await story(["Aldous Vane waits.", kind === "automatic" ? "Aldous Vane nods." : "Your father nods.", "The rain stops."]);
+        await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2)", [f.campaignId, ownerUserId]);
+        await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.version, JSON.stringify({ world: { title: "Fixture" } })]);
+        await pool.query("UPDATE campaigns SET character_snapshot=$2 WHERE id=$1", [f.campaignId, JSON.stringify({ id: "hero", name: "Iven" })]);
+        const id = await f.discovered("Aldous Vane", 1, "Aldous Vane waits.");
+        if (kind === "automatic") await f.automatic(id, 2, ["Aldous Vane nods."]); else await f.confirm(id, "your father", 2, "Your father nods.");
+        await f.correct(1);
+        return { f, id };
+      }
+      const present = async (f: { read(url: string): Promise<any> }, base: string, name: string) =>
+        ((await f.read(base)).characters as { name: string }[]).some(person => person.name === name);
+
+      it.each([["automatic", "Aldous Vane"], ["confirmed", "your father"]] as const)("undoes the %s match and the character leaves the cast", async (kind, form) => {
+        const { f, id } = await kept(kind);
+        try {
+          const fact = randomUUID();
+          await pool.query(`INSERT INTO campaign_canonical_facts(id,owner_user_id,campaign_id,world_version_id,source_turn_id,source_turn_number,source_fact_index,content,normalized_content,valid_from_turn,entity_ids)
+            VALUES($1,$2,$3,$4,$5,2,0,'Aldous Vane is tired.','aldous vane is tired.',2,$6)`, [fact, ownerUserId, f.campaignId, f.version, f.turnIds[1], [`campaign:${id}`]]);
+          const before = (await f.read(`${f.base}/${id}`)).character, page = await f.feed(), [item] = page.matches;
+          expect(item).toMatchObject({ kind, characterId: id, learnedAlias: kind === "confirmed" ? "your father" : null });
+          const request = { method: "POST" as const, url: `${f.base}/${id}/attachments/${item!.eventId}/detach`, payload: { expectedCastRevision: page.revision,
+            expectedBoundary: page.boundary, expectedCharacterRevision: item!.characterRevision, idempotencyKey: randomUUID() } };
+          const undone = await f.app.inject(request);
+          expect(undone.statusCode).toBe(200);
+          // The person as they were just before the undo, without the alias it forgot.
+          const { learnedAliases, removed: _removed, mergedIntoCharacterId: _merged, activeMerges: _merges, ...person } = before;
+          expect(learnedAliases).toEqual(kind === "confirmed" ? [{ alias: "your father", learnedFromTurn: 2 }] : undefined);
+          expect(undone.json()).toEqual({ detachedEventId: item!.eventId, revision: page.revision + 1, boundary: page.boundary, character: { ...person, removed: true } });
+          const replay = await f.app.inject(request);
+          expect([replay.statusCode, replay.json()]).toEqual([200, undone.json()]);
+          expect((await f.feed())).toMatchObject({ revision: page.revision + 1, matches: [] });
+          expect(await present(f, f.base, "Aldous Vane")).toBe(false);
+          expect((await f.read(`${f.base}?filter=removed`)).characters).toEqual([]);
+          expect((await f.app.inject({ url: `${f.base}/${id}` })).statusCode).toBe(404);
+          expect((await f.read(`${f.base}/workspace-status`)).counts.identities).toBe(1);
+          const [returned, ...others] = (await f.read(`${f.base}/candidates?view=review`)).candidates;
+          expect(others).toEqual([]);
+          expect(returned).toMatchObject({ reason: "detached_attachment", proposal: { name: form, existingCharacterId: null } });
+          expect((await pool.query("SELECT 1 FROM campaign_cast_profiles WHERE character_id=$1", [id])).rowCount).toBe(0);
+          expect((await pool.query("SELECT entity_ids FROM campaign_canonical_facts WHERE id=$1", [fact])).rows[0].entity_ids).not.toContain(`campaign:${id}`);
+          // The returned passage can introduce the character again.
+          await f.post(`/candidates/${returned.id}/resolve`, { ...await f.fence(), action: "create" });
+          expect(await present(f, f.base, form)).toBe(true);
+        } finally { await f.app.close(); }
+      });
+
+      it.each(["automatic", "confirmed"] as const)("carries the undone %s match through a branch and an archive, and a rewind brings it back", async kind => {
+        const { f, id } = await kept(kind);
+        try {
+          const page = await f.feed();
+          expect((await undo(f, page, page.matches[0]!)).statusCode).toBe(200);
+          const payload = JSON.parse(JSON.stringify(campaignArchivePayloads(await loadCampaignArchiveExportSnapshot(pool, ownerUserId, f.campaignId))));
+          const worldId = (await pool.query("SELECT world_id FROM world_versions WHERE id=$1", [f.version])).rows[0].world_id;
+          const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
+          const restored = await withTransaction(pool, client => mutations.commitCampaignZip(client, { owner: { ownerUserId }, destination: { kind: "existing_world_version", worldId, worldVersionId: f.version },
+            authorityFingerprint: sha256(randomUUID()), publishedAssets: [], payload: { archiveFormat: "manifest_v1", sourceName: "undone.zip", ...payload } }));
+          const branch = await branchCampaign(pool, f.campaignId, { targetTurnNumber: 3, title: "Undone match" });
+          for (const campaignId of [restored.campaignId!, branch.id]) {
+            const base = `/api/v1/campaigns/${campaignId}/cast`;
+            expect((await f.read(`${base}/matches`)).matches).toEqual([]);
+            expect(await present(f, base, "Aldous Vane")).toBe(false);
+            // The journal and its receipt came along, so a copy exports again.
+            expect(campaignArchivePayloads(await loadCampaignArchiveExportSnapshot(pool, ownerUserId, campaignId))).toBeDefined();
+          }
+          await f.rewind(2);
+          expect((await f.feed()).matches).toMatchObject([{ characterId: id, characterName: "Aldous Vane", turnNumber: 2 }]);
+          expect(await present(f, f.base, "Aldous Vane")).toBe(true);
+        } finally { await f.app.close(); }
+      });
     });
 
     it("leaves out a seed match while a merge depends on it", async () => {

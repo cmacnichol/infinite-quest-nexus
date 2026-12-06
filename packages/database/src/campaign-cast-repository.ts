@@ -780,7 +780,9 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
 }
 
 async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State,
-  batch: CastBatch, requestHash: string, publicCharacterId?: string, deferMetadataRefresh = false, attachmentInput?: { characterId: string; basis: "unique_name" | "unique_world_name"; sourceRanges: import("../../contracts/src/campaign-cast.js").CastSourceRange[] }, trustedAuthored = false, eventId = randomUUID(), validatedObservationDecision = false): Promise<CastBatchReceipt> {
+  batch: CastBatch, requestHash: string, publicCharacterId?: string, deferMetadataRefresh = false, attachmentInput?: { characterId: string; basis: "unique_name" | "unique_world_name"; sourceRanges: import("../../contracts/src/campaign-cast.js").CastSourceRange[] }, trustedAuthored = false, eventId = randomUUID(), validatedObservationDecision = false,
+  /** The cast before an undo. Only an undo may take away the last support of a character, who then leaves the cast. */
+  beforeUndo?: CastSnapshot): Promise<CastBatchReceipt> {
   if (!validatedObservationDecision && batch.commands.some(command => command.kind === "retract_observation" || command.kind === "restore_observation"))
     throw new Error("Observation decisions require the dedicated workflow.");
   const payload: StoredCommand[] = batch.commands.map((command) => ({ command,
@@ -816,15 +818,21 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   await client.query("UPDATE campaign_cast_state SET revision=$3 WHERE campaign_id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId, receipt.revision]);
   const value = await snapshot(client, scope, campaign, { ...state, revision: receipt.revision }, batch.boundary);
   await cacheSnapshot(client, scope, value);
-  if (!deferMetadataRefresh && batch.commands.some((command) => ["create", "identity", "merge", "unmerge", "remove", "restore"].includes(command.kind))) {
+  const someoneLeft = beforeUndo?.characters.some((person) => !value.characters.some((item) => item.id === person.id));
+  if (!deferMetadataRefresh && (someoneLeft || batch.commands.some((command) => ["create", "identity", "merge", "unmerge", "remove", "restore"].includes(command.kind)))) {
     await refreshCastChronicleMetadata(client, scope, value);
   }
   if (publicCharacterId) {
-    const character = structuredClone(value.characters.find((person) => person.id === publicCharacterId)!);
+    const remaining = value.characters.find((person) => person.id === publicCharacterId);
+    const character = structuredClone((remaining ?? beforeUndo?.characters.find((person) => person.id === publicCharacterId))!);
     // Before lifecycle authority exists, keep persisted receipts readable by older replicas.
     if (!batch.commands.some(command => ["merge", "unmerge", "remove", "restore"].includes(command.kind))
       && !value.characters.some(person => person.removed || person.mergedIntoCharacterId || person.activeMerges?.length)) {
       delete character.removed; delete character.mergedIntoCharacterId; delete character.activeMerges;
+    }
+    if (!remaining && beforeUndo) {
+      for (const command of batch.commands) if (command.kind === "forget_alias" && command.characterId === character.id) applyCastPointOfViewAndAliasCommand(character, command);
+      character.removed = true;
     }
     receipt.result = { character, revision: value.revision, boundary: value.boundary };
     await client.query("UPDATE campaign_cast_events SET receipt=$2 WHERE id=$1", [receipt.eventId, JSON.stringify(receipt)]);
@@ -1585,7 +1593,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         try {
           const receipt = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary,
             idempotencyKey: request.idempotencyKey, commands: [{ kind: "detach", characterId: historicalId, eventId },
-              ...(taught ? [{ kind: "forget_alias" as const, characterId: historicalId, alias: taught }] : [])] }, hash, characterId);
+              ...(taught ? [{ kind: "forget_alias" as const, characterId: historicalId, alias: taught }] : [])] }, hash, characterId, false, undefined, false, undefined, false, current);
           // Reconstruct identity-only review from retained current source; the candidate is operational,
           // while the event and its receipt remain the durable undo authority.
           const attachment = castAttachmentSchema.parse(target.attachment);
