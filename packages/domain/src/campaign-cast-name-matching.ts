@@ -80,7 +80,7 @@ const between = `(?:(?:von|van|de|del|della|der|den|di|da|du|la|le|bin|ibn|al)(?
 const wordBefore = new RegExp(`(\\p{L}[\\p{L}\\p{N}\\p{M}'’\\u2010\\u2011-]*)(?:(\\.)${gap}?|${gap})${between}$`, "u");
 const nameAfter = new RegExp(`^(?:${gap}|${hyphen})${between}\\p{Lu}`, "u");
 /** "Smith-" or "O'" directly before the word. */
-const joinedBefore = /\p{Lu}[\p{L}\p{N}\p{M}]*[-20102011'’]$/u;
+const joinedBefore = /\p{Lu}[\p{L}\p{N}\p{M}]*[-\u2010\u2011'’]$/u;
 
 /** The occurrence has another name word beside it: a longer name, an initial or an honorific, but not an ordinary sentence opener. */
 function besideCapitalisedWord(text: string, start: number, end: number): boolean {
@@ -90,7 +90,7 @@ function besideCapitalisedWord(text: string, start: number, end: number): boolea
   const word = previous[1]!;
   // A full stop ends the sentence unless it follows an honorific or a single initial.
   if (previous[2] && !abbreviatedHonorifics.has(lower(word)) && !/^\p{Lu}$/u.test(word)) return false;
-  return word.split(/[-20102011'’]/u).some(capitalised) && !(sentenceInitial(text, previous.index) && sentenceOpeners.has(lower(word)));
+  return word.split(/[-\u2010\u2011'’]/u).some(capitalised) && !(sentenceInitial(text, previous.index) && sentenceOpeners.has(lower(word)));
 }
 
 /** True when the text holds the part in a longer name that is not one of the person's own names ("Elena Vane" for Aldous Vane). */

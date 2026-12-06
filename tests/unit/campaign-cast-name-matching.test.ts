@@ -66,7 +66,7 @@ describe("campaign cast name matching", () => {
     expect(partInOtherName("Aldous Vane entered.", "Vane", [])).toBe(true);
   });
   it("treats hyphens, initials, particles, nicknames and one line break as part of a longer name", () => {
-    for (const text of ["Smith-Vane nodded.", "Elena Smith-Vane nodded.", "Vane-Marsh nodded.", "O'Vane nodded.", "E. Vane nodded.", "J.R. Vane nodded.", "E.Vane nodded.",
+    for (const text of ["Smith-Vane nodded.", "Elena Smith-Vane nodded.", "Vane-Marsh nodded.", "O'Vane nodded.", "Smith\u2011Vane nodded.", "Vane\u2010Marsh nodded.", "Then al\u2011Rashid Vane nodded.", "E. Vane nodded.", "J.R. Vane nodded.", "E.Vane nodded.",
       "Elena von Vane nodded.", "Elena de la Vane nodded.", "Elena al-Vane nodded.", "Vane de Marsh nodded.", "Then al-Rashid Vane nodded.",
       "Elena “Fox” Vane nodded.", 'Elena "Fox" Vane nodded.', "Elena 'Fox' Vane nodded.", "Vane “Fox” Marsh nodded.",
       "Elena\nVane nodded.", "Elena\r\nVane nodded.", "Vane\nMarsh nodded.", "Young Vane nodded.", "Old Vane nodded."]) {
