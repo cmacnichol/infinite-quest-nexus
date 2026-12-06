@@ -300,10 +300,12 @@ Phase 7a of the [character editor redesign](../superpowers/specs/2026-12-02-char
 
 **Rules.** Under `confident_v3`:
 
-- **An exact name or alias** of one person attaches when the model names that person. Aliases include Learned aliases. The exact-name rule ignores world characters that are not in the cast.
+- **An exact name or alias** of one person attaches when the model names that person. Aliases include Learned aliases. The exact-name rule ignores world characters that are not in the cast. A match on a removed character is held: nothing is attached, and publication stores no review item for it.
+- **A Learned alias of one word** ("Vane", "Fox") that is not also the person's name or authored alias has the name-part protections below. It goes to review when anybody else in the cast or the world has the word in a name, when the passage holds it in a longer name, or when it does not stand alone. An ordinary word such as "father" also matches in lower case, but not as somebody's relative ("Mara's father") or title ("Father Corin"). Learned phrases ("your father") match like a full name.
 - **A name part** attaches when it is one word, is the first or last part of exactly one person's name and belongs to nobody else. The check covers the whole cast, including ignored and removed characters, and the world roster. The part needs at least three letters. It must stand alone: "Elena Vane", "Mrs Vane" or "Smith-Vane" anywhere in the passage stops a match of "Vane" to Aldous Vane. A part that is also an ordinary word needs a use inside a sentence.
-- **Role and kinship phrases** ("the guard", "your father", "Mara's brother") that are nobody's name or alias, and that the model ties to no known person, are dropped. They create no character and no review item. The word list is fixed.
-- **Everything else** that is not clearly one person goes to review. The review list adds a `suggestion` with up to three targets and, when the case is clear, a suggested answer.
+- **Role, group and kinship phrases** ("the guard", "the villagers", "your father", "Mara's brother") that are nobody's name or alias, and that the model ties to no known person, are dropped. They create no character and no review item. The word list is fixed. A capitalised group ("The Villagers") may be a name and goes to review.
+- **A pronoun** ("She") that the model ties to nobody goes to review and creates no character. "You" in narration still names the point-of-view character of the turn.
+- **Everything else** that is not clearly one person goes to review. The review list adds a `suggestion` with up to three targets and, when the case is clear, a suggested answer. A passage that returned through an undo gets no suggested answer, and the character it was undone from is not a target.
 - The Starting Character follows the same rules as every other target.
 - Each admission freezes the policy and prompt. A job or history scan keeps them when the setting changes later. Items already in review stay there.
 
@@ -321,13 +323,15 @@ The [fixture metrics](../review/2026-12-06-confident-matching-metrics.md) list t
 - Set it with `PATCH /api/v1/campaigns/:campaignId` or on creation. The update accepts the two values and not `null`, so a campaign cannot return to `null`.
 - `GET /api/v1/campaigns/:campaignId/cast/workspace-status` reports `characterMatching` with `setting`, `effective` and `limitedBy`. `limitedBy` is `auto_match_disabled` while the installation turns off what the campaign would use: "Automatic matching is turned off for this installation."
 
+**Undo, forget and rule writes need cast editing.** With cast editing off, undoing a match, forgetting a Learned alias and adding or removing a Non-character rule are refused with `cast_editing_disabled`. The lists stay readable.
+
 **Undo.** `GET /api/v1/campaigns/:campaignId/cast/matches` lists the matches that can be undone, newest first: every Automatic match, and every match confirmed in review while the alias it taught is held. It takes `limit` (1 to 50, default 20) and `cursor`. Undo one with `POST …/cast/:characterId/attachments/:eventId/detach` and the revisions the list returned.
 
 - Undo removes the evidence the match recorded, returns the passage to review and forgets the alias a confirmed match taught. Profile Edit Proposals and pending details from the passage stay in review.
 - When the match was all that kept a discovered character, the character leaves the cast. The response shows it with `removed: true`. It is not in the **Removed** filter and cannot be restored; answer the returned review item, or rewind, to bring it back.
 - Matches from a corrected turn, of a removed character, or that a merge depends on are not listed.
 
-**Learned aliases.** Confirming a match in review teaches the matched form, if the cited passage holds it and it is not a pronoun or somebody else's name. Automatic matches never teach one. `POST …/cast/:characterId/forget-alias` removes one. That affects future turns only; matches made through the alias stay and can be undone one by one. After a merge, aliases stay on the merged character and are not used for the target.
+**Learned aliases.** Confirming a match in review teaches the matched form, if the cited passage holds it and it is not a pronoun or somebody else's name. One word that is part of somebody else's name in the cast or the world, such as a shared surname, is not taught either: the match is recorded, and the user confirms the word each time. Automatic matches never teach one. `POST …/cast/:characterId/forget-alias` removes one. That affects future turns only; matches made through the alias stay and can be undone one by one. After a merge, aliases stay on the merged character and are not used for the target.
 
 **Non-character rules.** `GET …/cast/non-character-rules` lists them, `POST …/cast/non-character-rules` adds one and `POST …/cast/non-character-rules/remove` removes one, each with `{ "phrase": "…" }`.
 

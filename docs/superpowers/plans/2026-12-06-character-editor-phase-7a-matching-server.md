@@ -543,5 +543,13 @@ it("finds the matched form", () => {
 - Learned aliases on the character page with "Learned from turn N" and a remove action.
 - The old review copy "Unique-name matching is on…" (`apps/web/src/cast-review-queue.ts:126`).
 - The Phase 5 and 6 follow-ups listed in §9 of the spec.
+- Page the feed's source checks in batches before the feed ships. Today each page hashes every cited turn before the cursor.
+- A pending item that a Non-character rule hides costs a world read on every review read.
+- A rule does not hide an item with a model-proposed character id, so *Not a character* must also dismiss the item.
+- Undo can return `removed: true` for a character that cannot be restored; the client must not offer *Restore* for it.
+- Pending details of a character that left the cast can only be dismissed.
+- Undo of a match that cites two passages returns only the first passage to review.
+- `packages/client-web` needs methods for the new routes: the matches feed, forget-alias and the Non-character rules.
+- A Learned alias survives a correction of the turn that taught it. The user can forget it.
 
 Not planned anywhere: when characters are merged, the source's Learned aliases do not move to the target. The user can confirm the form again.
