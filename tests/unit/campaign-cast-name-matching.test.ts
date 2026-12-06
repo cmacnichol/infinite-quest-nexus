@@ -65,6 +65,29 @@ describe("campaign cast name matching", () => {
     expect(partInOtherName("Will you come?", "Will", ["Will Turner"])).toBe(false);
     expect(partInOtherName("Aldous Vane entered.", "Vane", [])).toBe(true);
   });
+  it("treats hyphens, initials, particles, nicknames and one line break as part of a longer name", () => {
+    for (const text of ["Smith-Vane nodded.", "Elena Smith-Vane nodded.", "Vane-Marsh nodded.", "O'Vane nodded.", "E. Vane nodded.", "J.R. Vane nodded.", "E.Vane nodded.",
+      "Elena von Vane nodded.", "Elena de la Vane nodded.", "Elena al-Vane nodded.", "Vane de Marsh nodded.", "Then al-Rashid Vane nodded.",
+      "Elena “Fox” Vane nodded.", 'Elena "Fox" Vane nodded.', "Elena 'Fox' Vane nodded.", "Vane “Fox” Marsh nodded.",
+      "Elena\nVane nodded.", "Elena\r\nVane nodded.", "Vane\nMarsh nodded.", "Young Vane nodded.", "Old Vane nodded."]) {
+      expect(partInOtherName(text, "Vane", ["Aldous Vane"]), text).toBe(true);
+      expect(partStandsAlone(text, "Vane"), text).toBe(false);
+    }
+    for (const text of ["Then Vane nodded.", "Elena\n\nVane nodded.", "Elena\r\n\r\nVane nodded.", "She saw Vane-like shadows around Vane.", "He parked the van. Vane nodded.",
+      "Elena left.\nVane nodded.", "“Stop.” Vane nodded.", "She called to Mara, “Go,” Vane said.", "Elena--Vane nodded--Mara left."]) {
+      expect(partInOtherName(text, "Vane", ["Aldous Vane"]), text).toBe(false);
+      expect(partStandsAlone(text, "Vane"), text).toBe(true);
+    }
+  });
+  it("exempts only a complete own name", () => {
+    for (const text of ["Aldous Vane Marsh entered.", "Aldous Vane-Marsh entered.", "Aldous Vane de Marsh entered.", "Jean-Aldous Vane entered."]) {
+      expect(partInOtherName(text, "Vane", ["Aldous Vane"]), text).toBe(true);
+    }
+    expect(partInOtherName("Aldous Vane Marsh entered.", "Vane", ["Aldous Vane", "Aldous Vane Marsh"])).toBe(false);
+    expect(partInOtherName("Aldous Smith-Vane entered. Smith-Vane nodded.", "Smith-Vane", ["Aldous Smith-Vane"])).toBe(false);
+    expect(partInOtherName("Smith-Vane entered.", "Vane", ["Aldous Vane", "Smith-Vane"])).toBe(false);
+    expect(partInOtherName("Dr. Aldous Vane entered.", "Vane", ["Aldous Vane"])).toBe(false);
+  });
   it("blocks only the exact phrase", () => {
     expect(isBlockedByNonCharacterRule("The Manager", ["manager"], [])).toBe(true);
     expect(isBlockedByNonCharacterRule("the manager's daughter", ["manager"], [])).toBe(false);

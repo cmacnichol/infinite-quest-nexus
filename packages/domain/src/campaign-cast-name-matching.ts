@@ -12,7 +12,7 @@ const honorifics = new Set(["mr", "mrs", "ms", "miss", "dr", "doctor", "sir", "l
 const sentenceOpeners = new Set(["then", "when", "while", "as", "but", "and", "or", "so", "yet", "now", "once", "after", "before", "until",
   "if", "though", "although", "because", "since", "with", "without", "to", "from", "for", "at", "by", "behind", "beside", "near", "under",
   "over", "only", "even", "still", "suddenly", "finally", "later", "perhaps", "maybe", "that", "this", "what", "where", "why", "how", "who",
-  "did", "does", "is", "was", "has", "had", "can", "could", "would", "should", "poor", "old", "young", "dear"]);
+  "did", "does", "is", "was", "has", "had", "can", "could", "would", "should", "poor", "dear"]);
 /** Abbreviated honorifics that may carry a full stop ("Mr. Vane"). */
 const abbreviatedHonorifics = new Set([...honorifics, "st", "prof", "rev"]);
 const articles = new Set(["a", "an", "the"]);
@@ -73,19 +73,32 @@ export function matchPartialName(form: string, cast: readonly NamedIdentity[], w
   return { kind: "ambiguous", characterIds: [...new Set([...ids, ...conflicts])].sort() };
 }
 
-/** The occurrence has another capitalised word directly beside it: a longer name or an honorific, but not an ordinary sentence opener. */
+// What may join two words of one name: spaces or one line break (a blank line separates), a hyphen, lowercase particles, a quoted nickname.
+const gap = "(?:[^\\S\\r\\n]+|[^\\S\\r\\n]*(?:\\r\\n|\\r|\\n)[^\\S\\r\\n]*)";
+const hyphen = "[-\\u2010\\u2011]";
+const between = `(?:(?:von|van|de|del|della|der|den|di|da|du|la|le|bin|ibn|al)(?:${gap}|${hyphen})|["“‘'][^"“”‘’.,!?;:\\r\\n]{1,40}["”’']${gap})*`;
+const wordBefore = new RegExp(`(\\p{L}[\\p{L}\\p{N}\\p{M}'’\\u2010\\u2011-]*)(?:(\\.)${gap}?|${gap})${between}$`, "u");
+const nameAfter = new RegExp(`^(?:${gap}|${hyphen})${between}\\p{Lu}`, "u");
+/** "Smith-" or "O'" directly before the word. */
+const joinedBefore = /\p{Lu}[\p{L}\p{N}\p{M}]*[-20102011'’]$/u;
+
+/** The occurrence has another name word beside it: a longer name, an initial or an honorific, but not an ordinary sentence opener. */
 function besideCapitalisedWord(text: string, start: number, end: number): boolean {
-  let previous = /(\p{L}[\p{L}\p{N}\p{M}'’-]*)(\.?)[^\S\r\n]+$/u.exec(text.slice(0, start));
-  if (previous?.[2] && !abbreviatedHonorifics.has(lower(previous[1]!))) previous = null;
-  return previous !== null && capitalised(previous[1]!)
-    && !(sentenceInitial(text, start - previous[0].length) && sentenceOpeners.has(lower(previous[1]!)))
-    || /^[^\S\r\n]+\p{Lu}/u.test(text.slice(end));
+  if (nameAfter.test(text.slice(end)) || joinedBefore.test(text.slice(0, start))) return true;
+  const previous = wordBefore.exec(text.slice(0, start));
+  if (!previous) return false;
+  const word = previous[1]!;
+  // A full stop ends the sentence unless it follows an honorific or a single initial.
+  if (previous[2] && !abbreviatedHonorifics.has(lower(word)) && !/^\p{Lu}$/u.test(word)) return false;
+  return word.split(/[-20102011'’]/u).some(capitalised) && !(sentenceInitial(text, previous.index) && sentenceOpeners.has(lower(word)));
 }
 
 /** True when the text holds the part in a longer name that is not one of the person's own names ("Elena Vane" for Aldous Vane). */
 export function partInOtherName(text: string, part: string, ownNames: readonly string[]): boolean {
   if (!part) return false;
-  const own = ownNames.filter(name => name.trim()).flatMap(name => [...text.matchAll(wordRegExp(name))].map(match => ({ start: match.index, end: match.index + match[0].length })));
+  // "Aldous Vane" inside "Aldous Vane Marsh" is not the person's own name.
+  const own = ownNames.filter(name => name.trim()).flatMap(name => [...text.matchAll(wordRegExp(name))].map(match => ({ start: match.index, end: match.index + match[0].length })))
+    .filter(span => !nameAfter.test(text.slice(span.end)) && !joinedBefore.test(text.slice(0, span.start)));
   return [...text.matchAll(wordRegExp(part))].some(match => {
     const start = match.index, end = start + match[0].length;
     return capitalised(match[0]) && besideCapitalisedWord(text, start, end) && !own.some(span => span.start <= start && span.end >= end);

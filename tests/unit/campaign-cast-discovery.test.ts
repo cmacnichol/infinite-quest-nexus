@@ -534,6 +534,16 @@ describe("confident_v3 matching", () => {
       expectHeld(check("Doctor Vane entered."));
     }
   });
+  it("holds a name part taken from a hyphenated or initialled name", () => {
+    expectHeld(run("Smith-Vane nodded.", [named("Vane", "Smith-Vane nodded.", aldousId)]));
+    expectHeld(run("Smith-Vane nodded.", [named("Vane", "Vane nodded.", aldousId)]));
+    for (const other of ["Smith-Vane", "Elena Smith-Vane", "Vane-Marsh", "E. Vane", "Elena von Vane", "Elena “Fox” Vane", "Elena\nVane", "Young Vane", "Aldous Vane Marsh"]) {
+      expectHeld(run(`${other} entered. Vane nodded.`, [vane]));
+    }
+    for (const narration of ["Aldous Vane entered. Vane nodded.", "Then Vane nodded. Vane nodded."]) expect(run(narration, [vane]).accepted, narration).toHaveLength(1);
+    expect(run("Aldous Smith-Vane entered. Smith-Vane nodded.", [named("Smith-Vane", "Smith-Vane nodded.", aldousId)],
+      { knownCharacters: [{ ...aldous, name: "Aldous Smith-Vane" }] }).accepted[0]?.existingCharacterId).toBe(aldousId);
+  });
   it("requires a mid-sentence common word only in the identity evidence", () => {
     const text = source("Will you come?\n\nThen she saw Will nod.");
     const will: CastCharacter = { ...aldous, name: "Will Turner" };
@@ -544,7 +554,7 @@ describe("confident_v3 matching", () => {
     for (const [narration, quote] of [["Elena Vane nodded.", "Elena Vane nodded."], ["Elena Vane nodded.", "Vane nodded."], ["Mrs. Vane nodded.", "Vane nodded."]] as const) {
       expectHeld(run(narration, [named("Vane", quote, aldousId)]));
     }
-    // Every identity quote must hold the name standing alone; a longer name elsewhere does not matter.
+    // Every identity quote must hold the name standing alone; the person's own full name elsewhere does not matter.
     const two = "Aldous Vane entered. Vane nodded. He sat.";
     expect(run(two, [vane]).accepted).toHaveLength(1);
     expectHeld(run(two, [{ ...vane, identityEvidence: [{ paragraphId: "p1", quote: "Vane nodded." }, { paragraphId: "p1", quote: "He sat." }] }]));
@@ -568,6 +578,13 @@ describe("confident_v3 matching", () => {
     expect(run("The manager nodded.", [manager], { identityPolicy: "unique_name" }).accepted[0]?.identityBasis).toBe("new_identity");
     expect(run("Two guards nodded.", [named("guards", "Two guards nodded.", null)]).rejected[0]?.code).toBe("non_character_phrase");
     expect(run("Two guards nodded.", [named("guards", "Two guards nodded.", null)], { identityPolicy: "unique_name" }).unresolved[0]?.code).toBe("insufficient_identity");
+    // No review hold outranks the rejection.
+    const wondering = "The manager nodded. She wondered if it would rain.";
+    expect(run(wondering, [manager])).toEqual(result);
+    expect(run(wondering, [manager], { identityPolicy: "unique_name" }).unresolved[0]?.code).toBe("non_actual_identity");
+    const twice = run("The manager nodded.", [manager, { ...manager, localKey: "second" }]);
+    expect(twice.unresolved).toEqual([]);
+    expect(twice.rejected.map(item => item.code)).toEqual(["non_character_phrase", "non_character_phrase"]);
     // A world character with that label is a supplied name.
     expect(run("The manager nodded.", [manager], { worldVersionId, worldCharacters: [{ entityId: "manager", name: "The Manager", aliases: [], identityHints: [] }] })
       .accepted[0]?.identityBasis).toBe("unique_world_name");

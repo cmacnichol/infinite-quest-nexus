@@ -282,11 +282,14 @@ export function resolveCastDiscoveryEvidence(input: Parameters<typeof validateRe
 }
 function worldNames(input: DiscoveryValidationInput): WorldName[] {
   const people = input.worldCharacters ?? [];
+  const namesById = new Map<string, Set<string>>(), ownersById = new Map<string, string[]>();
+  for (const person of people) namesById.set(person.entityId, (namesById.get(person.entityId) ?? new Set()).add(normalizeEntityTerm(person.name)));
+  for (const owner of input.worldIdentityOwners ?? []) ownersById.set(owner.entityId, [...ownersById.get(owner.entityId) ?? [], owner.characterId]);
   return people.flatMap((person) => {
-    const entityIds = [person.entityId, ...person.equivalentEntityIds ?? []], names = [person.name, ...person.aliases];
+    const names = [person.name, ...person.aliases];
     // Different names declared under one world id are not one person, so a Cast member cannot vouch for them.
-    const conflicting = people.some((other) => other.entityId === person.entityId && normalizeEntityTerm(other.name) !== normalizeEntityTerm(person.name));
-    const owners = conflicting ? [] : [...new Set((input.worldIdentityOwners ?? []).filter((owner) => entityIds.includes(owner.entityId)).map((owner) => owner.characterId))];
+    const owners = namesById.get(person.entityId)!.size > 1 ? []
+      : [...new Set([person.entityId, ...person.equivalentEntityIds ?? []].flatMap((entityId) => ownersById.get(entityId) ?? []))];
     return owners.length ? owners.map((characterId) => ({ entityId: person.entityId, names, characterId })) : [{ entityId: person.entityId, names }];
   });
 }
@@ -297,9 +300,9 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
   const historicalNamesOf = (characterId: string) => (input.historicalNames ?? []).filter((item) => item.characterId === characterId).map((item) => item.name);
   const castIdentities: NamedIdentity[] = input.knownCharacters.map((person) => ({ characterId: person.id,
     names: [person.name, ...castEffectiveAliases(person), ...historicalNamesOf(person.id)] }));
-  const worldIdentities = worldNames(input);
-  const knownNames = [...castIdentities, ...worldIdentities].flatMap((identity) => identity.names).concat((input.historicalNames ?? []).map((item) => item.name));
   const nonCharacterRules = explicitIdentity ? [] : input.nonCharacterRules ?? [];
+  const worldIdentities = confident || nonCharacterRules.length ? worldNames(input) : [];
+  const knownNames = [...castIdentities, ...worldIdentities].flatMap((identity) => identity.names).concat((input.historicalNames ?? []).map((item) => item.name));
   const source = castDiscoverySourceSchema.parse(input.source), output = castDiscoveryOutputSchema.parse(input.output);
   const paragraphs = new Map(source.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]));
   const known = new Map(knownCharacters.map((person) => [person.id, person]));
@@ -315,8 +318,10 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const matches = knownCharacters.filter((person) => [person.name, ...person.aliases, ...historicalNamesOf(person.id)].some((alias) => terms.includes(normalizeEntityTerm(alias)) && contains(identityText, alias)));
     const worldMatches = (input.worldCharacters ?? []).filter((person) => [person.name, ...person.aliases].some((alias) => terms.includes(normalizeEntityTerm(alias)) && contains(identityText, alias)));
     const unmatched = !candidate.existingCharacterId && matches.length === 0 && worldMatches.length === 0;
-    // Before the holds below: the campaign already decided about this phrase, so it must not return to review.
+    // Both rejections come before the holds below, so a blocked or generic phrase never reaches review.
     if (unmatched && isBlockedByNonCharacterRule(candidate.name, nonCharacterRules, knownNames)) { reject("non_character_rule"); continue; }
+    if (confident && unmatched && isGenericPersonPhrase(candidate.name)
+      && matchPartialName(candidate.name, castIdentities, worldIdentities).kind === "none") { reject("non_character_phrase"); continue; }
     if (output.characters.filter((person) => normalizeEntityTerm(person.name) === normalizeEntityTerm(candidate.name)).length > 1) {
       hold("identity_needs_review"); continue;
     }
@@ -342,7 +347,6 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     if (candidate.identityEvidence.some((evidence) => prospective.test(paragraphs.get(evidence.paragraphId)!))) { hold("non_actual_identity"); continue; }
     // confident_v3: with no exact match, a single word can be the first or last name of exactly one person.
     const partial = confident && matches.length === 0 && !secondPersonIdentity ? matchPartialName(candidate.name, castIdentities, worldIdentities) : { kind: "none" as const };
-    if (confident && unmatched && partial.kind === "none" && isGenericPersonPhrase(candidate.name)) { reject("non_character_phrase"); continue; }
     if (/^(?:crowd|people|guards|villagers|everyone|someone|a person)$/iu.test(candidate.name)) { hold("insufficient_identity"); continue; }
     const partialAccepted = partial.kind === "unique" && partial.characterId === candidate.existingCharacterId && !known.get(partial.characterId)!.removed
       && candidate.aliases.every((alias) => {
