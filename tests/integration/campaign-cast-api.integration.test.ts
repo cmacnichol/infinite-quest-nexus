@@ -288,6 +288,19 @@ integration("campaign cast editing API", () => {
       } finally { await app.close(); }
     });
 
+    it("serializes concurrent adds: each phrase is stored once and none is lost", async () => {
+      const { app, base } = await fixture();
+      try {
+        const same = await Promise.all(["the crowd", "The Crowd"].map(phrase => rules(app, base, "add", phrase)));
+        expect(same.map(response => response.statusCode)).toEqual([200, 200]);
+        expect(same[0]!.json().rules).toHaveLength(1);
+        expect(same[1]!.json()).toEqual(same[0]!.json());
+        const different = await Promise.all(["the manager", "old guard"].map(phrase => rules(app, base, "add", phrase)));
+        expect(different.map(response => response.statusCode)).toEqual([200, 200]);
+        expect((await rules(app, base, "read")).json().rules.map((rule: string) => rule.toLowerCase()).sort()).toEqual(["old guard", "the crowd", "the manager"]);
+      } finally { await app.close(); }
+    });
+
     it("round-trips API-written rules through a Campaign Archive", async () => {
       const { app, base, campaignId, version } = await fixture();
       try {
