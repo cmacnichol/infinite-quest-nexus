@@ -117,19 +117,19 @@ See the [revamp verification record](../review/campaign-cast/revamp-acceptance.m
 
 ## Characters revamp and automatic matching
 
-Apply additive migrations `0117_cast_attachment_metadata`, `0118_cast_detach_review`, `0119_cast_detail_decisions`, and `0120_cast_workspace_revision` before using the revised clients. `CAST_AUTO_MATCH_ENABLED` defaults to false and requires editing and discovery. Configure it consistently in the combined role or both Swarm services. New admissions use strict matching with `cast-discovery-prompt-v1` unless the effective auto-match gate is enabled; eligible new admissions then freeze `unique_name` and `cast-discovery-prompt-v2`. The output protocol remains `cast-discovery-v1`.
+Apply additive migrations `0117_cast_attachment_metadata`, `0118_cast_detach_review`, `0119_cast_detail_decisions`, and `0120_cast_workspace_revision` before using the revised clients. `CAST_AUTO_MATCH_ENABLED` defaults to true from Phase 7a of the character editor redesign (it was false before) and requires editing and discovery. Configure it consistently in the combined role or both Swarm services. It is the installation ceiling: while it is effective, each campaign chooses its matching; see [Automatic when confident](#character-editor-redesign-matching-writer). New admissions freeze `confident_v3` with `cast-discovery-prompt-v3`, or `strict` with `cast-discovery-prompt-v1`. Nothing new is admitted under `unique_name` with `cast-discovery-prompt-v2`; jobs already frozen with it still run. The output protocol remains `cast-discovery-v1`.
 
-Turning off only auto-match stops new relaxed admissions. Already admitted jobs retain their policy and can drain. Turning off discovery stops claims/publication under the existing gate. Editing, source history, and **Not this character** remain available when editing is enabled. Ambiguous names, competing aliases, and uncertain details still require review. An automatic identity association does not establish physical presence.
+Turning off only auto-match makes every new admission `strict`. Already admitted jobs retain their policy and can drain. Turning off discovery stops claims/publication under the existing gate. Editing, source history, and **Not this character** remain available when editing is enabled. Ambiguous names, competing aliases, and uncertain details still require review. An automatic identity association does not establish physical presence.
 
 Undo appends a detach event; it does not erase a character or rewrite accepted turns. Durable attachment metadata carries the source ranges and affected observations. The inbox reconstructs an identity-only review item from retained valid narration when the original extraction candidate has expired or was omitted from an archive. This requires no provider request. Source correction invalidates evidence, and rewind replays only decisions retained at that boundary.
 
 The combined review inbox requests `view=review` and distinguishes dated observations from user corrections. An `accept` detail decision takes the unchanged, eligible value from the stored proposal, checks the retained narration, and records a fact with its source turn, revision, paragraph, quote and hash. The receipt links the resulting observation; retrying the same request cannot append it twice. Existing `confirm` requests retain override semantics, including intentionally blank values. Existing overrides are not reinterpreted. Dismissing adds no fact. Earlier clients can continue requesting `matches` and `details` without receiving the new eligibility field.
 
-For installations that want fewer manual matches, explicitly set `CAST_AUTO_MATCH_ENABLED=true` on the combined runtime or consistently on API and worker replicas, with editing and discovery enabled. This applies to newly admitted work. It does not clear old inbox items or change frozen scans; remaining ambiguous identities still need review. No deployment change or historical scan is implied by installing the review interface.
+To keep automatic matching off for the whole installation, set `CAST_AUTO_MATCH_ENABLED=false` on the combined runtime or consistently on API and worker replicas before upgrading; [Automatic character matching](instance-settings.md#automatic-character-matching) says how each settings mode behaves. A change applies to newly admitted work. It does not clear old inbox items or change frozen scans; remaining ambiguous identities still need review. No deployment change or historical scan is implied by installing the review interface.
 
 Dismissals suppress matching observation content from the same turn and narration revision across retained review proposals, including a repeat scan. A changed observation or narration can be reviewed again. Workspace diagnostics report retained identity decisions and confirmed or dismissed fields as aggregate counts capped at 10,000; they include no names or quotations.
 
-While `CAST_AUTO_MATCH_ENABLED` is effective (it requires discovery and editing), character text references are recorded without a provider call after accepted narration and narration corrections. With auto-match off, no lexical mention work runs. **Last mentioned** is textual recency; **last observed** remains established evidence. Neither alone claims current location or presence. Optional mention failures roll back to a savepoint and do not reject an accepted story.
+Character text references are recorded without a provider call after accepted narration and narration corrections. A campaign with a Character tracking level records them while editing is on and the level is not `off`. A legacy campaign (no level) records them only while `CAST_AUTO_MATCH_ENABLED` is effective, so the new default starts them for legacy campaigns too. They cover names, aliases and Learned aliases, not name parts, and never the Starting Character. **Last mentioned** is textual recency; **last observed** remains established evidence. Neither alone claims current location or presence. Optional mention failures roll back to a savepoint and do not reject an accepted story.
 
 Pending review decisions are scoped to the campaign, source turn, narration revision and proposal. Identity dismissal suppresses that discovery; detail dismissal suppresses only that detail through identity resolution and repeat publication. A corrected source or new turn may appear again. **Dismissed** lists decisions made by the journal workflow and provides **Undo**; legacy dismissals remain effective but are not recoverable through that list. A stale or changed-source write must be refreshed before retry. Read capability is exposed separately from write availability, and editing and compatible readers determine whether writes are available. Removal and restoration remain controlled by the existing lifecycle capability; the character sheet explains when they are disabled.
 
@@ -221,7 +221,7 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 - Fixed export bug: before this release, a campaign holding an Automatic match on the Starting Character failed to export, because discovery publication wrote an attachment that validation refused. It now exports as cast archive v7 and re-imports to the same projection. Rolling back past this release to an older binary brings the failure back for every campaign with an Automatic match on the Starting Character, which live discovery keeps creating: that campaign's Campaign Archive export fails, and so does its owner's whole System Archive export.
 - The Starting Character is always a Point-of-View Candidate and its value is never stored, so a stored `set_point_of_view_eligible` for it is refused on import.
 
-**Held work after rollback.** After a rollback from a binary that writes these shapes to this reader binary, this binary never runs work frozen by the newer binary, and never fails it or charges it an attempt:
+**Held work after rollback.** This describes the Phase 2 to Phase 6 binaries ("this reader binary"). From Phase 7a on, `confident_v3` discovery runs and is not held. After a rollback from a binary that writes these shapes to this reader binary, this binary never runs work frozen by the newer binary, and never fails it or charges it an attempt:
 
 - Cast discovery and history-scan jobs frozen with identity policy `confident_v3` (prompt `cast-discovery-prompt-v3`) stay `queued`. This binary does not claim them, and a later automatic job in the same campaign waits behind a held one so turns stay in order. Discovery itself refuses `confident_v3` with `cast_identity_policy_upgrade_required`. A held job runs once a binary that writes `confident_v3` is deployed again; to unblock the campaign sooner, cancel the scan.
 - A generation job parks as `recoverable` with error code `story_memory_policy_worker_incompatible` and the diagnostic `prompt_protocol_upgrade_required` when its frozen input has any of these:
@@ -292,6 +292,58 @@ Phase 5 Part 5b of the [character editor redesign](../superpowers/specs/2026-12-
 
 **Rollback boundary.** After the first write, roll back only to a binary that has the Phase 2 readers, never an older one. A campaign-creation seed written by an older binary and retried by this one under the same idempotency key gets `cast_idempotency_conflict`: see [Deployment and rollback](deployment.md#character-editor-redesign-point-of-view-writer-rollback-boundary).
 
+## Character editor redesign matching writer
+
+Phase 7a of the [character editor redesign](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) turns on confident matching ([ADR 0048](../architecture/0048-confident-character-matching.md)). It adds no migration. It is the first writer of identity policy `confident_v3`, the `learn_alias` and `forget_alias` journal commands, and `campaigns.character_matching` and `campaigns.non_character_rules`.
+
+**Release it together with Phase 7b.** Phase 7a switches automatic matching on, but the apps get the *Always ask* control, the *Matched automatically* feed, the rule list and the Learned alias list in Phase 7b. Until then the API is the only way to reach them. Phase 7a can be merged and tested alone; do not deploy it to production alone.
+
+**Rules.** Under `confident_v3`:
+
+- **An exact name or alias** of one person attaches when the model names that person. Aliases include Learned aliases. The exact-name rule ignores world characters that are not in the cast.
+- **A name part** attaches when it is one word, is the first or last part of exactly one person's name and belongs to nobody else. The check covers the whole cast, including ignored and removed characters, and the world roster. The part needs at least three letters. It must stand alone: "Elena Vane", "Mrs Vane" or "Smith-Vane" anywhere in the passage stops a match of "Vane" to Aldous Vane. A part that is also an ordinary word needs a use inside a sentence.
+- **Role and kinship phrases** ("the guard", "your father", "Mara's brother") that are nobody's name or alias, and that the model ties to no known person, are dropped. They create no character and no review item. The word list is fixed.
+- **Everything else** that is not clearly one person goes to review. The review list adds a `suggestion` with up to three targets and, when the case is clear, a suggested answer.
+- The Starting Character follows the same rules as every other target.
+- Each admission freezes the policy and prompt. A job or history scan keeps them when the setting changes later. Items already in review stay there.
+
+The [fixture metrics](../review/2026-12-06-confident-matching-metrics.md) list the cases the rules still get wrong.
+
+**Campaign setting.** `characterMatching` is stored in `campaigns.character_matching`:
+
+| Value | Label | Policy for new admissions |
+| --- | --- | --- |
+| `null` | none | `confident_v3` while the installation allows it, otherwise `strict` |
+| `confident_v3` | Automatic when confident | the same |
+| `strict` | Always ask | `strict` |
+
+- No migration writes the column, so existing campaigns switch to `confident_v3` for turns admitted after the upgrade.
+- Set it with `PATCH /api/v1/campaigns/:campaignId` or on creation. The update accepts the two values and not `null`, so a campaign cannot return to `null`.
+- `GET /api/v1/campaigns/:campaignId/cast/workspace-status` reports `characterMatching` with `setting`, `effective` and `limitedBy`. `limitedBy` is `auto_match_disabled` while the installation turns off what the campaign would use: "Automatic matching is turned off for this installation."
+
+**Undo.** `GET /api/v1/campaigns/:campaignId/cast/matches` lists the matches that can be undone, newest first: every Automatic match, and every match confirmed in review while the alias it taught is held. It takes `limit` (1 to 50, default 20) and `cursor`. Undo one with `POST …/cast/:characterId/attachments/:eventId/detach` and the revisions the list returned.
+
+- Undo removes the evidence the match recorded, returns the passage to review and forgets the alias a confirmed match taught. Profile Edit Proposals and pending details from the passage stay in review.
+- When the match was all that kept a discovered character, the character leaves the cast. The response shows it with `removed: true`. It is not in the **Removed** filter and cannot be restored; answer the returned review item, or rewind, to bring it back.
+- Matches from a corrected turn, of a removed character, or that a merge depends on are not listed.
+
+**Learned aliases.** Confirming a match in review teaches the matched form, if the cited passage holds it and it is not a pronoun or somebody else's name. Automatic matches never teach one. `POST …/cast/:characterId/forget-alias` removes one. That affects future turns only; matches made through the alias stay and can be undone one by one. After a merge, aliases stay on the merged character and are not used for the target.
+
+**Non-character rules.** `GET …/cast/non-character-rules` lists them, `POST …/cast/non-character-rules` adds one and `POST …/cast/non-character-rules/remove` removes one, each with `{ "phrase": "…" }`.
+
+- A rule blocks only its exact phrase, in any case and ignoring one leading article. "manager" blocks "The Manager" and not "the manager's daughter".
+- It never blocks a name or alias from the cast or the world. Adding such a phrase is refused with `cast_non_character_known_name`.
+- A campaign holds at most 500 rules of up to 120 characters.
+- Rules are read when a result is published, under every policy, so a new rule also applies to queued jobs. The review list hides pending items that a rule blocks; removing the rule shows them again.
+
+**Archives.**
+
+- A campaign with a match confirmed in review exports as cast archive v7, because every confirmed match writes a `learn_alias` command, also when it teaches nothing. A non-default setting or any rule needs Campaign Archive payload v7. Phase 2 and later binaries read both.
+- Phase 2 to Phase 6 binaries refuse a cast archive with a `learn_alias` or `forget_alias` command on the Starting Character. That includes any confirmed match of the Starting Character. Such a binary also cannot export the campaign, so its owner's System Archive export fails as well.
+- An archive with an undo that took a character out of the cast is cast format 4 or later, because the stored receipt marks the character as removed.
+
+**Rollback boundary.** See [Matching writer rollback boundary](deployment.md#character-editor-redesign-matching-writer-rollback-boundary).
+
 ## Character tracking R1b writers
 
 Release R1b of [character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) is the first release to write the Starting Character shapes that R0 only read. It adds no new persisted shape: every value below is one the R0 readers already accept. See [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).
@@ -355,7 +407,7 @@ Release R1d of [character tracking](../superpowers/specs/2026-11-30-character-tr
 
 | Campaign value | Discovery | Lexical mentions | Cast context (Story Memory only) | Point-of-View block |
 | --- | --- | --- | --- | --- |
-| `null` (legacy) | installation discovery | installation auto-match **and** discovery | installation cast context | installation editing (R1c) |
+| `null` (legacy) | installation discovery | installation auto-match (on by default from Phase 7a) **and** discovery | installation cast context | installation editing (R1c) |
 | `off` | no | no | no | no |
 | `track` | installation discovery | yes, independent of auto-match and installation discovery | no | no |
 | `track_and_use` | installation discovery | yes, independent of auto-match and installation discovery | installation cast context | yes |

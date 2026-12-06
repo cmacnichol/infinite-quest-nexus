@@ -442,7 +442,7 @@ Phase 2 of the character editor redesign adds readers for cast archive format v7
 - **Deploy all nodes together.** Rolling deploys are not supported. Replace every API, worker and import node at once and verify no older image remains, so no older reader meets a value it cannot parse.
 - **The sync token changes once for every campaign.** The campaign sync projection now includes the matching setting and Non-character rules. Open clients see one spurious change and refetch; no action is needed.
 - **Roll back by redeploying this binary, never an older one, after any writer ships.** Phases 4, 5, 7a and 8 each ship the first writer of a new shape. After a rollback from one of those binaries to this reader binary, this binary does the following:
-  - It holds discovery jobs frozen with `confident_v3` as `queued`; they run once a binary that writes `confident_v3` is deployed again.
+  - It holds discovery jobs frozen with `confident_v3` as `queued`; they run once a binary that writes `confident_v3` is deployed again. Only the Phase 2 to Phase 6 binaries hold them: Phase 7a and later run them.
   - It parks a generation job as `recoverable` with `prompt_protocol_upgrade_required` when the job's frozen input has Story Memory protocol `story-v20-point-of-view`, base identity `generation-base-v5` or a `context_options.pointOfView` with a non-null `characterId`. A parked job never runs again, on this binary or a newer one: retry refuses its error code `story_memory_policy_worker_incompatible` on every binary. The player must discard it and submit the turn again, and a turn submitted on this binary loses the chosen Point-of-View Character.
   - It ignores a campaign's stored matching setting, so a campaign set to `strict` gets the installation's identity policy for new discovery jobs.
 
@@ -481,6 +481,30 @@ Phase 5 Part 5b ships the first writer of the cast `pointOfViewEligible` value, 
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-point-of-view-writer).
 
+### Character editor redesign matching writer rollback boundary
+
+Phase 7a ships confident matching and turns it on by default. It adds no migration. It is the first writer of identity policy `confident_v3`, the `learn_alias` and `forget_alias` commands (cast format v7), the campaign matching setting and Non-character rules. Deploy it to production together with Phase 7b, which adds the controls for it.
+
+- **Before deploying this release,** replace every API, worker and import node with a binary that has the Phase 2 readers and verify no older image remains. Rolling deploys are not supported.
+- **Automatic matching turns on at upgrade.** `CAST_AUTO_MATCH_ENABLED` now defaults to `true` in the runtime, `compose.yaml` and `deploy/swarm/stack.yaml`. Set it to `false` first to keep it off in environment mode. Local single-user and managed settings differ; see [Automatic character matching](instance-settings.md#automatic-character-matching). No extra provider calls result: matching uses the discovery call that already runs per accepted turn.
+- **After the first write, roll back only to a binary that has the Phase 2 readers, never an older one.** On a Phase 2 to Phase 6 binary:
+  - `confident_v3` discovery jobs stay `queued`, and later automatic jobs in the same campaign wait behind them. They run once Phase 7a is deployed again. Let discovery finish before the rollback to avoid this. This query lists what is left:
+
+    ```sql
+    SELECT id, owner_user_id, campaign_id, status, created_at
+      FROM campaign_cast_discovery_jobs
+     WHERE execution_snapshot->'admission'->>'identityPolicy' = 'confident_v3'
+       AND status IN ('queued', 'running', 'retry_wait')
+     ORDER BY created_at;
+    ```
+  - Matching ignores the campaign setting, Non-character rules and Learned aliases. The stored values stay.
+  - Undo of a confirmed match does not forget the alias it taught, and an undo that would take a character out of the cast fails.
+  - Campaigns with an alias command on the Starting Character cannot be exported, and their archives are refused; see [the archive notes](campaign-cast.md#character-editor-redesign-matching-writer).
+  - A local single-user installation first started on Phase 7a does not start without `CAST_AUTO_MATCH_ENABLED=true`; see [Automatic character matching](instance-settings.md#automatic-character-matching).
+- **Down migration `0142` refuses** with `campaign matching settings in use` while any campaign has a matching setting or a rule. It does not see the journal commands. Do not delete data to force a downgrade; restore a recovery set taken before the first write and account for later writes.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-matching-writer).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.
@@ -513,7 +537,7 @@ Release R1b (Starting Character tracking) is the first writer of the Starting Ch
 - **R1d (Character tracking setting) changes the installation defaults.**
   - **New defaults.** `CAST_EDITING_ENABLED`, `CAST_DISCOVERY_ENABLED`, `CAST_CONTEXT_ENABLED` and `CAST_PRESETS_ENABLED` now default to `true` when unset. `CAST_BACKFILL_ENABLED` stays `false`. The dependency rules are unchanged: an explicit `CAST_DISCOVERY_ENABLED=false` still turns discovery and dependent context off.
   - **Environment-mode upgrades turn the features on.** An environment-mode installation that never set these variables turns the features on when it upgrades. Its legacy (null) campaigns then start discovery, which makes one provider call per accepted turn. They also get the Point-of-View block, and they get cast context when enrolled in Story Memory. Set the variables to `false` before upgrading to keep them off.
-  - **Compose and Swarm follow the runtime defaults.** `compose.yaml` and `deploy/swarm/stack.yaml` now default the same four variables to `${CAST_...:-true}` (backfill, lifecycle, auto-match and context-without-discovery stay `:-false`). A Compose or Swarm deployment that does not set them in its environment file therefore turns the features on at upgrade, as above; set them to `false` there first to keep them off.
+  - **Compose and Swarm follow the runtime defaults.** `compose.yaml` and `deploy/swarm/stack.yaml` now default the same four variables to `${CAST_...:-true}` (backfill, lifecycle, auto-match and context-without-discovery stay `:-false` in that release; auto-match becomes `:-true` in [Phase 7a](#character-editor-redesign-matching-writer-rollback-boundary)). A Compose or Swarm deployment that does not set them in its environment file therefore turns the features on at upgrade, as above; set them to `false` there first to keep them off.
   - **Stored settings keep their values.** Managed-settings revisions and local single-user settings keep their stored values; only a fresh local installation seeds the new defaults.
   - **First `character_tracking` writer.** New campaigns store `track_and_use` unless the request names another value. Down migration `0139` refuses to run while any `character_tracking` value exists, so do not delete data to force a downgrade. New campaigns export as campaign payload v6.
 
