@@ -163,12 +163,31 @@ it("Not a character adds the rule, dismisses the item and can be undone", async 
   expect(document.body.textContent).toContain("Dismissal undone.");
 });
 
-it("a Not a character that fails partway warns about the saved phrase and offers Reload review", async () => {
-  const reviewDecision = vi.fn(async () => { throw Object.assign(new Error("conflict"), { statusCode: 409 }); });
-  const { document, button } = review({ reviewDecision, nonCharacterRules: { list: async () => ({ rules: [] }), add: async () => ({ rules: [] }), remove: async () => ({ rules: [] }) } });
-  await vi.waitFor(() => expect(button("Not a character")).toBeDefined()); button("Not a character")!.click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain(RULE_HINT));
-  expect(button("Reload review")).toBeDefined(); expect(reviewDecision).toHaveBeenCalledTimes(1);
+it.each([[409, "The story or cast changed, so this was not fully saved."], [503, "This could not be fully saved."]])("a Not a character that fails with %s is read again before any answer is offered", async (statusCode, reason) => {
+  let release = () => {};
+  const snapshot = async () => ({ revision: 3, boundary, candidates: [guard()], nextCursor: null });
+  const candidates = vi.fn(snapshot), reviewDecision = vi.fn(async () => { throw Object.assign(new Error("failed"), { statusCode }); }), add = vi.fn(async () => ({ rules: ["The guard"] }));
+  const { document, button } = review({ candidates, reviewDecision, nonCharacterRules: { list: async () => ({ rules: [] }), add, remove: async () => ({ rules: [] }) } });
+  await vi.waitFor(() => expect(button("Not a character")).toBeDefined());
+  candidates.mockImplementationOnce(() => new Promise(resolve => { release = () => { void snapshot().then(resolve); }; }));
+  button("Not a character")!.click();
+  await vi.waitFor(() => expect(candidates).toHaveBeenCalledTimes(2));
+  expect(document.querySelectorAll("button")).toHaveLength(0);
+  release(); await vi.waitFor(() => expect(button("Not a character")?.disabled).toBe(false));
+  expect(document.querySelector('[role="status"]')!.textContent).toBe(`${reason} ${RULE_HINT}`);
+  expect(button("Undo")).toBeUndefined(); expect(add).toHaveBeenCalledTimes(1); expect(reviewDecision).toHaveBeenCalledTimes(1);
+});
+
+it("a failed Not a character whose re-read also fails offers only Retry", async () => {
+  const candidates = vi.fn(async () => ({ revision: 3, boundary, candidates: [guard()], nextCursor: null as string | null }));
+  const { document, button } = review({ candidates, reviewDecision: vi.fn(async () => { throw Object.assign(new Error("failed"), { statusCode: 503 }); }), nonCharacterRules: { list: async () => ({ rules: [] }), add: async () => ({ rules: [] }), remove: async () => ({ rules: [] }) } });
+  await vi.waitFor(() => expect(button("Not a character")).toBeDefined());
+  candidates.mockRejectedValueOnce(new Error("Offline.")); button("Not a character")!.click();
+  await vi.waitFor(() => expect(button("Retry")).toBeDefined());
+  expect([...document.querySelectorAll("button")].map(entry => entry.textContent)).toEqual(["Retry", "Back to characters"]);
+  expect(document.body.textContent).toContain(RULE_HINT);
+  button("Retry")!.click(); await vi.waitFor(() => expect(button("Not a character")).toBeDefined());
+  expect(document.querySelector('[role="status"]')!.textContent).toContain(RULE_HINT);
 });
 
 it("a lock found before a write keeps the item and says why", async () => {

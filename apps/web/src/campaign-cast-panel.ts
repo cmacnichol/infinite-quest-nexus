@@ -85,7 +85,7 @@ export function createLegacyCastPanel(options: {
   let page: CharacterPageHandle | null = null;
   let reviewGroups: ReturnType<typeof renderReviewGroups> | null = null;
   /** The open form, when leaving it can lose what the user typed. */
-  let form: UnsavedView | null = null;
+  let form: UnsavedView & { dispose(): void } | null = null;
   /** The one place that knows what is unsaved; leaving asks it first. */
   const unsaved = (): UnsavedView | null => [page, form].find(view => view?.dirty()) ?? null;
   /** Writes the open page has in flight; navigation waits for them. */
@@ -146,7 +146,7 @@ export function createLegacyCastPanel(options: {
     const result = node("button", text); result.type = "button"; result.disabled = disabled;
     result.addEventListener("click", action); return result;
   }
-  function disposeView() { rosterView?.dispose(); rosterView = null; page?.dispose(); page = null; reviewGroups?.dispose(); reviewGroups = null; form = null; pushLock = null; }
+  function disposeView() { rosterView?.dispose(); rosterView = null; page?.dispose(); page = null; reviewGroups?.dispose(); reviewGroups = null; form?.dispose(); form = null; pushLock = null; }
   function closePanel() {
     disposeView(); epoch++; clearInterval(lockPoll); workspace.close(); operationKeys.clear(); dialog.close(); returnFocus?.focus();
   }
@@ -158,13 +158,20 @@ export function createLegacyCastPanel(options: {
     leaving = true;
     void view.confirmLeave().then(discard => { leaving = false; if (discard) action(); });
   }
-  /** Makes leaving the form in `host` ask `question` while `dirty` is true. */
+  /** Makes leaving the form in `host` ask `question` while `dirty` is true. Until it is answered, the form cannot be used or submitted. */
   function guardForm(host: HTMLElement, dirty: () => boolean, question: string) {
-    form = { dirty, confirmLeave: () => new Promise(resolve => {
+    let settle: ((discard: boolean) => void) | null = null;
+    host.addEventListener("submit", event => { if (settle) { event.preventDefault(); event.stopPropagation(); } }, true);
+    // A view change drops the question without an answer, so what it would have led to does not happen.
+    form = { dirty, dispose: () => settle?.(false), confirmLeave: () => new Promise(resolve => {
+      const covered = [...host.children];
+      settle = discard => { settle = null; for (const item of covered) item.removeAttribute("inert"); resolve(discard); };
       const ask = node("div"); ask.className = "character-page-confirm"; ask.setAttribute("role", "alertdialog"); ask.setAttribute("aria-label", question);
-      const answer = (discard: boolean) => { ask.remove(); if (!discard) host.querySelector<HTMLElement>("input")?.focus(); resolve(discard); };
+      const answer = (discard: boolean) => { ask.remove(); settle?.(discard); if (!discard) host.querySelector<HTMLElement>("input")?.focus(); };
       const keep = button("Keep editing", () => answer(false)); keep.dataset.keepEditing = "";
-      ask.append(node("p", question), button("Discard", () => answer(true)), keep); host.append(ask); keep.focus();
+      ask.append(node("p", question), button("Discard", () => answer(true)), keep);
+      for (const item of covered) item.setAttribute("inert", "");
+      host.append(ask); keep.focus();
     }) };
   }
   function requestClose() { requestNavigation(closePanel); }
@@ -175,6 +182,7 @@ export function createLegacyCastPanel(options: {
     const h = node("h2", title); h.id = "cast-title";
     heading.append(h, button("Close", requestClose)); dialog.append(heading);
   }
+  function focusTitle() { const heading = dialog.querySelector<HTMLElement>("#cast-title"); if (heading) { heading.tabIndex = -1; heading.focus(); } }
   function status(message: string) {
     const p = node("p", message); p.setAttribute("role", "status"); dialog.append(p); return p;
   }
@@ -242,8 +250,11 @@ export function createLegacyCastPanel(options: {
     if (undoButton) result.append(undoButton);
     dialog.append(questions, identities, withheld, details, button("Review identity questions and details", () => loadReview()), conflicting);
     identities.textContent = "Loading identity questions…"; details.textContent = "Loading withheld details…";
+    // Undo is offered before the list is read. Once it runs, that read draws nothing; the undo loads the screen again.
+    let undoing = false;
+    const drawing = () => live() && !undoing;
     async function undoAnswer({ undo, fence, ...rest }: ReviewOutcome) {
-      reviewGroups?.dispose(); reviewGroups = null; identities.replaceChildren(); message.textContent = "Undoing…";
+      undoing = true; reviewGroups?.dispose(); reviewGroups = null; identities.replaceChildren(); message.textContent = "Undoing…";
       try {
         const saved = await undoReviewAnswer(reviewContext(live), undo!, fence);
         if (live()) await loadAttention({ message: "Undone. It is back in review.", undo: null, fence: saved, next: undo!.restore[0]?.candidateId ?? null });
@@ -257,8 +268,8 @@ export function createLegacyCastPanel(options: {
     }
     void (async () => {
       try {
-        const [review] = await Promise.all([loadCastReview(options.api, campaign, live), readLock()]);
-        if (!review || !live()) return;
+        const [review] = await Promise.all([loadCastReview(options.api, campaign, drawing), readLock()]);
+        if (!review || !drawing()) return;
         const { matches, details: pending, people } = review, fence = reviewFence(review);
         const context = reviewContext(live);
         // A new answer moves the fence, so the last one can no longer be undone from here.
@@ -283,7 +294,7 @@ export function createLegacyCastPanel(options: {
         if (!details.children.length) details.textContent = "No withheld details.";
         if (outcome && !(outcome.next && reviewGroups?.focus(outcome.next))) questions.focus();
       } catch {
-        if (!live()) return;
+        if (!drawing()) return;
         identities.replaceChildren(node("p", "Could not load identity questions."), button("Reload", () => { void loadAttention(outcome); })); details.textContent = "Could not load withheld details.";
       }
     })();
@@ -358,7 +369,7 @@ export function createLegacyCastPanel(options: {
       if (name !== initial.names[0]!.trim() && name !== created) {
         try { await rename(id, name); } catch { notes.unshift(`The character was created as “${created}”. The new name was not saved.`); }
       }
-      return () => { form = null; void openDetail(id, { label: "Back to review", action: () => { void loadAttention(); } }).then(opened => {
+      return () => { form = null; void openDetail(id, { label: "Back to review", action: () => { void loadAttention(); focusTitle(); } }).then(opened => {
         const feedback = opened === undefined ? null : dialog.querySelector(".cast-page-feedback");
         if (feedback) feedback.textContent = notes.filter(Boolean).join(" ");
       }); };
@@ -531,7 +542,7 @@ export function createLegacyCastPanel(options: {
       const loaded = detail.character.origin.kind === "protagonist" ? await options.loadProfile(campaign) : null;
       if (!current(token)) return;
       renderPage(campaignSubject(detail, loaded ? startingProfileOf(loaded) : null), loaded?.stats ?? [], false, back);
-      const heading = dialog.querySelector<HTMLElement>("#cast-title"); if (heading) { heading.tabIndex = -1; heading.focus(); }
+      focusTitle();
       return token;
     } catch (error) {
       if (!current(token)) return;

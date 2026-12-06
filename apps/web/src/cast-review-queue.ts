@@ -1,5 +1,5 @@
 import { createReviewSource } from "./character-review-source.js";
-import { characterChoiceLabels, isReviewConflict, reviewAnswerMessage, RULE_MAY_BE_SAVED } from "./character-editor/review-groups-view.js";
+import { characterChoiceLabels, isGenerationConflict, isReviewConflict, reviewAnswerMessage, RULE_MAY_BE_SAVED } from "./character-editor/review-groups-view.js";
 import type { CastCandidateList, CharacterMatchingSetting } from "@infinite-quest/contracts";
 import { answerReviewGroup, buildReviewQueue, loadCastReview, reviewPassProgress, undoReviewAnswer, type CastReview, type ReviewAnswerApi, type ReviewAnswerContext, type ReviewFence, type ReviewGroup, type ReviewItem, type ReviewUndo, type CampaignCastApi } from "@infinite-quest/client-web";
 import { castComparisonFieldLabel } from "@infinite-quest/client-core";
@@ -119,9 +119,9 @@ export function renderCastReview(options: { document: Document; container: HTMLE
         }
         return current();
       }
-      function failed(error: unknown, extra = "") {
+      function failed(error: unknown) {
         if (!current()) return;
-        feedback.replaceChildren(node("span", `${isReviewConflict(error) ? "The story or cast changed. Reload before deciding." : "Could not confirm this decision. Retry it or reload the review."}${extra}`), button("Reload review", () => { void load(); }));
+        feedback.replaceChildren(node("span", isReviewConflict(error) ? "The story or cast changed. Reload before deciding." : "Could not confirm this decision. Retry it or reload the review."), button("Reload review", () => { void load(); }));
       }
       async function dismiss(candidate: CandidateForReview, action: "dismiss_identity" | "dismiss_detail", observationIndex?: number) {
         if (locked() || !options.reviewWrites || !api.reviewDecision || candidate.reviewRevision === undefined || !candidate.source.sourceHash) return;
@@ -144,7 +144,13 @@ export function renderCastReview(options: { document: Document; container: HTMLE
           if (result.stopped && !result.undo) return;
           undo = result.undo && { answer: result.undo, fence: result.fence }; options.clearKeys();
           announcement = result.stopped ? `${LOCKED} ${RULE_MAY_BE_SAVED}` : reviewAnswerMessage(group, answer, result, ""); cached = null; await load();
-        } catch (error) { failed(error, ` ${RULE_MAY_BE_SAVED}`); } finally { setBusy(false); }
+        } catch (error) {
+          if (!current()) return;
+          // The rule may be saved without the dismissal, so nothing is offered until the review is read again.
+          undo = null; focusCandidate = candidate.id; cached = null;
+          announcement = `${isGenerationConflict(error) ? LOCKED : isReviewConflict(error) ? "The story or cast changed, so this was not fully saved." : "This could not be fully saved."} ${RULE_MAY_BE_SAVED}`;
+          await load();
+        } finally { setBusy(false); }
       }
       const skip = () => { if (busy) return; skipped.add(itemKey(item)); void load(true); };
       if (item.kind === "identity") {
@@ -269,7 +275,7 @@ export function renderCastReview(options: { document: Document; container: HTMLE
         }
       }
       section.append(node("p", "Skip for now leaves this item pending for a later review."), button("Skip for now", skip), feedback); container.append(section); const cardHeading = section.querySelector<HTMLElement>("h3"); if (cardHeading) focus(cardHeading);
-    } catch (error) { if (!options.current() || token !== epoch) return; container.replaceChildren(node("h2", "Character review"), node("p", error instanceof Error ? error.message : "Could not load review."), button("Retry", () => { void load(); }), button("Back to characters", options.back)); }
+    } catch (error) { if (!options.current() || token !== epoch) return; container.replaceChildren(node("h2", "Character review"), ...(announcement ? [node("p", announcement)] : []), node("p", error instanceof Error ? error.message : "Could not load review."), button("Retry", () => { void load(); }), button("Back to characters", options.back)); }
   }
   void load();
 }

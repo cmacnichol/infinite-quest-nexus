@@ -1743,6 +1743,14 @@ for (const width of [1280, 390]) test(`New character from review asks before los
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("alertdialog", { name: "Discard the new name?" })).toBeVisible();
   await dialog.screenshot({ path: info.outputPath(`create-form-${width}.png`) });
+  // Under the question neither the button nor Enter in the name submits: the name cannot take focus, and a submit is refused.
+  const box = (await dialog.locator("form button[type=submit]").boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  expect(await dialog.locator("#review-create-name").evaluate((input: HTMLInputElement) => { input.focus(); return document.activeElement === input; })).toBe(false);
+  await dialog.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await page.waitForTimeout(300);
+  await expect(dialog.getByRole("alertdialog", { name: "Discard the new name?" })).toBeVisible();
+  expect(api.writes).toHaveLength(0);
   await dialog.getByRole("button", { name: "Keep editing", exact: true }).click();
   await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
   expect(api.writes).toHaveLength(0);
@@ -1752,7 +1760,7 @@ for (const width of [1280, 390]) test(`New character from review asks before los
   await expect(dialog.getByRole("heading", { name: "Mara Reed" }).first()).toBeVisible();
   expect(api.writes[0].action).toBe("create"); expect(api.writes).toHaveLength(2);
   await dialog.getByRole("button", { name: "Back to review", exact: true }).click();
-  await expect(dialog.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Needs attention" })).toBeFocused();
 });
 
 test("review controls work at native Chromium 200 percent zoom", async ({}, info) => {

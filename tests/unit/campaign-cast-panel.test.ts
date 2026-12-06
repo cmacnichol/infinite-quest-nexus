@@ -920,6 +920,47 @@ describe("needs attention", () => {
     view.panel.requestClose();
   });
 
+  it("makes the form inert while its question is open", async () => {
+    const server = reviewServer([identity("Orla", fresh)]), view = await attention(server);
+    view.answer("Orla", "Accept"); view.typeName("Orla Finn"); view.click("Back to review"); await view.settle();
+    expect(view.dialog.querySelector("form")!.hasAttribute("inert")).toBe(true); expect(view.find("Keep editing")!.closest("[inert]")).toBeNull();
+    view.click("Keep editing"); await view.settle();
+    expect(view.dialog.querySelector("[inert]")).toBeNull();
+    view.panel.dispose();
+  });
+
+  it("still closes after a view change dropped the form's question", async () => {
+    const server = reviewServer([identity("Orla", fresh)]), view = await attention(server);
+    view.answer("Orla", "Accept"); view.typeName("Orla Finn"); view.click("Close"); await view.settle(); expect(view.dialog.textContent).toContain(ASK);
+    view.dialog.close(); await view.panel.open(); await view.settle();
+    // The dropped question is not an answer, so the new view stays open.
+    expect(view.dialog.hasAttribute("open")).toBe(true); expect(view.title()).toBe("Characters");
+    view.click("Close"); expect(view.dialog.hasAttribute("open")).toBe(false);
+  });
+
+  it("draws no answers while an Undo clicked during the load is running", async () => {
+    const server = reviewServer([identity("Someone", unsure), identity("Sera", same(SERA))]), view = await attention(server);
+    const read = server.candidates.getMockImplementation()!; let finishRead = () => {}, finishUndo = () => {};
+    server.candidates.mockImplementationOnce(() => new Promise(resolve => { finishRead = () => { void read().then(resolve); }; }));
+    view.answer("Someone", "Dismiss"); await vi.waitFor(() => expect(view.find("Undo")).toBeDefined());
+    const restore = server.reviewDecision.getMockImplementation()!;
+    server.reviewDecision.mockImplementationOnce((...input) => new Promise(resolve => { finishUndo = () => { void restore(...input).then(resolve); }; }));
+    view.click("Undo"); await vi.waitFor(() => expect(server.reviewDecision).toHaveBeenCalledTimes(2));
+    const focused = view.focused.length; finishRead(); await view.settle(); await view.settle();
+    expect(view.cards()).toHaveLength(0); expect(view.focused).toHaveLength(focused); expect(view.status()).toBe("Undoing…");
+    finishUndo(); await vi.waitFor(() => expect(view.cards()).toHaveLength(2));
+    expect(view.status()).toBe("Undone. It is back in review."); expect(view.focused.at(-1)?.textContent).toBe("Someone");
+    view.panel.requestClose();
+  });
+
+  it("Back to review from the new page focuses the screen's heading", async () => {
+    const view = await attention(reviewServer([identity("Orla", fresh)]));
+    view.answer("Orla", "Accept"); view.create(); await vi.waitFor(() => expect(view.dialog.querySelector(".character-page h1")?.textContent).toBe("Orla"));
+    view.click("Back to review"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("No identity questions."));
+    expect(view.focused.at(-1)).toBe(view.dialog.querySelector("#cast-title")); expect(view.title()).toBe("Needs attention");
+    view.panel.requestClose();
+  });
+
   it("withdraws Undo as soon as the next answer is being saved", async () => {
     const server = reviewServer([identity("Someone", unsure), identity("Sera", same(SERA))]), view = await attention(server);
     view.answer("Someone", "Dismiss"); await vi.waitFor(() => { expect(view.cards()).toHaveLength(1); expect(view.find("Undo")).toBeDefined(); });
