@@ -20,7 +20,7 @@ function turnControlStyle(value: unknown): CampaignTurnControlStyle {
 
 /**
  * Web-next's host for the shared Characters panel. Like story, it passes `checkLock` and no `campaignPage`,
- * so the panel polls the generation lock while a section is open. The cast list's capability decides cast editing.
+ * so the panel polls the generation lock while a character page is open. The cast list's capability decides cast editing.
  */
 export function createCampaignCharacters(options: CampaignCharactersOptions) {
   const { api } = options;

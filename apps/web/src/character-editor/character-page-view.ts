@@ -27,7 +27,7 @@ export type CharacterPageOptions = {
   /** *Remove* on a Learned alias. After a failed write the host reads the character before it sends this one; an alias that is gone by then counts as removed. */
   learnedAliases?: { forget(alias: string): Promise<{ subject: CampaignSubject }> };
 };
-export type CharacterPageHandle = { dirty(): boolean; confirmLeave(): Promise<boolean>; update(subject: CampaignSubject, context: CharacterPolicyContext): void; dispose(): void };
+export type CharacterPageHandle = { dirty(): boolean; /** Whether the page shows the generation lock. */ locked(): boolean; confirmLeave(): Promise<boolean>; update(subject: CampaignSubject, context: CharacterPolicyContext): void; dispose(): void };
 
 type SectionName = "Appearance" | "Story" | "Identity" | "Campaign stats" | "Notes";
 type Group = { name: SectionName; fields: PageField[] };
@@ -38,6 +38,11 @@ const ORDER: readonly SectionName[] = ["Appearance", "Story", "Identity", "Campa
 const OVERFLOW: readonly CharacterAction[] = ["merge", "remove", "restore", "addToWorldDraft", "undoMerge", "ignore"];
 const ACTION_LABELS: Partial<Record<CharacterAction, string>> = { merge: "Merge", remove: "Remove", restore: "Restore", addToWorldDraft: "Add to world draft", undoMerge: "Undo merge" };
 const GENERATION_CODES = new Set(["generation_in_progress", "invalid_transition", "cast_generation_active"]);
+/** The server refused a write because a generation is active. */
+export function isGenerationRefusal(error: unknown): boolean {
+  const problem = error as { statusCode?: number; domainCode?: string | null } | null;
+  return problem?.statusCode === 409 && Boolean(problem.domainCode && GENERATION_CODES.has(problem.domainCode));
+}
 const CONFLICT_MESSAGE = "This character changed. Your edit is kept; compare the latest before saving.";
 const UNDO_WINDOW_MS = 30_000;
 const POINT_OF_VIEW_LABEL = "Available as point of view";
@@ -150,8 +155,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
 
   /** A failed write's reason; a generation refusal also locks the page. */
   function failureOf(error: unknown): { message: string; conflict: boolean } {
-    const problem = error as { statusCode?: number; domainCode?: string | null; message?: string } | null;
-    if (problem?.statusCode === 409 && problem.domainCode && GENERATION_CODES.has(problem.domainCode)) { generationLocked = true; return { message: lockReason(), conflict: false }; }
+    const problem = error as { statusCode?: number; message?: string } | null;
+    if (isGenerationRefusal(error)) { generationLocked = true; return { message: lockReason(), conflict: false }; }
     if (problem?.statusCode === 409) return { message: CONFLICT_MESSAGE, conflict: true };
     return { message: problem?.message || "Could not save. Please try again.", conflict: false };
   }
@@ -541,11 +546,13 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   render();
   return {
     dirty,
+    locked: () => generationLocked,
     confirmLeave: askDiscard,
     update(next, nextContext) {
       if (!current()) return;
       syncDraft();
       subject = next; context = nextContext; generationLocked = nextContext.generationActive;
+      if (!generationLocked && notice?.message === lockReason()) notice = null;
       if (notice?.undo && stampOf(next) !== notice.undo.stamp) delete notice.undo;
       render();
     },

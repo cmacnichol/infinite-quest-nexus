@@ -177,6 +177,20 @@ describe("web-next campaign Characters", () => {
     characters.dispose();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("with cast editing off, a generation that starts shows on the open page and on Organize with AI", async () => {
+    vi.useFakeTimers();
+    const { api, sync } = nexusApi();
+    const { characters, dialog, pageTitle } = setup({ api, cast: castApi([starting()], { castEditing: false }) });
+    await characters.open("starting"); await vi.advanceTimersByTimeAsync(0);
+    expect(pageTitle()).toBe("Iven Ash"); expect(find(dialog, "Organize with AI")?.disabled).toBe(false);
+    sync.value = { pendingGeneration: { generationId: "g" } }; await vi.advanceTimersByTimeAsync(2000);
+    expect(dialog.querySelector(".character-page-lock")).not.toBeNull(); expect(find(dialog, "Organize with AI")?.disabled).toBe(true);
+    sync.value = {}; await vi.advanceTimersByTimeAsync(2000);
+    expect(dialog.textContent).not.toContain(GENERATION_LOCK); expect(find(dialog, "Organize with AI")?.disabled).toBe(false);
+    characters.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 function find(dialog: HTMLElement, text: string) {

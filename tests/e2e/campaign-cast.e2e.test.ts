@@ -1,4 +1,5 @@
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { characterProfileSchema } from "../../packages/contracts/src/index.js";
 import { tabTo } from "./helpers/keyboard.js";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect, test, type Page, type Route, type Locator } from "@playwright/test";
@@ -1202,7 +1203,7 @@ test("live generation locks character editing and preserves the unsaved draft", 
   await identity.getByRole("button", { name: "Edit", exact: true }).click();
   const name = identity.getByLabel("Name", { exact: true }), save = identity.getByRole("button", { name: "Save", exact: true });
   await name.fill("Draft companion");
-  // Story polls the lock while a section has unsaved edits.
+  // Story polls the lock while a character page is open.
   api.setLock(true);
   await expect(save).toBeDisabled({ timeout: 7000 });
   await expect(dialog.locator(".character-page-lock")).toContainText("Finish or resolve");
@@ -1211,6 +1212,39 @@ test("live generation locks character editing and preserves the unsaved draft", 
   await expect(save).toBeEnabled({ timeout: 7000 });
   await expect(name).toHaveValue("Draft companion");
   expect(api.profileWrites).toEqual([]);
+});
+
+test("a generation on an open page disables Organize with AI and leaves its proposal and focus", async ({ page }, info) => {
+  const api = await fixture(page); await open(page);
+  await page.route("**/character-profile/organize", route => route.fulfill({ json: { candidate: characterProfileSchema.parse({ story: { goals: "Find the ferry" } }), evidence: [], conflicts: [], warnings: [], unassignedText: [], protocolVersion: "fixture" } }));
+  await page.route("**/character-profile", async route => route.request().method() === "GET" ? route.fulfill({ json: { campaignId, name: "Iven", profile: characterProfileSchema.parse({ story: { role: "Scout" } }), revision: 1, characterId: null, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "", rpgStats: [], defaultTriggers: [] } }) : route.fallback());
+  const dialog = page.locator("#campaignCastDialog");
+  await dialog.getByRole("button", { name: "Iven", exact: true }).click();
+  const organize = dialog.getByRole("button", { name: "Organize with AI", exact: true }), goals = dialog.locator('.profile-organize-review input[data-profile-path="story.goals"]');
+  await organize.click(); await goals.focus();
+  api.setLock(true);
+  await expect(organize).toBeDisabled({ timeout: 7000 });
+  await expect(dialog.locator(".cast-organize")).toContainText("Finish or resolve the current generation before editing characters.");
+  await expect(goals).toBeFocused(); await expect(goals).toBeChecked();
+  await dialog.screenshot({ path: info.outputPath("organize-locked.png") });
+  api.setLock(false);
+  await expect(organize).toBeEnabled({ timeout: 7000 }); await expect(goals).toBeFocused();
+});
+
+for (const surface of ["Story", "Nexus"]) test(`${surface} Add character asks before it drops a typed name`, async ({ page }, info) => {
+  const api = await fixture(page); if (surface === "Story") await open(page); else await openNexusCampaignCharacters(page);
+  const dialog = page.locator("#campaignCastDialog"), question = dialog.getByRole("alertdialog", { name: "Discard the new name?", exact: true });
+  await dialog.getByRole("button", { name: "Add character", exact: true }).click();
+  const name = dialog.locator("#cast-name");
+  await name.fill("Sera"); await page.keyboard.press("Escape");
+  await expect(question.getByRole("button", { name: "Keep editing", exact: true })).toBeFocused();
+  await dialog.screenshot({ path: info.outputPath("add-form-question.png") });
+  await page.keyboard.press("Enter");
+  await expect(question).toHaveCount(0); await expect(name).toBeFocused(); await expect(name).toHaveValue("Sera");
+  await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
+  await question.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(dialog.locator("#cast-search")).toBeVisible();
+  expect(api.writes).toEqual([]);
 });
 
 for (const surface of ["Story", "Nexus"]) test(`${surface} world profile reset, clear and restore save from the page`, async ({ page }) => {
@@ -1295,9 +1329,8 @@ for (const surface of ["Story", "Nexus"]) for (const seeded of [false, true]) te
     await expect(region).toContainText("Finish or resolve the current generation before editing characters.");
     await expect(draft).toBeDisabled();
     expect(previews).toBe(0); api.setLock(false);
-    // The page's Check again re-reads the lock, and Draft from story follows it.
-    await dialog.locator(".character-page-lock").getByRole("button", { name: "Check again", exact: true }).click();
-    await expect(draft).toBeEnabled();
+    // Story polls the lock while the page is open, and Draft from story follows it.
+    await expect(draft).toBeEnabled({ timeout: 7000 });
   }
   await draft.click();
   await expect(region.getByText(quote, { exact: true })).toBeVisible(); await expect(region.getByRole("button", { name: "Turn 1", exact: true }).first()).toBeVisible();
