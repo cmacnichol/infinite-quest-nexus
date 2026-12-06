@@ -57,7 +57,7 @@ export const characterMatchingLimitSchema = z.enum(["auto_match_disabled"]);
 export type CharacterMatchingLimit = z.infer<typeof characterMatchingLimitSchema>;
 
 export const CHARACTER_MATCHING_LIMIT_COPY: Record<CharacterMatchingLimit, string> = {
-  auto_match_disabled: "Automatic character matching is turned off for this installation."
+  auto_match_disabled: "Automatic matching is turned off for this installation."
 };
 
 /**

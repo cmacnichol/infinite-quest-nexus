@@ -66,7 +66,7 @@ describe("campaign matching settings", () => {
   it("carries the limit copy", () => {
     expect(characterMatchingLimitSchema.options).toEqual(["auto_match_disabled"]);
     expect(CHARACTER_MATCHING_LIMIT_COPY).toEqual({
-      auto_match_disabled: "Automatic character matching is turned off for this installation."
+      auto_match_disabled: "Automatic matching is turned off for this installation."
     });
   });
 
