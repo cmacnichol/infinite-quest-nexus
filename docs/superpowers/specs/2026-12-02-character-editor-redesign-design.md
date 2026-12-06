@@ -211,7 +211,7 @@ Stable fields route to the profile authority (facade) until Phase 9.
 
 ### 7.6 Point-of-view eligibility
 
-- Every Cast member has **Available as point of view**, a cast journal value. When a Starting Cast Character is seeded, its world entry's value (stored or defaulted, §7.2) is copied. Discovered and Added Characters start unchecked. Cast rows that predate the field read as *false*, except the Starting Character.
+- Every Cast member has **Available as point of view**, a cast journal value. When a Starting Cast Character is seeded at campaign creation, or added from the world by the user, its world entry's value (stored or defaulted, §7.2) is copied. Discovered Characters start unchecked, and so do Added characters created by name. Cast rows that predate the field read as *false*, except the Starting Character.
 - The Starting Character is always eligible: the value is not stored for it, the server treats it as true, and the checkbox is shown checked and locked (D-R13).
 - Game campaigns hide the checkbox and keep stored values; the world editor always shows it (D-R26).
 - Unticking the current Point-of-View Character is allowed with a warning; the next turn's selector falls back per §7.7 and past turns are unchanged (D-R23).
