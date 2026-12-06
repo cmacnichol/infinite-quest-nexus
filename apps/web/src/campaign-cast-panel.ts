@@ -1,4 +1,4 @@
-import { castActivityText, campaignSubject, characterFilterChips, presetField, retractionRequest, sectionRequest, sectionRequests, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
+import { castActivityText, campaignSubject, castComparisonFieldLabel, characterFilterChips, GENERATION_LOCK_REASON as GENERATION_LOCK, presetField, retractionRequest, sectionRequest, sectionRequests, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
 import { renderCastRoster } from "./character-editor/cast-roster-view.js";
 import { mountCharacterPage, type CharacterPageHandle } from "./character-editor/character-page-view.js";
 import { renderObservationReview } from "./character-editor/observation-review.js";
@@ -8,21 +8,28 @@ import { showLifecycle } from "./character-editor/cast-lifecycle.js";
 import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
 import { castNarratorNotice, trackingSettingView, presetFields, SUPPORTING_FIELDS } from "@infinite-quest/client-core";
 import { renderCastReview } from "./cast-review-queue.js";
+import { createReviewSource } from "./character-review-source.js";
+import { isGenerationConflict, isReviewConflict, renderReviewGroups, type ReviewOutcome } from "./character-editor/review-groups-view.js";
+import { renderReviewCreateForm } from "./character-editor/review-create-form.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
-import { buildReviewQueue, createCharactersWorkspaceSession, type CampaignCastApi } from "@infinite-quest/client-web";
-import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastCandidateList } from "@infinite-quest/contracts";
+import { answerReviewGroup, buildReviewQueue, createCharactersWorkspaceSession, groupReviewIdentities, loadCastReview, undoReviewAnswer, type CampaignCastApi, type CastReview, type ReviewAnswerApi, type ReviewAnswerContext, type ReviewAnswerResult, type ReviewFence, type ReviewGroup } from "@infinite-quest/client-web";
+import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
 import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
 import type { CHARACTER_ACTIONS } from "@infinite-quest/client-core";
 
 const fields = SUPPORTING_FIELDS.map(field => [field.path as CastField, field.label] as const);
 const CAST_EDITING_OFF = "Character editing for other Cast members is turned off for this installation.";
-const GENERATION_LOCK = "Finish or resolve the current generation before editing characters.";
 const STALE_EVIDENCE = "The cited story evidence changed. Run Draft from story again to review fresh evidence.";
 /** The actions that need the cast lifecycle API and capability. */
 const LIFECYCLE_ACTIONS: readonly string[] = ["merge", "remove", "restore", "addToWorldDraft", "undoMerge"];
 type List = Awaited<ReturnType<CampaignCastApi["list"]>>;
 type Detail = CastDetail & { capabilities?: List["capabilities"] };
+/** Where a character page's back button leads instead of the list. */
+type PageBack = { label: string; action(): void };
+/** A view that can hold edits the user has not saved. */
+type UnsavedView = Pick<CharacterPageHandle, "dirty" | "confirmLeave">;
+const reviewFence = ({ matches }: CastReview): ReviewFence => ({ revision: matches.revision, boundary: matches.boundary, reviewRevision: matches.candidates[0]?.reviewRevision ?? 0 });
 /** What Organize with AI reads besides the profile: the same legacy text, stats and triggers the old Nexus door sent. */
 type OrganizerSources = Pick<CampaignCharacterProfileView, "characterId" | "legacyCharacterText" | "rpgStats" | "defaultTriggers">;
 type LoadedProfile = { profile: CampaignCharacterProfile; revision: number; stats: { name: string; value: number }[]; organizer?: OrganizerSources };
@@ -76,6 +83,11 @@ export function createLegacyCastPanel(options: {
   let lockedByServer = false;
   let rosterView: ReturnType<typeof renderCastRoster> | null = null;
   let page: CharacterPageHandle | null = null;
+  let reviewGroups: ReturnType<typeof renderReviewGroups> | null = null;
+  /** The open form, when leaving it can lose what the user typed. */
+  let form: UnsavedView | null = null;
+  /** The one place that knows what is unsaved; leaving asks it first. */
+  const unsaved = (): UnsavedView | null => [page, form].find(view => view?.dirty()) ?? null;
   /** Writes the open page has in flight; navigation waits for them. */
   let writes = 0, leaving = false, startingOnlyMode = false;
   /** Shows a lock change on the open page. */
@@ -100,12 +112,13 @@ export function createLegacyCastPanel(options: {
     lockedByServer = active;
     return !locked();
   }
-  const context = (editing = enabled): CharacterPolicyContext => ({ playMode: options.playMode(), editing, generationActive: locked(), pointOfViewCharacterId: null, startingCharacterCastWrites: true });
+  const characterContext = (editing = enabled): CharacterPolicyContext => ({ playMode: options.playMode(), editing, generationActive: locked(), pointOfViewCharacterId: null, startingCharacterCastWrites: true });
   let discovery: CastDiscoveryStatus | null = null;
   let narratorState: import("@infinite-quest/contracts").CastNarratorState | undefined;
-  let characterTracking: import("@infinite-quest/contracts").CharactersWorkspaceStatus["characterTracking"];
+  let characterTracking: CharactersWorkspaceStatus["characterTracking"];
+  let characterMatching: CharactersWorkspaceStatus["characterMatching"];
   let recovery: Awaited<ReturnType<CampaignCastApi["workspaceStatus"]>>["recovery"];
-  let rosterVisible = false; let autoMatch: boolean | null = null;
+  let rosterVisible = false;
   let attention: { identities: number | null; details: number | null; conflicts: number | null } | null = null;
   function attentionSummary() {
     if (!attention) return "Attention counts are unavailable.";
@@ -113,7 +126,7 @@ export function createLegacyCastPanel(options: {
   }
   const workspace = createCharactersWorkspaceSession({ api: options.api, onChange(next) {
     if (!dialog.open || next.campaignId !== campaign) return;
-    attention = next.status?.counts ?? null; autoMatch = next.status?.capabilities.autoMatch ?? null;
+    attention = next.status?.counts ?? null; characterMatching = next.status?.characterMatching;
     const notice = dialog.querySelector<HTMLElement>("[data-cast-attention]");
     if (notice) notice.textContent = attentionSummary();
     if (next.status?.characterTracking) {
@@ -133,16 +146,26 @@ export function createLegacyCastPanel(options: {
     const result = node("button", text); result.type = "button"; result.disabled = disabled;
     result.addEventListener("click", action); return result;
   }
-  function disposeView() { rosterView?.dispose(); rosterView = null; page?.dispose(); page = null; pushLock = null; }
+  function disposeView() { rosterView?.dispose(); rosterView = null; page?.dispose(); page = null; reviewGroups?.dispose(); reviewGroups = null; form = null; pushLock = null; }
   function closePanel() {
     disposeView(); epoch++; clearInterval(lockPoll); workspace.close(); operationKeys.clear(); dialog.close(); returnFocus?.focus();
   }
-  /** Leaving a page with unsaved section edits asks first; a write in flight finishes before anything moves. */
+  /** Leaving unsaved edits asks first; a write in flight finishes before anything moves. */
   function requestNavigation(action: () => void) {
     if (writes > 0 || leaving) return;
-    if (!page?.dirty()) { action(); return; }
+    const view = unsaved();
+    if (!view) { action(); return; }
     leaving = true;
-    void page.confirmLeave().then(discard => { leaving = false; if (discard) action(); });
+    void view.confirmLeave().then(discard => { leaving = false; if (discard) action(); });
+  }
+  /** Makes leaving the form in `host` ask `question` while `dirty` is true. */
+  function guardForm(host: HTMLElement, dirty: () => boolean, question: string) {
+    form = { dirty, confirmLeave: () => new Promise(resolve => {
+      const ask = node("div"); ask.className = "character-page-confirm"; ask.setAttribute("role", "alertdialog"); ask.setAttribute("aria-label", question);
+      const answer = (discard: boolean) => { ask.remove(); if (!discard) host.querySelector<HTMLElement>("input")?.focus(); resolve(discard); };
+      const keep = button("Keep editing", () => answer(false)); keep.dataset.keepEditing = "";
+      ask.append(node("p", question), button("Discard", () => answer(true)), keep); host.append(ask); keep.focus();
+    }) };
   }
   function requestClose() { requestNavigation(closePanel); }
   function shell(title: string) {
@@ -168,12 +191,10 @@ export function createLegacyCastPanel(options: {
       if (rosterResult.status === "rejected") throw rosterResult.reason;
       const response = rosterResult.value;
       discovery = discoveryResult.status === "fulfilled" ? discoveryResult.value : null;
-      if (workspaceResult.status === "fulfilled") {
-        attention = workspaceResult.value.counts;
-        autoMatch = workspaceResult.value.capabilities.autoMatch;
-      }
+      if (workspaceResult.status === "fulfilled") attention = workspaceResult.value.counts;
       narratorState = workspaceResult.status === "fulfilled" ? workspaceResult.value.narratorState : undefined;
       characterTracking = workspaceResult.status === "fulfilled" ? workspaceResult.value.characterTracking : undefined;
+      characterMatching = workspaceResult.status === "fulfilled" ? workspaceResult.value.characterMatching : undefined;
       recovery = workspaceResult.status === "fulfilled" ? workspaceResult.value.recovery : undefined;
       scanData = scanResult.status === "fulfilled" ? scanResult.value : null;
       list = cursor && list ? { ...response, characters: [...list.characters, ...response.characters] } : response;
@@ -206,42 +227,65 @@ export function createLegacyCastPanel(options: {
       dialog.append(button("Refresh scan", () => { void loadScan(); }), button("Back to characters", () => { void loadRoster(); }));
     }
   }
-  async function loadAttention() {
-    rosterVisible = false; const token = ++epoch; shell("Needs attention");
-    dialog.append(button("Back to characters", () => { void loadRoster(); }));
-    const count = (value: number | null | undefined) => value == null ? "unavailable" : String(value);
-    const identities = node("div"), details = node("div");
-    dialog.append(node("h3", `Identity questions (${count(attention?.identities)})`), identities,
-      node("h3", `Withheld details (${count(attention?.details)})`), details,
-      button("Review identity questions and details", () => loadReview()),
-      node("h3", `Conflicts (${count(attention?.conflicts)})`));
+  /** What the review answers write through: nothing is sent while a generation is active or after the view is gone. */
+  const reviewContext = (live: () => boolean): ReviewAnswerContext => ({ api: options.api as ReviewAnswerApi, campaign, key: operationKey,
+    canWrite: async () => live() && await syncLock() && live() });
+  /** Needs attention. `outcome` is the write that led here: its message, its Undo and what to focus. */
+  async function loadAttention(outcome?: ReviewOutcome) {
+    rosterVisible = false; const token = ++epoch, live = () => current(token) && dialog.open; shell("Needs attention");
+    dialog.append(button("Back to characters", () => { void loadRoster(); }),
+      node("p", "Names you confirm can be matched automatically next time. You can remove them on the character's page."));
+    const result = node("div"), message = node("p", outcome?.message ?? ""); result.className = "review-result"; message.setAttribute("role", "status"); result.append(message); dialog.append(result);
+    const heading = (text: string) => { const item = node("h3", text); item.tabIndex = -1; return item; };
+    const questions = heading("Identity questions"), identities = node("div"), withheld = heading("Withheld details"), details = node("div"), conflicting = heading(`Conflicts (${attention?.conflicts ?? "unavailable"})`);
+    const undoButton = outcome?.undo ? button("Undo", () => { undoButton!.disabled = true; void undoAnswer(outcome); }) : null;
+    if (undoButton) result.append(undoButton);
+    dialog.append(questions, identities, withheld, details, button("Review identity questions and details", () => loadReview()), conflicting);
     identities.textContent = "Loading identity questions…"; details.textContent = "Loading withheld details…";
+    async function undoAnswer({ undo, fence, ...rest }: ReviewOutcome) {
+      reviewGroups?.dispose(); reviewGroups = null; identities.replaceChildren(); message.textContent = "Undoing…";
+      try {
+        const saved = await undoReviewAnswer(reviewContext(live), undo!, fence);
+        if (live()) await loadAttention({ message: "Undone. It is back in review.", undo: null, fence: saved, next: undo!.restore[0]?.candidateId ?? null });
+      } catch (error) {
+        if (!live()) return;
+        // A repeated undo sends the same requests, so it is offered again unless the server has moved on.
+        if (locked() || isGenerationConflict(error)) await loadAttention({ ...rest, undo, fence, message: GENERATION_LOCK });
+        else if (isReviewConflict(error)) await loadAttention({ ...rest, undo: null, fence, message: "The story or characters changed, so this was not undone. You can undo it under Dismissed, in the review of one item at a time." });
+        else await loadAttention({ ...rest, undo, fence, message: "Could not confirm the undo. Try it again." });
+      }
+    }
     void (async () => {
       try {
-        const pages = async (view: "review" | "matches" | "details") => {
-          let cursor: string | undefined; let first: CastCandidateList | undefined;
-          do {
-            const page = await options.api.candidates(campaign, { view, limit: 50, ...(cursor ? { cursor } : {}) });
-            if (!current(token)) return null;
-            if (first && (page.revision !== first.revision || JSON.stringify(page.boundary) !== JSON.stringify(first.boundary))) throw new Error("changed");
-            if (!first) first = { ...page, candidates: [...page.candidates] }; else first.candidates.push(...page.candidates);
-            cursor = page.nextCursor ?? undefined;
-          } while (cursor);
-          return first!;
-        };
-        let matches: CastCandidateList | null, pendingDetails: CastCandidateList | null;
-        try { const combined = await pages("review"); if (!combined) return; matches = { ...combined, candidates: combined.candidates.filter(item => !item.resolvedCharacterId) }; pendingDetails = { ...combined, candidates: combined.candidates.filter(item => item.resolvedCharacterId) }; }
-        catch (error) { if ((error as { statusCode?: number }).statusCode !== 400) throw error; matches = await pages("matches"); pendingDetails = await pages("details"); }
-        if (!matches || !pendingDetails || !current(token)) return;
-        if (matches.revision !== pendingDetails.revision || JSON.stringify(matches.boundary) !== JSON.stringify(pendingDetails.boundary)) throw new Error("changed");
+        const [review] = await Promise.all([loadCastReview(options.api, campaign, live), readLock()]);
+        if (!review || !live()) return;
+        const { matches, details: pending, people } = review, fence = reviewFence(review);
+        const context = reviewContext(live);
+        // A new answer moves the fence, so the last one can no longer be undone from here.
+        const answers: ReviewAnswerContext = { ...context, canWrite: () => { undoButton?.remove(); return context.canWrite(); } };
+        const groups = groupReviewIdentities(matches.candidates, new Set(people.map(person => person.id)));
+        questions.textContent = `Identity questions (${matches.counts?.identities ?? matches.candidates.length})`;
+        withheld.textContent = `Withheld details (${matches.counts?.details ?? pending.candidates.reduce((sum, candidate) => sum + (candidate.details?.length ?? 0), 0)})`;
         identities.replaceChildren(); details.replaceChildren();
-        for (const item of buildReviewQueue(matches.candidates, pendingDetails.candidates)) {
-          if (item.kind === "identity") identities.append(button(`${item.candidate.proposal.name} · turn ${item.candidate.source.turnNumber}`, () => loadReview(`identity:${item.candidate.id}`)));
-          else for (const entry of item.entries) details.append(button(`${entry.candidate.proposal.name} · ${fields.find(([path]) => path === item.field)?.[1] ?? item.field} · turn ${entry.candidate.source.turnNumber}`, () => loadReview(`detail:${item.characterId}:${item.field}:${entry.candidate.id}`)));
+        if (groups.length) reviewGroups = renderReviewGroups(identities, { groups, people, editing: enabled && !locked(), context: answers, fence,
+          source: (candidate, quote) => createReviewSource(document, campaign, candidate.source, quote, options.api.sourceTurn, live, turn => requestNavigation(() => { closePanel(); void options.navigateToTurn(turn); })),
+          onCreate: group => openCreateForm(group, fence), onOneAtATime: group => loadReview(`identity:${group.items[0]!.id}`),
+          onChanged: next => { void loadAttention(next); } });
+        else identities.textContent = "No identity questions.";
+        if (locked()) {
+          const lock = node("div"); lock.className = "character-page-lock";
+          if (!message.textContent?.includes(GENERATION_LOCK)) { const reason = node("p", GENERATION_LOCK); reason.setAttribute("role", "status"); lock.append(reason); }
+          lock.append(button("Check again", () => { void loadAttention(outcome && { ...outcome, message: outcome.message.replace(GENERATION_LOCK, "").trim() }); })); questions.after(lock);
         }
-        if (!identities.children.length) identities.textContent = "No identity questions.";
+        for (const item of buildReviewQueue([], pending.candidates)) if (item.kind === "detail") for (const entry of item.entries) {
+          details.append(button(`${entry.candidate.proposal.name} · ${fieldLabel(item.field)} · turn ${entry.candidate.source.turnNumber}`, () => loadReview(`detail:${item.characterId}:${item.field}:${entry.candidate.id}`)));
+        }
         if (!details.children.length) details.textContent = "No withheld details.";
-      } catch { if (current(token)) { identities.textContent = "Could not load identity questions."; details.textContent = "Could not load withheld details."; } }
+        if (outcome && !(outcome.next && reviewGroups?.focus(outcome.next))) questions.focus();
+      } catch {
+        if (!live()) return;
+        identities.replaceChildren(node("p", "Could not load identity questions."), button("Reload", () => { void loadAttention(outcome); })); details.textContent = "Could not load withheld details.";
+      }
     })();
     const results = node("div"); results.setAttribute("aria-live", "polite"); results.textContent = "Loading conflicts…"; dialog.append(results);
     try {
@@ -264,6 +308,7 @@ export function createLegacyCastPanel(options: {
         if (field.origin !== "conflicted") continue;
         results.append(button(`${detail.character.name} · ${field.label}`, () => { void openConflict(detail.character.id, field.path); }, !enabled || options.generationActive()));
       }
+      conflicting.textContent = `Conflicts (${results.children.length})`;
       if (!results.children.length) results.textContent = "No conflicting fields.";
     } catch { if (current(token)) results.textContent = "Could not load conflicts. Refresh and try again."; }
   }
@@ -273,12 +318,65 @@ export function createLegacyCastPanel(options: {
     const row = [...dialog.querySelectorAll<HTMLElement>(".character-page [data-path]")].find(item => item.dataset.path === field);
     if (row) { row.tabIndex = -1; row.focus(); }
   }
+  /** New character: confirms the name, then creates the character from the group and opens its page. */
+  function openCreateForm(initial: ReviewGroup, initialFence: ReviewFence) {
+    rosterVisible = false; const token = ++epoch, live = () => current(token) && dialog.open; shell("New character");
+    let group = initial, fence = initialFence, stale = false;
+    const context = reviewContext(live), host = node("div"), label = `“${initial.names[0]}”`; dialog.append(host);
+    const toReview = (message = "") => { void loadAttention({ message, undo: null, fence, next: initial.items[0]!.id }); };
+    const view = renderReviewCreateForm(host, { group, fieldLabel, cancel: () => requestNavigation(toReview), async submit(name) {
+      let leave: () => void;
+      writes++;
+      try { leave = await create(name); } finally { writes--; }
+      if (live()) leave();
+    } });
+    guardForm(host, view.dirty, "Discard the new name?");
+    /** After a failed or stopped run, reads the group again; false when part of it has left the review. */
+    async function reread(): Promise<boolean> {
+      const review = await loadCastReview(options.api, campaign, live);
+      if (!review) throw new Error("The form is closed.");
+      const ids = new Set(group.items.map(candidate => candidate.id)), items = review.matches.candidates.filter(candidate => ids.has(candidate.id));
+      if (items.length < ids.size) return false;
+      group = { ...group, items }; fence = reviewFence(review); stale = false; return true;
+    }
+    /** Resolves to where to go next. Rejects with what to show when the form stays open. */
+    async function create(name: string): Promise<() => void> {
+      const partlySaved = () => toReview(`${label} may already be in the cast. Passages that were not saved are still here.`);
+      let result: ReviewAnswerResult;
+      try {
+        if (stale && !await reread()) return partlySaved;
+        result = await answerReviewGroup(context, group, { kind: "new_character" }, fence);
+      } catch (error) {
+        stale = true;
+        // Creating again is safe only while every item is still in review. Unread, the next attempt reads first.
+        try { if (!await reread()) return partlySaved; } catch { /* `stale` stays set. */ }
+        throw new Error(isGenerationConflict(error) ? GENERATION_LOCK : isReviewConflict(error) ? "The story or characters changed. Check the details and create the character again." : "The character could not be created. Try again.");
+      }
+      fence = result.fence; stale = result.stopped;
+      if (!result.character) throw new Error(result.stopped ? GENERATION_LOCK : `${result.note} You can dismiss it, or add the character yourself.`);
+      const { id, name: created } = result.character, notes = [result.note, result.stopped ? "Some passages are still in review." : null];
+      if (name !== initial.names[0]!.trim() && name !== created) {
+        try { await rename(id, name); } catch { notes.unshift(`The character was created as “${created}”. The new name was not saved.`); }
+      }
+      return () => { form = null; void openDetail(id, { label: "Back to review", action: () => { void loadAttention(); } }).then(opened => {
+        const feedback = opened === undefined ? null : dialog.querySelector(".cast-page-feedback");
+        if (feedback) feedback.textContent = notes.filter(Boolean).join(" ");
+      }); };
+    }
+    async function rename(id: string, name: string) {
+      const detail = await options.api.detail(campaign, id);
+      const planned = sectionRequest(campaignSubject(detail), [{ kind: "field", path: "name", value: name }], characterContext(), operationKey("review-rename", [campaign, id, name, detail.revision]));
+      if (!planned.ok) throw new Error(planned.reason);
+      if (!await context.canWrite()) throw new Error(GENERATION_LOCK);
+      await sendSheetRequest(id, planned.request);
+    }
+  }
   function loadReview(initialItem?: string) {
     rosterVisible = false; const token = ++epoch; shell("Character review");
     renderCastReview({ document, container: dialog, api: options.api, campaign, current: () => current(token),
-      ...(options.campaignPage ? { checkWrite: syncLock } : {}),
+      checkWrite: syncLock,
       reviewReadVersion: list?.capabilities.castReviewDecisionReadVersion, reviewWrites: list?.capabilities.castReviewDecisions,
-      autoMatch, ...(initialItem ? { initialItem } : {}), editing: () => enabled && !options.generationActive(), navigate: turn => { requestClose(); void options.navigateToTurn(turn); },
+      matching: characterMatching?.effective, ...(initialItem ? { initialItem } : {}), editing: () => enabled && !options.generationActive(), navigate: turn => { requestClose(); void options.navigateToTurn(turn); },
       back: () => { void loadAttention(); }, key: operationKey, clearKeys: () => operationKeys.clear() });
   }
   function previewContext() {
@@ -367,7 +465,7 @@ export function createLegacyCastPanel(options: {
     const host = node("div"); dialog.append(host);
     const counts = attention && Object.values(attention).every(value => value !== null) ? Object.values(attention).reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
     rosterView = renderCastRoster(host, { characters: list!.characters, attention: Object.fromEntries((list!.attention ?? []).map(item => [item.characterId, { review: item.review, conflict: item.conflict, ...(item.reviewCount === undefined ? {} : { reviewCount: item.reviewCount }), ...(item.conflictCount === undefined ? {} : { conflictCount: item.conflictCount }) }])),
-      tracking: discovery, attentionTotal: counts, filters, filter, query, secondaryActions, tools: [tools], alerts, cards: { context: context() },
+      tracking: discovery, attentionTotal: counts, filters, filter, query, secondaryActions, tools: [tools], alerts, cards: { context: characterContext() },
       canAdd: enabled && (options.campaignPage || !locked()),
       addDisabledReason: !enabled ? "Character editing is disabled. Saved characters remain available to read." : GENERATION_LOCK,
       onInput() { epoch++; },
@@ -420,9 +518,10 @@ export function createLegacyCastPanel(options: {
       } finally { busy = false; if (save.isConnected) save.disabled = !input.value.trim(); }
     }
   }
-  async function openDetail(id: string): Promise<number | undefined> {
+  const toRoster: PageBack = { label: "Back to characters", action: () => { void loadRoster(); } };
+  async function openDetail(id: string, back: PageBack = toRoster): Promise<number | undefined> {
     if (writes > 0 || leaving) return;
-    if (page?.dirty()) { requestNavigation(() => { void openDetail(id); }); return; }
+    if (unsaved()) { requestNavigation(() => { void openDetail(id, back); }); return; }
     rosterVisible = false; workspace.select(id);
     const token = ++epoch; shell("Character"); status("Loading character…");
     try {
@@ -431,13 +530,13 @@ export function createLegacyCastPanel(options: {
       enabled = detail.capabilities?.castEditing ?? enabled;
       const loaded = detail.character.origin.kind === "protagonist" ? await options.loadProfile(campaign) : null;
       if (!current(token)) return;
-      renderPage(campaignSubject(detail, loaded ? startingProfileOf(loaded) : null), loaded?.stats ?? [], false);
+      renderPage(campaignSubject(detail, loaded ? startingProfileOf(loaded) : null), loaded?.stats ?? [], false, back);
       const heading = dialog.querySelector<HTMLElement>("#cast-title"); if (heading) { heading.tabIndex = -1; heading.focus(); }
       return token;
     } catch (error) {
       if (!current(token)) return;
       shell("Character"); status(`Could not load this character: ${message(error)}`);
-      dialog.append(button("Back to characters", () => { void loadRoster(); }));
+      dialog.append(button(back.label, back.action));
     }
   }
   /** Cast editing off: the Starting Character's own page, its profile fields editable through the profile authority. */
@@ -468,13 +567,25 @@ export function createLegacyCastPanel(options: {
       dialog.append(button("Back to characters", () => { void loadRoster(); }));
     }
   }
-  function renderPage(initial: CampaignSubject, initialStats: LoadedProfile["stats"], startingOnly: boolean) {
+  async function sendSheetRequest(characterId: string | null, request: SheetRequest) {
+    if (request.endpoint === "profile") {
+      if (!options.saveProfile) throw new Error("Character editing is unavailable.");
+      return await options.saveProfile(campaign, request.body);
+    }
+    if (!characterId) throw new Error("Character editing is unavailable.");
+    if (request.endpoint === "editAuthoredProfile") {
+      if (!options.api.editAuthoredProfile) throw new Error("Character editing is unavailable.");
+      return await options.api.editAuthoredProfile(campaign, characterId, request.body);
+    }
+    return await options.api.edit(campaign, characterId, request.body);
+  }
+  function renderPage(initial: CampaignSubject, initialStats: LoadedProfile["stats"], startingOnly: boolean, back = toRoster) {
     let subject = initial, refreshes = 0;
     const detail = subject.detail as Detail | null, characterId = detail?.character.id ?? null;
     const nameOf = (value: CampaignSubject) => value.origin === "starting" ? value.profile.name : value.detail.character.name;
     shell(nameOf(subject)); dialog.classList.add("cast-sheet-layout");
     const token = epoch, stillCurrent = () => current(token) && dialog.open;
-    const pageContext = () => { const next = context(startingOnly ? true : enabled); pageLocked = next.generationActive; return next; };
+    const pageContext = () => { const next = characterContext(startingOnly ? true : enabled); pageLocked = next.generationActive; return next; };
     const capabilities = detail?.capabilities ?? list?.capabilities;
     if (startingOnly) status(CAST_EDITING_OFF);
     else {
@@ -490,7 +601,7 @@ export function createLegacyCastPanel(options: {
         if (person.id === characterId) entry.setAttribute("aria-current", "true");
         switcher.append(entry);
       }
-      dialog.append(sidebar, button("Back to characters", () => requestNavigation(() => { void loadRoster(); })));
+      dialog.append(sidebar, button(back.label, () => requestNavigation(back.action)));
       if (detail) dialog.append(node("p", castActivityText(detail.character)));
       if (options.campaignPage && characterId) {
         const link = node("a", "Open in Story"); link.href = "/story/" + encodeURIComponent(campaign) + "?character=" + encodeURIComponent(characterId); dialog.append(link);
@@ -505,18 +616,6 @@ export function createLegacyCastPanel(options: {
       enabled = next.capabilities?.castEditing ?? enabled;
       if (next.character.origin.kind !== "protagonist") return campaignSubject(next);
       return campaignSubject(next, startingProfileOf(await options.loadProfile(campaign)));
-    }
-    async function dispatch(request: SheetRequest) {
-      if (request.endpoint === "profile") {
-        if (!options.saveProfile) throw new Error("Character editing is unavailable.");
-        return await options.saveProfile(campaign, request.body);
-      }
-      if (!characterId) throw new Error("Character editing is unavailable.");
-      if (request.endpoint === "editAuthoredProfile") {
-        if (!options.api.editAuthoredProfile) throw new Error("Character editing is unavailable.");
-        return await options.api.editAuthoredProfile(campaign, characterId, request.body);
-      }
-      return await options.api.edit(campaign, characterId, request.body);
     }
     /** The subject as the write left it, so Undo is fenced to the write's own revisions; a later refresh fills in the rest. */
     function written(request: SheetRequest, result: unknown): CampaignSubject {
@@ -539,7 +638,7 @@ export function createLegacyCastPanel(options: {
     async function write(request: SheetRequest): Promise<{ subject: CampaignSubject }> {
       writes++; refreshes++; feedback.textContent = "";
       try {
-        const result = await dispatch(request);
+        const result = await sendSheetRequest(characterId, request);
         subject = written(request, result); title(subject);
         if (stillCurrent() && writes === 1) refreshLater();
         return { subject };
@@ -552,7 +651,7 @@ export function createLegacyCastPanel(options: {
         api: lifecycle, campaign, detail: target, list: options.api.list, lock: syncLock, ...(mergeEventId ? { mergeEventId } : {}),
         finished(id, notice) {
           if (!id) void loadRoster(undefined, notice);
-          else void openDetail(id).then(() => { if (dialog.open) status(notice); });
+          else void openDetail(id, back).then(() => { if (dialog.open) status(notice); });
         }
       }));
     }
@@ -713,14 +812,14 @@ export function createLegacyCastPanel(options: {
           row.append(node("p", "Finish or resolve generation before changing this match."));
           return;
         }
-        try { await options.api.detachAttachment(campaign, detail.character.id, match.eventId, { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, expectedCharacterRevision: detail.character.revision, idempotencyKey: operationKey("detach", [campaign, detail.character.id, match.eventId, detail.revision, detail.boundary, detail.character.revision]) }); operationKeys.clear(); await openDetail(detail.character.id); }
+        try { await options.api.detachAttachment(campaign, detail.character.id, match.eventId, { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, expectedCharacterRevision: detail.character.revision, idempotencyKey: operationKey("detach", [campaign, detail.character.id, match.eventId, detail.revision, detail.boundary, detail.character.revision]) }); operationKeys.clear(); await openDetail(detail.character.id, back); }
         catch { row.append(node("p", "Could not undo this match. Refresh and try again.")); }
       }, !enabled || options.generationActive())); dialog.append(row);
     }
-    if (!options.campaignPage) renderEvidence(detail, capabilities, token);
+    if (!options.campaignPage) renderEvidence(detail, capabilities, token, back);
   }
-  function fieldLabel(path: string) { return fields.find(([field]) => field === path)?.[1] ?? path; }
-  function renderEvidence(detail: CastDetail, capabilities: List["capabilities"] | undefined, token: number) {
+  function fieldLabel(path: string) { return fields.find(([field]) => field === path)?.[1] ?? castComparisonFieldLabel(path); }
+  function renderEvidence(detail: CastDetail, capabilities: List["capabilities"] | undefined, token: number, back: PageBack) {
     const details = node("details"), summary = node("summary", "Sources and edit history"); details.id = "cast-sources"; details.append(summary);
     for (const item of [...detail.identityEvents.map((event) => ({ label: `Name: ${event.name}`, evidence: event.evidence })),
       ...detail.overrides.map((override) => ({ label: `Your override: ${fieldLabel(override.field)} — ${override.value || "(blank)"}`, evidence: override.evidence }))]) {
@@ -739,7 +838,7 @@ export function createLegacyCastPanel(options: {
       lock: syncLock,
       preview: (id, request) => options.api.previewObservationDecision!(campaign, detail.character.id, id, request),
       apply: (id, request) => options.api.applyObservationDecision!(campaign, detail.character.id, id, request),
-      refresh: async () => { await openDetail(detail.character.id); const sources = dialog.querySelector<HTMLDetailsElement>("#cast-sources"); if (sources) { sources.open = true; sources.querySelector<HTMLElement>("summary")?.focus(); } },
+      refresh: async () => { await openDetail(detail.character.id, back); const sources = dialog.querySelector<HTMLDetailsElement>("#cast-sources"); if (sources) { sources.open = true; sources.querySelector<HTMLElement>("summary")?.focus(); } },
       navigate: turn => requestNavigation(() => { closePanel(); void options.navigateToTurn(turn); }) });
     for (const edit of detail.authoredHistory ?? []) {
       for (const [path, value] of Object.entries(edit.set)) details.append(node("p", `Campaign edit at turn ${edit.effectiveTurnNumber}: ${presetFields.find(field => field.path === path)?.label ?? path} — ${Array.isArray(value) ? value.join(", ") : value}`));
@@ -750,7 +849,7 @@ export function createLegacyCastPanel(options: {
   }
   function message(error: unknown) { return error instanceof Error ? error.message : "The request failed. Please try again."; }
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); const keep = dialog.querySelector<HTMLButtonElement>("[data-keep-editing]"); if (keep) keep.click(); else requestClose(); });
-  const guardUnload = (event: BeforeUnloadEvent) => { if (page?.dirty()) { event.preventDefault(); event.returnValue = ""; } };
+  const guardUnload = (event: BeforeUnloadEvent) => { if (unsaved()) { event.preventDefault(); event.returnValue = ""; } };
   window.addEventListener("beforeunload", guardUnload);
   /** The host is going away (a single-page route change): nothing of the panel outlives it, and unsaved edits are not asked about. */
   function dispose() {

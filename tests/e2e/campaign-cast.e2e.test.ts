@@ -221,10 +221,10 @@ for (const width of [1280, 390]) test(`legacy filters handled identities from ma
   await openReview(dialog);
   if (width === 390) {
     await dialog.getByLabel("Existing character", { exact: true }).selectOption(protagonistId);
-    await dialog.getByRole("button", { name: "Attach to selected character", exact: true }).click();
-  } else await dialog.getByRole("button", { name: "Create separate character", exact: true }).click();
+    await dialog.getByRole("button", { name: "Same as Iven", exact: true }).click();
+  } else await dialog.getByRole("button", { name: "New character", exact: true }).click();
   await expect(dialog).toContainText("Proposed: gatekeeper");
-  await expect(dialog.getByRole("button", { name: "Create separate character", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "New character", exact: true })).toHaveCount(0);
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/filtered-matches-${width}.png` });
   expect(api.writes).toHaveLength(1);
 });
@@ -240,7 +240,7 @@ test("legacy match targets are independent of the roster search", async ({ page 
   const select = dialog.getByLabel("Existing character", { exact: true });
   await expect(select.locator(`option[value="${protagonistId}"]`)).toHaveCount(1);
   await select.selectOption(protagonistId);
-  await expect(dialog.getByRole("button", { name: "Attach to selected character", exact: true })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "Same as Iven", exact: true })).toBeEnabled();
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/unfiltered-match-targets.png` });
 });
 
@@ -586,8 +586,8 @@ for (const action of ["create", "attach"] as const) test(`legacy cast reviews a 
   if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/review-${action}.png` });
   if (action === "attach") {
     await dialog.getByLabel("Existing character", { exact: true }).selectOption(protagonistId);
-    await dialog.getByRole("button", { name: "Attach to selected character", exact: true }).click();
-  } else await dialog.getByRole("button", { name: "Create separate character", exact: true }).click();
+    await dialog.getByRole("button", { name: "Same as Iven", exact: true }).click();
+  } else await dialog.getByRole("button", { name: "New character", exact: true }).click();
   await expect(dialog).toContainText("Nothing needs review.");
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.writes[0].action).toBe(action);
@@ -599,15 +599,15 @@ test("Nexus campaign editor displays a pending match and attaches it to an exist
   const dialog = page.locator("#campaignCastDialog");
   await expect(dialog).toContainText("identity matches: 1");
   await dialog.getByRole("button", { name: "Needs attention" }).click();
-  await dialog.getByRole("button", { name: "Mara · turn 1" }).click();
+  await dialog.getByRole("region", { name: "Mara", exact: true }).getByRole("button", { name: "One at a time", exact: true }).click();
   await dialog.getByLabel("Existing character", { exact: true }).selectOption(candidateId);
   await dialog.screenshot({ path: info.outputPath("campaign-match.png") });
   api.setLock(true);
-  await dialog.getByRole("button", { name: "Attach to selected character" }).click();
+  await dialog.getByRole("button", { name: "Same as Mara", exact: true }).click();
   await expect(dialog).toContainText("Finish or resolve generation");
   expect(api.writes).toHaveLength(0);
   api.setLock(false);
-  await dialog.getByRole("button", { name: "Attach to selected character" }).click();
+  await dialog.getByRole("button", { name: "Same as Mara", exact: true }).click();
   await expect(dialog).toContainText("Nothing needs review.");
   expect(api.writes).toHaveLength(1);
   expect(api.writes[0]).toMatchObject({ action: "attach", characterId: candidateId });
@@ -1000,8 +1000,8 @@ for (const surface of ["legacy", "next"] as const) for (const suggested of [true
   const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
   await expect(dialog.getByLabel("Existing character", { exact: true })).toHaveValue(suggested ? targetId : "");
-  if (suggested) await expect(dialog.getByRole("button", { name: "Attach to selected character", exact: true })).toBeEnabled();
-  else await expect(dialog.getByRole("button", { name: "Attach to selected character", exact: true })).toBeDisabled();
+  if (suggested) await expect(dialog.getByRole("button", { name: "Same as Mara", exact: true })).toBeEnabled();
+  else await expect(dialog.getByRole("button", { name: "Same as…", exact: true })).toBeDisabled();
 });
 for (const width of [1440, 390]) test(`legacy needs attention routes individual items by keyboard at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
@@ -1030,7 +1030,7 @@ for (const width of [1440, 390]) test(`legacy needs attention routes individual 
   await expect(dialog.getByRole("heading", { name: "Identity questions (1)" })).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "Withheld details (1)" })).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "Conflicts (1)" })).toBeVisible();
-  const identity = dialog.getByRole("button", { name: "Mara · turn 1", exact: true });
+  const identity = dialog.getByRole("region", { name: "Mara", exact: true }).getByRole("button", { name: "One at a time", exact: true });
   const detail = dialog.getByRole("button", { name: "Iven · Role · turn 1", exact: true });
   const conflict = dialog.getByRole("button", { name: "Mara · Role", exact: true });
   await expect(identity).toBeVisible(); await expect(detail).toBeVisible(); await expect(conflict).toBeVisible();
@@ -1627,9 +1627,9 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1440, 39
   await expect(dialog.getByRole("menuitem", { name: /^(Remove|Restore)$/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await openReview(dialog);
-  await expect(dialog.getByRole("button", { name: "Dismiss discovery" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
   await dialog.screenshot({ path: info.outputPath(`pending-${surface}-${width}.png`) });
-  await dialog.getByRole("button", { name: "Dismiss discovery" }).click();
+  await dialog.getByRole("button", { name: "Dismiss", exact: true }).click();
   await expect(dialog.getByText("Dismissed.", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "Nothing needs review." })).toBeFocused();
   await dialog.screenshot({ path: info.outputPath(`dismissed-${surface}-${width}.png`) });
@@ -1647,7 +1647,7 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1440, 39
   expect(undoKeys).toHaveLength(2); expect(undoKeys[0]).toBe(undoKeys[1]);
   await expect(dialog.getByRole("heading", { name: "Identity: Mara" })).toBeFocused();
   expect(api.writes.map((write: any) => write.action)).toEqual(["dismiss_identity", "restore"]);
-  await dialog.getByRole("button", { name: "Dismiss discovery" }).click();
+  await dialog.getByRole("button", { name: "Dismiss", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Nothing needs review." })).toBeFocused();
   await page.route(`**/cast/candidates/${candidateId}/review-decisions`, route => route.fulfill({ status: 409, json: { code: "cast_revision_conflict" } }));
   await dialog.getByRole("button", { name: "Undo", exact: true }).click();
@@ -1666,7 +1666,7 @@ for (const surface of ["legacy", "next"] as const) test(`review waits for dismis
   if (surface === "legacy") await open(page); else await openNext(page);
   const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
-  const dismiss = dialog.getByRole("button", { name: "Dismiss discovery" }); await dismiss.click();
+  const dismiss = dialog.getByRole("button", { name: "Dismiss", exact: true }); await dismiss.click();
   await expect.poll(() => calls).toBe(1);
   await expect(dialog.getByRole("button", { name: "Dismissed", exact: true })).toBeDisabled();
   await expect(dialog.getByRole("button", { name: "Back to characters", exact: true })).toBeDisabled();
@@ -1692,11 +1692,68 @@ for (const surface of ["legacy", "next"] as const) test(`review focuses the next
   if (surface === "legacy") await open(page); else await openNext(page);
   const dialog = page.locator("#campaignCastDialog"); await openReview(dialog);
   await expect(dialog.getByRole("heading", { name: "Identity: Ada" })).toBeFocused();
-  const dismiss = dialog.getByRole("button", { name: "Dismiss discovery" }); await tabTo(page, dismiss); await page.keyboard.press("Enter");
+  const dismiss = dialog.getByRole("button", { name: "Dismiss", exact: true }); await tabTo(page, dismiss); await page.keyboard.press("Enter");
   await expect(dialog.getByRole("heading", { name: "Identity: Bea" })).toBeFocused();
   await expect(dialog.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
 });
 
+for (const surface of ["legacy", "next"] as const) for (const width of [1280, 390]) test(`Needs attention settles groups and undoes a dismissal ${surface} at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  const api = await fixture(page, false, false, false, false, false, false, false, true);
+  const boundary = { turnNumber: 1, timelineRevision: 0 }, hash = "a".repeat(64), source = { turnId: "55555555-5555-4555-8555-555555555555", turnNumber: 1, narrationRevision: 0, sourceHash: hash };
+  const items = ["Iven", "Mara", "Mara"].map((name, index) => ({ id: `9999999${index}-9999-4999-8999-999999999999`, name,
+    suggestion: name === "Iven" ? { answer: "same_as", targets: [{ characterId: protagonistId, reason: "exact_name" }] } : { answer: "new_character", targets: [] } }));
+  const pending = new Set(items.map(item => item.id)); let revision = 0, reviewRevision = 0; const writes: any[] = [];
+  await page.route("**/cast/candidates?**", route => route.fulfill({ json: { revision, boundary, nextCursor: null, counts: { identities: pending.size, details: 0 }, candidates: items.filter(item => pending.has(item.id)).map(item => ({ id: item.id, reason: "identity_needs_review", reviewRevision, reviewDetails: [], suggestion: item.suggestion,
+    proposal: { localKey: item.id, name: item.name, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: `${item.name} waits at the gate, passage ${item.id[7]}.` }], observations: [] }, source })) } }));
+  await page.route("**/cast/candidates/*/resolve", route => { const input = route.request().postDataJSON(), id = route.request().url().split("/").at(-2)!; writes.push(input); pending.delete(id); return route.fulfill({ json: { candidateId: id, character: api.characters[0], revision, boundary, observationIds: [] } }); });
+  await page.route("**/cast/candidates/*/review-decisions", route => { const input = route.request().postDataJSON(), id = route.request().url().split("/").at(-2)!; writes.push(input); if (input.action === "restore") pending.add(id); else pending.delete(id); return route.fulfill({ json: { decisionId: versionId, candidateId: id, reviewRevision: ++reviewRevision, revision, boundary, disposition: input.action } }); });
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
+  await dialog.getByRole("button", { name: /^Needs attention(?: \(\d+\))?$/ }).click();
+  await expect(dialog.getByRole("heading", { name: "Identity questions (3)" })).toBeVisible();
+  const mara = dialog.getByRole("region", { name: "Mara", exact: true });
+  await expect(mara).toContainText("2 passages");
+  await expect(dialog.getByRole("region", { name: "Iven", exact: true }).getByRole("radio", { name: "Same as Iven", exact: true })).toBeChecked();
+  await dialog.screenshot({ path: info.outputPath(`groups-${surface}-${width}.png`) });
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  for (const target of await dialog.locator(".review-groups button, .review-groups select, .review-groups .cast-choice").all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await mara.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(dialog.getByRole("status").filter({ hasText: "Dismissed “Mara”." })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Identity questions (1)" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(mara.getByRole("heading", { name: "Mara" })).toBeFocused();
+  await expect(dialog.getByRole("status").filter({ hasText: "Undone. It is back in review." })).toBeVisible();
+  await dialog.getByRole("button", { name: "Accept all suggestions (2)", exact: true }).click();
+  await expect(dialog.getByRole("status").filter({ hasText: "Saved all 2 groups." })).toBeVisible();
+  await expect(dialog).toContainText("No identity questions.");
+  expect(writes.map(write => write.action)).toEqual(["dismiss_identity", "dismiss_identity", "restore", "restore", "attach", "create", "attach"]);
+});
+
+for (const width of [1280, 390]) test(`New character from review asks before losing a changed name at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  const api = await fixture(page, false, false, false, false, false, false, false, true);
+  await open(page);
+  const dialog = page.locator("#campaignCastDialog");
+  await dialog.getByRole("button", { name: /^Needs attention(?: \(\d+\))?$/ }).click();
+  const mara = dialog.getByRole("region", { name: "Mara", exact: true });
+  await mara.getByText("New character", { exact: true }).click();
+  await mara.getByRole("button", { name: "Accept", exact: true }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("Mara Reed");
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("alertdialog", { name: "Discard the new name?" })).toBeVisible();
+  await dialog.screenshot({ path: info.outputPath(`create-form-${width}.png`) });
+  await dialog.getByRole("button", { name: "Keep editing", exact: true }).click();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
+  expect(api.writes).toHaveLength(0);
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await dialog.getByRole("button", { name: "Create character", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Back to review", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Mara Reed" }).first()).toBeVisible();
+  expect(api.writes[0].action).toBe("create"); expect(api.writes).toHaveLength(2);
+  await dialog.getByRole("button", { name: "Back to review", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+});
 
 test("review controls work at native Chromium 200 percent zoom", async ({}, info) => {
   await mkdir(info.outputDir, { recursive: true });
@@ -1721,7 +1778,7 @@ test("review controls work at native Chromium 200 percent zoom", async ({}, info
       await chrome.tabs.setZoom(matches[0].id, 2); return matches[0].id;
     }, new URL(page.url()).origin);
     await expect.poll(() => worker.evaluate(id => (globalThis as any).chrome.tabs.getZoom(id), tabId)).toBe(2);
-    const dismiss = dialog.getByRole("button", { name: "Dismiss discovery" });
+    const dismiss = dialog.getByRole("button", { name: "Dismiss", exact: true });
     await dismiss.focus(); await expect(dismiss).toBeFocused(); await expect(dismiss).toBeInViewport();
     const geometry = await dialog.evaluate(element => { const box = element.getBoundingClientRect(); return { left: box.left, right: box.right, viewportWidth: innerWidth, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth }; });
     await writeFile(info.outputPath("review-native-zoom-200-geometry.json"), JSON.stringify(geometry, null, 2));

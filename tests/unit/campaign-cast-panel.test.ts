@@ -722,3 +722,269 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 });
+
+describe("needs attention", () => {
+  const LOCK = "Finish or resolve the current generation before editing characters.";
+  const ASK = "Discard the new name?";
+  const refused = (statusCode: number, domainCode: string) => Object.assign(new Error("Refused."), { statusCode, domainCode });
+  type Suggestion = { answer: "same_as" | "new_character" | "not_a_character" | null; targets: { characterId: string; reason: "exact_name" }[] };
+  const identity = (name: string, suggestion: Suggestion, observations: unknown[] = []) => ({ id: crypto.randomUUID(), reason: "identity_needs_review", suggestion,
+    proposal: { localKey: name, name, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: `${name} speaks.` }], observations },
+    source: { turnId: crypto.randomUUID(), turnNumber: 2, narrationRevision: 0, sourceHash: "a".repeat(64) } });
+  const same = (characterId: string): Suggestion => ({ answer: "same_as", targets: [{ characterId, reason: "exact_name" }] });
+  const fresh: Suggestion = { answer: "new_character", targets: [] }, nobody: Suggestion = { answer: "not_a_character", targets: [] }, unsure: Suggestion = { answer: null, targets: [] };
+  type Resolve = { action: string; characterId?: string; expectedCastRevision: number; expectedReviewRevision: number };
+  /** A cast whose review list, revisions and fences move with every write. */
+  function reviewServer(pending: ReturnType<typeof identity>[], details: unknown[] = []) {
+    const people = [person(MARA, "Mara Vell"), person(SERA, "Sera")], items = [...pending], hidden = new Map<string, typeof items[number]>(), rules: string[] = [];
+    const capabilities = { castEditing: true, castReviewDecisions: true, castReviewDecisionReadVersion: 1 };
+    let revision = 1, reviewRevision = 0;
+    const take = (id: string) => items.splice(items.findIndex(entry => entry.id === id), 1)[0]!;
+    const check = (input: { expectedCastRevision: number; expectedReviewRevision: number }) => { if (input.expectedCastRevision !== revision || input.expectedReviewRevision !== reviewRevision) throw refused(409, "cast_revision_conflict"); };
+    return { ...api(people, {}, capabilities), people, rules, bump: () => { revision++; },
+      list: vi.fn(async (_campaign?: string, query?: { filter?: string }) => ({ revision, boundary, capabilities, characters: query?.filter === "conflicts" ? [] : [...people], nextCursor: null })),
+      detail: vi.fn(async (_campaign: string, id: string) => ({ ...detailOf(people.find(entry => entry.id === id)!, capabilities), revision })),
+      candidates: vi.fn(async () => ({ revision, boundary, candidates: [...items.map(entry => ({ ...entry, reviewRevision })), ...details], nextCursor: null, counts: { identities: items.length, details: details.length } })),
+      resolveCandidate: vi.fn(async (_campaign: string, id: string, input: Resolve) => {
+        check(input); const entry = take(id); revision++;
+        let character = people.find(known => known.id === input.characterId);
+        if (!character) { character = person(crypto.randomUUID(), entry.proposal.name, { origin: { kind: "discovered" } }); people.push(character); }
+        return { candidateId: id, character, revision, boundary, observationIds: [] };
+      }),
+      reviewDecision: vi.fn(async (_campaign: string, id: string, input: Resolve) => {
+        check(input);
+        if (input.action === "restore") { items.push(hidden.get(id)!); hidden.delete(id); } else hidden.set(id, take(id));
+        return { decisionId: crypto.randomUUID(), candidateId: id, reviewRevision: ++reviewRevision, revision, boundary, disposition: input.action };
+      }),
+      edit: vi.fn(async (_campaign: string, id: string, body: { name?: string }) => {
+        const character = people.find(entry => entry.id === id)!; Object.assign(character, body.name ? { name: body.name } : {}, { revision: (character.revision as number) + 1 });
+        return { revision: ++revision, boundary, character };
+      }),
+      nonCharacterRules: { list: vi.fn(async () => ({ rules: [...rules] })), add: vi.fn(async (_campaign: string, phrase: string) => { rules.push(phrase); return { rules: [...rules] }; }),
+        remove: vi.fn(async (_campaign: string, phrase: string) => { rules.splice(rules.indexOf(phrase), 1); return { rules: [...rules] }; }) },
+      workspaceStatus: async () => ({ revision, boundary, capabilities: { autoMatch: true }, counts: { identities: 40, details: 40, conflicts: 0 }, characterMatching: { setting: "confident_v3", effective: "confident_v3", limitedBy: null } }) };
+  }
+  async function attention(server: ReturnType<typeof reviewServer>, options: Record<string, unknown> = {}) {
+    const focused: Element[] = [];
+    const view = setup(server, options, undefined, window => { window.HTMLElement.prototype.focus = function () { focused.push(this); }; });
+    const cards = () => [...view.dialog.querySelectorAll<HTMLElement>(".review-group")];
+    const group = (name: string) => cards().find(entry => entry.querySelector("h4")?.textContent === name)!;
+    const answerButton = (name: string, text: string) => [...group(name).querySelectorAll("button")].find(entry => entry.textContent === text)!;
+    const answer = (name: string, text: string) => answerButton(name, text).click();
+    const status = () => view.dialog.querySelector('.review-result [role="status"]')?.textContent ?? "";
+    const typeName = (value: string) => { const input = view.dialog.querySelector<HTMLInputElement>("#review-create-name")!; input.value = value; input.dispatchEvent(new view.window.Event("input")); };
+    const create = () => view.dialog.querySelector("form")!.dispatchEvent(new view.window.Event("submit", { cancelable: true }));
+    const title = () => view.dialog.querySelector("#cast-title")?.textContent;
+    await view.panel.open();
+    view.buttons().find(entry => entry.textContent?.startsWith("Needs attention"))!.click();
+    await vi.waitFor(() => { expect(title()).toBe("Needs attention"); expect(view.dialog.textContent).not.toContain("Loading"); });
+    return { ...view, focused, cards, group, answerButton, answer, status, typeName, create, title };
+  }
+
+  it("shows groups, withheld details and conflicts in that order, counted by the list read", async () => {
+    const detail = { ...identity("Mara Vell", unsure), resolvedCharacterId: MARA, details: [{ observationIndex: 0, field: "story.role", value: "guide", quote: "q", reason: "unverified", sourceHash: "a".repeat(64) }] };
+    const view = await attention(reviewServer([identity("Sera", same(SERA)), identity("Someone", unsure)], [detail]));
+    expect([...view.dialog.querySelectorAll("h3")].map(entry => entry.textContent)).toEqual(["Identity questions (2)", "Withheld details (1)", "Conflicts (0)"]);
+    const note = "Names you confirm can be matched automatically next time. You can remove them on the character's page.";
+    expect([...view.dialog.querySelectorAll("p")].filter(entry => entry.textContent === note)).toHaveLength(1);
+    expect(view.cards().map(entry => entry.querySelector("h4")?.textContent)).toEqual(["Sera", "Someone"]);
+    expect(view.find("Mara Vell · Role · turn 2")).toBeDefined();
+    view.panel.requestClose();
+  });
+
+  it("saves an answer, reports it and moves focus to the next group, then to the list heading", async () => {
+    const view = await attention(reviewServer([identity("Sera", same(SERA)), identity("Mara", same(MARA))]));
+    view.answer("Sera", "Accept"); await vi.waitFor(() => expect(view.focused.at(-1)?.textContent).toBe("Mara"));
+    expect(view.status()).toBe("Saved “Sera” as Sera.");
+    view.answer("Mara", "Accept"); await vi.waitFor(() => expect(view.focused.at(-1)?.textContent).toBe("Identity questions (0)"));
+    expect(view.status()).toBe("Saved “Mara” as Mara Vell."); expect(view.dialog.textContent).toContain("No identity questions.");
+    view.panel.requestClose();
+  });
+
+  it("New character opens a form with the story's details; the new page leads back to review", async () => {
+    const server = reviewServer([identity("Orla", fresh, [{ field: "story.role", value: "gatekeeper", mode: "fact", quote: "Orla keeps the gate." }])]), view = await attention(server);
+    view.answer("Orla", "Accept");
+    expect(view.dialog.querySelector<HTMLInputElement>("#review-create-name")?.value).toBe("Orla");
+    expect(view.dialog.textContent).toContain("Role: gatekeeper"); expect(view.dialog.textContent).toContain("Orla keeps the gate.");
+    expect(server.resolveCandidate).not.toHaveBeenCalled();
+    view.create();
+    await vi.waitFor(() => expect(view.dialog.querySelector(".character-page h1")?.textContent).toBe("Orla"));
+    expect(server.resolveCandidate).toHaveBeenCalledTimes(1); expect(server.edit).not.toHaveBeenCalled();
+    expect(view.find("Back to characters")).toBeUndefined();
+    view.click("Back to review"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("No identity questions."));
+    view.panel.requestClose();
+  });
+
+  it("saves a changed name on the new character after creating it", async () => {
+    const server = reviewServer([identity("Orla", fresh)]), view = await attention(server);
+    view.answer("Orla", "Accept"); view.typeName("Orla Finn"); view.create();
+    await vi.waitFor(() => expect(view.dialog.querySelector(".character-page h1")?.textContent).toBe("Orla Finn"));
+    expect(server.edit).toHaveBeenCalledWith("campaign", server.people[2]!.id, expect.objectContaining({ name: "Orla Finn", expectedCastRevision: 2, expectedCharacterRevision: 1, expectedBoundary: boundary }));
+    expect(view.find("Keep editing")).toBeUndefined();
+    view.panel.requestClose();
+  });
+
+  it("renames a world-seeded character through its own endpoint", async () => {
+    const server = reviewServer([identity("Orla", fresh)]), resolve = server.resolveCandidate.getMockImplementation()!, profile = characterProfileSchema.parse({});
+    server.resolveCandidate.mockImplementation(async (...args) => {
+      const result = await resolve(...args);
+      Object.assign(result.character, { origin: { kind: "world", entityId: "orla", worldVersionId: MARA }, campaignProfile: profile,
+        originProfile: { seedEventId: MARA, worldVersionId: MARA, entityId: "orla", rosterName: "Orla", rosterAliases: [], legacyCharacterText: "", profile, evidence: { kind: "world", worldVersionId: MARA, sourcePath: "/characters/0" } } });
+      return result;
+    });
+    const editAuthoredProfile = vi.fn(async (_campaign: string, id: string, _body: unknown) => ({ revision: 3, boundary, character: server.people.find(entry => entry.id === id)! }));
+    const view = await attention(Object.assign(server, { editAuthoredProfile }));
+    view.answer("Orla", "Accept"); view.typeName("Orla Finn"); view.create();
+    await vi.waitFor(() => expect(view.dialog.querySelector(".character-page")).not.toBeNull());
+    expect(editAuthoredProfile).toHaveBeenCalledTimes(1);
+    expect(editAuthoredProfile.mock.calls[0]![2]).toMatchObject({ expectedCastRevision: 2, expectedCharacterRevision: 1 }); expect(JSON.stringify(editAuthoredProfile.mock.calls[0]![2])).toContain("Orla Finn");
+    expect(server.edit).not.toHaveBeenCalled();
+    view.panel.requestClose();
+  });
+
+  it("opens the page and says so when the new name was not saved", async () => {
+    const server = reviewServer([identity("Orla", fresh)]); server.edit.mockRejectedValue(refused(409, "cast_revision_conflict"));
+    const view = await attention(server);
+    view.answer("Orla", "Accept"); view.typeName("Orla Finn"); view.create();
+    await vi.waitFor(() => expect(view.dialog.querySelector(".cast-page-feedback")?.textContent).toBe("The character was created as “Orla”. The new name was not saved."));
+    expect(view.dialog.querySelector(".character-page h1")?.textContent).toBe("Orla"); expect(view.find("Back to review")).toBeDefined();
+    view.panel.requestClose();
+  });
+
+  it("keeps the form and the name when the server refuses every passage", async () => {
+    const server = reviewServer([identity("Orla", fresh)]); server.resolveCandidate.mockRejectedValue(refused(422, "cast_invalid_request"));
+    const view = await attention(server);
+    view.answer("Orla", "Accept"); view.typeName("Orla Finn"); view.create();
+    await vi.waitFor(() => expect(view.dialog.querySelector('form [role="alert"]')?.textContent).toBe("“Orla” could not be saved from this passage and is still in review. You can dismiss it, or add the character yourself."));
+    expect(view.dialog.querySelector<HTMLInputElement>("#review-create-name")?.value).toBe("Orla Finn");
+    view.panel.dispose();
+  });
+
+  it("reads the review again after a failed create, and creates from the new revision", async () => {
+    const server = reviewServer([identity("Orla", fresh)]), view = await attention(server);
+    view.answer("Orla", "Accept"); server.bump(); view.create();
+    await vi.waitFor(() => expect(view.dialog.querySelector('form [role="alert"]')?.textContent).toBe("The story or characters changed. Check the details and create the character again."));
+    expect(server.resolveCandidate).toHaveBeenCalledTimes(1);
+    view.create(); await vi.waitFor(() => expect(view.dialog.querySelector(".character-page h1")?.textContent).toBe("Orla"));
+    expect(server.resolveCandidate.mock.calls.map(call => call[2].expectedCastRevision)).toEqual([1, 2]);
+    view.panel.requestClose();
+  });
+
+  it("returns to the list instead of creating twice when a lost response had saved the character", async () => {
+    const server = reviewServer([identity("Orla", fresh)]), resolve = server.resolveCandidate.getMockImplementation()!;
+    server.resolveCandidate.mockImplementation(async (...args) => { await resolve(...args); throw new Error("offline"); });
+    const view = await attention(server);
+    view.answer("Orla", "Accept"); view.create();
+    await vi.waitFor(() => expect(view.status()).toBe("“Orla” may already be in the cast. Passages that were not saved are still here."));
+    expect(view.title()).toBe("Needs attention"); expect(server.resolveCandidate).toHaveBeenCalledTimes(1);
+    view.panel.requestClose();
+  });
+
+  it("a lock keeps the create form open with the lock copy", async () => {
+    let active = false;
+    const server = reviewServer([identity("Orla", fresh)]), view = await attention(server, { checkLock: async () => active });
+    view.answer("Orla", "Accept"); active = true; view.create();
+    await vi.waitFor(() => expect(view.dialog.querySelector('form [role="alert"]')?.textContent).toBe(LOCK));
+    expect(server.resolveCandidate).not.toHaveBeenCalled();
+    active = false; view.create(); await vi.waitFor(() => expect(view.dialog.querySelector(".character-page h1")?.textContent).toBe("Orla"));
+    view.panel.requestClose();
+  });
+
+  it("asks before Back, Close or Escape leaves a form with a changed name", async () => {
+    const server = reviewServer([identity("Orla", fresh)]), view = await attention(server);
+    const escape = () => view.dialog.dispatchEvent(new view.window.Event("cancel", { cancelable: true }));
+    const unload = () => { const event = new view.window.Event("beforeunload", { cancelable: true }); view.window.dispatchEvent(event); return event.defaultPrevented; };
+    view.answer("Orla", "Accept"); expect(unload()).toBe(false); view.typeName("Orla Finn"); expect(unload()).toBe(true);
+    for (const leave of [() => view.click("Back to review"), () => view.click("Close"), escape]) {
+      leave(); await view.settle(); expect(view.dialog.textContent).toContain(ASK);
+      view.click("Keep editing"); await view.settle();
+      expect(view.dialog.textContent).not.toContain(ASK); expect(view.dialog.querySelector<HTMLInputElement>("#review-create-name")?.value).toBe("Orla Finn");
+    }
+    // Escape on the question keeps editing.
+    escape(); await view.settle(); escape(); await view.settle(); expect(view.dialog.textContent).not.toContain(ASK); expect(view.title()).toBe("New character");
+    view.click("Back to review"); await view.settle(); view.click("Discard");
+    await vi.waitFor(() => expect(view.cards()).toHaveLength(1));
+    view.answer("Orla", "Accept"); view.click("Close"); await view.settle(); expect(view.dialog.hasAttribute("open")).toBe(false);
+    expect(server.resolveCandidate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Accept", "The guard", nobody, "Not a character: “The guard”. Saved to the campaign's \"Not characters\" list."],
+    ["Dismiss", "Someone", unsure, "Dismissed “Someone”."]
+  ] as const)("Undo after %s brings the group back", async (action, name, suggestion, message) => {
+    const server = reviewServer([identity(name, suggestion)]), view = await attention(server);
+    view.answer(name, action); await vi.waitFor(() => expect(view.dialog.textContent).toContain("No identity questions."));
+    expect(view.status()).toBe(message); expect(server.rules).toEqual(action === "Accept" ? [name] : []);
+    view.click("Undo"); await vi.waitFor(() => expect(view.focused.at(-1)?.textContent).toBe(name));
+    expect(view.group(name)).toBeDefined(); expect(view.status()).toBe("Undone. It is back in review."); expect(server.rules).toEqual([]);
+    view.panel.requestClose();
+  });
+
+  it("withdraws Undo as soon as the next answer is being saved", async () => {
+    const server = reviewServer([identity("Someone", unsure), identity("Sera", same(SERA))]), view = await attention(server);
+    view.answer("Someone", "Dismiss"); await vi.waitFor(() => { expect(view.cards()).toHaveLength(1); expect(view.find("Undo")).toBeDefined(); });
+    server.resolveCandidate.mockImplementationOnce(() => new Promise(() => {}));
+    view.answer("Sera", "Accept"); await vi.waitFor(() => expect(server.resolveCandidate).toHaveBeenCalledTimes(1));
+    expect(view.find("Undo")).toBeUndefined();
+    view.panel.requestClose();
+  });
+
+  it("an Undo refused by the lock keeps the Undo and shows the lock copy", async () => {
+    let active = false;
+    const server = reviewServer([identity("Someone", unsure)]), view = await attention(server, { checkLock: async () => active });
+    view.answer("Someone", "Dismiss"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("No identity questions."));
+    active = true; view.click("Undo"); await vi.waitFor(() => expect(view.status()).toBe(LOCK));
+    expect(server.reviewDecision).toHaveBeenCalledTimes(1);
+    active = false; view.click("Undo"); await vi.waitFor(() => expect(view.group("Someone")).toBeDefined());
+    view.panel.requestClose();
+  });
+
+  it("an Undo after the cast changed is not retried and points to Dismissed", async () => {
+    const server = reviewServer([identity("Someone", unsure)]), view = await attention(server);
+    view.answer("Someone", "Dismiss"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("No identity questions."));
+    server.bump(); view.click("Undo");
+    await vi.waitFor(() => expect(view.status()).toBe("The story or characters changed, so this was not undone. You can undo it under Dismissed, in the review of one item at a time."));
+    expect(view.find("Undo")).toBeUndefined(); expect(server.reviewDecision).toHaveBeenCalledTimes(2);
+    view.panel.requestClose();
+  });
+
+  it.each([true, false])("a generation stops an answer with the lock copy (campaignPage %s)", async campaignPage => {
+    let active = false;
+    const server = reviewServer([identity("Sera", same(SERA))]), view = await attention(server, { campaignPage, checkLock: async () => active });
+    active = true; view.answer("Sera", "Accept"); await vi.waitFor(() => expect(view.find("Check again")).toBeDefined());
+    expect(view.status()).toBe(LOCK); expect(view.dialog.textContent!.split(LOCK)).toHaveLength(2);
+    expect(server.resolveCandidate).not.toHaveBeenCalled(); expect(view.answerButton("Sera", "Accept").disabled).toBe(true);
+    active = false; view.click("Check again"); await vi.waitFor(() => expect(view.group("Sera")).toBeDefined());
+    expect(view.dialog.textContent).not.toContain(LOCK);
+    view.answer("Sera", "Accept"); await vi.waitFor(() => expect(server.resolveCandidate).toHaveBeenCalledTimes(1));
+    view.panel.requestClose();
+  });
+
+  it("closing during Accept all starts no further write and draws nothing", async () => {
+    const server = reviewServer([identity("Sera", same(SERA)), identity("Mara", same(MARA))]), resolve = server.resolveCandidate.getMockImplementation()!;
+    let release!: () => void; const gate = new Promise<void>(done => { release = done; });
+    server.resolveCandidate.mockImplementation(async (...args) => { await gate; return resolve(...args); });
+    const view = await attention(server);
+    view.click("Accept all suggestions (2)"); await vi.waitFor(() => expect(server.resolveCandidate).toHaveBeenCalledTimes(1));
+    view.click("Close"); expect(view.dialog.hasAttribute("open")).toBe(false);
+    const drawn = view.dialog.innerHTML; release(); await view.settle(); await view.settle();
+    expect(server.resolveCandidate).toHaveBeenCalledTimes(1); expect(view.dialog.innerHTML).toBe(drawn);
+  });
+
+  it("offers Reload when the review cannot be read", async () => {
+    const server = reviewServer([identity("Sera", same(SERA))]), read = server.candidates.getMockImplementation()!;
+    server.candidates.mockRejectedValue(new Error("offline"));
+    const view = await attention(server);
+    expect(view.dialog.textContent).toContain("Could not load identity questions.");
+    server.candidates.mockImplementation(read); view.click("Reload"); await vi.waitFor(() => expect(view.group("Sera")).toBeDefined());
+    view.panel.requestClose();
+  });
+
+  it("One at a time opens that group's item and states how the campaign matches", async () => {
+    const view = await attention(reviewServer([identity("Orla", fresh), identity("Someone", unsure)]));
+    Object.defineProperty(view.document.createElement("select").constructor.prototype, "value", { configurable: true, get() { return this._testValue ?? ""; }, set(value) { this._testValue = value; } });
+    view.answer("Someone", "One at a time"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("Identity: Someone"));
+    expect(view.dialog.textContent).toContain("Clear matches are made automatically. These need your answer.");
+    view.panel.requestClose();
+  });
+});
