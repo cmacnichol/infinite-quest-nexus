@@ -10,6 +10,7 @@
 .cast-dialog::backdrop { background: #0009; backdrop-filter: blur(6px); }
 .cast-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .cast-heading h2 { margin: 0; }
+.cast-heading button { flex: none; }
 .cast-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 20px 0; }
 .cast-toolbar input { flex: 1; min-width: 140px; }
 .cast-roster { list-style: none; padding: 0; }
@@ -79,3 +80,8 @@
 .review-passage blockquote, .review-create blockquote { margin: .65rem 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--accent, #d8b4fe); }
 .review-create ul { padding: 0; list-style: none; }
 .review-create input { width: 100%; min-height: 44px; box-sizing: border-box; }
+
+/* Matched automatically: one card per match. */
+.match-row { margin-block: .85rem; padding: .8rem 1rem; border: 1px solid var(--border, #536075); border-radius: .75rem; }
+.match-row h4 { margin: 0; }
+.match-row blockquote { margin: .65rem 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--accent, #d8b4fe); }

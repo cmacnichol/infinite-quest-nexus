@@ -1029,3 +1029,154 @@ describe("needs attention", () => {
     view.panel.requestClose();
   });
 });
+
+describe("matched automatically", () => {
+  const LOCK = "Finish or resolve the current generation before editing characters.", MATCH = "44444444-4444-4444-8444-444444444444";
+  const refused = (statusCode: number, domainCode: string | null = null) => Object.assign(new Error("Refused."), { statusCode, domainCode });
+  type Fence = { expectedCastRevision: number; expectedCharacterRevision: number; alias?: string };
+  /** One character with one confirmed match that taught "your mother"; every write moves the revisions. */
+  function matchServer({ leaves = false } = {}) {
+    const mara = person(MARA, "Mara", { origin: { kind: "discovered" }, learnedAliases: [{ alias: "your mother", learnedFromTurn: 2 }] }), people = [mara];
+    let revision = 1, matched = true;
+    const check = (input: Fence) => { if (input.expectedCastRevision !== revision || input.expectedCharacterRevision !== mara.revision) throw refused(409, "cast_revision_conflict"); };
+    const written = () => { revision++; mara.revision = (mara.revision as number) + 1; return { revision, boundary, character: { ...mara } }; };
+    return { ...api(people), mara, bump: () => { revision++; },
+      list: vi.fn(async () => ({ revision, boundary, capabilities: { castEditing: true }, characters: [...people], nextCursor: null })),
+      detail: vi.fn(async () => {
+        if (!people.length) throw refused(404, "cast_not_found");
+        const match = { eventId: MATCH, characterId: MARA, basis: "unique_name", sourceRanges: [], observationIds: [], turnNumber: 2, quote: "Your mother nods.", confirmed: true };
+        return { ...detailOf({ ...mara }, { castEditing: true }, { autoMatches: matched ? [match] : [] }), revision };
+      }),
+      matches: vi.fn(async () => ({ revision, boundary, nextCursor: null, matches: matched ? [{ eventId: MATCH, characterId: MARA, characterName: "Mara", characterRevision: mara.revision, kind: "confirmed", turnNumber: 2, quote: "Your mother nods.", matchedName: "your mother", learnedAlias: "your mother" }] : [] })),
+      detachAttachment: vi.fn(async (_campaign: string, _id: string, eventId: string, input: Fence) => {
+        check(input); matched = false; delete mara.learnedAliases; const result = written();
+        if (leaves) people.length = 0;
+        return { ...result, character: { ...result.character, ...(leaves ? { removed: true } : {}) }, detachedEventId: eventId };
+      }),
+      forgetAlias: vi.fn(async (_campaign: string, _id: string, input: Fence) => { check(input); delete mara.learnedAliases; return written(); }) };
+  }
+  async function open(server: ReturnType<typeof matchServer>, where: "feed" | "page", options: Record<string, unknown> = {}) {
+    const focused: Element[] = [], view = setup(server, options, undefined, window => { window.HTMLElement.prototype.focus = function () { focused.push(this); }; });
+    const title = () => view.dialog.querySelector("#cast-title")?.textContent, feedback = () => view.dialog.querySelector(".cast-page-feedback")?.textContent;
+    await view.panel.open(); view.click(where === "feed" ? "Matched automatically" : "Mara");
+    await vi.waitFor(() => expect(view.find("Not this person")).toBeDefined());
+    return { ...view, focused, title, feedback };
+  }
+
+  it("is a roster action beside Needs attention and opens the feed on its heading", async () => {
+    const roster = setup(matchServer()); await roster.panel.open();
+    const actions = [...roster.dialog.querySelectorAll(".cast-roster-actions button")].map(item => item.textContent);
+    expect(actions[actions.findIndex(text => text?.startsWith("Needs attention")) + 1]).toBe("Matched automatically"); roster.panel.requestClose();
+    const view = await open(matchServer(), "feed");
+    expect(view.title()).toBe("Matched automatically"); expect(view.focused.at(-1)).toBe(view.dialog.querySelector("#cast-title")); expect(view.dialog.textContent).toContain("“your mother” is Mara");
+    view.panel.requestClose();
+  });
+
+  it("opens the character and comes back, opens the turn, and opens Needs attention after an undo", async () => {
+    const navigateToTurn = vi.fn(async () => {}), view = await open(matchServer(), "feed", { navigateToTurn });
+    view.click("Open Mara"); await vi.waitFor(() => expect(view.dialog.querySelector(".character-page h1")?.textContent).toBe("Mara"));
+    view.click("Back to Matched automatically"); await vi.waitFor(() => expect(view.find("Open Mara")).toBeDefined());
+    view.click("Not this person"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("No automatic matches yet."));
+    expect(view.dialog.textContent).toContain("“your mother” is no longer a name for Mara.");
+    view.click("Open Needs attention"); expect(view.title()).toBe("Needs attention"); expect(view.focused.at(-1)).toBe(view.dialog.querySelector("#cast-title")); view.panel.requestClose();
+    const turn = await open(matchServer(), "feed", { navigateToTurn }); turn.click("Turn 2");
+    expect(navigateToTurn).toHaveBeenCalledWith(2); expect(turn.dialog.hasAttribute("open")).toBe(false);
+  });
+
+  it.each([["feed", true], ["feed", false], ["page", true], ["page", false]] as const)("the %s undo checks the lock before it writes (campaignPage %s)", async (where, campaignPage) => {
+    let active = false; const server = matchServer(), view = await open(server, where, { campaignPage, checkLock: async () => active });
+    active = true; view.click("Not this person"); await vi.waitFor(() => expect(view.dialog.textContent).toContain(LOCK));
+    expect(server.detachAttachment).not.toHaveBeenCalled(); expect(view.find("Not this person")!.disabled).toBe(true); expect(view.focused.at(-1)?.textContent).toBe("Check again");
+    active = false; view.click("Check again"); await vi.waitFor(() => expect(view.find("Not this person")?.disabled).toBe(false));
+    view.click("Not this person"); await vi.waitFor(() => expect(view.find("Not this person")).toBeUndefined()); expect(server.detachAttachment).toHaveBeenCalledTimes(1);
+    await view.settle(); view.panel.requestClose();
+  });
+
+  it.each([true, false])("Remove on a Learned alias checks the lock before it writes (campaignPage %s)", async campaignPage => {
+    let active = false; const server = matchServer(), view = await open(server, "page", { campaignPage, checkLock: async () => active });
+    active = true; view.click("Remove"); await vi.waitFor(() => expect(view.dialog.textContent).toContain(LOCK)); expect(server.forgetAlias).not.toHaveBeenCalled();
+    active = false; view.click("Check again"); await vi.waitFor(() => expect(view.find("Remove")?.disabled).toBe(false));
+    view.click("Remove"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("“your mother” was removed. It affects future turns only."));
+    expect(server.forgetAlias).toHaveBeenCalledWith("campaign", MARA, { expectedCastRevision: 1, expectedBoundary: boundary, expectedCharacterRevision: 1, alias: "your mother", idempotencyKey: expect.any(String) });
+    // The match row is fenced to what the removal left behind.
+    view.click("Not this person"); await vi.waitFor(() => expect(view.feedback()).toBe("Undone. The passage is back in Needs attention."));
+    expect(server.detachAttachment.mock.calls[0]![3]).toMatchObject({ expectedCastRevision: 2, expectedCharacterRevision: 2 });
+    view.panel.requestClose();
+  });
+
+  it("a removal stays saved on the page when the read after it fails", async () => {
+    const server = matchServer(), view = await open(server, "page"); server.detail.mockRejectedValueOnce(new Error("offline"));
+    view.click("Remove"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("“your mother” was removed. It affects future turns only."));
+    expect(view.find("Remove")).toBeUndefined(); expect(server.forgetAlias).toHaveBeenCalledTimes(1);
+    view.panel.requestClose();
+  });
+
+  it("the page undo reads the page again and says what happened", async () => {
+    const server = matchServer(), view = await open(server, "page");
+    view.click("Not this person"); await vi.waitFor(() => expect(view.feedback()).toBe("Undone. The passage is back in Needs attention. “your mother” is no longer a name for Mara."));
+    expect(view.find("Not this person")).toBeUndefined(); expect(view.focused.at(-1)).toBe(view.dialog.querySelector("#cast-title"));
+    view.panel.requestClose();
+  });
+
+  it("returns to the list when the undo takes the character out of the cast", async () => {
+    const server = matchServer({ leaves: true }), view = await open(server, "page");
+    view.click("Not this person"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("Undone. Mara had no other evidence and left the cast."));
+    await view.settle(); expect(view.title()).toBe("Characters"); expect(server.detail).toHaveBeenCalledTimes(1); expect(view.focused.at(-1)).toBe(view.dialog.querySelector("#cast-title"));
+    view.panel.requestClose();
+  });
+
+  it("a page undo after the cast changed is not retried; the page is read again first", async () => {
+    const server = matchServer(), view = await open(server, "page"); server.bump();
+    view.click("Not this person"); await vi.waitFor(() => expect(view.feedback()).toBe("The story or characters changed, so this match was not undone. Check it and try again."));
+    expect(server.detachAttachment).toHaveBeenCalledTimes(1); expect(server.detail).toHaveBeenCalledTimes(2);
+    view.click("Not this person"); await vi.waitFor(() => expect(view.find("Not this person")).toBeUndefined());
+    expect(server.detachAttachment.mock.calls[1]![3]).toMatchObject({ expectedCastRevision: 2 });
+    await view.settle(); view.panel.requestClose();
+  });
+
+  it("a failed page undo whose read also fails leaves nothing to write with", async () => {
+    const server = matchServer(), view = await open(server, "page");
+    server.detachAttachment.mockRejectedValueOnce(refused(503)); server.detail.mockRejectedValueOnce(new Error("offline"));
+    view.click("Not this person"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("Could not confirm the undo. Check the match and try again."));
+    expect(view.dialog.querySelector(".character-page")).toBeNull(); expect(view.find("Not this person")).toBeUndefined();
+    expect(view.focused.at(-1)).toBe(view.dialog.querySelector("#cast-title")); expect(view.find("Back to characters")).toBeDefined();
+    view.panel.requestClose();
+  });
+
+  it("the page undo asks about unsaved edits before it writes", async () => {
+    const server = matchServer(), view = await open(server, "page");
+    view.editSection("Story"); view.type("story.personality", "Stern"); view.click("Not this person"); await view.settle();
+    expect(server.detachAttachment).not.toHaveBeenCalled(); view.click("Keep editing"); await view.settle(); expect(server.detachAttachment).not.toHaveBeenCalled();
+    view.click("Not this person"); await view.settle(); view.click("Discard changes"); await vi.waitFor(() => expect(view.feedback()).toContain("Undone."));
+    expect(server.detachAttachment).toHaveBeenCalledTimes(1); view.panel.requestClose();
+  });
+
+  it.each(["feed", "page"] as const)("nothing leaves the %s or writes beside an undo in flight", async where => {
+    const server = matchServer(), view = await open(server, where), detach = server.detachAttachment.getMockImplementation()!;
+    let release = () => {}; const gate = new Promise<void>(done => { release = done; });
+    server.detachAttachment.mockImplementationOnce(async (...input) => { await gate; return detach(...input); });
+    view.click("Not this person"); await vi.waitFor(() => expect(server.detachAttachment).toHaveBeenCalledTimes(1));
+    view.click("Close"); view.click("Back to characters"); view.click("Not this person"); await view.settle();
+    expect(view.dialog.hasAttribute("open")).toBe(true); expect(view.title()).toBe(where === "feed" ? "Matched automatically" : "Mara"); expect(server.detachAttachment).toHaveBeenCalledTimes(1);
+    if (where === "page") expect(view.dialog.querySelector(".character-page")!.closest("[inert]")).not.toBeNull();
+    release(); await vi.waitFor(() => expect(view.dialog.textContent).toContain("Undone.")); expect(view.dialog.querySelector("[inert]")).toBeNull();
+    await view.settle(); view.click("Close"); expect(view.dialog.hasAttribute("open")).toBe(false);
+  });
+
+  it("a match undo after a failed, unread alias removal reads the character first", async () => {
+    const server = matchServer(), view = await open(server, "page"); server.bump(); server.detail.mockRejectedValueOnce(new Error("offline"));
+    view.click("Remove"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("The story or characters changed, so “your mother” was not removed."));
+    view.click("Not this person"); await vi.waitFor(() => expect(view.feedback()).toContain("Undone."));
+    expect(server.detachAttachment).toHaveBeenCalledTimes(1); expect(server.detachAttachment.mock.calls[0]![3]).toMatchObject({ expectedCastRevision: 2 });
+    view.panel.requestClose();
+  });
+
+  it("an alias removal and a match undo never write side by side", async () => {
+    const server = matchServer(); let answer = (_active: boolean) => {}, slow = false;
+    const view = await open(server, "page", { checkLock: () => slow ? new Promise<boolean>(done => { slow = false; answer = done; }) : Promise.resolve(false) });
+    slow = true; view.click("Remove"); view.click("Not this person"); answer(false);
+    await vi.waitFor(() => expect(view.feedback()).toContain("Undone.")); await view.settle();
+    expect(server.detachAttachment).toHaveBeenCalledTimes(1); expect(server.forgetAlias).not.toHaveBeenCalled();
+    view.panel.requestClose();
+  });
+});

@@ -805,8 +805,8 @@ for (const surface of ["legacy", "next", "campaign"] as const) for (const width 
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await dialog.getByRole("button", { name: "Iven", exact: true }).first().click();
-  await dialog.getByRole("button", { name: "Not this character", exact: true }).click();
-  await expect.poll(() => writes.length).toBe(1); await expect(dialog.getByRole("button", { name: "Not this character", exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Not this person", exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1); await expect(dialog.getByRole("button", { name: "Not this person", exact: true })).toHaveCount(0);
 });
 
 for (const surface of ["legacy", "next"] as const) test(`character accessibility at 200 percent ${surface}`, async ({ page }) => {
@@ -1728,6 +1728,43 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1280, 39
   await expect(dialog.getByRole("status").filter({ hasText: "Saved all 2 groups." })).toBeVisible();
   await expect(dialog).toContainText("No identity questions.");
   expect(writes.map(write => write.action)).toEqual(["dismiss_identity", "dismiss_identity", "restore", "restore", "attach", "create", "attach"]);
+});
+
+for (const surface of ["legacy", "next"] as const) for (const width of [1280, 390]) test(`Matched automatically undoes a match and the page removes a Learned alias ${surface} at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await fixture(page);
+  const boundary = { turnNumber: 1, timelineRevision: 0 }, writes: any[] = [], names = ["your mother", "the captain"]; let revision = 0;
+  const person = () => ({ id: protagonistId, name: "Iven", aliases: [], ...(names.length ? { learnedAliases: names.map(alias => ({ alias, learnedFromTurn: 1 })) } : {}), origin: { kind: "protagonist", selectedCharacterId: null }, profile: {}, pinned: false, ignored: false, revision, firstObservedTurn: 0, lastObservedTurn: 1 });
+  const eventId = (index: number) => `9999999${index}-9999-4999-8999-999999999999`, events = [...names];
+  await page.route("**/cast/matches?**", route => route.fulfill({ json: { revision, boundary, nextCursor: null, matches: events.filter(alias => names.includes(alias)).map(alias => ({ eventId: eventId(events.indexOf(alias)), characterId: protagonistId, characterName: "Iven", characterRevision: revision, kind: "confirmed", turnNumber: 1, quote: `${alias} waits at the gate.`, matchedName: alias, learnedAlias: alias })) } }));
+  const write = (route: Route, alias: string, extra: object = {}) => { writes.push(route.request().postDataJSON()); names.splice(names.indexOf(alias), 1); revision++; return route.fulfill({ json: { revision, boundary, character: person(), ...extra } }); };
+  await page.route("**/cast/*/attachments/*/detach", route => write(route, "your mother", { detachedEventId: eventId(0) }));
+  await page.route("**/cast/*/forget-alias", route => write(route, route.request().postDataJSON().alias));
+  await page.route(`**/cast/${protagonistId}`, route => route.fulfill({ json: { revision, boundary, capabilities: { castEditing: true }, character: person(), observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, autoMatches: [] } }));
+  if (surface === "legacy") await open(page); else await openNext(page);
+  const dialog = page.locator("#campaignCastDialog");
+  const fits = async (selector: string) => {
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    for (const target of await dialog.locator(selector).all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  };
+  await dialog.getByRole("button", { name: "Matched automatically", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "Matched automatically" })).toBeFocused();
+  const first = dialog.getByRole("region", { name: "“your mother” is Iven" });
+  await expect(first).toContainText("You confirmed this. “your mother” is now a name for Iven.");
+  await dialog.screenshot({ path: info.outputPath(`feed-${surface}-${width}.png`) }); await fits(".match-feed button");
+  await first.getByRole("button", { name: "Not this person", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "“the captain” is Iven" })).toBeFocused();
+  await expect(dialog.getByRole("status").filter({ hasText: "“your mother” is no longer a name for Iven." })).toBeVisible();
+  await dialog.getByRole("button", { name: "Open Iven", exact: true }).click();
+  const remove = dialog.getByRole("button", { name: "Remove “the captain”", exact: true });
+  await expect(remove).toBeVisible(); await fits("[data-learned-alias] button");
+  await dialog.locator('[data-section="Identity"]').screenshot({ path: info.outputPath(`alias-${surface}-${width}.png`) });
+  await remove.click();
+  await expect(dialog.getByRole("status").filter({ hasText: "“the captain” was removed. It affects future turns only." })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Identity", exact: true })).toBeFocused(); await expect(remove).toHaveCount(0);
+  expect(writes).toMatchObject([{ expectedCastRevision: 0, expectedCharacterRevision: 0 }, { expectedCastRevision: 1, expectedCharacterRevision: 1, alias: "the captain" }]);
+  await dialog.getByRole("button", { name: "Back to Matched automatically", exact: true }).click();
+  await expect(dialog).toContainText("No automatic matches yet.");
 });
 
 for (const width of [1280, 390]) test(`New character from review asks before losing a changed name at ${width}px`, async ({ page }, info) => {

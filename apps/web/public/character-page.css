@@ -70,6 +70,10 @@
 .character-page-point-of-view label { display: flex; align-items: center; gap: .55rem; min-height: 44px; color: var(--text); font-size: 1rem; }
 .character-page-point-of-view input[type="checkbox"] { width: 1.15rem; height: 1.15rem; margin: 0; flex: none; }
 .character-page-point-of-view > p { color: var(--muted); font-size: .85rem; }
+.character-page-learned ul { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }
+.character-page-learned li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .75rem; min-width: 0; }
+.character-page-learned li > span + span { color: var(--dim); font-size: .8rem; }
+.character-page-learned button { margin: 0; }
 .character-page-section table { border-collapse: collapse; }
 .character-page-section th, .character-page-section td { padding: .3rem .9rem .3rem 0; text-align: start; }
 

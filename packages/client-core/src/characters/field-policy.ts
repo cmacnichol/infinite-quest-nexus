@@ -75,9 +75,10 @@ function tablePolicy(subject: CharacterSubject, path: string, context: Character
   return castPolicy(path, "cast-edit");
 }
 
+export const EDITING_OFF_REASON = "Character editing is disabled. Saved characters remain available to read.";
 /** The locks fields and actions share; fields also check removed and merged state between the two. */
 export function editingLockReason(context: CharacterPolicyContext): string | null {
-  return context.editing ? null : "Character editing is disabled. Saved characters remain available to read.";
+  return context.editing ? null : EDITING_OFF_REASON;
 }
 export const GENERATION_LOCK_REASON = "Finish or resolve the current generation before editing characters.";
 export function generationLockReason(context: CharacterPolicyContext): string | null {

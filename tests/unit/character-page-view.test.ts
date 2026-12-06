@@ -14,7 +14,7 @@ const context = (overrides: Partial<CharacterPolicyContext> = {}): CharacterPoli
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
 function setup(extra: Partial<CharacterPageOptions> = {}) {
-  const { document, Event } = parseHTML("<html><body><div id='root'></div></body></html>");
+  const { document, Event, HTMLElement } = parseHTML("<html><body><div id='root'></div></body></html>");
   const root = document.getElementById("root") as unknown as HTMLElement;
   const options: CharacterPageOptions = { subject: starting(), context: context(), playMode: "game", stats: [{ name: "Strength", value: 3 }],
     write: vi.fn(async () => ({ subject: starting() })), checkLock: vi.fn(async () => false), onAction: vi.fn(), ...extra };
@@ -25,7 +25,7 @@ function setup(extra: Partial<CharacterPageOptions> = {}) {
   const clickIn = (section: string, text: string) => click(Array.from(sectionNode(section).querySelectorAll("button")).find(b => b.textContent === text));
   const input = (path: string) => root.querySelector(`[data-path="${path}"] textarea, [data-path="${path}"] input, [data-path="${path}"] select`) as HTMLTextAreaElement;
   const type = (path: string, value: string) => { const node = input(path); node.value = value; node.dispatchEvent(new Event("input", { bubbles: true })); };
-  return { root, options, page, buttons, sectionNode, click, clickIn, input, type, Event };
+  return { root, options, page, buttons, sectionNode, click, clickIn, input, type, Event, HTMLElement };
 }
 
 describe("character page view", () => {
@@ -209,8 +209,7 @@ describe("character page view", () => {
   it("More actions: Escape closes only the menu and returns to the button, arrows move between items, an outside press closes it", () => {
     const { root, buttons, click, Event } = setup({ subject: campaignSubject(detail({ kind: "manual" }, "Mira")) });
     const doc = root.ownerDocument, focused: Element[] = [];
-    const proto = Object.getPrototypeOf(doc.createElement("button")) as { focus(): void };
-    const original = proto.focus;
+    const proto = Object.getPrototypeOf(doc.createElement("button")) as { focus?(): void };
     proto.focus = function (this: Element) { focused.push(this); };
     try {
       const host = root.parentElement!, reachedHost: string[] = []; host.addEventListener("keydown", event => reachedHost.push((event as KeyboardEvent).key));
@@ -239,7 +238,7 @@ describe("character page view", () => {
       root.querySelector("h1")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
       expect(root.querySelector('[role="menu"]')).toBeNull();
       expect(trigger().getAttribute("aria-expanded")).toBe("false");
-    } finally { proto.focus = original; }
+    } finally { delete proto.focus; }
   });
 
   it("no text matches /main character/iu", () => {
@@ -463,6 +462,90 @@ describe("character page view", () => {
       expect(write.mock.calls[0]![0].body).toMatchObject({ name: "Mira Vane", expectedCharacterRevision: 2 });
       expect(write.mock.calls[1]![0].body).toMatchObject({ pointOfViewEligible: true, expectedCharacterRevision: 3 });
       expect(root.textContent).toContain("Saved Name and Available as point of view.");
+    });
+  });
+
+  describe("Learned aliases", () => {
+    const learned = [{ alias: "your mother", learnedFromTurn: 2 }, { alias: "the captain", learnedFromTurn: 5 }];
+    const taught = (aliases: { alias: string; learnedFromTurn: number }[] = learned, revision = 2, value = detail({ kind: "discovered" }, "Mara")) =>
+      ({ ...value, character: { ...value.character, revision, ...(aliases.length ? { learnedAliases: aliases } : {}) } }) as CastDetail;
+    const rowsOf = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('[data-section="Identity"] [data-learned-alias]'));
+    const removeOf = (root: HTMLElement, index = 0) => rowsOf(root)[index]!.querySelector("button")!;
+    function aliases(extra: Partial<CharacterPageOptions> = {}) {
+      const forget = vi.fn(async (_alias: string) => ({ subject: campaignSubject(taught([learned[1]!], 3)) }));
+      const view = setup({ subject: campaignSubject(taught()), learnedAliases: { forget }, ...extra });
+      const focused: Element[] = []; view.HTMLElement.prototype.focus = function () { focused.push(this); };
+      return { ...view, forget, focused };
+    }
+
+    it("Identity lists each one with its turn and Remove, on every origin with a cast record", () => {
+      const world = detail({ kind: "world", entityId: "mara", worldVersionId: id }, "Mara");
+      for (const subject of [campaignSubject(taught()), campaignSubject(taught(learned, 2, world)), startingSubject(profile(), taught(learned, 2, detail()))]) {
+        const { root } = aliases({ subject });
+        expect(rowsOf(root).map(row => Array.from(row.querySelectorAll("span")).map(item => item.textContent))).toEqual([["your mother", "Learned from turn 2"], ["the captain", "Learned from turn 5"]]);
+        expect(rowsOf(root).map(row => row.querySelector("button")?.textContent)).toEqual(["Remove", "Remove"]); expect(removeOf(root).disabled).toBe(false);
+      }
+    });
+
+    it("shows nothing without any", () => {
+      for (const subject of [campaignSubject(taught([])), startingSubject(profile(), null)]) {
+        const { root } = aliases({ subject });
+        expect(rowsOf(root)).toHaveLength(0); expect(root.textContent).not.toContain("Learned");
+      }
+    });
+
+    it("Remove checks the lock, forgets the alias, updates the page and focuses the next Remove", async () => {
+      const { root, forget, options, click, focused } = aliases();
+      click(removeOf(root)); expect(removeOf(root).disabled).toBe(true); await flush();
+      expect(options.checkLock).toHaveBeenCalledTimes(1); expect(forget).toHaveBeenCalledWith("your mother");
+      expect(rowsOf(root)).toHaveLength(1);
+      expect(root.querySelector('[data-section="Identity"] [role="status"]')?.textContent).toBe("“your mother” was removed. It affects future turns only.");
+      expect(focused.at(-1)).toBe(removeOf(root));
+    });
+
+    it("focuses the Identity heading after the last one", async () => {
+      const { root, click, focused, sectionNode } = aliases({ learnedAliases: { forget: async () => ({ subject: campaignSubject(taught([])) }) } });
+      click(removeOf(root)); await flush();
+      expect(rowsOf(root)).toHaveLength(0); expect(focused.at(-1)).toBe(sectionNode("Identity").querySelector("h2"));
+    });
+
+    it("Remove is disabled while the page is locked, editing is off or the character is removed or merged", () => {
+      const shown = taught(), withState = (state: object) => campaignSubject({ ...shown, character: { ...shown.character, ...state } });
+      for (const extra of [{ context: context({ generationActive: true }) }, { context: context({ editing: false }) }, { subject: withState({ removed: true }) }, { subject: withState({ mergedIntoCharacterId: id }) }]) {
+        const { root, click, forget } = aliases(extra); expect(removeOf(root).disabled).toBe(true); click(removeOf(root)); expect(forget).not.toHaveBeenCalled();
+      }
+    });
+
+    it("Remove follows unsaved edits as they are typed", async () => {
+      const { root, clickIn, type, click, forget } = aliases();
+      clickIn("Story", "Edit"); expect(removeOf(root).disabled).toBe(false);
+      type("story.personality", "Stern"); expect(removeOf(root).disabled).toBe(true);
+      click(removeOf(root)); await flush(); expect(forget).not.toHaveBeenCalled();
+      type("story.personality", ""); expect(removeOf(root).disabled).toBe(false);
+    });
+
+    it("a generation that started stops Remove before it is sent", async () => {
+      const { root, click, forget, focused } = aliases({ checkLock: async () => true });
+      click(removeOf(root)); await flush();
+      expect(forget).not.toHaveBeenCalled(); expect(root.querySelector(".character-page-lock")).toBeTruthy(); expect(removeOf(root).disabled).toBe(true); expect(focused.at(-1)?.textContent).toBe("Check again");
+    });
+
+    it.each([[409, "The story or characters changed, so “your mother” was not removed. Check the name and try again."], [503, "“your mother” could not be removed. Try again."]])("a %s is read again before the next Remove", async (statusCode, text) => {
+      const forget = vi.fn().mockRejectedValue({ statusCode, message: "Refused." });
+      const reload = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ subject: campaignSubject(taught(learned, 7)) });
+      const { root, click } = aliases({ learnedAliases: { forget }, reload });
+      click(removeOf(root)); await flush(); expect(root.textContent).toContain(text); expect(forget).toHaveBeenCalledTimes(1);
+      // The first read failed, so the next attempt starts with one.
+      click(removeOf(root)); await flush(); expect(reload.mock.invocationCallOrder[1]).toBeLessThan(forget.mock.invocationCallOrder[1]!);
+      const before = forget.mock.calls.length; reload.mockRejectedValue(new Error("offline"));
+      click(removeOf(root)); await flush(); click(removeOf(root)); await flush();
+      expect(forget).toHaveBeenCalledTimes(before + 1); expect(root.textContent).toContain("Could not load the latest version. Please try again.");
+    });
+
+    it("a removal whose answer was lost is reported once the page is read again", async () => {
+      const { root, click } = aliases({ learnedAliases: { forget: async () => { throw new Error("offline"); } }, reload: async () => ({ subject: campaignSubject(taught([learned[1]!], 3)) }) });
+      click(removeOf(root)); await flush();
+      expect(rowsOf(root)).toHaveLength(1); expect(root.textContent).toContain("“your mother” was removed. It affects future turns only.");
     });
   });
 
