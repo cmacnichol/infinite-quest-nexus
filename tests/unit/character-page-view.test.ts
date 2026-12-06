@@ -4,7 +4,7 @@ import { characterProfileSchema, type CastDetail } from "../../packages/contract
 import type { CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
 import type { SheetRequest } from "../../packages/client-core/src/characters/sheet-changes.js";
 import { campaignSubject, startingSubject, type CampaignSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
-import { mountCharacterPage, type CharacterPageOptions } from "../../apps/web/src/character-editor/character-page-view.js";
+import { mountCharacterPage, saveOutcomeMessage, type CharacterPageOptions } from "../../apps/web/src/character-editor/character-page-view.js";
 
 const id = "10000000-0000-4000-8000-000000000001";
 const detail = (origin: CastDetail["character"]["origin"] = { kind: "protagonist", selectedCharacterId: null }, name = "Ada Lovelace"): CastDetail => ({ character: { id, name, aliases: [], origin, profile: {}, revision: 2, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 7, lastMentionedTurn: null }, revision: 5, boundary: { turnNumber: 9, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [], editorDestination: null });
@@ -184,5 +184,85 @@ describe("character page view", () => {
     clickIn("Story", "Edit");
     expect(root.textContent).not.toMatch(/main character/iu);
     expect(setup({ subject: campaignSubject(detail({ kind: "manual" }, "Mira")) }).root.textContent).not.toMatch(/main character/iu);
+  });
+
+  it("an update under an open section changes untouched fields without marking them edited", async () => {
+    const write = vi.fn(async (_request: SheetRequest) => ({ subject: starting({ personality: "Stern", motivations: "Revenge" }, 5) }));
+    const { page, clickIn, type, input } = setup({ write });
+    clickIn("Story", "Edit");
+    page.update(starting({ motivations: "Revenge" }, 4), context());
+    expect(page.dirty()).toBe(false);
+    expect(input("story.motivations").value).toBe("Revenge");
+    type("story.personality", "Stern"); expect(page.dirty()).toBe(true);
+    clickIn("Story", "Save"); await flush();
+    expect(write).toHaveBeenCalledOnce();
+    expect(write.mock.calls[0]![0]).toMatchObject({ endpoint: "profile", body: { expectedRevision: 4, profile: { story: { personality: "Stern", motivations: "Revenge" } } } });
+  });
+
+  it("Compare latest shows only edited fields and keeps the reloaded untouched values", async () => {
+    const write = vi.fn(async (_request: SheetRequest): Promise<{ subject: CampaignSubject }> => { throw { statusCode: 409, message: "stale" }; });
+    const reload = vi.fn(async () => ({ subject: starting({ personality: "Wary", motivations: "Revenge" }, 9) }));
+    const { root, page, clickIn, type, input } = setup({ write, reload });
+    clickIn("Story", "Edit"); type("story.personality", "Stern"); clickIn("Story", "Save"); await flush();
+    clickIn("Story", "Compare latest"); await flush();
+    expect(root.querySelector('[data-path="story.personality"]')!.textContent).toContain("Latest: Wary");
+    expect(root.querySelector('[data-path="story.motivations"]')!.textContent).not.toContain("Latest:");
+    expect(input("story.motivations").value).toBe("Revenge");
+    write.mockImplementation(async () => ({ subject: starting({ personality: "Stern", motivations: "Revenge" }, 10) }));
+    clickIn("Story", "Save"); await flush();
+    expect(write.mock.calls.at(-1)![0]).toMatchObject({ body: { expectedRevision: 9, profile: { story: { personality: "Stern", motivations: "Revenge" } } } });
+    expect(page.dirty()).toBe(false);
+  });
+
+  describe("clear-edit actions inside the open section", () => {
+    const edited = (edit: (d: CastDetail) => void = () => {}) => {
+      const d = detail({ kind: "manual" }, "Mira");
+      d.character.profile["story.role"] = "Captain";
+      d.overrides = [{ field: "story.role", value: "Captain", evidence: { kind: "user", editId: id, effectiveTurnNumber: 4 } }];
+      edit(d); return campaignSubject(d);
+    };
+    it("Clear my edit clears the override", async () => {
+      const write = vi.fn(async () => ({ subject: campaignSubject(detail({ kind: "manual" }, "Mira")) }));
+      const { buttons, clickIn } = setup({ subject: edited(), write });
+      expect(buttons("Clear my edit")).toHaveLength(0);
+      clickIn("Identity", "Edit"); clickIn("Identity", "Clear my edit"); await flush();
+      expect(write).toHaveBeenCalledWith(expect.objectContaining({ endpoint: "edit", body: expect.objectContaining({ clearOverrides: ["story.role"] }) }));
+    });
+    it("Use story value sits next to Story differs", async () => {
+      const write = vi.fn(async () => ({ subject: campaignSubject(detail({ kind: "manual" }, "Mira")) }));
+      const subject = edited(d => { d.observations = [{ id: "20000000-0000-4000-8000-000000000001", characterId: id, field: "story.role", value: "Sailor", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: id, turnNumber: 8, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p", quote: "Sailor" } }]; });
+      const { root, clickIn } = setup({ subject, write });
+      clickIn("Identity", "Edit");
+      expect(root.querySelector('[data-path="story.role"]')!.textContent).toContain("Story differs: Sailor · turn 8");
+      clickIn("Identity", "Use story value"); await flush();
+      expect(write).toHaveBeenCalledWith(expect.objectContaining({ endpoint: "edit", body: expect.objectContaining({ clearOverrides: ["story.role"] }) }));
+    });
+    it("Reset to world resets an authored field of a Starting Cast Character", async () => {
+      const d = detail({ kind: "world", worldVersionId: id, entityId: "mira" } as unknown as CastDetail["character"]["origin"], "Mira");
+      const authored = characterProfileSchema.parse({ story: { role: "Guide" } });
+      d.character.originProfile = { seedEventId: id, worldVersionId: id, entityId: "mira", rosterName: "Mira", rosterAliases: [], legacyCharacterText: "", profile: authored, evidence: { kind: "world", worldVersionId: id, sourcePath: "/x" } };
+      d.character.campaignProfile = characterProfileSchema.parse({ story: { role: "Captain" } });
+      d.character.fieldSources = { "story.role": "campaign_edit" }; d.character.profile["story.role"] = "Captain";
+      d.authoredHistory = [{ eventId: id, seedEventId: id, effectiveTurnNumber: 3, set: { "story.role": "Captain" }, reset: [] }];
+      const write = vi.fn(async () => ({ subject: campaignSubject(d) }));
+      const { clickIn } = setup({ subject: campaignSubject(d), write });
+      clickIn("Identity", "Edit"); clickIn("Identity", "Reset to world"); await flush();
+      expect(write).toHaveBeenCalledWith(expect.objectContaining({ endpoint: "editAuthoredProfile", body: expect.objectContaining({ reset: ["story.role"] }) }));
+    });
+    it("no clear action for name, aliases or the Starting Character's profile fields", () => {
+      const subject = edited(d => { d.identityEvents = []; });
+      const { root, clickIn } = setup({ subject });
+      clickIn("Identity", "Edit");
+      for (const path of ["name", "identity.aliases"]) expect(Array.from(root.querySelectorAll(`[data-path="${path}"] button`)).map(b => b.textContent)).toEqual([]);
+      const startingPage = setup();
+      startingPage.clickIn("Story", "Edit");
+      expect(startingPage.buttons("Clear my edit")).toHaveLength(0); expect(startingPage.buttons("Reset to world")).toHaveLength(0);
+    });
+  });
+
+  it("names the first two requests saved and the third not saved", () => {
+    expect(saveOutcomeMessage([["Personality"], ["Role"], ["Goals"]], 2, "Server unavailable.")).toBe("Saved Personality and Role. Goals were not saved: Server unavailable.");
+    expect(saveOutcomeMessage([["Personality"], ["Role"], ["Goals"]], 3, "")).toBe("Saved Personality, Role and Goals.");
+    expect(saveOutcomeMessage([["Personality"], ["Role", "Pronouns"], ["Goals"]], 1, "busy")).toBe("Saved Personality. Role, Pronouns and Goals were not saved: busy");
   });
 });

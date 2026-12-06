@@ -3,7 +3,7 @@ import { actionPolicy, type CHARACTER_ACTIONS, type CharacterAction } from "../.
 import { characterCard } from "../../../../packages/client-core/src/characters/character-cards.js";
 import { buildCharacterPage, type PageField, type PageSection } from "../../../../packages/client-core/src/characters/character-page.js";
 import { generationLockReason, type CharacterPolicyContext, type PlayMode } from "../../../../packages/client-core/src/characters/field-policy.js";
-import { conflictChoices, sectionRequests, sectionUndoOperations, sheetFieldLimit, type SheetChange, type SheetRequest, type SheetUndo } from "../../../../packages/client-core/src/characters/sheet-changes.js";
+import { clearEditLabel, conflictChoices, sectionRequests, sectionUndoOperations, sheetFieldLimit, type SheetChange, type SheetRequest, type SheetUndo } from "../../../../packages/client-core/src/characters/sheet-changes.js";
 import type { CampaignSubject } from "../../../../packages/client-core/src/characters/subject.js";
 import { conflictChoiceText, createFieldInput, fieldDisplayValue, fieldInputError, fieldInputText, hasFieldValue, provenanceNotes, readFieldInput, retractableChoiceObservation, retractableFieldObservation, retractionPreviewLines, setFieldInputValue, type RetractionPreview } from "./sheet-field-parts.js";
 
@@ -56,11 +56,27 @@ function headerCard(subject: CampaignSubject, context: CharacterPolicyContext, c
   return characterCard(character, { ...(reviewCount ? { reviewCount } : {}), ...(conflictCount ? { conflictCount } : {}) }, context);
 }
 
+/** "Saved {fields}." or, after a failure at request `saved`, which fields were saved and which (that one and every later one) were not. */
+export function saveOutcomeMessage(requestLabels: string[][], saved: number, reason: string): string {
+  const done = requestLabels.slice(0, saved).flat(), rest = requestLabels.slice(saved).flat();
+  if (!rest.length) return `Saved ${joinLabels(done)}.`;
+  return done.length ? `Saved ${joinLabels(done)}. ${joinLabels(rest)} were not saved: ${reason}` : reason;
+}
+
+/** The sheet view's clear-edit action for a field in force by the user's edit, on the fields a null write can clear. */
+function clearEditActionLabel(subject: CampaignSubject, field: PageField): string | null {
+  if (!field.policy.editable || field.origin !== "user" || field.editTurn === null || field.path === "name" || field.path === "identity.aliases") return null;
+  // The Starting Character's profile fields have no prior value to fall back to; only its cast State Edits clear.
+  if (subject.origin === "starting" && field.policy.writeTarget !== "cast-edit") return null;
+  return field.storyDiffers ? "Use story value" : clearEditLabel(field, field.override ? "plain" : "startingCast");
+}
+
 let pageSequence = 0;
 export function mountCharacterPage(root: HTMLElement, options: CharacterPageOptions): CharacterPageHandle {
   const doc = root.ownerDocument, idPrefix = `character-page-${++pageSequence}`;
   let subject = options.subject, context = options.context, generationLocked = context.generationActive;
-  let open: { name: SectionName; paths: string[]; draft: Map<string, string>; latest: boolean } | null = null;
+  /** `edited` holds only paths the user changed; `shown` is the text each input was last rendered with. */
+  let open: { name: SectionName; paths: string[]; edited: Map<string, string>; shown: Map<string, string>; latest: boolean } | null = null;
   let notice: Notice | null = null, pending = false, disposed = false, menuOpen = false;
   let confirmation: { promise: Promise<boolean>; resolve(value: boolean): void } | null = null;
   let retraction: { path: string; id: string; data: RetractionPreview } | null = null;
@@ -83,12 +99,13 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     return ORDER.filter(name => result.has(name)).map(name => ({ name, fields: result.get(name)! }));
   }
   const fieldAt = (path: string) => groups().flatMap(group => group.fields).find(field => field.path === path);
-  function syncDraft() { if (open) for (const [path, input] of inputs) if (open.paths.includes(path)) open.draft.set(path, input.value); }
+  /** Picks up an input changed without an input event; an untouched input is never recorded, so story updates show through. */
+  function syncDraft() { if (open) for (const [path, input] of inputs) if (open.paths.includes(path) && input.value !== open.shown.get(path)) open.edited.set(path, input.value); }
   function collect(): { changes: SheetChange[]; labels: Map<string, string>; invalid: string | null } {
     syncDraft();
     const changes: SheetChange[] = [], labels = new Map<string, string>();
     for (const path of open?.paths ?? []) {
-      const field = fieldAt(path), raw = open!.draft.get(path);
+      const field = fieldAt(path), raw = open!.edited.get(path);
       if (!field || raw === undefined || sameValue(path, raw, field.value)) continue;
       const value = readFieldInput(path, raw);
       if (value === undefined) continue;
@@ -125,25 +142,39 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const name = open.name, { changes, labels, invalid } = collect();
     if (invalid) return finish({ section: name, message: invalid });
     if (!changes.length) { setOpen(null); return finish(null); }
+    await run(name, changes, labels, true);
+  }
+  /** A clear-edit action saves its one field at once; the rest of the open section stays as typed. */
+  async function clearEdit(field: PageField) {
+    if (!open || pending || generationLocked) return;
+    await run(open.name, [{ kind: "field", path: field.path, value: null }], new Map([[field.path, field.label]]), false);
+  }
+  /** Writes the ordered requests, stopping at the first failure; each saved request's fields return to the story's value. */
+  async function run(name: SectionName, changes: SheetChange[], labels: Map<string, string>, close: boolean) {
     pending = true; notice = null; render();
     if (!await lockAllows()) { if (current()) finish(null); return; }
     const before = subject, ctx = effectiveContext(), plan = sectionRequests(before, changes, ctx, operationKey());
     if (!plan.ok) return finish({ section: name, message: plan.reason });
     // Each change belongs to the one request its own route builds; the plan keeps that order.
     const endpointOf = (change: SheetChange) => { const probe = sectionRequests(before, [change], ctx, "probe"); return probe.ok ? probe.requests[0]!.endpoint : null; };
-    const requestLabels = plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint).map(change => labels.get((change as { path: string }).path)!));
+    const requestPaths = plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint).map(change => (change as { path: string }).path));
+    const requestLabels = requestPaths.map(paths => paths.map(path => labels.get(path)!));
     let saved = 0;
     for (const request of plan.requests) {
-      try { const result = await options.write(request); if (!current()) return; subject = result.subject; saved++; }
-      catch (error) {
+      try {
+        const result = await options.write(request); if (!current()) return;
+        subject = result.subject;
+        for (const path of requestPaths[saved]!) open?.edited.delete(path);
+        saved++;
+      } catch (error) {
         if (!current()) return;
-        const failure = failureOf(error), done = requestLabels.slice(0, saved).flat(), rest = requestLabels.slice(saved).flat();
-        return finish({ section: name, message: done.length ? `Saved ${joinLabels(done)}. ${joinLabels(rest)} were not saved: ${failure.message}` : failure.message, conflict: failure.conflict });
+        const failure = failureOf(error);
+        return finish({ section: name, message: saveOutcomeMessage(requestLabels, saved, failure.message), conflict: failure.conflict });
       }
     }
     const operations = sectionUndoOperations(before, changes, ctx);
-    setOpen(null);
-    const savedNotice: Notice = { section: name, message: `Saved ${joinLabels(requestLabels.flat())}.`, ...(operations.length ? { undo: { operations, stamp: stampOf(subject) } } : {}) };
+    if (close) setOpen(null);
+    const savedNotice: Notice = { section: name, message: saveOutcomeMessage(requestLabels, saved, ""), ...(operations.length ? { undo: { operations, stamp: stampOf(subject) } } : {}) };
     finish(savedNotice);
     clearTimeout(undoTimer);
     undoTimer = setTimeout(() => { if (current() && notice === savedNotice && savedNotice.undo) { delete savedNotice.undo; render(); } }, UNDO_WINDOW_MS);
@@ -202,7 +233,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   function startEdit(group: Group) {
     if (pending || generationLocked || open?.name === group.name) return;
     const begin = () => {
-      setOpen({ name: group.name, paths: group.fields.filter(field => field.policy.editable).map(field => field.path), draft: new Map(), latest: false });
+      setOpen({ name: group.name, paths: group.fields.filter(field => field.policy.editable).map(field => field.path), edited: new Map(), shown: new Map(), latest: false });
       notice = null; retraction = null; render();
       root.querySelector<HTMLElement>(`[data-section="${group.name}"] [data-path] input, [data-section="${group.name}"] [data-path] textarea, [data-section="${group.name}"] [data-path] select`)?.focus();
     };
@@ -299,19 +330,21 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
 
   function renderEditField(field: PageField): HTMLElement {
     const row = el("div"); row.className = "character-page-field"; row.dataset.path = field.path;
-    const text = open!.draft.get(field.path) ?? fieldInputText(field.value);
+    const edited = open!.edited.get(field.path), text = edited ?? fieldInputText(field.value);
     const { label, input } = createFieldInput(doc, field, `${idPrefix}-${field.path.replace(/[^a-zA-Z0-9_-]/g, "-")}`, sheetFieldLimit(target(), field.path), text);
-    input.addEventListener("input", () => { open?.draft.set(field.path, input.value); });
-    inputs.set(field.path, input); row.append(label, input);
+    input.addEventListener("input", () => { open?.edited.set(field.path, input.value); });
+    open!.shown.set(field.path, text); inputs.set(field.path, input); row.append(label, input);
     const { badge, notes } = provenanceNotes(field);
     if (badge) row.append(el("span", badge));
     for (const note of notes) row.append(el("p", note));
+    const clearLabel = clearEditActionLabel(subject, field);
+    if (clearLabel) row.append(button(clearLabel, () => { void clearEdit(field); }, pending || generationLocked));
     if (field.origin === "conflicted") for (const choice of conflictChoices(field)) {
       const item = el("div"); item.className = "character-page-choice"; item.append(el("span", conflictChoiceText(choice)));
-      item.append(button("Use this", () => { setFieldInputValue(input, choice.value); open?.draft.set(field.path, choice.value); input.focus(); }));
+      item.append(button("Use this", () => { setFieldInputValue(input, choice.value); open?.edited.set(field.path, choice.value); input.focus(); }));
       row.append(item);
     }
-    if (open!.latest && !sameValue(field.path, text, field.value)) row.append(el("p", `Latest: ${fieldDisplayValue(field) ?? "Unknown"}`));
+    if (open!.latest && edited !== undefined && !sameValue(field.path, edited, field.value)) row.append(el("p", `Latest: ${fieldDisplayValue(field) ?? "Unknown"}`));
     return row;
   }
 
