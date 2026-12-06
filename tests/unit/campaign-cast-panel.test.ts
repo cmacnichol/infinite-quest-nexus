@@ -626,6 +626,22 @@ describe("legacy cast panel", () => {
     expect(unload()).toBe(false);
   });
 
+  it("the lock poll shows a generation the host reports between polls", async () => {
+    vi.useFakeTimers();
+    let generating = false;
+    const checkLock = vi.fn(async () => false);
+    const { panel, dialog, editSection, type } = setup(api([person(MARA, "Mara", { profile: { "story.role": "Guard" } })]), { checkLock, generationActive: () => generating });
+    await panel.open(MARA); await vi.advanceTimersByTimeAsync(0);
+    editSection("Identity"); type("story.role", "Captain");
+    const save = () => [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Save");
+    expect(save()?.disabled).toBe(false);
+    generating = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(dialog.textContent).toContain("Finish or resolve the current generation before editing characters.");
+    expect(save()?.disabled).toBe(true);
+    panel.dispose();
+  });
+
   it("refreshes the Starting Character page after a profile save", async () => {
     let profile = profileOf("Iven", "Scout", 1);
     const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => { profile = { ...profileOf(body.name, "Scout", 2) }; return { campaignId: "campaign", name: body.name, profile: body.profile, revision: 2 }; });

@@ -81,6 +81,8 @@ export function createLegacyCastPanel(options: {
   /** Shows a lock change on the open page. */
   let pushLock: (() => void) | null = null;
   let lockCheck = 0;
+  /** The generation lock the open page was last given. */
+  let pageLocked = false;
   let lockPoll: ReturnType<typeof setInterval> | undefined;
   const locked = () => lockedByServer || options.generationActive();
   /** Re-reads the lock for the page; true while locked. */
@@ -472,7 +474,7 @@ export function createLegacyCastPanel(options: {
     const nameOf = (value: CampaignSubject) => value.origin === "starting" ? value.profile.name : value.detail.character.name;
     shell(nameOf(subject)); dialog.classList.add("cast-sheet-layout");
     const token = epoch, stillCurrent = () => current(token) && dialog.open;
-    const pageContext = () => context(startingOnly ? true : enabled);
+    const pageContext = () => { const next = context(startingOnly ? true : enabled); pageLocked = next.generationActive; return next; };
     const capabilities = detail?.capabilities ?? list?.capabilities;
     if (startingOnly) status(CAST_EDITING_OFF);
     else {
@@ -693,7 +695,7 @@ export function createLegacyCastPanel(options: {
     const tools = [renderDraftFromStory(), renderOrganize()].filter(item => item !== null);
     const headerActions = tools.map(item => item.action), headerRegions = tools.map(item => item.region);
     /** The page's lock re-read (Check again, Save) also refreshes Draft from story's controls. */
-    const checkPageLock = async () => { const held = await readLock(); refreshDraft?.(); return held; };
+    const checkPageLock = async () => { const held = await readLock(); pageLocked = held; refreshDraft?.(); return held; };
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: checkPageLock, onAction,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
       ...(headerActions.length ? { headerActions, headerRegions } : {}),
@@ -771,11 +773,12 @@ export function createLegacyCastPanel(options: {
     else if (characterId) await openDetail(characterId);
     if (!options.campaignPage && options.checkLock && dialog.open) lockPoll = setInterval(() => { void pollLock(); }, 2000);
   } };
-  /** Story polls the lock while a section is open, so a generation that starts shows on the page at once. */
+  /** Story polls the lock while a section is open, so a generation that starts shows on the page at once. It compares with
+   * what the page shows, not with the lock before the read: the host's own `generationActive` can turn on between polls. */
   async function pollLock() {
     if (!page?.dirty() || writes > 0) return;
-    const before = locked(), token = epoch;
+    const token = epoch;
     await readLock();
-    if (before !== locked() && current(token) && writes === 0) pushLock?.();
+    if (pageLocked !== locked() && current(token) && writes === 0) pushLock?.();
   }
 }
