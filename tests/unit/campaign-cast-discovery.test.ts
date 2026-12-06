@@ -611,6 +611,36 @@ describe("confident_v3 matching", () => {
         { knownCharacters: [taught("your father"), { ...other, aliases: ["Father Corin"] }] }).accepted).toHaveLength(1);
     });
   });
+  describe('a Learned word of the point-of-view character beside "you"', () => {
+    const pov = (aliases: string[], changes: Partial<CastCharacter> = {}): CastCharacter => ({ ...aldous, learnedAliases: aliases.map(alias => ({ alias, learnedFromTurn: 1 })), ...changes });
+    const see = (name: string, quote: string, people: CastCharacter[], overrides: Partial<Input> = {}) =>
+      run(quote, [named(name, quote, aldousId)], { knownCharacters: people, pointOfViewCharacterId: aldousId, ...overrides });
+
+    it("keeps the checks of a taught word", () => {
+      const quote = "You turn as Vane enters. Vane wears a red cloak.", cloak = named("Vane", quote, aldousId, { observations: [{ field: "state.clothing", value: "red cloak",
+        mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote: "Vane wears a red cloak." }] });
+      expectHeld(run(quote, [cloak], { knownCharacters: [pov(["Vane"]), elena], pointOfViewCharacterId: aldousId }));
+      expectHeld(see("Vane", "You watch Elena Vane nod.", [pov(["Vane"])]));
+    });
+    it("gives a good match an undoable basis", () => {
+      expect(see("Fox", "You turn as Fox enters.", [pov(["Fox"]), elena]).accepted).toEqual([expect.objectContaining({ existingCharacterId: aldousId, identityBasis: "unique_name" })]);
+    });
+    it('leaves "you", names, authored and historical names and taught phrases as they are', () => {
+      const basis = (...input: Parameters<typeof see>) => see(...input).accepted[0]?.identityBasis;
+      expect(basis("you", "You nod.", [pov(["Vane"]), elena])).toBe("corroborated");
+      expect(basis("Aldous Vane", "You nod.", [pov(["Vane"]), elena])).toBe("corroborated");
+      expect(basis("your father", "You are your father.", [pov(["your father"])])).toBe("corroborated");
+      expect(basis("Fox", "You nod.", [pov(["Fox"], { aliases: ["Fox"] })])).toBe("corroborated");
+      expect(basis("Fox", "You nod.", [pov(["Fox"], { name: "Fox" })])).toBe("corroborated");
+      expect(basis("Fox", "You nod.", [pov(["Fox"])], { historicalNames: [{ characterId: aldousId, name: "Fox" }] })).toBe("corroborated");
+    });
+    it('holds a removed character who is named, but not plain "you"', () => {
+      const removed = [pov([], { removed: true })];
+      expectHeld(see("Aldous Vane", "You see Aldous Vane.", removed), "Aldous Vane");
+      expect(see("Aldous Vane", "You see Aldous Vane.", removed, { identityPolicy: "unique_name" }).accepted).toHaveLength(1);
+      expect(see("you", "You nod.", removed).accepted[0]?.identityBasis).toBe("corroborated");
+    });
+  });
   it("holds an exact match on a removed character under v3 only", () => {
     const full = named("Aldous Vane", "Aldous Vane nodded.", aldousId), knownCharacters = [{ ...aldous, removed: true }];
     expectHeld(run("Aldous Vane nodded.", [full], { knownCharacters }), "Aldous Vane");

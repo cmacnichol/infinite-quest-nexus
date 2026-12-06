@@ -342,8 +342,10 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const pointOfView = !!input.pointOfViewCharacterId && candidate.existingCharacterId === input.pointOfViewCharacterId;
     // "You" vouches only for a candidate that names the Point-of-View Character: every name and alias is
     // "you" or one of that character's names, aliases or historical names. Another name keeps the named guards.
-    const pointOfViewNames = new Set(pointOfView ? [known.get(input.pointOfViewCharacterId!)!.name, ...known.get(input.pointOfViewCharacterId!)!.aliases,
-      ...historicalNamesOf(input.pointOfViewCharacterId!)].map(normalizeEntityTerm) : []);
+    // A Learned alias of one word is another name here: it may be somebody else's, so it needs the taught-word checks below.
+    const pointOfViewPerson = pointOfView ? input.knownCharacters.find((person) => person.id === input.pointOfViewCharacterId)! : undefined;
+    const pointOfViewNames = new Set(pointOfViewPerson ? [pointOfViewPerson.name, ...pointOfViewPerson.aliases, ...historicalNamesOf(pointOfViewPerson.id),
+      ...(confident ? pointOfViewPerson.learnedAliases ?? [] : []).map((entry) => entry.alias).filter((alias) => !isSingleWord(alias))].map(normalizeEntityTerm) : []);
     const secondPersonIdentity = pointOfView
       && [candidate.name, ...candidate.aliases].map(normalizeEntityTerm).every(term => term === "you" || pointOfViewNames.has(term))
       && candidate.identityEvidence.some(evidence => secondPersonNarration(paragraphs.get(evidence.paragraphId), evidence.quote));
@@ -356,7 +358,8 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     // The older policies know a group only as the bare word. confident_v3 also reads an article, and never creates "She".
     if (/^(?:crowd|people|guards|villagers|everyone|someone|a person)$/iu.test(candidate.name)
       || confident && unmatched && (isGroupPhrase(candidate.name) || isPronounForm(candidate.name))) { hold("insufficient_identity"); continue; }
-    if (confident && !secondPersonIdentity && candidate.existingCharacterId && known.get(candidate.existingCharacterId)!.removed) { hold("identity_needs_review"); continue; }
+    // Plain "you" still names a removed Point-of-View Character; a name in the passage does not.
+    if (confident && (!secondPersonIdentity || matches.length > 0) && candidate.existingCharacterId && known.get(candidate.existingCharacterId)!.removed) { hold("identity_needs_review"); continue; }
     const partialAccepted = partial.kind === "unique" && partial.characterId === candidate.existingCharacterId
       && candidate.aliases.every((alias) => {
         const linked = matchPartialName(alias, castIdentities, worldIdentities);

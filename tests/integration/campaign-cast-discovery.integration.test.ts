@@ -2358,6 +2358,24 @@ describe("durable cast discovery", () => {
       expect(await job.publish()).toMatchObject({ accepted, unresolved: 1 - accepted });
       expect(await attachments(f)).toHaveLength(accepted);
     });
+    it.each([["Vane", 0], ["Fox", 1]] as const)("checks the taught word %s of the point-of-view character beside \"you\"", async (word, accepted) => {
+      const f = await fixture(), aldous = await create(f, "Aldous Vane"); await create(f, "Elena Vane");
+      await journal(f, { kind: "learn_alias", characterId: aldous.id, alias: word, turnNumber: 1 });
+      await pool.query("UPDATE turns SET pov_character_id=$2 WHERE id=$1", [f.turnIds[0], aldous.id]);
+      const before = await editorOf().detail(f.scope, aldous.id), narration = `You turn as ${word} enters. ${word} wears a red cloak.`;
+      const job = await extracted(f, narration, [{ ...named("word", word, aldous.id, narration), observations: [{ field: "state.clothing", value: "red cloak", mode: "fact",
+        speakerCharacterId: null, paragraphId: "p1", quote: `${word} wears a red cloak.` }] }]);
+      expect(await job.publish()).toMatchObject({ accepted, unresolved: 1 - accepted, rejected: [] });
+      const after = await editorOf().detail(f.scope, aldous.id);
+      if (accepted) {
+        expect(after.character.profile).toMatchObject({ "state.clothing": "red cloak" });
+        expect(after.autoMatches).toMatchObject([{ basis: "unique_name" }]);
+      } else {
+        expect(after.character).toEqual(before.character);
+        expect(await attachments(f)).toEqual([]);
+        expect(await pending(f)).toEqual([{ local_key: "word", reason: "identity_needs_review" }]);
+      }
+    });
     it.each(["capture", "publication"])("writes nothing to a character removed before %s that the passage names exactly", async (when) => {
       const f = await fixture(), editor = editorOf(), aldous = await create(f, "Aldous Vane");
       const remove = async () => {
