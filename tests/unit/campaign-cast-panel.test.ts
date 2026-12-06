@@ -1,9 +1,9 @@
-import { castDetailSchema, characterProfileSchema } from "../../packages/contracts/src/index.js";
+import { castDetailSchema, characterProfileOrganizationRequestSchema, characterProfileSchema } from "../../packages/contracts/src/index.js";
 import { buildPresetRequest, changePresetField, createPresetDraft, presetField } from "../../packages/client-core/src/characters/preset-editor.js";
 import { recentFilterLabel } from "../../packages/client-core/src/characters/workspace.js";
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLegacyCastPanel, untrackedRangeText } from "../../apps/web/src/campaign-cast-panel.js";
+import { characterPageProfile, createLegacyCastPanel, untrackedRangeText } from "../../apps/web/src/campaign-cast-panel.js";
 
 const MARA = "11111111-1111-4111-8111-111111111111", IVEN = "22222222-2222-4222-8222-222222222222", SERA = "33333333-3333-4333-8333-333333333333";
 const boundary = { turnNumber: 2, timelineRevision: 0 };
@@ -574,6 +574,34 @@ describe("legacy cast panel", () => {
     await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Updated Iven"));
     expect(saveProfile.mock.calls[0]![1]).toMatchObject({ name: "Updated Iven", expectedRevision: 1 });
     expect(dialog.querySelector("#cast-title")?.textContent).toBe("Updated Iven");
+    panel.requestClose();
+  });
+
+  it("Organize with AI works from the legacy character text alone and sends it with the stats and triggers", async () => {
+    const view = { campaignId: "campaign", name: "Iven", profile: characterProfileSchema.parse({}), revision: 4, characterId: "world-iven", storedProfile: null, inheritedFromSnapshot: false,
+      legacyCharacterText: "A courier who never opens the letters.", rpgStats: [{ id: "grit", name: "Grit", value: 4, note: "" }], defaultTriggers: [] };
+    const organizeCharacter = vi.fn(async () => ({ candidate: view.profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }));
+    const { panel, dialog, click, settle } = setup(api([starting({ name: "Iven" })]), { saveProfile: vi.fn(), organizeCharacter, loadProfile: async () => characterPageProfile(view) });
+    await panel.open(); click("Iven"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
+    click("Organize with AI");
+    await vi.waitFor(() => expect(organizeCharacter).toHaveBeenCalledTimes(1));
+    expect(organizeCharacter.mock.calls[0]![1]).toEqual({ expectedRevision: 4, character: { id: "world-iven", name: "Iven", characterText: "A courier who never opens the letters.", profile: view.profile,
+      rpgStats: view.rpgStats, defaultTriggers: [], source: {}, campaignUse: "playable", startingCastDefault: true, alwaysInContext: false } });
+    expect(characterProfileOrganizationRequestSchema.safeParse(organizeCharacter.mock.calls[0]![1]).success).toBe(true);
+    expect(dialog.textContent).not.toContain("Add notes or story details");
+    panel.requestClose();
+  });
+
+  it("Organize with AI still refuses an empty profile without legacy text", async () => {
+    const view = { campaignId: "campaign", name: "Iven", profile: characterProfileSchema.parse({}), revision: 4, characterId: null, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "  ", rpgStats: [], defaultTriggers: [] };
+    const organizeCharacter = vi.fn();
+    const { panel, dialog, click, settle } = setup(api([starting({ name: "Iven" })]), { saveProfile: vi.fn(), organizeCharacter, loadProfile: async () => characterPageProfile(view) });
+    await panel.open(); click("Iven"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
+    click("Organize with AI");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Add notes or story details to this character before organizing it."));
+    expect(organizeCharacter).not.toHaveBeenCalled();
     panel.requestClose();
   });
 });

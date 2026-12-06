@@ -10,6 +10,11 @@ const hasValue = (value: Value) => Array.isArray(value) ? value.length > 0 : Boo
 const valueText = (value: Value) => Array.isArray(value) ? value.join("; ") : String(value ?? "") || "(empty)";
 const lockMessage = () => GENERATION_LOCK_REASON;
 
+/** Whether the organizer has anything to work from: a profile field with a value, or the character's legacy text. */
+export function canOrganize(profile: CharacterProfile, legacyText = ""): boolean {
+  return Boolean(legacyText.trim()) || WORLD_PROFILE_FIELDS.some(({ path }) => hasValue(valueAt(profile, path)));
+}
+
 /** The profile with the chosen paths replaced by the proposed values. */
 function withProposals(current: CharacterProfile, candidate: CharacterProfile, paths: string[]): CharacterProfile {
   const next = structuredClone(current) as unknown as Record<string, unknown>;

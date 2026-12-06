@@ -1,16 +1,16 @@
-import { WORLD_PROFILE_FIELDS, castActivityText, campaignSubject, characterFilterChips, presetField, retractionRequest, sectionRequest, sectionRequests, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
+import { castActivityText, campaignSubject, characterFilterChips, presetField, retractionRequest, sectionRequest, sectionRequests, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
 import { renderCastRoster } from "./character-editor/cast-roster-view.js";
 import { mountCharacterPage, type CharacterPageHandle } from "./character-editor/character-page-view.js";
 import { renderObservationReview } from "./character-editor/observation-review.js";
 import { createStoryDraftReview } from "./character-editor/story-draft.js";
-import { organizeProfileAction } from "./character-editor/profile-organize.js";
+import { canOrganize, organizeProfileAction } from "./character-editor/profile-organize.js";
 import { showLifecycle } from "./character-editor/cast-lifecycle.js";
 import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
 import { castNarratorNotice, trackingSettingView, presetFields, SUPPORTING_FIELDS } from "@infinite-quest/client-core";
 import { renderCastReview } from "./cast-review-queue.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
 import { buildReviewQueue, createCharactersWorkspaceSession, type CampaignCastApi } from "@infinite-quest/client-web";
-import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastCandidateList } from "@infinite-quest/contracts";
+import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastCandidateList } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
 import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
 import type { CHARACTER_ACTIONS } from "@infinite-quest/client-core";
@@ -23,11 +23,25 @@ const STALE_EVIDENCE = "The cited story evidence changed. Run Draft from story a
 const LIFECYCLE_ACTIONS: readonly string[] = ["merge", "remove", "restore", "addToWorldDraft", "undoMerge"];
 type List = Awaited<ReturnType<CampaignCastApi["list"]>>;
 type Detail = CastDetail & { capabilities?: List["capabilities"] };
-type LoadedProfile = { profile: CampaignCharacterProfile; revision: number; stats: { name: string; value: number }[] };
+/** What Organize with AI reads besides the profile: the same legacy text, stats and triggers the old Nexus door sent. */
+type OrganizerSources = Pick<CampaignCharacterProfileView, "characterId" | "legacyCharacterText" | "rpgStats" | "defaultTriggers">;
+type LoadedProfile = { profile: CampaignCharacterProfile; revision: number; stats: { name: string; value: number }[]; organizer?: OrganizerSources };
 const startingProfileOf = (loaded: LoadedProfile): StartingProfile => ({ ...loaded.profile, revision: loaded.revision });
-/** The hosts' `loadProfile`: the campaign profile read, reduced to what the page shows. */
-export function characterPageProfile(view: CampaignCharacterProfile & { revision: number; rpgStats?: readonly { name: string; value: number }[] }): LoadedProfile {
-  return { profile: { name: view.name, profile: view.profile }, revision: view.revision, stats: (view.rpgStats ?? []).map(stat => ({ name: stat.name, value: stat.value })) };
+/** The hosts' `loadProfile`: the campaign profile read, reduced to what the page shows and what the organizer reads. */
+export function characterPageProfile(view: CampaignCharacterProfile & { revision: number } & Partial<OrganizerSources>): LoadedProfile {
+  const organizer: OrganizerSources = { characterId: view.characterId ?? null, legacyCharacterText: view.legacyCharacterText ?? "", rpgStats: [...view.rpgStats ?? []], defaultTriggers: [...view.defaultTriggers ?? []] };
+  return { profile: { name: view.name, profile: view.profile }, revision: view.revision, stats: organizer.rpgStats.map(stat => ({ name: stat.name, value: stat.value })), organizer };
+}
+/** The organizer request for the Starting Character: its profile with the legacy character text, stats and triggers. */
+export function startingOrganizeRequest(loaded: LoadedProfile): CharacterProfileOrganizationRequest {
+  const { name, profile } = loaded.profile, sources = loaded.organizer;
+  return { expectedRevision: loaded.revision, character: {
+    // The world character the campaign started from; a campaign without one gets an opaque id, as the old door did.
+    id: sources?.characterId || crypto.randomUUID(), name, characterText: sources?.legacyCharacterText ?? "", profile,
+    rpgStats: [...sources?.rpgStats ?? []], defaultTriggers: [...sources?.defaultTriggers ?? []], source: {},
+    // The schema's defaults; the organizer does not read them.
+    campaignUse: "playable", startingCastDefault: true, alwaysInContext: false
+  } };
 }
 
 /** The untracked turn range from the first tracking gap: only that turn when later turns are tracked, otherwise through the active turn. */
@@ -638,10 +652,8 @@ export function createLegacyCastPanel(options: {
       return organizeProfileAction({ host: region, checkLock: readLock,
         async organize() {
           const loaded = await options.loadProfile(campaign), { name, profile } = loaded.profile;
-          if (!WORLD_PROFILE_FIELDS.some(({ path }) => { const value = path.split(".").reduce<unknown>((item, key) => (item as Record<string, unknown> | undefined)?.[key], profile); return Array.isArray(value) ? value.length > 0 : Boolean(String(value ?? "").trim()); })) {
-            throw new Error("Add notes or story details to this character before organizing it.");
-          }
-          const result = await options.organizeCharacter!(campaign, { expectedRevision: loaded.revision, character: { id: crypto.randomUUID(), name, characterText: "", profile, rpgStats: [], defaultTriggers: [], source: {} } as never });
+          if (!canOrganize(profile, loaded.organizer?.legacyCharacterText)) throw new Error("Add notes or story details to this character before organizing it.");
+          const result = await options.organizeCharacter!(campaign, startingOrganizeRequest(loaded));
           return { ...result, name, current: profile, revision: loaded.revision };
         },
         async apply(profile, revision, result) {
