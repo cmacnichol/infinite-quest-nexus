@@ -1,6 +1,6 @@
-import { castAttachmentSchema, type CastAttachment, type CastCommand, type CastSourceRange } from "../../contracts/src/campaign-cast.js";
+import { castAttachmentSchema, castEffectiveAliases, normalizeCastAlias, type CastAttachment, type CastCharacter, type CastCommand, type CastSourceRange } from "../../contracts/src/campaign-cast.js";
 import type { CastDiscoverySource } from "../../contracts/src/campaign-cast-discovery.js";
-import { holdsForm } from "./campaign-cast-name-matching.js";
+import { holdsForm, matchedForm } from "./campaign-cast-name-matching.js";
 
 export type CastAttachmentEvent = { id: string; effective_turn_number: number; attachment?: CastAttachment | null | undefined;
   payload: readonly { command: CastCommand }[] };
@@ -50,6 +50,32 @@ export type CastLearnAlias = Extract<CastCommand, { kind: "learn_alias" }>;
 export function isConfirmationMarker(command: CastLearnAlias, event: readonly { command: CastCommand }[]): boolean {
   const quotes = event.flatMap((item) => item.command.kind === "mention" && item.command.characterId === command.characterId ? [item.command.evidence.quote] : []);
   return quotes.length > 0 && !quotes.some((quote) => holdsForm(quote, command.alias));
+}
+
+/** The command that makes a match a confirmed one. An Automatic match has none. */
+export function castMatchConfirmation(event: readonly { command: CastCommand }[]): CastLearnAlias | undefined {
+  return event.map((item) => item.command).find((command): command is CastLearnAlias => command.kind === "learn_alias");
+}
+
+/**
+ * The alias a confirmed match taught, while its character still holds it from that match's turn. An alias that was
+ * forgotten and taught again by another turn belongs to the other match.
+ */
+export function heldLearnedAlias(confirmation: CastLearnAlias | undefined, learner: Pick<CastCharacter, "learnedAliases"> | undefined): string | undefined {
+  return confirmation && learner?.learnedAliases?.find((entry) => entry.learnedFromTurn === confirmation.turnNumber
+    && normalizeCastAlias(entry.alias) === normalizeCastAlias(confirmation.alias))?.alias;
+}
+
+/** The form a match was made by: the form its confirmation taught, else the name in the quote. A merged character may have matched by its own names. */
+export function castMatchedName(quote: string, event: readonly { command: CastCommand }[], people: readonly CastCharacter[]): string {
+  const confirmation = castMatchConfirmation(event);
+  return confirmation && !isConfirmationMarker(confirmation, event) ? confirmation.alias
+    : matchedForm(quote, people.flatMap((person) => [person.name, ...castEffectiveAliases(person)]));
+}
+
+/** Merge choices depend on the character's seed, so a seed match cannot be undone before the merge is. */
+export function isMatchHeldByMerge(event: readonly { command: CastCommand }[], person: Pick<CastCharacter, "activeMerges">): boolean {
+  return Boolean(person.activeMerges?.length) && event.some((item) => item.command.kind === "seed_profile");
 }
 
 export function castRangesOverlap(a: CastAttachment["sourceRanges"][number], b: CastAttachment["sourceRanges"][number]): boolean {

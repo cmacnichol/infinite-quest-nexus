@@ -34,6 +34,7 @@ export interface CampaignCastWritePort {
   edit(scope: CastScope, id: string, request: EditCastCharacter): Promise<CastWriteResult>;
   current(scope: CastScope): Promise<CastSnapshot>;
   detail(scope: CastScope, id: string): Promise<CastDetail>;
+  matches(scope: CastScope, query: Partial<import("@infinite-quest/contracts").CastMatchQuery>): Promise<import("@infinite-quest/contracts").CastMatchPage>;
 }
 
 export class CampaignCastError extends Error {

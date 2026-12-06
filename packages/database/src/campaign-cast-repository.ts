@@ -7,10 +7,10 @@ import { castPromoteSchema, castPromoteResultSchema, type CastPromotionPreview }
 import { castMergeRequestSchema, castUnmergePreviewSchema, castUnmergeRequestSchema } from "../../contracts/src/campaign-cast-merge.js";
 import { castMergeAuthoredValue, castMergeNeedsUnavailableWriter, previewCastMerge } from "../../domain/src/campaign-cast-merge.js";
 import { editAuthoredCastProfileSchema, castFromWorldPreviewQuerySchema, castFromWorldSchema, type EditAuthoredCastProfile, type CastFromWorld, type CastFromWorldPreviewQuery, type CastFromWorldPreview } from "../../contracts/src/campaign-cast-authored.js";
-import { castEffectiveAliases, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
-import { isBlockedByNonCharacterRule, matchedForm } from "../../domain/src/campaign-cast-name-matching.js";
+import { castMatchQuerySchema, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
+import { isBlockedByNonCharacterRule } from "../../domain/src/campaign-cast-name-matching.js";
 import { buildCastDiscoverySource, supportsCastDraftFact, extractCastDraftFactSpan } from "../../domain/src/campaign-cast-discovery.js";
-import { castRangesOverlap, isConfirmationMarker, projectCastAttachments, type CastLearnAlias } from "../../domain/src/campaign-cast-attachments.js";
+import { castMatchConfirmation, castMatchedName, castRangesOverlap, heldLearnedAlias, isConfirmationMarker, isMatchHeldByMerge, projectCastAttachments } from "../../domain/src/campaign-cast-attachments.js";
 import { randomUUID } from "node:crypto";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
 import { castContextFictionFieldSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, POINT_OF_VIEW_SITUATION_VERSION, pointOfViewSituationSchema, type CastGenerationSnapshot, type PointOfViewSituation } from "../../contracts/src/campaign-cast-context.js";
@@ -18,7 +18,7 @@ import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { NON_CHARACTER_RULE_LIMIT, characterMatchingSettingSchema, characterTrackingSettingSchema, effectiveCharacterTrackingLevel, nonCharacterRuleRequestSchema, normalizeNonCharacterPhrase, resolveCharacterMatching, resolveCharacterTracking, type CharacterMatchingSetting, type CharacterTrackingSetting, type NonCharacterRuleList } from "../../contracts/src/campaign-character-settings.js";
 import { createCastReviewDecisionRepository } from "./campaign-cast-review-decision-repository.js";
 import { countCastReviewItems, readCastKnownNames, readCastReviewItems } from "./campaign-cast-review-read.js";
-import { readCampaignMatchingSettings } from "./campaign-cast-matching-repository.js";
+import { readCampaignMatchingSettings, readCastMatchPage, readCastMatchSources } from "./campaign-cast-matching-repository.js";
 import { readCastPhotos } from "./campaign-cast-photo-repository.js";
 import { createCastCandidateRepository } from "./campaign-cast-candidate-repository.js";
 import { z } from "zod";
@@ -659,11 +659,16 @@ async function cacheSnapshot(client: DatabaseClient, scope: CastScope, value: Ca
 
 /** Project current cast without taking locks or initializing state, for read-only review views. */
 export async function readCastSnapshotWithClient(client: DatabaseClient, scope: CastScope): Promise<CastSnapshot> {
+  return (await readCastProjection(client, scope)).snapshot;
+}
+
+/** The current cast and its journal, without a lock or a write. */
+async function readCastProjection(client: DatabaseClient, scope: CastScope) {
   const row = (await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
     FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
   if (!row) throw new CampaignCastError("cast_not_found");
   const campaign = campaignSchema.parse(row), state = await readState(client, scope);
-  return snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 });
+  return snapshotProjection(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 });
 }
 
 /** Lifecycle callers already own a transaction; never open a nested pool transaction. */
@@ -1564,8 +1569,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         // The Starting Character may undo a match, checked below against the target event.
         if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
         const target = (await client.query("SELECT attachment,payload FROM campaign_cast_events WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3", [eventId, scope.campaignId, scope.ownerUserId])).rows[0];
-        // Merge choices depend on the target's seed, so the merge must be undone first.
-        if (person.activeMerges?.length && target?.payload?.some((item: { command: { kind: string } }) => item.command.kind === "seed_profile")) throw new CampaignCastError("cast_merge_invalid");
+        if (target && isMatchHeldByMerge(target.payload, person)) throw new CampaignCastError("cast_merge_invalid");
         const historicalId = target?.attachment && castAttachmentSchema.parse(target.attachment).characterId;
         const historical = current.characters.find(item => item.id === historicalId);
         if (!historicalId || (historical?.mergedIntoCharacterId ?? historicalId) !== characterId) throw new CampaignCastError("cast_invalid_request");
@@ -1577,13 +1581,11 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         }
         // Undoing a confirmed match also forgets the alias it taught, unless that alias was forgotten since and taught again by another turn.
         const payload = z.array(storedCommandSchema).parse(target.payload);
-        const learn = payload.map(item => item.command).find((command): command is CastLearnAlias => command.kind === "learn_alias");
-        const taught = learn && historical?.learnedAliases?.some(entry => entry.learnedFromTurn === learn.turnNumber
-          && normalizeCastAlias(entry.alias) === normalizeCastAlias(learn.alias));
+        const taught = heldLearnedAlias(castMatchConfirmation(payload), historical);
         try {
           const receipt = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary,
             idempotencyKey: request.idempotencyKey, commands: [{ kind: "detach", characterId: historicalId, eventId },
-              ...(taught ? [{ kind: "forget_alias" as const, characterId: historicalId, alias: learn.alias }] : [])] }, hash, characterId);
+              ...(taught ? [{ kind: "forget_alias" as const, characterId: historicalId, alias: taught }] : [])] }, hash, characterId);
           // Reconstruct identity-only review from retained current source; the candidate is operational,
           // while the event and its receipt remain the durable undo authority.
           const attachment = castAttachmentSchema.parse(target.attachment);
@@ -1594,12 +1596,11 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
             const source = buildCastDiscoverySource({ scope, timelineRevision: state.timeline_revision, turnId: range.turnId,
               turnNumber: row.turn_number, narrationRevision: range.narrationRevision, narration: row.effective_narration });
             const quote = source.paragraphs.find((item) => item.id === range.paragraphId)?.text.slice(range.start, range.end);
-            // The passage returns under the form it was matched by. A merged character may have matched by its own names.
-            const names = [person, ...(historical && historical !== person ? [historical] : [])].flatMap(item => [item.name, ...castEffectiveAliases(item)]);
-            const form = (text: string) => learn && !isConfirmationMarker(learn, payload) ? learn.alias : matchedForm(text, names);
+            // The passage returns under the form it was matched by.
+            const matchedName = (text: string) => castMatchedName(text, payload, [person, ...(historical && historical !== person ? [historical] : [])]);
             if (quote) await client.query(`INSERT INTO campaign_cast_discovery_candidates(owner_user_id,campaign_id,job_id,chunk_ordinal,local_key,source,proposal,reason)
               VALUES($1,$2,NULL,0,$3,$4,$5,'detached_attachment') ON CONFLICT DO NOTHING`, [scope.ownerUserId, scope.campaignId,
-              `detach:${eventId}`, JSON.stringify(source), JSON.stringify({ localKey: `detach:${eventId}`, name: form(quote),
+              `detach:${eventId}`, JSON.stringify(source), JSON.stringify({ localKey: `detach:${eventId}`, name: matchedName(quote),
                 aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: range.paragraphId, quote }], observations: [] })]);
           }
           return { ...receipt.result!, detachedEventId: eventId };
@@ -1636,6 +1637,14 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const receipt = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey,
           commands: [{ kind: "forget_alias", characterId, alias: request.alias }] }, hash, characterId);
         return receipt.result!;
+      });
+    },
+    async matches(rawScope, rawQuery) {
+      const scope = castScopeSchema.parse(rawScope), query = castMatchQuerySchema.parse(rawQuery);
+      return withTransaction(pool, async (client) => {
+        await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        const { snapshot: current, journal } = await readCastProjection(client, scope);
+        return readCastMatchPage(client, scope, current, journal, query);
       });
     },
     async readNonCharacterRules(rawScope) {
@@ -1761,22 +1770,13 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const events = (await client.query("SELECT id,effective_turn_number,payload,receipt,attachment FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND effective_turn_number <= $3 ORDER BY sequence", [scope.campaignId, scope.ownerUserId, boundary.turnNumber])).rows.map((row) => eventSchema.parse(row));
         const attachmentProjection = projectCastAttachments(events, boundary.turnNumber);
         const autoMatches: CastDetail["autoMatches"] = [];
-        for (const attachment of attachmentProjection.active.filter((item) => (value.characters.find(person => person.id === item.characterId)?.mergedIntoCharacterId ?? item.characterId) === id)) {
-          let validSource = true;
-          for (const sourceRange of attachment.sourceRanges) {
-            const sourceRow = (await client.query(`SELECT correction_revision,effective_narration FROM effective_turn_narrations
-              WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3`, [sourceRange.turnId, scope.campaignId, scope.ownerUserId])).rows[0];
-            if (!sourceRow || sourceRow.correction_revision !== sourceRange.narrationRevision || sha256(sourceRow.effective_narration) !== sourceRange.sourceHash) validSource = false;
-          }
-          if (!validSource) continue;
-          const range = attachment.sourceRanges[0]!;
-          const row = (await client.query(`SELECT turn_number,correction_revision,effective_narration FROM effective_turn_narrations
-            WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3`, [range.turnId, scope.campaignId, scope.ownerUserId])).rows[0];
-          if (!row || row.correction_revision !== range.narrationRevision || sha256(row.effective_narration) !== range.sourceHash) continue;
-          const source = buildCastDiscoverySource({ scope, timelineRevision: boundary.timelineRevision, turnId: range.turnId, turnNumber: row.turn_number, narrationRevision: range.narrationRevision, narration: row.effective_narration });
-          const quote = source.paragraphs.find((item) => item.id === range.paragraphId)?.text.slice(range.start, range.end);
-          const confirmed = events.find(event => event.id === attachment.eventId)!.payload.some(item => item.command.kind === "learn_alias");
-          if (quote) autoMatches.push({ ...attachment, turnNumber: row.turn_number, quote, ...(confirmed ? { confirmed: true as const } : {}) });
+        const ownAttachments = attachmentProjection.active.filter((item) => (value.characters.find(person => person.id === item.characterId)?.mergedIntoCharacterId ?? item.characterId) === id);
+        const cite = await readCastMatchSources(client, scope, boundary.timelineRevision, ownAttachments);
+        for (const attachment of ownAttachments) {
+          const cited = cite(attachment);
+          if (!cited) continue;
+          const confirmed = castMatchConfirmation(events.find(event => event.id === attachment.eventId)!.payload) !== undefined;
+          autoMatches.push({ ...attachment, ...cited, ...(confirmed ? { confirmed: true as const } : {}) });
         }
         for (const event of events) for (const { command, characterId } of event.payload) {
           if (command.kind === "mention" && command.kindOfMention !== "lexical" && command.characterId === id && !attachmentProjection.detachedEventIds.has(event.id)) {

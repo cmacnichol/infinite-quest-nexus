@@ -6,6 +6,7 @@ import { castWorldChoicesSchema, castFromWorldPreviewQuerySchema, castFromWorldP
   type CastFromWorld, type CastFromWorldPreviewQuery, type EditAuthoredCastProfile } from "@infinite-quest/contracts";
 import { reviewCastDetailSchema, reviewCastDetailResultSchema, type ReviewCastDetail } from "@infinite-quest/contracts";
 import { detachCastAttachmentSchema, detachCastAttachmentResultSchema, forgetCastAliasSchema, type DetachCastAttachment, type ForgetCastAlias } from "@infinite-quest/contracts";
+import { castMatchPageSchema, castMatchQuerySchema, type CastMatchQuery } from "@infinite-quest/contracts";
 import { nonCharacterRuleListSchema, nonCharacterRuleRequestSchema, type NonCharacterRuleRequest } from "@infinite-quest/contracts";
 import { castRosterCharacterSchema, castScopeSchema, castListQuerySchema, createCastCharacterSchema, editCastCharacterSchema,
   castWriteResultSchema, castDetailSchema, type CastScope, type CastListQuery,
@@ -74,6 +75,9 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
     },
     async forgetAlias(scope: CastScope, characterId: string, input: ForgetCastAlias) {
       return castWriteResultSchema.parse(await repository.forgetAlias(castScopeSchema.parse(scope), characterId, forgetCastAliasSchema.parse(input)));
+    },
+    async matches(scope: CastScope, query: Partial<CastMatchQuery> = {}) {
+      return castMatchPageSchema.parse(await repository.matches(castScopeSchema.parse(scope), castMatchQuerySchema.parse(query)));
     },
     async nonCharacterRules(scope: CastScope) {
       return nonCharacterRuleListSchema.parse(await repository.readNonCharacterRules(castScopeSchema.parse(scope)));

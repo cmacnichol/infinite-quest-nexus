@@ -315,6 +315,15 @@ export const castDetailSchema = castWriteResultSchema.extend({ observationDecisi
   }).strict()), authoredHistory: z.array(z.object({ eventId: z.uuid(), seedEventId: z.uuid(), effectiveTurnNumber: ordinal,
     set: castAuthoredValuesSchema, reset: z.array(castAuthoredPathSchema).max(30) }).strict()).optional(),
   unresolvedCandidateIds: z.array(z.uuid()), editorDestination: z.string().nullable() });
+export const castMatchQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(50).default(20), cursor: z.uuid().optional() }).strict();
+/** Matches the user can undo, newest first. `revision`, `boundary` and `characterRevision` are the fences an undo needs. */
+export const castMatchPageSchema = z.object({ revision: ordinal, boundary: castBoundarySchema, nextCursor: z.uuid().nullable(),
+  matches: z.array(z.object({ eventId: z.uuid(), characterId: z.uuid(), characterName: name, characterRevision: ordinal,
+    kind: z.enum(["automatic", "confirmed"]), turnNumber: ordinal, quote: z.string(), matchedName: name,
+    /** The alias a confirmed match taught. An Automatic match never teaches one. */
+    learnedAlias: name.nullable() }).strict()).max(50) }).strict();
+export type CastMatchQuery = z.infer<typeof castMatchQuerySchema>;
+export type CastMatchPage = z.infer<typeof castMatchPageSchema>;
 export type CreateCastCharacter = z.infer<typeof createCastCharacterSchema>;
 export type EditCastCharacter = z.infer<typeof editCastCharacterSchema>;
 export type CastWriteResult = z.infer<typeof castWriteResultSchema>;
