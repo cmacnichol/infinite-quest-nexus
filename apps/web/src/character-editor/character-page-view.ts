@@ -1,3 +1,4 @@
+import { keepFocus } from "./keep-focus.js";
 import { castPointOfViewEligible, type CastCharacter } from "@infinite-quest/contracts";
 import { actionPolicy, type CHARACTER_ACTIONS, type CharacterAction } from "../../../../packages/client-core/src/characters/action-policy.js";
 import { characterCard } from "../../../../packages/client-core/src/characters/character-cards.js";
@@ -265,9 +266,10 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
 
   async function checkAgain() {
     if (pending) return;
+    const restoreFocus = keepFocus(root);
     syncDraft(); pending = true; render();
     const allowed = await lockAllows(); if (!current()) return;
-    finish(allowed && notice?.message === lockReason() ? null : notice);
+    finish(allowed && notice?.message === lockReason() ? null : notice); restoreFocus();
   }
 
   function askDiscard(): Promise<boolean> {

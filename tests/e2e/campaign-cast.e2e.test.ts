@@ -1231,6 +1231,24 @@ test("a generation on an open page disables Organize with AI and leaves its prop
   await expect(organize).toBeEnabled({ timeout: 7000 }); await expect(goals).toBeFocused();
 });
 
+test("a generation that starts and ends under the keyboard keeps the focus on the page", async ({ page }) => {
+  const api = await fixture(page, false, true, false, false, true); await open(page);
+  const dialog = page.locator("#campaignCastDialog"), lock = dialog.locator(".character-page-lock");
+  await dialog.getByRole("button", { name: "Mara", exact: true }).click();
+  const more = dialog.getByRole("button", { name: "More actions", exact: true }), menu = dialog.getByRole("menu", { name: "More actions", exact: true });
+  await more.click(); api.setLock(true); await expect(lock).toBeVisible({ timeout: 7000 });
+  await expect(menu).toBeVisible(); await expect(more).toBeFocused();
+  await page.keyboard.press("Escape"); await expect(menu).toHaveCount(0); await expect(dialog).toBeVisible(); await expect(more).toBeFocused();
+  await lock.getByRole("button", { name: "Check again", exact: true }).focus(); api.setLock(false); await expect(lock).toHaveCount(0, { timeout: 7000 });
+  await expect(dialog.locator(".character-page h1")).toBeFocused();
+  const identity = dialog.locator('.character-page-section[data-section="Identity"]');
+  await identity.getByRole("button", { name: "Edit", exact: true }).click();
+  const role = identity.locator('[data-path="story.role"]').getByRole("textbox"); await role.fill("Harbor scout");
+  await role.evaluate((input: HTMLInputElement) => input.setSelectionRange(0, 6)); api.setLock(true); await expect(lock).toBeVisible({ timeout: 7000 });
+  await expect(role).toBeFocused(); await page.keyboard.type("Marsh"); await expect(role).toHaveValue("Marsh scout");
+  api.setLock(false); await expect(lock).toHaveCount(0, { timeout: 7000 }); await page.keyboard.type("land"); await expect(role).toHaveValue("Marshland scout");
+});
+
 for (const surface of ["Story", "Nexus"]) test(`${surface} Add character asks before it drops a typed name`, async ({ page }, info) => {
   const api = await fixture(page); if (surface === "Story") await open(page); else await openNexusCampaignCharacters(page);
   const dialog = page.locator("#campaignCastDialog"), question = dialog.getByRole("alertdialog", { name: "Discard the new name?", exact: true });

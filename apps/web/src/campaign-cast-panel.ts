@@ -1,6 +1,7 @@
 import { castActivityText, campaignSubject, castComparisonFieldLabel, characterFilterChips, GENERATION_LOCK_REASON as GENERATION_LOCK, presetField, retractionRequest, sectionRequest, sectionRequests, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
 import { renderCastRoster } from "./character-editor/cast-roster-view.js";
 import { isGenerationRefusal, mountCharacterPage, type CharacterPageHandle } from "./character-editor/character-page-view.js";
+import { keepFocus } from "./character-editor/keep-focus.js";
 import { renderObservationReview } from "./character-editor/observation-review.js";
 import { createStoryDraftReview } from "./character-editor/story-draft.js";
 import { canOrganize, organizeProfileAction } from "./character-editor/profile-organize.js";
@@ -492,6 +493,15 @@ export function createLegacyCastPanel(options: {
     if (answer.saved) options.onMatchingChanged?.(id, value);
     if (campaign === id) drawMatchingNotice(answer.saved ? `Saved: ${characterMatchingLabel(value)}. You can change this in the campaign settings.` : "", value);
   }
+  /** Leaves the list for a screen that adds someone; true when it may be drawn. The list goes first, so a search that is still waiting cannot run and take the screen away. */
+  async function leaveListToAdd(title: string): Promise<boolean> {
+    rosterVisible = false; const token = ++epoch; shell(title); dialog.append(button("Back to characters", () => { void loadRoster(); }));
+    const line = status("Loading…"); focusTitle();
+    await syncLock();
+    if (!current(token)) return false;
+    if (locked()) { line.textContent = GENERATION_LOCK; return false; }
+    line.remove(); return true;
+  }
   function renderRoster() {
     const activeSearch = dialog.querySelector<HTMLInputElement>("#cast-search");
     const selection = activeSearch && document.activeElement === activeSearch
@@ -515,10 +525,7 @@ export function createLegacyCastPanel(options: {
     const secondaryActions: HTMLElement[] = [button("Matched automatically", loadMatches)];
     if (list?.capabilities.castPresets && options.api.worldChoices && options.api.fromWorldPreview && options.api.fromWorld) {
       secondaryActions.push(button("Add from world", async () => {
-        // The list goes first, so a search that is still waiting cannot run and take this screen away.
-        rosterVisible = false; const token = ++epoch; shell("Add from world"); dialog.append(button("Back to characters", () => void loadRoster()));
-        await syncLock(); if (!current(token)) return;
-        if (locked()) { status(GENERATION_LOCK); return; }
+        if (!await leaveListToAdd("Add from world")) return;
         const host = node("section"); dialog.append(host);
         await renderWorldCastPicker(host, { worldChoices: options.api.worldChoices!, fromWorldPreview: options.api.fromWorldPreview!, fromWorld: options.api.fromWorld! },
           campaign, syncLock, id => void openDetail(id));
@@ -530,12 +537,13 @@ export function createLegacyCastPanel(options: {
     const counts = attention && Object.values(attention).every(value => value !== null) ? Object.values(attention).reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
     rosterView = renderCastRoster(host, { characters: list!.characters, attention: Object.fromEntries((list!.attention ?? []).map(item => [item.characterId, { review: item.review, conflict: item.conflict, ...(item.reviewCount === undefined ? {} : { reviewCount: item.reviewCount }), ...(item.conflictCount === undefined ? {} : { conflictCount: item.conflictCount }) }])),
       tracking: discovery, attentionTotal: counts, filters, filter, query, secondaryActions, tools: [tools], alerts, cards: { context: characterContext() },
-      canAdd: enabled && (options.campaignPage || !locked()),
+      // The list does not read the server's lock again, so only the host's own lock turns Add off. The click reads the lock.
+      canAdd: enabled && !options.generationActive(),
       addDisabledReason: !enabled ? EDITING_OFF_REASON : GENERATION_LOCK,
       onInput(typed) { epoch++; query = typed; },
       onQuery(nextQuery, nextFilter) { query = nextQuery; filter = nextFilter; workspace.setQuery(query, filter); void loadRoster(undefined, undefined, true); },
       onOpen(id) { void openDetail(id); }, onAttention() { void loadAttention(); },
-      onAdd() { void (async () => { const token = epoch; if (options.checkLock) await syncLock(); if (!current(token) || locked()) return; renderAddForm(); })(); }
+      onAdd() { void leaveListToAdd("Add character").then(open => { if (open) renderAddForm(); }); }
     });
     const search = host.querySelector<HTMLInputElement>('input[type="search"]')!; search.id = "cast-search"; search.maxLength = 200;
     if (selection) {
@@ -555,25 +563,35 @@ export function createLegacyCastPanel(options: {
     const save = node("button", "Save character"); save.type = "submit"; save.id = "cast-save"; save.className = "primary"; save.disabled = true;
     let busy = false;
     const show = () => { save.disabled = busy || !input.value.trim(); input.readOnly = busy; };
-    input.addEventListener("input", () => {
+    /** Shows whether the name is taken, and returns it. */
+    const checkName = () => {
       const name = normalizeCastAlias(input.value);
-      const taken = name && (list?.characters ?? []).some(person => [person.name, ...person.aliases].some(value => normalizeCastAlias(value) === name));
-      warning.textContent = taken ? "A character with this name already exists. You can still save." : "";
-      show();
-    });
+      const taken = Boolean(name) && (list?.characters ?? []).some(person => [person.name, ...person.aliases].some(value => normalizeCastAlias(value) === name));
+      warning.textContent = taken ? "A character with this name already exists. You can still save." : ""; return taken;
+    };
+    input.addEventListener("input", () => { checkName(); show(); });
+    /** The list that a search left unread when the form opened. Save waits for it, and reads again after a failure. */
+    let reading: Promise<List> | null = null;
+    const readList = () => reading ??= options.api.list(campaign).then(latest => { if (current(token)) { list = latest; checkName(); } return latest; }).finally(() => { reading = null; });
+    if (!list) readList().catch(() => { /* Save reads it again and reports the problem. */ });
     entry.append(node("p", "Only a name is required. Add details on the character's page."), label, warning, problem, save);
     entry.addEventListener("submit", event => { event.preventDefault(); void submit(); });
     host.append(button("Back to characters", () => requestNavigation(() => { void loadRoster(); })), entry); input.focus({ preventScroll: true });
     guardForm(host, () => Boolean(input.value.trim()), "Discard the new name?");
     async function submit() {
       const name = input.value.trim();
-      if (!name || busy || !list) return;
+      if (!name || busy) return;
       let created: string | null = null;
       busy = true; writes++; show(); problem.textContent = "";
       try {
         if (!await syncLock()) { if (current(token)) problem.textContent = GENERATION_LOCK; return; }
         if (!current(token)) return;
-        const fence = { expectedCastRevision: list.revision, expectedBoundary: list.boundary };
+        if (!list) {
+          await readList();
+          // The name could not be checked while it was typed, so a taken one is shown before it is saved.
+          if (!current(token) || checkName()) return;
+        }
+        const { revision, boundary } = list!, fence = { expectedCastRevision: revision, expectedBoundary: boundary };
         const result = await options.api.create(campaign, { ...fence, idempotencyKey: operationKey("create", [name, fence]), name, aliases: [], profile: {} });
         if (!current(token)) return;
         operationKeys.clear(); created = result.character.id;
@@ -754,12 +772,13 @@ export function createLegacyCastPanel(options: {
     }
     async function toggle(key: "pinned" | "ignored") {
       if (!subject.detail || writes > 0) return;
-      if (await readLock()) { if (stillCurrent()) page?.update(subject, pageContext()); return; }
+      if (await readLock()) { if (stillCurrent()) pushLock?.(); return; }
       if (!stillCurrent()) return;
       const planned = sectionRequest(subject, [{ kind: "toggle", key, value: !subject.detail.character[key] }], pageContext(), crypto.randomUUID());
       if (!planned.ok) { feedback.textContent = planned.reason; return; }
       try { const result = await write(planned.request); if (stillCurrent()) page?.update(result.subject, pageContext()); }
-      catch (error) { if (stillCurrent()) feedback.textContent = (error as { statusCode?: number }).statusCode === 409 ? "This character changed. Review the latest values and try again." : message(error); }
+      // The page itself shows a refusal for a generation.
+      catch (error) { if (stillCurrent() && !isGenerationRefusal(error)) feedback.textContent = (error as { statusCode?: number }).statusCode === 409 ? "This character changed. Review the latest values and try again." : message(error); }
     }
     function onAction(action: (typeof CHARACTER_ACTIONS)[number]) {
       const current = subject.detail;
@@ -830,7 +849,14 @@ export function createLegacyCastPanel(options: {
       if (rosterVisible && dialog.open) focusTitle();
     }
     const matchButtons: HTMLButtonElement[] = [];
-    const refreshMatches = () => { for (const item of matchButtons) item.disabled = !enabled || locked(); };
+    const mergeButtons: { item: HTMLButtonElement; canUndo: boolean }[] = [];
+    let refreshFacts: ((editable: boolean) => void) | null = null;
+    /** The match rows, Undo merge and the facts under Sources follow the generation lock. */
+    const refreshRows = () => {
+      for (const item of matchButtons) item.disabled = !enabled || locked();
+      for (const { item, canUndo } of mergeButtons) item.disabled = locked() || !canUndo;
+      refreshFacts?.(enabled && !locked());
+    };
     /** Re-renders an open Draft from story region, so its controls follow the generation lock. */
     let refreshDraft: (() => void) | null = null;
     /** Draft from story: preview story suggestions for blank fields, then save the chosen ones with their evidence fences. */
@@ -886,7 +912,7 @@ export function createLegacyCastPanel(options: {
           note = "Saved the selected suggestions.";
         } catch (error) {
           const problem = error as { statusCode?: number; domainCode?: string };
-          note = problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 ? "This character changed. Run Draft from story again." : message(error);
+          note = isGenerationRefusal(error) ? GENERATION_LOCK : problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 ? "This character changed. Run Draft from story again." : message(error);
           // A rejected save leaves the shown character stale; read it again so the next draft is fenced to the latest.
           if (problem?.statusCode === 409 && stillCurrent()) {
             try { if (await reread(stillCurrent)) page?.update(subject, pageContext()); } catch { /* The next draft reports the problem. */ }
@@ -922,30 +948,29 @@ export function createLegacyCastPanel(options: {
     /** Each header action's region shows right under the page header rather than at the end of the dialog. */
     const tools = [renderDraftFromStory(), renderOrganize()].filter(item => item !== null);
     const headerActions = tools.map(item => item.action), headerRegions = tools.map(item => item.region);
-    /** The page's lock re-read (Check again, Save) also refreshes Organize with AI, Draft from story's controls and the match rows. */
-    const checkPageLock = async () => { const held = await readLock(); organizer?.setLocked(held); refreshDraft?.(); refreshMatches(); return held; };
+    /** The page's lock re-read (Check again, Save) also refreshes Organize with AI, Draft from story's controls and the rows below the page. */
+    const checkPageLock = async () => { const held = await readLock(); organizer?.setLocked(held); refreshDraft?.(); refreshRows(); return held; };
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: checkPageLock, onAction,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
       ...(headerActions.length ? { headerActions, headerRegions } : {}),
       async reload() { refreshes++; await reread(); return { subject }; },
       ...(retraction ? { retraction } : {}), ...(learnedAliases ? { learnedAliases } : {}) });
     pushLock = () => {
-      const active = document.activeElement as HTMLElement | null;
-      page?.update(subject, pageContext()); refreshDraft?.(); refreshMatches();
-      // The organizer's proposal is moved into the new drawing, which takes the focus away from it.
-      if (active?.isConnected && active !== document.activeElement && host.contains(active)) active.focus({ preventScroll: true });
+      const restoreFocus = keepFocus(dialog);
+      page?.update(subject, pageContext()); refreshDraft?.(); refreshRows(); restoreFocus();
     };
     if (startingOnly || !detail) return;
     if (lifecycleAvailable) for (const merge of detail.character.activeMerges ?? []) {
-      dialog.append(node("p", "Merged from " + merge.sourceName), button("Undo merge", () => launch("unmerge", detail, merge.mergeEventId), locked() || !merge.canUndo));
+      const item = button("Undo merge", () => launch("unmerge", detail, merge.mergeEventId));
+      mergeButtons.push({ item, canUndo: merge.canUndo }); dialog.append(node("p", "Merged from " + merge.sourceName), item);
     }
     for (const match of detail.autoMatches) {
       const row = node("section"); row.append(node("p", `${match.confirmed ? "Confirmed by you" : match.basis === "unique_world_name" ? "Unique world name" : "Unique campaign name"} · turn ${match.turnNumber}: “${match.quote}”`));
       const undo = button("Not this person", () => requestNavigation(() => { void undoMatch(match.eventId); }));
       matchButtons.push(undo); row.append(undo); dialog.append(row);
     }
-    refreshMatches();
-    if (!options.campaignPage) renderEvidence(detail, capabilities, token, back);
+    refreshRows();
+    if (!options.campaignPage) refreshFacts = renderEvidence(detail, capabilities, token, back);
   }
   function fieldLabel(path: string) { return fields.find(([field]) => field === path)?.[1] ?? castComparisonFieldLabel(path); }
   function renderEvidence(detail: CastDetail, capabilities: List["capabilities"] | undefined, token: number, back: PageBack) {
@@ -961,7 +986,7 @@ export function createLegacyCastPanel(options: {
       } else row.append(node("span", evidence.kind === "user" ? ` — Your edit at turn ${evidence.effectiveTurnNumber}` : " — World source"));
       details.append(row);
     }
-    renderObservationReview({ document, container: details, detail,
+    const refreshFacts = renderObservationReview({ document, container: details, detail,
       supported: Boolean(capabilities?.castObservationDecisions),
       editing: () => enabled && !locked() && !page?.dirty() && writes === 0, current: () => dialog.open && current(token),
       lock: syncLock,
@@ -975,6 +1000,7 @@ export function createLegacyCastPanel(options: {
     }
     if (detail.unresolvedCandidateIds.length) details.append(node("p", `${detail.unresolvedCandidateIds.length} identity decisions pending.`));
     dialog.append(details);
+    return refreshFacts;
   }
   function message(error: unknown) { return error instanceof Error ? error.message : "The request failed. Please try again."; }
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); const keep = dialog.querySelector<HTMLButtonElement>("[data-keep-editing]"); if (keep) keep.click(); else requestClose(); });

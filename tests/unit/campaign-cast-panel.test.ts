@@ -731,14 +731,21 @@ describe("the generation lock on an open page", () => {
     vi.useFakeTimers();
     const server = { active: false }, checkLock = vi.fn(async () => server.active);
     const organizeCharacter = vi.fn(async () => ({ candidate: profileOf("Iven Ash", "Ranger").profile.profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }));
-    const view = setup(api([starting(), person(MARA, "Mara Vell", { profile: { "story.role": "Guard" } })], overrides, capabilities), { checkLock, organizeCharacter, saveProfile: vi.fn(), ...options });
+    // Linkedom has no focus or text selection of its own. As in a browser, a removed element does not keep the focus.
+    const focus = { on: null as HTMLElement | null, selection: [] as unknown[] };
+    const view = setup(api([starting(), person(MARA, "Mara Vell", { profile: { "story.role": "Guard" } })], overrides, capabilities), { checkLock, organizeCharacter, saveProfile: vi.fn(), ...options }, undefined, window => {
+      const prototype = window.HTMLElement.prototype as HTMLElement & { setSelectionRange(...range: unknown[]): void };
+      prototype.focus = function () { if (!(this as unknown as HTMLButtonElement).disabled) focus.on = this; };
+      prototype.setSelectionRange = (...range) => { focus.selection = range; };
+      Object.defineProperty(window.document, "activeElement", { configurable: true, get: () => focus.on?.isConnected ? focus.on : window.document.body });
+    });
     const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
     const organize = () => view.find("Organize with AI") as HTMLButtonElement, region = () => view.dialog.querySelector(".cast-organize")!;
     const locked = () => view.dialog.querySelector(".character-page-lock") !== null, drawn = () => view.dialog.querySelector(".character-page");
     const role = () => view.dialog.querySelector<HTMLInputElement>('[data-path="story.role"] input, [data-path="story.role"] textarea')!;
     /** Makes the next lock read wait for its answer. */
     const slowRead = () => { let answer!: (active: boolean) => void; checkLock.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; })); return (active: boolean) => answer(active); };
-    return { ...view, server, checkLock, organizeCharacter, tick, poll: () => tick(2000), organize, region, locked, drawn, role, slowRead };
+    return { ...view, focus, server, checkLock, organizeCharacter, tick, poll: () => tick(2000), organize, region, locked, drawn, role, slowRead };
   }
 
   it.each([true, false])("Organize with AI is disabled when the page opens during a generation (campaignPage %s)", async campaignPage => {
@@ -875,8 +882,104 @@ describe("the generation lock on an open page", () => {
     expect(page?.querySelector("h1")?.textContent).toBe("Iven Ash");
     answer(true); await view.tick();
     expect(view.drawn()).toBe(page); expect(view.locked()).toBe(false);
-    // The old answer was not kept for the list either.
-    view.click("Back to characters"); await view.tick(); expect((view.find("Add character") as HTMLButtonElement).disabled).toBe(false);
+    view.panel.dispose();
+  });
+
+  it("a lock change keeps the focus, the selection and the text of an input in an open section", async () => {
+    const view = lockPage();
+    await view.panel.open(MARA); await view.tick(); view.editSection("Identity");
+    const input = view.type("story.role", "Captain"); Object.assign(input, { selectionStart: 2, selectionEnd: 5, selectionDirection: "backward" }); input.focus();
+    for (const active of [true, false]) {
+      view.focus.selection = []; view.server.active = active; await view.poll(); expect(view.locked()).toBe(active);
+      expect(view.role()).not.toBe(input); expect(view.focus.on).toBe(view.role()); expect(view.role().value).toBe("Captain"); expect(view.focus.selection).toEqual([2, 5, "backward"]);
+      Object.assign(view.role(), { selectionStart: 2, selectionEnd: 5, selectionDirection: "backward" });
+    }
+    view.panel.dispose();
+  });
+
+  it("a lock change under an open menu leaves the focus at the menu, and Escape closes only the menu", async () => {
+    const view = lockPage();
+    await view.panel.open(MARA); await view.tick(); view.click("More actions");
+    const items = () => [...view.dialog.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]; expect(view.focus.on).toBe(items()[0]);
+    view.server.active = true; await view.poll();
+    // Every action is off during a generation, so the menu's button has the focus.
+    expect(items().length).toBeGreaterThan(0); expect(view.focus.on?.textContent).toBe("More actions");
+    const escape = Object.assign(new view.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }); view.focus.on!.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true); expect(items()).toHaveLength(0); expect(view.dialog.hasAttribute("open")).toBe(true); expect(view.focus.on?.textContent).toBe("More actions");
+    view.panel.dispose();
+  });
+
+  it.each(["poll", "click"] as const)("when the lock clears by a %s, the focus on Check again moves to the page's heading", async how => {
+    const view = lockPage(); view.server.active = true;
+    await view.panel.open(MARA); await view.tick(); view.find("Check again")!.focus();
+    if (how === "click") { view.click("Check again"); await view.tick(); expect(view.focus.on).toBe(view.find("Check again")); expect(view.locked()).toBe(true); }
+    view.server.active = false; if (how === "click") { view.click("Check again"); await view.tick(); } else await view.poll();
+    expect(view.locked()).toBe(false); expect(view.focus.on).toBe(view.dialog.querySelector(".character-page h1"));
+    view.panel.dispose();
+  });
+
+  it("a section's button that goes off hands the focus to the section's heading", async () => {
+    const view = lockPage();
+    await view.panel.open(MARA); await view.tick(); [...view.dialog.querySelectorAll<HTMLButtonElement>('[data-section="Story"] button')].find(item => item.textContent === "Edit")!.focus();
+    view.server.active = true; await view.poll();
+    expect(view.focus.on?.textContent).toBe("Story"); expect(view.focus.on?.tagName).toBe("H2"); expect(view.focus.on?.isConnected).toBe(true);
+    view.server.active = false; await view.poll(); expect(view.focus.on?.textContent).toBe("Story"); expect(view.focus.on?.isConnected).toBe(true);
+    view.panel.dispose();
+  });
+
+  it("a lock change does not take the focus from outside the page", async () => {
+    const view = lockPage();
+    await view.panel.open(MARA); await view.tick();
+    for (const target of [view.find("Close")!, null]) { view.focus.on = target; view.server.active = !view.server.active; await view.poll(); expect(view.locked()).toBe(view.server.active); expect(view.focus.on).toBe(target); }
+    view.panel.dispose();
+  });
+
+  it("Draft from story keeps the focus in its direction", async () => {
+    const mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
+    const view = lockPage({}, undefined, { draftPreview: vi.fn(), detail: async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }) });
+    await view.panel.open(MARA); await view.tick(); view.dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-story-draft']")!.click();
+    const fact = () => view.dialog.querySelector<HTMLTextAreaElement>("#story-draft-direction")!; fact().focus(); const before = fact();
+    view.server.active = true; await view.poll();
+    // The direction is off during a generation; the focus stays on the page.
+    expect(fact()).not.toBe(before); expect(view.focus.on?.isConnected).toBe(true); expect(view.dialog.querySelector(".character-page")!.contains(view.focus.on)).toBe(true);
+    view.panel.dispose();
+  });
+
+  it("Undo merge, Retract fact and Restore fact follow the lock", async () => {
+    const turn = { kind: "turn", turnNumber: 1, quote: "A guard.", invalidated: false }, observation = (id: string) => ({ id, field: "story.role", mode: "observation", value: "Guard", evidence: turn });
+    const mara = person(MARA, "Mara", { origin: { kind: "discovered" }, activeMerges: [{ mergeEventId: "m1", sourceCharacterId: SERA, sourceName: "Sera", canUndo: true }, { mergeEventId: "m2", sourceCharacterId: IVEN, sourceName: "Old", canUndo: false }] });
+    const capabilities = { castEditing: true, castLifecycle: 1, castObservationDecisions: true };
+    const view = lockPage({}, capabilities, { lifecycle: {}, detail: async () => detailOf(mara, capabilities, { observations: [observation("a"), observation("b")],
+      observationDecisionStatus: [{ observationId: "a", state: "active" }, { observationId: "b", state: "retracted", retractionEventId: "r" }] }) });
+    const off = () => ["Undo merge", "Retract fact", "Restore fact"].flatMap(text => view.buttons().filter(item => item.textContent === text).map(item => item.disabled));
+    view.server.active = true; await view.panel.open(MARA); await view.tick(); expect(off()).toEqual([true, true, true, true]);
+    view.server.active = false; await view.poll(); expect(off()).toEqual([false, true, false, false]);
+    // An edit in progress does not decide what the lock change turns on.
+    view.server.active = true; await view.poll(); expect(off()).toEqual([true, true, true, true]);
+    view.server.active = false; view.click("Check again"); await view.tick(); expect(off()).toEqual([false, true, false, false]);
+    view.editSection("Identity"); view.type("story.role", "Captain"); view.server.active = true; await view.poll(); view.server.active = false; await view.poll();
+    expect(off()).toEqual([false, true, false, false]);
+    view.panel.dispose();
+  });
+
+  it.each(["Pin", "Ignore"])("%s refused for a generation shows only the lock", async action => {
+    const view = lockPage({}, undefined, { edit: vi.fn(async () => { throw refusedFor("cast_generation_active"); }) });
+    await view.panel.open(MARA); await view.tick(); if (action === "Ignore") view.click("More actions"); view.click(action); await view.tick();
+    expect(view.locked()).toBe(true); expect(view.dialog.textContent).not.toContain("This character changed");
+    view.panel.dispose();
+  });
+
+  it("Draft from story refused for a generation shows the lock, and drops it when the lock clears", async () => {
+    const mara = person(MARA, "Mara", { origin: { kind: "discovered" } }), evidence = { evidenceId: "e", turnNumber: 1, quote: "A guard." };
+    const draftPreview = vi.fn(async () => ({ boundary, characterRevision: 1, proposals: [{ path: "story.role", value: "Guard", evidenceIds: ["e"], draftEvidenceFence: { path: "story.role", value: "Guard", evidence: [evidence] } }], evidence: [evidence], omitted: [] }));
+    const edit = vi.fn(async () => { throw refusedFor("cast_generation_active"); });
+    const view = lockPage({}, undefined, { draftPreview, edit, detail: async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }) });
+    await view.panel.open(MARA); await view.tick(); view.dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-story-draft']")!.click();
+    view.dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click(); await view.tick();
+    view.click("Apply selected suggestions"); await view.tick(); expect(edit).toHaveBeenCalledTimes(1);
+    const region = () => view.dialog.querySelector(".cast-story-draft")!.textContent;
+    expect(view.locked()).toBe(true); expect(region()).toContain(LOCK); expect(region()).not.toContain("This character changed");
+    await view.poll(); expect(view.locked()).toBe(false); expect(region()).not.toContain(LOCK);
     view.panel.dispose();
   });
 
@@ -945,6 +1048,67 @@ describe("the Add form", () => {
   });
 });
 
+describe("Add character during a search", () => {
+  function searching(options: Record<string, unknown> = {}) {
+    vi.useFakeTimers();
+    const created = person(SERA, "Sera"), answer = { revision: 4, boundary, capabilities: { castEditing: true }, characters: [person(MARA, "Mara")], nextCursor: null };
+    const list = vi.fn(async (_campaign: string, _input?: unknown): Promise<typeof answer> => answer), create = vi.fn(async () => ({ revision: 5, boundary, character: created }));
+    const view = setup(api([], { list, create, detail: async () => detailOf(created) }), options), tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+    const typeSearch = (value: string) => { const search = view.dialog.querySelector<HTMLInputElement>("#cast-search")!; search.value = value; search.dispatchEvent(new view.window.Event("input")); };
+    const input = () => view.dialog.querySelector<HTMLInputElement>("#cast-name")!;
+    const typeName = (value: string) => { input().value = value; input().dispatchEvent(new view.window.Event("input")); };
+    const save = async () => { view.dialog.querySelector("form")!.dispatchEvent(new view.window.Event("submit", { cancelable: true })); await tick(); };
+    /** Opens Add character while the search's own answer is still out. */
+    const addWhileLoading = async () => { await view.panel.open(); typeSearch("mar"); list.mockImplementationOnce(() => new Promise(() => {})); await tick(250); expect(list).toHaveBeenCalledTimes(2); view.click("Add character"); await tick(); };
+    const opened = () => view.dialog.querySelector(".character-page h1")?.textContent;
+    return { ...view, list, create, tick, typeSearch, input, typeName, save, addWhileLoading, opened };
+  }
+
+  it("saves, and warns about a name that is taken", async () => {
+    const view = searching(); await view.addWhileLoading();
+    view.typeName("Mara"); expect(view.dialog.textContent).toContain("A character with this name already exists.");
+    view.typeName("Sera"); expect(view.dialog.textContent).not.toContain("already exists"); await view.save();
+    expect(view.create).toHaveBeenCalledWith("campaign", expect.objectContaining({ name: "Sera", expectedCastRevision: 4 })); expect(view.opened()).toBe("Sera");
+    view.panel.dispose();
+  });
+
+  it("warns once about a taken name when the cast is only read by Save", async () => {
+    const view = searching(); let answer!: () => void; const ready = await view.list("campaign"); view.list.mockClear();
+    await view.panel.open(); view.typeSearch("mar"); view.list.mockImplementationOnce(() => new Promise(() => {})); await view.tick(250);
+    view.list.mockImplementationOnce(() => new Promise(resolve => { answer = () => resolve(ready); })); view.click("Add character"); await view.tick();
+    view.typeName("Mara"); await view.save(); expect(view.create).not.toHaveBeenCalled(); expect(view.list).toHaveBeenCalledTimes(3);
+    answer(); await view.tick(); expect(view.create).not.toHaveBeenCalled(); expect(view.dialog.textContent).toContain("A character with this name already exists. You can still save.");
+    await view.save(); expect(view.create).toHaveBeenCalledTimes(1); expect(view.opened()).toBe("Sera");
+    view.panel.dispose();
+  });
+
+  it("shows why Save failed when the cast cannot be read, and reads it again on the next Save", async () => {
+    const view = searching(); await view.panel.open(); view.typeSearch("mar"); view.list.mockImplementationOnce(() => new Promise(() => {})); await view.tick(250);
+    view.list.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline")); view.click("Add character"); await view.tick();
+    view.typeName("Sera"); await view.save();
+    expect(view.dialog.querySelector(".cast-add [role=alert]")?.textContent).toBe("offline"); expect(view.create).not.toHaveBeenCalled(); expect(view.input().value).toBe("Sera"); expect(view.input().readOnly).toBe(false);
+    await view.save(); expect(view.create).toHaveBeenCalledTimes(1); expect(view.opened()).toBe("Sera");
+    view.panel.dispose();
+  });
+
+  it("opens when the search delay ends during a slow lock read, and keeps the search text", async () => {
+    const view = searching({ checkLock: () => new Promise(resolve => setTimeout(() => resolve(false), 1000)) });
+    await view.panel.open(); view.typeSearch("mar"); view.click("Add character"); await view.tick(500);
+    expect(view.dialog.querySelector('#cast-title')?.textContent).toBe("Add character"); expect(view.dialog.querySelector('[role="status"]')?.textContent).toBe("Loading…"); expect(view.list).toHaveBeenCalledTimes(1);
+    await view.tick(500); expect(view.input()).not.toBeNull(); expect(view.list).toHaveBeenCalledTimes(1);
+    view.click("Back to characters"); await view.tick(); expect(view.list).toHaveBeenLastCalledWith("campaign", { query: "mar", filter: "all" });
+    view.panel.dispose();
+  });
+
+  it.each([true, false])("says why it does not open during a generation, and can be opened afterwards (campaignPage %s)", async campaignPage => {
+    let active = true; const view = searching({ campaignPage, checkLock: async () => active });
+    await view.panel.open(); view.click("Add character"); await view.tick();
+    expect(view.input()).toBeNull(); expect(view.dialog.textContent).toContain("Finish or resolve the current generation before editing characters.");
+    active = false; view.click("Back to characters"); await view.tick(); view.click("Add character"); await view.tick(); expect(view.input()).not.toBeNull();
+    view.panel.dispose();
+  });
+});
+
 describe("text typed just before leaving the list", () => {
   function searching(options: Record<string, unknown> = {}, nextCursor: string | null = null) {
     const people = [person(MARA, "Mara"), person(SERA, "Dana")];
@@ -958,7 +1122,9 @@ describe("text typed just before leaving the list", () => {
   it.each([0, 1000])("is still there after Add from world (lock read of %i ms)", async delay => {
     vi.useFakeTimers();
     const view = searching({ checkLock: () => new Promise(resolve => setTimeout(() => resolve(false), delay)) });
-    await view.panel.open(); view.typeSearch("dan"); view.click("Add from world"); await vi.advanceTimersByTimeAsync(1500);
+    await view.panel.open(); view.typeSearch("dan"); const title = vi.fn(); view.window.HTMLElement.prototype.focus = function () { title(this.id); };
+    view.click("Add from world"); expect(view.dialog.querySelector('[role="status"]')?.textContent).toBe("Loading…"); expect(title).toHaveBeenLastCalledWith("cast-title");
+    await vi.advanceTimersByTimeAsync(1500); expect(view.dialog.textContent).not.toContain("Loading…");
     expect(view.dialog.querySelector("#cast-title")?.textContent).toBe("Add from world");
     view.click("Back to characters"); await vi.advanceTimersByTimeAsync(0);
     expect(view.search().value).toBe("dan"); expect(view.list).toHaveBeenLastCalledWith("campaign", { query: "dan", filter: "all" });
