@@ -2984,65 +2984,17 @@ it("keeps organized campaign proposals unavailable while generation is locked or
   expect(apply.disabled).toBe(true);
   expect(controller.setLocked).toHaveBeenCalledWith(true);
 });
-it("refreshes campaign lock after organizing and retains an open review through conflict", async () => {
-  const controller = { draft: { conflict: true }, setLocked: vi.fn() };
-  const refresh = vi.fn(async () => {});
-  const controls = vi.fn();
-  const review = vi.fn();
+it("leaves campaign characters to the Characters workspace: the dialog's organizer does nothing outside the world editor", async () => {
+  const organize = vi.fn(), controls = vi.fn();
   const { organizeCharacterProfile } = managementFunctions<{ organizeCharacterProfile: () => Promise<void> }>(["organizeCharacterProfile"], {
     worldAuthorBusy: false, worldCharacterEditor: null, characterModalBusy: false,
-    characterFromForm: () => ({ name: "Mira" }), selectedCampaign: { id: "campaign" }, selectedWorld: null,
-    campaignCharacterProfileRevision: 2, campaignCharacterController: controller, campaignCharacterLocked: false,
-    elements: { characterDialog: { open: true } }, setCampaignCharacterReviewLock: review,
+    characterFromForm: () => ({ name: "Mira" }), selectedCampaign: { id: "campaign" }, selectedWorld: { id: "world", draftRevision: 2 },
     setCharacterModalControls: controls, setCharacterProfileOrganizationProgress: vi.fn(), setCharacterStatus: vi.fn(),
-    characterApi: { campaigns: { organizeCharacter: async () => ({ candidate: {} }) } }, renderCharacterProfileReview: vi.fn(),
-    refreshCampaignCharacterLock: refresh, characterAdmissionError: (error: Error) => error.message
+    characterApi: { campaigns: { organizeCharacter: organize }, worlds: { organizeCharacter: organize } }
   });
   await organizeCharacterProfile();
-  expect(controls).toHaveBeenCalledWith(false, true);
-  expect(controls).not.toHaveBeenCalledWith(false, false);
-  expect(controller.setLocked).toHaveBeenCalledWith(true);
-  expect(review).toHaveBeenCalled();
-  expect(refresh).toHaveBeenCalledWith("campaign", controller);
-});
-
-it("retains proposed fields instead of applying them under a generation lock or conflict", () => {
-  const close = vi.fn(), stage = vi.fn();
-  for (const [locked, conflict] of [[true, false], [false, true]]) {
-    const { applyCharacterProfileReview } = managementFunctions<{ applyCharacterProfileReview: () => void }>(["applyCharacterProfileReview"], {
-      worldAuthorBusy: false, worldCharacterEditor: null, characterModalBusy: false, campaignCharacterLocked: locked,
-      campaignCharacterController: { draft: { conflict } }, characterProfileOrganizationResult: { candidate: {} },
-      elements: { characterProfileReviewDialog: { close } }, stageEditorOrganize: stage
-    });
-    applyCharacterProfileReview();
-  }
-  expect(stage).not.toHaveBeenCalled();
-  expect(close).not.toHaveBeenCalled();
-});
-it("rechecks generation before applying a campaign proposal", async () => {
-  const controller = { draft: { conflict: false } }, close = vi.fn(), stage = vi.fn(), lockReview = vi.fn();
-  const { applyCharacterProfileReview } = managementFunctions<{ applyCharacterProfileReview: () => Promise<void> }>(["applyCharacterProfileReview"], {
-    worldAuthorBusy: false, worldCharacterEditor: null, characterModalBusy: false, campaignCharacterLocked: false,
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, characterProfileOrganizationResult: { candidate: {} },
-    elements: { characterProfileReviewDialog: { open: true, close } }, setCampaignCharacterReviewLock: lockReview,
-    refreshCampaignCharacterLock: async () => { controller.draft.conflict = true; }, stageEditorOrganize: stage
-  });
-  await applyCharacterProfileReview();
-  expect(lockReview).toHaveBeenCalledWith(true);
-  expect(stage).not.toHaveBeenCalled();
-  expect(close).not.toHaveBeenCalled();
-});
-it("does not apply proposals after a stale status check", async () => {
-  const controller = { draft: { conflict: false } }, close = vi.fn(), stage = vi.fn();
-  const { applyCharacterProfileReview } = managementFunctions<{ applyCharacterProfileReview: () => Promise<void> }>(["applyCharacterProfileReview"], {
-    worldAuthorBusy: false, worldCharacterEditor: null, characterModalBusy: false, campaignCharacterLocked: false,
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, characterProfileOrganizationResult: { candidate: {} },
-    elements: { characterProfileReviewDialog: { open: true, close } }, setCampaignCharacterReviewLock: vi.fn(),
-    refreshCampaignCharacterLock: async () => undefined, stageEditorOrganize: stage
-  });
-  await applyCharacterProfileReview();
-  expect(stage).not.toHaveBeenCalled();
-  expect(close).not.toHaveBeenCalled();
+  expect(organize).not.toHaveBeenCalled();
+  expect(controls).not.toHaveBeenCalled();
 });
 
 for (const outcome of ["success", "failure"] as const) it(`rejects late AI ${outcome} after changing world selection`, async () => {

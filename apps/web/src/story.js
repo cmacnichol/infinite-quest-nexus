@@ -164,6 +164,7 @@ const castPanel = composition.cast ? createLegacyCastPanel({ api: composition.ca
   loadProfile: async (campaign) => characterPageProfile(await apiClient.campaigns.getCharacterProfile(campaign)),
   castEditing: () => castEditingAvailable,
   saveProfile: (campaign, update) => apiClient.campaigns.updateCharacterProfile(campaign, update),
+  organizeCharacter: (campaign, request) => apiClient.campaigns.organizeCharacter(campaign, request),
   navigateToTurn: async (turn) => { await ensureCompleteTurnHistory(); navigateToTurn(turn); }
 }) : null;
 // ── DOM Helpers ────────────────────────────────────────────────

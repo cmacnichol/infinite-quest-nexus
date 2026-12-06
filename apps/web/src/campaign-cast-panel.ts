@@ -3,13 +3,14 @@ import { renderCastRoster } from "./character-editor/cast-roster-view.js";
 import { mountCharacterPage, type CharacterPageHandle } from "./character-editor/character-page-view.js";
 import { renderObservationReview } from "./character-editor/observation-review.js";
 import { createStoryDraftReview } from "./character-editor/story-draft.js";
+import { organizeProfileAction } from "./character-editor/profile-organize.js";
 import { showLifecycle } from "./character-editor/cast-lifecycle.js";
 import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
 import { castNarratorNotice, trackingSettingView, presetFields, SUPPORTING_FIELDS } from "@infinite-quest/client-core";
 import { renderCastReview } from "./cast-review-queue.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
 import { buildReviewQueue, createCharactersWorkspaceSession, type CampaignCastApi } from "@infinite-quest/client-web";
-import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastCandidateList } from "@infinite-quest/contracts";
+import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastCandidateList } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
 import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
 import type { CHARACTER_ACTIONS } from "@infinite-quest/client-core";
@@ -49,6 +50,8 @@ export function createLegacyCastPanel(options: {
   /** Whether this installation edits Cast members; when off, only the Starting Character's page opens. */
   castEditing(): boolean;
   saveProfile?(campaign: string, update: CampaignCharacterProfileUpdate): Promise<CampaignCharacterProfile & { revision: number }>;
+  /** Asks the organizer for evidence-backed profile assignments; without it the Starting Character page has no Organize action. */
+  organizeCharacter?(campaign: string, request: CharacterProfileOrganizationRequest): Promise<CharacterProfileOrganizationResult>;
   navigateToTurn(turn: number): Promise<void>;
 }) {
   const dialog = document.createElement("dialog");
@@ -621,10 +624,30 @@ export function createLegacyCastPanel(options: {
       dialog.append(region);
       return toggle;
     }
-    const draft = renderDraftFromStory();
+    /** Organize with AI, on the Starting Character's page only; the organized profile is saved through the profile authority. */
+    function renderOrganize(): HTMLButtonElement | null {
+      if (subject.origin !== "starting" || !options.organizeCharacter || !options.saveProfile) return null;
+      const region = node("section"); region.className = "cast-organize"; dialog.append(region);
+      return organizeProfileAction({ host: region, checkLock: readLock,
+        async organize() {
+          const loaded = await options.loadProfile(campaign), { name, profile } = loaded.profile;
+          const result = await options.organizeCharacter!(campaign, { expectedRevision: loaded.revision, character: { id: crypto.randomUUID(), name, characterText: "", profile, rpgStats: [], defaultTriggers: [], source: {} } as never });
+          return { ...result, name, current: profile, revision: loaded.revision };
+        },
+        async apply(profile, revision, result) {
+          try {
+            const saved = await write({ endpoint: "profile", body: { name: result.name, profile, expectedRevision: revision, editSource: "ai_organized", organizerProtocolVersion: result.protocolVersion } });
+            if (stillCurrent()) page?.update(saved.subject, pageContext());
+          } catch (error) {
+            throw (error as { statusCode?: number }).statusCode === 409 ? new Error("This character changed. Organize again to review the latest profile.") : error;
+          }
+        } });
+    }
+    const draft = renderDraftFromStory(), organize = renderOrganize();
+    const headerActions = [draft, organize].filter((item): item is HTMLButtonElement => item !== null);
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: readLock, onAction,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
-      ...(draft ? { headerActions: [draft] } : {}),
+      ...(headerActions.length ? { headerActions } : {}),
       async reload() { refreshes++; subject = await load(); title(subject); return { subject }; },
       ...(retraction ? { retraction } : {}) });
     pushLock = () => page?.update(subject, pageContext());

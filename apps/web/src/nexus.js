@@ -3171,7 +3171,7 @@ function setCharacterModalControls(readOnly, busy = false) {
   worldCharacterEditor?.setDisabled(readOnly || busy);
   const organizationAvailable = !suggestionApply && (!worldCharacterEditor || worldAuthorMode === "edit");
   elements.organizeCharacterProfile.disabled = readOnly || busy || !organizationAvailable;
-  elements.organizeCharacterProfile.classList.toggle("hidden", Boolean(worldCharacterEditor) && !organizationAvailable);
+  elements.organizeCharacterProfile.classList.toggle("hidden", !worldCharacterEditor || !organizationAvailable);
   dialog.querySelectorAll("[data-character-profile-path]").forEach((control) => {
     control.disabled = readOnly || busy;
   });
@@ -4500,7 +4500,8 @@ function renderCharacterProfileReview(result) {
 }
 
 async function organizeCharacterProfile() {
-  if ((worldAuthorBusy && worldCharacterEditor) || characterModalBusy) return;
+  // Campaign characters organize from the Characters workspace; this is the world editor's action.
+  if (!worldCharacterEditor || worldAuthorBusy || characterModalBusy) return;
   let character;
   try {
     character = characterFromForm({ forOrganization: true });
@@ -4520,52 +4521,24 @@ async function organizeCharacterProfile() {
     }
     return;
   }
-  const campaignScope = !worldCharacterEditor;
-  if (campaignScope ? !selectedCampaign : !selectedWorld) return;
-  const expectedRevision = campaignScope ? campaignCharacterProfileRevision : selectedWorld.draftRevision;
-  const campaignId = campaignScope ? selectedCampaign.id : null;
-  const controller = campaignScope ? campaignCharacterController : null;
-  if (campaignScope) setCampaignCharacterReviewLock(true);
+  if (!selectedWorld) return;
   setCharacterModalControls(false, true);
   setCharacterProfileOrganizationProgress(true);
   setCharacterStatus("Organizing supplied facts into targeted profile fields…");
   try {
-    const result = await (campaignScope
-      ? characterApi.campaigns.organizeCharacter(selectedCampaign.id, { expectedRevision, character })
-      : characterApi.worlds.organizeCharacter(selectedWorld.id, { expectedRevision, character }));
+    const result = await characterApi.worlds.organizeCharacter(selectedWorld.id, { expectedRevision: selectedWorld.draftRevision, character });
     renderCharacterProfileReview(result);
     setCharacterStatus("Review the evidence-backed proposals before applying them.", "success");
   } catch (error) {
     setCharacterStatus(characterAdmissionError(error), "error");
   } finally {
     setCharacterProfileOrganizationProgress(false);
-    if (campaignScope && controller && campaignCharacterController === controller && selectedCampaign?.id === campaignId && elements.characterDialog.open) {
-      characterModalBusy = false;
-      campaignCharacterLocked = true;
-      controller.setLocked(true);
-      setCampaignCharacterReviewLock();
-      await refreshCampaignCharacterLock(campaignId, controller);
-    } else if (!campaignScope) {
-      setCharacterModalControls(false, false);
-    }
+    setCharacterModalControls(false, false);
   }
 }
 
 async function applyCharacterProfileReview() {
-  const campaignScope = !worldCharacterEditor;
-  if ((worldAuthorBusy && !campaignScope) || !characterProfileOrganizationResult
-    || (campaignScope && (campaignCharacterLocked || characterModalBusy || campaignCharacterController?.draft.conflict))) return;
-  if (campaignScope) {
-    const controller = campaignCharacterController;
-    const campaignId = selectedCampaign?.id;
-    const proposal = characterProfileOrganizationResult;
-    if (!controller || !campaignId) return;
-    setCampaignCharacterReviewLock(true);
-    const checked = await refreshCampaignCharacterLock(campaignId, controller);
-    if (!checked || controller !== campaignCharacterController || campaignId !== selectedCampaign?.id
-      || !elements.characterProfileReviewDialog.open || proposal !== characterProfileOrganizationResult
-      || campaignCharacterLocked || controller.draft.conflict) return;
-  }
+  if (!worldCharacterEditor || worldAuthorBusy || !characterProfileOrganizationResult) return;
   const stagedValues = {};
   for (const checkbox of elements.characterProfileReviewList.querySelectorAll("[data-profile-path]:checked")) {
     const path = checkbox.dataset.profilePath;
@@ -8220,6 +8193,7 @@ const campaignCastPanel = createLegacyCastPanel({
   loadProfile: async id => characterPageProfile(await characterApi.campaigns.getCharacterProfile(id)),
   castEditing: () => castEditingEnabled,
   saveProfile: (campaign, update) => characterApi.campaigns.updateCharacterProfile(campaign, update),
+  organizeCharacter: (campaign, request) => characterApi.campaigns.organizeCharacter(campaign, request),
   navigateToTurn: async turn => { if (selectedCampaign) window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id) + "?turn=" + encodeURIComponent(turn)); }
 });
 elements.editCampaignCharacter.addEventListener("click", () => {
