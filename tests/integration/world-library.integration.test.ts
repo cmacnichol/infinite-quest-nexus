@@ -524,6 +524,11 @@ integration("World Library and campaign version integration", () => {
         .records.find(record => record.characterId === mara.id)?.fields.find(field => field.field === "appearance.description");
     };
     expect((await contextField())?.evidenceId).toBe(observation.id);
+    // NOT REPAIRED: from here on the nexus-client steps (and the shared write-path loop
+    // below) drive controls the shared Characters panel removed: the per-field "Edit Name"
+    // button with its "Name" textbox, the "Undone" status text, and "This is wrong" on
+    // [data-path] rows. Rewrite them onto the panel's section Edit once the earlier legacy
+    // failure at line 259 is fixed; until then this opt-in proof cannot reach them.
     await page.goto(`${webOrigin}/story/${campaignId}?character=${mara.id}`);
     await browserExpect(review).toContainText("Review Mara");
     await review.getByRole("button", { name: "Edit Name", exact: true }).click();
@@ -578,13 +583,21 @@ integration("World Library and campaign version integration", () => {
     expect((await isolationRepository.detail(scope, mara.id)).character.profile["appearance.description"]).toBe("blue eyes");
     expect((await contextField())?.evidenceId).toBe(observation.id);
     // Exercise the second client against the same real API and PostgreSQL state.
+    // NOT REPAIRED: only how the Characters dialog opens was updated (header button,
+    // dialog.cast-dialog). Every later web-next step still drives the removed sheet:
+    // "Review <name>" cards, "Edit Name" with the "Name" textbox, "Undone" status text, and
+    // "This is wrong" on [data-path] rows. Rewrite them onto the shared panel's section Edit
+    // once the earlier legacy failure at line 259 is fixed.
     const nextPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const nextErrors: string[] = [];
     nextPage.on("pageerror", error => nextErrors.push(error.message));
+    const openNextCharacters = async (activePage: import("@playwright/test").Page) => {
+      await browserExpect(activePage.locator("[data-story-characters]")).toBeEnabled();
+      await activePage.locator("[data-story-characters]").click();
+    };
     await nextPage.goto(`${origin}/app/story/${campaignId}`);
-    await nextPage.locator("[data-campaign-tools] summary").click();
-    await nextPage.locator("[data-tool-action='open-characters']").click();
-    const nextSheet = nextPage.locator("dialog.characters-workspace");
+    await openNextCharacters(nextPage);
+    const nextSheet = nextPage.locator("dialog.cast-dialog");
     await nextSheet.getByRole("button", { name: "Review Mara", exact: true }).click();
     await nextSheet.getByRole("button", { name: "Edit Name", exact: true }).click();
     await nextSheet.getByRole("textbox", { name: "Name", exact: true }).fill("Review Marin");
@@ -595,8 +608,7 @@ integration("World Library and campaign version integration", () => {
     await browserExpect(nextSheet.getByText("Undone", { exact: true })).toBeVisible();
     expect((await isolationRepository.detail(scope, mara.id)).character.name).toBe("Review Mara");
     await nextPage.reload();
-    await nextPage.locator("[data-campaign-tools] summary").click();
-    await nextPage.locator("[data-tool-action='open-characters']").click();
+    await openNextCharacters(nextPage);
     await nextSheet.getByRole("button", { name: "Review Mara", exact: true }).click();
     await nextSheet.getByText("Sources and edit history").click();
     await nextSheet.getByRole("button", { name: "Retract fact" }).click();
@@ -604,8 +616,7 @@ integration("World Library and campaign version integration", () => {
     await browserExpect(nextSheet.getByRole("button", { name: "Restore fact" })).toBeVisible();
     expect((await isolationRepository.detail(scope, mara.id)).character.profile["appearance.description"]).toBeUndefined();
     await nextPage.reload();
-    await nextPage.locator("[data-campaign-tools] summary").click();
-    await nextPage.locator("[data-tool-action='open-characters']").click();
+    await openNextCharacters(nextPage);
     await nextSheet.getByRole("button", { name: "Review Mara", exact: true }).click();
     await nextSheet.getByText("Sources and edit history").click();
     const retractedLabel = nextSheet.getByText("Retracted fact", { exact: true });
@@ -614,6 +625,8 @@ integration("World Library and campaign version integration", () => {
     await browserExpect(retractedLabel).toBeInViewport();
     await nextSheet.screenshot({ path: resolve(screenshotRoot, "composed-web-next-retracted.png") });
     // Exercise all remaining sheet write paths against the same real database.
+    // NOT REPAIRED: both clients below still use the removed "Edit Name" and "This is wrong"
+    // controls; see the notes above.
     const beforeAdded = await isolationRepository.current(scope);
     const added = await isolationRepository.create(scope, { name: "Composed Added", aliases: [], profile: {}, expectedCastRevision: beforeAdded.revision, expectedBoundary: beforeAdded.boundary, idempotencyKey: crypto.randomUUID() });
     const roster = await isolationRepository.current(scope);
@@ -626,8 +639,7 @@ integration("World Library and campaign version integration", () => {
         await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
       } else {
         await activePage.goto(`${origin}/app/story/${campaignId}`);
-        await activePage.locator("[data-campaign-tools] summary").click();
-        await activePage.locator("[data-tool-action='open-characters']").click();
+        await openNextCharacters(activePage);
         await nextSheet.getByRole("button", { name: person.name, exact: true }).first().click();
       }
       const panel = client === "nexus" ? review : nextSheet;
@@ -648,8 +660,7 @@ integration("World Library and campaign version integration", () => {
       if (client === "nexus") {
         await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
       } else {
-        await activePage.locator("[data-campaign-tools] summary").click();
-        await activePage.locator("[data-tool-action='open-characters']").click();
+        await openNextCharacters(activePage);
         await nextSheet.getByRole("button", { name: person.name, exact: true }).first().click();
       }
       await browserExpect(panel.getByRole("heading", { name: person.name, exact: true })).toBeVisible();
@@ -669,7 +680,7 @@ integration("World Library and campaign version integration", () => {
       const activePage = client === "nexus" ? page : nextPage;
       const name = (await isolationRepository.detail(scope, addedId)).character.name;
       if (client === "nexus") await activePage.goto(`${webOrigin}/story/${campaignId}?character=${addedId}`);
-      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await activePage.locator("[data-campaign-tools] summary").click(); await activePage.locator("[data-tool-action='open-characters']").click(); await nextSheet.getByRole("button", { name, exact: true }).first().click(); }
+      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await openNextCharacters(activePage); await nextSheet.getByRole("button", { name, exact: true }).first().click(); }
       const panel = client === "nexus" ? review : nextSheet;
       await panel.getByRole("button", { name: "Edit Name", exact: true }).click();
       await panel.getByRole("textbox", { name: "Name", exact: true }).fill(`${name}x`);
@@ -716,7 +727,7 @@ integration("World Library and campaign version integration", () => {
       expect((await isolationRepository.detail(scope, person.id)).character.profile["state.location"]).toBe("the palace");
       const activePage = person.client === "nexus" ? page : nextPage;
       if (person.client === "nexus") await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
-      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await activePage.locator("[data-campaign-tools] summary").click(); await activePage.locator("[data-tool-action='open-characters']").click(); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
+      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await openNextCharacters(activePage); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
       const panel = person.client === "nexus" ? review : nextSheet;
       const row = panel.locator('[data-path="state.location"]');
       await browserExpect(row).toContainText("the palace");
@@ -728,7 +739,7 @@ integration("World Library and campaign version integration", () => {
       expect((await isolationRepository.detail(scope, person.id)).character.profile["state.location"]).toBe("the docks");
       await activePage.reload();
       if (person.client === "nexus") await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
-      else { await activePage.locator("[data-campaign-tools] summary").click(); await activePage.locator("[data-tool-action='open-characters']").click(); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
+      else { await openNextCharacters(activePage); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
       await browserExpect(panel.locator('[data-path="state.location"]')).toContainText("the docks");
     }
     expect(await isolationRepository.current(otherScope)).toEqual(otherSnapshot);

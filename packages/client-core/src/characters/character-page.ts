@@ -48,3 +48,11 @@ export function buildCharacterPage(subject: CampaignSubject, context: CharacterP
     actions: CHARACTER_ACTIONS.map((action) => actionPolicy(subject, action, context)).filter((policy) => policy.visible)
   };
 }
+
+/** The page header's one line: where and how the character was last seen, or null before a cast record exists. */
+export function situationLine(subject: CampaignSubject): string | null {
+  const character = subject.detail?.character;
+  if (!character) return null;
+  const parts = [character.profile["state.location"], character.profile["state.condition"]].map((value) => value?.trim() ?? "").filter(Boolean);
+  return parts.length ? `${parts.join(" · ")}, as of turn ${character.lastObservedTurn}` : `Last seen turn ${character.lastObservedTurn}`;
+}

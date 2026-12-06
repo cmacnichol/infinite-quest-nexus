@@ -60,6 +60,11 @@ function recoveryFixture() {
   };
 }
 
+/** Web-next reads Cast editing from the cast list: off, its Characters button opens the Starting Character's own page. */
+async function castEditingOff(page: Page, campaignId: string) {
+  await page.route(`**/api/v1/campaigns/${campaignId}/cast?**`, route => route.fulfill({ json: { revision: 0, boundary: { turnNumber: 1, timelineRevision: 0 }, characters: [], nextCursor: null, capabilities: { castEditing: false } } }));
+}
+
 async function installRecoveryApi(page: Page, options: { failureDiagnostic?: { code: string; message: string; providerFailure?: Record<string, unknown> }; liveFailure?: boolean; operation?: "append" | "replace_latest"; incompatible?: boolean; legacyDiagnostic?: boolean; diagnostic?: unknown; responseFormat?: Record<string, unknown>; review?: Record<string, unknown>; streamLoss?: boolean; profileConflict?: boolean } = {}) {
   const payloads = recoveryFixture();
   const requests: string[] = [];
@@ -551,26 +556,28 @@ for (const surface of ["legacy", "web-next"] as const) for (const operation of [
 }
 
 for (const operation of ["append", "replace_latest"] as const) {
-  test(`web-next ${operation} discards stale authority, saves the revision-checked character profile, and submits retained intent`, async ({ page }) => {
+  // Web-next Story: the header's Characters button opens the Starting Character's page in the shared Characters workspace.
+  test(`web-next ${operation} locks the Starting Character page until the stale job is discarded, then saves the revision-checked profile and submits retained intent`, async ({ page }) => {
     const api = await installRecoveryApi(page, { operation, diagnostic: { code: "authoritative_context_invalid", operation: "story_generation", action: "repair_authority" } });
+    await castEditingOff(page, api.campaignId);
     await page.goto(`${webNextOrigin}/app/story/${api.campaignId}`);
     const recovery = page.locator("[data-story-recovery]");
     await expect(recovery).toBeVisible();
     const draft = page.locator("[data-story-draft]");
     await draft.fill("Keep this harbor profile repair with the new turn.");
-    const toolsToggle = page.locator("[data-campaign-tools] summary");
-    await toolsToggle.click();
-    const edit = page.locator("[data-tool-action=edit-character-profile]");
-    await expect(edit).toBeDisabled();
-    await toolsToggle.click();
+    const characters = page.locator("[data-story-characters]"), workspace = page.locator("dialog.cast-dialog");
+    const story = workspace.locator('.character-page-section[data-section="Identity"]');
+    await characters.click();
+    await expect(workspace.locator(".character-page h1")).toHaveText("Mira Vale");
+    await expect(workspace.locator(".character-page-lock")).toContainText("Finish or resolve the current generation before editing characters.");
+    await expect(story.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
+    await workspace.getByRole("button", { name: "Close", exact: true }).click();
     await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
     await expect(recovery).toBeHidden();
     await expect(draft).toHaveValue("Keep this harbor profile repair with the new turn.");
-    if (!await edit.isVisible()) await toolsToggle.click();
-    await expect(edit).toBeEnabled();
-    await edit.click();
-    const name = page.locator('[data-story-tool-dialog] [data-character-profile-field="name"]');
-    await expect(name).toHaveValue("Mira Vale");
+    await characters.click();
+    await story.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(story.getByLabel("Role", { exact: true })).toHaveValue("Harbor scout");
     if (operation === "append") {
       for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
         await page.setViewportSize(viewport);
@@ -578,17 +585,15 @@ for (const operation of ["append", "replace_latest"] as const) {
       }
     }
     await expect(draft).toHaveValue("Keep this harbor profile repair with the new turn.");
-    await name.fill("Mira Vale, Harbor Warden");
-    await page.locator('[data-story-tool-dialog] [data-character-profile-field="story.role"]').fill("Harbor warden");
-    await page.locator('[data-story-tool-dialog] [data-character-profile-field="story.keyRelationships"]').fill("Trusts the lighthouse keeper with the signal key.");
-    await page.locator("[data-action=save-character-profile]").click();
-    await expect.poll(() => api.writes.filter(write => write.path.endsWith("/character-profile")).length).toBe(1);
-    expect(api.writes.find(write => write.path.endsWith("/character-profile"))!.body).toMatchObject({
-      expectedRevision: 4,
-      name: "Mira Vale, Harbor Warden",
-      profile: { story: { role: "Harbor warden", keyRelationships: "Trusts the lighthouse keeper with the signal key." } },
-      editSource: "manual"
-    });
+    await story.getByLabel("Name", { exact: true }).fill("Mira Vale, Harbor Warden");
+    await story.getByLabel("Role", { exact: true }).fill("Harbor warden");
+    await story.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(story.getByRole("status")).toContainText("Saved Name and Role.");
+    const saved = api.writes.filter(write => write.path.endsWith("/character-profile"));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.body).toMatchObject({ expectedRevision: 4, name: "Mira Vale, Harbor Warden",
+      profile: { story: { role: "Harbor warden", keyRelationships: "Trusts the lighthouse keeper." } } });
+    await workspace.getByRole("button", { name: "Close", exact: true }).click();
     await expect(draft).toHaveValue("Keep this harbor profile repair with the new turn.");
     await page.locator("[data-action=continue-story]").click();
     await expect.poll(() => api.writes.filter(write => write.path.endsWith("/generations")).length).toBe(1);
@@ -643,44 +648,41 @@ for (const operation of ["append", "replace_latest"] as const) {
   });
 }
 
-test("web-next preserves the character profile form and story draft through a revision conflict retry", async ({ page }) => {
+test("web-next keeps the Starting Character's section edits and story draft through a revision conflict, then saves after Compare latest", async ({ page }) => {
   const api = await installRecoveryApi(page, {
     diagnostic: { code: "authoritative_context_invalid", operation: "story_generation", action: "repair_authority" },
     profileConflict: true
   });
+  await castEditingOff(page, api.campaignId);
   await page.goto(`${webNextOrigin}/app/story/${api.campaignId}`);
   const recovery = page.locator("[data-story-recovery]");
   await expect(recovery).toBeVisible();
   const draft = page.locator("[data-story-draft]");
   await draft.fill("Keep this draft while the profile conflict is repaired.");
   await recovery.getByRole("button", { name: "Discard generation job", exact: true }).click();
-  await page.getByText("Campaign Tools", { exact: true }).click();
-  await page.locator("[data-tool-action=edit-character-profile]").click();
-  const name = page.locator('[data-story-tool-dialog] [data-character-profile-field="name"]');
-  await expect(name).toHaveValue("Mira Vale");
+  await expect(recovery).toBeHidden();
+  await page.locator("[data-story-characters]").click();
+  const workspace = page.locator("dialog.cast-dialog"), story = workspace.locator('.character-page-section[data-section="Identity"]');
+  await story.getByRole("button", { name: "Edit", exact: true }).click();
+  const role = story.getByLabel("Role", { exact: true }), name = story.getByLabel("Name", { exact: true });
   await name.fill("Mira Vale, Signal Keeper");
-  const revisedProfile = { story: { role: "Signal keeper", keyRelationships: "Keeps the beacon ledger with Nia." } };
-  await page.locator('[data-story-tool-dialog] [data-character-profile-field="story.role"]').fill("Signal keeper");
-  await page.locator('[data-story-tool-dialog] [data-character-profile-field="story.keyRelationships"]').fill("Keeps the beacon ledger with Nia.");
-  const save = page.locator("[data-action=save-character-profile]");
+  await role.fill("Signal keeper");
+  const save = story.getByRole("button", { name: "Save", exact: true });
   await save.click();
-  await expect.poll(() => api.writes.filter(write => write.path.endsWith("/character-profile")).length).toBe(1);
-  await expect(page.locator("[data-story-tool-dialog] p.story-status[data-story-status]:not([role])")).toContainText("changed elsewhere");
+  await expect(story.getByRole("alert")).toContainText("This character changed. Your edit is kept; compare the latest before saving.");
+  await expect(role).toHaveValue("Signal keeper");
   await expect(name).toHaveValue("Mira Vale, Signal Keeper");
-  await expect(page.locator('[data-story-tool-dialog] [data-character-profile-field="story.role"]')).toHaveValue("Signal keeper");
   await expect(draft).toHaveValue("Keep this draft while the profile conflict is repaired.");
-  await page.locator('[data-action="close-story-tool-dialog"]').click();
-  await page.getByText("Campaign Tools", { exact: true }).click();
-  await page.locator('[data-tool-action="edit-character-profile"]').click();
-  await expect(name).toHaveValue("Mira Vale");
-  await name.fill("Mira Vale, Signal Keeper");
-  await page.locator('[data-story-tool-dialog] [data-character-profile-field="story.role"]').fill("Signal keeper");
-  await page.locator('[data-story-tool-dialog] [data-character-profile-field="story.keyRelationships"]').fill("Keeps the beacon ledger with Nia.");
+  await story.getByRole("button", { name: "Compare latest", exact: true }).click();
+  await expect(role).toHaveValue("Signal keeper");
   await save.click();
-  await expect.poll(() => api.writes.filter(write => write.path.endsWith("/character-profile")).length).toBe(2);
+  await expect(story.getByRole("status")).toContainText("Saved Name and Role.");
+  const revisedProfile = { story: { role: "Signal keeper", keyRelationships: "Trusts the lighthouse keeper." } };
   const profileWrites = api.writes.filter(write => write.path.endsWith("/character-profile"));
-  expect(profileWrites[0]!.body).toMatchObject({ expectedRevision: 4, name: "Mira Vale, Signal Keeper", profile: revisedProfile, editSource: "manual" });
-  expect(profileWrites[1]!.body).toMatchObject({ expectedRevision: 5, name: "Mira Vale, Signal Keeper", profile: revisedProfile, editSource: "manual" });
+  expect(profileWrites).toHaveLength(2);
+  expect(profileWrites[0]!.body).toMatchObject({ expectedRevision: 4, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
+  expect(profileWrites[1]!.body).toMatchObject({ expectedRevision: 5, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
+  await workspace.getByRole("button", { name: "Close", exact: true }).click();
   await expect(draft).toHaveValue("Keep this draft while the profile conflict is repaired.");
   await page.locator("[data-action=continue-story]").click();
   await expect.poll(() => api.writes.filter(write => write.path.endsWith("/generations")).length).toBe(1);

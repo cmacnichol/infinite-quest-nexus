@@ -122,6 +122,26 @@ describe("web-next campaign editor routing", () => {
     mounted.dispose(); vi.unstubAllGlobals();
   });
 
+  it("the Character tab links to the Starting Character's page", async () => {
+    const { document } = parseHTML("<body><div id=app></div></body>");
+    const root = document.querySelector<HTMLElement>("#app")!;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/v1/campaigns") return new Response(JSON.stringify({ campaigns: [overviewCampaign] }), { status: 200 });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const mounted = mountCampaignEditorPage(root, { campaignId: overviewCampaign.id, section: "character" });
+    await vi.waitFor(() => expect(root.querySelector("a[href$='#characters/starting']")).toBeTruthy());
+    const links = [...root.querySelectorAll<HTMLAnchorElement>("#main-content a")].filter(link => link.textContent?.includes("Open the Starting Character's page"));
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute("href")).toBe("/app/story/campaign-1#characters/starting");
+    expect(root.textContent).toContain("Characters are edited in the story's Characters workspace.");
+    expect(root.querySelector("#main-content form, #main-content input, #main-content textarea")).toBeNull();
+    expect(root.textContent).not.toMatch(/main character/iu);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/character-profile"))).toBe(false);
+    mounted.dispose();
+  });
+
   it("gives every confirmed editor section its own canonical subpage", () => {
     expect(CAMPAIGN_SECTIONS).toEqual(["overview", "character", "state", "history", "chronicle", "illustrations", "world-transfer", "data"]);
     for (const section of CAMPAIGN_SECTIONS) {
@@ -591,12 +611,14 @@ describe("web-next campaign parity inventory", () => {
 
   it("exposes every legacy campaign-management backend seam", () => {
     for (const seam of [
-      "/character-profile", "/state", "/turns?limit=100", "/memory/metrics", "/memory/embedding-config",
+      "/state", "/turns?limit=100", "/memory/metrics", "/memory/embedding-config",
       "/memory/context-preview", "/memory/reindex", "/memory/embeddings/reindex", "/illustration-backfill/preview",
       "/illustration-backfill", "/migrate-world", "/transfer-world/preview", "/transfer-world",
       "/readable-export", "/export", "/branch", "/rewind", "/correction", "/generations/retry-latest",
       "/illustration-segments"
     ]) expect(source).toContain(seam);
+    // The Starting Character is edited on its Characters page, not through the folio.
+    expect(source).not.toContain("/character-profile");
   });
 
   it("keeps destructive and history-changing actions behind confirmation", () => {

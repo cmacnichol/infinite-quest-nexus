@@ -20,9 +20,10 @@ function api(people: Person[], overrides: Record<string, unknown> = {}, capabili
     candidates: async () => ({ revision: 1, boundary, capabilities, candidates: [], nextCursor: null }),
     discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); }, ...overrides };
 }
-function setup(castApi: unknown, options: Record<string, unknown> = {}, html = "<html><body></body></html>") {
+function setup(castApi: unknown, options: Record<string, unknown> = {}, html = "<html><body></body></html>", prepare?: (window: ReturnType<typeof parseHTML>["window"]) => void) {
   const { document, window } = parseHTML(html);
   vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
+  prepare?.(window);
   // Lifecycle dialogs open themselves; linkedom has no modal dialogs.
   const dialogPrototype = Object.getPrototypeOf(document.createElement("dialog")) as { showModal?: () => void; close?: () => void };
   dialogPrototype.showModal ??= function (this: HTMLElement) { this.setAttribute("open", ""); };
@@ -497,6 +498,34 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
+  it("Add character keeps the typed name on a create 409, re-reads the cast and saves again", async () => {
+    let fails = true;
+    const created = person(SERA, "Sera");
+    const create = vi.fn(async () => { if (fails) throw Object.assign(new Error("conflict"), { statusCode: 409 }); return { revision: 3, boundary, character: created }; });
+    const castApi = api([person(MARA, "Mara")], { create });
+    castApi.detail = vi.fn(async () => detailOf(created));
+    const { panel, dialog, window, click, settle } = setup(castApi);
+    await panel.open(); click("Add character"); await settle();
+    const listsBefore = castApi.list.mock.calls.length;
+    castApi.list.mockImplementation(async () => ({ revision: 2, boundary, capabilities: { castEditing: true }, characters: [person(MARA, "Mara")], nextCursor: null }));
+    const name = dialog.querySelector<HTMLInputElement>("#cast-name")!;
+    name.value = "Sera"; name.dispatchEvent(new window.Event("input"));
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { cancelable: true }));
+
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-add [role=alert]")?.textContent).toBe("The cast changed, or generation is active. Your name is kept; save again to add the character."));
+    expect(dialog.querySelector<HTMLInputElement>("#cast-name")!.value).toBe("Sera");
+    await vi.waitFor(() => expect(castApi.list.mock.calls.length).toBe(listsBefore + 1));
+    expect(create.mock.calls[0]).toEqual(["campaign", expect.objectContaining({ name: "Sera", expectedCastRevision: 1 })]);
+
+    fails = false;
+    await vi.waitFor(() => expect(dialog.querySelector<HTMLButtonElement>("#cast-save")!.disabled).toBe(false));
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Sera"));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]).toEqual(["campaign", expect.objectContaining({ name: "Sera", expectedCastRevision: 2, expectedBoundary: boundary })]);
+    panel.requestClose();
+  });
+
   it("Draft from story previews, then saves the chosen suggestions with their evidence fences", async () => {
     let mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
     const evidence = { evidenceId: "e1", characterId: MARA, turnId: SERA, turnNumber: 2, narrationRevision: 1, sourceHash: "h", paragraphId: "p1", start: 0, end: 10, quote: "Mara rows the ferry." };
@@ -564,6 +593,81 @@ describe("legacy cast panel", () => {
     expect(dialog.querySelector(".cast-roster-card")).toBeNull();
     for (const label of ["Back to characters", "Add character", "More actions"]) expect(find(label)).toBeUndefined();
     panel.requestClose();
+  });
+
+  it("open(\"starting\") opens the Starting Character's page", async () => {
+    const listed = api([person(MARA, "Mara"), starting()]);
+    const cast = setup(listed);
+    await cast.panel.open("starting");
+    await vi.waitFor(() => expect(cast.dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+    expect(listed.detail).toHaveBeenCalledWith("campaign", IVEN);
+    expect(cast.dialog.querySelector(".cast-sheet-roster")).not.toBeNull();
+    cast.panel.requestClose();
+    // Cast editing off, from the installation or from the cast list, goes through the Starting-only page.
+    for (const [castApi, options] of [[api([starting()]), { castEditing: () => false }], [api([starting(), person(MARA, "Mara")], {}, { castEditing: false }), {}]] as const) {
+      const off = setup(castApi, options);
+      await off.panel.open("starting");
+      await vi.waitFor(() => expect(off.dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+      expect(off.dialog.textContent).toContain("Character editing for other Cast members is turned off for this installation.");
+      expect(castApi.detail).not.toHaveBeenCalled();
+      off.panel.requestClose();
+    }
+    // The Starting Character is not in the loaded list: the page still opens from its profile.
+    const missing = api([person(MARA, "Mara")]);
+    const unlisted = setup(missing);
+    await unlisted.panel.open("starting");
+    await vi.waitFor(() => expect(unlisted.dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+    expect(missing.detail).not.toHaveBeenCalled();
+    expect(unlisted.dialog.textContent).not.toContain("Character editing for other Cast members is turned off for this installation.");
+    expect(unlisted.dialog.textContent).not.toMatch(/main character/iu);
+    unlisted.panel.requestClose();
+  });
+
+  it("dispose removes the dialog, the beforeunload listener and the lock poll", async () => {
+    vi.useFakeTimers();
+    const checkLock = vi.fn(async () => false);
+    // Linkedom's window is a proxy that vi.spyOn cannot patch, so the listener methods are wrapped by hand.
+    let added: unknown;
+    const removed = vi.fn();
+    const { panel, document, window, dialog, editSection, type } = setup(api([person(MARA, "Mara", { profile: { "story.role": "Guard" } })]), { checkLock }, undefined, target => {
+      const add = target.addEventListener.bind(target), remove = target.removeEventListener.bind(target);
+      target.addEventListener = ((name: string, listener: never, ...rest: []) => { if (name === "beforeunload") added = listener; return add(name, listener, ...rest); }) as typeof target.addEventListener;
+      target.removeEventListener = ((name: string, listener: never, ...rest: []) => { removed(name, listener); return remove(name, listener, ...rest); }) as typeof target.removeEventListener;
+    });
+    expect(added).toBeTypeOf("function");
+    await panel.open(MARA); await vi.advanceTimersByTimeAsync(0);
+    expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Mara");
+    editSection("Identity"); type("story.role", "Captain");
+    const unload = () => { const event = new window.Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; };
+    expect(unload()).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    const polled = checkLock.mock.calls.length;
+    expect(polled).toBeGreaterThan(0);
+    panel.dispose();
+    expect(document.querySelector("#campaignCastDialog")).toBeNull();
+    expect(dialog.textContent).not.toContain("Discard unsaved changes");
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(checkLock).toHaveBeenCalledTimes(polled);
+    expect(vi.getTimerCount()).toBe(0);
+    // The exact listener the panel added is the one it removed.
+    expect(removed).toHaveBeenCalledWith("beforeunload", added);
+    expect(unload()).toBe(false);
+  });
+
+  it("the lock poll shows a generation the host reports between polls", async () => {
+    vi.useFakeTimers();
+    let generating = false;
+    const checkLock = vi.fn(async () => false);
+    const { panel, dialog, editSection, type } = setup(api([person(MARA, "Mara", { profile: { "story.role": "Guard" } })]), { checkLock, generationActive: () => generating });
+    await panel.open(MARA); await vi.advanceTimersByTimeAsync(0);
+    editSection("Identity"); type("story.role", "Captain");
+    const save = () => [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Save");
+    expect(save()?.disabled).toBe(false);
+    generating = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(dialog.textContent).toContain("Finish or resolve the current generation before editing characters.");
+    expect(save()?.disabled).toBe(true);
+    panel.dispose();
   });
 
   it("refreshes the Starting Character page after a profile save", async () => {

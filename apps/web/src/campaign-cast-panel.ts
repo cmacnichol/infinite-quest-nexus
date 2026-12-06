@@ -81,6 +81,8 @@ export function createLegacyCastPanel(options: {
   /** Shows a lock change on the open page. */
   let pushLock: (() => void) | null = null;
   let lockCheck = 0;
+  /** The generation lock the open page was last given. */
+  let pageLocked = false;
   let lockPoll: ReturnType<typeof setInterval> | undefined;
   const locked = () => lockedByServer || options.generationActive();
   /** Re-reads the lock for the page; true while locked. */
@@ -451,13 +453,28 @@ export function createLegacyCastPanel(options: {
       dialog.append(button("Retry loading", () => { void openStartingOnly(); }));
     }
   }
+  /** Opens the Starting Character's page from the roster entry; one missing from the loaded list opens from its profile. */
+  async function openStarting() {
+    const entry = list?.characters.find(person => person.origin.kind === "protagonist");
+    if (entry) { await openDetail(entry.id); return; }
+    rosterVisible = false; const token = ++epoch; shell("Character"); status("Loading character…");
+    try {
+      const [loaded] = await Promise.all([options.loadProfile(campaign), readLock()]);
+      if (!current(token)) return;
+      renderPage(startingSubject(startingProfileOf(loaded)), loaded.stats, false);
+    } catch (error) {
+      if (!current(token)) return;
+      shell("Character"); status(`Could not load this character: ${message(error)}`);
+      dialog.append(button("Back to characters", () => { void loadRoster(); }));
+    }
+  }
   function renderPage(initial: CampaignSubject, initialStats: LoadedProfile["stats"], startingOnly: boolean) {
     let subject = initial, refreshes = 0;
     const detail = subject.detail as Detail | null, characterId = detail?.character.id ?? null;
     const nameOf = (value: CampaignSubject) => value.origin === "starting" ? value.profile.name : value.detail.character.name;
     shell(nameOf(subject)); dialog.classList.add("cast-sheet-layout");
     const token = epoch, stillCurrent = () => current(token) && dialog.open;
-    const pageContext = () => context(startingOnly ? true : enabled);
+    const pageContext = () => { const next = context(startingOnly ? true : enabled); pageLocked = next.generationActive; return next; };
     const capabilities = detail?.capabilities ?? list?.capabilities;
     if (startingOnly) status(CAST_EDITING_OFF);
     else {
@@ -678,7 +695,7 @@ export function createLegacyCastPanel(options: {
     const tools = [renderDraftFromStory(), renderOrganize()].filter(item => item !== null);
     const headerActions = tools.map(item => item.action), headerRegions = tools.map(item => item.region);
     /** The page's lock re-read (Check again, Save) also refreshes Draft from story's controls. */
-    const checkPageLock = async () => { const held = await readLock(); refreshDraft?.(); return held; };
+    const checkPageLock = async () => { const held = await readLock(); pageLocked = held; refreshDraft?.(); return held; };
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: checkPageLock, onAction,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
       ...(headerActions.length ? { headerActions, headerRegions } : {}),
@@ -733,24 +750,35 @@ export function createLegacyCastPanel(options: {
   }
   function message(error: unknown) { return error instanceof Error ? error.message : "The request failed. Please try again."; }
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); const keep = dialog.querySelector<HTMLButtonElement>("[data-keep-editing]"); if (keep) keep.click(); else requestClose(); });
-  window.addEventListener("beforeunload", (event) => { if (page?.dirty()) { event.preventDefault(); event.returnValue = ""; } });
-  return { requestClose, async open(characterOrOpener?: string | HTMLElement | null, opener?: HTMLElement | null) {
+  const guardUnload = (event: BeforeUnloadEvent) => { if (page?.dirty()) { event.preventDefault(); event.returnValue = ""; } };
+  window.addEventListener("beforeunload", guardUnload);
+  /** The host is going away (a single-page route change): nothing of the panel outlives it, and unsaved edits are not asked about. */
+  function dispose() {
+    disposeView(); epoch++; clearInterval(lockPoll); lockPoll = undefined;
+    workspace.dispose(); operationKeys.clear();
+    if (dialog.open) dialog.close();
+    window.removeEventListener("beforeunload", guardUnload); dialog.remove();
+  }
+  /** `"starting"` opens the Starting Character's page; any other string opens that character. */
+  return { requestClose, dispose, async open(target?: string | "starting" | HTMLElement | null, opener?: HTMLElement | null): Promise<void> {
     const id = options.campaignId(); if (!id || dialog.open) return;
-    const characterId = typeof characterOrOpener === "string" ? characterOrOpener : null;
-    const focusTarget = typeof characterOrOpener === "string" ? opener : characterOrOpener;
+    const characterId = typeof target === "string" ? target : null;
+    const focusTarget = typeof target === "string" ? opener : target;
     campaign = id; query = ""; filter = "all"; startingOnlyMode = false; returnFocus = focusTarget ?? document.activeElement as HTMLElement | null;
     shell("Characters"); dialog.showModal();
     if (!options.castEditing()) { await openStartingOnly(); return; }
     workspace.open(campaign); await loadRoster();
     if (!dialog.open || campaign !== id || startingOnlyMode) return;
-    if (characterId) await openDetail(characterId);
+    if (characterId === "starting") await openStarting();
+    else if (characterId) await openDetail(characterId);
     if (!options.campaignPage && options.checkLock && dialog.open) lockPoll = setInterval(() => { void pollLock(); }, 2000);
   } };
-  /** Story polls the lock while a section is open, so a generation that starts shows on the page at once. */
+  /** Story polls the lock while a section is open, so a generation that starts shows on the page at once. It compares with
+   * what the page shows, not with the lock before the read: the host's own `generationActive` can turn on between polls. */
   async function pollLock() {
     if (!page?.dirty() || writes > 0) return;
-    const before = locked(), token = epoch;
+    const token = epoch;
     await readLock();
-    if (before !== locked() && current(token) && writes === 0) pushLock?.();
+    if (pageLocked !== locked() && current(token) && writes === 0) pushLock?.();
   }
 }

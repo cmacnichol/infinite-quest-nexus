@@ -1,0 +1,23 @@
+/* The shared Characters panel (apps/web/public/campaign-cast.css, character-page.css) read through web-next's tokens. */
+.cast-dialog {
+  --panel: var(--surface-entry);
+  --panel-2: var(--surface-muted);
+  --line: var(--rule);
+  --border: var(--rule);
+  --text: var(--text-primary);
+  --muted: var(--text-secondary);
+  --dim: var(--text-secondary);
+  --purple: var(--accent);
+  --gold: var(--accent);
+  --danger: var(--status-error);
+  --success: #2e7d4f;
+  --shadow: 0 12px 32px rgba(16, 20, 24, .18);
+  background: var(--surface-page);
+  color: var(--text-primary);
+  /* campaign-cast.css hard-codes a #0009 halo; the token keeps it quiet in the light theme. */
+  box-shadow: var(--shadow);
+}
+
+:root[data-theme="dark"] .cast-dialog {
+  --success: #7fd19b;
+}

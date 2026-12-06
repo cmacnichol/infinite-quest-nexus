@@ -1,7 +1,7 @@
 import { castPointOfViewEligible, type CastCharacter } from "@infinite-quest/contracts";
 import { actionPolicy, type CHARACTER_ACTIONS, type CharacterAction } from "../../../../packages/client-core/src/characters/action-policy.js";
 import { characterCard } from "../../../../packages/client-core/src/characters/character-cards.js";
-import { buildCharacterPage, type PageField, type PageSection } from "../../../../packages/client-core/src/characters/character-page.js";
+import { buildCharacterPage, situationLine, type PageField, type PageSection } from "../../../../packages/client-core/src/characters/character-page.js";
 import { POINT_OF_VIEW_PATH, STARTING_POINT_OF_VIEW_REASON, fieldPolicy, generationLockReason, type CharacterPolicyContext, type PlayMode } from "../../../../packages/client-core/src/characters/field-policy.js";
 import { clearEditLabel, conflictChoices, sectionRequests, sectionUndoOperations, sheetFieldLimit, type SheetChange, type SheetRequest, type SheetUndo } from "../../../../packages/client-core/src/characters/sheet-changes.js";
 import type { CampaignSubject } from "../../../../packages/client-core/src/characters/subject.js";
@@ -347,7 +347,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const labels = [...card.badges.map(badge => badge.label), ...built.summary.badges.filter(badge => badge.kind === "ignored" || badge.kind === "removed").map(badge => badge.label)];
     for (const label of labels) { const badge = el("li", label); badge.className = "character-page-badge"; badges.append(badge); }
     identity.append(badges);
-    if (subject.detail) { const asOf = el("p", `As of turn ${subject.detail.character.lastObservedTurn}`); asOf.className = "character-page-as-of"; identity.append(asOf); }
+    const situation = situationLine(subject);
+    if (situation) { const asOf = el("p", situation); asOf.className = "character-page-as-of"; identity.append(asOf); }
     header.append(initials, identity);
     const actions = el("div"); actions.className = "character-page-actions";
     const ctx = effectiveContext(), character = subject.detail?.character;

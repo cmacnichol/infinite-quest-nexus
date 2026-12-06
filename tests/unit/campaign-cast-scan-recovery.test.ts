@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { castScanErrorMessage, castScanRecovery, castTrackingOffMessage } from "../../apps/web/src/campaign-cast-scan-panel.js";
-import { castScanErrorMessage as nextErrorMessage, castScanRecovery as nextRecovery, castTrackingOffMessage as nextTrackingOff } from "../../apps/web-next/src/campaign-cast-scan-panel.js";
 
-for (const recovery of [castScanRecovery, nextRecovery]) describe("cast scan recovery", () => {
+for (const recovery of [castScanRecovery]) describe("cast scan recovery", () => {
   const status = { enabled: true, activeTurnNumber: 12, coverageStartTurn: 5, trackedThroughTurn: 8, state: "failed" as const,
     unresolvedCount: 0, firstGap: { turnNumber: 9, jobId: null, status: "failed" as const, diagnosticCode: "provider_timeout" as const } };
   it("recommends the missing gap through the current boundary without including completed turns", () => {
@@ -19,7 +18,7 @@ for (const recovery of [castScanRecovery, nextRecovery]) describe("cast scan rec
   });
 });
 
-for (const message of [castScanErrorMessage, nextErrorMessage]) describe("cast scan error copy", () => {
+for (const message of [castScanErrorMessage]) describe("cast scan error copy", () => {
   it("names an Off campaign instead of reporting a conflict", () => {
     expect(message(Object.assign(new Error("Conflict"), { statusCode: 409, domainCode: "campaign_tracking_off" })))
       .toEqual({ text: "Character tracking is Off for this campaign.", conflict: false });
@@ -31,7 +30,7 @@ for (const message of [castScanErrorMessage, nextErrorMessage]) describe("cast s
   });
 });
 
-for (const trackingOff of [castTrackingOffMessage, nextTrackingOff]) describe("per-turn retry copy for an Off campaign", () => {
+for (const trackingOff of [castTrackingOffMessage]) describe("per-turn retry copy for an Off campaign", () => {
   it("names an Off campaign and leaves other failures to the caller", () => {
     expect(trackingOff(Object.assign(new Error("Conflict"), { statusCode: 409, domainCode: "campaign_tracking_off" }))).toBe("Character tracking is Off for this campaign.");
     expect(trackingOff(Object.assign(new Error("Changed"), { statusCode: 409, domainCode: "cast_revision_conflict" }))).toBeNull();

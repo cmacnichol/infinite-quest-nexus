@@ -1,5 +1,5 @@
-import { GAME_DATA_KEPT_NOTE, GAME_TRACKERS_TITLE, PROFILE_FIELDS, campaignHidesGameData, generationProviderFailurePresentation, generationDiagnosticPresentation, generationResponseFormatPresentation, generationReviewPresentation, generationReviewTechnicalDiagnosticMessage, type CampaignProjection } from "@infinite-quest/client-core";
-import type { AcceptedTurnCorrectionView, CampaignCharacterProfileUpdate, CampaignRuntimeStateResponse, CampaignSummary, MetaResponse, StoryLengthProfile, StoryMemorySettings } from "@infinite-quest/contracts";
+import { GAME_DATA_KEPT_NOTE, GAME_TRACKERS_TITLE, campaignHidesGameData, generationProviderFailurePresentation, generationDiagnosticPresentation, generationResponseFormatPresentation, generationReviewPresentation, generationReviewTechnicalDiagnosticMessage, type CampaignProjection } from "@infinite-quest/client-core";
+import type { AcceptedTurnCorrectionView, CampaignRuntimeStateResponse, CampaignSummary, MetaResponse, StoryLengthProfile, StoryMemorySettings } from "@infinite-quest/contracts";
 import { storyPlayerPath, type StoryRoute } from "./story-route";
 import type { ReadingWidth, StoryUiState } from "./story-player-model";
 import { alignLatestSpine, latestCampaignSpine } from "./story-player-history";
@@ -30,11 +30,6 @@ export interface StoryPlayerViewState {
   readonly currentStateError: string | null;
   readonly correction: AcceptedTurnCorrectionView | null;
   readonly about: MetaResponse | null;
-  readonly characterProfile: Readonly<{ revision: number; name: string; profile: CampaignCharacterProfileUpdate["profile"] }> | null;
-  readonly characterProfileDraft: Readonly<{ name: string; profileJson: string }> | null;
-  readonly characterProfileError: string | null;
-  readonly characterProfileLocked: boolean;
-  readonly characterProfileSaveInFlight: boolean;
   readonly storyMemorySettings: StoryMemorySettings | null;
   readonly storyMemoryDraft: StoryMemorySettings["level"] | null;
   readonly storyMemoryError: string | null;
@@ -916,12 +911,11 @@ function editorField(document: Document, labelText: string, action: string, valu
 
 function toolDialog(document: Document, state: StoryPlayerViewState): HTMLDialogElement | null {
   const active = state.ui.activeDialog;
-  if (active !== "world" && active !== "current-state" && active !== "character-profile" && active !== "story-memory" && active !== "correction" && active !== "activity" && active !== "about" && !active?.startsWith("restart:")) return null;
+  if (active !== "world" && active !== "current-state" && active !== "story-memory" && active !== "correction" && active !== "activity" && active !== "about" && !active?.startsWith("restart:")) return null;
   const dialog = element(document, "dialog", "story-tool-dialog") as HTMLDialogElement;
   dialog.dataset.storyToolDialog = "";
   const title = element(document, "h2", undefined, active === "world" ? "Current World Setup"
     : active === "current-state" ? "Edit Campaign State"
-      : active === "character-profile" ? "Edit Character Profile"
       : active === "story-memory" ? "Campaign Memory"
       : active === "correction" ? "Edit Response" : "Restart from this turn");
   title.textContent = active === "activity" ? "Activity Log" : active === "about" ? "About Infinite Quest Nexus" : title.textContent;
@@ -995,32 +989,6 @@ function toolDialog(document: Document, state: StoryPlayerViewState): HTMLDialog
       save.dataset.action = "save-current-state";
       save.disabled = state.currentStateLocked;
       dialog.append(reload, save);
-    }
-  } else if (active === "character-profile") {
-    const profile = state.characterProfile;
-    if (profile === null) dialog.append(element(document, "p", "story-status", state.characterProfileError ?? "Loading character profile…"));
-    else {
-      const draft = state.characterProfileDraft ?? { name: profile.name, profileJson: JSON.stringify(profile.profile, null, 2) };
-      dialog.append(element(document, "p", undefined, `Revision ${profile.revision}. Profile edits apply to future turns only.`));
-      if (state.characterProfileLocked) dialog.append(element(document, "p", "story-status", state.characterProfileSaveInFlight
-        ? "Saving character profile. Your story draft is preserved."
-        : "Story generation is active or recovering. Profile edits are temporarily unavailable; your story draft is preserved."));
-      const fields = element(document, "div", "story-character-profile-fields");
-      const profileDraft = JSON.parse(draft.profileJson) as Record<string, unknown>;
-      let sectionName = "";
-      for (const descriptor of PROFILE_FIELDS) {
-        if (sectionName !== descriptor.section) { sectionName = descriptor.section; fields.append(element(document, "h3", undefined, sectionName)); }
-        const control = element(document, descriptor.input === "text" ? "input" : "textarea") as HTMLInputElement | HTMLTextAreaElement;
-        const [part, key] = descriptor.path.split(".");
-        const group = profileDraft[part!] as Record<string, unknown> | undefined;
-        const value = descriptor.path === "name" ? draft.name : key ? group?.[key] : profileDraft[part!];
-        control.value = Array.isArray(value) ? value.join("\n") : typeof value === "string" ? value : "";
-        control.dataset.characterProfileField = descriptor.path; control.dataset.profileList = String(descriptor.input === "list"); control.disabled = state.characterProfileLocked;
-        const label = element(document, "label", "story-tool-field story-character-profile-field", descriptor.label); label.append(control); fields.append(label);
-      }
-      const save = element(document, "button", undefined, "Save Character Profile"); save.type = "button"; save.dataset.action = "save-character-profile"; save.disabled = state.characterProfileLocked;
-      const status = element(document, "p", "story-status", state.characterProfileError ?? ""); status.dataset.storyStatus = ""; status.setAttribute("aria-live", "polite");
-      dialog.append(fields, status, save);
     }
   } else if (active === "story-memory") {
     const campaignId = state.projection.campaign?.id;
