@@ -153,6 +153,23 @@ describe("character page view", () => {
     expect(buttons("Save")).toHaveLength(0);
   });
 
+  it("an edit that fails validation still counts as unsaved, so leaving asks first", async () => {
+    const discovered = campaignSubject(detail({ kind: "discovered" } as CastDetail["character"]["origin"], "Mira"));
+    const write = vi.fn(async () => ({ subject: discovered }));
+    const { root, page, buttons, click, clickIn, type, input } = setup({ subject: discovered, context: context({ playMode: "storyteller" }), playMode: "storyteller", write });
+    clickIn("Identity", "Edit");
+    const tooMany = Array.from({ length: 21 }, (_, i) => `Alias ${i + 1}`).join("\n");
+    type("identity.aliases", tooMany);
+    clickIn("Identity", "Save"); await flush();
+    expect(write).not.toHaveBeenCalled();
+    expect(root.textContent).toMatch(/at most 20 entries/u);
+    expect(page.dirty()).toBe(true);
+    const staying = page.confirmLeave();
+    click(buttons("Keep editing")[0]);
+    await expect(staying).resolves.toBe(false);
+    expect(input("identity.aliases").value).toBe(tooMany);
+  });
+
   it("Campaign stats are read-only and appear only in game mode on the Starting Character", () => {
     const game = setup();
     const stats = game.sectionNode("Campaign stats");

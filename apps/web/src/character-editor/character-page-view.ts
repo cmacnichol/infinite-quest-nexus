@@ -141,7 +141,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   }
   const pointOfViewPolicy = () => fieldPolicy(subject, POINT_OF_VIEW_PATH, effectiveContext());
   const target = () => subject.origin === "starting" ? { kind: "main" as const, profile: subject.profile, detail: subject.detail } : { kind: "cast" as const, detail: subject.detail };
-  const dirty = () => Boolean(open && collect().changes.length);
+  /** An edit that fails validation is still unsaved text the user typed, so it counts as dirty. */
+  const dirty = () => { if (!open) return false; const { changes, invalid } = collect(); return changes.length > 0 || invalid !== null; };
   const current = () => !disposed;
   const setOpen = (next: typeof open) => { open = next; inputs.clear(); };
 
