@@ -1,6 +1,7 @@
-import { chromium, expect, test, type BrowserContext, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { mkdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { captureViewport, setZoom, zoomContext } from "./helpers/native-zoom.js";
 
 /**
  * One journey per Characters origin on the Story page: open Characters from the story view, open the card,
@@ -196,7 +197,7 @@ for (const width of [1366, 390]) {
     await shoot(page, `characters-starting-story-edit-${width}`);
     await story.getByRole("button", { name: "Save", exact: true }).click();
     await expect(story.getByRole("status")).toContainText("Saved Personality and Goals.");
-    const saves = api.writes.filter(write => write.method !== "GET");
+    const saves = api.writes;
     expect(saves.map(write => `${write.method} ${write.path.split(`/campaigns/${campaignId}`)[1]}`)).toEqual(["PUT /character-profile", `PATCH /cast/${ids.starting}`]);
     expect(saves[0]!.body.profile.story.personality).toBe("Wary");
     expect(saves[1]!.body.setOverrides).toEqual({ "story.goals": "Reach the coast" });
@@ -265,47 +266,22 @@ for (const width of [1366, 390]) {
   });
 }
 
-async function zoomContext(info: TestInfo): Promise<BrowserContext> {
-  await mkdir(info.outputDir, { recursive: true });
-  const owned = await mkdtemp(resolve(info.outputDir, "characters-native-zoom-"));
-  const extension = resolve(owned, "extension"); await mkdir(extension);
-  await writeFile(resolve(extension, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Owned zoom probe", version: "1.0.0", permissions: ["tabs"], background: { service_worker: "worker.js" } }));
-  await writeFile(resolve(extension, "worker.js"), "chrome.runtime.onInstalled.addListener(() => {});\n");
-  const options = { channel: "chromium", headless: true, viewport: null, args: ["--window-size=1280,900", `--disable-extensions-except=${extension}`, `--load-extension=${extension}`] };
-  Reflect.set(options, "deviceScaleFactor", undefined);
-  return chromium.launchPersistentContext(resolve(owned, "profile"), options);
-}
-async function setZoom(context: BrowserContext, page: Page, origin: string) {
-  const baseline = await page.evaluate(() => ({ innerWidth, devicePixelRatio }));
-  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
-  const tabId = await worker.evaluate(async expected => { const chrome = (globalThis as any).chrome; const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); const matches = tabs.filter((tab: any) => tab.url && new URL(tab.url).origin === expected); if (matches.length !== 1) throw new Error("Owned tab not found"); await chrome.tabs.setZoomSettings(matches[0].id, { mode: "automatic", scope: "per-tab" }); await chrome.tabs.setZoom(matches[0].id, 2); return matches[0].id; }, origin);
-  await expect.poll(() => worker.evaluate(id => (globalThis as any).chrome.tabs.getZoom(id), tabId)).toBe(2);
-  const metrics = await page.evaluate(() => ({ innerWidth, devicePixelRatio }));
-  expect(metrics.innerWidth / baseline.innerWidth).toBeCloseTo(0.5, 1); expect(metrics.devicePixelRatio / baseline.devicePixelRatio).toBeCloseTo(2, 1);
-}
-async function capture(context: BrowserContext, page: Page, name: string) {
-  await mkdir(screenshotRoot, { recursive: true });
-  const cdp = await context.newCDPSession(page);
-  try { const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }); await writeFile(resolve(screenshotRoot, `${name}.png`), Buffer.from(shot.data, "base64")); }
-  finally { await cdp.detach(); }
-}
-
-for (const origin of ["starting", "startingCast", "discovered", "added"] as const) test(`${origin} page edits a section at native 200 percent zoom`, async ({}, info) => {
-  const context = await zoomContext(info);
+for (const origin of ["starting", "startingCast", "discovered", "added"] as const) test(`${origin} page opens and cancels a section edit at native 200 percent zoom`, async ({}, info) => {
+  const context = await zoomContext(info, "characters-native-zoom-");
   try {
     const page = context.pages()[0] ?? await context.newPage();
     await fixture(page);
     await setZoom(context, page, `http://127.0.0.1:${legacyPort}`);
     const dialog = await openCharacters(page);
     await openCard(dialog, origin);
-    await capture(context, page, `characters-${origin}-native-zoom-200`);
+    await captureViewport(context, page, screenshotRoot, `characters-${origin}-native-zoom-200`);
     const story = section(dialog, "Story");
     const edit = story.getByRole("button", { name: "Edit", exact: true });
     await edit.focus(); await expect(edit).toBeInViewport(); await page.keyboard.press("Enter");
     const save = story.getByRole("button", { name: "Save", exact: true });
     await save.scrollIntoViewIfNeeded(); await expect(save).toBeInViewport();
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-    await capture(context, page, `characters-${origin}-native-zoom-200-editing`);
+    await captureViewport(context, page, screenshotRoot, `characters-${origin}-native-zoom-200-editing`);
     await story.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(save).toHaveCount(0);
     await expectNoSecondEditor(page);
