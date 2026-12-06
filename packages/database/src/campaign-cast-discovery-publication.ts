@@ -1,5 +1,5 @@
 import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
-import { castEffectiveAliases, type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot } from "../../contracts/src/campaign-cast.js";
+import { type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
 import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
 import type { AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
@@ -66,7 +66,8 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const identityPolicy = claim.execution.admission?.identityPolicy ?? "strict";
   const validationWorldCharacters = [...captured.worldCharacters, ...(captured.representedWorldCharacters ?? [])];
   const worldIdentityOwners = (captured.representedWorldCharacters ?? []).map(({ entityId, characterId }) => ({ entityId, characterId }));
-  // Read at publication, so a rule added after admission applies.
+  let current = await initializeCastWithClient(client, claim.scope);
+  // Read at publication and under the campaign lock, so every rule saved before this transaction applies.
   const { nonCharacterRules } = await readCampaignMatchingSettings(client, claim.scope);
   const output = castDiscoveryOutputSchema.parse(claim.output);
   const resolvedOutput = { ...output, characters: output.characters.map(candidate => {
@@ -85,7 +86,6 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, knownCharacters: captured.characters,
     worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
     nonCharacterRules, worldIdentityOwners, ...(capturedPointOfView ? { pointOfViewCharacterId: capturedPointOfView } : {}) });
-  let current = await initializeCastWithClient(client, claim.scope);
   const pinned = (await client.query(`SELECT c.world_version_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
   const capturedWorld = (await client.query("SELECT world_id FROM world_versions WHERE id=$1 AND owner_user_id=$2", [captured.worldVersionId, claim.scope.ownerUserId])).rows[0];
   const roster = (Array.isArray(pinned.content?.playableCharacters) ? pinned.content.playableCharacters : []).map((entry: unknown) => playableCharacterSchema.safeParse(entry)).map((entry: ReturnType<typeof playableCharacterSchema.safeParse>) => entry.success ? entry.data : null);
@@ -138,11 +138,14 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     // Manual value overrides do not erase old evidence or turn an identity hint into a new model assertion.
     // Recheck identity collisions against today's roster, retaining the captured hint values for the same IDs.
     // A full name follows its person through a merge. A confident_v3 name part does not: as an alias it would skip the uniqueness check.
-    const followsMerge = identityPolicy !== "confident_v3"
-      || !!now && [now.name, ...castEffectiveAliases(now)].some(name => normalizeEntityTerm(name) === normalizeEntityTerm(candidate.name));
+    // A taught form follows as a Learned alias, so one taught word keeps its own checks.
+    const isCandidateName = (name: string) => normalizeEntityTerm(name) === normalizeEntityTerm(candidate.name);
+    const followsMerge = identityPolicy !== "confident_v3" || !!now && [now.name, ...now.aliases].some(isCandidateName);
+    const followingAliases = identityPolicy === "confident_v3" && !followsMerge ? (now?.learnedAliases ?? []).filter(entry => isCandidateName(entry.alias)) : [];
     const reconciled = current.characters.filter(person => !person.mergedIntoCharacterId).map((person) => ({ ...person,
-      aliases: followsMerge && now?.mergedIntoCharacterId === person.id && ![person.name, ...person.aliases].some(name => normalizeEntityTerm(name) === normalizeEntityTerm(candidate.name))
+      aliases: followsMerge && now?.mergedIntoCharacterId === person.id && ![person.name, ...person.aliases].some(isCandidateName)
         ? [...person.aliases.slice(0, 19), candidate.name] : person.aliases,
+      ...(followingAliases.length && now?.mergedIntoCharacterId === person.id ? { learnedAliases: [...person.learnedAliases ?? [], ...followingAliases] } : {}),
       profile: captured.characters.find((old) => old.id === person.id)?.profile ?? person.profile }));
     const effectiveNow = now?.mergedIntoCharacterId ?? now?.id;
     const pointOfViewNow = current.characters.find(person => person.id === capturedPointOfView);

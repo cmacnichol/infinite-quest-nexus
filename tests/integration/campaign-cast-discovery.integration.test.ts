@@ -2349,6 +2349,29 @@ describe("durable cast discovery", () => {
       const summary = await (await extracted(f, "Vane nods.", [named("vane", "Vane", characterId, "Vane nods.")])).publish();
       expect(summary).toMatchObject({ accepted, unresolved: 1 - accepted });
     });
+    it.each([[false, 1], [true, 0]] as const)("follows a taught word through a merge after capture only while nobody else has it (namesake=%s)", async (namesake, accepted) => {
+      const f = await fixture(), aldous = await create(f, "Aldous Vane"), target = await create(f, "Harbourmaster");
+      await journal(f, { kind: "learn_alias", characterId: aldous.id, alias: "Vane", turnNumber: 1 });
+      const job = await extracted(f, "Vane nods.", [named("vane", "Vane", aldous.id, "Vane nods.")]);
+      await merge(f, target.id, aldous.id, []);
+      if (namesake) await create(f, "Elena Vane");
+      expect(await job.publish()).toMatchObject({ accepted, unresolved: 1 - accepted });
+      expect(await attachments(f)).toHaveLength(accepted);
+    });
+    it.each(["capture", "publication"])("writes nothing to a character removed before %s that the passage names exactly", async (when) => {
+      const f = await fixture(), editor = editorOf(), aldous = await create(f, "Aldous Vane");
+      const remove = async () => {
+        const detail = await editor.detail(f.scope, aldous.id);
+        await editor.changeRemoval!(f.scope, aldous.id, "remove", { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, expectedCharacterRevision: detail.character.revision, idempotencyKey: randomUUID() });
+      };
+      if (when === "capture") await remove();
+      const job = await extracted(f, "Aldous Vane nods.", [named("aldous", "Aldous Vane", aldous.id, "Aldous Vane nods.")]);
+      if (when === "publication") await remove();
+      expect(await job.publish()).toMatchObject({ accepted: 0, unresolved: 1, rejected: [] });
+      expect(await attachments(f)).toEqual([]);
+      // Publication keeps no review item for a removed character.
+      expect(await pending(f)).toEqual([]);
+    });
     it.each([false, true])("matches a Learned alias unless it was forgotten after capture (forgotten=%s)", async (forgotten) => {
       const f = await fixture(), aldous = await create(f, "Aldous Vane");
       await journal(f, { kind: "learn_alias", characterId: aldous.id, alias: "the Grey Fox", turnNumber: 1 });
@@ -2524,6 +2547,52 @@ describe("durable cast discovery", () => {
         await undo(f.scope, aldous.id, match!.eventId);
         expect(await matches(f.scope, aldous.id)).toEqual([]);
         expect(await returned(f.scope)).toMatchObject([{ name: "Aldous Vane", aliases: [] }]);
+      });
+      it.each(["another Cast member", "a world-only character", "a character merged into another"])("confirms a surname shared with %s without teaching it", async (who) => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane");
+        if (who === "a world-only character") await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ entities: [{ id: "corin", kind: "npc", name: "Corin Vane", aliases: [] }] })]);
+        else {
+          const elena = await create(f, "Elena Vane");
+          if (who === "a character merged into another") await merge(f, (await create(f, "Harbourmaster")).id, elena.id, ["Elena Vane"]);
+        }
+        const { result } = await confirm(f, await review(f, 2, "Vane", aldous.id, "Vane nods."), aldous.id);
+        expect(result.character).not.toHaveProperty("learnedAliases");
+        expect(await matches(f.scope, aldous.id)).toMatchObject([{ confirmed: true, turnNumber: 2 }]);
+        // The next "Elena Vane" is not Aldous, whatever the model says.
+        expect(await (await extracted(f, "Elena Vane nodded.", [named("next", "Vane", aldous.id, "Elena Vane nodded.")], "confident_v3", 3)).publish()).toMatchObject({ accepted: 0, unresolved: 1 });
+      });
+      it("stops using a taught surname when a namesake joins the cast", async () => {
+        const f = await fixture(4), aldous = await create(f, "Aldous Vane");
+        await confirm(f, await review(f, 2, "Vane", aldous.id, "Vane nods."), aldous.id);
+        expect(await learned(f.scope, aldous.id)).toEqual([{ alias: "Vane", learnedFromTurn: 2 }]);
+        expect(await (await extracted(f, "Vane leaves.", [named("before", "Vane", aldous.id, "Vane leaves.")], "confident_v3", 3)).publish()).toMatchObject({ accepted: 1 });
+        await create(f, "Elena Vane");
+        expect(await (await extracted(f, "Vane returns.", [named("after", "Vane", aldous.id, "Vane returns.")], "confident_v3", 4)).publish()).toMatchObject({ accepted: 0, unresolved: 1 });
+        expect(await pending(f)).toEqual([{ local_key: "after", reason: "identity_needs_review" }]);
+      });
+      it("teaches a nickname nobody else has and matches it next turn", async () => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane"); await create(f, "Mara");
+        await confirm(f, await review(f, 2, "Fox", aldous.id, "Then Fox nods."), aldous.id);
+        expect(await learned(f.scope, aldous.id)).toEqual([{ alias: "Fox", learnedFromTurn: 2 }]);
+        expect(await (await extracted(f, "Then Fox leaves.", [named("next", "Fox", aldous.id, "Then Fox leaves.")], "confident_v3", 3)).publish()).toMatchObject({ accepted: 1, unresolved: 0 });
+      });
+      it.each([["an exact name", "Aldous Vane", "Aldous Vane nods."], ["a Learned alias it still holds", "your father", "Your father nods."]])(
+        "does not suggest the character an automatic match by %s was undone from", async (_label, name, narration) => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane"), target = await create(f, "Harbourmaster");
+        await journal(f, { kind: "learn_alias", characterId: aldous.id, alias: "your father", turnNumber: 1 });
+        await (await extracted(f, narration, [named("match", name, aldous.id, narration)], "confident_v3", 2)).publish();
+        await undo(f.scope, aldous.id, (await matches(f.scope, aldous.id))[0]!.eventId);
+        expect(await learned(f.scope, aldous.id)).toEqual([{ alias: "your father", learnedFromTurn: 1 }]);
+        const item = async () => (await editorOf().candidates(f.scope, { view: "review" })).candidates.find(candidate => candidate.reason === "detached_attachment")!;
+        expect(await item()).toMatchObject({ proposal: { name }, suggestion: { answer: null, targets: [] } });
+        expect(await item()).not.toHaveProperty("suggestedCharacterId");
+        if (name !== "Aldous Vane") return;
+        // The rejected character is followed through a merge, and a namesake is offered but not chosen.
+        await merge(f, target.id, aldous.id, ["Aldous Vane"]);
+        expect(await item()).toMatchObject({ suggestion: { answer: null, targets: [] } });
+        expect(await item()).not.toHaveProperty("suggestedCharacterId");
+        const namesake = await create(f, "Aldous Vane");
+        expect((await item()).suggestion).toEqual({ answer: null, targets: [{ characterId: namesake.id, reason: "exact_name" }] });
       });
       it("resolves a quote that repeats in its paragraph without a match or an alias", async () => {
         const f = await fixture(3), aldous = await create(f, "Aldous Vane");

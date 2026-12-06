@@ -561,7 +561,7 @@ integration("campaign cast editing API", () => {
           expect((await undo(f, page, page.matches[0]!)).statusCode).toBe(200);
           // Older readers of formats 2 and 3 do not know a receipt whose character is removed.
           const cast = (await withTransaction(pool, client => exportCampaignCast(client, f.scope)))!;
-          expect(cast.formatVersion).toBeGreaterThanOrEqual(4);
+          expect(cast.formatVersion).toBe(kind === "automatic" ? 4 : 7);
           expect(cast.events.at(-1)!.commands[0]).toMatchObject({ command: { kind: "detach", eventId: page.matches[0]!.eventId } });
           expect(cast.events.at(-1)).toMatchObject({ receipt: { result: { character: { id, removed: true } } } });
           const payload = JSON.parse(JSON.stringify(campaignArchivePayloads(await loadCampaignArchiveExportSnapshot(pool, ownerUserId, f.campaignId))));
@@ -613,7 +613,7 @@ integration("campaign cast editing API", () => {
       } finally { await f.app.close(); await stranger.close(); await off.close(); }
     });
 
-    it("adds no query per match or source turn to the cast projection", async () => {
+    it("adds nothing beyond the cast projection, which reads each cited turn once", async () => {
       const f = await story(["Aldous Vane nods.", "Aldous Vane waits. Aldous Vane leaves.", "Aldous Vane sighs.", "Aldous Vane returns."]);
       const client = await pool.connect();
       try {

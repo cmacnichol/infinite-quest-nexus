@@ -7,14 +7,13 @@ import { writeStartingCharacterProfile } from "./campaign-transfer-character-rep
 import { randomUUID } from "node:crypto";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
-import { CAST_POV_SITUATION_FIELDS, castEffectiveAliases, castFieldSchema, castScopeSchema, type CastCharacter, type CastScope, type CastEvidence } from "../../contracts/src/campaign-cast.js";
+import { CAST_POV_SITUATION_FIELDS, castFieldSchema, castScopeSchema, type CastCharacter, type CastScope, type CastSnapshot, type CastEvidence } from "../../contracts/src/campaign-cast.js";
 import { castCandidateQuerySchema, castCandidateListSchema, castCandidateResolutionSchema, castDiscoverySourceSchema, castPersistedCandidateSchema,
   resolveCastCandidateSchema, type CastCandidateQuery, type CastDiscoveryCandidate, type CastPersistedCandidate, type ResolveCastCandidate } from "../../contracts/src/campaign-cast-discovery.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
-import { buildCastDiscoverySource, castWorldNames, canAcceptReviewedCastObservation, resolveCastDiscoveryEvidence } from "../../domain/src/campaign-cast-discovery.js";
+import { buildCastDiscoverySource, canAcceptReviewedCastObservation, resolveCastDiscoveryEvidence } from "../../domain/src/campaign-cast-discovery.js";
 import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
 import { holdsForm, isTeachableForm, suggestCastIdentity } from "../../domain/src/campaign-cast-name-matching.js";
-import { captureCastDiscoveryIdentities } from "./campaign-cast-discovery-publication.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWithClient, retractedDiscoveryFactFilterWithClient } from "./campaign-cast-repository.js";
@@ -31,13 +30,16 @@ const optionalCurrentValue = (value: string | undefined) => value?.trim() ? { cu
  * The `learn_alias` value for a match the user confirms: the matched form when it can be taught, else the character's
  * current name, which only marks the match as confirmed.
  */
-async function confirmedMatchAlias(client: DatabaseClient, scope: CastScope, characters: readonly CastCharacter[], target: CastCharacter,
+async function confirmedMatchAlias(client: DatabaseClient, scope: CastScope, snapshot: CastSnapshot, target: CastCharacter,
   candidate: Pick<CastDiscoveryCandidate, "name" | "identityEvidence">): Promise<string> {
   if (!candidate.identityEvidence.some(citation => holdsForm(citation.quote, candidate.name))) return target.name;
-  const cast = characters.filter(person => !person.mergedIntoCharacterId).map(person => ({ characterId: person.id, names: [person.name, ...castEffectiveAliases(person)] }));
-  const { worldCharacters, representedWorldCharacters = [] } = await captureCastDiscoveryIdentities(client, scope);
-  return isTeachableForm(candidate.name, target.id, cast, castWorldNames([...worldCharacters, ...representedWorldCharacters], representedWorldCharacters)) ? candidate.name : target.name;
+  const { cast, world } = await readCastReviewNames(client, scope, snapshot);
+  const everyName = cast.map(({ characterId, names, learnedAliases = [] }) => ({ characterId, names: [...names, ...learnedAliases] }));
+  return isTeachableForm(candidate.name, target.id, everyName, world) ? candidate.name : target.name;
 }
+
+/** The match event an undone match's review item came from; undo stores it in the item's key. */
+const undoneEventId = (row: { reason: string; proposal: { localKey: string } }) => row.reason === "detached_attachment" ? row.proposal.localKey.replace(/^detach:/u, "") : null;
 
 export function createCastCandidateRepository(pool: DatabasePool, editingEnabled: boolean, castPresetsEnabled = false) {
   return {
@@ -51,6 +53,9 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           && (!query.cursor || item.id > query.cursor.toLowerCase()));
         const page = listed.slice(0, query.limit);
         const names = query.view === "review" && page.some(item => item.kind === "identity") ? await readCastReviewNames(client, scope, cast) : null;
+        const undoneEventIds = names ? page.flatMap(item => undoneEventId(item.row) ?? []) : [];
+        const undoneFrom = new Map(undoneEventIds.length ? (await client.query<{ id: string; character_id: string | null }>(`SELECT id,attachment->>'characterId' AS character_id
+          FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND id=ANY($3::uuid[])`, [scope.campaignId, scope.ownerUserId, undoneEventIds])).rows.map(event => [event.id, event.character_id]) : []);
         const narrations = new Map((await client.query(`SELECT turn_id,effective_narration FROM effective_turn_narrations
           WHERE campaign_id=$1 AND owner_user_id=$2 AND turn_id=ANY($3::uuid[])`, [scope.campaignId, scope.ownerUserId,
           [...new Set(page.filter(item => item.kind === "details").map(item => item.row.source.turnId))]])).rows.map(row => [row.turn_id as string, row.effective_narration as string]));
@@ -64,7 +69,8 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           const currentCharacter = saved ? cast.characters.find(person => person.id === effective(saved.character.id)) : undefined;
           const exactMatches = query.view === "review" && !saved ? cast.characters.filter(person => !person.mergedIntoCharacterId &&
             [person.name, ...person.aliases].some(name => normalizeEntityTerm(name) === normalizeEntityTerm(row.proposal.name))) : [];
-          const suggested = exactMatches.length === 1 && !exactMatches[0]!.ignored && !exactMatches[0]!.removed
+          const undoneEvent = undoneEventId(row), undone = undoneEvent ? { characterId: effective(undoneFrom.get(undoneEvent)) ?? undefined } : undefined;
+          const suggested = exactMatches.length === 1 && !exactMatches[0]!.ignored && !exactMatches[0]!.removed && exactMatches[0]!.id !== undone?.characterId
             && (!row.proposal.existingCharacterId || row.proposal.existingCharacterId === exactMatches[0]!.id) ? exactMatches[0]!.id : undefined;
           const details = pending?.map(item => {
             // `writable` below rejects the fields this type leaves out.
@@ -92,7 +98,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           });
           return { id: row.id, reason: row.reason, reviewRevision,
             ...(!saved ? { reviewDetails: row.proposal.observations.flatMap((observation, observationIndex) => isReviewDismissed(active, row.source, { kind: "detail", proposal: row.proposal, observation }) ? [] : [{ observationIndex, observation }]) } : {}), ...(suggested ? { suggestedCharacterId: suggested } : {}),
-            ...(!saved && names ? { suggestion: suggestCastIdentity({ ...names, form: row.proposal.name, proposedCharacterId: effective(row.proposal.existingCharacterId) ?? null }) } : {}),
+            ...(!saved && names ? { suggestion: suggestCastIdentity({ ...names, form: row.proposal.name, proposedCharacterId: effective(row.proposal.existingCharacterId) ?? null, undone }) } : {}),
             proposal: { ...row.proposal, existingCharacterId: effective(row.proposal.existingCharacterId) ?? null, ...(pending ? { observations: pending.map(item => row.proposal.observations[item.index]) } : {}) },
             ...(saved ? { resolvedCharacterId: effective(saved.character.id), details: details ?? [] } : {}),
             source: { turnId: row.source.turnId, turnNumber: row.source.turnNumber, narrationRevision: row.source.narrationRevision, ...(query.view === "review" ? { sourceHash: row.source.sourceHash } : {}) } };
@@ -348,7 +354,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         // A confirmed match is undoable like an automatic one, and its learn_alias tells the two apart.
         // A passage that cannot be located exactly cannot be undone, so it records no match and teaches nothing.
         const sourceRanges = request.action === "attach" && resolved ? castCitationRanges(buildCastDiscoverySource({ ...source, narration: turn.effective_narration }), candidate.identityEvidence) : null;
-        const match = sourceRanges ? { alias: await confirmedMatchAlias(client, scope, cast.characters, resolved!, candidate), attachment: { characterId, basis: "unique_name" as const, sourceRanges } } : null;
+        const match = sourceRanges ? { alias: await confirmedMatchAlias(client, scope, cast, resolved!, candidate), attachment: { characterId, basis: "unique_name" as const, sourceRanges } } : null;
         const receipt = await applyCastBatchWithClient(client, scope, { boundary: cast.boundary, idempotencyKey: `${key}:evidence`, commands: [
           ...(match ? [{ kind: "learn_alias" as const, characterId, alias: match.alias, turnNumber: source.turnNumber }] : []),
           ...(match ? candidate.identityEvidence : candidate.identityEvidence.slice(0, 1)).map(citation => ({ kind: "mention" as const, characterId: characterId!, evidence: evidence(citation) })),
