@@ -21,6 +21,9 @@ export interface CampaignCastWritePort {
   workspaceRead?(scope: CastScope, statusOnly?: boolean): Promise<{ snapshot: CastSnapshot; reviewIds: string[]; conflictIds: string[]; attentionCounts?: Record<string, { review: number; conflict: number }>; status: import("@infinite-quest/contracts").CharactersWorkspaceStatus }>;
   detachAttachment(scope: CastScope, characterId: string, eventId: string, request: import("@infinite-quest/contracts").DetachCastAttachment): Promise<import("@infinite-quest/contracts").DetachCastAttachmentResult>;
   forgetAlias(scope: CastScope, characterId: string, request: import("@infinite-quest/contracts").ForgetCastAlias): Promise<CastWriteResult>;
+  readNonCharacterRules(scope: CastScope): Promise<import("@infinite-quest/contracts").NonCharacterRuleList>;
+  addNonCharacterRule(scope: CastScope, request: import("@infinite-quest/contracts").NonCharacterRuleRequest): Promise<import("@infinite-quest/contracts").NonCharacterRuleList>;
+  removeNonCharacterRule(scope: CastScope, request: import("@infinite-quest/contracts").NonCharacterRuleRequest): Promise<import("@infinite-quest/contracts").NonCharacterRuleList>;
   resolveDetail?(scope: CastScope, id: string, request: ReviewCastDetail): Promise<ReviewCastDetailResult>;
   reviewDecision(scope: CastScope, id: string, request: import("@infinite-quest/contracts").ReviewDecisionRequest): Promise<import("@infinite-quest/contracts").ReviewDecisionResult>;
   dismissedReview(scope: CastScope, query: { cursor?: string; limit?: number }): Promise<import("@infinite-quest/contracts").DismissedReviewPage>;
@@ -37,7 +40,7 @@ export class CampaignCastError extends Error {
   constructor(readonly code: "cast_lifecycle_disabled" | "cast_character_removed" | "cast_character_merged" | "cast_not_found" | "cast_revision_conflict" | "cast_promotion_conflict" | "cast_generation_active"
     | "cast_idempotency_conflict" | "cast_invalid_request" | "cast_editing_disabled" | "cast_protagonist_read_only" | "cast_starting_character_fixed"
     | "cast_merge_invalid" | "cast_not_seeded" | "cast_invalid_field_class" | "cast_fixed_field_override" | "cast_world_character_unavailable"
-    | "cast_presets_disabled" | "cast_world_preview_changed" | "cast_discovery_disabled" | "cast_discovery_admission_required" | "cast_discovery_unavailable" | "cast_draft_evidence_changed"
+    | "cast_presets_disabled" | "cast_world_preview_changed" | "cast_discovery_disabled" | "cast_discovery_admission_required" | "cast_discovery_unavailable" | "cast_draft_evidence_changed" | "cast_non_character_known_name"
     | "campaign_tracking_off", readonly fields: { path: string; code: string }[] = []) {
     super(code.replaceAll("_", " "));
   }

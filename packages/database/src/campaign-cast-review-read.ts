@@ -27,6 +27,12 @@ export async function readCastReviewNames(client: DatabaseClient, scope: CastSco
   };
 }
 
+/** Every name a Non-character rule can never block. Learned aliases always count as known names, whatever the policy: this errs toward showing an item. */
+export async function readCastKnownNames(client: DatabaseClient, scope: CastScope, snapshot: CastSnapshot): Promise<string[]> {
+  const { cast, world } = await readCastReviewNames(client, scope, snapshot);
+  return [...cast.flatMap(person => [...person.names, ...person.learnedAliases ?? []]), ...world.flatMap(entity => entity.names)];
+}
+
 /** The unresolved identities a Non-character rule blocks, by the test publication applies. The world is read only when a rule names one of them. */
 async function blockedByRules(client: DatabaseClient, scope: CastScope, snapshot: CastSnapshot, items: readonly CastReviewItem[]): Promise<Set<string>> {
   const open = items.filter(item => item.kind === "identity" && item.row.proposal.existingCharacterId === null);
@@ -34,9 +40,7 @@ async function blockedByRules(client: DatabaseClient, scope: CastScope, snapshot
   const { nonCharacterRules } = await readCampaignMatchingSettings(client, scope);
   const ruled = open.filter(item => isBlockedByNonCharacterRule(item.row.proposal.name, nonCharacterRules, []));
   if (!ruled.length) return new Set();
-  const { cast, world } = await readCastReviewNames(client, scope, snapshot);
-  // Learned aliases always count as known names, whatever the policy: this errs toward showing an item.
-  const known = [...cast.flatMap(person => [...person.names, ...person.learnedAliases ?? []]), ...world.flatMap(entity => entity.names)];
+  const known = await readCastKnownNames(client, scope, snapshot);
   return new Set(ruled.filter(({ row }) => !castCandidateHasName(row.proposal, known)
     && isBlockedByNonCharacterRule(row.proposal.name, nonCharacterRules, known)).map(item => item.id));
 }

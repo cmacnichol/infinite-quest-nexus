@@ -14,6 +14,11 @@ import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 import { updateCampaign } from "../helpers/memory-aware-services.js";
 import { createApiCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
+import { loadCampaignArchiveExportSnapshot } from "../../packages/database/src/campaign-archive-export-repository.js";
+import { campaignArchivePayloads } from "../../services/runtime/src/campaign-archive-export-composition.js";
+import { createPostgresPortableFamilyMutationRepository } from "../../packages/database/src/portable-import-family-repository.js";
+import { createPostgresWorldRepositoryAdapters } from "../../packages/database/src/world-repository.js";
+import { memoryGeneration } from "../helpers/memory-applications.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("campaign cast editing API", () => {
@@ -167,6 +172,160 @@ integration("campaign cast editing API", () => {
       expect((await forget({ ...await fence(), alias: "" })).statusCode).toBe(422);
       expect((await app.inject({ url: `${base}/${person.id}` })).json().autoMatches).toHaveLength(1);
     } finally { await app.close(); }
+  });
+  describe("Non-character rules", () => {
+    /** One turn whose narration carries every name, with one pending identity item per name. */
+    async function pendingItems(campaignId: string, names: string[]) {
+      const turnId = randomUUID(), narration = `${names.join(". ")}.`;
+      await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [campaignId]);
+      await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)", [turnId, ownerUserId, campaignId, narration]);
+      const source = buildCastDiscoverySource({ scope: { ownerUserId, campaignId }, turnId, turnNumber: 1, timelineRevision: 0, narrationRevision: 0, narration });
+      const ids: string[] = [];
+      for (const [index, name] of names.entries()) {
+        const id = randomUUID(); ids.push(id);
+        const proposal = { localKey: `item-${index}`, name, aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: narration }], observations: [] };
+        await pool.query(`INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,chunk_ordinal,local_key,source,proposal,reason)
+          VALUES($1,$2,$3,0,$4,$5,$6,'identity_needs_review')`, [id, ownerUserId, campaignId, `item-${index}`, JSON.stringify(source), JSON.stringify(proposal)]);
+      }
+      return ids;
+    }
+    const review = async (app: ReturnType<typeof Fastify>, base: string) => {
+      const body = (await app.inject({ url: `${base}/candidates?view=review` })).json();
+      return { names: body.candidates.map((item: { proposal: { name: string } }) => item.proposal.name).sort() as string[], counts: body.counts };
+    };
+    const status = async (app: ReturnType<typeof Fastify>, base: string) => (await app.inject({ url: `${base}/workspace-status` })).json().counts.identities;
+    const rules = (app: ReturnType<typeof Fastify>, base: string, operation: "add" | "remove" | "read", phrase?: string) =>
+      app.inject(operation === "read" ? { method: "GET", url: `${base}/non-character-rules` }
+        : { method: "POST", url: `${base}/non-character-rules${operation === "remove" ? "/remove" : ""}`, payload: { phrase } });
+
+    it("hides matching review items, ignores a leading article and case, and brings them back on removal", async () => {
+      const { app, base, campaignId } = await fixture();
+      try {
+        await pendingItems(campaignId, ["the manager", "the manager", "the manager's daughter"]);
+        expect(await status(app, base)).toBe(3);
+        const eventsBefore = (await pool.query("SELECT count(*)::int AS count FROM campaign_cast_events WHERE campaign_id=$1", [campaignId])).rows[0].count;
+        const added = await rules(app, base, "add", "  The manager ");
+        expect([added.statusCode, added.json()]).toEqual([200, { rules: ["The manager"] }]);
+        expect(await status(app, base)).toBe(1);
+        expect(await review(app, base)).toEqual({ names: ["the manager's daughter"], counts: { identities: 1, details: 0 } });
+        const again = await rules(app, base, "add", "manager");
+        expect([again.statusCode, again.json()]).toEqual([200, { rules: ["The manager"] }]);
+        expect((await rules(app, base, "read")).json()).toEqual({ rules: ["The manager"] });
+        // The write touches the rule only: no item is resolved, dismissed or journalled.
+        expect((await pool.query("SELECT status FROM campaign_cast_discovery_candidates WHERE campaign_id=$1", [campaignId])).rows.map(row => row.status)).toEqual(["pending", "pending", "pending"]);
+        expect((await pool.query("SELECT count(*)::int AS count FROM campaign_cast_events WHERE campaign_id=$1", [campaignId])).rows[0].count).toBe(eventsBefore);
+        const removed = await rules(app, base, "remove", "THE MANAGER");
+        expect([removed.statusCode, removed.json()]).toEqual([200, { rules: [] }]);
+        expect((await rules(app, base, "remove", "the manager")).json()).toEqual({ rules: [] });
+        expect(await review(app, base)).toEqual({ names: ["the manager", "the manager", "the manager's daughter"], counts: { identities: 3, details: 0 } });
+        expect(await status(app, base)).toBe(3);
+      } finally { await app.close(); }
+    });
+
+    it("refuses a phrase that is a known name, effective alias, Learned alias, world name, or an ignored or removed character", async () => {
+      const { app, base, campaignId, version } = await fixture(true, false, true);
+      try {
+        await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [version, JSON.stringify({ world: { title: "Fixture" },
+          entities: [{ id: "w1", name: "The Keeper", kind: "character" }] })]);
+        const fence = async () => { const list = (await app.inject({ url: base })).json(); return { expectedCastRevision: list.revision, expectedBoundary: list.boundary, idempotencyKey: randomUUID() }; };
+        const create = async (name: string, aliases: string[] = []) => (await app.inject({ method: "POST", url: base, payload: { ...await fence(), name, aliases, profile: {} } })).json().character;
+        const person = await create("Aldous Vane", ["The Fox"]);
+        const ignored = await create("Ignored Ines"), removed = await create("Removed Rolf");
+        const change = async (id: string, operation: "remove" | "patch") => {
+          const detail = (await app.inject({ url: `${base}/${id}` })).json();
+          const fenced = { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, expectedCharacterRevision: detail.character.revision, idempotencyKey: randomUUID() };
+          return operation === "remove" ? app.inject({ method: "POST", url: `${base}/${id}/remove`, payload: fenced })
+            : app.inject({ method: "PATCH", url: `${base}/${id}`, payload: { ...fenced, ignored: true } });
+        };
+        expect((await change(ignored.id, "patch")).statusCode).toBe(200);
+        expect((await change(removed.id, "remove")).statusCode).toBe(200);
+        const [item] = await pendingItems(campaignId, ["your father"]);
+        const detail = (await app.inject({ url: `${base}/${person.id}` })).json();
+        const confirmed = await app.inject({ method: "POST", url: `${base}/candidates/${item}/resolve`, payload: { expectedCastRevision: detail.revision,
+          expectedBoundary: detail.boundary, idempotencyKey: randomUUID(), action: "attach", characterId: person.id } });
+        expect(confirmed.json().character.learnedAliases).toEqual([{ alias: "your father", learnedFromTurn: 1 }]);
+        for (const phrase of ["Aldous Vane", "aldous  vane", "the fox", "Fox", "Your Father", "keeper", "The Keeper", "Ignored Ines", "removed rolf"]) {
+          const response = await rules(app, base, "add", phrase);
+          expect([phrase, response.statusCode, response.json().code]).toEqual([phrase, 422, "cast_non_character_known_name"]);
+        }
+        expect((await rules(app, base, "add", "father")).json()).toEqual({ rules: ["father"] });
+        expect((await rules(app, base, "read")).json()).toEqual({ rules: ["father"] });
+      } finally { await app.close(); }
+    });
+
+    it("leaves a rule inert once a Cast member takes its name", async () => {
+      const { app, base, campaignId, write } = await fixture();
+      try {
+        expect((await rules(app, base, "add", "The Manager")).statusCode).toBe(200);
+        expect((await app.inject({ method: "POST", url: base, payload: { ...write, name: "The Manager", aliases: [], profile: {} } })).statusCode).toBe(201);
+        await pendingItems(campaignId, ["the manager"]);
+        expect(await review(app, base)).toEqual({ names: ["the manager"], counts: { identities: 1, details: 0 } });
+        expect(await status(app, base)).toBe(1);
+        expect((await rules(app, base, "read")).json()).toEqual({ rules: ["The Manager"] });
+      } finally { await app.close(); }
+    });
+
+    it("rejects bad phrases and a 501st rule, and writes during an active generation", async () => {
+      const { app, base, campaignId } = await fixture();
+      try {
+        for (const payload of [{ phrase: "   " }, { phrase: "" }, { phrase: "x".repeat(121) }, { phrase: "ok", extra: 1 }, {}]) {
+          const response = await app.inject({ method: "POST", url: `${base}/non-character-rules`, payload });
+          expect([response.statusCode, response.json().code]).toEqual([422, "cast_invalid_request"]);
+        }
+        const full = Array.from({ length: 500 }, (_, index) => `rule ${index}`);
+        await pool.query("UPDATE campaigns SET non_character_rules=$2::jsonb WHERE id=$1", [campaignId, JSON.stringify(full)]);
+        const over = await rules(app, base, "add", "one too many");
+        expect([over.statusCode, over.json().code]).toEqual([422, "cast_invalid_request"]);
+        expect((await rules(app, base, "add", "The Rule 7")).json().rules).toHaveLength(500);
+        expect((await rules(app, base, "remove", "rule 499")).json().rules).toHaveLength(499);
+        const provider = randomUUID();
+        await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,provider_role,name,base_url,default_model,provider_type)
+          VALUES($1,$2,'text',$3,'http://localhost:1234','test','lmstudio')`, [provider, ownerUserId, `Rules ${provider}`]);
+        await pool.query(`INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status)
+          VALUES($1,$2,$3,$4,1,'Continue','generating')`, [ownerUserId, campaignId, provider, randomUUID()]);
+        expect((await rules(app, base, "add", "one too many")).json().rules).toHaveLength(500);
+        expect((await rules(app, base, "remove", "one too many")).json().rules).toHaveLength(499);
+      } finally { await app.close(); }
+    });
+
+    it("round-trips API-written rules through a Campaign Archive", async () => {
+      const { app, base, campaignId, version } = await fixture();
+      try {
+        await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2)", [campaignId, ownerUserId]);
+        await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [version, JSON.stringify({ world: { title: "Fixture" } })]);
+        for (const phrase of ["The Manager", "old guard"]) expect((await rules(app, base, "add", phrase)).statusCode).toBe(200);
+        expect((await rules(app, base, "add", "the crowd")).statusCode).toBe(200);
+        expect((await rules(app, base, "remove", "Crowd")).json()).toEqual({ rules: ["The Manager", "old guard"] });
+        const payload = JSON.parse(JSON.stringify(campaignArchivePayloads(await loadCampaignArchiveExportSnapshot(pool, ownerUserId, campaignId))));
+        expect(payload.campaign.settings).toMatchObject({ nonCharacterRules: ["The Manager", "old guard"] });
+        const worldId = (await pool.query("SELECT world_id FROM world_versions WHERE id=$1", [version])).rows[0].world_id;
+        const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
+        const restored = await withTransaction(pool, client => mutations.commitCampaignZip(client, {
+          owner: { ownerUserId }, destination: { kind: "existing_world_version", worldId, worldVersionId: version },
+          authorityFingerprint: sha256(randomUUID()), publishedAssets: [], payload: { archiveFormat: "manifest_v1", sourceName: "rules.zip", ...payload }
+        }));
+        expect((await rules(app, `/api/v1/campaigns/${restored.campaignId}/cast`, "read")).json()).toEqual({ rules: ["The Manager", "old guard"] });
+      } finally { await app.close(); }
+    });
+
+    it("scopes the routes to the owner and refuses writes while editing is off", async () => {
+      const { app, base } = await fixture();
+      const stranger = Fastify(), off = Fastify();
+      try {
+        await stranger.register(registerCampaignCastRoutes, { application: createCampaignCastApplication(createPostgresCampaignCastRepository(pool, { editingEnabled: true })),
+          enabled: true, resolveOwner: async () => ({ ownerUserId: randomUUID() }) });
+        await off.register(registerCampaignCastRoutes, { application: createCampaignCastApplication(createPostgresCampaignCastRepository(pool, { editingEnabled: false })),
+          enabled: false, resolveOwner: async () => ({ ownerUserId }) });
+        expect((await rules(app, base, "add", "the crowd")).statusCode).toBe(200);
+        for (const operation of ["read", "add", "remove"] as const) expect([operation, (await rules(stranger, base, operation, "the crowd")).statusCode]).toEqual([operation, 404]);
+        expect((await rules(off, base, "read")).json()).toEqual({ rules: ["the crowd"] });
+        for (const operation of ["add", "remove"] as const) {
+          const response = await rules(off, base, operation, "the crowd");
+          expect([response.statusCode, response.json().code]).toEqual([503, "cast_editing_disabled"]);
+        }
+        expect((await rules(app, base, "read")).json()).toEqual({ rules: ["the crowd"] });
+      } finally { await app.close(); await stranger.close(); await off.close(); }
+    });
   });
   it("maps corrected draft evidence to 409 without applying edits", async () => {
     const { app, base, campaignId, write } = await fixture();

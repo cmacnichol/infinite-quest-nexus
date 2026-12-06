@@ -8,16 +8,17 @@ import { castMergeRequestSchema, castUnmergePreviewSchema, castUnmergeRequestSch
 import { castMergeAuthoredValue, castMergeNeedsUnavailableWriter, previewCastMerge } from "../../domain/src/campaign-cast-merge.js";
 import { editAuthoredCastProfileSchema, castFromWorldPreviewQuerySchema, castFromWorldSchema, type EditAuthoredCastProfile, type CastFromWorld, type CastFromWorldPreviewQuery, type CastFromWorldPreview } from "../../contracts/src/campaign-cast-authored.js";
 import { castEffectiveAliases, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
-import { matchedForm } from "../../domain/src/campaign-cast-name-matching.js";
+import { isBlockedByNonCharacterRule, matchedForm } from "../../domain/src/campaign-cast-name-matching.js";
 import { buildCastDiscoverySource, supportsCastDraftFact, extractCastDraftFactSpan } from "../../domain/src/campaign-cast-discovery.js";
 import { castRangesOverlap, isConfirmationMarker, projectCastAttachments, type CastLearnAlias } from "../../domain/src/campaign-cast-attachments.js";
 import { randomUUID } from "node:crypto";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
 import { castContextFictionFieldSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, POINT_OF_VIEW_SITUATION_VERSION, pointOfViewSituationSchema, type CastGenerationSnapshot, type PointOfViewSituation } from "../../contracts/src/campaign-cast-context.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
-import { characterMatchingSettingSchema, characterTrackingSettingSchema, effectiveCharacterTrackingLevel, resolveCharacterMatching, resolveCharacterTracking, type CharacterMatchingSetting, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
+import { NON_CHARACTER_RULE_LIMIT, characterMatchingSettingSchema, characterTrackingSettingSchema, effectiveCharacterTrackingLevel, nonCharacterRuleRequestSchema, normalizeNonCharacterPhrase, resolveCharacterMatching, resolveCharacterTracking, type CharacterMatchingSetting, type CharacterTrackingSetting, type NonCharacterRuleList } from "../../contracts/src/campaign-character-settings.js";
 import { createCastReviewDecisionRepository } from "./campaign-cast-review-decision-repository.js";
-import { countCastReviewItems, readCastReviewItems } from "./campaign-cast-review-read.js";
+import { countCastReviewItems, readCastKnownNames, readCastReviewItems } from "./campaign-cast-review-read.js";
+import { readCampaignMatchingSettings } from "./campaign-cast-matching-repository.js";
 import { readCastPhotos } from "./campaign-cast-photo-repository.js";
 import { createCastCandidateRepository } from "./campaign-cast-candidate-repository.js";
 import { z } from "zod";
@@ -436,6 +437,31 @@ function reviewedUndoIdentity(target: CastCharacter, reviewed: string[] | undefi
 
 async function snapshot(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State | null, boundary: CastBoundary): Promise<CastSnapshot> {
   return (await snapshotProjection(client, scope, campaign, state, boundary)).snapshot;
+}
+
+/**
+ * Add or remove one Non-character rule. Both are idempotent by normalized phrase, so neither needs revision fences.
+ * An added phrase must not be a known name anywhere in the campaign or its world: the rule could never apply.
+ */
+async function changeNonCharacterRules(pool: DatabasePool, editingEnabled: boolean, rawScope: CastScope, rawRequest: unknown, action: "add" | "remove"): Promise<NonCharacterRuleList> {
+  const scope = castScopeSchema.parse(rawScope), { phrase } = nonCharacterRuleRequestSchema.parse(rawRequest);
+  return withTransaction(pool, async (client) => {
+    const campaign = await lockCampaign(client, scope);
+    if (!editingEnabled) throw new CampaignCastError("cast_editing_disabled");
+    const key = normalizeNonCharacterPhrase(phrase);
+    const { nonCharacterRules: rules } = await readCampaignMatchingSettings(client, scope);
+    const stored = rules.some(rule => normalizeNonCharacterPhrase(rule) === key);
+    if (stored === (action === "add")) return { rules };
+    if (action === "add") {
+      if (rules.length >= NON_CHARACTER_RULE_LIMIT) throw new CampaignCastError("cast_invalid_request");
+      const state = await initialize(client, scope, campaign);
+      const known = await readCastKnownNames(client, scope, await snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision }));
+      if (!isBlockedByNonCharacterRule(phrase, [phrase], known)) throw new CampaignCastError("cast_non_character_known_name");
+    }
+    const next = action === "add" ? [...rules, phrase] : rules.filter(rule => normalizeNonCharacterPhrase(rule) !== key);
+    await client.query("UPDATE campaigns SET non_character_rules=$3::jsonb WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId, JSON.stringify(next)]);
+    return { rules: next };
+  });
 }
 
 /** Reader-only: photo links live outside the journal, so write receipts never carry them. A link whose character is absent is ignored. */
@@ -1612,6 +1638,11 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         return receipt.result!;
       });
     },
+    async readNonCharacterRules(rawScope) {
+      return { rules: (await readCampaignMatchingSettings(pool, castScopeSchema.parse(rawScope))).nonCharacterRules };
+    },
+    addNonCharacterRule: (scope, request) => changeNonCharacterRules(pool, options.editingEnabled === true, scope, request, "add"),
+    removeNonCharacterRule: (scope, request) => changeNonCharacterRules(pool, options.editingEnabled === true, scope, request, "remove"),
     create: (scope, request) => write(scope, null, request),
     edit: (scope, id, request) => write(scope, z.uuid().parse(id), request),
     discoveryStatus: (scope) => readCastDiscoveryStatus(pool, scope, options.discoveryEnabled === true),

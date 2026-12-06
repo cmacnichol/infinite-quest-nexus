@@ -12,7 +12,7 @@ export async function registerCampaignCastRoutes(app: FastifyInstance, options: 
   for (const [method, path] of [["GET", base], ["GET", `${base}/:characterId/merge-preview`], ["GET", `${base}/:characterId/unmerge-preview`],
     ["GET", `${base}/:characterId/promotion-preview`], ["POST", `${base}/:characterId/merge`], ["POST", `${base}/:characterId/unmerge`],
     ["POST", `${base}/:characterId/remove`], ["POST", `${base}/:characterId/restore`], ["POST", `${base}/:characterId/promote`], ["GET", `${base}/from-world`], ["GET", `${base}/from-world-preview`], ["POST", `${base}/from-world`], ["POST", `${base}/:characterId/authored-profile`], ["POST", `${base}/:characterId/draft-preview`], ["POST", base], ["GET", `${base}/workspace-status`], ["GET", `${base}/discovery`], ["GET", `${base}/candidates`], ["GET", `${base}/review-decisions`], ["POST", `${base}/candidates/:candidateId/review-decisions`],
-    ["POST", `${base}/characters/:characterId/observations/:observationId/decision-preview`], ["POST", `${base}/characters/:characterId/observations/:observationId/decision`], ["POST", `${base}/:characterId/observations/:observationId/decision-preview`], ["POST", `${base}/:characterId/observations/:observationId/decision`], ["POST", `${base}/:characterId/attachments/:eventId/detach`], ["POST", `${base}/:characterId/forget-alias`], ["POST", `${base}/discovery/:jobId/retry`], ["POST", `${base}/candidates/:candidateId/details/resolve`], ["POST", `${base}/candidates/:candidateId/resolve`], ["GET", `${base}/:characterId`], ["PATCH", `${base}/:characterId`]] as const) {
+    ["POST", `${base}/characters/:characterId/observations/:observationId/decision-preview`], ["POST", `${base}/characters/:characterId/observations/:observationId/decision`], ["POST", `${base}/:characterId/observations/:observationId/decision-preview`], ["POST", `${base}/:characterId/observations/:observationId/decision`], ["POST", `${base}/:characterId/attachments/:eventId/detach`], ["POST", `${base}/:characterId/forget-alias`], ["GET", `${base}/non-character-rules`], ["POST", `${base}/non-character-rules`], ["POST", `${base}/non-character-rules/remove`], ["POST", `${base}/discovery/:jobId/retry`], ["POST", `${base}/candidates/:candidateId/details/resolve`], ["POST", `${base}/candidates/:candidateId/resolve`], ["GET", `${base}/:characterId`], ["PATCH", `${base}/:characterId`]] as const) {
     app.route({ method, url: path, bodyLimit: path.endsWith("/authored-profile") ? 16 * 1024 * 1024
       : method === "PATCH" ? 4 * 1024 * 1024 : method === "POST" && path === base ? 320 * 1024 : 64 * 1024, handler: async (request, reply) => {
       try {
@@ -39,6 +39,7 @@ export async function registerCampaignCastRoutes(app: FastifyInstance, options: 
           const query = z.object({ view: z.literal("dismissed"), cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(50).optional() }).strict().parse(request.query);
           return await options.application.dismissedReview(scope, { ...(query.cursor ? { cursor: query.cursor } : {}), ...(query.limit !== undefined ? { limit: query.limit } : {}) });
         }
+        if (path === `${base}/non-character-rules` && method === "GET") return await options.application.nonCharacterRules(scope);
         if (path === `${base}/discovery`) return await options.application.discoveryStatus(scope);
         if (path === `${base}/candidates`) return await options.application.candidates(scope, request.query as never);
         if (path === `${base}/from-world-preview`) return await options.application.fromWorldPreview(scope, request.query as never);
@@ -46,6 +47,8 @@ export async function registerCampaignCastRoutes(app: FastifyInstance, options: 
           ? { ...await options.application.detail(scope, ids.characterId), capabilities }
           : { ...await options.application.list(scope, request.query as never), capabilities };
         if (!options.enabled) throw new CampaignCastError("cast_editing_disabled");
+        if (path === `${base}/non-character-rules`) return await options.application.addNonCharacterRule(scope, request.body as never);
+        if (path === `${base}/non-character-rules/remove`) return await options.application.removeNonCharacterRule(scope, request.body as never);
         if (ids.observationId) return path.endsWith("/decision-preview")
           ? await options.application.previewObservationDecision(scope, ids.characterId!, ids.observationId, request.body as never)
           : await options.application.applyObservationDecision(scope, ids.characterId!, ids.observationId, request.body as never);
@@ -68,7 +71,7 @@ export async function registerCampaignCastRoutes(app: FastifyInstance, options: 
           error: "CastValidationError", message: "Check the character fields and request limits.", correlationId: request.id, details: { fields: error.issues.map(issue => ({ path: issue.path.join("."), code: issue.code })) } });
         if (!(error instanceof CampaignCastError)) throw error;
         const status = ["cast_not_found", "cast_world_character_unavailable"].includes(error.code) ? 404 : ["cast_lifecycle_disabled", "cast_presets_disabled", "cast_editing_disabled", "cast_discovery_disabled", "cast_discovery_admission_required", "cast_discovery_unavailable"].includes(error.code) ? 503
-          : ["cast_merge_invalid", "cast_invalid_request", "cast_protagonist_read_only", "cast_starting_character_fixed", "cast_invalid_field_class", "cast_not_seeded", "cast_fixed_field_override"].includes(error.code) ? 422 : 409;
+          : ["cast_merge_invalid", "cast_invalid_request", "cast_protagonist_read_only", "cast_starting_character_fixed", "cast_invalid_field_class", "cast_not_seeded", "cast_fixed_field_override", "cast_non_character_known_name"].includes(error.code) ? 422 : 409;
         return reply.code(status).send({ code: error.code, error: "CampaignCastError", message: error.message,
           correlationId: request.id, details: { code: error.code, ...(error.fields.length ? { fields: error.fields } : {}) }, ...(error.code === "cast_protagonist_read_only"
           ? { editorDestination: `/api/v1/campaigns/${params.parse(request.params).campaignId}/character-profile` } : {}) });

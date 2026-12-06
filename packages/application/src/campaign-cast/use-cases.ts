@@ -6,6 +6,7 @@ import { castWorldChoicesSchema, castFromWorldPreviewQuerySchema, castFromWorldP
   type CastFromWorld, type CastFromWorldPreviewQuery, type EditAuthoredCastProfile } from "@infinite-quest/contracts";
 import { reviewCastDetailSchema, reviewCastDetailResultSchema, type ReviewCastDetail } from "@infinite-quest/contracts";
 import { detachCastAttachmentSchema, detachCastAttachmentResultSchema, forgetCastAliasSchema, type DetachCastAttachment, type ForgetCastAlias } from "@infinite-quest/contracts";
+import { nonCharacterRuleListSchema, nonCharacterRuleRequestSchema, type NonCharacterRuleRequest } from "@infinite-quest/contracts";
 import { castRosterCharacterSchema, castScopeSchema, castListQuerySchema, createCastCharacterSchema, editCastCharacterSchema,
   castWriteResultSchema, castDetailSchema, type CastScope, type CastListQuery,
   type CreateCastCharacter, type EditCastCharacter } from "@infinite-quest/contracts";
@@ -73,6 +74,15 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
     },
     async forgetAlias(scope: CastScope, characterId: string, input: ForgetCastAlias) {
       return castWriteResultSchema.parse(await repository.forgetAlias(castScopeSchema.parse(scope), characterId, forgetCastAliasSchema.parse(input)));
+    },
+    async nonCharacterRules(scope: CastScope) {
+      return nonCharacterRuleListSchema.parse(await repository.readNonCharacterRules(castScopeSchema.parse(scope)));
+    },
+    async addNonCharacterRule(scope: CastScope, input: NonCharacterRuleRequest) {
+      return nonCharacterRuleListSchema.parse(await repository.addNonCharacterRule(castScopeSchema.parse(scope), nonCharacterRuleRequestSchema.parse(input)));
+    },
+    async removeNonCharacterRule(scope: CastScope, input: NonCharacterRuleRequest) {
+      return nonCharacterRuleListSchema.parse(await repository.removeNonCharacterRule(castScopeSchema.parse(scope), nonCharacterRuleRequestSchema.parse(input)));
     },
     async reviewDecision(scope: CastScope, id: string, request: ReviewDecisionRequest) {
       return reviewDecisionResultSchema.parse(await repository.reviewDecision(castScopeSchema.parse(scope), id, reviewDecisionRequestSchema.parse(request)));
