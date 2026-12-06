@@ -44,6 +44,13 @@ describe("Learned aliases in lexical mentions", () => {
     expect(findCastMentions(source("Then the Grey Fox nods."), [learned(1, "Aldous Vane", "the Grey Fox"), learned(2, "Elena Marsh", "the grey fox")])).toEqual([]);
     expect(findCastMentions(source("Then the Grey Fox nods."), [learned(1, "Aldous Vane", "the Grey Fox"), person(2, "the Grey Fox")])).toEqual([]);
   });
+  it("finds every stored spelling that differs only in case", () => {
+    const text = source("Then the Grey Fox nods. Then The grey fox leaves.");
+    const expected = [{ quote: "the Grey Fox", start: 5 }, { quote: "The grey fox", start: 29 }];
+    expect(findCastMentions(text, [{ ...person(1, "Aldous Vane"), aliases: ["the Grey Fox", "The grey fox"] }])).toMatchObject(expected);
+    expect(findCastMentions(text, [{ ...learned(1, "Aldous Vane", "The grey fox"), aliases: ["the Grey Fox"] }])).toMatchObject(expected);
+    expect(findCastMentions(text, [learned(1, "the Grey Fox", "The grey fox")])).toMatchObject(expected);
+  });
 });
 
 describe("campaignCharacterTracking at commit and correction", () => {
