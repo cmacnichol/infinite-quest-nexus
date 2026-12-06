@@ -152,14 +152,36 @@ integration("Available as point of view: PATCH writer and Starting Cast seeding"
     }
   });
 
-  it("an Added character from a both world entry reads pointOfViewEligible false", async () => {
+  // Ruling 13: Add from world is a user-initiated seed from the world entry, so it copies the value as Starting Cast seeding does.
+  // Add from world offers only supporting and both entries.
+  it("Add from world copies the world entry's value: a both entry starts checked, a supporting entry stays unset, a stored value wins", async () => {
     const f = await campaign();
-    const preview = await f.repo.fromWorldPreview!(f.scope, { characterId: "both-entry" });
-    const added = await f.repo.fromWorld!(f.scope, { characterId: "both-entry", expectedWorldVersionId: f.worldVersionId, previewFingerprint: preview.previewFingerprint,
-      expectedCastRevision: preview.castRevision, expectedBoundary: preview.boundary, idempotencyKey: randomUUID() });
-    expect(added.character.originProfile?.entityId).toBe("both-entry");
-    const detail = await f.repo.detail(f.scope, added.character.id);
-    expect([detail.character.pointOfViewEligible, castPointOfViewEligible(detail.character)]).toEqual([undefined, false]);
+    const expected: Record<string, boolean> = { "both-entry": true, "supporting-entry": false, "supporting-stored": true };
+    for (const [entryId, eligible] of Object.entries(expected)) {
+      const preview = await f.repo.fromWorldPreview!(f.scope, { characterId: entryId });
+      const added = await f.repo.fromWorld!(f.scope, { characterId: entryId, expectedWorldVersionId: f.worldVersionId, previewFingerprint: preview.previewFingerprint,
+        expectedCastRevision: preview.castRevision, expectedBoundary: preview.boundary, idempotencyKey: randomUUID() });
+      expect(added.character.originProfile?.entityId).toBe(entryId);
+      const detail = await f.repo.detail(f.scope, added.character.id);
+      expect([entryId, detail.character.pointOfViewEligible, castPointOfViewEligible(detail.character)]).toEqual([entryId, eligible ? true : undefined, eligible]);
+      // The command is written only when the value is true; absent reads as false.
+      const payload = (await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence DESC LIMIT 1", [f.campaignId])).rows[0].payload;
+      const written = payload.filter((item: { command: { kind: string } }) => item.command.kind === "set_point_of_view_eligible").map((item: { command: unknown }) => item.command);
+      expect([entryId, written]).toEqual([entryId, eligible ? [{ kind: "set_point_of_view_eligible", characterId: added.character.id, value: true }] : []]);
+    }
+  });
+
+  it("Add from world from a supporting entry leaves an existing character's stored value as it is", async () => {
+    const f = await campaign(true, "Sela waits at the harbor.");
+    const sela = (await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: randomUUID(), commands: [{ kind: "create", name: "Sela", aliases: [], origin: { kind: "manual" } }] })).characterIds[0]!;
+    await f.patch(sela, { pointOfViewEligible: true });
+    const preview = await f.repo.fromWorldPreview!(f.scope, { characterId: "supporting-entry", targetCastCharacterId: sela });
+    const person = (await f.latest()).characters.find(item => item.id === sela)!;
+    const added = await f.repo.fromWorld!(f.scope, { characterId: "supporting-entry", targetCastCharacterId: sela, expectedCharacterRevision: person.revision, expectedWorldVersionId: f.worldVersionId,
+      previewFingerprint: preview.previewFingerprint, expectedCastRevision: preview.castRevision, expectedBoundary: preview.boundary, idempotencyKey: randomUUID() });
+    expect(added.character.id).toBe(sela);
+    expect(added.character.originProfile?.entityId).toBe("supporting-entry");
+    expect((await f.repo.detail(f.scope, sela)).character.pointOfViewEligible).toBe(true);
   });
 
   it("a Discovered character published from a playable or both world entry reads pointOfViewEligible false", async () => {

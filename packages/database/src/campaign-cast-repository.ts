@@ -856,7 +856,8 @@ export async function seedCampaignCastWithClient(client: DatabaseClient, rawScop
   idempotencyKey: string; alwaysInContext?: boolean; narrationAlias?: string;
   attachment?: { basis: "unique_name" | "unique_world_name"; sourceRanges: import("../../contracts/src/campaign-cast.js").CastSourceRange[] };
   evidenceCommands?: CastCommand[];
-  /** Starting Cast seeding at campaign creation only: copy the entry's Available as point of view. Discovered and Added Characters start unchecked (§7.6). */
+  /** Starting Cast seeding at campaign creation: copy the entry's Available as point of view (Add from world copies it in its
+   * own flow). Discovery publication and review seeding leave it unset, so those characters start unchecked (§7.6). */
   copyPointOfViewEligible?: boolean;
 }): Promise<CastBatchReceipt> {
   const scope = castScopeSchema.parse(rawScope), campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
@@ -1157,6 +1158,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       commands.push({ kind: "seed_profile", characterId: id, worldVersionId: campaign.world_version_id, entityId: entry.id, rosterName: entry.name, rosterAliases: aliases, legacyCharacterText: entry.characterText, profile, evidence });
       if (Object.keys(handEdits).length) commands.push(castCommandSchema.parse({ kind: "edit_authored_profile", characterId: id, seedEventId: eventId, set: handEdits, reset: [] }));
       if (request.alwaysInContext) commands.push({ kind: "pin", characterId: id, value: true });
+      // Add from world copies the entry's Available as point of view, as Starting Cast seeding does (Ruling 13): the stored
+      // value, else defaulted from Character use, written only when true. A supporting entry leaves the character's value as it is.
+      if (worldPointOfViewEligible(entry)) commands.push({ kind: "set_point_of_view_eligible", characterId: id, value: true });
       return (await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey, commands }, hash, id, false, undefined, true, eventId)).result!;
     });
   }
