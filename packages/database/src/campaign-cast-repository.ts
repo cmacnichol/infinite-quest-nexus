@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
 import { castContextFictionFieldSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, POINT_OF_VIEW_SITUATION_VERSION, pointOfViewSituationSchema, type CastGenerationSnapshot, type PointOfViewSituation } from "../../contracts/src/campaign-cast-context.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
-import { characterTrackingSettingSchema, effectiveCharacterTrackingLevel, resolveCharacterTracking, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
+import { characterMatchingSettingSchema, characterTrackingSettingSchema, effectiveCharacterTrackingLevel, resolveCharacterMatching, resolveCharacterTracking, type CharacterMatchingSetting, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { createCastReviewDecisionRepository, readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { currentCastReviewCandidates } from "./campaign-cast-current-review.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
@@ -1584,15 +1584,16 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         // operational revision; authority and source changes retain their own fences.
         const readFingerprint = async () => {
           const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,c.character_profile_revision,
-            c.selected_character_id,c.character_tracking,s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
+            c.selected_character_id,c.character_tracking,c.character_matching,c.non_character_rules,s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
             FROM campaigns c LEFT JOIN campaign_cast_state s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
             LEFT JOIN campaign_story_memory_enrollments e ON e.campaign_id=c.id AND e.owner_user_id=c.owner_user_id
             WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
           if (!row) throw new CampaignCastError("cast_not_found");
           trackingSetting = characterTrackingSettingSchema.nullable().parse(row.character_tracking);
+          matchingSetting = characterMatchingSettingSchema.nullable().parse(row.character_matching);
           return stableStringify(row);
         };
-        let trackingSetting: CharacterTrackingSetting | null = null;
+        let trackingSetting: CharacterTrackingSetting | null = null, matchingSetting: CharacterMatchingSetting | null = null;
         const fastFingerprint = await readFingerprint(), cached = statusCache.get(cacheKey);
         if (statusOnly && cached?.fingerprint === fastFingerprint) return cached.value;
         const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
@@ -1678,7 +1679,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           revision: state.revision, boundary, capabilities: { editing: options.editingEnabled === true,
             discovery: options.discoveryEnabled === true, autoMatch: options.castAutoMatchEnabled === true && options.discoveryEnabled === true && options.editingEnabled === true, backfill: options.backfillEnabled === true,
             context }, narratorState, contextDisabledReason: context ? null : "Story Memory or character context is unavailable.",
-          counts: { identities, details, conflicts }, reviewDecisions: decisionCounts, changeToken: sha256(fingerprint), tracking, characterTracking, recovery } };
+          counts: { identities, details, conflicts }, reviewDecisions: decisionCounts, changeToken: sha256(fingerprint), tracking, characterTracking,
+          characterMatching: resolveCharacterMatching(options.castAutoMatchEnabled === true, matchingSetting), recovery } };
         statusCache.delete(cacheKey);
         statusCache.set(cacheKey, { fingerprint, value });
         if (statusCache.size > 32) statusCache.delete(statusCache.keys().next().value!);

@@ -33,7 +33,7 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
           ...(campaign?.text_provider_profile_id ? { selectedProviderProfileId: campaign.text_provider_profile_id } : {}) });
         if (resolution.status !== "resolved") throw new CampaignCastError("cast_discovery_unavailable");
         const provider = await providers.execution.text({ ownerUserId: scope.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
-        execution = await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, execution: provider });
+        execution = await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution: provider });
       } catch { throw new CampaignCastError("cast_discovery_unavailable"); }
       // Recheck all guards after metadata I/O, including races with corrections and other retries.
       return jobs.retryFailed(scope, id, request, execution);

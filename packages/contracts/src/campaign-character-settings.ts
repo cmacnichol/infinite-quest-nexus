@@ -53,6 +53,24 @@ export function effectiveCharacterTrackingLevel(resolved: EffectiveCharacterTrac
 /** Campaign matching setting. A campaign with no value (null) lets the installation decide. */
 export const characterMatchingSettingSchema = z.enum(["confident_v3", "strict"]);
 export type CharacterMatchingSetting = z.infer<typeof characterMatchingSettingSchema>;
+export const characterMatchingLimitSchema = z.enum(["auto_match_disabled"]);
+export type CharacterMatchingLimit = z.infer<typeof characterMatchingLimitSchema>;
+
+export const CHARACTER_MATCHING_LIMIT_COPY: Record<CharacterMatchingLimit, string> = {
+  auto_match_disabled: "Automatic character matching is turned off for this installation."
+};
+
+/**
+ * The identity policy new discovery work gets. The installation's auto-match flag is a ceiling: while it is off,
+ * every campaign works strictly. A null setting means confident matching wherever the ceiling allows it.
+ */
+export function resolveCharacterMatching(castAutoMatchEnabled: boolean, setting: CharacterMatchingSetting | null): {
+  setting: CharacterMatchingSetting | null; effective: CharacterMatchingSetting; limitedBy: CharacterMatchingLimit | null;
+} {
+  if (setting === "strict") return { setting, effective: "strict", limitedBy: null };
+  return castAutoMatchEnabled ? { setting, effective: "confident_v3", limitedBy: null }
+    : { setting, effective: "strict", limitedBy: "auto_match_disabled" };
+}
 
 /** Comparison form of a Non-character rule: trimmed, single-spaced, lower-case, without one leading article. */
 export function normalizeNonCharacterPhrase(phrase: string): string {

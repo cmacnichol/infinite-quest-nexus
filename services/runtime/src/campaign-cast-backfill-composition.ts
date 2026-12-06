@@ -26,7 +26,7 @@ export function createApiCastBackfillApplication(pool: DatabasePool,
         ...(campaign.text_provider_profile_id ? { selectedProviderProfileId: campaign.text_provider_profile_id } : {}) });
       if (resolution.status !== "resolved") throw new Error("Provider unavailable");
       const execution = await providers.execution.text({ ownerUserId: scope.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
-      return await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, execution });
+      return await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution });
     } catch { throw new CampaignCastError("cast_discovery_unavailable"); }
   }
   return {

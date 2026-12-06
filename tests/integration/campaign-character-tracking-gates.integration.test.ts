@@ -5,23 +5,28 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { CharacterTrackingInstallation, CharacterTrackingSetting } from "../../packages/contracts/src/campaign-character-settings.js";
+import type { SchemaVerificationV2 } from "../../packages/contracts/src/index.js";
 import { generationRequestSchema } from "../../packages/contracts/src/generation.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { STORY_MEMORY_PROMPT_PROTOCOL_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
+import { enqueueCastDiscoveryWithClient } from "../../packages/database/src/campaign-cast-job-repository.js";
 import { saveStoryMemoryEnrollment } from "../../packages/database/src/story-memory-policy-repository.js";
 import { createPostgresTurnCorrectionRepository } from "../../packages/database/src/turn-correction-repository.js";
 import { createApiGenerationApplication as composeApiGenerationApplication } from "../../services/runtime/src/generation-api-composition.js";
 import { createWorkerGenerationApplication as composeWorkerGenerationApplication } from "../../services/runtime/src/generation-worker-composition.js";
-import { createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
+import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
+import { createApiCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
 import { createApiCastBackfillApplication } from "../../services/runtime/src/campaign-cast-backfill-composition.js";
+import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
+import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { startNextGeneration } from "../../services/worker/src/worker.js";
 import { apiProviderGraph, createProvider } from "../helpers/provider-application-fixtures.js";
 import { createApiIllustrationApplication } from "../helpers/runtime-application-fixtures.js";
 import { apiMemoryApplication, memoryGeneration } from "../helpers/memory-applications.js";
-import { importLegacyStoryWithMemoryOff as importLegacyStory } from "../helpers/memory-aware-services.js";
+import { importLegacyStoryWithMemoryOff as importLegacyStory, updateCampaign } from "../helpers/memory-aware-services.js";
 import { currentIntegrationProviderTransport, installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -56,6 +61,7 @@ integration("campaign Character tracking gates", () => {
   let server: Server;
   let providerTransport: ReturnType<typeof installIntegrationProviderTransport>;
   let providerId = "";
+  let schemaVerifications: SchemaVerificationV2[] = [];
   let ownerUserId = "";
   const replies: MockReply[] = [];
 
@@ -70,11 +76,11 @@ integration("campaign Character tracking gates", () => {
       request.on("data", (chunk) => { body += chunk; });
       request.on("end", async () => {
         const isTextGeneration = request.method === "POST" && request.url?.endsWith("/chat/completions");
-        const reply = isTextGeneration ? replies.shift() ?? { content: story() } : { content: JSON.stringify({ data: [] }) };
+        const reply = isTextGeneration ? replies.shift() ?? { content: story() } : { content: "" };
         reply.onRequest?.();
         await reply.waitFor;
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({
+        response.end(JSON.stringify(!isTextGeneration ? { data: [{ id: "deterministic-mock", context_length: 32_768, supported_parameters: ["response_format", "structured_outputs"] }] } : {
           id: randomUUID(), model: "deterministic-mock",
           choices: [{ message: { content: reply.content }, finish_reason: "stop" }],
           usage: { prompt_tokens: 700, completion_tokens: 220, total_tokens: 920 }
@@ -90,6 +96,12 @@ integration("campaign Character tracking gates", () => {
       maxOutputTokens: 4096, temperature: 0, enabled: true, configuration: { textResponseFormatPolicy: "auto" }
     }, credentialSecret);
     providerId = provider.id;
+    // A verified discovery contract lets the real graphs prepare an admission, so a job freezes its identity policy.
+    const execution = await apiProviderGraph(pool, credentialSecret).generation.execution.text({ ownerUserId }, providerId, "text");
+    schemaVerifications = [{ version: 2, providerType: "openai_compatible", endpointIdentity: execution.endpointIdentity!, model: "deterministic-mock",
+      routeConfigHash: capabilityRouteConfigHash(execution.configuration), adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery",
+      schemaHash: getProviderOutputSchemaV2("cast_discovery").schemaHash, streaming: false, verifiedAt: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(), providerRoutingSlugs: [], nativeOpenTrackerObjects: true }];
   });
 
   afterAll(async () => {
@@ -118,7 +130,8 @@ integration("campaign Character tracking gates", () => {
 
   /** The API enqueue graph, threaded the way the runtime role threads the installation flags. */
   function commands(installation: CharacterTrackingInstallation) {
-    return composeApiGenerationApplication(pool, apiProviderGraph(pool, credentialSecret).generation, undefined, {
+    const providers = createApiProviderApplicationComposition(pool, { credentialSecret, transport: currentIntegrationProviderTransport(), schemaVerifications });
+    return composeApiGenerationApplication(pool, providers.generation, undefined, {
       installedCapability: "r3", enforceEnabled: false,
       pointOfViewContextEnabled: installation.castEditingEnabled,
       castDiscoveryEnabled: installation.castDiscoveryEnabled,
@@ -129,7 +142,7 @@ integration("campaign Character tracking gates", () => {
 
   function worker(installation: CharacterTrackingInstallation) {
     const providers = createWorkerProviderApplicationComposition(pool, {
-      credentialSecret, transport: currentIntegrationProviderTransport(), ...installation });
+      credentialSecret, transport: currentIntegrationProviderTransport(), schemaVerifications, ...installation });
     return composeWorkerGenerationApplication(pool, createApiIllustrationApplication(pool, credentialSecret),
       apiMemoryApplication(pool, credentialSecret), providers.generation);
   }
@@ -280,6 +293,51 @@ integration("campaign Character tracking gates", () => {
       await expect(scans.preview(scope, { fromTurn: 1, throughTurn: boundary.turnNumber, expectedBoundary: boundary, idempotencyKey: randomUUID() }))
         .rejects.toMatchObject({ code });
     }
+  });
+
+  const V3 = { policy: "confident_v3", prompt: "cast-discovery-prompt-v3" };
+  const V1 = { policy: "strict", prompt: "cast-discovery-prompt-v1" };
+  const frozenJobPolicies = async (campaignId: string) => (await pool.query<{ policy: string; prompt: string }>(
+    `SELECT execution_snapshot->'admission'->>'identityPolicy' AS policy, execution_snapshot->'admission'->>'promptIdentifier' AS prompt
+       FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 ORDER BY turn_number`, [campaignId])).rows;
+  const castConfig = (castAutoMatchEnabled: boolean) => ({ ...allOn, castAutoMatchEnabled, castBackfillEnabled: true });
+  const apiProviders = (castAutoMatchEnabled: boolean) => createApiProviderApplicationComposition(pool, {
+    credentialSecret, transport: currentIntegrationProviderTransport(), schemaVerifications, ...allOn, castAutoMatchEnabled }).generation;
+
+  it("an accepted turn freezes the campaign's matching setting and queued work keeps its policy", async () => {
+    const { scope } = await campaign("track");
+    expect((await commitTurn(scope, allOn, "matching-default")).status).toBe("completed");
+    expect(await frozenJobPolicies(scope.campaignId)).toEqual([V3]);
+    await updateCampaign(pool, scope.campaignId, { characterMatching: "strict" });
+    expect((await commitTurn(scope, allOn, "matching-strict")).status).toBe("completed");
+    expect(await frozenJobPolicies(scope.campaignId)).toEqual([V3, V1]);
+    await updateCampaign(pool, scope.campaignId, { characterMatching: "confident_v3" });
+    expect((await commitTurn(scope, { ...allOn, castAutoMatchEnabled: false }, "matching-ceiling")).status).toBe("completed");
+    expect(await frozenJobPolicies(scope.campaignId)).toEqual([V3, V1, V1]);
+  });
+
+  const admissionCases = [[true, null, V3], [true, "strict", V1], [false, "confident_v3", V1]] as const;
+
+  it.each(admissionCases)("a retry that needs a new admission honours ceiling %s and setting %s", async (ceiling, setting, expected) => {
+    const { scope, cast } = await campaign("track");
+    await updateCampaign(pool, scope.campaignId, { textProviderProfileId: providerId, ...(setting ? { characterMatching: setting } : {}) });
+    const current = await cast.current(scope);
+    const turnId = (await pool.query<{ id: string }>("SELECT id FROM turns WHERE campaign_id=$1 AND turn_number=$2",
+      [scope.campaignId, current.boundary.turnNumber])).rows[0]!.id;
+    const id = (await withTransaction(pool, (client) => enqueueCastDiscoveryWithClient(client, { scope, turnId, enabled: true, admissionUnavailable: true })))!;
+    await createApiCampaignCastApplication(pool, castConfig(ceiling), apiProviders(ceiling)).retryDiscovery(scope, id,
+      { expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: randomUUID() });
+    expect(await frozenJobPolicies(scope.campaignId)).toEqual([expected]);
+  });
+
+  it.each(admissionCases)("a history scan honours ceiling %s and setting %s", async (ceiling, setting, expected) => {
+    const { scope, cast } = await campaign("track");
+    await updateCampaign(pool, scope.campaignId, { textProviderProfileId: providerId, ...(setting ? { characterMatching: setting } : {}) });
+    const boundary = (await cast.current(scope)).boundary;
+    const scan = await createApiCastBackfillApplication(pool, castConfig(ceiling), apiProviders(ceiling)).start(scope,
+      { fromTurn: 1, throughTurn: boundary.turnNumber, expectedBoundary: boundary, idempotencyKey: randomUUID() });
+    expect((await pool.query(`SELECT execution_snapshot->'admission'->>'identityPolicy' AS policy,
+      execution_snapshot->'admission'->>'promptIdentifier' AS prompt FROM campaign_cast_scans WHERE id=$1`, [scan.id])).rows).toEqual([expected]);
   });
 
   it("turn correction records mentions only when the level grants them", async () => {

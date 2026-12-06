@@ -12,6 +12,7 @@ import { buildServer } from "../../services/api/src/server.js";
 import { loadRuntimeConfig } from "../../packages/database/src/config.js";
 import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import { updateCampaign } from "../helpers/memory-aware-services.js";
 import { createApiCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -183,6 +184,32 @@ integration("campaign cast editing API", () => {
       expect(await read(true, "r2")).toBe("discovery_off");
       expect(await read(true, "r2", true)).toBe("ready");
     } finally { await app.close(); }
+  });
+  it("reports the matching setting and its limit on the first status read after a change", async () => {
+    const { app, campaignId, base } = await fixture();
+    await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2)", [campaignId, ownerUserId]);
+    const capped = Fastify(), open = Fastify();
+    try {
+      for (const [target, castAutoMatchEnabled] of [[capped, false], [open, true]] as const) {
+        const application = createCampaignCastApplication(createPostgresCampaignCastRepository(pool, { editingEnabled: true, discoveryEnabled: true, castAutoMatchEnabled }));
+        await target.register(registerCampaignCastRoutes, { application, enabled: true, resolveOwner: async () => ({ ownerUserId }) });
+      }
+      const read = async (target: typeof open) => (await target.inject({ method: "GET", url: `${base}/workspace-status` })).json();
+      const first = await read(open);
+      expect(first.characterMatching).toEqual({ setting: null, effective: "confident_v3", limitedBy: null });
+      expect((await read(capped)).characterMatching).toEqual({ setting: null, effective: "strict", limitedBy: "auto_match_disabled" });
+      // Each status is cached by now; the fingerprint must notice both columns.
+      await updateCampaign(pool, campaignId, { characterMatching: "strict" });
+      const strict = await read(open);
+      expect(strict.characterMatching).toEqual({ setting: "strict", effective: "strict", limitedBy: null });
+      expect(strict.capabilities.autoMatch).toBe(true);
+      expect(strict.changeToken).not.toBe(first.changeToken);
+      const cappedStrict = await read(capped);
+      expect(cappedStrict.characterMatching).toEqual({ setting: "strict", effective: "strict", limitedBy: null });
+      expect(cappedStrict.capabilities.autoMatch).toBe(false);
+      await pool.query("UPDATE campaigns SET non_character_rules='[\"the crowd\"]'::jsonb WHERE id=$1", [campaignId]);
+      expect((await read(open)).changeToken).not.toBe(strict.changeToken);
+    } finally { await app.close(); await capped.close(); await open.close(); }
   });
   it("rejects world aliases that fail the same fiction predicate as campaign seeding", async () => {
     const { app, base, version } = await fixture(true, true);

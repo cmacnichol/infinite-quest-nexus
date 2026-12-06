@@ -94,6 +94,19 @@ describe("provider application composition capability cache transactions", () =>
       expect(pool.query).not.toHaveBeenCalled();
     }
   });
+  it("refuses a discovery admission when the campaign's matching setting cannot be read", async () => {
+    const campaignId = "00000000-0000-4000-8000-000000000003";
+    for (const create of [createApiProviderApplicationComposition, createWorkerProviderApplicationComposition]) {
+      const query = vi.fn(async (_sql: string, _values?: unknown[]) => ({ rows: [], rowCount: 0 }));
+      const fetch = vi.fn();
+      const graph = create({ query } as never, { credentialSecret: "test-secret", castDiscoveryEnabled: true, castAutoMatchEnabled: true,
+        transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() } });
+      await expect(graph.generation.prepareCastDiscoveryExecution!({ ownerUserId, campaignId, execution: {} as never }))
+        .rejects.toMatchObject({ code: "cast_not_found" });
+      expect(query.mock.calls.map(([, values]) => values)).toEqual([[campaignId, ownerUserId]]);
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  });
   it.each([true, false])("uses current cast context setting %s in prompt previews despite older jobs", async (castContextEnabled) => {
     const query = vi.fn(async (sql: string) => {
       if (sql.includes("FROM campaigns")) return { rows: [{ turn_control_style: "flexible_action", text_provider_profile_id: null }] };

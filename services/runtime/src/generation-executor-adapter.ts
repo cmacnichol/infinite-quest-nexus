@@ -285,7 +285,7 @@ type GenerationCostAttribution = Readonly<{
 }>;
 
 export type GenerationExecutionCollaborators = Readonly<{
-  prepareCastDiscoveryExecution?(input: { ownerUserId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
+  prepareCastDiscoveryExecution?(input: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
   /** Records provider-free lexical cast mentions with the accepted turn when the campaign's level grants them. Default off. */
   castLexicalMentionsEnabled?: boolean;
   /** Installation flags the commit resolves each campaign's Character tracking level against. */
@@ -5049,7 +5049,7 @@ async function executeLoadedGeneration(
       let admission: NonNullable<GenerationOrchestrationState["castDiscoveryAdmission"]>;
       try {
         const discoveryExecution = await castDiscoveryAdmissionExecution(job, provider, collaborators.loadTextExecution);
-        admission = { status: "ready", execution: await collaborators.prepareCastDiscoveryExecution({ ownerUserId: job.owner_user_id, execution: discoveryExecution }) };
+        admission = { status: "ready", execution: await collaborators.prepareCastDiscoveryExecution({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id, execution: discoveryExecution }) };
       } catch (error) {
         admission = { status: "unavailable" };
         logger.warn({ event: "cast_discovery_admission_unavailable", generationJobId: job.id,
