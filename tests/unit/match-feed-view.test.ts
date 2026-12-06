@@ -119,7 +119,7 @@ describe("matched automatically", () => {
   it("a write the server refuses for a generation shows the lock copy and Check again", async () => {
     const view = await feed([pageOf([match("a")])]);
     view.detachAttachment.mockRejectedValueOnce(refused(409, "cast_generation_active")); view.click("Not this person"); await settle();
-    expect(view.host.textContent).toContain(LOCK); expect(view.buttons("Not this person")[0]!.disabled).toBe(true); expect(view.focused.at(-1)?.textContent).toBe("Check again");
+    expect([...view.host.querySelectorAll('[role="status"]')].map(item => item.textContent)).toContain(LOCK); expect(view.buttons("Not this person")[0]!.disabled).toBe(true); expect(view.focused.at(-1)?.textContent).toBe("Check again");
     view.click("Check again"); await settle();
     expect(view.host.textContent).not.toContain(LOCK); expect(view.buttons("Not this person")[0]!.disabled).toBe(false); expect(view.matches).toHaveBeenCalledTimes(2);
   });
@@ -134,7 +134,7 @@ describe("matched automatically", () => {
   it("checks the lock before the write", async () => {
     const canWrite = vi.fn(async () => true), view = await feed([pageOf([match("a")])], { canWrite });
     canWrite.mockResolvedValue(false); view.click("Not this person"); await settle();
-    expect(view.detachAttachment).not.toHaveBeenCalled(); expect(view.host.textContent).toContain(LOCK); expect(view.status()).toBe(""); expect(view.focused.at(-1)?.textContent).toBe("Check again");
+    expect(view.detachAttachment).not.toHaveBeenCalled(); expect([...view.host.querySelectorAll('[role="status"]')].map(item => item.textContent)).toContain(LOCK); expect(view.status()).toBe(""); expect(view.focused.at(-1)?.textContent).toBe("Check again");
   });
 
   it("is read-only with the reason while editing is off", async () => {

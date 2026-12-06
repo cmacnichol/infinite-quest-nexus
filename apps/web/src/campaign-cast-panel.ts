@@ -602,8 +602,9 @@ export function createLegacyCastPanel(options: {
   }
   function renderPage(initial: CampaignSubject, initialStats: LoadedProfile["stats"], startingOnly: boolean, back = toRoster) {
     let subject = initial, refreshes = 0;
-    /** A write from the page failed and the character was not read since; the match rows read it before they write. */
-    let unread = false;
+    /** Failed writes from the page, and how many of them `subject` was read after. Until it has caught up, Remove on an alias and the match rows read before they write. */
+    let failedWrites = 0, readAfter = 0;
+    const unread = () => readAfter < failedWrites;
     const detail = subject.detail as Detail | null, characterId = detail?.character.id ?? null;
     const nameOf = (value: CampaignSubject) => value.origin === "starting" ? value.profile.name : value.detail.character.name;
     shell(nameOf(subject)); dialog.classList.add("cast-sheet-layout");
@@ -635,10 +636,16 @@ export function createLegacyCastPanel(options: {
     const title = (value: CampaignSubject) => { const heading = dialog.querySelector<HTMLElement>("#cast-title"); if (heading) heading.textContent = nameOf(value); };
     async function load(): Promise<CampaignSubject> {
       if (!characterId) return startingSubject(startingProfileOf(await options.loadProfile(campaign)));
-      const next = await options.api.detail(campaign, characterId) as Detail; unread = false;
+      const next = await options.api.detail(campaign, characterId) as Detail;
       enabled = next.capabilities?.castEditing ?? enabled;
       if (next.character.origin.kind !== "protagonist") return campaignSubject(next);
       return campaignSubject(next, startingProfileOf(await options.loadProfile(campaign)));
+    }
+    /** Loads the character and makes it the page's subject, unless `wanted` says no by then. A read that started before a failed write does not count as read after it. */
+    async function reread(wanted = () => true): Promise<boolean> {
+      const seen = failedWrites, fresh = await load();
+      if (!wanted()) return false;
+      subject = fresh; readAfter = seen; if (stillCurrent()) title(fresh); return true;
     }
     /** The subject as the write left it, so Undo is fenced to the write's own revisions; a later refresh fills in the rest. */
     function written(request: SheetRequest, result: unknown): CampaignSubject {
@@ -655,10 +662,7 @@ export function createLegacyCastPanel(options: {
     /** Refreshes after a successful write unless a newer write or reload has started; a failed write keeps its fence for Compare latest. */
     function refreshLater() {
       const sequence = ++refreshes;
-      void load().then(fresh => {
-        if (sequence !== refreshes || !stillCurrent() || !page) return;
-        subject = fresh; title(fresh); page.update(fresh, pageContext());
-      }).catch(() => { /* The page keeps what the write returned. */ });
+      void reread(() => sequence === refreshes && stillCurrent()).then(read => { if (read) page?.update(subject, pageContext()); }).catch(() => { /* The page keeps what the write returned. */ });
     }
     async function write(request: SheetRequest): Promise<{ subject: CampaignSubject }> {
       writes++; refreshes++; feedback.textContent = "";
@@ -667,7 +671,7 @@ export function createLegacyCastPanel(options: {
         subject = written(request, result); title(subject);
         if (stillCurrent() && writes === 1) refreshLater();
         return { subject };
-      } catch (error) { unread = true; throw error; } finally { writes--; }
+      } catch (error) { failedWrites++; throw error; } finally { writes--; }
     }
     const lifecycle = options.api.lifecycle, lifecycleAvailable = Boolean(lifecycle && capabilities?.castLifecycle);
     function launch(action: Parameters<typeof showLifecycle>[0], target: CastDetail, mergeEventId?: string) {
@@ -721,8 +725,8 @@ export function createLegacyCastPanel(options: {
         writes++; refreshes++;
         try {
           await options.api.applyObservationDecision(campaign, characterId, id, retractionRequest(shown, id, operationKey("retract", [characterId, id, shown.revision])));
-          subject = await load(); title(subject); return { subject };
-        } finally { writes--; }
+          await reread(); return { subject };
+        } catch (error) { failedWrites++; throw error; } finally { writes--; }
       }
     } : null;
     const learnedAliases = characterId ? {
@@ -730,12 +734,16 @@ export function createLegacyCastPanel(options: {
         if (writes > 0) throw new Error("Another change is being saved.");
         writes++; refreshes++;
         try {
+          if (unread()) {
+            await reread();
+            if (!subject.detail!.character.learnedAliases?.some(entry => entry.alias === alias)) return { subject };
+          }
           const { revision, boundary, character } = subject.detail!;
           subject = castWritten(await options.api.forgetAlias(campaign, characterId, { expectedCastRevision: revision, expectedBoundary: boundary, expectedCharacterRevision: character.revision, alias,
             idempotencyKey: operationKey("forget-alias", [campaign, characterId, alias, revision, boundary, character.revision]) }));
-          try { subject = await load(); } catch { /* The page keeps what the write returned. */ }
-          title(subject); return { subject };
-        } catch (error) { unread = true; throw error; } finally { writes--; }
+          try { await reread(); } catch { /* The page keeps what the write returned. */ }
+          return { subject };
+        } catch (error) { failedWrites++; throw error; } finally { writes--; }
       }
     } : null;
     /** Not this person on one of the page's matches. Once the request was sent, saved or not, the character is read again. */
@@ -749,7 +757,7 @@ export function createLegacyCastPanel(options: {
           return;
         }
         refreshes++;
-        if (unread) subject = await load();
+        if (unread()) await reread();
         const { revision, boundary, character } = subject.detail!, name = nameOf(subject);
         const result = await options.api.detachAttachment(campaign, character.id, eventId, { expectedCastRevision: revision, expectedBoundary: boundary, expectedCharacterRevision: character.revision,
           idempotencyKey: operationKey("detach", [campaign, character.id, eventId, revision, boundary, character.revision]) });
@@ -824,7 +832,7 @@ export function createLegacyCastPanel(options: {
           note = problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 ? "This character changed. Run Draft from story again." : message(error);
           // A rejected save leaves the shown character stale; read it again so the next draft is fenced to the latest.
           if (problem?.statusCode === 409 && stillCurrent()) {
-            try { const fresh = await load(); if (stillCurrent()) { subject = fresh; title(fresh); page?.update(fresh, pageContext()); } } catch { /* The next draft reports the problem. */ }
+            try { if (await reread(stillCurrent)) page?.update(subject, pageContext()); } catch { /* The next draft reports the problem. */ }
           }
         } finally { review.reset(); render(); }
       }
@@ -865,7 +873,7 @@ export function createLegacyCastPanel(options: {
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: checkPageLock, onAction,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
       ...(headerActions.length ? { headerActions, headerRegions } : {}),
-      async reload() { refreshes++; subject = await load(); title(subject); return { subject }; },
+      async reload() { refreshes++; await reread(); return { subject }; },
       ...(retraction ? { retraction } : {}), ...(learnedAliases ? { learnedAliases } : {}) });
     pushLock = () => { page?.update(subject, pageContext()); refreshDraft?.(); refreshMatches(); };
     if (startingOnly || !detail) return;

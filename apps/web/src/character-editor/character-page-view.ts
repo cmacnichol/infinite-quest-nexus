@@ -24,7 +24,7 @@ export type CharacterPageOptions = {
   reload?(): Promise<{ subject: CampaignSubject }>;
   /** *This is wrong* on a displayed or conflicting story fact. */
   retraction?: { preview(observationId: string): Promise<RetractionPreview>; apply(observationId: string): Promise<{ subject: CampaignSubject }> };
-  /** *Remove* on a Learned alias. */
+  /** *Remove* on a Learned alias. After a failed write the host reads the character before it sends this one; an alias that is gone by then counts as removed. */
   learnedAliases?: { forget(alias: string): Promise<{ subject: CampaignSubject }> };
 };
 export type CharacterPageHandle = { dirty(): boolean; confirmLeave(): Promise<boolean>; update(subject: CampaignSubject, context: CharacterPolicyContext): void; dispose(): void };
@@ -102,8 +102,6 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   let confirmation: { promise: Promise<boolean>; resolve(value: boolean): void } | null = null;
   let retraction: { path: string; id: string; data: RetractionPreview } | null = null;
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
-  /** A Remove failed and the character could not be read again; the next Remove reads it first. */
-  let aliasesUnread = false;
   const inputs = new Map<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
   const lockReason = () => generationLockReason({ ...context, generationActive: true })!;
   /** The host's context, with the generation lock as last read by this page. */
@@ -314,10 +312,6 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   const aliasesLocked = () => { const character = subject.detail?.character; return pending || generationLocked || !context.editing || Boolean(character?.removed || character?.mergedIntoCharacterId) || dirty(); };
   const aliasButtons = () => root.querySelectorAll<HTMLButtonElement>("[data-learned-alias] button");
   function syncAliasButtons() { const buttons = aliasButtons(); if (!buttons.length) return; const locked = aliasesLocked(); for (const remove of buttons) remove.disabled = locked; }
-  async function rereadAliases(): Promise<boolean> {
-    if (!options.reload) return false;
-    try { const result = await options.reload(); if (current()) { subject = result.subject; aliasesUnread = false; if (open) open.latest = true; } return true; } catch { return false; }
-  }
   async function forgetAlias(alias: string, index: number) {
     if (!options.learnedAliases || aliasesLocked()) return;
     const done = (message: string | null) => {
@@ -326,22 +320,17 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
       const left = aliasButtons(), heading = root.querySelector<HTMLElement>('[data-section="Identity"] h2')!; heading.tabIndex = -1;
       (generationLocked ? root.querySelector<HTMLElement>(".character-page-lock button")! : left[Math.min(index, left.length - 1)] ?? heading).focus();
     };
-    const held = () => subject.detail?.character.learnedAliases?.some(entry => entry.alias === alias) ?? false;
     const removed = `“${alias}” was removed. It affects future turns only.`;
     pending = true; notice = null; render();
     if (!await lockAllows()) { if (current()) done(null); return; }
-    if (aliasesUnread) {
-      const read = await rereadAliases(); if (!current()) return;
-      if (!read) return done("Could not load the latest version. Please try again.");
-      if (!held()) return done(removed);
-    }
     try { const result = await options.learnedAliases.forget(alias); if (!current()) return; subject = result.subject; done(removed); }
     catch (error) {
       if (!current()) return;
-      aliasesUnread = true;
-      const { conflict } = failureOf(error), read = await rereadAliases(); if (!current()) return;
+      const { conflict } = failureOf(error);
+      try { const result = await options.reload?.(); if (result && current()) { subject = result.subject; if (open) open.latest = true; } } catch { /* The host reads again before the next Remove. */ }
+      if (!current()) return;
       // The removal may have been saved although its answer was lost.
-      if (read && !held()) return done(removed);
+      if (!subject.detail?.character.learnedAliases?.some(entry => entry.alias === alias)) return done(removed);
       done(generationLocked ? null : conflict ? `The story or characters changed, so “${alias}” was not removed. Check the name and try again.` : `“${alias}” could not be removed. Try again.`);
     }
   }

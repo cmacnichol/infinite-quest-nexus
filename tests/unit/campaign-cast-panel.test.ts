@@ -1035,8 +1035,10 @@ describe("matched automatically", () => {
   const refused = (statusCode: number, domainCode: string | null = null) => Object.assign(new Error("Refused."), { statusCode, domainCode });
   type Fence = { expectedCastRevision: number; expectedCharacterRevision: number; alias?: string };
   /** One character with one confirmed match that taught "your mother"; every write moves the revisions. */
-  function matchServer({ leaves = false } = {}) {
-    const mara = person(MARA, "Mara", { origin: { kind: "discovered" }, learnedAliases: [{ alias: "your mother", learnedFromTurn: 2 }] }), people = [mara];
+  function matchServer({ leaves = false, origin = { kind: "discovered" } as object } = {}) {
+    const capabilities = { castEditing: true, castObservationDecisions: true }, fact = { id: "55555555-5555-4555-8555-555555555555", characterId: MARA, field: "story.role", value: "Guide", mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
+      evidence: { kind: "turn", turnId: "66666666-6666-4666-8666-666666666666", turnNumber: 2, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: "Mara guides them." } };
+    const mara = person(MARA, "Mara", { origin, profile: { "story.role": "Guide" }, learnedAliases: [{ alias: "your mother", learnedFromTurn: 2 }] }), people = [mara];
     let revision = 1, matched = true;
     const check = (input: Fence) => { if (input.expectedCastRevision !== revision || input.expectedCharacterRevision !== mara.revision) throw refused(409, "cast_revision_conflict"); };
     const written = () => { revision++; mara.revision = (mara.revision as number) + 1; return { revision, boundary, character: { ...mara } }; };
@@ -1045,7 +1047,7 @@ describe("matched automatically", () => {
       detail: vi.fn(async () => {
         if (!people.length) throw refused(404, "cast_not_found");
         const match = { eventId: MATCH, characterId: MARA, basis: "unique_name", sourceRanges: [], observationIds: [], turnNumber: 2, quote: "Your mother nods.", confirmed: true };
-        return { ...detailOf({ ...mara }, { castEditing: true }, { autoMatches: matched ? [match] : [] }), revision };
+        return { ...detailOf({ ...mara }, capabilities, { autoMatches: matched ? [match] : [], observations: [fact], observationDecisionStatus: [{ observationId: fact.id, state: "eligible", retractionEventId: null, reason: null }] }), revision };
       }),
       matches: vi.fn(async () => ({ revision, boundary, nextCursor: null, matches: matched ? [{ eventId: MATCH, characterId: MARA, characterName: "Mara", characterRevision: mara.revision, kind: "confirmed", turnNumber: 2, quote: "Your mother nods.", matchedName: "your mother", learnedAlias: "your mother" }] : [] })),
       detachAttachment: vi.fn(async (_campaign: string, _id: string, eventId: string, input: Fence) => {
@@ -1053,7 +1055,10 @@ describe("matched automatically", () => {
         if (leaves) people.length = 0;
         return { ...result, character: { ...result.character, ...(leaves ? { removed: true } : {}) }, detachedEventId: eventId };
       }),
-      forgetAlias: vi.fn(async (_campaign: string, _id: string, input: Fence) => { check(input); delete mara.learnedAliases; return written(); }) };
+      forgetAlias: vi.fn(async (_campaign: string, _id: string, input: Fence) => { check(input); delete mara.learnedAliases; return written(); }),
+      edit: vi.fn(async (_campaign: string, _id: string, input: Fence) => { check(input); return written(); }),
+      previewObservationDecision: vi.fn(async () => ({ currentValue: "Guide", projectedValue: "" })),
+      applyObservationDecision: vi.fn(async (_campaign: string, _id: string, _observation: string, input: Fence) => { check(input); return written(); }) };
   }
   async function open(server: ReturnType<typeof matchServer>, where: "feed" | "page", options: Record<string, unknown> = {}) {
     const focused: Element[] = [], view = setup(server, options, undefined, window => { window.HTMLElement.prototype.focus = function () { focused.push(this); }; });
@@ -1168,6 +1173,68 @@ describe("matched automatically", () => {
     view.click("Remove"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("The story or characters changed, so “your mother” was not removed."));
     view.click("Not this person"); await vi.waitFor(() => expect(view.feedback()).toContain("Undone."));
     expect(server.detachAttachment).toHaveBeenCalledTimes(1); expect(server.detachAttachment.mock.calls[0]![3]).toMatchObject({ expectedCastRevision: 2 });
+    view.panel.requestClose();
+  });
+
+  type View = Awaited<ReturnType<typeof open>>;
+  /** Both controls must be fenced to the server's revision on their first request. */
+  const controls = [["Remove", "forgetAlias"], ["Not this person", "detachAttachment"]] as const;
+  async function writesFresh(server: ReturnType<typeof matchServer>, view: View, [text, method]: readonly [typeof controls[number][0], typeof controls[number][1]], revision: number) {
+    const before = server[method].mock.calls.length;
+    view.click(text); await vi.waitFor(() => expect(view.dialog.textContent).toContain(text === "Remove" ? "“your mother” was removed." : "Undone."));
+    expect(server[method]).toHaveBeenCalledTimes(before + 1); expect(server[method].mock.calls.at(-1)!.at(-1)).toMatchObject({ expectedCastRevision: revision });
+    await view.settle(); view.panel.requestClose();
+  }
+  const failures: Record<string, (server: ReturnType<typeof matchServer>, view: View) => Promise<void>> = {
+    async Pin(server, view) { view.click("Pin"); await vi.waitFor(() => expect(view.feedback()).toBe("This character changed. Review the latest values and try again.")); expect(server.edit).toHaveBeenCalledTimes(1); },
+    async "section save"(_server, view) {
+      view.editSection("Story"); view.type("story.personality", "Stern"); view.click("Save"); await vi.waitFor(() => expect(view.dialog.textContent).toContain("This character changed. Your edit is kept"));
+      view.click("Cancel"); await view.settle(); view.click("Discard changes"); await view.settle();
+    },
+    async "This is wrong"(server, view) {
+      view.click("This is wrong"); await vi.waitFor(() => expect(view.find("Confirm")).toBeDefined()); view.click("Confirm");
+      await vi.waitFor(() => expect(view.dialog.textContent).toContain("This character changed.")); expect(server.applyObservationDecision).toHaveBeenCalledTimes(1);
+    }
+  };
+  it.each(Object.keys(failures).flatMap(name => controls.map(control => [name, control[0], control] as const)))("after a failed %s, %s reads the character before it writes", async (name, _text, control) => {
+    const server = matchServer(), view = await open(server, "page"); server.bump();
+    await failures[name]!(server, view); await writesFresh(server, view, control, 2);
+  });
+
+  it("Remove reports an alias that the read after a failed write no longer finds", async () => {
+    const server = matchServer(), view = await open(server, "page"); server.bump();
+    await failures.Pin!(server, view); delete server.mara.learnedAliases; view.click("Remove");
+    await vi.waitFor(() => expect(view.dialog.textContent).toContain("“your mother” was removed. It affects future turns only.")); expect(server.forgetAlias).not.toHaveBeenCalled();
+    view.panel.requestClose();
+  });
+
+  it("Remove sends nothing while the read after a failed write keeps failing", async () => {
+    const server = matchServer(), view = await open(server, "page"); server.bump();
+    await failures.Pin!(server, view); const read = server.detail.getMockImplementation()!; server.detail.mockRejectedValue(new Error("offline")); view.click("Remove");
+    await vi.waitFor(() => expect(view.dialog.textContent).toContain("“your mother” could not be removed. Try again.")); expect(server.forgetAlias).not.toHaveBeenCalled();
+    server.detail.mockImplementation(read); await writesFresh(server, view, controls[0], 2);
+  });
+
+  it.each(controls)("a Starting Character whose profile read failed is still unread for %s", async (...control) => {
+    const server = matchServer({ origin: { kind: "protagonist", selectedCharacterId: null } }), loadProfile = vi.fn(async () => profileOf()), view = await open(server, "page", { loadProfile });
+    server.bump(); loadProfile.mockRejectedValueOnce(new Error("offline")); view.click("Remove");
+    await vi.waitFor(() => expect(view.dialog.textContent).toContain("so “your mother” was not removed.")); expect(loadProfile).toHaveBeenCalledTimes(2);
+    await writesFresh(server, view, control, 2);
+  });
+
+  it.each(controls)("a read that started before the failed write does not count as a new one for %s", async (...control) => {
+    const server = matchServer(), view = await open(server, "page"), read = server.detail.getMockImplementation()!; let release = () => {};
+    server.detail.mockImplementationOnce(async () => { const early = await read(); await new Promise<void>(done => { release = done; }); return early; });
+    view.click("Pin"); await vi.waitFor(() => expect(server.detail).toHaveBeenCalledTimes(2)); await view.settle();
+    server.bump(); view.click("Pin"); await vi.waitFor(() => expect(view.feedback()).toContain("This character changed."));
+    release(); await view.settle(); await writesFresh(server, view, control, 3);
+  });
+
+  it("a read that ends after the page was left does not rename the new screen", async () => {
+    const server = matchServer(), view = await open(server, "page"), read = server.detail.getMockImplementation()!; let release = () => {};
+    server.bump(); server.detail.mockImplementationOnce(async () => { await new Promise<void>(done => { release = done; }); return read(); });
+    view.click("Remove"); await vi.waitFor(() => expect(server.detail).toHaveBeenCalledTimes(2)); await view.settle();
+    view.click("Back to characters"); await vi.waitFor(() => expect(view.title()).toBe("Characters")); release(); await view.settle(); expect(view.title()).toBe("Characters");
     view.panel.requestClose();
   });
 

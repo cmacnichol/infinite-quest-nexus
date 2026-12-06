@@ -530,16 +530,11 @@ describe("character page view", () => {
       expect(forget).not.toHaveBeenCalled(); expect(root.querySelector(".character-page-lock")).toBeTruthy(); expect(removeOf(root).disabled).toBe(true); expect(focused.at(-1)?.textContent).toBe("Check again");
     });
 
-    it.each([[409, "The story or characters changed, so “your mother” was not removed. Check the name and try again."], [503, "“your mother” could not be removed. Try again."]])("a %s is read again before the next Remove", async (statusCode, text) => {
-      const forget = vi.fn().mockRejectedValue({ statusCode, message: "Refused." });
-      const reload = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ subject: campaignSubject(taught(learned, 7)) });
+    it.each([[409, "The story or characters changed, so “your mother” was not removed. Check the name and try again."], [503, "“your mother” could not be removed. Try again."]])("a %s shows why and reads the character again", async (statusCode, text) => {
+      const forget = vi.fn().mockRejectedValue({ statusCode, message: "Refused." }), reload = vi.fn(async () => ({ subject: campaignSubject(taught([{ alias: "the boss", learnedFromTurn: 1 }, ...learned], 7)) }));
       const { root, click } = aliases({ learnedAliases: { forget }, reload });
-      click(removeOf(root)); await flush(); expect(root.textContent).toContain(text); expect(forget).toHaveBeenCalledTimes(1);
-      // The first read failed, so the next attempt starts with one.
-      click(removeOf(root)); await flush(); expect(reload.mock.invocationCallOrder[1]).toBeLessThan(forget.mock.invocationCallOrder[1]!);
-      const before = forget.mock.calls.length; reload.mockRejectedValue(new Error("offline"));
-      click(removeOf(root)); await flush(); click(removeOf(root)); await flush();
-      expect(forget).toHaveBeenCalledTimes(before + 1); expect(root.textContent).toContain("Could not load the latest version. Please try again.");
+      click(removeOf(root)); await flush();
+      expect(root.textContent).toContain(text); expect(forget).toHaveBeenCalledTimes(1); expect(reload).toHaveBeenCalledTimes(1); expect(rowsOf(root)).toHaveLength(3); expect(removeOf(root).disabled).toBe(false);
     });
 
     it("a removal whose answer was lost is reported once the page is read again", async () => {

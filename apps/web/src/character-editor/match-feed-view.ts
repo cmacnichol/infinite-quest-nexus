@@ -40,7 +40,7 @@ export function renderMatchFeed(host: HTMLElement, options: MatchFeedOptions): v
   }
   function showLock(next: string | null) {
     const lock = node("div", "", "character-page-lock"), again = button("Check again", () => { void load({ message: "", review: false, next }); });
-    lock.append(node("p", GENERATION_LOCK_REASON), again); blocked.replaceChildren(lock); return again;
+    const reason = node("p", GENERATION_LOCK_REASON); reason.setAttribute("role", "status"); lock.append(reason, again); blocked.replaceChildren(lock); return again;
   }
   const reloadButton = (outcome: Outcome) => button("Reload", () => { void load(outcome); });
 
