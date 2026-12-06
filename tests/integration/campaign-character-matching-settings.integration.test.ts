@@ -82,11 +82,11 @@ integration("campaign matching setting and Non-character rules", () => {
     expect(await sync(unset.scope)).toMatchObject({ characterMatching: null, nonCharacterRules: [] });
   });
 
-  it("create stores null unless the request names a setting", async () => {
+  it("a new campaign stores Automatic when confident", async () => {
     const { imported } = await fixture();
     const create = async (extra: { characterMatching?: "confident_v3" | "strict" }) => (await createCampaign(pool, campaignCreateSchema.parse({
       worldVersionId: imported.worldVersionId, title: "Matching create", ...extra }))).id;
-    expect(await columns(pool, await create({}))).toEqual(DEFAULT_COLUMNS);
+    expect(await columns(pool, await create({}))).toEqual({ ...DEFAULT_COLUMNS, character_matching: "confident_v3" });
     expect(await columns(pool, await create({ characterMatching: "strict" }))).toEqual({ ...DEFAULT_COLUMNS, character_matching: "strict" });
   });
 

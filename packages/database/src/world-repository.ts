@@ -1270,7 +1270,7 @@ function createPostgresCampaignRepository(
           request.storyContextBudgetTokens, request.turnControlStyle, seed.character.id, json(snapshot), campaignProfile ? json(campaignProfile) : null,
           campaignProfile ? 1 : 0, json({ useRpgStats: seed.rpgStats.length > 0 }), collaborators.castPresetsEnabled === true, source.world_id,
           // New campaigns track and use characters unless the request names another level; imports and branches keep theirs.
-          request.characterTracking ?? "track_and_use", request.characterMatching ?? null]
+          request.characterTracking ?? "track_and_use", request.characterMatching ?? "confident_v3"]
       );
       const campaignId = campaign.rows[0]?.id;
       if (!campaignId) throw new Error("Could not create campaign.");
