@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { parseHTML } from "linkedom";
 import type { CastCharacter, CharacterFilter } from "@infinite-quest/contracts";
@@ -45,5 +46,21 @@ describe("cast roster view", () => {
   it("shows contextual empty copy", () => {
     expect(setup({ characters: [], query: "x" }).host.textContent).toContain("No characters match this search.");
     expect(setup({ characters: [] }).host.textContent).toContain("No supporting characters yet. Add someone from your story.");
+  });
+
+  it("renders each badge as its own list item", () => {
+    const { host } = setup();
+    expect(Array.from(host.querySelectorAll("ul.cast-roster-badges > li.cast-badge")).map(e => e.textContent)).toContain("Started as");
+  });
+
+  it("both legacy hosts load the roster and character page stylesheets", () => {
+    for (const page of ["apps/web/public/story.html", "apps/web/public/index.html"]) {
+      const html = readFileSync(page, "utf8");
+      expect(html, page).toContain('<link rel="stylesheet" href="/nexus/cast-roster.css">');
+      expect(html, page).toContain('<link rel="stylesheet" href="/nexus/character-page.css">');
+    }
+    const css = readFileSync("apps/web/public/character-page.css", "utf8");
+    for (const selector of [".character-page-header", ".character-page-initials", ".character-page-badges", ".character-page-notice", ".character-page-lock", ".character-page-confirm", '.cast-roster-chip[aria-pressed="true"]', ".profile-organize-review"])
+      expect(css).toContain(selector);
   });
 });

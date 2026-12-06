@@ -309,13 +309,16 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const header = el("header"); header.className = "character-page-header";
     const built = page(), card = headerCard(subject, context, fields.filter(field => field.origin === "conflicted").length);
     const initials = el("span", card.initials); initials.className = "character-page-initials"; initials.setAttribute("aria-hidden", "true");
+    const identity = el("div"); identity.className = "character-page-identity";
     const role = el("p", card.role); role.className = "character-page-role";
-    header.append(initials, el("h1", card.name), role);
-    const badges = el("div"); badges.className = "character-page-badges";
+    identity.append(el("h1", card.name), role);
+    // A list, so assistive technology reads each badge on its own rather than as one run of text.
+    const badges = el("ul"); badges.className = "character-page-badges";
     const labels = [...card.badges.map(badge => badge.label), ...built.summary.badges.filter(badge => badge.kind === "ignored" || badge.kind === "removed").map(badge => badge.label)];
-    for (const label of labels) { const badge = el("span", label); badge.className = "character-page-badge"; badges.append(badge); }
-    header.append(badges);
-    if (subject.detail) header.append(el("p", `As of turn ${subject.detail.character.lastObservedTurn}`));
+    for (const label of labels) { const badge = el("li", label); badge.className = "character-page-badge"; badges.append(badge); }
+    identity.append(badges);
+    if (subject.detail) { const asOf = el("p", `As of turn ${subject.detail.character.lastObservedTurn}`); asOf.className = "character-page-as-of"; identity.append(asOf); }
+    header.append(initials, identity);
     const actions = el("div"); actions.className = "character-page-actions";
     const ctx = effectiveContext(), character = subject.detail?.character;
     const available = (action: CharacterAction) => options.actionAvailable?.(action) ?? true;
@@ -428,7 +431,9 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const status = renderNotice(group.name); if (status) section.append(status);
     if (editing) {
       for (const field of group.fields) section.append(open!.paths.includes(field.path) ? renderEditField(field) : renderReadField(field) ?? el("span"));
-      section.append(button("Save", () => { void save(); }, pending || generationLocked), button("Cancel", cancel));
+      const controls = el("div"); controls.className = "character-page-section-actions";
+      controls.append(button("Save", () => { void save(); }, pending || generationLocked), button("Cancel", cancel));
+      section.append(controls);
       if (confirmation) {
         const ask = el("div"); ask.className = "character-page-confirm"; ask.setAttribute("role", "alertdialog");
         const keep = button("Keep editing", () => answer(false), false); keep.dataset.keepEditing = "";

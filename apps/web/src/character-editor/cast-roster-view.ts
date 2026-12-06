@@ -65,17 +65,20 @@ export function renderCastRoster(host: HTMLElement, options: CastRosterViewOptio
     for (const [className, value] of [["cast-roster-provenance", row.provenance], ["cast-roster-summary", row.summary], ["cast-roster-last-seen", row.lastSeen]]) {
       if (value) { const line = doc.createElement("p"); line.className = className!; line.textContent = value!; item.append(line); }
     }
-    const badges = doc.createElement("div"); badges.className = "cast-roster-badges";
-    for (const badge of row.badges) { const el = doc.createElement("span"); el.className = "cast-badge"; el.dataset.kind = badge.kind; el.textContent = badge.label; badges.append(el); }
-    item.append(badges); list.append(item);
+    item.append(badgeList(row.badges)); list.append(item);
+  }
+  /** A list, so assistive technology reads each badge on its own rather than as one run of text. */
+  function badgeList(items: readonly { kind: string; label: string }[]): HTMLElement {
+    const badges = doc.createElement("ul"); badges.className = "cast-roster-badges";
+    for (const badge of items) { const el = doc.createElement("li"); el.className = "cast-badge"; el.dataset.kind = badge.kind; el.textContent = badge.label; badges.append(el); }
+    return badges;
   }
   function renderCard(person: CastCharacter): HTMLElement {
     const card = characterCard(person, options.attention[person.id], options.cards!.context);
     const item = doc.createElement("article"); item.className = "cast-roster-row cast-roster-card"; item.dataset.characterId = card.id;
     const initials = doc.createElement("span"); initials.className = "cast-card-initials"; initials.setAttribute("aria-hidden", "true"); initials.textContent = card.initials;
     const role = doc.createElement("p"); role.className = "cast-card-role"; role.textContent = card.role;
-    const badges = doc.createElement("div"); badges.className = "cast-roster-badges";
-    for (const badge of card.badges) { const el = doc.createElement("span"); el.className = "cast-badge"; el.dataset.kind = badge.kind; el.textContent = badge.label; badges.append(el); }
+    const badges = badgeList(card.badges);
     const seen = doc.createElement("p"); seen.className = "cast-roster-last-seen"; seen.textContent = card.lastSeen;
     item.append(initials, button(card.name, () => options.onOpen(card.id)), role, badges, seen);
     return item;

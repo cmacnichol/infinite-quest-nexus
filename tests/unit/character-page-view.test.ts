@@ -35,6 +35,8 @@ describe("character page view", () => {
     expect(header.querySelector(".character-page-initials")?.textContent).toBe("AL");
     expect(header.querySelector("h1")?.textContent).toBe("Ada Lovelace");
     expect(Array.from(header.querySelectorAll(".character-page-badge")).map(b => b.textContent)).toEqual(["Started as", "Point of view"]);
+    // Each badge is its own list item, so assistive technology does not read "Started asPoint of view".
+    expect(Array.from(header.querySelectorAll("ul.character-page-badges > li")).map(b => b.textContent)).toEqual(["Started as", "Point of view"]);
     expect(header.textContent).toContain("Guide");
     expect(header.textContent).toContain("As of turn 7");
     expect(Array.from(root.querySelectorAll("section > h2")).map(h => h.textContent)).toEqual(["Appearance", "Story", "Identity", "Campaign stats", "Notes"]);
