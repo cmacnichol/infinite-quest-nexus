@@ -365,18 +365,20 @@ export function mountStoryPlayerPage(
 
   /**
    * The `#characters` deep link, read before the first load so a failed load and a Retry still honour it.
-   * It is consumed (the hash removed) once the panel shows it, so a later reload does not reopen it. Until then every load tries again.
+   * It is consumed (the hash removed) once the panel shows the list or a page by any route, so a later reload does not reopen it.
+   * Until then every load tries again.
    */
   let pendingCharactersTarget = charactersHashTarget(scrollWindow?.location?.hash ?? "");
   const openPendingCharacters = (): void => {
     const target = pendingCharactersTarget;
     if (disposed || target === null || !projection.campaign) return;
-    void openCharacters(target === "starting" ? "starting" : null, charactersButton).then((shown) => {
-      if (!shown || disposed) return;
-      pendingCharactersTarget = null;
-      const location = scrollWindow?.location;
-      if (location) scrollWindow?.history?.replaceState(null, "", location.pathname + location.search);
-    });
+    void openCharacters(target === "starting" ? "starting" : null, charactersButton);
+  };
+  const consumePendingCharacters = (): void => {
+    if (pendingCharactersTarget === null) return;
+    pendingCharactersTarget = null;
+    const location = scrollWindow?.location;
+    if (location) scrollWindow?.history?.replaceState(null, "", location.pathname + location.search);
   };
   const onRetry = () => { void load().then(openPendingCharacters); };
   const historyOpener = (element: HTMLElement | null): Readonly<{ element: HTMLElement; selector: string }> | null => {
@@ -1333,7 +1335,8 @@ export function mountStoryPlayerPage(
       campaignId: () => projection.campaign?.id ?? null,
       turnControlStyle: () => composerCampaign()?.turnControlStyle,
       generationActive: () => projection.generation !== null,
-      navigateToTurn: async (turn) => { await history.loadTurn(turn); }
+      navigateToTurn: async (turn) => { await history.loadTurn(turn); },
+      onShown: consumePendingCharacters
     });
     return characters.open(target, opener);
   };

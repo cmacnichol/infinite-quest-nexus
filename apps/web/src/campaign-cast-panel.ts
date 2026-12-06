@@ -78,6 +78,8 @@ export function createLegacyCastPanel(options: {
   navigateToTurn(turn: number): Promise<void>;
   /** The upgrade notice saved a matching setting, so the host can update what it has cached. */
   onMatchingChanged?(campaign: string, value: CharacterMatchingSetting): void;
+  /** The list or a character page is shown, by any route. A list that `open` only passes on its way to a page does not count. */
+  onShown?(): void;
 }) {
   const dialog = document.createElement("dialog");
   dialog.id = "campaignCastDialog"; dialog.className = "cast-dialog";
@@ -206,7 +208,7 @@ export function createLegacyCastPanel(options: {
   }
   const current = (token: number) => token === epoch && campaign === options.campaignId();
   /** Resolves true when it drew the list, or the Starting Character's page while Cast editing is off. */
-  async function loadRoster(cursor?: string, notice?: string, keepControls = false): Promise<boolean> {
+  async function loadRoster(cursor?: string, notice?: string, keepControls = false, passing = false): Promise<boolean> {
     const token = ++epoch; list = cursor ? list : null; rosterVisible = true;
     if (!keepControls) { shell("Characters"); status("Loading characters…"); }
     try {
@@ -230,6 +232,7 @@ export function createLegacyCastPanel(options: {
       if (!enabled) return await openStartingOnly();
       renderRoster();
       if (notice) dialog.querySelector(".cast-heading")!.after(status(notice));
+      if (!passing) options.onShown?.();
       return true;
     } catch (error) {
       if (!current(token)) return false;
@@ -623,6 +626,7 @@ export function createLegacyCastPanel(options: {
       if (!current(token)) return;
       renderPage(campaignSubject(detail, loaded ? startingProfileOf(loaded) : null), loaded?.stats ?? [], false, back);
       focusTitle(); dialog.querySelector(".cast-page-feedback")!.textContent = notice;
+      options.onShown?.();
       return token;
     } catch (error) {
       if (!current(token)) return;
@@ -637,6 +641,7 @@ export function createLegacyCastPanel(options: {
       const [loaded] = await Promise.all([options.loadProfile(campaign), readLock()]);
       if (!current(token)) return false;
       renderPage(startingSubject(startingProfileOf(loaded)), loaded.stats, true);
+      options.onShown?.();
       return true;
     } catch (error) {
       if (!current(token)) return false;
@@ -654,6 +659,7 @@ export function createLegacyCastPanel(options: {
       const [loaded] = await Promise.all([options.loadProfile(campaign), readLock()]);
       if (!current(token)) return false;
       renderPage(startingSubject(startingProfileOf(loaded)), loaded.stats, false);
+      options.onShown?.();
       return true;
     } catch (error) {
       if (!current(token)) return false;
@@ -1032,7 +1038,7 @@ export function createLegacyCastPanel(options: {
     shell("Characters"); dialog.showModal();
     clearInterval(lockPoll); if (!options.campaignPage && options.checkLock) lockPoll = setInterval(() => { void pollLock(); }, 2000);
     if (!options.castEditing()) return await openStartingOnly();
-    workspace.open(campaign); const listed = await loadRoster();
+    workspace.open(campaign); const listed = await loadRoster(undefined, undefined, false, characterId !== null);
     if (!dialog.open || opening !== openings) return false;
     if (startingOnlyMode || !characterId) return listed;
     return characterId === "starting" ? await openStarting() : await openDetail(characterId) !== undefined;
