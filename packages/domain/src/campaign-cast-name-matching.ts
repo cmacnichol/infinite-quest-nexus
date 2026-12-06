@@ -13,7 +13,9 @@ const sentenceOpeners = new Set(["then", "when", "while", "as", "but", "and", "o
   "if", "though", "although", "because", "since", "with", "without", "to", "from", "for", "at", "by", "behind", "beside", "near", "under",
   "over", "only", "even", "still", "suddenly", "finally", "later", "perhaps", "maybe", "that", "this", "what", "where", "why", "how", "who",
   "did", "does", "is", "was", "has", "had", "can", "could", "would", "should", "poor", "old", "young", "dear"]);
-const articles =new Set(["a", "an", "the"]);
+/** Abbreviated honorifics that may carry a full stop ("Mr. Vane"). */
+const abbreviatedHonorifics = new Set([...honorifics, "st", "prof", "rev"]);
+const articles = new Set(["a", "an", "the"]);
 const determiners = new Set(["a", "an", "the", "my", "your", "his", "her", "their", "our", "this", "that", "another", "some"]);
 /** Exported for tests. */
 export const roleNouns = ["guard", "manager", "soldier", "merchant", "innkeeper", "keeper", "stranger", "captain", "doctor", "servant",
@@ -45,8 +47,10 @@ export function nameParts(name: string): string[] {
   return candidates.filter(part => [...part].filter(char => /\p{L}/u.test(char)).length >= 3 && capitalised(part) && !roleOrKinship.has(lower(part)));
 }
 
+/** Conservative: whole whitespace tokens and every piece split on non-letters ("Smith-Vane", "Vane's") count. */
 function hasToken(names: readonly string[], token: string): boolean {
-  return names.some(name => tokens(name).some(part => normalizeEntityTerm(part) === token));
+  return names.some(name => tokens(name).some(word => normalizeEntityTerm(word) === token
+    || word.split(/[^\p{L}\p{N}\p{M}]+/u).some(piece => piece !== "" && normalizeEntityTerm(piece) === token)));
 }
 
 /** A single narration token matched to a first or last name part. Uniqueness is stricter than matching. */
@@ -73,9 +77,11 @@ export function partStandsAlone(text: string, part: string): boolean {
   if (!part) return false;
   let found = false, sentenceMedial = false;
   for (const match of text.matchAll(wordRegExp(part))) {
+    if (!capitalised(match[0])) continue;
     found = true;
     const start = match.index, end = start + match[0].length;
-    const previous = /(\p{L}[\p{L}\p{N}\p{M}'’-]*)[^\S\r\n]+$/u.exec(text.slice(0, start));
+    let previous = /(\p{L}[\p{L}\p{N}\p{M}'’-]*)(\.?)[^\S\r\n]+$/u.exec(text.slice(0, start));
+    if (previous?.[2] && !abbreviatedHonorifics.has(lower(previous[1]!))) previous = null;
     if (previous && capitalised(previous[1]!)
       && !(sentenceInitial(text, start - previous[0].length) && sentenceOpeners.has(lower(previous[1]!)))) return false;
     if (/^[^\S\r\n]+\p{Lu}/u.test(text.slice(end))) return false;
@@ -121,7 +127,7 @@ export function isTeachableForm(form: string, characterId: string, cast: readonl
 
 /** The longest full name in the quote, else a name part in it, else the first name. */
 export function matchedForm(quote: string, names: readonly string[]): string {
-  const inQuote = (value: string) => wordRegExp(value).test(quote);
+  const inQuote = (value: string) => new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_])${value.trim().split(/\s+/u).map(escapeRegExp).join("\\s+")}(?![\\p{L}\\p{N}\\p{M}_])`, "iu").test(quote);
   const full = names.filter(name => name && inQuote(name)).sort((a, b) => b.length - a.length)[0];
   if (full !== undefined) return full;
   for (const name of names) for (const part of nameParts(name)) if (inQuote(part)) return part;

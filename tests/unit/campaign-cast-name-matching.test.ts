@@ -17,6 +17,9 @@ describe("campaign cast name matching", () => {
     expect(matchPartialName("Vane", cast, [{ entityId: "w1", names: ["Corin Vane"] }]).kind).toBe("ambiguous");
     expect(matchPartialName("Vane", cast, [{ entityId: "w1", names: ["Aldous Vane"], characterId: A }]).kind).toBe("unique");
     expect(matchPartialName("Fox", [...cast, { characterId: C, names: ["Elena Fox"] }], [{ entityId: "w1", names: ["Fox"] }]).kind).toBe("ambiguous");
+    expect(matchPartialName("Vane", [...cast, { characterId: C, names: ["Elena Smith-Vane"] }], []).kind).toBe("ambiguous");
+    expect(matchPartialName("Vane", cast, [{ entityId: "w1", names: ["Vane's Rest"] }]).kind).toBe("ambiguous");
+    expect(matchPartialName("Venn", [...cast, { characterId: C, names: ["Mara the Venn"] }], [])).toEqual({ kind: "ambiguous", characterIds: [B, C] });
     expect(matchPartialName("Venn", [...cast, { characterId: C, names: ["Mara the Venn"] }], [])).toEqual({ kind: "ambiguous", characterIds: [B, C] });
   });
   it.each([["The Grey Man", []], ["Captain Aldous Vane", ["Aldous", "Vane"]], ["Smith", []], ["Will Hunter", ["Will", "Hunter"]]])("nameParts(%s)", (name, parts) => expect(nameParts(name)).toEqual(parts));
@@ -38,6 +41,16 @@ describe("campaign cast name matching", () => {
     expect(partStandsAlone("Mrs Vane nodded.", "Vane")).toBe(false);
     expect(partStandsAlone("Suddenly Vane stood.", "Vane")).toBe(true);
     expect(partStandsAlone("He left. Elena Vane followed.", "Vane")).toBe(false);
+    expect(partStandsAlone("Mr. Vane nodded.", "Vane")).toBe(false);
+    expect(partStandsAlone("Mrs. Vane nodded.", "Vane")).toBe(false);
+    expect(partStandsAlone("Dr. Vane nodded.", "Vane")).toBe(false);
+    expect(partStandsAlone("Ask Mara. Vane nodded.", "Vane")).toBe(true);
+    expect(partStandsAlone("He left. Vane followed.", "Vane")).toBe(true);
+    expect(partStandsAlone("The weather vane creaked.", "Vane")).toBe(false);
+    expect(partStandsAlone("Vane watched the weather vane.", "Vane")).toBe(true);
+    expect(partStandsAlone("He met Elena and saw Marcus Vane.", "Vane")).toBe(false);
+    expect(partStandsAlone("Before Vane spoke, Mara left.", "Vane")).toBe(true);
+    expect(partStandsAlone("Even Vane smiled. Still Vane waited.", "Vane")).toBe(true);
   });
   it("blocks only the exact phrase", () => {
     expect(isBlockedByNonCharacterRule("The Manager", ["manager"], [])).toBe(true);
@@ -55,5 +68,6 @@ describe("campaign cast name matching", () => {
     expect(matchedForm("Vane nodded.", ["Aldous Vane"])).toBe("Vane");
     expect(matchedForm("She nodded.", ["Aldous Vane"])).toBe("Aldous Vane");
     expect(matchedForm("Aldous Vane nodded.", ["Aldous Vane"])).toBe("Aldous Vane");
+    expect(matchedForm("Aldous\nVane nodded.", ["Aldous Vane"])).toBe("Aldous Vane");
   });
 });
