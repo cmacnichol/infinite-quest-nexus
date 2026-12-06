@@ -8213,7 +8213,6 @@ elements.cancelCharacterProfileReview.addEventListener("click", () => {
 elements.applyCharacterProfileReview.addEventListener("click", applyCharacterProfileReview);
 const campaignCastApi = createCampaignCastApi();
 const campaignCastPanel = createLegacyCastPanel({
-  editorPresentation: "workspace",
   api: campaignCastApi, campaignPage: true, campaignId: () => selectedCampaign?.id ?? null,
   generationActive: () => false,
   checkLock: async id => campaignCharacterGenerationLocked(await characterApi.generation.syncStatus(id)),

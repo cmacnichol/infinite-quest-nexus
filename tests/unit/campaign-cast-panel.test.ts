@@ -497,6 +497,73 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
+  it("Draft from story previews, then saves the chosen suggestions with their evidence fences", async () => {
+    let mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
+    const evidence = { evidenceId: "e1", characterId: MARA, turnId: SERA, turnNumber: 2, narrationRevision: 1, sourceHash: "h", paragraphId: "p1", start: 0, end: 10, quote: "Mara rows the ferry." };
+    const fence = { path: "story.role", value: "Ferryman", evidence: [evidence] };
+    const draftPreview = vi.fn(async () => ({ boundary, characterRevision: 1, proposals: [{ path: "story.role", value: "Ferryman", evidenceIds: ["e1"], draftEvidenceFence: fence }], evidence: [evidence], omitted: [] }));
+    const edit = vi.fn(async (_campaign: string, _id: string, body: { setOverrides?: Record<string, string> }) => { mara = { ...mara, profile: { ...body.setOverrides }, revision: 2 }; return { revision: 2, boundary, character: mara }; });
+    const castApi = api([mara], { draftPreview, edit });
+    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }));
+    const { panel, dialog, click, settle } = setup(castApi);
+    await panel.open(); click("Mara"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    const toggle = dialog.querySelector<HTMLButtonElement>(".character-page button[aria-controls='cast-story-draft']")!;
+    expect(toggle.textContent).toBe("Draft from story"); toggle.click();
+    dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Suggestion: Ferryman"));
+    expect(draftPreview).toHaveBeenCalledWith("campaign", MARA, expect.objectContaining({ expectedCastRevision: 1, expectedCharacterRevision: 1, expectedBoundary: boundary }));
+    expect(edit).not.toHaveBeenCalled();
+    click("Apply selected suggestions");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Saved the selected suggestions."));
+    expect(edit.mock.calls[0]![2]).toMatchObject({ setOverrides: { "story.role": "Ferryman" }, draftEvidenceFences: [fence] });
+    expect(dialog.querySelector('[data-section="Identity"]')?.textContent).toContain("Ferryman");
+    panel.requestClose();
+  });
+
+  it("Draft from story refuses under the generation lock without reading the story", async () => {
+    let active = false;
+    const draftPreview = vi.fn();
+    const mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
+    const castApi = api([mara], { draftPreview });
+    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }));
+    const { panel, dialog, settle } = setup(castApi, { checkLock: async () => active });
+    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Mara")!.click(); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-story-draft']")!.click();
+    active = true;
+    dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Finish or resolve the current generation before editing characters."));
+    expect(draftPreview).not.toHaveBeenCalled();
+    panel.requestClose();
+  });
+
+  it.each([
+    ["the capability is off", { lifecycle: { changeRemoval: vi.fn() } }, { castEditing: true, castLifecycle: false }],
+    ["the lifecycle API is missing", {}, { castEditing: true, castLifecycle: true }]
+  ])("hides Merge, Remove, Add to world draft and Undo merge when %s", async (_case, overrides, capabilities) => {
+    const mara = person(MARA, "Mara", { origin: { kind: "discovered" }, activeMerges: [{ mergeEventId: SERA, sourceName: "Sera", canUndo: true }] });
+    const { panel, dialog, click, find, settle } = setup(api([mara], overrides, capabilities));
+    await panel.open(); click("Mara"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    click("More actions");
+    expect([...dialog.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(["Ignore"]);
+    expect(find("Undo merge")).toBeUndefined(); expect(dialog.textContent).not.toContain("Merged from Sera");
+    expect(dialog.textContent).not.toContain("disabled on this server");
+    panel.requestClose();
+  });
+
+  it("a cast list with editing off shows only the Starting Character page", async () => {
+    const castApi = api([starting(), person(MARA, "Mara")], {}, { castEditing: false });
+    const { panel, dialog, find } = setup(castApi);
+    await panel.open();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+    expect(dialog.textContent).toContain("Character editing for other Cast members is turned off for this installation.");
+    expect(dialog.querySelector(".cast-roster-card")).toBeNull();
+    for (const label of ["Back to characters", "Add character", "More actions"]) expect(find(label)).toBeUndefined();
+    panel.requestClose();
+  });
+
   it("refreshes the Starting Character page after a profile save", async () => {
     let profile = profileOf("Iven", "Scout", 1);
     const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => { profile = { ...profileOf(body.name, "Scout", 2) }; return { campaignId: "campaign", name: body.name, profile: body.profile, revision: 2 }; });

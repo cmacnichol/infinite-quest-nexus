@@ -5,6 +5,7 @@ import { buildCharacterPage, type PageField, type PageSection } from "../../../.
 import { generationLockReason, type CharacterPolicyContext, type PlayMode } from "../../../../packages/client-core/src/characters/field-policy.js";
 import { clearEditLabel, conflictChoices, sectionRequests, sectionUndoOperations, sheetFieldLimit, type SheetChange, type SheetRequest, type SheetUndo } from "../../../../packages/client-core/src/characters/sheet-changes.js";
 import type { CampaignSubject } from "../../../../packages/client-core/src/characters/subject.js";
+import { presetField } from "../../../../packages/client-core/src/characters/preset-editor.js";
 import { conflictChoiceText, createFieldInput, fieldDisplayValue, fieldInputError, fieldInputText, hasFieldValue, provenanceNotes, readFieldInput, retractableChoiceObservation, retractableFieldObservation, retractionPreviewLines, setFieldInputValue, type RetractionPreview } from "./sheet-field-parts.js";
 
 export type CharacterPageOptions = {
@@ -14,6 +15,8 @@ export type CharacterPageOptions = {
   /** Re-reads the generation lock; resolves true while a generation is queued, active or recoverable. */
   checkLock(): Promise<boolean>;
   onAction(action: (typeof CHARACTER_ACTIONS)[number]): void;
+  /** Whether the host can carry out an action at all (for example, the server has no cast lifecycle); policy decides the rest. */
+  actionAvailable?(action: CharacterAction): boolean;
   extraIdentity?: HTMLElement; headerActions?: HTMLElement[];
   /** Loads the latest character for *Compare latest* after a 409; without it the page only reports the conflict. */
   reload?(): Promise<{ subject: CampaignSubject }>;
@@ -69,6 +72,15 @@ function clearEditActionLabel(subject: CampaignSubject, field: PageField): strin
   // The Starting Character's profile fields have no prior value to fall back to; only its cast State Edits clear.
   if (subject.origin === "starting" && field.policy.writeTarget !== "cast-edit") return null;
   return field.storyDiffers ? "Use story value" : clearEditLabel(field, field.override ? "plain" : "startingCast");
+}
+
+/** A Starting Cast Character's way back to its world-authored value: identity Reset to world, and Restore authored goals. */
+function restoreAction(subject: CampaignSubject, field: PageField): { label: string; saved: string; change: Extract<SheetChange, { kind: "restore" }> } | null {
+  if (subject.origin !== "startingCast" || !field.policy.editable || !subject.detail.character.originProfile) return null;
+  if (field.path === "story.goals") return { label: "Restore authored goals", saved: field.label, change: { kind: "restore", path: "story.goals" } };
+  if ((field.path === "name" || field.path === "identity.aliases") && presetField(subject.detail, field.path).badge === "Edited for this campaign")
+    return { label: "Reset to world", saved: "Name and aliases", change: { kind: "restore", path: "name" } };
+  return null;
 }
 
 let pageSequence = 0;
@@ -148,6 +160,15 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   async function clearEdit(field: PageField) {
     if (!open || pending || generationLocked) return;
     await run(open.name, [{ kind: "field", path: field.path, value: null }], new Map([[field.path, field.label]]), false);
+  }
+  /** Saves a restore at once; the fields it replaces drop their typed values, the rest of the section stays as typed. */
+  async function restore(action: NonNullable<ReturnType<typeof restoreAction>>) {
+    if (!open || pending || generationLocked) return;
+    for (const path of action.change.path === "name" ? ["name", "identity.aliases"] : [action.change.path]) {
+      const input = inputs.get(path); if (input) open.shown.set(path, input.value);
+      open.edited.delete(path);
+    }
+    await run(open.name, [action.change], new Map([[action.change.path, action.saved]]), false);
   }
   /** Writes the ordered requests, stopping at the first failure; each saved request's fields return to the story's value. */
   async function run(name: SectionName, changes: SheetChange[], labels: Map<string, string>, close: boolean) {
@@ -274,9 +295,10 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     if (subject.detail) header.append(el("p", `As of turn ${subject.detail.character.lastObservedTurn}`));
     const actions = el("div"); actions.className = "character-page-actions";
     const ctx = effectiveContext(), character = subject.detail?.character;
+    const available = (action: CharacterAction) => options.actionAvailable?.(action) ?? true;
     const pin = actionPolicy(subject, "pin", ctx);
-    if (pin.visible) { const toggle = button(character?.pinned ? "Unpin" : "Pin", () => options.onAction("pin"), pending || !pin.enabled); toggle.setAttribute("aria-pressed", String(Boolean(character?.pinned))); if (pin.reason) toggle.title = pin.reason; actions.append(toggle); }
-    const overflow = OVERFLOW.map(action => actionPolicy(subject, action, ctx)).filter(policy => policy.visible);
+    if (pin.visible && available("pin")) { const toggle = button(character?.pinned ? "Unpin" : "Pin", () => options.onAction("pin"), pending || !pin.enabled); toggle.setAttribute("aria-pressed", String(Boolean(character?.pinned))); if (pin.reason) toggle.title = pin.reason; actions.append(toggle); }
+    const overflow = OVERFLOW.filter(available).map(action => actionPolicy(subject, action, ctx)).filter(policy => policy.visible);
     if (overflow.length) {
       const more = button("More actions", () => { menuOpen = !menuOpen; render(); }, false);
       more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", String(menuOpen)); actions.append(more);
@@ -339,6 +361,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     for (const note of notes) row.append(el("p", note));
     const clearLabel = clearEditActionLabel(subject, field);
     if (clearLabel) row.append(button(clearLabel, () => { void clearEdit(field); }, pending || generationLocked));
+    const restoring = restoreAction(subject, field);
+    if (restoring) row.append(button(restoring.label, () => { void restore(restoring); }, pending || generationLocked));
     if (field.origin === "conflicted") for (const choice of conflictChoices(field)) {
       const item = el("div"); item.className = "character-page-choice"; item.append(el("span", conflictChoiceText(choice)));
       item.append(button("Use this", () => { setFieldInputValue(input, choice.value); open?.edited.set(field.path, choice.value); input.focus(); }));

@@ -1,7 +1,8 @@
-import { castActivityText, campaignSubject, characterFilterChips, retractionRequest, sectionRequest, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
+import { castActivityText, campaignSubject, characterFilterChips, presetField, retractionRequest, sectionRequest, sectionRequests, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
 import { renderCastRoster } from "./character-editor/cast-roster-view.js";
 import { mountCharacterPage, type CharacterPageHandle } from "./character-editor/character-page-view.js";
 import { renderObservationReview } from "./character-editor/observation-review.js";
+import { createStoryDraftReview } from "./character-editor/story-draft.js";
 import { showLifecycle } from "./character-editor/cast-lifecycle.js";
 import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
 import { castNarratorNotice, trackingSettingView, presetFields, SUPPORTING_FIELDS } from "@infinite-quest/client-core";
@@ -16,6 +17,9 @@ import type { CHARACTER_ACTIONS } from "@infinite-quest/client-core";
 const fields = SUPPORTING_FIELDS.map(field => [field.path as CastField, field.label] as const);
 const CAST_EDITING_OFF = "Character editing for other Cast members is turned off for this installation.";
 const GENERATION_LOCK = "Finish or resolve the current generation before editing characters.";
+const STALE_EVIDENCE = "The cited story evidence changed. Run Draft from story again to review fresh evidence.";
+/** The actions that need the cast lifecycle API and capability. */
+const LIFECYCLE_ACTIONS: readonly string[] = ["merge", "remove", "restore", "addToWorldDraft", "undoMerge"];
 type List = Awaited<ReturnType<CampaignCastApi["list"]>>;
 type Detail = CastDetail & { capabilities?: List["capabilities"] };
 type LoadedProfile = { profile: CampaignCharacterProfile; revision: number; stats: { name: string; value: number }[] };
@@ -56,7 +60,7 @@ export function createLegacyCastPanel(options: {
   let rosterView: ReturnType<typeof renderCastRoster> | null = null;
   let page: CharacterPageHandle | null = null;
   /** Writes the open page has in flight; navigation waits for them. */
-  let writes = 0, leaving = false;
+  let writes = 0, leaving = false, startingOnlyMode = false;
   /** Shows a lock change on the open page. */
   let pushLock: (() => void) | null = null;
   let lockCheck = 0;
@@ -154,7 +158,10 @@ export function createLegacyCastPanel(options: {
       recovery = workspaceResult.status === "fulfilled" ? workspaceResult.value.recovery : undefined;
       scanData = scanResult.status === "fulfilled" ? scanResult.value : null;
       list = cursor && list ? { ...response, characters: [...list.characters, ...response.characters] } : response;
-      enabled = response.capabilities.castEditing; renderRoster();
+      enabled = response.capabilities.castEditing;
+      // The server turns Cast editing off: only the Starting Character's page opens.
+      if (!enabled) { await openStartingOnly(); return; }
+      renderRoster();
       if (notice) status(notice);
     } catch (error) {
       if (!current(token)) return;
@@ -416,7 +423,7 @@ export function createLegacyCastPanel(options: {
   }
   /** Cast editing off: the Starting Character's own page, its profile fields editable through the profile authority. */
   async function openStartingOnly() {
-    rosterVisible = false; const token = ++epoch; shell("Characters"); status("Loading character…");
+    startingOnlyMode = true; workspace.close(); rosterVisible = false; const token = ++epoch; shell("Characters"); status("Loading character…");
     try {
       const [loaded] = await Promise.all([options.loadProfile(campaign), readLock()]);
       if (!current(token)) return;
@@ -504,9 +511,9 @@ export function createLegacyCastPanel(options: {
         return { subject };
       } finally { writes--; }
     }
-    const lifecycle = options.api.lifecycle;
+    const lifecycle = options.api.lifecycle, lifecycleAvailable = Boolean(lifecycle && capabilities?.castLifecycle);
     function launch(action: Parameters<typeof showLifecycle>[0], target: CastDetail, mergeEventId?: string) {
-      if (!lifecycle || !capabilities?.castLifecycle) { feedback.textContent = "Removing and restoring characters is disabled on this server. Character merging is disabled on this server."; return; }
+      if (!lifecycle || !lifecycleAvailable) return;
       requestNavigation(() => showLifecycle(action, {
         api: lifecycle, campaign, detail: target, list: options.api.list, lock: syncLock, ...(mergeEventId ? { mergeEventId } : {}),
         finished(id, notice) {
@@ -560,12 +567,69 @@ export function createLegacyCastPanel(options: {
         } finally { writes--; }
       }
     } : null;
+    /** Draft from story: preview story suggestions for blank fields, then save the chosen ones with their evidence fences. */
+    function renderDraftFromStory(): HTMLButtonElement | null {
+      const shown = subject.detail;
+      if (!shown || !characterId || subject.origin === "starting" || !options.api.draftPreview || shown.character.removed || shown.character.mergedIntoCharacterId) return null;
+      const region = node("section"); region.className = "cast-story-draft"; region.hidden = true; region.setAttribute("aria-label", "Draft from story");
+      const review = createStoryDraftReview(), applied = new Map<string, string>();
+      let note = "";
+      const toggle = button("Draft from story", () => { region.hidden = !region.hidden; toggle.setAttribute("aria-expanded", String(!region.hidden)); render(); });
+      toggle.setAttribute("aria-expanded", "false"); toggle.setAttribute("aria-controls", region.id = "cast-story-draft");
+      const valueOf = (path: string) => {
+        const detail = subject.detail!, value = subject.origin === "startingCast" ? presetField(detail, path).effective : detail.character.profile[path as CastField];
+        return Array.isArray(value) ? value.join("\n") : value ?? "";
+      };
+      const labelOf = (path: string) => presetFields.find(field => field.path === path)?.label ?? SUPPORTING_FIELDS.find(field => field.path === path)?.label ?? path;
+      function render() {
+        if (region.hidden || !stillCurrent()) return;
+        region.replaceChildren();
+        if (note) { const line = node("p", note); line.setAttribute("role", "status"); region.append(line); }
+        review.render(region, { eligible: Boolean(subject.detail?.draftFromStoryEligible), locked: locked() || !enabled || writes > 0, value: valueOf, label: labelOf,
+          async fetch(direction) {
+            note = "";
+            if (await readLock()) { note = GENERATION_LOCK; pushLock?.(); throw new Error(GENERATION_LOCK); }
+            const detail = subject.detail!;
+            return options.api.draftPreview!(campaign, characterId!, { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, expectedCharacterRevision: detail.character.revision, ...(direction ? { direction } : {}) });
+          },
+          apply(path, value) { applied.set(path, value); },
+          turn: turn => requestNavigation(() => { closePanel(); void options.navigateToTurn(turn); }),
+          refresh() { if (applied.size) void save(); else render(); }
+        });
+      }
+      async function save() {
+        const values = new Map(applied); applied.clear();
+        const fences = review.fences().filter(fence => values.get(fence.path) === fence.value);
+        try {
+          if (await readLock()) { note = GENERATION_LOCK; pushLock?.(); return; }
+          if (!stillCurrent()) return;
+          const plan = sectionRequests(subject, [...values].map(([path, value]) => ({ kind: "field" as const, path, value })), pageContext(), crypto.randomUUID());
+          if (!plan.ok) { note = plan.reason; return; }
+          for (const request of plan.requests) {
+            const body = request.body as { set?: object; setOverrides?: object };
+            const paths = new Set(Object.keys({ ...body.set, ...body.setOverrides }));
+            const own = request.endpoint === "profile" ? [] : fences.filter(fence => paths.has(fence.path));
+            const result = await write(own.length ? { ...request, body: { ...request.body, draftEvidenceFences: own } } as SheetRequest : request);
+            if (stillCurrent()) page?.update(result.subject, pageContext());
+          }
+          note = "Saved the selected suggestions.";
+        } catch (error) {
+          const problem = error as { statusCode?: number; domainCode?: string };
+          note = problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 ? "This character changed. Run Draft from story again." : message(error);
+        } finally { review.reset(); render(); }
+      }
+      dialog.append(region);
+      return toggle;
+    }
+    const draft = renderDraftFromStory();
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: readLock, onAction,
+      actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
+      ...(draft ? { headerActions: [draft] } : {}),
       async reload() { refreshes++; subject = await load(); title(subject); return { subject }; },
       ...(retraction ? { retraction } : {}) });
     pushLock = () => page?.update(subject, pageContext());
     if (startingOnly || !detail) return;
-    for (const merge of detail.character.activeMerges ?? []) {
+    if (lifecycleAvailable) for (const merge of detail.character.activeMerges ?? []) {
       dialog.append(node("p", "Merged from " + merge.sourceName), button("Undo merge", () => launch("unmerge", detail, merge.mergeEventId), locked() || !merge.canUndo));
     }
     for (const match of detail.autoMatches) {
@@ -617,11 +681,11 @@ export function createLegacyCastPanel(options: {
     const id = options.campaignId(); if (!id || dialog.open) return;
     const characterId = typeof characterOrOpener === "string" ? characterOrOpener : null;
     const focusTarget = typeof characterOrOpener === "string" ? opener : characterOrOpener;
-    campaign = id; query = ""; filter = "all"; returnFocus = focusTarget ?? document.activeElement as HTMLElement | null;
+    campaign = id; query = ""; filter = "all"; startingOnlyMode = false; returnFocus = focusTarget ?? document.activeElement as HTMLElement | null;
     shell("Characters"); dialog.showModal();
     if (!options.castEditing()) { await openStartingOnly(); return; }
     workspace.open(campaign); await loadRoster();
-    if (!dialog.open || campaign !== id) return;
+    if (!dialog.open || campaign !== id || startingOnlyMode) return;
     if (characterId) await openDetail(characterId);
     if (!options.campaignPage && options.checkLock && dialog.open) lockPoll = setInterval(() => { void pollLock(); }, 2000);
   } };

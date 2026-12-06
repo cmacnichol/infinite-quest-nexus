@@ -260,6 +260,61 @@ describe("character page view", () => {
     });
   });
 
+  describe("restoring a Starting Cast Character's authored values", () => {
+    const seeded = (edit: (d: CastDetail) => void = () => {}) => {
+      const d = detail({ kind: "world", worldVersionId: id, entityId: "mira" } as unknown as CastDetail["character"]["origin"], "Mira");
+      const authored = characterProfileSchema.parse({ story: { goals: "Find the lighthouse" } });
+      d.character.originProfile = { seedEventId: id, worldVersionId: id, entityId: "mira", rosterName: "Mira", rosterAliases: ["The Keeper"], legacyCharacterText: "", profile: authored, evidence: { kind: "world", worldVersionId: id, sourcePath: "/x" } };
+      d.character.campaignProfile = authored; d.character.aliases = ["The Keeper"]; d.authoredHistory = [];
+      edit(d); return campaignSubject(d);
+    };
+    it("identity Reset to world saves resetIdentity and offers Undo of name and aliases", async () => {
+      const subject = seeded(d => { d.character.name = "Mira Vane"; d.character.aliases = ["Vane"]; });
+      const write = vi.fn(async () => ({ subject: seeded() }));
+      const { clickIn, root, type, buttons, click, input } = setup({ subject, write });
+      clickIn("Identity", "Edit"); type("name", "Typed over");
+      expect(Array.from(root.querySelectorAll('[data-path="name"] button')).map(b => b.textContent)).toEqual(["Reset to world"]);
+      clickIn("Identity", "Reset to world"); await flush();
+      expect(write).toHaveBeenCalledTimes(1);
+      const body = (write.mock.calls[0] as unknown as [SheetRequest])[0];
+      expect(body).toMatchObject({ endpoint: "editAuthoredProfile", body: { resetIdentity: true } });
+      expect(body.body).not.toHaveProperty("name"); expect(body.body).not.toHaveProperty("aliases");
+      expect(root.textContent).toContain("Saved Name and aliases.");
+      expect(input("name").value).toBe("Mira");
+      click(buttons("Undo")[0]); await flush();
+      expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ endpoint: "editAuthoredProfile", body: expect.objectContaining({ name: "Mira Vane", aliases: ["Vane"] }) }));
+    });
+    it("no identity Reset to world while name and aliases match the world roster", () => {
+      const { root, clickIn } = setup({ subject: seeded() });
+      clickIn("Identity", "Edit");
+      for (const path of ["name", "identity.aliases"]) expect(Array.from(root.querySelectorAll(`[data-path="${path}"] button`)).map(b => b.textContent)).toEqual([]);
+    });
+    it("Restore authored goals saves restoreAuthoredGoals and keeps other typed values", async () => {
+      const subject = seeded(d => { d.character.profile["story.goals"] = "Sink the fleet"; d.character.fieldSources = { "story.goals": "override" }; d.overrides = [{ field: "story.goals", value: "Sink the fleet", evidence: { kind: "user", editId: id, effectiveTurnNumber: 3 } }]; });
+      const write = vi.fn(async () => ({ subject: seeded() }));
+      const { clickIn, type, input } = setup({ subject, write });
+      clickIn("Story", "Edit"); type("story.motivations", "Revenge");
+      clickIn("Story", "Restore authored goals"); await flush();
+      expect(write).toHaveBeenCalledWith(expect.objectContaining({ endpoint: "editAuthoredProfile", body: expect.objectContaining({ restoreAuthoredGoals: true }) }));
+      const body = (write.mock.calls[0] as unknown as [SheetRequest])[0].body as Record<string, unknown>;
+      expect(body).not.toHaveProperty("setOverrides");
+      expect(input("story.motivations").value).toBe("Revenge");
+    });
+    it("hides both restores outside a Starting Cast Character", () => {
+      const { buttons, clickIn } = setup();
+      clickIn("Story", "Edit");
+      expect(buttons("Restore authored goals")).toHaveLength(0);
+    });
+  });
+
+  it("hides actions the host cannot carry out", () => {
+    const discovered = campaignSubject(detail({ kind: "discovered" }, "Mira"));
+    const { buttons, click, root } = setup({ subject: discovered, actionAvailable: action => !["merge", "remove", "addToWorldDraft"].includes(action) });
+    click(buttons("More actions")[0]);
+    expect(Array.from(root.querySelectorAll('[role="menuitem"]')).map(item => item.textContent)).toEqual(["Ignore"]);
+    expect(buttons("Pin")).toHaveLength(1);
+  });
+
   it("names the first two requests saved and the third not saved", () => {
     expect(saveOutcomeMessage([["Personality"], ["Role"], ["Goals"]], 2, "Server unavailable.")).toBe("Saved Personality and Role. Goals were not saved: Server unavailable.");
     expect(saveOutcomeMessage([["Personality"], ["Role"], ["Goals"]], 3, "")).toBe("Saved Personality, Role and Goals.");

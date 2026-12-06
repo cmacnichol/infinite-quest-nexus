@@ -169,3 +169,28 @@ describe("sectionUndoOperations with a policy context", () => {
     expect(sectionUndoOperations(subject, changes, context({ generationActive: true }))).toEqual([]);
   });
 });
+
+describe("restoring a Starting Cast Character's authored values", () => {
+  const edited = () => { const d = seeded(); d.character.name = "Mira Vane"; d.character.aliases = ["Vane"]; d.character.originProfile!.rosterAliases = ["The Keeper"]; d.authoredHistory = []; return d; };
+  it("identity Reset to world is one resetIdentity request", () => {
+    expect(sectionRequest(campaignSubject(edited()), [{ kind: "restore", path: "name" }], permissive, "k"))
+      .toEqual({ ok: true, request: { endpoint: "editAuthoredProfile", body: { ...base, resetIdentity: true } } });
+  });
+  it("Restore authored goals is one restoreAuthoredGoals request, beside other section changes", () => {
+    expect(sectionRequest(campaignSubject(edited()), [{ kind: "restore", path: "story.goals" }, change("story.role", "Captain")], permissive, "k"))
+      .toEqual({ ok: true, request: { endpoint: "editAuthoredProfile", body: { ...base, restoreAuthoredGoals: true, set: { "story.role": "Captain" } } } });
+  });
+  it("is refused outside a Starting Cast Character and under the generation lock", () => {
+    expect(sectionRequests(campaignSubject(detail()), [{ kind: "restore", path: "story.goals" }], permissive, "k").ok).toBe(false);
+    expect(sectionRequests(startingSubject(profile()), [{ kind: "restore", path: "name" }], permissive, "k").ok).toBe(false);
+    expect(sectionRequests(campaignSubject(edited()), [{ kind: "restore", path: "name" }], context({ generationActive: true }), "k").ok).toBe(false);
+  });
+  it("undoes identity as the prior name and aliases, and goals as the prior goals edit", () => {
+    const d = edited();
+    expect(sectionUndoOperations(campaignSubject(d), [{ kind: "restore", path: "name" }], permissive))
+      .toEqual([{ kind: "restoreValue", path: "name", value: "Mira Vane" }, { kind: "restoreValue", path: "identity.aliases", value: ["Vane"] }]);
+    d.overrides = [{ field: "story.goals", value: "Sink the fleet", evidence: { kind: "user", editId: id, effectiveTurnNumber: 3 } }];
+    expect(sectionUndoOperations(campaignSubject(d), [{ kind: "restore", path: "story.goals" }], permissive))
+      .toEqual([{ kind: "restoreOverride", path: "story.goals", value: "Sink the fleet" }]);
+  });
+});

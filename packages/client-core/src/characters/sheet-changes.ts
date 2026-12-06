@@ -9,7 +9,8 @@ import { actionPolicy } from "./action-policy.js";
 import { fieldPolicy, type CharacterPolicyContext, type FieldWriteTarget } from "./field-policy.js";
 import { campaignOrigin, campaignSubject, startingSubject, type CampaignSubject } from "./subject.js";
 
-export type SheetChange = { kind: "field"; path: string; value: string | string[] | null } | { kind: "toggle"; key: "pinned" | "ignored"; value: boolean };
+/** `restore` returns a Starting Cast Character's authored value: `name` resets name and aliases to the world roster (resetIdentity), `story.goals` restores the authored goals. */
+export type SheetChange = { kind: "field"; path: string; value: string | string[] | null } | { kind: "toggle"; key: "pinned" | "ignored"; value: boolean } | { kind: "restore"; path: "name" | "story.goals" };
 export type SheetRequest = { endpoint: "edit"; body: EditCastCharacter } | { endpoint: "editAuthoredProfile"; body: EditAuthoredCastProfile } | { endpoint: "profile"; body: CampaignCharacterProfileUpdate };
 /** A Starting Character target may carry its cast record: its situation and status are State Edits there, the rest stays on the profile. */
 export type SheetTarget = { kind: "cast"; detail: CastDetail } | { kind: "main"; profile: CampaignCharacterProfile & { revision: number }; detail?: CastDetail | null };
@@ -32,6 +33,7 @@ const TOGGLE_ACTIONS = { pinned: "pin", ignored: "ignore" } as const;
 /** Toggles live on the cast record, so they take its route; fields take the route field policy names. */
 function changeWriteTarget(subject: CampaignSubject, change: SheetChange, startingCharacterCastWrites: boolean): FieldWriteTarget {
   if (change.kind === "toggle") return !subject.detail ? "none" : subject.detail.character.originProfile ? "authored-profile" : "cast-edit";
+  if (change.kind === "restore") return subject.origin === "startingCast" ? "authored-profile" : "none";
   return fieldPolicy(subject, change.path, { playMode: "game", editing: true, generationActive: false, pointOfViewCharacterId: null, startingCharacterCastWrites }).writeTarget;
 }
 const sectionWriteTargets = (subject: CampaignSubject, changes: readonly SheetChange[], castWrites: boolean) =>
@@ -50,6 +52,11 @@ function authoredProfileRequest(detail: CastDetail, changes: readonly SheetChang
   const draft = createPresetDraft(detail);
   for (const change of changes) {
     if (change.kind === "toggle") { draft[change.key] = change.value; continue; }
+    if (change.kind === "restore") {
+      if (change.path === "story.goals") changePresetField(draft, change.path, presetField(detail, change.path).original, "restore");
+      else for (const path of ["name", "identity.aliases"]) changePresetField(draft, path, presetField(detail, path).original, "reset");
+      continue;
+    }
     const policy = seededCharacterFieldPolicy(change.path);
     if (policy === "unknown") throw new Error(INVALID_CHANGE);
     if (policy === "identity") changePresetField(draft, change.path, identityValue(change.path, change.value));
@@ -62,6 +69,7 @@ function castEditRequest(detail: CastDetail, changes: readonly SheetChange[], id
   let draft = createCastEditor({ revision: detail.revision, boundary: detail.boundary }, detail);
   for (const change of changes) {
     if (change.kind === "toggle") draft = changeCastEditor(draft, { [change.key]: change.value });
+    else if (change.kind === "restore") throw new Error(INVALID_CHANGE);
     else if (change.path === "name" || change.path === "identity.aliases") {
       const value = identityValue(change.path, change.value);
       draft = changeCastEditor(draft, change.path === "name" ? { name: value as string } : { aliases: value as string[] });
@@ -90,6 +98,7 @@ function changeRefusal(subject: CampaignSubject, change: SheetChange, context: C
     const action = actionPolicy(subject, TOGGLE_ACTIONS[change.key], context);
     return !action.visible || !action.enabled ? action.reason ?? "This action isn't available for this character." : null;
   }
+  if (change.kind === "restore" && subject.origin !== "startingCast") return INVALID_CHANGE;
   const policy = fieldPolicy(subject, change.path, context);
   return policy.editable ? null : policy.lockedReason ?? "This field can't be edited here.";
 }
@@ -150,9 +159,12 @@ function undoTarget(subject: CampaignSubject, change: SheetChange, context: Char
   const castRoute = subject.detail && changeWriteTarget(subject, change, context.startingCharacterCastWrites === true) === "cast-edit";
   return castRoute ? { kind: "cast", detail: subject.detail! } : { kind: "main", profile: subject.profile };
 }
+/** A restore is undone like the field writes it replaces: identity as name and aliases, goals as the goals field. */
+const restoredFields = (change: SheetChange): SheetChange[] => change.kind !== "restore" ? [change]
+  : change.path === "name" ? [{ kind: "field", path: "name", value: null }, { kind: "field", path: "identity.aliases", value: null }] : [{ kind: "field", path: change.path, value: null }];
 /** One Undo per change the context lets the section save; a locked or unreadable change has nothing to undo. Never throws. */
 export function sectionUndoOperations(before: CampaignSubject, changes: readonly SheetChange[], context: CharacterPolicyContext): SheetUndo[] {
-  return changes.flatMap(change => {
+  return changes.flatMap(restoredFields).flatMap(change => {
     if (changeRefusal(before, change, context)) return [];
     try { return [sheetUndoOperation(undoTarget(before, change, context), change)]; } catch { return []; }
   });
@@ -168,6 +180,7 @@ export function sheetRequest(target: SheetTarget, change: SheetChange, idempoten
   return buildSectionRequest(subject, [change], idempotencyKey);
 }
 export function sheetUndoOperation(before: SheetTarget, change: SheetChange): SheetUndo {
+  if (change.kind === "restore") throw new Error(INVALID_CHANGE);
   before = routedTarget(before, change);
   if (change.kind === "toggle") {
     if (before.kind !== "cast") throw new Error(INVALID_CHANGE);
@@ -227,7 +240,7 @@ export function clearEditLabel(field: CharacterField, kind: "plain" | "startingC
 }
 /** Feedback for a saved field or toggle. Toggles read as their new state, not their storage key. */
 export function sheetSavedMessage(change: SheetChange, fieldLabel: string): string {
-  if (change.kind === "field") return `Saved ${fieldLabel}.`;
+  if (change.kind !== "toggle") return `Saved ${fieldLabel}.`;
   if (change.key === "pinned") return change.value ? "Pinned." : "Unpinned.";
   return change.value ? "Ignored." : "No longer ignored.";
 }
