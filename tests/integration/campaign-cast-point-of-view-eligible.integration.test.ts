@@ -11,6 +11,10 @@ import { registerCampaignCastRoutes } from "../../services/api/src/campaign-cast
 import { castPointOfViewEligible } from "../../packages/contracts/src/campaign-cast.js";
 import { playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import { createCastDiscoveryJobRepository, enqueueCastDiscoveryWithClient } from "../../packages/database/src/campaign-cast-job-repository.js";
+import { applyValidatedCastDiscovery } from "../../packages/database/src/campaign-cast-discovery-publication.js";
+import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
+import { CAST_DISCOVERY_SYSTEM_PROMPT } from "../../packages/contracts/src/prompt-library.js";
 
 // "Available as point of view" is the cast journal value `pointOfViewEligible`, written as `set_point_of_view_eligible`.
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -30,9 +34,8 @@ integration("Available as point of view: PATCH writer and Starting Cast seeding"
     { id: "supporting-stored", name: "Odile", campaignUse: "supporting", characterText: "", pointOfViewEligible: true },
     { id: "playable-stored", name: "Wendel", campaignUse: "playable", characterText: "", pointOfViewEligible: false }
   ];
-  const narration = "Corin waits at the harbor.";
 
-  async function campaign(initialize = true) {
+  async function campaign(initialize = true, narration = "Corin waits at the harbor.") {
     const worldId = randomUUID(), worldVersionId = randomUUID(), campaignId = randomUUID(), turnId = randomUUID();
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Point of view')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
@@ -53,10 +56,12 @@ integration("Available as point of view: PATCH writer and Starting Cast seeding"
       return repo.edit(scope, id, { expectedCastRevision: current.revision, expectedBoundary: current.boundary,
         expectedCharacterRevision: current.characters.find(item => item.id === id)!.revision, idempotencyKey: randomUUID(), ...change });
     };
-    const seed = (entryId: string) => {
+    // Campaign creation passes copyPointOfViewEligible; the review and discovery callers do not.
+    const seed = (entryId: string, copyPointOfViewEligible = true) => {
       const index = roster.findIndex(entry => entry.id === entryId), characterId = randomUUID();
       return withTransaction(pool, client => seedCampaignCastWithClient(client, scope, { characterId, worldVersionId, index, boundary,
-        idempotencyKey: `campaign-seed:${campaignId}:${entryId}`, entry: playableCharacterSchema.parse(roster[index]) })).then(() => characterId);
+        idempotencyKey: `campaign-seed:${campaignId}:${entryId}`, entry: playableCharacterSchema.parse(roster[index]),
+        ...(copyPointOfViewEligible ? { copyPointOfViewEligible } : {}) })).then(() => characterId);
     };
     const events = async () => Number((await pool.query("SELECT count(*)::integer n FROM campaign_cast_events WHERE campaign_id=$1", [campaignId])).rows[0].n);
     return { scope, repo, campaignId, worldVersionId, turnId, boundary, latest, protagonist, discovered, patch, seed, events };
@@ -134,6 +139,48 @@ integration("Available as point of view: PATCH writer and Starting Cast seeding"
       const written = payload.filter((item: { command: { kind: string } }) => item.command.kind === "set_point_of_view_eligible").map((item: { command: unknown }) => item.command);
       expect([entryId, written]).toEqual([entryId, eligible ? [{ kind: "set_point_of_view_eligible", characterId: id, value: true }] : []]);
       if (!eligible) expect(detail.character).not.toHaveProperty("pointOfViewEligible");
+    }
+  });
+
+  it("a seed without copyPointOfViewEligible, as review and discovery publish, stores no value", async () => {
+    const f = await campaign();
+    for (const entryId of ["playable-entry", "both-entry", "supporting-stored"]) {
+      const id = await f.seed(entryId, false), detail = await f.repo.detail(f.scope, id);
+      expect([entryId, detail.character.pointOfViewEligible, castPointOfViewEligible(detail.character)]).toEqual([entryId, undefined, false]);
+      const payload = (await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence DESC LIMIT 1", [f.campaignId])).rows[0].payload;
+      expect(payload.map((item: { command: { kind: string } }) => item.command.kind)).toEqual(["create", "seed_profile"]);
+    }
+  });
+
+  it("an Added character from a both world entry reads pointOfViewEligible false", async () => {
+    const f = await campaign();
+    const preview = await f.repo.fromWorldPreview!(f.scope, { characterId: "both-entry" });
+    const added = await f.repo.fromWorld!(f.scope, { characterId: "both-entry", expectedWorldVersionId: f.worldVersionId, previewFingerprint: preview.previewFingerprint,
+      expectedCastRevision: preview.castRevision, expectedBoundary: preview.boundary, idempotencyKey: randomUUID() });
+    expect(added.character.originProfile?.entityId).toBe("both-entry");
+    const detail = await f.repo.detail(f.scope, added.character.id);
+    expect([detail.character.pointOfViewEligible, castPointOfViewEligible(detail.character)]).toEqual([undefined, false]);
+  });
+
+  it("a Discovered character published from a playable or both world entry reads pointOfViewEligible false", async () => {
+    for (const [entryId, name] of [["both-entry", "Brannoc"], ["playable-entry", "Perrin"]] as const) {
+      const quote = `${name} waits at the harbor.`, f = await campaign(true, quote), providerProfileId = randomUUID();
+      await pool.query("UPDATE campaigns SET first_appearance_eligible=true WHERE id=$1", [f.campaignId]);
+      const basis = { version: 2 as const, selection: { kind: "model" as const, modelId: "fixture" }, preset: null,
+        candidates: [{ modelId: "fixture", providerPolicy: {}, contextWindowTokens: 8000, maxOutputTokens: 2000 }],
+        presetSystemPrompt: "", parameters: {}, endpointReference: "fixture-endpoint", credentialReference: providerProfileId,
+        profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs: 30000, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
+      const execution = { providerProfileId, plan: deriveTextExecutionPlan({ ...basis, routeBasisHash: textExecutionRouteBasisHash(basis) }, CAST_DISCOVERY_SYSTEM_PROMPT) };
+      await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnId, execution, enabled: true }));
+      const job = (await createCastDiscoveryJobRepository(pool, () => true).claim(`point-of-view-${randomUUID()}`))!;
+      job.output = { version: 1, characters: [{ localKey: entryId, name, aliases: [], existingCharacterId: null,
+        identityEvidence: [{ paragraphId: "p1", quote }], observations: [] }] };
+      job.execution.admission = { castPresetsEnabled: true, identityPolicy: "unique_name" } as NonNullable<typeof job.execution.admission>;
+      expect((await withTransaction(pool, client => applyValidatedCastDiscovery(client, job, true))).validationSummary.accepted).toBe(1);
+      const person = (await f.latest()).characters.find(item => item.name === name)!;
+      // A both entry is seeded through the discovery publication caller; a playable entry is never seeded there (first-appearance "plain").
+      expect([entryId, person.origin.kind, person.originProfile?.entityId]).toEqual([entryId, "world", entryId === "both-entry" ? entryId : undefined]);
+      expect([entryId, person.pointOfViewEligible, castPointOfViewEligible(person)]).toEqual([entryId, undefined, false]);
     }
   });
 

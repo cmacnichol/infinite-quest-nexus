@@ -856,6 +856,8 @@ export async function seedCampaignCastWithClient(client: DatabaseClient, rawScop
   idempotencyKey: string; alwaysInContext?: boolean; narrationAlias?: string;
   attachment?: { basis: "unique_name" | "unique_world_name"; sourceRanges: import("../../contracts/src/campaign-cast.js").CastSourceRange[] };
   evidenceCommands?: CastCommand[];
+  /** Starting Cast seeding at campaign creation only: copy the entry's Available as point of view. Discovered and Added Characters start unchecked (§7.6). */
+  copyPointOfViewEligible?: boolean;
 }): Promise<CastBatchReceipt> {
   const scope = castScopeSchema.parse(rawScope), campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
   if (campaign.world_version_id !== input.worldVersionId) throw new CampaignCastError("cast_world_preview_changed");
@@ -875,8 +877,8 @@ export async function seedCampaignCastWithClient(client: DatabaseClient, rawScop
     { kind: "seed_profile", characterId: input.characterId, worldVersionId: input.worldVersionId, entityId: input.entry.id,
       rosterName: input.entry.name, rosterAliases: aliases, legacyCharacterText: input.entry.characterText, profile, evidence },
     ...(input.alwaysInContext ? [{ kind: "pin" as const, characterId: input.characterId, value: true }] : []),
-    // Copy the world entry's Available as point of view (stored, else defaulted from Character use). Absent reads as false.
-    ...(worldPointOfViewEligible(input.entry) ? [{ kind: "set_point_of_view_eligible" as const, characterId: input.characterId, value: true }] : []),
+    // The world entry's value (stored, else defaulted from Character use) is written only when true; absent reads as false.
+    ...(input.copyPointOfViewEligible && worldPointOfViewEligible(input.entry) ? [{ kind: "set_point_of_view_eligible" as const, characterId: input.characterId, value: true }] : []),
     ...(input.evidenceCommands ?? [])
   ];
   const batch = castBatchSchema.parse({ boundary: input.boundary, idempotencyKey: input.idempotencyKey, commands });

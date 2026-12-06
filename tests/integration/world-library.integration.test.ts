@@ -168,6 +168,8 @@ integration("World Library and campaign version integration", () => {
     const editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
     const firstScope = { ...scope, campaignId: campaign.id }, secondScope = { ...scope, campaignId: second.id };
     const first = await editor.current(firstScope), ally = first.characters.find(person => person.name === "Ally")!;
+    // Campaign creation copies Available as point of view: the both entry starts eligible, the supporting entry does not.
+    expect([ally.pointOfViewEligible, first.characters.find(person => person.name === "Friend")!.pointOfViewEligible]).toEqual([undefined, true]);
     await editor.editAuthoredProfile!(firstScope, ally.id, { expectedCastRevision: first.revision, expectedBoundary: first.boundary,
       expectedCharacterRevision: ally.revision, idempotencyKey: "edit-first-only", set: { "story.background": "First campaign edit" }, reset: [] });
     const otherAlly = (await editor.current(secondScope)).characters.find(person => person.name === "Ally")!;
