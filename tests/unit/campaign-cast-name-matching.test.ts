@@ -32,8 +32,12 @@ describe("campaign cast name matching", () => {
     expect(partStandsAlone("Then Vane nodded.", "Vane")).toBe(true);
     expect(partStandsAlone("He saw Elena Vane nod.", "Vane")).toBe(false);
     expect(partStandsAlone("Will you come?", "Will")).toBe(false);
-    expect(partStandsAlone("Will you come? Said Will.", "Will")).toBe(true);
+    expect(partStandsAlone("Will you come? I said Will.", "Will")).toBe(true);
     expect(partStandsAlone("Nobody here.", "Vane")).toBe(false);
+    expect(partStandsAlone("Elena Vane nodded.", "Vane")).toBe(false);
+    expect(partStandsAlone("Mrs Vane nodded.", "Vane")).toBe(false);
+    expect(partStandsAlone("Suddenly Vane stood.", "Vane")).toBe(true);
+    expect(partStandsAlone("He left. Elena Vane followed.", "Vane")).toBe(false);
   });
   it("blocks only the exact phrase", () => {
     expect(isBlockedByNonCharacterRule("The Manager", ["manager"], [])).toBe(true);

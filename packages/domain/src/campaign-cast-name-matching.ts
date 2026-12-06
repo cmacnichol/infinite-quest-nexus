@@ -8,7 +8,12 @@ export type PartialNameMatch = { kind: "none" } | { kind: "unique"; characterId:
 
 const honorifics = new Set(["mr", "mrs", "ms", "miss", "dr", "doctor", "sir", "lady", "lord", "captain", "father", "mother", "brother",
   "sister", "king", "queen", "prince", "princess", "master"]);
-const articles = new Set(["a", "an", "the"]);
+/** Ordinary sentence openers that do not make the following name part a second name word. */
+const sentenceOpeners = new Set(["then", "when", "while", "as", "but", "and", "or", "so", "yet", "now", "once", "after", "before", "until",
+  "if", "though", "although", "because", "since", "with", "without", "to", "from", "for", "at", "by", "behind", "beside", "near", "under",
+  "over", "only", "even", "still", "suddenly", "finally", "later", "perhaps", "maybe", "that", "this", "what", "where", "why", "how", "who",
+  "did", "does", "is", "was", "has", "had", "can", "could", "would", "should", "poor", "old", "young", "dear"]);
+const articles =new Set(["a", "an", "the"]);
 const determiners = new Set(["a", "an", "the", "my", "your", "his", "her", "their", "our", "this", "that", "another", "some"]);
 /** Exported for tests. */
 export const roleNouns = ["guard", "manager", "soldier", "merchant", "innkeeper", "keeper", "stranger", "captain", "doctor", "servant",
@@ -71,7 +76,8 @@ export function partStandsAlone(text: string, part: string): boolean {
     found = true;
     const start = match.index, end = start + match[0].length;
     const previous = /(\p{L}[\p{L}\p{N}\p{M}'’-]*)[^\S\r\n]+$/u.exec(text.slice(0, start));
-    if (previous && capitalised(previous[1]!) && !sentenceInitial(text, start - previous[0].length)) return false;
+    if (previous && capitalised(previous[1]!)
+      && !(sentenceInitial(text, start - previous[0].length) && sentenceOpeners.has(lower(previous[1]!)))) return false;
     if (/^[^\S\r\n]+\p{Lu}/u.test(text.slice(end))) return false;
     if (!sentenceInitial(text, start)) sentenceMedial = true;
   }
