@@ -32,7 +32,7 @@ import { castLifecycleChangeSchema, castWriteResultSchema as lifecycleWriteResul
 import { CampaignCastError, type CampaignCastRepositoryPort, type CampaignCastWritePort } from "../../application/src/campaign-cast/index.js";
 import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeededFixedCandidateHidden, projectCastAutomation, projectCastProfile, resolveSeededCastProfile, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { characterProfileSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../contracts/src/world-library.js";
-import { characterFictionAuthority, projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
+import { characterFictionAuthority, projectCastFictionText, projectCastName } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { buildScopedEntityCatalog } from "../../domain/src/entity-references.js";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
@@ -151,8 +151,11 @@ function protagonistProfile(campaign: Campaign): { name: string; aliases: string
     const appearance = Object.values(source.appearance).flat().filter(Boolean).join("; ");
     if (appearance) profile["appearance.description"] = truncateAtBoundary(appearance, 2000);
   }
-  return { name: truncateAtBoundary(authority.name || "Main character", 200),
-    aliases: (authority.profile?.identity.aliases ?? []).slice(0, 20).map((alias) => truncateAtBoundary(alias, 200)), profile };
+  // The player writes this name freely, so it must never make the whole cast unreadable. Aliases that are not fiction are left out.
+  const valid = (value: string) => { try { validateCastFiction(value); return true; } catch { return false; } };
+  const name = truncateAtBoundary(authority.name, 200);
+  return { name: (valid(name) ? name : projectCastName(authority.name)) || "Main character",
+    aliases: (authority.profile?.identity.aliases ?? []).slice(0, 20).map((alias) => truncateAtBoundary(alias, 200)).filter(valid), profile };
 }
 
 /** Always projects retained authority. A cached profile never hides a corrected source. */

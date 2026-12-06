@@ -2793,15 +2793,16 @@ describe("durable cast discovery", () => {
         expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_events e, jsonb_array_elements(e.payload) p WHERE e.campaign_id=$1 AND p->'command'->>'kind'='forget_alias'", [f.scope.campaignId])).rows[0].n).toBe(1);
         expect(await returned(f.scope)).toHaveLength(1);
       });
-      it("writes nothing when the Starting Character's name is not valid cast fiction", async () => {
-        const f = await fixture(3), iven = await starting(f), item = await review(f, 3, "he", iven.id, "He nods."), before = await editorOf().current(f.scope);
-        const events = async () => (await pool.query("SELECT count(*)::int n FROM campaign_cast_events WHERE campaign_id=$1", [f.scope.campaignId])).rows[0].n, count = await events();
-        await pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify({ name: "Iven 2d6", profile: {} })]);
-        // The cast projection refuses the name, so the request fails before a match can be recorded.
-        await expect(editorOf().resolveCandidate(f.scope, item, { action: "attach", characterId: iven.id, expectedCastRevision: before.revision,
-          expectedBoundary: before.boundary, idempotencyKey: randomUUID() })).rejects.toThrow(/Cast fiction/);
-        expect(await events()).toBe(count);
-        expect(await pending(f)).toHaveLength(1);
+      it("confirms a match when the Starting Character's stored name holds dice notation", async () => {
+        const f = await fixture(3), iven = await starting(f), item = await review(f, 3, "he", iven.id, "He nods.");
+        const stored = { name: "Iven 2d6", profile: { identity: { aliases: ["Roller 3d8", "The Fox"] } } };
+        await pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify(stored)]);
+        expect((await editorOf().current(f.scope)).characters.find(person => person.id === iven.id)).toMatchObject({ name: "Iven", aliases: ["The Fox"] });
+        await confirm(f, item, iven.id);
+        expect(await matches(f.scope, iven.id)).toEqual([expect.objectContaining({ confirmed: true })]);
+        expect(await pending(f)).toHaveLength(0);
+        // Only the cast projection is cleaned; the player's own profile keeps its text.
+        expect((await pool.query("SELECT character_profile FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0].character_profile).toEqual(stored);
       });
       it("accepts learn_alias only with a match for the same character", async () => {
         const f = await fixture(3), aldous = await create(f, "Aldous Vane"), mara = await create(f, "Mara");
