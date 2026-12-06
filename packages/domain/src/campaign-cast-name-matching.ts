@@ -164,9 +164,14 @@ export function isTeachableForm(form: string, characterId: string, cast: readonl
     && !world.some(entity => entity.characterId !== characterId && taken(entity.names));
 }
 
+/** True when the text holds the form as whole words, in any case. */
+export function holdsForm(text: string, form: string): boolean {
+  return wordRegExp(form).test(text);
+}
+
 /** The longest full name in the quote, else a name part in it, else the first name. */
 export function matchedForm(quote: string, names: readonly string[]): string {
-  const inQuote = (value: string) => wordRegExp(value).test(quote);
+  const inQuote = (value: string) => holdsForm(quote, value);
   const full = names.filter(name => name && inQuote(name)).sort((a, b) => b.length - a.length)[0];
   if (full !== undefined) return full;
   for (const name of names) for (const part of nameParts(name)) if (inQuote(part)) return part;

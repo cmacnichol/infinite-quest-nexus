@@ -280,11 +280,11 @@ export function resolveCastDiscoveryEvidence(input: Parameters<typeof validateRe
   });
   return { candidate: { ...identity, observations }, pendingObservations };
 }
-function worldNames(input: DiscoveryValidationInput): WorldName[] {
-  const people = input.worldCharacters ?? [];
+/** World identities as names, each with the Cast members that represent it. */
+export function castWorldNames(people: NonNullable<DiscoveryValidationInput["worldCharacters"]>, identityOwners: NonNullable<DiscoveryValidationInput["worldIdentityOwners"]>): WorldName[] {
   const namesById = new Map<string, Set<string>>(), ownersById = new Map<string, string[]>();
   for (const person of people) namesById.set(person.entityId, (namesById.get(person.entityId) ?? new Set()).add(normalizeEntityTerm(person.name)));
-  for (const owner of input.worldIdentityOwners ?? []) ownersById.set(owner.entityId, [...ownersById.get(owner.entityId) ?? [], owner.characterId]);
+  for (const owner of identityOwners) ownersById.set(owner.entityId, [...ownersById.get(owner.entityId) ?? [], owner.characterId]);
   return people.flatMap((person) => {
     const names = [person.name, ...person.aliases];
     // Different names declared under one world id are not one person, so a Cast member cannot vouch for them.
@@ -301,7 +301,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
   const castIdentities: NamedIdentity[] = input.knownCharacters.map((person) => ({ characterId: person.id,
     names: [person.name, ...castEffectiveAliases(person), ...historicalNamesOf(person.id)] }));
   const nonCharacterRules = explicitIdentity ? [] : input.nonCharacterRules ?? [];
-  const worldIdentities = confident || nonCharacterRules.length ? worldNames(input) : [];
+  const worldIdentities = confident || nonCharacterRules.length ? castWorldNames(input.worldCharacters ?? [], input.worldIdentityOwners ?? []) : [];
   const knownNames = [...castIdentities, ...worldIdentities].flatMap((identity) => identity.names).concat((input.historicalNames ?? []).map((item) => item.name));
   const source = castDiscoverySourceSchema.parse(input.source), output = castDiscoveryOutputSchema.parse(input.output);
   const paragraphs = new Map(source.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]));

@@ -149,7 +149,7 @@ export const castCharacterSchema = z.object({
   automation: z.object({ autoFleshOut: z.boolean(), autoPhoto: z.boolean() }).strict().optional(),
   // Absent means false. The Starting Character never stores it; see castPointOfViewEligible.
   pointOfViewEligible: z.boolean().optional(),
-  // Absent means []. Read and carried only; no matcher uses Learned aliases in this release.
+  // Absent means []. Taught by matches the user confirms in review; matching treats them as aliases.
   learnedAliases: z.array(z.object({ alias: name, learnedFromTurn: ordinal.min(1) }).strict()).max(20).optional(),
   pinned: z.boolean(), ignored: z.boolean(), removed: z.boolean().optional(), mergedIntoCharacterId: z.uuid().nullable().optional(), activeMerges: z.array(z.object({ mergeEventId: z.uuid(), sourceCharacterId: z.uuid(), sourceName: name, canUndo: z.boolean() }).strict()).optional(), revision: ordinal,
   firstObservedTurn: ordinal, lastObservedTurn: ordinal, lastMentionedTurn: ordinal.nullable().default(null)
@@ -224,7 +224,7 @@ export type CastBatchReceipt = z.infer<typeof castBatchReceiptSchema>;
 export function castPointOfViewEligible(character: Pick<CastCharacter, "origin" | "pointOfViewEligible">): boolean {
   return character.origin.kind === "protagonist" || (character.pointOfViewEligible ?? false);
 }
-/** Aliases, then Learned aliases, de-duplicated by `normalizeCastAlias`. Exported for the matcher in a later phase. */
+/** Aliases, then Learned aliases, de-duplicated by `normalizeCastAlias`. The names matching uses beside the character's own. */
 export function castEffectiveAliases(character: Pick<CastCharacter, "aliases" | "learnedAliases">): string[] {
   const seen = new Set<string>(), result: string[] = [];
   for (const alias of [...character.aliases, ...(character.learnedAliases ?? []).map(entry => entry.alias)]) {
@@ -295,6 +295,9 @@ export const castLifecycleChangeSchema = z.object({ ...castWriteBase, expectedCh
 export type CastLifecycleChange = z.infer<typeof castLifecycleChangeSchema>;
 export const detachCastAttachmentSchema = z.object({ ...castWriteBase, expectedCharacterRevision: ordinal }).strict();
 export type DetachCastAttachment = z.infer<typeof detachCastAttachmentSchema>;
+/** Removes one Learned alias. It affects future turns only; matches already made through it stay. */
+export const forgetCastAliasSchema = z.object({ ...castWriteBase, expectedCharacterRevision: ordinal, alias: name }).strict();
+export type ForgetCastAlias = z.infer<typeof forgetCastAliasSchema>;
 export const castWriteResultSchema = z.object({ character: castCharacterSchema, revision: ordinal, boundary: castBoundarySchema }).strict();
 export const detachCastAttachmentResultSchema = castWriteResultSchema.extend({ detachedEventId: z.uuid() });
 export type DetachCastAttachmentResult = z.infer<typeof detachCastAttachmentResultSchema>;
@@ -305,7 +308,9 @@ export const castListQuerySchema = z.object({ limit: z.coerce.number().int().min
   expectedTurnNumber: z.coerce.number().int().nonnegative().optional(),
   expectedTimelineRevision: z.coerce.number().int().nonnegative().optional() }).strict();
 export const castDetailSchema = castWriteResultSchema.extend({ observationDecisionStatus: z.array(z.object({ observationId: z.uuid(), state: z.enum(["eligible", "retracted", "read_only"]), retractionEventId: z.uuid().nullable(), reason: z.enum(["source_invalid", "not_turn_fact", "protagonist", "removed", "merged", "fixed_field"]).nullable() }).strict()).optional(), retractedObservationHistory: z.array(castObservationSchema).optional(), draftFromStoryEligible: z.boolean().optional(), observations: z.array(castObservationSchema),
-  overrides: z.array(castOverrideSchema), autoMatches: z.array(castAttachmentSchema.extend({ turnNumber: ordinal, quote: z.string() })).default([]), identityEvents: z.array(z.object({
+  overrides: z.array(castOverrideSchema), autoMatches: z.array(castAttachmentSchema.extend({ turnNumber: ordinal, quote: z.string(),
+    /** Present when the user confirmed the match in review; absent for an Automatic match. */
+    confirmed: z.literal(true).optional() })).default([]), identityEvents: z.array(z.object({
     eventId: z.uuid(), effectiveTurnNumber: ordinal, name, aliases: z.array(name).max(20), evidence: castEvidenceSchema
   }).strict()), authoredHistory: z.array(z.object({ eventId: z.uuid(), seedEventId: z.uuid(), effectiveTurnNumber: ordinal,
     set: castAuthoredValuesSchema, reset: z.array(castAuthoredPathSchema).max(30) }).strict()).optional(),
@@ -523,12 +528,12 @@ export const portableCampaignCastSchema = z.object({
         currentAliases.set(item.characterId, command.aliases);
       }
     } else {
-      // From v7 the Starting Character may also hold a pin, a retraction or restoration of its turn facts, and a detach of
-      // its Automatic match; the retraction and detach checks above already bind those to its own facts and attachments.
+      // From v7 the Starting Character may also hold a pin, Learned aliases, a retraction or restoration of its turn facts,
+      // and a detach of its match; the retraction and detach checks above already bind those to its own facts and attachments.
       const protagonistEvidence = isStartingCharacter(command.characterId)
         && (command.kind === "observe" || command.kind === "mention" || (command.kind === "override" || command.kind === "clear_override")
           && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field)
-          || value.formatVersion >= 7 && (command.kind === "pin" || command.kind === "retract_observation" || command.kind === "restore_observation"
+          || value.formatVersion >= 7 && (command.kind === "pin" || command.kind === "learn_alias" || command.kind === "forget_alias" || command.kind === "retract_observation" || command.kind === "restore_observation"
             || command.kind === "detach" && attachments.get(command.eventId)?.characterId === command.characterId));
       if (value.formatVersion < 6 && protagonistEvidence && (command.kind === "override" || command.kind === "clear_override")) fail();
       if (!characters.has(command.characterId) || !created.has(command.characterId) && !protagonistEvidence

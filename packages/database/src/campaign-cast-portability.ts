@@ -91,6 +91,7 @@ export async function importCampaignCast(client: DatabaseClient, scope: CastScop
   const events = payload.events.map(event => {
     for (const { command } of event.commands) {
       if (command.kind === "create" || command.kind === "identity") { validateCastFiction(command.name); command.aliases.forEach(validateCastFiction); }
+      if (command.kind === "learn_alias") validateCastFiction(command.alias);
       if (command.kind === "observe" || command.kind === "override") validateCastFiction(command.value);
       if (command.kind === "seed_profile") {
         validateCastFiction(command.rosterName);

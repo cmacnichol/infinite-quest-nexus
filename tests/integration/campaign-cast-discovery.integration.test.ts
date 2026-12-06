@@ -29,7 +29,7 @@ import { createProviderResponseFormatCapabilities } from "../../services/runtime
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { createApiCampaignCastApplication, createWorkerCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
-import { applyCastBoundaryChange } from "../../packages/database/src/campaign-cast-lifecycle.js";
+import { applyCastBoundaryChange, copyCampaignCast } from "../../packages/database/src/campaign-cast-lifecycle.js";
 import { exportCampaignCast, importCampaignCast } from "../../packages/database/src/campaign-cast-portability.js";
 import { applyValidatedCastDiscovery, captureCastDiscoveryIdentities } from "../../packages/database/src/campaign-cast-discovery-publication.js";
 import { readCampaignMatchingSettings } from "../../packages/database/src/campaign-cast-matching-repository.js";
@@ -2237,15 +2237,15 @@ describe("durable cast discovery", () => {
     const boundary = { turnNumber: 1, timelineRevision: 0 };
     const named = (localKey: string, name: string, existingCharacterId: string | null, quote: string): CastDiscoveryCandidate =>
       ({ localKey, name, aliases: [], existingCharacterId, identityEvidence: [{ paragraphId: "p1", quote }], observations: [] });
-    async function enqueueFrozen(f: Fixture, identityPolicy: CastIdentityPolicy = "confident_v3") {
+    async function enqueueFrozen(f: Fixture, identityPolicy: CastIdentityPolicy = "confident_v3", turnNumber = 1) {
       const execution = await frozenExecution(f, identityPolicy);
-      const id = (await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[0]!, execution, enabled: true })))!;
+      const id = (await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[turnNumber - 1]!, execution, enabled: true })))!;
       return { id, execution };
     }
     /** Claims the job, which captures the identities, and stores the response. The test can then change the cast before it publishes. */
-    async function extracted(f: Fixture, narration: string, characters: CastDiscoveryCandidate[], identityPolicy?: CastIdentityPolicy) {
-      await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], narration]);
-      const { id } = await enqueueFrozen(f, identityPolicy);
+    async function extracted(f: Fixture, narration: string, characters: CastDiscoveryCandidate[], identityPolicy?: CastIdentityPolicy, turnNumber = 1) {
+      await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[turnNumber - 1], narration]);
+      const { id } = await enqueueFrozen(f, identityPolicy, turnNumber);
       const jobs = createCastDiscoveryJobRepository(pool, () => true), job = (await jobs.claim("confident"))!;
       expect(job.id).toBe(id);
       await jobs.checkpoint(job, { version: 1, characters });
@@ -2257,18 +2257,18 @@ describe("durable cast discovery", () => {
     const editorOf = () => createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
     async function create(f: Fixture, name: string) {
       const editor = editorOf(), current = await editor.current(f.scope);
-      return (await editor.create(f.scope, { expectedCastRevision: current.revision, expectedBoundary: boundary, idempotencyKey: randomUUID(), name, aliases: [], profile: {} })).character;
+      return (await editor.create(f.scope, { expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: randomUUID(), name, aliases: [], profile: {} })).character;
     }
     async function merge(f: Fixture, targetId: string, sourceId: string, reviewedAliases: string[]) {
       const editor = editorOf(), into = await editor.detail(f.scope, targetId), from = await editor.detail(f.scope, sourceId);
-      await editor.merge!(f.scope, targetId, { expectedCastRevision: into.revision, expectedBoundary: boundary, expectedCharacterRevision: into.character.revision,
+      await editor.merge!(f.scope, targetId, { expectedCastRevision: into.revision, expectedBoundary: into.boundary, expectedCharacterRevision: into.character.revision,
         expectedSourceCharacterRevision: from.character.revision, sourceCharacterId: sourceId, reviewedAliases, choices: {}, idempotencyKey: randomUUID() });
     }
     const pending = async (f: Fixture) => (await pool.query(
       "SELECT local_key,reason FROM campaign_cast_discovery_candidates WHERE campaign_id=$1 AND status='pending' ORDER BY local_key", [f.scope.campaignId])).rows;
     const attachments = async (f: Fixture) => (await pool.query(
       "SELECT attachment FROM campaign_cast_events WHERE campaign_id=$1 AND attachment IS NOT NULL", [f.scope.campaignId])).rows.map(row => row.attachment);
-    /** Journal fixture data: no writer produces Learned alias commands yet. */
+    /** Journal fixture data: a Learned alias without the confirmed match that taught it. */
     async function journal(f: Fixture, command: CastCommand) {
       const eventId = randomUUID();
       const revision = Number((await pool.query("UPDATE campaign_cast_state SET revision=revision+1 WHERE campaign_id=$1 RETURNING revision", [f.scope.campaignId])).rows[0].revision);
@@ -2384,6 +2384,202 @@ describe("durable cast discovery", () => {
       expect(await pending(f)).toEqual([{ local_key: "learned", reason: "identity_needs_review" }, { local_key: "part", reason: "identity_needs_review" }]);
       expect(await attachments(f)).toEqual([expect.objectContaining({ characterId: mara.id, basis: "unique_name" })]);
       expect((await editorOf().current(f.scope)).characters.filter(person => person.origin.kind === "discovered").map(person => person.name)).toEqual(["The manager"]);
+    });
+    describe("confirmed matches", () => {
+      /** Holds one candidate for review at a turn and returns its id. The strict policy also holds an exact name. */
+      async function review(f: Fixture, turnNumber: number, name: string, characterId: string, narration: string, quotes = [narration]) {
+        const candidate = { ...named(randomUUID(), name, characterId, quotes[0]!), identityEvidence: quotes.map(quote => ({ paragraphId: "p1", quote })) };
+        expect(await (await extracted(f, narration, [candidate], "strict", turnNumber)).publish()).toMatchObject({ accepted: 0, unresolved: 1 });
+        return (await pool.query("SELECT id FROM campaign_cast_discovery_candidates WHERE campaign_id=$1 AND local_key=$2", [f.scope.campaignId, candidate.localKey])).rows[0].id as string;
+      }
+      async function confirm(f: Fixture, candidateId: string, characterId: string) {
+        const current = await editorOf().current(f.scope);
+        const request = { action: "attach" as const, characterId, expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: randomUUID() };
+        return { request, result: await editorOf().resolveCandidate(f.scope, candidateId, request) };
+      }
+      async function fence(scope: Fixture["scope"], characterId: string) {
+        const detail = await editorOf().detail(scope, characterId);
+        return { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, expectedCharacterRevision: detail.character.revision, idempotencyKey: randomUUID() };
+      }
+      const undo = async (scope: Fixture["scope"], characterId: string, eventId: string) =>
+        editorOf().detachAttachment(scope, characterId, eventId, await fence(scope, characterId));
+      const forget = async (f: Fixture, characterId: string, alias: string) => editorOf().forgetAlias(f.scope, characterId, { ...await fence(f.scope, characterId), alias });
+      const learned = async (scope: Fixture["scope"], characterId: string) => (await editorOf().detail(scope, characterId)).character.learnedAliases;
+      const matches = async (scope: Fixture["scope"], characterId: string) => (await editorOf().detail(scope, characterId)).autoMatches;
+      const returned = async (scope: Fixture["scope"]) => (await pool.query(
+        "SELECT proposal FROM campaign_cast_discovery_candidates WHERE campaign_id=$1 AND reason='detached_attachment' ORDER BY created_at,id", [scope.campaignId])).rows.map(row => row.proposal);
+      const starting = async (f: Fixture) => (await editorOf().current(f.scope)).characters.find(person => person.origin.kind === "protagonist")!;
+
+      it("teaches the phrase once, matches it next turn and undoes each match on its own", async () => {
+        const f = await fixture(5), aldous = await create(f, "Aldous Vane");
+        const item = await review(f, 3, "your father", aldous.id, "Your father nods.");
+        const { request, result } = await confirm(f, item, aldous.id);
+        expect(result.character.learnedAliases).toEqual([{ alias: "your father", learnedFromTurn: 3 }]);
+        // The same request returns the same result and writes nothing.
+        const revision = (await editorOf().current(f.scope)).revision;
+        expect(await editorOf().resolveCandidate(f.scope, item, request)).toEqual(result);
+        expect((await editorOf().current(f.scope)).revision).toBe(revision);
+        const [confirmed] = await matches(f.scope, aldous.id);
+        expect(confirmed).toMatchObject({ confirmed: true, basis: "unique_name", turnNumber: 3, quote: "Your father nods." });
+        expect(await (await extracted(f, "Your father leaves.", [named("next", "Your father", aldous.id, "Your father leaves.")], "confident_v3", 4)).publish())
+          .toMatchObject({ accepted: 1, unresolved: 0 });
+        const automatic = (await matches(f.scope, aldous.id)).find(match => match.turnNumber === 4)!;
+        expect(automatic).not.toHaveProperty("confirmed");
+        // An automatic match teaches nothing.
+        expect(await learned(f.scope, aldous.id)).toEqual([{ alias: "your father", learnedFromTurn: 3 }]);
+        const undone = await undo(f.scope, aldous.id, confirmed!.eventId);
+        expect(undone.character).not.toHaveProperty("learnedAliases");
+        expect(await returned(f.scope)).toMatchObject([{ name: "your father", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: "Your father nods." }] }]);
+        expect((await matches(f.scope, aldous.id)).map(match => match.eventId)).toEqual([automatic.eventId]);
+        await undo(f.scope, aldous.id, automatic.eventId);
+        expect(await matches(f.scope, aldous.id)).toEqual([]);
+      });
+      it.each([
+        ["an exact name", "Aldous Vane", "Aldous Vane nods."],
+        ["a pronoun", "he", "He nods."],
+        ["another Cast member's name", "Mara", "Mara nods."],
+        ["a world-only name", "Corin", "Corin nods."]
+      ])("confirms %s without teaching it, and undoes it", async (_label, name, narration) => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane"); await create(f, "Mara");
+        await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ entities: [{ id: "corin", kind: "npc", name: "Corin", aliases: [] }] })]);
+        const { result } = await confirm(f, await review(f, 3, name, aldous.id, narration), aldous.id);
+        expect(result.character).not.toHaveProperty("learnedAliases");
+        const [match] = await matches(f.scope, aldous.id);
+        expect(match).toMatchObject({ confirmed: true, turnNumber: 3 });
+        await undo(f.scope, aldous.id, match!.eventId);
+        expect(await matches(f.scope, aldous.id)).toEqual([]);
+        expect(await returned(f.scope)).toMatchObject([{ name: "Aldous Vane", aliases: [] }]);
+      });
+      it("resolves a quote that repeats in its paragraph without a match or an alias", async () => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane");
+        const { result } = await confirm(f, await review(f, 3, "your father", aldous.id, "Your father nods. Your father nods.", ["Your father nods."]), aldous.id);
+        expect(result.character).not.toHaveProperty("learnedAliases");
+        expect(await attachments(f)).toEqual([]);
+      });
+      it("keeps every cited passage in the match", async () => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane");
+        await confirm(f, await review(f, 3, "your father", aldous.id, "Your father nods. Later your father leaves.", ["Your father nods.", "Later your father leaves."]), aldous.id);
+        const [match] = await matches(f.scope, aldous.id);
+        expect(match!.sourceRanges).toMatchObject([{ start: 0, end: 17 }, { start: 18, end: 43 }]);
+        await undo(f.scope, aldous.id, match!.eventId);
+        expect(await matches(f.scope, aldous.id)).toEqual([]);
+      });
+      it("confirms a passage from a paragraph that was split for extraction", async () => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane"), item = await review(f, 3, "your father", aldous.id, "Your father nods.");
+        await pool.query(`UPDATE campaign_cast_discovery_candidates SET source=jsonb_set(source,'{paragraphs,0,id}','"p1.s0"'),
+          proposal=jsonb_set(proposal,'{identityEvidence,0,paragraphId}','"p1.s0"') WHERE id=$1`, [item]);
+        await confirm(f, item, aldous.id);
+        expect(await matches(f.scope, aldous.id)).toMatchObject([{ confirmed: true, quote: "Your father nods.", sourceRanges: [{ paragraphId: "p1" }] }]);
+      });
+      it("keeps an alias that was taught again by a later match", async () => {
+        const f = await fixture(5), aldous = await create(f, "Aldous Vane");
+        await confirm(f, await review(f, 3, "your father", aldous.id, "Your father nods."), aldous.id);
+        const [first] = await matches(f.scope, aldous.id);
+        await forget(f, aldous.id, "YOUR father");
+        expect(await learned(f.scope, aldous.id)).toBeUndefined();
+        // Forgetting changes future turns only.
+        expect(await matches(f.scope, aldous.id)).toHaveLength(1);
+        await confirm(f, await review(f, 5, "your father", aldous.id, "Your father returns."), aldous.id);
+        await undo(f.scope, aldous.id, first!.eventId);
+        expect(await learned(f.scope, aldous.id)).toEqual([{ alias: "your father", learnedFromTurn: 5 }]);
+        expect((await matches(f.scope, aldous.id)).map(match => match.turnNumber)).toEqual([5]);
+      });
+      it("sends a job captured before the alias was forgotten to review", async () => {
+        const f = await fixture(4), aldous = await create(f, "Aldous Vane");
+        await confirm(f, await review(f, 3, "your father", aldous.id, "Your father nods."), aldous.id);
+        const job = await extracted(f, "Your father leaves.", [named("late", "Your father", aldous.id, "Your father leaves.")], "confident_v3", 4);
+        await forget(f, aldous.id, "your father");
+        expect(await job.publish()).toMatchObject({ accepted: 0, unresolved: 1 });
+        expect(await pending(f)).toEqual([{ local_key: "late", reason: "identity_needs_review" }]);
+        expect(await attachments(f)).toHaveLength(1);
+      });
+      it("undoes a match after its character was renamed and merged", async () => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane"), target = await create(f, "Harbourmaster");
+        await confirm(f, await review(f, 3, "your father", aldous.id, "Your father nods."), aldous.id);
+        await editorOf().edit(f.scope, aldous.id, { ...await fence(f.scope, aldous.id), name: "Old Aldous" });
+        await merge(f, target.id, aldous.id, []);
+        await expect(forget(f, aldous.id, "your father")).rejects.toMatchObject({ code: "cast_character_merged" });
+        const [match] = await matches(f.scope, target.id);
+        expect(match).toMatchObject({ confirmed: true });
+        await undo(f.scope, target.id, match!.eventId);
+        expect(await learned(f.scope, aldous.id)).toBeUndefined();
+        expect(await returned(f.scope)).toMatchObject([{ name: "your father" }]);
+      });
+      it("undoes a match after its character was removed", async () => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane");
+        await confirm(f, await review(f, 3, "your father", aldous.id, "Your father nods."), aldous.id);
+        await editorOf().changeRemoval!(f.scope, aldous.id, "remove", await fence(f.scope, aldous.id));
+        await expect(forget(f, aldous.id, "your father")).rejects.toMatchObject({ code: "cast_character_removed" });
+        await undo(f.scope, aldous.id, (await matches(f.scope, aldous.id))[0]!.eventId);
+        expect(await learned(f.scope, aldous.id)).toBeUndefined();
+        expect(await returned(f.scope)).toMatchObject([{ name: "your father" }]);
+      });
+      it("does not turn the confirmation marker into an alias when the Starting Character is renamed", async () => {
+        const f = await fixture(3);
+        const rename = (name: string) => pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify({ name, profile: {} })]);
+        await rename("Iven");
+        const iven = await starting(f);
+        expect(iven.name).toBe("Iven");
+        await confirm(f, await review(f, 3, "he", iven.id, "He nods."), iven.id);
+        await rename("Ivo");
+        expect(await learned(f.scope, iven.id)).toBeUndefined();
+        const [match] = await matches(f.scope, iven.id);
+        expect(match).toMatchObject({ confirmed: true });
+        await undo(f.scope, iven.id, match!.eventId);
+        expect(await returned(f.scope)).toMatchObject([{ name: "Ivo" }]);
+      });
+      it("teaches, forgets and undoes on the Starting Character", async () => {
+        const f = await fixture(5), iven = await starting(f);
+        await confirm(f, await review(f, 3, "the courier", iven.id, "Nearby the courier nods."), iven.id);
+        expect(await learned(f.scope, iven.id)).toEqual([{ alias: "the courier", learnedFromTurn: 3 }]);
+        await forget(f, iven.id, "the courier");
+        expect(await learned(f.scope, iven.id)).toBeUndefined();
+        await confirm(f, await review(f, 5, "the courier", iven.id, "Nearby the courier waits."), iven.id);
+        await undo(f.scope, iven.id, (await matches(f.scope, iven.id)).find(match => match.turnNumber === 5)!.eventId);
+        expect(await learned(f.scope, iven.id)).toBeUndefined();
+        expect((await matches(f.scope, iven.id)).map(match => match.turnNumber)).toEqual([3]);
+      });
+      it("drops the alias when the story rewinds to before the confirm", async () => {
+        const f = await fixture(5), iven = await starting(f);
+        await confirm(f, await review(f, 3, "the courier", iven.id, "Nearby the courier nods."), iven.id);
+        await withTransaction(pool, async client => {
+          await client.query("UPDATE campaigns SET active_turn_number=4 WHERE id=$1", [f.scope.campaignId]);
+          await applyCastBoundaryChange(client, f.scope, { turnNumber: 4, changeKey: "rewind-confirm" });
+        });
+        expect(await learned(f.scope, iven.id)).toBeUndefined();
+        // The passage belongs to a kept turn, so it stays matched and can still be undone.
+        const [match] = await matches(f.scope, iven.id);
+        await undo(f.scope, iven.id, match!.eventId);
+        expect(await matches(f.scope, iven.id)).toEqual([]);
+      });
+      it.each([["branch", "supporting"], ["archive", "supporting"], ["branch", "starting"], ["archive", "starting"]] as const)(
+        "carries the alias, its confirmation and its undo through a %s (%s character)", async (mode, kind) => {
+        const f = await fixture(3), person = kind === "starting" ? await starting(f) : await create(f, "Aldous Vane");
+        await confirm(f, await review(f, 3, "your father", person.id, "Your father nods."), person.id);
+        const copy = await fixture(3, false), turns = new Map(f.turnIds.map((id, index) => [id, copy.turnIds[index]!]));
+        await pool.query("UPDATE turns SET narration='Your father nods.' WHERE id=$1", [copy.turnIds[2]]);
+        const { characterIds } = await withTransaction(pool, async client => mode === "branch" ? copyCampaignCast(client, f.scope, copy.scope, 3, turns)
+          : importCampaignCast(client, copy.scope, JSON.parse(JSON.stringify(await exportCampaignCast(client, f.scope))), { turns, worlds: new Map() }));
+        const copied = characterIds.get(person.id)!;
+        expect(await learned(copy.scope, copied)).toEqual([{ alias: "your father", learnedFromTurn: 3 }]);
+        const [match] = await matches(copy.scope, copied);
+        expect(match).toMatchObject({ confirmed: true });
+        await undo(copy.scope, copied, match!.eventId);
+        expect(await learned(copy.scope, copied)).toBeUndefined();
+        expect(await returned(copy.scope)).toMatchObject([{ name: "your father" }]);
+        // The undone match still exports.
+        expect((await withTransaction(pool, client => exportCampaignCast(client, copy.scope)))!.formatVersion).toBe(7);
+      });
+      it("accepts learn_alias only with a match for the same character", async () => {
+        const f = await fixture(3), aldous = await create(f, "Aldous Vane"), mara = await create(f, "Mara");
+        const current = await editorOf().current(f.scope), learn: CastCommand = { kind: "learn_alias", characterId: aldous.id, alias: "the Fox", turnNumber: 3 };
+        const attachment = (characterId: string) => ({ attachment: { characterId, basis: "unique_name" as const, sourceRanges: [] } });
+        const apply = (command: CastCommand, options = {}) => withTransaction(pool, client => applyCastBatchWithClient(client, f.scope,
+          { boundary: current.boundary, idempotencyKey: randomUUID(), commands: [command] }, options));
+        await expect(apply(learn)).rejects.toThrow(/not available/);
+        await expect(apply(learn, attachment(mara.id))).rejects.toThrow(/not available/);
+        await expect(apply({ kind: "forget_alias", characterId: aldous.id, alias: "the Fox" }, attachment(aldous.id))).rejects.toThrow(/not available/);
+      });
     });
     it("requeues a corrected source under its frozen execution and claims it", async () => {
       const f = await fixture(), { id: priorId, execution } = await enqueueFrozen(f);

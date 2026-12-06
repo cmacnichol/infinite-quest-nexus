@@ -34,6 +34,18 @@ describe("lexical cast mentions", () => {
   });
 });
 
+describe("Learned aliases in lexical mentions", () => {
+  const learned = (n: number, name: string, alias: string) => ({ ...person(n, name), learnedAliases: [{ alias, learnedFromTurn: 1 }] });
+  it("records a mention for a Learned alias", () => {
+    expect(findCastMentions(source("Then the Grey Fox nods."), [learned(1, "Aldous Vane", "the Grey Fox")]))
+      .toEqual([{ characterId: uuid(1), paragraphId: "p1", quote: "the Grey Fox", start: 5, end: 17 }]);
+  });
+  it("records none when two characters share it", () => {
+    expect(findCastMentions(source("Then the Grey Fox nods."), [learned(1, "Aldous Vane", "the Grey Fox"), learned(2, "Elena Marsh", "the grey fox")])).toEqual([]);
+    expect(findCastMentions(source("Then the Grey Fox nods."), [learned(1, "Aldous Vane", "the Grey Fox"), person(2, "the Grey Fox")])).toEqual([]);
+  });
+});
+
 describe("campaignCharacterTracking at commit and correction", () => {
   it("fails closed when the caller passes no installation flags", async () => {
     const { campaignCharacterTracking } = await import("../../packages/database/src/campaign-cast-mentions.js");

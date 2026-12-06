@@ -7,9 +7,10 @@ import { castPromoteSchema, castPromoteResultSchema, type CastPromotionPreview }
 import { castMergeRequestSchema, castUnmergePreviewSchema, castUnmergeRequestSchema } from "../../contracts/src/campaign-cast-merge.js";
 import { castMergeAuthoredValue, castMergeNeedsUnavailableWriter, previewCastMerge } from "../../domain/src/campaign-cast-merge.js";
 import { editAuthoredCastProfileSchema, castFromWorldPreviewQuerySchema, castFromWorldSchema, type EditAuthoredCastProfile, type CastFromWorld, type CastFromWorldPreviewQuery, type CastFromWorldPreview } from "../../contracts/src/campaign-cast-authored.js";
-import { detachCastAttachmentSchema } from "../../contracts/src/campaign-cast.js";
+import { castEffectiveAliases, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
+import { matchedForm } from "../../domain/src/campaign-cast-name-matching.js";
 import { buildCastDiscoverySource, supportsCastDraftFact, extractCastDraftFactSpan } from "../../domain/src/campaign-cast-discovery.js";
-import { castRangesOverlap, projectCastAttachments } from "../../domain/src/campaign-cast-attachments.js";
+import { castRangesOverlap, isConfirmationMarker, projectCastAttachments, type CastLearnAlias } from "../../domain/src/campaign-cast-attachments.js";
 import { randomUUID } from "node:crypto";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
 import { castContextFictionFieldSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, POINT_OF_VIEW_SITUATION_VERSION, pointOfViewSituationSchema, type CastGenerationSnapshot, type PointOfViewSituation } from "../../contracts/src/campaign-cast-context.js";
@@ -309,7 +310,7 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
     if (command.kind === "remove" || command.kind === "restore") { person.removed = command.kind === "remove"; person.revision++; continue; }
     if (command.kind === "set_point_of_view_eligible" || command.kind === "learn_alias" || command.kind === "forget_alias") {
       // A Learned alias is never visible before the turn that taught it, even if its event is stored at an earlier boundary.
-      if (command.kind === "learn_alias" && command.turnNumber > boundary.turnNumber) continue;
+      if (command.kind === "learn_alias" && (command.turnNumber > boundary.turnNumber || isConfirmationMarker(command, event.payload))) continue;
       if (applyCastPointOfViewAndAliasCommand(person, command)) person.revision++;
       continue;
     }
@@ -686,11 +687,12 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
       [stored.characterId, scope.ownerUserId, scope.campaignId, JSON.stringify(command.origin), first]);
     return;
   }
-  // The Starting Character holds evidence, and State Edits on its situation fields only; its stable fields stay with the campaign profile.
+  // The Starting Character holds evidence, Learned aliases, and State Edits on its situation fields only; its stable fields stay with the campaign profile.
   // Retract, restore and detach pass here because each is gated by its dedicated workflow, and applyCastBatchWithClient refuses all three:
-  // observationDecision admits retract and restore for situation-field observations only; detachAttachment admits a detach of its Automatic match only.
+  // observationDecision admits retract and restore for situation-field observations only; detachAttachment admits a detach of its own match only.
   await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention"
     || command.kind === "retract_observation" || command.kind === "restore_observation" || command.kind === "detach"
+    || command.kind === "learn_alias" || command.kind === "forget_alias"
     || (command.kind === "override" || command.kind === "clear_override") && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
   // Seed and authored-profile writes require the dedicated fenced workflow (3E).
   // Until that workflow is installed, generic batch callers cannot create authority.
@@ -721,6 +723,7 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
     return;
   }
   if (command.kind === "identity") { validateCastFiction(command.name); command.aliases.forEach(validateCastFiction); }
+  if (command.kind === "learn_alias") validateCastFiction(command.alias);
   if (command.kind === "override") validateCastFiction(command.value);
   if (command.kind !== "observe") return;
   if (command.evidence.kind === "historical_world") throw new Error("Historical provenance is import-only.");
@@ -829,8 +832,9 @@ export async function applyCastBatchWithClient(client: DatabaseClient, rawScope:
   const scope = castScopeSchema.parse(rawScope), batch = castBatchSchema.parse(rawBatch);
   if (batch.commands.some(command => ["merge", "unmerge", "remove", "restore", "retract_observation", "restore_observation", "detach"].includes(command.kind)
     || command.kind === "identity" && command.aliasChanges)) throw new Error("Lifecycle cast writes require the dedicated workflow.");
-  // Readers before writers: this release projects these commands but never writes them.
-  if (batch.commands.some(command => ["set_point_of_view_eligible", "learn_alias", "forget_alias"].includes(command.kind))) throw new Error("Point-of-View and Learned alias cast writes are not available.");
+  // A Learned alias is taught only by a match for the same character. Forgetting one and Point-of-View eligibility have their own workflows.
+  if (batch.commands.some(command => command.kind === "set_point_of_view_eligible" || command.kind === "forget_alias"
+    || command.kind === "learn_alias" && command.characterId !== options.attachment?.characterId)) throw new Error("Point-of-View and Learned alias cast writes are not available.");
   const campaign = await lockCampaign(client, scope);
   const state = await initialize(client, scope, campaign);
   const requestHash = sha256(stableStringify(options.attachment ? { batch, attachment: options.attachment } : batch));
@@ -1532,7 +1536,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
         const person = current.characters.find((item) => item.id === characterId);
         if (!person) throw new CampaignCastError("cast_not_found");
-        // The Starting Character may undo an Automatic match: its only attachment kind, checked below against the target event.
+        // The Starting Character may undo a match, checked below against the target event.
         if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
         const target = (await client.query("SELECT attachment,payload FROM campaign_cast_events WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3", [eventId, scope.campaignId, scope.ownerUserId])).rows[0];
         // Merge choices depend on the target's seed, so the merge must be undone first.
@@ -1546,9 +1550,15 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           if (!source || source.correction_revision !== range.narrationRevision || sha256(source.effective_narration) !== range.sourceHash)
             throw new CampaignCastError("cast_revision_conflict");
         }
+        // Undoing a confirmed match also forgets the alias it taught, unless that alias was forgotten since and taught again by another turn.
+        const payload = z.array(storedCommandSchema).parse(target.payload);
+        const learn = payload.map(item => item.command).find((command): command is CastLearnAlias => command.kind === "learn_alias");
+        const taught = learn && historical?.learnedAliases?.some(entry => entry.learnedFromTurn === learn.turnNumber
+          && normalizeCastAlias(entry.alias) === normalizeCastAlias(learn.alias));
         try {
           const receipt = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary,
-            idempotencyKey: request.idempotencyKey, commands: [{ kind: "detach", characterId: historicalId, eventId }] }, hash, characterId);
+            idempotencyKey: request.idempotencyKey, commands: [{ kind: "detach", characterId: historicalId, eventId },
+              ...(taught ? [{ kind: "forget_alias" as const, characterId: historicalId, alias: learn.alias }] : [])] }, hash, characterId);
           // Reconstruct identity-only review from retained current source; the candidate is operational,
           // while the event and its receipt remain the durable undo authority.
           const attachment = castAttachmentSchema.parse(target.attachment);
@@ -1559,16 +1569,48 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
             const source = buildCastDiscoverySource({ scope, timelineRevision: state.timeline_revision, turnId: range.turnId,
               turnNumber: row.turn_number, narrationRevision: range.narrationRevision, narration: row.effective_narration });
             const quote = source.paragraphs.find((item) => item.id === range.paragraphId)?.text.slice(range.start, range.end);
+            // The passage returns under the form it was matched by. A merged character may have matched by its own names.
+            const names = [person, ...(historical && historical !== person ? [historical] : [])].flatMap(item => [item.name, ...castEffectiveAliases(item)]);
+            const form = (text: string) => learn && !isConfirmationMarker(learn, payload) ? learn.alias : matchedForm(text, names);
             if (quote) await client.query(`INSERT INTO campaign_cast_discovery_candidates(owner_user_id,campaign_id,job_id,chunk_ordinal,local_key,source,proposal,reason)
               VALUES($1,$2,NULL,0,$3,$4,$5,'detached_attachment') ON CONFLICT DO NOTHING`, [scope.ownerUserId, scope.campaignId,
-              `detach:${eventId}`, JSON.stringify(source), JSON.stringify({ localKey: `detach:${eventId}`, name: person.name,
-                aliases: person.aliases, existingCharacterId: null, identityEvidence: [{ paragraphId: range.paragraphId, quote }], observations: [] })]);
+              `detach:${eventId}`, JSON.stringify(source), JSON.stringify({ localKey: `detach:${eventId}`, name: form(quote),
+                aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: range.paragraphId, quote }], observations: [] })]);
           }
           return { ...receipt.result!, detachedEventId: eventId };
         } catch (error) {
           if (error instanceof Error && error.message === "Cast attachment already detached.") throw new CampaignCastError("cast_invalid_request");
           throw error;
         }
+      });
+    },
+    async forgetAlias(rawScope, rawCharacterId, rawRequest) {
+      const scope = castScopeSchema.parse(rawScope), characterId = z.uuid().parse(rawCharacterId);
+      const request = forgetCastAliasSchema.parse(rawRequest);
+      return withTransaction(pool, async (client) => {
+        const campaign = await lockCampaign(client, scope);
+        if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled");
+        const state = await initialize(client, scope, campaign);
+        const hash = sha256(stableStringify({ forgetAlias: characterId, request }));
+        const prior = (await client.query("SELECT request_hash,receipt FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND idempotency_key=$3", [scope.campaignId, scope.ownerUserId, request.idempotencyKey])).rows[0];
+        if (prior) {
+          const receipt = castBatchReceiptSchema.parse(prior.receipt);
+          if (prior.request_hash !== hash || !receipt.result) throw new CampaignCastError("cast_idempotency_conflict");
+          return receipt.result;
+        }
+        if (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision
+          || campaign.active_turn_number !== request.expectedBoundary.turnNumber) throw new CampaignCastError("cast_revision_conflict");
+        if ((await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+          AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
+        const person = (await snapshot(client, scope, campaign, state, request.expectedBoundary)).characters.find((item) => item.id === characterId);
+        if (!person) throw new CampaignCastError("cast_not_found");
+        if (person.removed) throw new CampaignCastError("cast_character_removed");
+        if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
+        if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
+        if (!person.learnedAliases?.some(entry => normalizeCastAlias(entry.alias) === normalizeCastAlias(request.alias))) throw new CampaignCastError("cast_invalid_request");
+        const receipt = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey,
+          commands: [{ kind: "forget_alias", characterId, alias: request.alias }] }, hash, characterId);
+        return receipt.result!;
       });
     },
     create: (scope, request) => write(scope, null, request),
@@ -1726,7 +1768,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           if (!row || row.correction_revision !== range.narrationRevision || sha256(row.effective_narration) !== range.sourceHash) continue;
           const source = buildCastDiscoverySource({ scope, timelineRevision: boundary.timelineRevision, turnId: range.turnId, turnNumber: row.turn_number, narrationRevision: range.narrationRevision, narration: row.effective_narration });
           const quote = source.paragraphs.find((item) => item.id === range.paragraphId)?.text.slice(range.start, range.end);
-          if (quote) autoMatches.push({ ...attachment, turnNumber: row.turn_number, quote });
+          const confirmed = events.find(event => event.id === attachment.eventId)!.payload.some(item => item.command.kind === "learn_alias");
+          if (quote) autoMatches.push({ ...attachment, turnNumber: row.turn_number, quote, ...(confirmed ? { confirmed: true as const } : {}) });
         }
         for (const event of events) for (const { command, characterId } of event.payload) {
           if (command.kind === "mention" && command.kindOfMention !== "lexical" && command.characterId === id && !attachmentProjection.detachedEventIds.has(event.id)) {

@@ -20,6 +20,7 @@ export interface CampaignCastWritePort {
   editAuthoredProfile?(scope: CastScope, id: string, input: import("@infinite-quest/contracts").EditAuthoredCastProfile): Promise<CastWriteResult>;
   workspaceRead?(scope: CastScope, statusOnly?: boolean): Promise<{ snapshot: CastSnapshot; reviewIds: string[]; conflictIds: string[]; attentionCounts?: Record<string, { review: number; conflict: number }>; status: import("@infinite-quest/contracts").CharactersWorkspaceStatus }>;
   detachAttachment(scope: CastScope, characterId: string, eventId: string, request: import("@infinite-quest/contracts").DetachCastAttachment): Promise<import("@infinite-quest/contracts").DetachCastAttachmentResult>;
+  forgetAlias(scope: CastScope, characterId: string, request: import("@infinite-quest/contracts").ForgetCastAlias): Promise<CastWriteResult>;
   resolveDetail?(scope: CastScope, id: string, request: ReviewCastDetail): Promise<ReviewCastDetailResult>;
   reviewDecision(scope: CastScope, id: string, request: import("@infinite-quest/contracts").ReviewDecisionRequest): Promise<import("@infinite-quest/contracts").ReviewDecisionResult>;
   dismissedReview(scope: CastScope, query: { cursor?: string; limit?: number }): Promise<import("@infinite-quest/contracts").DismissedReviewPage>;

@@ -5,7 +5,7 @@ import { castMergePreviewSchema, castMergeRequestSchema, castUnmergePreviewSchem
 import { castWorldChoicesSchema, castFromWorldPreviewQuerySchema, castFromWorldPreviewSchema, castFromWorldSchema, editAuthoredCastProfileSchema,
   type CastFromWorld, type CastFromWorldPreviewQuery, type EditAuthoredCastProfile } from "@infinite-quest/contracts";
 import { reviewCastDetailSchema, reviewCastDetailResultSchema, type ReviewCastDetail } from "@infinite-quest/contracts";
-import { detachCastAttachmentSchema, detachCastAttachmentResultSchema, type DetachCastAttachment } from "@infinite-quest/contracts";
+import { detachCastAttachmentSchema, detachCastAttachmentResultSchema, forgetCastAliasSchema, type DetachCastAttachment, type ForgetCastAlias } from "@infinite-quest/contracts";
 import { castRosterCharacterSchema, castScopeSchema, castListQuerySchema, createCastCharacterSchema, editCastCharacterSchema,
   castWriteResultSchema, castDetailSchema, type CastScope, type CastListQuery,
   type CreateCastCharacter, type EditCastCharacter } from "@infinite-quest/contracts";
@@ -70,6 +70,9 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
     },
     async detachAttachment(scope: CastScope, characterId: string, eventId: string, input: DetachCastAttachment) {
       return detachCastAttachmentResultSchema.parse(await repository.detachAttachment(castScopeSchema.parse(scope), characterId, eventId, detachCastAttachmentSchema.parse(input)));
+    },
+    async forgetAlias(scope: CastScope, characterId: string, input: ForgetCastAlias) {
+      return castWriteResultSchema.parse(await repository.forgetAlias(castScopeSchema.parse(scope), characterId, forgetCastAliasSchema.parse(input)));
     },
     async reviewDecision(scope: CastScope, id: string, request: ReviewDecisionRequest) {
       return reviewDecisionResultSchema.parse(await repository.reviewDecision(castScopeSchema.parse(scope), id, reviewDecisionRequestSchema.parse(request)));

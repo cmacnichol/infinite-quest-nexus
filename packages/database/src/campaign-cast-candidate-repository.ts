@@ -12,6 +12,8 @@ import { castCandidateQuerySchema, castCandidateListSchema, castCandidateResolut
   resolveCastCandidateSchema, type CastCandidateQuery, type CastPersistedCandidate, type ResolveCastCandidate } from "../../contracts/src/campaign-cast-discovery.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { buildCastDiscoverySource, canAcceptReviewedCastObservation, resolveCastDiscoveryEvidence } from "../../domain/src/campaign-cast-discovery.js";
+import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
+import { confirmedMatchAlias } from "./campaign-cast-matching-repository.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWithClient, retractedDiscoveryFactFilterWithClient } from "./campaign-cast-repository.js";
@@ -300,7 +302,8 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
             source, proposal, character, revision: cast.revision, boundary: cast.boundary, observations: lasting });
         };
         const evidence = (quote: { paragraphId: string; quote: string }): Extract<CastEvidence, { kind: "turn" }> => ({ kind: "turn",
-          turnId: source.turnId, turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash, ...quote });
+          turnId: source.turnId, turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash,
+          paragraphId: castSourceParagraphId(quote.paragraphId), quote: quote.quote });
         const key = `candidate:${id}:${sha256(request.idempotencyKey)}`;
         let characterId = request.action === "attach" ? resolved?.id ?? null : null;
         if (!characterId) {
@@ -356,12 +359,18 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         }
         const subject = cast.characters.find(person => person.id === characterId);
         const observed = await observeFor(subject ? { origin: subject.origin, campaignProfile: subject.campaignProfile ? characterProfileSchema.parse(subject.campaignProfile) : undefined } : null);
+        // A confirmed match is undoable like an automatic one, and its learn_alias tells the two apart.
+        // A passage that cannot be located exactly cannot be undone, so it records no match and teaches nothing.
+        const sourceRanges = request.action === "attach" && resolved ? castCitationRanges(buildCastDiscoverySource({ ...source, narration: turn.effective_narration }), candidate.identityEvidence) : null;
+        const alias = sourceRanges && await confirmedMatchAlias(client, scope, cast.characters, resolved!, candidate);
+        const match = sourceRanges && alias ? { alias, attachment: { characterId, basis: "unique_name" as const, sourceRanges } } : null;
         const receipt = await applyCastBatchWithClient(client, scope, { boundary: cast.boundary, idempotencyKey: `${key}:evidence`, commands: [
-          { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
+          ...(match ? [{ kind: "learn_alias" as const, characterId, alias: match.alias, turnNumber: source.turnNumber }] : []),
+          ...(match ? candidate.identityEvidence : candidate.identityEvidence.slice(0, 1)).map(citation => ({ kind: "mention" as const, characterId: characterId!, evidence: evidence(citation) })),
           ...observed.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field,
             value: observation.value, mode: observation.mode, speakerCharacterId: observation.speakerCharacterId,
             evidence: evidence({ paragraphId: observation.paragraphId, quote: observation.quote }), supersedesObservationId: null }))
-        ] }, { suppressRetractedFacts: true });
+        ] }, { suppressRetractedFacts: true, ...(match ? { attachment: match.attachment } : {}) });
         cast = await initializeCastWithClient(client, scope);
         await proposeFor(cast.characters.find(person => person.id === characterId));
         const result = castCandidateResolutionSchema.parse({ candidateId: id, character: cast.characters.find((person) => person.id === characterId),

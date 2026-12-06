@@ -124,6 +124,50 @@ integration("campaign cast editing API", () => {
       expect((await app.inject({ url: base })).json().capabilities).toMatchObject({ castReviewDecisions: true, castObservationDecisions: true, castReviewDecisionReadVersion: 1 });
     } finally { await app.close(); }
   });
+  it("teaches an alias from a confirmed match and forgets it by route", async () => {
+    const { app, base, campaignId, write } = await fixture();
+    try {
+      const person = (await app.inject({ method: "POST", url: base, payload: { ...write, name: "Aldous Vane", aliases: [], profile: {} } })).json().character;
+      const turnId = randomUUID(), id = randomUUID(), narration = "Your father nods.";
+      await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [campaignId]);
+      await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)", [turnId, ownerUserId, campaignId, narration]);
+      const source = buildCastDiscoverySource({ scope: { ownerUserId, campaignId }, turnId, turnNumber: 1, timelineRevision: 0, narrationRevision: 0, narration });
+      const proposal = { localKey: "father", name: "your father", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: narration }], observations: [] };
+      await pool.query("INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,chunk_ordinal,local_key,source,proposal,reason) VALUES($1,$2,$3,0,'father',$4,$5,'identity_needs_review')",
+        [id, ownerUserId, campaignId, JSON.stringify(source), JSON.stringify(proposal)]);
+      const fence = async () => {
+        const detail = (await app.inject({ url: `${base}/${person.id}` })).json();
+        return { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, expectedCharacterRevision: detail.character.revision, idempotencyKey: randomUUID() };
+      };
+      const { expectedCharacterRevision: _revision, ...resolve } = await fence();
+      const confirmed = await app.inject({ method: "POST", url: `${base}/candidates/${id}/resolve`, payload: { ...resolve, action: "attach", characterId: person.id } });
+      expect(confirmed.statusCode).toBe(200);
+      expect(confirmed.json().character.learnedAliases).toEqual([{ alias: "your father", learnedFromTurn: 1 }]);
+      expect((await app.inject({ url: `${base}/${person.id}` })).json().autoMatches).toMatchObject([{ confirmed: true, quote: narration }]);
+      const forget = (payload: object) => app.inject({ method: "POST", url: `${base}/${person.id}/forget-alias`, payload });
+      const provider = randomUUID(), request = { ...await fence(), alias: "Your Father" };
+      await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,provider_role,name,base_url,default_model,provider_type)
+        VALUES($1,$2,'text',$3,'http://localhost:1234','test','lmstudio')`, [provider, ownerUserId, `Forget ${provider}`]);
+      const job = (await pool.query(`INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status)
+        VALUES($1,$2,$3,$4,2,'Continue','queued') RETURNING id`, [ownerUserId, campaignId, provider, randomUUID()])).rows[0];
+      const busy = await forget(request);
+      expect([busy.statusCode, busy.json().code]).toEqual([409, "cast_generation_active"]);
+      await pool.query("DELETE FROM generation_jobs WHERE id=$1", [job.id]);
+      for (const stale of [{ expectedCastRevision: request.expectedCastRevision - 1 }, { expectedCharacterRevision: request.expectedCharacterRevision - 1 }]) {
+        const response = await forget({ ...request, ...stale, idempotencyKey: randomUUID() });
+        expect([response.statusCode, response.json().code]).toEqual([409, "cast_revision_conflict"]);
+      }
+      const forgotten = await forget(request);
+      expect(forgotten.statusCode).toBe(200);
+      expect(forgotten.json().character).not.toHaveProperty("learnedAliases");
+      expect((await forget(request)).json()).toEqual(forgotten.json());
+      expect((await forget({ ...request, alias: "someone else" })).json().code).toBe("cast_idempotency_conflict");
+      const missing = await forget({ ...await fence(), alias: "your father" });
+      expect([missing.statusCode, missing.json().code]).toEqual([422, "cast_invalid_request"]);
+      expect((await forget({ ...await fence(), alias: "" })).statusCode).toBe(422);
+      expect((await app.inject({ url: `${base}/${person.id}` })).json().autoMatches).toHaveLength(1);
+    } finally { await app.close(); }
+  });
   it("maps corrected draft evidence to 409 without applying edits", async () => {
     const { app, base, campaignId, write } = await fixture();
     try {
