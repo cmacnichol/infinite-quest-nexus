@@ -451,6 +451,21 @@ export function createLegacyCastPanel(options: {
       dialog.append(button("Retry loading", () => { void openStartingOnly(); }));
     }
   }
+  /** Opens the Starting Character's page from the roster entry; one missing from the loaded list opens from its profile. */
+  async function openStarting() {
+    const entry = list?.characters.find(person => person.origin.kind === "protagonist");
+    if (entry) { await openDetail(entry.id); return; }
+    rosterVisible = false; const token = ++epoch; shell("Character"); status("Loading character…");
+    try {
+      const [loaded] = await Promise.all([options.loadProfile(campaign), readLock()]);
+      if (!current(token)) return;
+      renderPage(startingSubject(startingProfileOf(loaded)), loaded.stats, false);
+    } catch (error) {
+      if (!current(token)) return;
+      shell("Character"); status(`Could not load this character: ${message(error)}`);
+      dialog.append(button("Back to characters", () => { void loadRoster(); }));
+    }
+  }
   function renderPage(initial: CampaignSubject, initialStats: LoadedProfile["stats"], startingOnly: boolean) {
     let subject = initial, refreshes = 0;
     const detail = subject.detail as Detail | null, characterId = detail?.character.id ?? null;
@@ -733,17 +748,27 @@ export function createLegacyCastPanel(options: {
   }
   function message(error: unknown) { return error instanceof Error ? error.message : "The request failed. Please try again."; }
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); const keep = dialog.querySelector<HTMLButtonElement>("[data-keep-editing]"); if (keep) keep.click(); else requestClose(); });
-  window.addEventListener("beforeunload", (event) => { if (page?.dirty()) { event.preventDefault(); event.returnValue = ""; } });
-  return { requestClose, async open(characterOrOpener?: string | HTMLElement | null, opener?: HTMLElement | null) {
+  const guardUnload = (event: BeforeUnloadEvent) => { if (page?.dirty()) { event.preventDefault(); event.returnValue = ""; } };
+  window.addEventListener("beforeunload", guardUnload);
+  /** The host is going away (a single-page route change): nothing of the panel outlives it, and unsaved edits are not asked about. */
+  function dispose() {
+    disposeView(); epoch++; clearInterval(lockPoll); lockPoll = undefined;
+    workspace.dispose(); operationKeys.clear();
+    if (dialog.open) dialog.close();
+    window.removeEventListener("beforeunload", guardUnload); dialog.remove();
+  }
+  /** `"starting"` opens the Starting Character's page; any other string opens that character. */
+  return { requestClose, dispose, async open(target?: string | "starting" | HTMLElement | null, opener?: HTMLElement | null): Promise<void> {
     const id = options.campaignId(); if (!id || dialog.open) return;
-    const characterId = typeof characterOrOpener === "string" ? characterOrOpener : null;
-    const focusTarget = typeof characterOrOpener === "string" ? opener : characterOrOpener;
+    const characterId = typeof target === "string" ? target : null;
+    const focusTarget = typeof target === "string" ? opener : target;
     campaign = id; query = ""; filter = "all"; startingOnlyMode = false; returnFocus = focusTarget ?? document.activeElement as HTMLElement | null;
     shell("Characters"); dialog.showModal();
     if (!options.castEditing()) { await openStartingOnly(); return; }
     workspace.open(campaign); await loadRoster();
     if (!dialog.open || campaign !== id || startingOnlyMode) return;
-    if (characterId) await openDetail(characterId);
+    if (characterId === "starting") await openStarting();
+    else if (characterId) await openDetail(characterId);
     if (!options.campaignPage && options.checkLock && dialog.open) lockPoll = setInterval(() => { void pollLock(); }, 2000);
   } };
   /** Story polls the lock while a section is open, so a generation that starts shows on the page at once. */

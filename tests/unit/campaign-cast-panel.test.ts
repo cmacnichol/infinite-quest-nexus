@@ -566,6 +566,55 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
+  it("open(\"starting\") opens the Starting Character's page", async () => {
+    const listed = api([person(MARA, "Mara"), starting()]);
+    const cast = setup(listed);
+    await cast.panel.open("starting");
+    await vi.waitFor(() => expect(cast.dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+    expect(listed.detail).toHaveBeenCalledWith("campaign", IVEN);
+    expect(cast.dialog.querySelector(".cast-sheet-roster")).not.toBeNull();
+    cast.panel.requestClose();
+    // Cast editing off, from the installation or from the cast list, goes through the Starting-only page.
+    for (const [castApi, options] of [[api([starting()]), { castEditing: () => false }], [api([starting(), person(MARA, "Mara")], {}, { castEditing: false }), {}]] as const) {
+      const off = setup(castApi, options);
+      await off.panel.open("starting");
+      await vi.waitFor(() => expect(off.dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+      expect(off.dialog.textContent).toContain("Character editing for other Cast members is turned off for this installation.");
+      expect(castApi.detail).not.toHaveBeenCalled();
+      off.panel.requestClose();
+    }
+    // The Starting Character is not in the loaded list: the page still opens from its profile.
+    const missing = api([person(MARA, "Mara")]);
+    const unlisted = setup(missing);
+    await unlisted.panel.open("starting");
+    await vi.waitFor(() => expect(unlisted.dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+    expect(missing.detail).not.toHaveBeenCalled();
+    expect(unlisted.dialog.textContent).not.toContain("Character editing for other Cast members is turned off for this installation.");
+    expect(unlisted.dialog.textContent).not.toMatch(/main character/iu);
+    unlisted.panel.requestClose();
+  });
+
+  it("dispose removes the dialog, the beforeunload listener and the lock poll", async () => {
+    vi.useFakeTimers();
+    const checkLock = vi.fn(async () => false);
+    const { panel, document, window, dialog, editSection, type } = setup(api([person(MARA, "Mara", { profile: { "story.role": "Guard" } })]), { checkLock });
+    await panel.open(MARA); await vi.advanceTimersByTimeAsync(0);
+    expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Mara");
+    editSection("Identity"); type("story.role", "Captain");
+    const unload = () => { const event = new window.Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; };
+    expect(unload()).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    const polled = checkLock.mock.calls.length;
+    expect(polled).toBeGreaterThan(0);
+    panel.dispose();
+    expect(document.querySelector("#campaignCastDialog")).toBeNull();
+    expect(dialog.textContent).not.toContain("Discard unsaved changes");
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(checkLock).toHaveBeenCalledTimes(polled);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(unload()).toBe(false);
+  });
+
   it("refreshes the Starting Character page after a profile save", async () => {
     let profile = profileOf("Iven", "Scout", 1);
     const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => { profile = { ...profileOf(body.name, "Scout", 2) }; return { campaignId: "campaign", name: body.name, profile: body.profile, revision: 2 }; });

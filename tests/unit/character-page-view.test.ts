@@ -38,10 +38,19 @@ describe("character page view", () => {
     // Each badge is its own list item, so assistive technology does not read "Started asPoint of view".
     expect(Array.from(header.querySelectorAll("ul.character-page-badges > li")).map(b => b.textContent)).toEqual(["Started as", "Point of view"]);
     expect(header.textContent).toContain("Guide");
-    expect(header.textContent).toContain("As of turn 7");
     expect(Array.from(root.querySelectorAll("section > h2")).map(h => h.textContent)).toEqual(["Appearance", "Story", "Identity", "Campaign stats", "Notes"]);
+  });
+
+  it("the page header shows the situation line", () => {
+    const situated = detail(); situated.character.profile = { "state.location": "The docks", "state.condition": "Wounded" };
+    const { root } = setup({ subject: startingSubject(profile(), situated) });
+    const header = root.querySelector("header")!;
+    expect(header.querySelector(".character-page-as-of")?.textContent).toBe("The docks · Wounded, as of turn 7");
+    expect(header.textContent).not.toMatch(/As of turn/u);
+    expect(setup().root.querySelector("header .character-page-as-of")?.textContent).toBe("Last seen turn 7");
     const before = setup({ subject: startingSubject(profile(), null) });
-    expect(before.root.querySelector("header")!.textContent).not.toContain("As of turn");
+    expect(before.root.querySelector("header .character-page-as-of")).toBeNull();
+    expect(before.root.querySelector("header")!.textContent).not.toMatch(/as of turn|Last seen/u);
   });
 
   it("one Edit per section; per-field Edit buttons are absent", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { characterProfileSchema, type CastDetail, type CastObservation } from "../../packages/contracts/src/index.js";
-import { buildCharacterPage } from "../../packages/client-core/src/characters/character-page.js";
+import { buildCharacterPage, situationLine } from "../../packages/client-core/src/characters/character-page.js";
 import { buildSubjectSheet } from "../../packages/client-core/src/characters/sheet.js";
 import type { CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
 import { startingSubject, type CampaignSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
@@ -85,5 +85,16 @@ describe("buildCharacterPage", () => {
     expect(actions(startingSubject(profile(), protagonist()))).toEqual([]);
     expect(actions(startingSubject(profile(), protagonist()), context({ pointOfViewCharacterId: otherId, startingCharacterCastWrites: true }))).toEqual([]);
     expect(buildCharacterPage(cast(), context({ generationActive: true })).actions.every((item) => item.visible && !item.enabled)).toBe(true);
+  });
+});
+
+describe("situationLine", () => {
+  it("situationLine joins location and condition with the turn", () => {
+    const at = (values: CastDetail["character"]["profile"]) => cast((c) => { c.lastObservedTurn = 7; c.profile = values; });
+    expect(situationLine(at({ "state.location": "The docks", "state.condition": "Wounded" }))).toBe("The docks · Wounded, as of turn 7");
+    expect(situationLine(at({ "state.location": "  ", "state.condition": " Wounded " }))).toBe("Wounded, as of turn 7");
+    expect(situationLine(at({}))).toBe("Last seen turn 7");
+    // A Starting Character before its cast record loads has no situation yet.
+    expect(situationLine(startingSubject(profile(), null))).toBeNull();
   });
 });
