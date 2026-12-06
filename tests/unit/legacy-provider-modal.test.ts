@@ -58,9 +58,8 @@ describe("legacy provider and authoring dismissal", () => {
   });
 
   it("preserves immediate campaign character profile persistence", () => {
-    expect(nexusSource).toContain("characterApi.campaigns.updateCharacterProfile(campaignId, payload)");
+    expect(nexusSource).toContain("saveProfile: (campaign, update) => characterApi.campaigns.updateCharacterProfile(campaign, update)");
     expect(nexusSource).toContain('method: "PUT"');
-    expect(nexusSource).toContain("await campaignCharacterController?.save(); return;");
   });
 
   it("sets the shared Save decision's rendered display state for each prompt owner", () => {

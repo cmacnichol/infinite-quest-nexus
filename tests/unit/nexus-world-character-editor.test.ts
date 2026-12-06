@@ -362,39 +362,4 @@ describe("Nexus world character editor", () => {
     byId("characterRole").dispatchEvent(new (worldEditor.ownerDocument.defaultView as unknown as { Event: typeof Event }).Event("input", { bubbles: true }));
     expect(warning.hidden).toBe(true);
   });
-
-  it("opens campaign mode in #characterDialog unchanged", async () => {
-    const { document } = parseHTML(html);
-    renderCharacterEditor(document.getElementById("characterDialog")!, null, {});
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLElement & { focus(): void }>;
-    elements.characterName!.focus = () => {};
-    const opened: unknown[] = [];
-    const bindings = {
-      elements, document, HTMLElement: document.defaultView!.HTMLElement, selectedCampaign: { id: "campaign" },
-      characterApi: { campaigns: { getCharacterProfile: async () => ({ name: "Mira", profile: {} }) }, generation: { syncStatus: async () => ({ pendingGeneration: null, generationRecovery: null }) } },
-      campaignProfileEditorRecord: (profile: unknown) => profile, setCampaignCharacterReviewLock: () => {},
-      createCampaignMainController: () => ({ setLocked: () => {} }),
-      mountMainCharacterWorkspace: (form: HTMLElement) => { opened.push(form.parentElement); return { refresh() {}, dispose() {} }; }, campaignCharacterPresentation: null,
-      campaignCharacterController: null, campaignCharacterLocked: false, campaignCharacterOpenEpoch: 0, campaignCharacterGenerationLocked: () => false,
-      campaignCharacterProfileRevision: 0, editingCharacterId: "", characterProfileOrganizationResult: null,
-      populateCharacterForm: () => {}, setCharacterStatus: () => {}, setCharacterModalControls: () => {},
-      openEditDialog: (dialog: unknown) => opened.push(dialog),
-      campaignMessage: (message: string) => { throw new Error(message); }
-    };
-    const source = nexusFunction("openCampaignCharacterDialog");
-    const campaignOpener = (worldCharacterEditor: unknown) => {
-      const scoped = { ...bindings, worldCharacterEditor };
-      return Function(...Object.keys(scoped), `${source}; return openCampaignCharacterDialog;`)(...Object.values(scoped));
-    };
-    // A profile fetch that resolves while the world editor is mounted does not open the campaign dialog.
-    await campaignOpener({})();
-    expect(opened).toEqual([]);
-    await campaignOpener(null)();
-    expect(opened).toEqual([elements.characterDialog, elements.characterDialog]);
-    expect(elements.characterUseLabel!.hidden).toBe(true);
-    expect(elements.characterDialog!.querySelector(".eyebrow")!.textContent).toBe("Campaign");
-    expect(document.querySelector("#worldCharacterCanStartAs")).toBeNull();
-    // Saving in campaign mode still goes through the campaign controller only.
-    expect(nexusFunction("saveCharacterFromModal")).toContain("if (!worldCharacterEditor) {\n    if (characterModalBusy || !elements.characterDialog.open) return false;\n    await campaignCharacterController?.save(); return;");
-  });
 });

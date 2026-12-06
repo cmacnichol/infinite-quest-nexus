@@ -1561,44 +1561,7 @@ describe("Nexus management UI contracts", () => {
     expect(elements.characterName!.value).toBe("Mira");
   });
 
-  it("hides campaign mechanics as a complete disclosure", async () => {
-    const { document } = parseHTML(managementHtml);
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLInputElement & HTMLDetailsElement>;
-    elements.characterName!.focus = () => {};
-    const { openCampaignCharacterDialog } = managementFunctions<{ openCampaignCharacterDialog: () => Promise<void> }>(["openCampaignCharacterDialog"], {
-      elements, document, HTMLElement: document.defaultView!.HTMLElement, selectedCampaign: { id: "campaign" }, characterApi: { campaigns: { getCharacterProfile: async () => ({ name: "Mira", profile: {} }) }, generation: { syncStatus: async () => ({ pendingGeneration: null, generationRecovery: null }) } },
-      campaignProfileEditorRecord: (profile: unknown) => profile, setCampaignCharacterReviewLock: () => {},
-      createCampaignMainController: () => ({ setLocked: () => {} }),
-      mountMainCharacterWorkspace: () => ({ refresh() {}, dispose() {} }), campaignCharacterPresentation: null,
-      campaignCharacterController: null, campaignCharacterLocked: false, campaignCharacterOpenEpoch: 0, campaignCharacterGenerationLocked: () => false,
-      campaignCharacterProfileRevision: 0, editingCharacterId: "", worldCharacterEditor: null,
-      characterProfileOrganizationResult: null,
-      populateCharacterForm: () => {}, setCharacterStatus: () => {}, setCharacterModalControls: () => {}, openEditDialog: () => {},
-      campaignMessage: (message: string) => { throw new Error(message); }
-    });
-    await openCampaignCharacterDialog();
-    expect(elements.characterMechanics!.classList.contains("hidden")).toBe(true);
-  });
-
-  it("campaign-mode character dialog hides the stats and Game trackers sections for a Storyteller campaign and saves them unchanged", async () => {
-    const { document } = parseHTML(managementHtml);
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLInputElement & HTMLDetailsElement>;
-    elements.characterName!.focus = () => {};
-    const { openCampaignCharacterDialog } = managementFunctions<{ openCampaignCharacterDialog: () => Promise<void> }>(["openCampaignCharacterDialog"], {
-      elements, document, HTMLElement: document.defaultView!.HTMLElement, selectedCampaign: { id: "campaign", turnControlStyle: "flexible_scene" }, characterApi: { campaigns: { getCharacterProfile: async () => ({ name: "Mira", profile: {}, rpgStats: [{ id: "resolve", name: "Resolve", value: 61, note: "" }], defaultTriggers: [{ id: "trust", name: "Trust", value: "wary", rules: "" }] }) }, generation: { syncStatus: async () => ({ pendingGeneration: null, generationRecovery: null }) } },
-      campaignProfileEditorRecord: (profile: unknown) => profile, setCampaignCharacterReviewLock: () => {},
-      createCampaignMainController: () => ({ setLocked: () => {} }),
-      mountMainCharacterWorkspace: () => ({ refresh() {}, dispose() {} }), campaignCharacterPresentation: null,
-      campaignCharacterController: null, campaignCharacterLocked: false, campaignCharacterOpenEpoch: 0, campaignCharacterGenerationLocked: () => false,
-      campaignCharacterProfileRevision: 0, editingCharacterId: "", worldCharacterEditor: null,
-      characterProfileOrganizationResult: null,
-      populateCharacterForm: () => {}, setCharacterStatus: () => {}, setCharacterModalControls: () => {}, openEditDialog: () => {},
-      campaignMessage: (message: string) => { throw new Error(message); }
-    });
-    await openCampaignCharacterDialog();
-    expect(elements.characterMechanics!.classList.contains("hidden")).toBe(true);
-    expect(elements.characterMechanicsFields!.classList.contains("hidden")).toBe(true);
-    // The campaign profile save is name + profile only, so stored stats and trackers are never sent and cannot be replaced.
+  it("the campaign profile save is name + profile only, so stored stats and Game trackers are never sent and cannot be replaced", () => {
     expect(campaignCharacterProfileUpdateSchema.safeParse({ name: "Mira", profile: {}, expectedRevision: 1, rpgStats: [], defaultTriggers: [] }).success).toBe(false);
     expect(Object.keys(campaignCharacterProfileUpdateSchema.parse({ name: "Mira", profile: {}, expectedRevision: 1 })).sort())
       .toEqual(["editSource", "expectedRevision", "name", "profile"]);
@@ -2916,73 +2879,12 @@ it("renders descriptor groups in World order and remounts without duplicate inpu
     updateWorldCharacterDuplicateWarning();
     expect(elements.characterDuplicateWarning!.classList.contains("hidden")).toBe(true);
   });
-it("locks an open campaign editor when generation begins or status cannot be read", async () => {
-  const locks: boolean[] = [];
-  const notices: string[] = [];
-  const controller = { setLocked: (locked: boolean) => locks.push(locked) };
-  const bindings = {
-    characterModalBusy: false, characterApi: { generation: { syncStatus: async () => ({ pendingGeneration: { id: "job" }, generationRecovery: null }) } },
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, campaignCharacterLockEpoch: 0, campaignCharacterGenerationLocked: (status: { pendingGeneration: unknown; generationRecovery: unknown }) => Boolean(status.pendingGeneration || status.generationRecovery), elements: { characterDialog: { open: true } }, campaignCharacterLocked: false,
-    setCharacterStatus: (message: string) => notices.push(message), setCampaignCharacterReviewLock: () => {}
-  };
-  const { refreshCampaignCharacterLock } = managementFunctions<{ refreshCampaignCharacterLock: (id: string, controller: object) => Promise<void> }>(["refreshCampaignCharacterLock"], bindings);
-  await refreshCampaignCharacterLock("campaign", controller);
-  expect(locks).toEqual([true]);
-  expect(notices[0]).toMatch(/resolve generation/i);
-  bindings.characterApi.generation.syncStatus = async () => { throw new Error("offline"); };
-  await refreshCampaignCharacterLock("campaign", controller);
-  expect(locks).toEqual([true, true]);
-  expect(notices[1]).toMatch(/offline/);
-});
-it("ignores stale generation responses and unlocks after recovery resolves", async () => {
-  const locks: boolean[] = [];
-  const pending: Array<(status: object) => void> = [];
-  const controller = { setLocked: (locked: boolean) => locks.push(locked) };
-  const bindings = {
-    characterModalBusy: false, characterApi: { generation: { syncStatus: () => new Promise<object>((resolve) => pending.push(resolve)) } },
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, campaignCharacterLockEpoch: 0,
-    campaignCharacterGenerationLocked: (status: { pendingGeneration?: unknown; generationRecovery?: { status: string } }) => Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable"),
-    elements: { characterDialog: { open: true } }, campaignCharacterLocked: true, setCharacterStatus: () => {}, setCampaignCharacterReviewLock: () => {}
-  };
-  const { refreshCampaignCharacterLock } = managementFunctions<{ refreshCampaignCharacterLock: (id: string, controller: object) => Promise<void> }>(["refreshCampaignCharacterLock"], bindings);
-  const first = refreshCampaignCharacterLock("campaign", controller);
-  const second = refreshCampaignCharacterLock("campaign", controller);
-  pending[1]!({ pendingGeneration: null, generationRecovery: { status: "failed" } });
-  await second;
-  pending[0]!({ pendingGeneration: { id: "old" }, generationRecovery: null });
-  await first;
-  expect(locks).toEqual([false]);
-  const staleCampaign = refreshCampaignCharacterLock("campaign", controller);
-  bindings.selectedCampaign.id = "other";
-  pending[2]!({ pendingGeneration: { id: "job" }, generationRecovery: null });
-  await staleCampaign;
-  expect(locks).toEqual([false]);
-});
 it("locks only pending or recoverable generation", () => {
   const { campaignCharacterGenerationLocked } = managementFunctions<{ campaignCharacterGenerationLocked: (status: object) => boolean }>(["campaignCharacterGenerationLocked"], {});
   expect(campaignCharacterGenerationLocked({ pendingGeneration: {}, generationRecovery: null })).toBe(true);
   expect(campaignCharacterGenerationLocked({ pendingGeneration: null, generationRecovery: { status: "recoverable" } })).toBe(true);
   expect(campaignCharacterGenerationLocked({ pendingGeneration: null, generationRecovery: { status: "failed" } })).toBe(false);
   expect(campaignCharacterGenerationLocked({ pendingGeneration: null, generationRecovery: null })).toBe(false);
-});
-it("keeps organized campaign proposals unavailable while generation is locked or status fails", async () => {
-  const apply = { disabled: false, title: "" };
-  const controller = { saving: false, draft: { conflict: false }, setLocked: vi.fn() };
-  const bindings = {
-    characterModalBusy: false, worldCharacterEditor: null, campaignCharacterLocked: false, campaignCharacterLockEpoch: 0,
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" },
-    characterApi: { generation: { syncStatus: async () => ({ pendingGeneration: { id: "job" }, generationRecovery: null }) } },
-    campaignCharacterGenerationLocked: (status: { pendingGeneration: unknown }) => Boolean(status.pendingGeneration),
-    elements: { characterDialog: { open: true }, applyCharacterProfileReview: apply }, setCharacterStatus: vi.fn()
-  };
-  const { setCampaignCharacterReviewLock, refreshCampaignCharacterLock } = managementFunctions<{
-    setCampaignCharacterReviewLock: () => void; refreshCampaignCharacterLock: (id: string, controller: object) => Promise<void>
-  }>(["setCampaignCharacterReviewLock", "refreshCampaignCharacterLock"], bindings);
-  // The extraction harness binds helper names separately, as production does through module scope.
-  Object.assign(bindings, { setCampaignCharacterReviewLock });
-  await refreshCampaignCharacterLock("campaign", controller);
-  expect(apply.disabled).toBe(true);
-  expect(controller.setLocked).toHaveBeenCalledWith(true);
 });
 it("leaves campaign characters to the Characters workspace: the dialog's organizer does nothing outside the world editor", async () => {
   const organize = vi.fn(), controls = vi.fn();

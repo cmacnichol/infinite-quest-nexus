@@ -4114,16 +4114,12 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
     expect(storyScript).toContain('const btnDoneWorldSetup = $("btnDoneWorldSetup");');
   });
 
-  it("edits the campaign character profile through the revision-checked typed client path", () => {
-    expect(storyHtml).toContain('id="btnOpenEditCharacterProfile" type="button"');
-    expect(storyHtml).toContain('id="editCharacterProfileDialog"');
-    expect(storyHtml).toContain('id="editCharacterProfileFields"');
-    expect(storyHtml).toContain('id="btnSaveEditCharacterProfile"');
-    expect(storyScript).toContain('async function openEditCharacterProfile(onClose = null)');
-    expect(storyScript).toContain('apiClient.campaigns.getCharacterProfile(campaignId)');
-    expect(storyScript).toContain('apiClient.campaigns.updateCharacterProfile(campaignId, payload)');
-    expect(storyScript).toContain('isLocked: characterProfileGenerationLocked');
-    expect(storyScript).toContain('const editCharacterProfileLocked = characterProfileGenerationLocked()');
+  it("edits the campaign character profile in the Characters workspace through the revision-checked typed client path", () => {
+    expect(storyHtml).toContain('<button id="btnOpenCast" class="small ghost" type="button" title="Find and edit the people in this story">Characters</button>');
+    expect(storyHtml).not.toContain('id="editCharacterProfileDialog"');
+    expect(storyScript).toContain('loadProfile: async (campaign) => characterPageProfile(await apiClient.campaigns.getCharacterProfile(campaign))');
+    expect(storyScript).toContain('const saved = await apiClient.campaigns.updateCharacterProfile(campaign, update);');
+    expect(storyScript).toContain('generationActive: () => characterProfileGenerationLocked()');
   });
 
   it("uses the shared slim navigation with dashboard and story first, grouped utilities, and the themed brand mark", () => {

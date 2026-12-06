@@ -864,4 +864,3 @@ dialog.getting-started-dialog { width: min(680px, calc(100vw - 28px)); }
 .cast-unsaved-confirm button { margin: .25rem; }
 
 .character-field-error { color: var(--danger, #ffa8a8); margin: .25rem 0 .75rem; }
-.campaign-character-feedback button { margin: .25rem .5rem .25rem 0; }
