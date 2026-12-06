@@ -29,7 +29,8 @@ export const kinshipNouns = ["father", "mother", "parent", "brother", "sister", 
 const irregularPlurals: Record<string, string> = { man: "men", woman: "women", child: "children", person: "people", wife: "wives", boss: "bosses" };
 const pluralOf = (noun: string) => irregularPlurals[noun] ?? `${noun}s`;
 const roleOrKinship = new Set([...roleNouns, ...kinshipNouns]);
-const headNouns = new Set([...roleOrKinship, ...[...roleOrKinship].map(pluralOf), "persons"]);
+const groupWords = ["crowd", "people", "guards", "villagers", "everyone", "someone"];
+const headNouns = new Set([...roleOrKinship, ...[...roleOrKinship].map(pluralOf), "persons", ...groupWords]);
 const kinshipWords = new Set([...kinshipNouns, ...kinshipNouns.map(pluralOf)]);
 const pronouns = new Set(["i", "me", "my", "mine", "myself", "you", "your", "yours", "yourself", "he", "him", "his", "himself", "she", "her",
   "hers", "herself", "it", "its", "itself", "we", "us", "our", "ours", "ourselves", "they", "them", "their", "theirs", "themselves", "one"]);
@@ -57,6 +58,21 @@ export function hasToken(names: readonly string[], token: string): boolean {
     || word.split(/[^\p{L}\p{N}\p{M}]+/u).some(piece => piece !== "" && normalizeEntityTerm(piece) === token)));
 }
 
+const singleWord = (form: string) => { const words = tokens(form); return words.length === 1 ? words[0]! : null; };
+/** One word, so as an alias it is no stronger than a name part. */
+export const isSingleWord = (form: string) => singleWord(form) !== null;
+
+/** The form is one word that another identity or world entity also has in a name. A world entity this character represents does not count. */
+export function isWordOfAnotherName(form: string, characterId: string, cast: readonly NamedIdentity[], world: readonly WorldName[]): boolean {
+  const word = singleWord(form);
+  return word !== null && [...cast, ...world].some(other => other.characterId !== characterId && hasToken(other.names, normalizeEntityTerm(word)));
+}
+
+/** "father" or "courier": narration writes it in any case. A nickname ("Fox") or a part of the person's own name is a name. */
+export function isOrdinaryWordAlias(alias: string, ownName: string): boolean {
+  return (!capitalised(alias) || headNouns.has(lower(alias))) && !nameParts(ownName).some(part => normalizeEntityTerm(part) === normalizeEntityTerm(alias));
+}
+
 /** A single narration token matched to a first or last name part. Uniqueness is stricter than matching. */
 export function matchPartialName(form: string, cast: readonly NamedIdentity[], world: readonly WorldName[]): PartialNameMatch {
   const words = form.trim().split(/\s+/u);
@@ -79,8 +95,8 @@ export function matchPartialName(form: string, cast: readonly NamedIdentity[], w
 // What may join two words of one name: spaces or one line break (a blank line separates), a hyphen, lowercase particles, a quoted nickname.
 const gap = "(?:[^\\S\\r\\n]+|[^\\S\\r\\n]*(?:\\r\\n|\\r|\\n)[^\\S\\r\\n]*)";
 const hyphen = "[-\\u2010\\u2011]";
-// In a nickname, a ' before a letter is an apostrophe and any other closes it. One reading per text keeps long runs of quoted words fast.
-const between = `(?:(?:von|van|de|del|della|der|den|di|da|du|la|le|bin|ibn|al)(?:${gap}|${hyphen})|["“‘'](?:[^"'“”‘’.,!?;:\\r\\n]|'(?=\\p{L})){1,40}["”’']${gap})*`;
+// In a nickname, a ' before a letter or digit is an apostrophe and any other closes it. One reading per text keeps long runs of quoted words fast.
+const between = `(?:(?:von|van|de|del|della|der|den|di|da|du|la|le|bin|ibn|al)(?:${gap}|${hyphen})|["“‘'](?:[^"'“”‘’.,!?;:\\r\\n]|'(?=[\\p{L}\\p{N}])){1,40}["”’']${gap})*`;
 const wordBefore = new RegExp(`(\\p{L}[\\p{L}\\p{N}\\p{M}'’\\u2010\\u2011-]*)(?:(\\.)${gap}?|${gap})${between}$`, "u");
 const nameAfter = new RegExp(`^(?:${gap}|${hyphen})${between}\\p{Lu}`, "u");
 /** "Smith-" or "O'" directly before the word. */
@@ -126,24 +142,33 @@ export function partInOtherName(text: string, part: string, ownNames: readonly s
   });
 }
 
+const possessiveBefore = /(?<![\p{L}\p{N}\p{M}])(\p{L}[\p{L}\p{N}\p{M}\u2010\u2011-]*)(?:['’]s|(?<=s)['’])\s+(?:\p{Ll}+\s+){0,2}$/iu;
+/** A lower-case word that is somebody's relative ("Mara's old father") or a title ("father Corin"). "Where's father" is neither. */
+function ordinaryWordOfSomeoneElse(text: string, start: number, end: number): boolean {
+  const owner = possessiveBefore.exec(textBefore(text, start))?.[1];
+  return nameAfter.test(text.slice(end)) || owner !== undefined && !sentenceOpeners.has(lower(owner)) && !pronouns.has(lower(owner));
+}
+
 /**
  * True when the part appears, never beside another capitalised word, and (for common words) somewhere other than sentence start.
  * A range limits which occurrences count; the text around it still supplies the neighbouring words.
+ * An ordinary word ("father") counts in any case, also at sentence start.
  */
-export function partStandsAlone(text: string, part: string, from = 0, to = text.length): boolean {
+export function partStandsAlone(text: string, part: string, from = 0, to = text.length, ordinaryWord = false): boolean {
   if (!part) return false;
   let found = false, sentenceMedial = false;
   for (const match of text.matchAll(wordRegExp(part))) {
     const start = match.index, end = start + match[0].length;
-    if (start < from || end > to || !capitalised(match[0])) continue;
+    const name = capitalised(match[0]);
+    if (start < from || end > to || !name && !ordinaryWord) continue;
     found = true;
-    if (besideCapitalisedWord(text, start, end)) return false;
+    if (name ? besideCapitalisedWord(text, start, end) : ordinaryWordOfSomeoneElse(text, start, end)) return false;
     if (!sentenceInitial(text, start)) sentenceMedial = true;
   }
-  return found && (sentenceMedial || !commonWordNames.has(lower(part)));
+  return found && (ordinaryWord || sentenceMedial || !commonWordNames.has(lower(part)));
 }
 
-/** Role nouns, kinship and relational phrases ("your father", "the old innkeeper", "Mara's brother"). */
+/** Role nouns, groups, kinship and relational phrases ("the villagers", "your father", "the old innkeeper", "Mara's brother"). */
 export function isGenericPersonPhrase(phrase: string): boolean {
   const words = phrase.trim().split(/\s+/u).filter(Boolean);
   if (words.length === 0) return false;
@@ -159,6 +184,12 @@ export function isGenericPersonPhrase(phrase: string): boolean {
   return modifiers.length <= 2 && modifiers.every(word => /^\p{Ll}/u.test(word)) && headNouns.has(head) && (index === 1 || modifiers.length > 0);
 }
 
+/** "The Villagers" or "some guards", in any case. A capital may make it a name, so it is weaker than a generic phrase. */
+export function isGroupPhrase(phrase: string): boolean {
+  const words = phrase.trim().split(/\s+/u).map(lower);
+  return groupWords.includes(words.slice(words.length > 1 && determiners.has(words[0]!) ? 1 : 0).join(" "));
+}
+
 export function isPronounForm(form: string): boolean {
   return pronouns.has(normalizeEntityTerm(form));
 }
@@ -169,10 +200,10 @@ export function isBlockedByNonCharacterRule(form: string, rules: readonly string
   return rules.some(rule => normalizeNonCharacterPhrase(rule) === key) && !knownNames.some(name => normalizeNonCharacterPhrase(name) === key);
 }
 
-/** A form worth offering as an alias: not a pronoun and not any other identity's or world entity's name. */
+/** A form worth offering as an alias: not a pronoun, not any other identity's or world entity's name, and not one word of such a name. */
 export function isTeachableForm(form: string, characterId: string, cast: readonly NamedIdentity[], world: readonly WorldName[]): boolean {
   const key = normalizeEntityTerm(form);
-  if (!key || isPronounForm(form)) return false;
+  if (!key || isPronounForm(form) || isWordOfAnotherName(form, characterId, cast, world)) return false;
   const taken = (names: readonly string[]) => names.some(name => normalizeEntityTerm(name) === key);
   return !cast.some(identity => identity.characterId !== characterId && taken(identity.names))
     && !world.some(entity => entity.characterId !== characterId && taken(entity.names));
@@ -182,18 +213,22 @@ const suggestionRank = { exact_name: 0, learned_alias: 1, proposed: 2, name_part
 
 /**
  * Who a form under review probably is. Ignored and removed characters are never targets, but with world names they still
- * make a name ambiguous, and an ambiguous form gets no answer.
+ * make a name ambiguous, and an ambiguous form gets no answer. A passage whose match was undone gets none either, and the
+ * character it was undone from is no target: accepting every suggestion must not redo an undo.
  */
-export function suggestCastIdentity(input: { form: string; proposedCharacterId: string | null; cast: readonly SuggestibleIdentity[]; world: readonly WorldName[] }): CastIdentitySuggestion {
+export function suggestCastIdentity({ undone, ...input }: { form: string; proposedCharacterId: string | null; cast: readonly SuggestibleIdentity[]; world: readonly WorldName[];
+  undone?: { characterId: string | undefined } | undefined }): CastIdentitySuggestion {
   const key = normalizeEntityTerm(input.form), named = (names: readonly string[] = []) => names.some(name => normalizeEntityTerm(name) === key);
-  const part = matchPartialName(input.form, input.cast.map(({ characterId, names, learnedAliases = [] }) => ({ characterId, names: [...names, ...learnedAliases] })), input.world);
+  const everyName = input.cast.map(({ characterId, names, learnedAliases = [] }) => ({ characterId, names: [...names, ...learnedAliases] }));
+  const part = matchPartialName(input.form, everyName, input.world);
   const partOf = part.kind === "unique" ? [part.characterId] : part.kind === "ambiguous" ? part.characterIds : [];
   const matches = input.cast.flatMap(({ characterId, names, learnedAliases, ignored, removed }) => {
     const reason = named(names) ? "exact_name" as const : named(learnedAliases) ? "learned_alias" as const
       : characterId === input.proposedCharacterId ? "proposed" as const : partOf.includes(characterId) ? "name_part" as const : null;
     return reason ? [{ characterId, reason, eligible: !ignored && !removed }] : [];
   }).sort((a, b) => suggestionRank[a.reason] - suggestionRank[b.reason] || (a.characterId < b.characterId ? -1 : 1));
-  const targets = matches.filter(match => match.eligible).slice(0, 3).map(({ characterId, reason }) => ({ characterId, reason }));
+  const targets = matches.filter(match => match.eligible && (!undone || match.characterId !== undone.characterId)).slice(0, 3).map(({ characterId, reason }) => ({ characterId, reason }));
+  if (undone) return { answer: null, targets };
   const [best, next] = matches;
   if (!best) {
     const namesakes = input.world.filter(entity => named(entity.names)), namesakeIds = new Set(namesakes.map(entity => entity.entityId));
@@ -206,8 +241,9 @@ export function suggestCastIdentity(input: { form: string; proposedCharacterId: 
     return { answer: generic && !namesakes.length ? "not_a_character" : "new_character", targets };
   }
   const worldNamesake = input.world.some(entity => entity.characterId !== best.characterId && named(entity.names));
-  // A full name or taught form outweighs a shared name part; the proposed character does not.
-  const sharedPart = suggestionRank[best.reason] >= suggestionRank.proposed && (part.kind === "ambiguous" || partOf.some(id => id !== best.characterId));
+  // A full name or taught phrase outweighs a shared name part; one taught word and the proposed character do not.
+  const sharedPart = best.reason === "learned_alias" ? isWordOfAnotherName(input.form, best.characterId, everyName, input.world)
+    : suggestionRank[best.reason] >= suggestionRank.proposed && (part.kind === "ambiguous" || partOf.some(id => id !== best.characterId));
   return { answer: best.eligible && next?.reason !== best.reason && !worldNamesake && !sharedPart ? "same_as" : null, targets };
 }
 

@@ -6,7 +6,7 @@ import { estimateTokens, sha256, stableStringify } from "./text.js";
 import { projectCastFictionText } from "./character-fiction-authority.js";
 import { validateCastFiction } from "./campaign-cast.js";
 import { normalizeEntityTerm } from "./entity-references.js";
-import { hasToken, isBlockedByNonCharacterRule, isGenericPersonPhrase, matchPartialName, nameParts, partInOtherName, partStandsAlone, type NamedIdentity, type WorldName } from "./campaign-cast-name-matching.js";
+import { hasToken, isBlockedByNonCharacterRule, isGenericPersonPhrase, isGroupPhrase, isOrdinaryWordAlias, isPronounForm, isSingleWord, isWordOfAnotherName, matchPartialName, nameParts, partInOtherName, partStandsAlone, type NamedIdentity, type WorldName } from "./campaign-cast-name-matching.js";
 
 export type CastDiscoveryWorldIdentity = CastDiscoveryIdentitySnapshot["worldCharacters"][number];
 
@@ -229,10 +229,10 @@ function secondPersonNarration(paragraph: string | undefined, quote: string) {
 }
 
 /** Every occurrence of the quote must hold the name part alone in its paragraph, so a clipped quote cannot hide "Elena" from "Elena Vane". */
-function quoteHoldsPartAlone(paragraph: string, quote: string, part: string) {
-  if (!partStandsAlone(quote, part)) return false;
+function quoteHoldsPartAlone(paragraph: string, quote: string, part: string, ordinaryWord = false) {
+  if (!partStandsAlone(quote, part, 0, quote.length, ordinaryWord)) return false;
   for (let start = paragraph.indexOf(quote); start >= 0; start = paragraph.indexOf(quote, start + 1)) {
-    if (!partStandsAlone(paragraph, part, start, start + quote.length)) return false;
+    if (!partStandsAlone(paragraph, part, start, start + quote.length, ordinaryWord)) return false;
   }
   return true;
 }
@@ -353,8 +353,11 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     if (candidate.identityEvidence.some((evidence) => prospective.test(paragraphs.get(evidence.paragraphId)!))) { hold("non_actual_identity"); continue; }
     // confident_v3: with no exact match, a single word can be the first or last name of exactly one person.
     const partial = confident && matches.length === 0 && !secondPersonIdentity ? matchPartialName(candidate.name, castIdentities, worldIdentities) : { kind: "none" as const };
-    if (/^(?:crowd|people|guards|villagers|everyone|someone|a person)$/iu.test(candidate.name)) { hold("insufficient_identity"); continue; }
-    const partialAccepted = partial.kind === "unique" && partial.characterId === candidate.existingCharacterId && !known.get(partial.characterId)!.removed
+    // The older policies know a group only as the bare word. confident_v3 also reads an article, and never creates "She".
+    if (/^(?:crowd|people|guards|villagers|everyone|someone|a person)$/iu.test(candidate.name)
+      || confident && unmatched && (isGroupPhrase(candidate.name) || isPronounForm(candidate.name))) { hold("insufficient_identity"); continue; }
+    if (confident && !secondPersonIdentity && candidate.existingCharacterId && known.get(candidate.existingCharacterId)!.removed) { hold("identity_needs_review"); continue; }
+    const partialAccepted = partial.kind === "unique" && partial.characterId === candidate.existingCharacterId
       && candidate.aliases.every((alias) => {
         const linked = matchPartialName(alias, castIdentities, worldIdentities);
         return linked.kind === "none" || linked.kind === "unique" && linked.characterId === partial.characterId;
@@ -366,6 +369,16 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
       && !source.paragraphs.some((paragraph) => partInOtherName(paragraph.text, candidate.name,
         castIdentities.find((identity) => identity.characterId === partial.characterId)!.names));
     if (partial.kind !== "none" && !partialAccepted) { hold("identity_needs_review"); continue; }
+    // confident_v3: a match that rests only on Learned aliases of one word is as weak as a name part, whoever else came to share the word since.
+    const taughtTo = confident && !secondPersonIdentity && matches.length === 1 ? input.knownCharacters.find((person) => person.id === matches[0]!.id)! : undefined;
+    const taught = taughtTo && !castCandidateHasName(candidate, [taughtTo.name, ...taughtTo.aliases, ...historicalNamesOf(taughtTo.id)])
+      ? (taughtTo.learnedAliases ?? []).map((entry) => entry.alias).filter((alias) => castCandidateHasName(candidate, [alias])) : [];
+    if (taughtTo && taught.every(isSingleWord) && taught.some((word) => {
+      const ownNames = castIdentities.find((identity) => identity.characterId === taughtTo.id)!.names.filter((name) => normalizeEntityTerm(name) !== normalizeEntityTerm(word));
+      return isWordOfAnotherName(word, taughtTo.id, castIdentities, worldIdentities)
+        || source.paragraphs.some((paragraph) => partInOtherName(paragraph.text, word, ownNames))
+        || !candidate.identityEvidence.every((evidence) => quoteHoldsPartAlone(paragraphs.get(evidence.paragraphId)!, evidence.quote, word, isOrdinaryWordAlias(word, taughtTo.name)));
+    })) { hold("identity_needs_review"); continue; }
     if (!explicitIdentity && (matches.length > 1 || matches.length === 1 && candidate.existingCharacterId !== matches[0]!.id
       || candidate.existingCharacterId && !secondPersonIdentity && !partialAccepted && !matches.some((person) => person.id === candidate.existingCharacterId))) { hold("identity_needs_review"); continue; }
     const corroborates = (person: { name: string; aliases: string[] }, hints: string[]) =>

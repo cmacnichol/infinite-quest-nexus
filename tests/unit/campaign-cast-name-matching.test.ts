@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBlockedByNonCharacterRule, isGenericPersonPhrase, isPronounForm, isTeachableForm, matchedForm, matchPartialName, nameParts, partInOtherName, partStandsAlone, suggestCastIdentity }
+import { isBlockedByNonCharacterRule, isGenericPersonPhrase, isOrdinaryWordAlias, isPronounForm, isTeachableForm, matchedForm, matchPartialName, nameParts, partInOtherName, partStandsAlone, suggestCastIdentity }
   from "../../packages/domain/src/campaign-cast-name-matching.js";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -28,8 +28,8 @@ describe("campaign cast name matching", () => {
     expect(nameParts("Aldous Guard")).toEqual(["Aldous"]);
     expect(nameParts("Dr Aldous")).toEqual([]);
   });
-  it.each(["your father", "the manager", "a guard", "the old innkeeper", "Mara's brother", "Father", "Mum", "some guards", "the women", "A guard"])("%s is generic", p => expect(isGenericPersonPhrase(p)).toBe(true));
-  it.each(["Smith", "Hunter", "Father Aldous", "the Hunter", "the Black Knight", "Aldous", "the", "his"])("%s is a name", p => expect(isGenericPersonPhrase(p)).toBe(false));
+  it.each(["your father", "the manager", "a guard", "the old innkeeper", "Mara's brother", "Father", "Mum", "some guards", "the women", "A guard", "villagers", "the villagers", "The angry crowd", "everyone"])("%s is generic", p => expect(isGenericPersonPhrase(p)).toBe(true));
+  it.each(["Smith", "Hunter", "Father Aldous", "the Hunter", "the Black Knight", "Aldous", "the", "his", "The Villagers"])("%s is a name", p => expect(isGenericPersonPhrase(p)).toBe(false));
   it("checks that a part stands alone", () => {
     expect(partStandsAlone("Then Vane nodded.", "Vane")).toBe(true);
     expect(partStandsAlone("He saw Elena Vane nod.", "Vane")).toBe(false);
@@ -67,7 +67,7 @@ describe("campaign cast name matching", () => {
   it("treats hyphens, initials, particles, nicknames and one line break as part of a longer name", () => {
     for (const text of ["Smith-Vane nodded.", "Elena Smith-Vane nodded.", "Vane-Marsh nodded.", "O'Vane nodded.", "Smith\u2011Vane nodded.", "Vane\u2010Marsh nodded.", "Then al\u2011Rashid Vane nodded.", "E. Vane nodded.", "J.R. Vane nodded.", "E.Vane nodded.",
       "Elena von Vane nodded.", "Elena de la Vane nodded.", "Elena al-Vane nodded.", "Vane de Marsh nodded.", "Then al-Rashid Vane nodded.",
-      "Elena “Fox” Vane nodded.", 'Elena "Fox" Vane nodded.', "Elena 'Fox' Vane nodded.", "Vane “Fox” Marsh nodded.",
+      "Elena “Fox” Vane nodded.", 'Elena "Fox" Vane nodded.', "Elena 'Fox' Vane nodded.", "Vane “Fox” Marsh nodded.", "Elena 'Agent '47' Vane nodded.", "Elena “Agent '47” Vane nodded.", "Vane 'Agent '47' Marsh nodded.",
       "Elena\nVane nodded.", "Elena\r\nVane nodded.", "Vane\nMarsh nodded.", "Young Vane nodded.", "Old Vane nodded."]) {
       expect(partInOtherName(text, "Vane", ["Aldous Vane"]), text).toBe(true);
       expect(partStandsAlone(text, "Vane"), text).toBe(false);
@@ -118,9 +118,9 @@ ${" ".repeat(150)}`, `Elena ${"de la ".repeat(60)}`,
 `]) expect(partStandsAlone(`${before}Vane nod.`, "Vane"), before.slice(0, 20)).toBe(true);
   });
   it("stays fast on a long run of quoted words beside a part", () => {
-    for (const run of ["'a' ", "' ' ", "'a 'b' ", "“a' 'a” "]) {
+    for (const run of ["'a' ", "' ' ", "'a 'b' ", "“a' 'a” ", "'a '4' ", "'4' "]) {
       expect(partStandsAlone(`Then Vane ${run.repeat(2_000)}- nodded.`, "Vane"), run).toBe(true);
-      partStandsAlone(`He saw ${run.repeat(2_000)}-Vane nod.`, "Vane");
+      expect(partStandsAlone(`He saw ${run.repeat(2_000)}-Vane nod.`, "Vane"), run).toBe(true);
     }
     expect(partStandsAlone("Elena “the King's Fox” Vane nodded.", "Vane")).toBe(false);
   }, 60_000);
@@ -135,6 +135,29 @@ ${" ".repeat(150)}`, `Elena ${"de la ".repeat(60)}`,
     expect(isTeachableForm("Mara Venn", A, cast, [])).toBe(false);
     expect(isTeachableForm("Corin Vane", A, cast, [{ entityId: "w1", names: ["Corin Vane"] }])).toBe(false);
     expect(isTeachableForm("your father", A, cast, [])).toBe(true);
+  });
+  it("does not teach one word that somebody else's name holds", () => {
+    const elena = { characterId: C, names: ["Elena Vane", "the Red Fox"] };
+    expect(isTeachableForm("Vane", A, cast, [])).toBe(true);
+    for (const form of ["Vane", "vane", "Fox"]) expect(isTeachableForm(form, A, [...cast, elena], []), form).toBe(false);
+    expect(isTeachableForm("Vane", A, [...cast, { characterId: C, names: ["Elena Marsh", "Smith-Vane"] }], [])).toBe(false);
+    expect(isTeachableForm("Vane", A, cast, [{ entityId: "w1", names: ["Corin Vane"] }])).toBe(false);
+    expect(isTeachableForm("Vane", A, cast, [{ entityId: "w1", names: ["Corin Vane"], characterId: B }])).toBe(false);
+    // The character's own world entry is not somebody else.
+    expect(isTeachableForm("Vane", A, cast, [{ entityId: "w1", names: ["Aldous Vane"], characterId: A }])).toBe(true);
+    expect(isTeachableForm("the Grey Vane", A, [...cast, elena], [])).toBe(true);
+  });
+  it("tells a name from an ordinary word by its spelling, its meaning and the person's own name", () => {
+    for (const alias of ["father", "Father", "courier", "Captain"]) expect(isOrdinaryWordAlias(alias, "Aldous Vane"), alias).toBe(true);
+    for (const alias of ["Fox", "Vane", "vane"]) expect(isOrdinaryWordAlias(alias, "Aldous Vane"), alias).toBe(false);
+  });
+  it("lets an ordinary word stand alone in any case, but not as somebody's relative or title", () => {
+    const alone = (text: string, word = "father") => partStandsAlone(text, word, 0, text.length, true);
+    for (const text of ["Her father nodded.", "Then father left.", "Father nodded.", "She told her father. Mara left.", "“Where's father?” she asked."]) expect(alone(text), text).toBe(true);
+    for (const text of ["Mara's father nodded.", "Mara’s old father nodded.", "James' father nodded.", "The guard's father nodded.", "Then father Corin nodded.", "Father Corin nodded.", "Nobody nodded."]) {
+      expect(alone(text), text).toBe(false);
+    }
+    expect(partStandsAlone("Her father nodded.", "father")).toBe(false);
   });
   it("finds the matched form", () => {
     expect(matchedForm("Vane nodded.", ["Aldous Vane"])).toBe("Vane");
@@ -161,6 +184,27 @@ describe("cast identity suggestions", () => {
     expect(suggest("He", [aldous, mara], { proposed: A }).answer).toBe("same_as");
     // An alias the author wrote counts as a name even after it was also taught.
     expect(suggest("the fox", [person(A, "Aldous Vane", { aliases: ["the fox"], learnedAliases: ["the fox"] })]).targets).toEqual([{ characterId: A, reason: "exact_name" }]);
+  });
+  it("does not choose a person by a taught word that somebody else's name holds", () => {
+    const taught = person(A, "Aldous Vane", { learnedAliases: ["Vane", "Fox"] });
+    const target = { answer: null, targets: [{ characterId: A, reason: "learned_alias" }] };
+    expect(suggest("Vane", [taught, mara]).answer).toBe("same_as");
+    expect(suggest("Vane", [taught, elena])).toEqual({ ...target, targets: [...target.targets, { characterId: C, reason: "name_part" }] });
+    expect(suggest("Vane", [taught], { world: [{ entityId: "w1", names: ["Corin Vane"] }] })).toEqual(target);
+    expect(suggest("Fox", [taught, person(C, "Elena Marsh", { aliases: ["the Red Fox"] })])).toEqual(target);
+  });
+  it("never answers for an undone match and never offers the person it was undone from", () => {
+    const undone = (form: string, people: ReturnType<typeof person>[], characterId?: string) =>
+      suggestCastIdentity({ form, proposedCharacterId: null, cast: people, world: [], undone: { characterId } });
+    expect(undone("Aldous Vane", [aldous, mara], A)).toEqual({ answer: null, targets: [] });
+    expect(undone("your father", [aldous, mara], A)).toEqual({ answer: null, targets: [] });
+    expect(undone("Vane", [aldous, elena], A)).toEqual({ answer: null, targets: [{ characterId: C, reason: "name_part" }] });
+    expect(undone("Corin", [aldous, mara], A)).toEqual({ answer: null, targets: [] });
+    expect(undone("the manager", [aldous, mara], A)).toEqual({ answer: null, targets: [] });
+    // The other namesakes fill the three places.
+    const fourth = A.replaceAll("a", "d");
+    expect(undone("Mara", [fourth, C, B, A].map(id => person(id, "Mara")), A).targets.map(target => target.characterId)).toEqual([B, C, fourth]);
+    expect(undone("Mara Venn", [mara])).toEqual({ answer: null, targets: [{ characterId: B, reason: "exact_name" }] });
   });
   it("offers every namesake without choosing one", () => {
     expect(suggest("Mara", [person(B, "Mara"), person(A, "Mara")], { proposed: B })).toEqual({ answer: null,

@@ -451,9 +451,7 @@
       "rules": [],
       "narration": "The villagers gathered at the well.",
       "output": [{"localKey": "a", "name": "The villagers", "existingCharacterId": null, "quotes": ["The villagers gathered at the well."]}],
-      "expected": {"a": "filter"},
-      "knownWrong": true,
-      "reason": "The group check knows \"villagers\" only without an article, so a new Cast member is created."
+      "expected": {"a": "filter"}
     },
     {
       "id": "role_or_kinship/marked-phrase",
@@ -663,9 +661,7 @@
       "rules": [],
       "narration": "She waited by the well.",
       "output": [{"localKey": "a", "name": "She", "existingCharacterId": null, "quotes": ["She waited by the well."]}],
-      "expected": {"a": "review"},
-      "knownWrong": true,
-      "reason": "The prompt asks for named people. If the model reports a bare pronoun anyway, no policy stops a new Cast member called \"She\"."
+      "expected": {"a": "review"}
     }
   ]
 }

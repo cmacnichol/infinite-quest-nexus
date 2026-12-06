@@ -571,6 +571,78 @@ describe("confident_v3 matching", () => {
     expect(run("Your father nodded.", [father], { knownCharacters: [learned] }).accepted[0]).toMatchObject({ existingCharacterId: aldousId, identityBasis: "unique_name" });
     expectHeld(run("Your father nodded.", [father], { knownCharacters: [learned], identityPolicy: "unique_name" }), "your father");
   });
+  describe("a match that rests on one Learned word", () => {
+    const taught = (alias: string, changes: Partial<CastCharacter> = {}): CastCharacter => ({ ...aldous, learnedAliases: [{ alias, learnedFromTurn: 1 }], ...changes });
+    const other: CastCharacter = { ...elena, name: "Elena Marsh" };
+
+    it("holds a taught surname when somebody else has it", () => {
+      for (const quote of ["Elena Vane nodded.", "Vane nodded."]) expectHeld(run(quote, [named("Vane", quote, aldousId)], { knownCharacters: [taught("Vane"), elena] }));
+      for (const state of [{ ignored: true }, { removed: true }]) expectHeld(run("Vane nodded.", [vane], { knownCharacters: [taught("Vane"), { ...elena, ...state }] }));
+      expectHeld(run("Vane nodded.", [vane], { knownCharacters: [taught("Vane"), other], historicalNames: [{ characterId: elenaId, name: "Elena Vane" }] }));
+      expectHeld(run("Vane nodded.", [vane], { knownCharacters: [taught("Vane")], worldVersionId, worldCharacters: [{ entityId: "corin", name: "Corin Vane", aliases: [] }] }));
+      const own = { worldVersionId, worldCharacters: [{ entityId: "aldous", name: "Aldous Vane", aliases: [] }], worldIdentityOwners: [{ entityId: "aldous", characterId: aldousId }] };
+      expect(run("Vane nodded.", [vane], { knownCharacters: [taught("Vane")], ...own }).accepted).toHaveLength(1);
+    });
+    it("holds it inside a longer name that nobody in the cast has", () => {
+      const knownCharacters = [taught("Vane"), other];
+      for (const narration of ["Corin Vane entered. Vane nodded.", "Mrs Vane entered. Vane nodded.", "Corin Vane nodded."]) expectHeld(run(narration, [vane], { knownCharacters }));
+      expect(run("Aldous Vane entered. Vane nodded.", [vane], { knownCharacters }).accepted).toHaveLength(1);
+      // The word has the same protection when the match comes through a proposed alias.
+      const quote = "Corin, known as Fox, nodded. Red Fox left.";
+      expectHeld(run(quote, [named("Corin", quote, aldousId, { aliases: ["Fox"] })], { knownCharacters: [taught("Fox")] }), "Corin");
+    });
+    it("matches a nickname that is nobody else's", () => {
+      const fox = named("Fox", "Then Fox nodded.", aldousId);
+      expect(run("Then Fox nodded.", [fox], { knownCharacters: [taught("Fox"), other] }).accepted).toEqual([expect.objectContaining({ existingCharacterId: aldousId, identityBasis: "unique_name" })]);
+      expectHeld(run("Then Fox nodded.", [fox], { knownCharacters: [taught("Fox"), { ...other, aliases: ["the Red Fox"] }] }), "Fox");
+      // The animal, not the person.
+      expectHeld(run("Then the fox ran.", [named("fox", "Then the fox ran.", aldousId)], { knownCharacters: [taught("Fox")] }), "fox");
+    });
+    it("matches an ordinary word in lower case", () => {
+      const nods = (quote: string, alias = "father") => run(quote, [named("father", quote, aldousId)], { knownCharacters: [taught(alias), other] });
+      for (const quote of ["Her father nodded.", "Then father nodded.", "Father nodded."]) for (const alias of ["father", "Father"]) expect(nods(quote, alias).accepted, quote).toHaveLength(1);
+      for (const quote of ["Elena's father nodded.", "Then father Corin nodded.", "Father Corin nodded."]) expectHeld(nods(quote), "father");
+    });
+    it("does not touch a name, an authored alias or a Learned phrase", () => {
+      for (const changes of [{ name: "Vane" }, { aliases: ["Vane"] }]) {
+        expect(run("Vane nodded.", [vane], { knownCharacters: [taught("Vane", changes), elena] }).accepted).toHaveLength(1);
+      }
+      expect(run("Your father nodded.", [named("your father", "Your father nodded.", aldousId)],
+        { knownCharacters: [taught("your father"), { ...other, aliases: ["Father Corin"] }] }).accepted).toHaveLength(1);
+    });
+  });
+  it("holds an exact match on a removed character under v3 only", () => {
+    const full = named("Aldous Vane", "Aldous Vane nodded.", aldousId), knownCharacters = [{ ...aldous, removed: true }];
+    expectHeld(run("Aldous Vane nodded.", [full], { knownCharacters }), "Aldous Vane");
+    expect(run("Aldous Vane nodded.", [full], { knownCharacters, identityPolicy: "unique_name" }).accepted).toHaveLength(1);
+  });
+  it("holds a pronoun that names nobody under v3 only", () => {
+    for (const [name, quote] of [["She", "She waited."], ["you", "Then you waited."]] as const) {
+      const proposal = named(name, quote, null);
+      expect(run(quote, [proposal], { pointOfViewCharacterId: aldousId })).toEqual({ accepted: [], rejected: [], unresolved: [{ candidate: proposal, code: "insufficient_identity" }] });
+      expect(run(quote, [proposal], { identityPolicy: "unique_name" }).accepted[0]?.identityBasis).toBe("new_identity");
+    }
+    expect(run("You nod.", [named("you", "You nod.", aldousId)], { pointOfViewCharacterId: aldousId }).accepted).toHaveLength(1);
+    // A world character may be called by a pronoun.
+    expect(run("One waited.", [named("One", "One waited.", null)], { worldVersionId, worldCharacters: [{ entityId: "one", name: "One", aliases: [] }] }).accepted[0]?.identityBasis).toBe("unique_world_name");
+  });
+  it("filters a group with an article or determiner under v3 only", () => {
+    for (const name of ["villagers", "the villagers", "some villagers", "the angry crowd", "The people", "everyone"]) {
+      const quote = `Then ${name} gathered.`;
+      expect(run(quote, [named(name, quote, null)]), name).toEqual({ accepted: [], unresolved: [], rejected: [{ localKey: name, code: "non_character_phrase" }] });
+    }
+    // Capitals may make a name, so the user decides, as for the bare word.
+    for (const name of ["Villagers", "The Villagers", "The Guards"]) {
+      const quote = `${name} gathered.`;
+      expect(run(quote, [named(name, quote, null)]).unresolved[0]?.code, name).toBe("insufficient_identity");
+    }
+    expect(run("The Guards nodded.", [named("The Guards", "The Guards nodded.", aldousId)], { knownCharacters: [{ ...aldous, aliases: ["The Guards"] }] }).accepted).toHaveLength(1);
+    const group = named("The villagers", "The villagers gathered.", null), bare = named("villagers", "Then villagers gathered.", null);
+    for (const identityPolicy of ["strict", "unique_name"] as const) {
+      expect(run("The villagers gathered.", [group], { identityPolicy }).accepted[0]?.identityBasis).toBe("new_identity");
+      expect(run("Then villagers gathered.", [bare], { identityPolicy }).unresolved[0]?.code).toBe("insufficient_identity");
+    }
+  });
   it("rejects a generic person phrase under v3 only", () => {
     const manager = named("the manager", "The manager nodded.", null);
     const result = run("The manager nodded.", [manager]);
