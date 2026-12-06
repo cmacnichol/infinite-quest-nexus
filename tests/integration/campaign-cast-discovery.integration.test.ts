@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../packages/domain/src/campaign-cast-discovery.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 import { selectCastContext } from "../../packages/domain/src/campaign-cast-context.js";
-import { castDiscoveryOutputSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { castDiscoveryOutputSchema, type CastDiscoveryCandidate, type CastIdentityPolicy } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import type { CastCommand } from "../../packages/contracts/src/campaign-cast.js";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { executePresetRoutes } from "../../packages/story-engine/src/preset-route-execution.js";
 import Fastify from "fastify";
@@ -31,6 +32,7 @@ import { createApiCampaignCastApplication, createWorkerCampaignCastApplication }
 import { applyCastBoundaryChange } from "../../packages/database/src/campaign-cast-lifecycle.js";
 import { exportCampaignCast, importCampaignCast } from "../../packages/database/src/campaign-cast-portability.js";
 import { applyValidatedCastDiscovery, captureCastDiscoveryIdentities } from "../../packages/database/src/campaign-cast-discovery-publication.js";
+import { readCampaignMatchingSettings } from "../../packages/database/src/campaign-cast-matching-repository.js";
 import { readFirstAppearanceDecision } from "../../packages/database/src/campaign-cast-first-appearance.js";
 import { createCastBackfillRepository } from "../../packages/database/src/campaign-cast-backfill-repository.js";
 import { createPostgresGenerationCommandRepository } from "../../packages/database/src/generation-repository.js";
@@ -1985,20 +1987,24 @@ describe("durable cast discovery", () => {
     expect(scans).toBe(1);
   });
 
+  /** A frozen admission as the runtime prepares it, under any identity policy. */
+  function frozenExecution(f: Awaited<ReturnType<typeof fixture>>, identityPolicy: CastIdentityPolicy) {
+    const execution: RuntimeTextExecution = { id: f.execution.providerProfileId, name: "Fixture", providerRole: "text", providerType: "openrouter",
+      model: "@preset/fixture", contextWindowTokens: 32768, maxOutputTokens: 2048, temperature: 0.2, requestTimeoutMs: 120000,
+      configuration: {}, executionRevision: "revision", authorityRevision: "authority", endpointIdentity: "endpoint",
+      textSelection: { kind: "openrouter_preset", slug: "fixture" }, async execute() { throw new Error("Checkpoint must not dispatch"); } };
+    return prepareCastDiscoveryExecution({ ownerUserId, execution, identityPolicy, ports: {
+      async resolvePreset() { return { slug: "fixture", name: "Fixture", versionId: "v1", version: 1, configHash: "a".repeat(64), config: { model: "fixture" }, systemPrompt: "Frozen." }; },
+      async discoverModels() { return [{ id: "fixture", contextWindowTokens: 32768, maxOutputTokens: 2048 }]; }
+    } });
+  }
   it.each(["strict", "unique_name"] as const)("recovers %s admission and publishes only captured matching authority", async (identityPolicy) => {
     const f = await fixture(), cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     if (identityPolicy === "unique_name") await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], "Mara has blue eyes." + " The path continues.".repeat(900)]);
     const initial = await cast.current(f.scope);
     const created = await cast.create(f.scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary,
       idempotencyKey: "unique-mara", name: "Mara", aliases: [], profile: {} });
-    const execution: RuntimeTextExecution = { id: f.execution.providerProfileId, name: "Fixture", providerRole: "text", providerType: "openrouter",
-      model: "@preset/fixture", contextWindowTokens: 32768, maxOutputTokens: 2048, temperature: 0.2, requestTimeoutMs: 120000,
-      configuration: {}, executionRevision: "revision", authorityRevision: "authority", endpointIdentity: "endpoint",
-      textSelection: { kind: "openrouter_preset", slug: "fixture" }, async execute() { throw new Error("Checkpoint must not dispatch"); } };
-    const frozen = await prepareCastDiscoveryExecution({ ownerUserId, execution, identityPolicy, ports: {
-      async resolvePreset() { return { slug: "fixture", name: "Fixture", versionId: "v1", version: 1, configHash: "a".repeat(64), config: { model: "fixture" }, systemPrompt: "Frozen." }; },
-      async discoverModels() { return [{ id: "fixture", contextWindowTokens: 32768, maxOutputTokens: 2048 }]; }
-    } });
+    const frozen = await frozenExecution(f, identityPolicy);
     await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[0]!, execution: frozen, enabled: true }));
     const jobs = createCastDiscoveryJobRepository(pool, () => true), first = (await jobs.claim("before-restart"))!;
     const output = proposal(created.character.id);
@@ -2226,48 +2232,189 @@ describe("durable cast discovery", () => {
     expect(jobs).toEqual([{ status: "failed", attempt: 2 }, { status: "queued", attempt: 0 }]);
   });
 
-  it("leaves a queued confident_v3 discovery job unclaimed", async () => {
-    // Fixture data: a newer binary froze confident_v3 into this admission.
-    const held = await fixture(), heldId = await held.enqueue();
-    await pool.query(`UPDATE campaign_cast_discovery_jobs SET attempt=1,execution_snapshot=jsonb_set(execution_snapshot,'{admission}',$2::jsonb)
-      WHERE id=$1`, [heldId, JSON.stringify({ identityPolicy: "confident_v3", promptIdentifier: "cast-discovery-prompt-v3" })]);
-    const strict = await fixture(), strictId = await strict.enqueue();
-    const before = (await pool.query("SELECT status,attempt,lease_token,lease_owner,lease_expires_at,available_at,updated_at FROM campaign_cast_discovery_jobs WHERE id=$1", [heldId])).rows[0];
-    const repo = createCastDiscoveryJobRepository(pool, () => true);
-    const claimed = (await repo.claim("worker"))!;
-    expect(claimed.id).toBe(strictId);
-    expect(await repo.claim("worker")).toBeNull();
-    // Finishing the strict job still leaves the held one queued.
-    await repo.checkpoint(claimed, emptyOutput);
-    expect(await repo.publish(claimed, applied)).toBe("complete");
-    expect(await repo.claim("worker")).toBeNull();
-    expect((await pool.query("SELECT status,attempt,lease_token,lease_owner,lease_expires_at,available_at,updated_at FROM campaign_cast_discovery_jobs WHERE id=$1", [heldId])).rows[0])
-      .toEqual(before);
-    expect(before).toMatchObject({ status: "queued", attempt: 1, lease_token: null });
-    // A scan frozen under confident_v3 is not scheduled by this binary.
-    await pool.query(`INSERT INTO campaign_cast_scans(campaign_id,owner_user_id,from_turn,through_turn,boundary,execution_snapshot,idempotency_key,request_hash,status)
-      VALUES($1,$2,1,1,$3,$4,'held-scan',$5,'queued')`, [held.scope.campaignId, ownerUserId, JSON.stringify({ turnNumber: 1, timelineRevision: 0 }),
-      JSON.stringify({ ...held.execution, admission: { identityPolicy: "confident_v3", promptIdentifier: "cast-discovery-prompt-v3" } }), "0".repeat(64)]);
-    await pool.query("UPDATE campaign_cast_discovery_jobs SET status='cancelled' WHERE id=$1", [heldId]);
-    await createCastBackfillRepository(pool, () => true).scheduleNext();
-    expect((await pool.query("SELECT status FROM campaign_cast_scans WHERE campaign_id=$1", [held.scope.campaignId])).rows[0].status).toBe("queued");
-  });
+  describe("confident_v3 work", () => {
+    type Fixture = Awaited<ReturnType<typeof fixture>>;
+    const boundary = { turnNumber: 1, timelineRevision: 0 };
+    const named = (localKey: string, name: string, existingCharacterId: string | null, quote: string): CastDiscoveryCandidate =>
+      ({ localKey, name, aliases: [], existingCharacterId, identityEvidence: [{ paragraphId: "p1", quote }], observations: [] });
+    async function enqueueFrozen(f: Fixture, identityPolicy: CastIdentityPolicy = "confident_v3") {
+      const execution = await frozenExecution(f, identityPolicy);
+      const id = (await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[0]!, execution, enabled: true })))!;
+      return { id, execution };
+    }
+    /** Claims the job, which captures the identities, and stores the response. The test can then change the cast before it publishes. */
+    async function extracted(f: Fixture, narration: string, characters: CastDiscoveryCandidate[], identityPolicy?: CastIdentityPolicy) {
+      await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], narration]);
+      const { id } = await enqueueFrozen(f, identityPolicy);
+      const jobs = createCastDiscoveryJobRepository(pool, () => true), job = (await jobs.claim("confident"))!;
+      expect(job.id).toBe(id);
+      await jobs.checkpoint(job, { version: 1, characters });
+      return { publish: async () => {
+        expect(await jobs.publish(job)).toBe("complete");
+        return (await pool.query("SELECT validation_summary FROM campaign_cast_discovery_receipts WHERE job_id=$1", [id])).rows[0].validation_summary;
+      } };
+    }
+    const editorOf = () => createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
+    async function create(f: Fixture, name: string) {
+      const editor = editorOf(), current = await editor.current(f.scope);
+      return (await editor.create(f.scope, { expectedCastRevision: current.revision, expectedBoundary: boundary, idempotencyKey: randomUUID(), name, aliases: [], profile: {} })).character;
+    }
+    async function merge(f: Fixture, targetId: string, sourceId: string, reviewedAliases: string[]) {
+      const editor = editorOf(), into = await editor.detail(f.scope, targetId), from = await editor.detail(f.scope, sourceId);
+      await editor.merge!(f.scope, targetId, { expectedCastRevision: into.revision, expectedBoundary: boundary, expectedCharacterRevision: into.character.revision,
+        expectedSourceCharacterRevision: from.character.revision, sourceCharacterId: sourceId, reviewedAliases, choices: {}, idempotencyKey: randomUUID() });
+    }
+    const pending = async (f: Fixture) => (await pool.query(
+      "SELECT local_key,reason FROM campaign_cast_discovery_candidates WHERE campaign_id=$1 AND status='pending' ORDER BY local_key", [f.scope.campaignId])).rows;
+    const attachments = async (f: Fixture) => (await pool.query(
+      "SELECT attachment FROM campaign_cast_events WHERE campaign_id=$1 AND attachment IS NOT NULL", [f.scope.campaignId])).rows.map(row => row.attachment);
+    /** Journal fixture data: no writer produces Learned alias commands yet. */
+    async function journal(f: Fixture, command: CastCommand) {
+      const eventId = randomUUID();
+      const revision = Number((await pool.query("UPDATE campaign_cast_state SET revision=revision+1 WHERE campaign_id=$1 RETURNING revision", [f.scope.campaignId])).rows[0].revision);
+      await pool.query(`INSERT INTO campaign_cast_events(id,owner_user_id,campaign_id,effective_turn_number,timeline_revision,idempotency_key,request_hash,payload,receipt)
+        VALUES($1,$2,$3,1,0,$4,$5,$6,$7)`, [eventId, ownerUserId, f.scope.campaignId, `fixture:${eventId}`, "c".repeat(64),
+        JSON.stringify([{ command }]), JSON.stringify({ eventId, revision, characterIds: [], observationIds: [] })]);
+      await editorOf().rebuild(f.scope);
+    }
 
-  it("requeues a corrected confident_v3 source under its held admission without reading it", async () => {
-    const f = await fixture(), priorId = await f.enqueue();
-    const admission = { identityPolicy: "confident_v3", promptIdentifier: "cast-discovery-prompt-v3", futureField: true };
-    await pool.query(`UPDATE campaign_cast_discovery_jobs SET execution_snapshot=jsonb_set(execution_snapshot,'{admission}',$2::jsonb) WHERE id=$1`,
-      [priorId, JSON.stringify(admission)]);
-    await withTransaction(pool, async (client) => {
-      await client.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id)
-        SELECT owner_user_id,campaign_id,turn_id,1,'Iven has green eyes.',source_hash,'user_edit',owner_user_id FROM campaign_cast_discovery_jobs WHERE id=$1`, [priorId]);
-      await applyCastBoundaryChange(client, f.scope, { turnNumber: 1, changeKey: "held-correction" });
+    it("claims and completes a queued job", async () => {
+      const f = await fixture(), { id, execution } = await enqueueFrozen(f);
+      const jobs = createCastDiscoveryJobRepository(pool, () => true), job = (await jobs.claim("confident"))!;
+      expect(job).toMatchObject({ id, attempt: 1 });
+      expect(job.execution).toEqual(execution);
+      expect(job.execution.admission).toMatchObject({ identityPolicy: "confident_v3", promptIdentifier: "cast-discovery-prompt-v3" });
+      await jobs.checkpoint(job, emptyOutput);
+      expect(await jobs.publish(job)).toBe("complete");
+      expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE id=$1", [id])).rows[0].status).toBe("complete");
     });
-    const rows = (await pool.query("SELECT id,status,attempt,narration_revision,execution_snapshot FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 ORDER BY created_at", [f.scope.campaignId])).rows;
-    expect(rows.map(({ id, status, attempt, narration_revision }) => ({ id, status, attempt, narration_revision })))
-      .toEqual([{ id: priorId, status: "cancelled", attempt: 0, narration_revision: 0 }, { id: rows[1].id, status: "queued", attempt: 0, narration_revision: 1 }]);
-    expect(rows[1].execution_snapshot).toEqual({ ...f.execution, admission });
-    expect(await createCastDiscoveryJobRepository(pool, () => true).claim("worker")).toBeNull();
+    it("requeues a failed job on retry and claims it", async () => {
+      const f = await fixture(), { id, execution } = await enqueueFrozen(f);
+      await pool.query("UPDATE campaign_cast_discovery_jobs SET status='failed',attempt=2,diagnostic_code='provider_failed' WHERE id=$1", [id]);
+      const jobs = createCastDiscoveryJobRepository(pool, () => true), cast = await editorOf().current(f.scope);
+      await jobs.retryFailed(f.scope, id, { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: "retry-confident" });
+      const job = await jobs.claim("confident");
+      expect(job).toMatchObject({ id, attempt: 1, retryGeneration: 1 });
+      expect(job!.execution).toEqual(execution);
+    });
+    it.each(["supporting", "starting"] as const)("attaches a last name to a %s character and undoes it", async (kind) => {
+      const f = await fixture(1, false), editor = editorOf();
+      if (kind === "starting") await pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify({ name: "Aldous Vane", profile: {} })]);
+      const starting = (await editor.initialize(f.scope)).characters.find(person => person.origin.kind === "protagonist")!;
+      const aldous = kind === "starting" ? starting : await create(f, "Aldous Vane");
+      expect(aldous.name).toBe("Aldous Vane");
+      const summary = await (await extracted(f, "The door opens. Vane nods.", [named("vane", "Vane", aldous.id, "Vane nods.")])).publish();
+      expect(summary).toMatchObject({ accepted: 1, unresolved: 0, rejected: [] });
+      expect(await attachments(f)).toEqual([expect.objectContaining({ characterId: aldous.id, basis: "unique_name",
+        sourceRanges: [expect.objectContaining({ turnId: f.turnIds[0], narrationRevision: 0, paragraphId: "p1", start: 16, end: 26 })] })]);
+      const detail = await editor.detail(f.scope, aldous.id);
+      expect(detail.autoMatches).toHaveLength(1);
+      expect(detail.character.aliases).toEqual([]);
+      expect(detail.character).not.toHaveProperty("learnedAliases");
+      await editor.detachAttachment(f.scope, aldous.id, detail.autoMatches[0]!.eventId, { expectedCastRevision: detail.revision,
+        expectedCharacterRevision: detail.character.revision, expectedBoundary: detail.boundary, idempotencyKey: randomUUID() });
+      expect((await editor.detail(f.scope, aldous.id)).autoMatches).toEqual([]);
+    });
+    it("holds a last name when a namesake appears after capture", async () => {
+      const f = await fixture(), aldous = await create(f, "Aldous Vane");
+      const job = await extracted(f, "Vane nods.", [named("vane", "Vane", aldous.id, "Vane nods.")]);
+      await create(f, "Elena Vane");
+      expect(await job.publish()).toMatchObject({ accepted: 0, unresolved: 1 });
+      expect(await pending(f)).toEqual([{ local_key: "vane", reason: "identity_needs_review" }]);
+      expect(await attachments(f)).toEqual([]);
+    });
+    it("holds a last name when its person was merged and a namesake appears after capture", async () => {
+      const f = await fixture(), aldous = await create(f, "Aldous Vane"), target = await create(f, "Harbourmaster");
+      const job = await extracted(f, "Vane nods.", [named("vane", "Vane", aldous.id, "Vane nods.")]);
+      await merge(f, target.id, aldous.id, ["Aldous Vane"]);
+      await create(f, "Elena Vane");
+      expect(await job.publish()).toMatchObject({ accepted: 0, unresolved: 1 });
+      expect(await attachments(f)).toEqual([]);
+    });
+    it("follows a full name through a merge after capture", async () => {
+      const f = await fixture(), aldous = await create(f, "Aldous Vane"), target = await create(f, "Harbourmaster");
+      const job = await extracted(f, "Aldous Vane nods.", [named("vane", "Aldous Vane", aldous.id, "Aldous Vane nods.")]);
+      await merge(f, target.id, aldous.id, ["Aldous Vane"]);
+      expect(await job.publish()).toMatchObject({ accepted: 1, unresolved: 0 });
+      expect((await editorOf().detail(f.scope, target.id)).autoMatches).toHaveLength(1);
+    });
+    it.each([[false, 0], [true, 1]] as const)("counts a world name as a namesake unless the matched person represents it (represented=%s)", async (represented, accepted) => {
+      const f = await fixture();
+      await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ entities: [{ id: "vane", kind: "npc", name: "Aldous Vane", aliases: [] }] })]);
+      const characterId = represented ? (await withTransaction(pool, client => applyCastBatchWithClient(client, f.scope, { boundary, idempotencyKey: randomUUID(), commands: [
+        { kind: "create", name: "Aldous Vane", aliases: [], origin: { kind: "world", worldVersionId: f.versionId, entityId: "vane" },
+          evidence: { kind: "world", worldVersionId: f.versionId, sourcePath: "/entities/0" } }] }))).characterIds[0]!
+        : (await create(f, "Corin Vane")).id;
+      const summary = await (await extracted(f, "Vane nods.", [named("vane", "Vane", characterId, "Vane nods.")])).publish();
+      expect(summary).toMatchObject({ accepted, unresolved: 1 - accepted });
+    });
+    it.each([false, true])("matches a Learned alias unless it was forgotten after capture (forgotten=%s)", async (forgotten) => {
+      const f = await fixture(), aldous = await create(f, "Aldous Vane");
+      await journal(f, { kind: "learn_alias", characterId: aldous.id, alias: "the Grey Fox", turnNumber: 1 });
+      const job = await extracted(f, "Near the door the Grey Fox nods.", [named("fox", "the Grey Fox", aldous.id, "the Grey Fox nods.")]);
+      if (forgotten) await journal(f, { kind: "forget_alias", characterId: aldous.id, alias: "the Grey Fox" });
+      await job.publish();
+      expect(await pending(f)).toEqual(forgotten ? [{ local_key: "fox", reason: "identity_needs_review" }] : []);
+      expect(await attachments(f)).toHaveLength(forgotten ? 0 : 1);
+    });
+    it("never accepts in the one-by-one recheck what the whole response held", async () => {
+      const f = await fixture(), aldous = await create(f, "Aldous Vane");
+      // Each candidate would pass alone; together they compete for one person.
+      const job = await extracted(f, "Near the door Aldous waits. Nearby Vane nods.", [
+        named("first", "Aldous", aldous.id, "Near the door Aldous waits."), named("last", "Vane", aldous.id, "Nearby Vane nods.")]);
+      expect(await job.publish()).toMatchObject({ accepted: 0, unresolved: 2 });
+      expect(await pending(f)).toEqual([{ local_key: "first", reason: "identity_needs_review" }, { local_key: "last", reason: "identity_needs_review" }]);
+      expect(await attachments(f)).toEqual([]);
+    });
+    it.each(["strict", "unique_name", "confident_v3"] as const)("applies a Non-character rule set after admission to %s work", async (identityPolicy) => {
+      const f = await fixture();
+      const job = await extracted(f, "The Night Watch passes. Sera waits.", [named("watch", "The Night Watch", null, "The Night Watch passes."),
+        named("sera", "Sera", null, "Sera waits.")], identityPolicy);
+      await pool.query("UPDATE campaigns SET non_character_rules=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify(["night watch"])]);
+      expect(await job.publish()).toMatchObject({ accepted: 1, unresolved: 0, rejected: [{ localKey: "watch", code: "non_character_rule" }] });
+      expect(await pending(f)).toEqual([]);
+      expect((await editorOf().current(f.scope)).characters.filter(person => person.origin.kind === "discovered").map(person => person.name)).toEqual(["Sera"]);
+    });
+    it.each([false, true])("keeps unique_name results with an empty rule list (Learned alias=%s)", async (learned) => {
+      const f = await fixture(), mara = await create(f, "Mara Venn");
+      if (learned) await journal(f, { kind: "learn_alias", characterId: mara.id, alias: "the Widow", turnNumber: 1 });
+      const job = await extracted(f, "Mara Venn waits. Near her the Widow nods. The manager leaves. Venn turns.", [named("exact", "Mara Venn", mara.id, "Mara Venn waits."),
+        named("learned", "the Widow", mara.id, "Near her the Widow nods."), named("role", "The manager", null, "The manager leaves."), named("part", "Venn", mara.id, "Venn turns.")], "unique_name");
+      expect(await job.publish()).toMatchObject({ accepted: 2, unresolved: 2, rejected: [] });
+      expect(await pending(f)).toEqual([{ local_key: "learned", reason: "identity_needs_review" }, { local_key: "part", reason: "identity_needs_review" }]);
+      expect(await attachments(f)).toEqual([expect.objectContaining({ characterId: mara.id, basis: "unique_name" })]);
+      expect((await editorOf().current(f.scope)).characters.filter(person => person.origin.kind === "discovered").map(person => person.name)).toEqual(["The manager"]);
+    });
+    it("requeues a corrected source under its frozen execution and claims it", async () => {
+      const f = await fixture(), { id: priorId, execution } = await enqueueFrozen(f);
+      await withTransaction(pool, async (client) => {
+        await client.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id)
+          SELECT owner_user_id,campaign_id,turn_id,1,'Iven has green eyes.',source_hash,'user_edit',owner_user_id FROM campaign_cast_discovery_jobs WHERE id=$1`, [priorId]);
+        await applyCastBoundaryChange(client, f.scope, { turnNumber: 1, changeKey: "confident-correction" });
+      });
+      const rows = (await pool.query("SELECT id,status,narration_revision,execution_snapshot FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 ORDER BY created_at", [f.scope.campaignId])).rows;
+      expect(rows).toMatchObject([{ id: priorId, status: "cancelled", narration_revision: 0 }, { status: "queued", narration_revision: 1 }]);
+      expect(rows[1].execution_snapshot).toEqual(rows[0].execution_snapshot);
+      const job = await createCastDiscoveryJobRepository(pool, () => true).claim("confident");
+      expect(job!.id).toBe(rows[1].id);
+      expect(job!.execution).toEqual(execution);
+    });
+    it("schedules and claims a history scan", async () => {
+      const f = await fixture(), execution = await frozenExecution(f, "confident_v3"), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, { fromTurn: 1, throughTurn: 1, expectedBoundary: boundary, idempotencyKey: "confident-scan" }, execution);
+      expect(await scans.scheduleNext()).toBe(true);
+      expect((await scans.get(f.scope, scan.id)).status).toBe("running");
+      const job = await createCastDiscoveryJobRepository(pool, () => true, () => true).claim("confident-scan");
+      expect(job!.scope).toEqual(f.scope);
+      expect(job!.execution).toEqual(execution);
+    });
+    it("reads the campaign's matching settings for its owner only", async () => {
+      const f = await fixture();
+      expect(await readCampaignMatchingSettings(pool, f.scope)).toEqual({ characterMatching: null, nonCharacterRules: [] });
+      await pool.query("UPDATE campaigns SET character_matching='strict',non_character_rules=$2::jsonb WHERE id=$1", [f.scope.campaignId, JSON.stringify(["the crowd"])]);
+      expect(await readCampaignMatchingSettings(pool, f.scope)).toEqual({ characterMatching: "strict", nonCharacterRules: ["the crowd"] });
+      await expect(readCampaignMatchingSettings(pool, { ...f.scope, ownerUserId: randomUUID() })).rejects.toMatchObject({ code: "cast_not_found" });
+    });
   });
 
   it("serializes a campaign in source order, waits for a retry, then skips past a failed gap", async () => {

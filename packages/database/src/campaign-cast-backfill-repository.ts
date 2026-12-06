@@ -91,9 +91,7 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
       if (!enabled()) return false;
       return withTransaction(pool, async client => {
         const campaign = (await client.query(`SELECT c.id,c.owner_user_id,c.active_turn_number,c.character_tracking FROM campaigns c
-          WHERE EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.campaign_id=c.id AND s.status IN ('queued','running')
-            -- A scan frozen under confident_v3 waits, still queued, for the newer binary that wrote it.
-            AND s.execution_snapshot->'admission'->>'identityPolicy' IS DISTINCT FROM 'confident_v3')
+          WHERE EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.campaign_id=c.id AND s.status IN ('queued','running'))
           AND NOT EXISTS (SELECT 1 FROM generation_jobs g WHERE g.campaign_id=c.id AND g.owner_user_id=c.owner_user_id
             AND g.status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable'))
           AND NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j JOIN campaign_cast_scans s ON s.id=j.scan_id

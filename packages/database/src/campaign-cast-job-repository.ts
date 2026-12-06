@@ -62,17 +62,6 @@ export function readCastDiscoveryExecution(value: unknown): CastDiscoveryExecuti
 
 const readExecution = readCastDiscoveryExecution;
 
-// A frozen confident_v3 admission belongs to a newer binary. It is never run, failed, retried or charged an attempt here.
-// Snapshots without an admission or policy stay claimable, so compare with IS DISTINCT FROM.
-const runnableHere = (alias: string) => `${alias}.execution_snapshot->'admission'->>'identityPolicy' IS DISTINCT FROM 'confident_v3'`;
-function isHeldForNewerBinary(snapshot: unknown): boolean {
-  const admission = z.object({ admission: z.object({ identityPolicy: z.unknown(), promptIdentifier: z.unknown() }).loose() }).loose().safeParse(snapshot);
-  if (!admission.success || admission.data.admission.identityPolicy !== "confident_v3") return false;
-  const { identityPolicy, promptIdentifier } = admission.data.admission;
-  castDiscoveryFrozenIdentitySchema.parse({ identityPolicy, promptIdentifier });
-  return true;
-}
-
 /** Caller owns the accepted-turn transaction. No provider or nested transaction occurs here. */
 export async function enqueueCastDiscoveryWithClient(client: DatabaseClient, input: {
   scope: CastScope; turnId: string; execution?: CastDiscoveryExecution; admissionUnavailable?: boolean; enabled: boolean;
@@ -128,10 +117,9 @@ export async function reconcileCastDiscoveryBoundary(client: DatabaseClient, sco
       await client.query(`UPDATE campaign_cast_discovery_jobs SET status='cancelled',lease_token=NULL,lease_owner=NULL,
         lease_expires_at=NULL,updated_at=clock_timestamp() WHERE id=$1`, [job.id]);
       await client.query("UPDATE campaign_cast_discovery_candidates SET status='cancelled' WHERE job_id=$1 AND status='pending'", [job.id]);
-      // A changed source keeps its frozen admission. A held confident_v3 admission is carried over unread.
+      // A changed source keeps its frozen admission.
       if (retained) await enqueueFrozenDiscovery(client, { scope, turnId: job.turn_id, admissionUnavailable: job.execution_snapshot.unavailable === true,
-        execution: job.execution_snapshot.unavailable === true ? { unavailable: true }
-          : isHeldForNewerBinary(job.execution_snapshot) ? job.execution_snapshot : readExecution(job.execution_snapshot) });
+        execution: job.execution_snapshot.unavailable === true ? { unavailable: true } : readExecution(job.execution_snapshot) });
       continue;
     }
     // Revoke in-flight work without resetting spent attempts or replaying published chunks.
@@ -266,7 +254,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
               AND (scan.source->>'timelineRevision')::int=j.timeline_revision
               AND (scan.source->>'narrationRevision')::int=j.narration_revision
               AND scan.source->>'sourceHash'=j.source_hash AND j.protocol=$2), false) AS priority) requested
-            WHERE j.campaign_id=c.id AND j.owner_user_id=c.owner_user_id AND ${runnableHere("j")}
+            WHERE j.campaign_id=c.id AND j.owner_user_id=c.owner_user_id
               AND ((j.status IN ('queued','retry_wait') AND j.available_at<=clock_timestamp())
                 OR (j.status='running' AND j.lease_expires_at<=clock_timestamp()))
               AND (requested.priority OR (j.scan_id IS NULL AND NOT EXISTS (
@@ -282,7 +270,6 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         // Recheck eligibility under the campaign lock: another worker may have
         // finished the selected job just before we obtained the lock.
         const job = (await client.query(`SELECT * FROM campaign_cast_discovery_jobs j WHERE campaign_id=$1 AND id=$2
-          AND ${runnableHere("j")}
           AND ((status IN ('queued','retry_wait') AND available_at<=clock_timestamp())
             OR (status='running' AND lease_expires_at<=clock_timestamp()))
           AND (scan_id IS NULL OR EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.id=j.scan_id AND s.status IN ('queued','running')))

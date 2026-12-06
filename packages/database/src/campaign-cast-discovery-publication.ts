@@ -1,5 +1,5 @@
 import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
-import type { CastCharacter, CastEvidence, CastScope } from "../../contracts/src/campaign-cast.js";
+import { castEffectiveAliases, type CastCharacter, type CastEvidence, type CastScope } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
 import type { AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
 import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient } from "./campaign-cast-profile-proposal-split.js";
@@ -10,6 +10,7 @@ import { stableStringify } from "../../domain/src/text.js";
 import { randomUUID } from "node:crypto";
 import { characterProfileSchema, playableCharacterSchema } from "../../contracts/src/world-library.js";
 import { readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
+import { readCampaignMatchingSettings } from "./campaign-cast-matching-repository.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
 import { applyCastBatchWithClient, initializeCastWithClient, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
@@ -64,6 +65,9 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const captured = claim.identities;
   const identityPolicy = claim.execution.admission?.identityPolicy ?? "strict";
   const validationWorldCharacters = [...captured.worldCharacters, ...(captured.representedWorldCharacters ?? [])];
+  const worldIdentityOwners = (captured.representedWorldCharacters ?? []).map(({ entityId, characterId }) => ({ entityId, characterId }));
+  // Read at publication, so a rule added after admission applies.
+  const { nonCharacterRules } = await readCampaignMatchingSettings(client, claim.scope);
   const output = castDiscoveryOutputSchema.parse(claim.output);
   const resolvedOutput = { ...output, characters: output.characters.map(candidate => {
     if (candidate.existingCharacterId) return candidate;
@@ -80,7 +84,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const capturedPointOfView = sourceTurn ? sourceTurn.pov_character_id ?? captured.characters.find(person => person.origin.kind === "protagonist")?.id : undefined;
   const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, knownCharacters: captured.characters,
     worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
-    ...(capturedPointOfView ? { pointOfViewCharacterId: capturedPointOfView } : {}) });
+    nonCharacterRules, worldIdentityOwners, ...(capturedPointOfView ? { pointOfViewCharacterId: capturedPointOfView } : {}) });
   let current = await initializeCastWithClient(client, claim.scope);
   const pinned = (await client.query(`SELECT c.world_version_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
   const capturedWorld = (await client.query("SELECT world_id FROM world_versions WHERE id=$1 AND owner_user_id=$2", [captured.worldVersionId, claim.scope.ownerUserId])).rows[0];
@@ -133,8 +137,11 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     }
     // Manual value overrides do not erase old evidence or turn an identity hint into a new model assertion.
     // Recheck identity collisions against today's roster, retaining the captured hint values for the same IDs.
+    // A full name follows its person through a merge. A confident_v3 name part does not: as an alias it would skip the uniqueness check.
+    const followsMerge = identityPolicy !== "confident_v3"
+      || !!now && [now.name, ...castEffectiveAliases(now)].some(name => normalizeEntityTerm(name) === normalizeEntityTerm(candidate.name));
     const reconciled = current.characters.filter(person => !person.mergedIntoCharacterId).map((person) => ({ ...person,
-      aliases: now?.mergedIntoCharacterId === person.id && ![person.name, ...person.aliases].some(name => normalizeEntityTerm(name) === normalizeEntityTerm(candidate.name))
+      aliases: followsMerge && now?.mergedIntoCharacterId === person.id && ![person.name, ...person.aliases].some(name => normalizeEntityTerm(name) === normalizeEntityTerm(candidate.name))
         ? [...person.aliases.slice(0, 19), candidate.name] : person.aliases,
       profile: captured.characters.find((old) => old.id === person.id)?.profile ?? person.profile }));
     const effectiveNow = now?.mergedIntoCharacterId ?? now?.id;
@@ -142,7 +149,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const currentPointOfView = pointOfViewNow?.mergedIntoCharacterId ?? pointOfViewNow?.id ?? capturedPointOfView;
     const checked = validateCastDiscovery({ source: claim.source, output: { version: 1, characters: [{ ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId }] }, knownCharacters: reconciled,
       worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
-      ...(currentPointOfView ? { pointOfViewCharacterId: currentPointOfView } : {}) });
+      nonCharacterRules, worldIdentityOwners, ...(currentPointOfView ? { pointOfViewCharacterId: currentPointOfView } : {}) });
     if (!checked.accepted.length) { rejected.push(...checked.rejected); unresolved.push(...checked.unresolved); continue; }
     let characterId = candidate.existingCharacterId;
     if (!characterId && resolvedOrigin.kind === "world") {

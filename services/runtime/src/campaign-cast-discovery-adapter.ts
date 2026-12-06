@@ -1,5 +1,5 @@
-import { CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, CAST_DISCOVERY_MAX_OUTPUT_TOKENS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
-  assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, readTextExecutionPlan } from "@infinite-quest/contracts";
+import { CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, CAST_DISCOVERY_MAX_OUTPUT_TOKENS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
+  assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, readTextExecutionPlan, type CastIdentityPolicy } from "@infinite-quest/contracts";
 import { CastDiscoveryExtractionError, type CastDiscoveryExecution, type CastDiscoveryExtractorPort } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { buildCastDiscoveryInput } from "../../../packages/domain/src/campaign-cast-discovery.js";
 import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
@@ -14,15 +14,15 @@ import type { TextExecutionPlanDiscoveryPorts } from "./provider-preset-resoluti
 /** Called before acceptance, never inside its database transaction. Performs discovery but no generation. */
 export async function prepareCastDiscoveryExecution(input: {
   ownerUserId: string; execution: RuntimeTextExecution; ports: TextExecutionPlanDiscoveryPorts;
-  responseFormatCapabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"]; identityPolicy?: "strict" | "unique_name"; castPresetsEnabled?: boolean;
+  responseFormatCapabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"]; identityPolicy?: CastIdentityPolicy; castPresetsEnabled?: boolean;
 }): Promise<CastDiscoveryExecution> {
   if (input.execution.providerRole !== "text" || !["openrouter", "openai_compatible"].includes(input.execution.providerType)) {
     throw new Error("Cast discovery requires a schema-capable text provider.");
   }
   const execution = { ...input.execution, requestTimeoutMs: CAST_DISCOVERY_TIMEOUT_MS,
     maxOutputTokens: Math.min(input.execution.maxOutputTokens, CAST_DISCOVERY_MAX_OUTPUT_TOKENS) };
-  const identity = castDiscoveryFrozenIdentitySchema.parse(input.identityPolicy === "unique_name"
-    ? { identityPolicy: "unique_name", promptIdentifier: "cast-discovery-prompt-v2" } : {});
+  const identityPolicy = input.identityPolicy ?? "strict";
+  const identity = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy, promptIdentifier: castDiscoveryPolicyPrompt[identityPolicy] });
   const prompt = castDiscoveryTrustedPrompt(identity.promptIdentifier);
   const prepared = await prepareAuthoringTextExecution({ ownerUserId: input.ownerUserId, execution, ports: input.ports,
     protocolVersion: CAST_DISCOVERY_PROTOCOL, operationPrompts: { cast_discovery: prompt } });
@@ -55,7 +55,8 @@ export function createCastDiscoveryExtractor(input: { executor: PreparedAuthorin
       }
     }
     const request = { systemPrompt: plan.prompt, input: buildCastDiscoveryInput({ source: claim.source,
-      knownCharacters: claim.identities.characters, worldCharacters: claim.identities.worldCharacters, identityHints: claim.identities.identityHints, seedActivations: claim.identities.seedActivations, worldVersionId: claim.identities.worldVersionId }) };
+      knownCharacters: claim.identities.characters, worldCharacters: claim.identities.worldCharacters, identityHints: claim.identities.identityHints, seedActivations: claim.identities.seedActivations, worldVersionId: claim.identities.worldVersionId,
+      identityPolicy: identity.data.identityPolicy }) };
     const candidate = plan.candidates[0]!;
     const profile = { providerType: admission.providerType, baseUrl: "", model: candidate.modelId,
       contextWindowTokens: candidate.contextWindowTokens, maxOutputTokens: candidate.maxOutputTokens,
