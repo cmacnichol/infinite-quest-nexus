@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { characterTrackingSettingSchema } from "./campaign-character-settings.js";
+import { characterMatchingSettingSchema, characterTrackingSettingSchema } from "./campaign-character-settings.js";
 import { campaignTurnControlStyleSchema } from "./campaign-generation-policy.js";
 import {
   DEFAULT_STORY_CONTEXT_BUDGET_TOKENS,
@@ -311,7 +311,8 @@ export const campaignCreateSchema = z.object({
   storyLengthProfile: storyLengthProfileSchema.default(DEFAULT_STORY_LENGTH_PROFILE),
   storyContextBudgetTokens: storyContextBudgetTokensSchema.default(DEFAULT_STORY_CONTEXT_BUDGET_TOKENS),
   turnControlStyle: campaignTurnControlStyleSchema.default("flexible_action"),
-  characterTracking: characterTrackingSettingSchema.optional()
+  characterTracking: characterTrackingSettingSchema.optional(),
+  characterMatching: characterMatchingSettingSchema.optional()
 });
 
 export const campaignUpdateSchema = z.object({
@@ -323,6 +324,7 @@ export const campaignUpdateSchema = z.object({
   storyContextBudgetTokens: storyContextBudgetTokensSchema.optional(),
   turnControlStyle: campaignTurnControlStyleSchema.optional(),
   characterTracking: characterTrackingSettingSchema.optional(),
+  characterMatching: characterMatchingSettingSchema.optional(),
   expectedTurnControlStyle: campaignTurnControlStyleSchema.optional(),
   expectedActiveTurnNumber: z.coerce.number().int().min(0).optional(),
   expectedStateRevision: z.coerce.number().int().min(0).optional()
@@ -334,7 +336,8 @@ export const campaignUpdateSchema = z.object({
   value.storyLengthProfile !== undefined ||
   value.storyContextBudgetTokens !== undefined ||
   value.turnControlStyle !== undefined ||
-  value.characterTracking !== undefined
+  value.characterTracking !== undefined ||
+  value.characterMatching !== undefined
 ), "At least one field is required.");
 
 export const campaignWorldMigrationSchema = z.object({

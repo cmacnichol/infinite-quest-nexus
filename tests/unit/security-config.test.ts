@@ -78,6 +78,16 @@ describe("runtime security configuration", () => {
       historyCoverageEnabled: true
     });
   });
+  it.each([
+    ["unset", {}, true], ["empty", { CAST_AUTO_MATCH_ENABLED: "" }, true],
+    ["explicitly off", { CAST_AUTO_MATCH_ENABLED: "false" }, false],
+    ["unset with discovery off", { CAST_DISCOVERY_ENABLED: "false" }, false],
+    ["on with discovery off", { CAST_AUTO_MATCH_ENABLED: "true", CAST_DISCOVERY_ENABLED: "false" }, false]
+  ] as const)("resolves automatic matching when it is %s", (_name, environment, expected) => {
+    minimumEnvironment();
+    Object.assign(process.env, environment);
+    expect(loadRuntimeConfig().castAutoMatchEnabled).toBe(expected);
+  });
   it("an explicit CAST_DISCOVERY_ENABLED=false still turns discovery and dependent context off", () => {
     minimumEnvironment();
     process.env.CAST_DISCOVERY_ENABLED = "false";

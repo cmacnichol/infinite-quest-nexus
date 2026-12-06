@@ -2800,6 +2800,8 @@ describe("generation executor adapter", () => {
     else expect(vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0]).not.toHaveProperty("castDiscoveryExecution");
     if (discovery === "disabled") expect(collaborators.prepareCastDiscoveryExecution).toBeUndefined();
     else expect(collaborators.prepareCastDiscoveryExecution).toHaveBeenCalledTimes(discovery === "saved" || discovery === "saved-unavailable" ? 0 : 1);
+    if (discovery === "unavailable") expect(collaborators.prepareCastDiscoveryExecution)
+      .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId, execution: provider });
     if (warningLogs) {
       expect(JSON.stringify(warningLogs.mock.calls)).not.toContain("CAST_PRIVATE_SECRET_STORY_CANARY");
       expect(JSON.stringify(warningLogs.mock.calls)).toContain("provider_unavailable");

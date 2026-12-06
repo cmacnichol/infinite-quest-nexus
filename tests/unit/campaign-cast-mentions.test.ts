@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findCastMentions } from "../../packages/domain/src/campaign-cast-mentions.js";
+import { findCastMentions, sentenceInitial } from "../../packages/domain/src/campaign-cast-mentions.js";
 import { buildCastDiscoverySource } from "../../packages/domain/src/campaign-cast-discovery.js";
 import type { CastCharacter } from "../../packages/contracts/src/campaign-cast.js";
 const uuid = (n: number) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
@@ -31,6 +31,37 @@ describe("lexical cast mentions", () => {
     const found = findCastMentions(source(text), people as CastCharacter[]);
     expect(found.map((item) => item.quote)).toEqual(quotes);
     for (const match of found) expect(text.slice(match.start, match.end)).toBe(match.quote);
+  });
+});
+
+describe("sentence start", () => {
+  it.each([["", true], ["   ", true], ["“", true], ["He left. ", true], ["He left… (", true], ["He said: “", true], ["Stop! — ", true], ["He left.\n\n", true],
+    ["He ", false], ["He left — ", false], ["He saw “", false], ["Stop.) ", false]])("after %j is %s", (before, expected) => expect(sentenceInitial(`${before}Hope`, before.length)).toBe(expected));
+  it("stays fast on a long run of dashes or spaces that ends no sentence", () => {
+    // Linear work takes milliseconds here; quadratic work takes minutes, so only that can reach the timeout.
+    for (const run of ["-", " "]) {
+      const text = `${run.repeat(1_000_000)}x Hope ${run.repeat(1_000_000)}Hope`;
+      expect([sentenceInitial(text, 1_000_002), sentenceInitial(text, text.length - 4)]).toEqual([false, false]);
+    }
+  }, 60_000);
+});
+
+describe("Learned aliases in lexical mentions", () => {
+  const learned = (n: number, name: string, alias: string) => ({ ...person(n, name), learnedAliases: [{ alias, learnedFromTurn: 1 }] });
+  it("records a mention for a Learned alias", () => {
+    expect(findCastMentions(source("Then the Grey Fox nods."), [learned(1, "Aldous Vane", "the Grey Fox")]))
+      .toEqual([{ characterId: uuid(1), paragraphId: "p1", quote: "the Grey Fox", start: 5, end: 17 }]);
+  });
+  it("records none when two characters share it", () => {
+    expect(findCastMentions(source("Then the Grey Fox nods."), [learned(1, "Aldous Vane", "the Grey Fox"), learned(2, "Elena Marsh", "the grey fox")])).toEqual([]);
+    expect(findCastMentions(source("Then the Grey Fox nods."), [learned(1, "Aldous Vane", "the Grey Fox"), person(2, "the Grey Fox")])).toEqual([]);
+  });
+  it("finds every stored spelling that differs only in case", () => {
+    const text = source("Then the Grey Fox nods. Then The grey fox leaves.");
+    const expected = [{ quote: "the Grey Fox", start: 5 }, { quote: "The grey fox", start: 29 }];
+    expect(findCastMentions(text, [{ ...person(1, "Aldous Vane"), aliases: ["the Grey Fox", "The grey fox"] }])).toMatchObject(expected);
+    expect(findCastMentions(text, [{ ...learned(1, "Aldous Vane", "The grey fox"), aliases: ["the Grey Fox"] }])).toMatchObject(expected);
+    expect(findCastMentions(text, [learned(1, "the Grey Fox", "The grey fox")])).toMatchObject(expected);
   });
 });
 

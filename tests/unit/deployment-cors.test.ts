@@ -18,11 +18,11 @@ describe("deployment security configuration", () => {
     ["deploy/swarm/stack.yaml", "infinitequest-worker"]
   ])("shares the runtime cast defaults and text capacity across %s %s", (path, service) => {
     const environment = serviceEnvironment(readFileSync(path, "utf8"), service);
-    // Mirrors packages/database/src/config.ts: editing, discovery, presets and context on; the rest off.
-    for (const name of ["CAST_EDITING_ENABLED", "CAST_DISCOVERY_ENABLED", "CAST_PRESETS_ENABLED", "CAST_CONTEXT_ENABLED"]) {
+    // Mirrors packages/database/src/config.ts: editing, discovery, automatic matching, presets and context on; the rest off.
+    for (const name of ["CAST_EDITING_ENABLED", "CAST_DISCOVERY_ENABLED", "CAST_AUTO_MATCH_ENABLED", "CAST_PRESETS_ENABLED", "CAST_CONTEXT_ENABLED"]) {
       expect(environment).toContain(`${name}: \${${name}:-true}`);
     }
-    for (const name of ["CAST_LIFECYCLE_ENABLED", "CAST_CONTEXT_WITHOUT_DISCOVERY_ENABLED", "CAST_AUTO_MATCH_ENABLED", "CAST_BACKFILL_ENABLED"]) {
+    for (const name of ["CAST_LIFECYCLE_ENABLED", "CAST_CONTEXT_WITHOUT_DISCOVERY_ENABLED", "CAST_BACKFILL_ENABLED"]) {
       expect(environment).toContain(`${name}: \${${name}:-false}`);
     }
     expect(environment).toContain("TEXT_PROVIDER_CONCURRENCY: ${TEXT_PROVIDER_CONCURRENCY:-2}");

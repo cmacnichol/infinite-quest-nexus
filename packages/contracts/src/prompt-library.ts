@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sha256Hex } from "./hash.js";
-import { CastDiscoveryPolicyUpgradeRequiredError, type CastDiscoveryPromptIdentifier } from "./campaign-cast-discovery.js";
+import type { CastDiscoveryPromptIdentifier } from "./campaign-cast-discovery.js";
 import { ILLUSTRATION_REFINEMENT_DEFAULT } from "./illustration-refinement-default.js";
 import {
   LEGACY_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
@@ -44,12 +44,18 @@ export const CAST_DISCOVERY_SYSTEM_PROMPT_V2 = CAST_DISCOVERY_SYSTEM_PROMPT_V1.r
   "Use existingCharacterId only for an unambiguous supplied campaign identity supported by a linked alias or directly attributed identifying detail beyond a shared name. Otherwise leave it null so the application can retain ambiguity for review.",
   "Use existingCharacterId only when the source identifies the supplied campaign person and that identity is unambiguous. A unique matching name or alias can support a returning identity, but leave it null when the person could be someone new or the match is uncertain."
 );
+export const CAST_DISCOVERY_SYSTEM_PROMPT_V3 = CAST_DISCOVERY_SYSTEM_PROMPT_V2.replace(
+  "or the match is uncertain.",
+  "or the match is uncertain. A first or last name that fits exactly one supplied campaign person also supports that person; report the name exactly as the narration writes it."
+).replace(
+  "Report named identifiable people and consequential unnamed individuals using their exact evidence-based labels. Skip incidental crowds.",
+  'Report named identifiable people. Report someone known only by a role or relation, such as "the manager" or "your father", only when that phrase is a supplied name or alias. Skip incidental crowds.'
+);
 export function castDiscoveryTrustedPrompt(identifier: CastDiscoveryPromptIdentifier): string {
   switch (identifier) {
     case "cast-discovery-prompt-v1": return CAST_DISCOVERY_SYSTEM_PROMPT_V1;
     case "cast-discovery-prompt-v2": return CAST_DISCOVERY_SYSTEM_PROMPT_V2;
-    // The v3 prompt ships with the binary that writes confident_v3.
-    case "cast-discovery-prompt-v3": throw new CastDiscoveryPolicyUpgradeRequiredError();
+    case "cast-discovery-prompt-v3": return CAST_DISCOVERY_SYSTEM_PROMPT_V3;
     default: throw new Error("Unknown cast discovery prompt.");
   }
 }

@@ -45,6 +45,15 @@ function setup(castApi: unknown, options: Record<string, unknown> = {}, html = "
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("legacy cast panel", () => {
+  it("labels a match the user confirmed", async () => {
+    const mara = person(MARA, "Mara"), match = (confirmed: boolean) => ({ eventId: crypto.randomUUID(), characterId: MARA, basis: "unique_name", sourceRanges: [], observationIds: [],
+      turnNumber: 2, quote: confirmed ? "Your mother nods." : "Mara nods.", ...(confirmed ? { confirmed: true } : {}) });
+    const view = setup(api([mara], { detail: async () => detailOf(mara, { castEditing: true }, { autoMatches: [match(true), match(false)] }) }));
+    await view.panel.open(); view.click("Mara"); await view.settle();
+    const rows = [...view.dialog.querySelectorAll("section > p")].map(item => item.textContent);
+    expect(rows).toContain("Confirmed by you · turn 2: “Your mother nods.”");
+    expect(rows).toContain("Unique campaign name · turn 2: “Mara nods.”");
+  });
   it("projects each seeded field badge and builds one edit from reset, clear and restore actions", () => {
     const id = "10000000-0000-4000-8000-000000000001";
     const world = characterProfileSchema.parse({ story: { role: "Ferryman", goals: "Find the boat" }, appearance: { eyes: "Green" } });

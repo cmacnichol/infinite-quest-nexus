@@ -21,6 +21,7 @@ import type {
 } from "./provider-application-composition.js";
 import { loadLocalSingleUserPolicy } from "./local-single-user-settings.js";
 import { createLocalSettingsRestartStore } from "./local-settings-restart-store.js";
+import { localAutoMatchDefault } from "../../../packages/domain/src/instance-settings.js";
 import { activateSettingsInTransaction } from "../../../packages/database/src/instance-settings-repository.js";
 import { initialOwnerId } from "../../../packages/database/src/pool.js";
 import { createSettingsActivationGuard } from "./settings-activation.js";
@@ -177,7 +178,7 @@ export async function dispatchRuntimeRole(
       const result = await lock.query("SELECT pg_try_advisory_lock(1936942452) AS acquired");
       if (!result.rows[0]?.acquired) throw new Error("settings_local_process_already_running");
     }
-    const store = local ? createLocalSettingsRestartStore(pool) : undefined;
+    const store = local ? createLocalSettingsRestartStore(pool, localAutoMatchDefault(bootstrapConfig)) : undefined;
     let completing: string | undefined = await store?.recoverInterrupted();
     if (!signal.aborted) {
       const iteration = new AbortController();
@@ -226,7 +227,7 @@ export async function dispatchRuntimeRole(
             policyDigest: settingsDigest(settings.localPolicy), expectedEpoch: requested.epoch,
             maintenanceReference: `local-restart/${requested.operationId}`,
             actor: { userId: await initialOwnerId(pool), localSingleUser: true }
-          }, createSettingsActivationGuard(settings.localPolicy, { implicitLocal: !bootstrapConfig.instanceSettingsPolicyFile }));
+          }, createSettingsActivationGuard(settings.localPolicy, { implicitLocal: !bootstrapConfig.instanceSettingsPolicyFile }), undefined, localAutoMatchDefault(bootstrapConfig));
           await lock!.query("COMMIT");
         } catch (error) {
           await lock!.query("ROLLBACK").catch(() => undefined);

@@ -7,6 +7,8 @@ import { withTransaction, type DatabasePool, type DatabaseClient } from "./pool.
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import { assertCampaignTracksDiscovery, campaignLevelGrantsDiscovery, enqueueCastDiscoveryWithClient, readCastDiscoveryExecution } from "./campaign-cast-job-repository.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
+import { readCastSnapshotWithClient } from "./campaign-cast-repository.js";
+import { readCastReviewItems } from "./campaign-cast-review-read.js";
 import { z } from "zod";
 import { castBackfillRetrySchema, type CastBackfillRetry } from "../../contracts/src/campaign-cast-backfill.js";
 import { createCastDiscoveryJobRepository } from "./campaign-cast-job-repository.js";
@@ -16,17 +18,21 @@ async function readProgress(client: DatabaseClient, scope: CastScope, id: string
     (SELECT count(*)::int FROM campaign_cast_scan_sources p WHERE p.scan_id=s.id AND p.status='complete') AS complete_turns,
     (SELECT count(*)::int FROM campaign_cast_scan_sources p WHERE p.scan_id=s.id AND p.status='failed') AS failed_turns,
     (SELECT min(turn_number) FROM campaign_cast_scan_sources p WHERE p.scan_id=s.id AND p.status='failed') AS first_failed_turn,
-    (SELECT count(*)::int FROM campaign_cast_scan_sources p
+    ARRAY(SELECT d.id FROM campaign_cast_scan_sources p
       JOIN campaign_cast_discovery_jobs j ON j.campaign_id=p.campaign_id AND j.owner_user_id=p.owner_user_id
         AND j.turn_id::text=p.source->>'turnId' AND j.narration_revision=(p.source->>'narrationRevision')::int
         AND j.source_hash=p.source->>'sourceHash' AND j.status<>'cancelled'
       JOIN campaign_cast_discovery_candidates d ON d.job_id=j.id AND d.campaign_id=j.campaign_id AND d.owner_user_id=j.owner_user_id
-      WHERE p.scan_id=s.id AND d.status='pending') AS pending_review_count
+      WHERE p.scan_id=s.id AND d.status='pending') AS pending_candidate_ids
     FROM campaign_cast_scans s WHERE s.id=$1 AND s.campaign_id=$2 AND s.owner_user_id=$3`, [id, scope.campaignId, scope.ownerUserId])).rows[0];
   if (!row) throw new CampaignCastError("cast_not_found");
+  // Progress is polled, so the review read runs only when the scan has pending rows. It takes no campaign lock.
+  const pending = new Set<string>(row.pending_candidate_ids);
+  const pendingReviewCount = pending.size === 0 ? 0
+    : (await readCastReviewItems(client, scope, await readCastSnapshotWithClient(client, scope))).filter(item => pending.has(item.id)).length;
   return castBackfillProgressSchema.parse({ id: row.id, fromTurn: row.from_turn, throughTurn: row.through_turn,
     completeTurns: row.complete_turns, failedTurns: row.failed_turns, firstFailedTurn: row.first_failed_turn,
-    pendingReviewCount: row.pending_review_count, status: row.status });
+    pendingReviewCount, status: row.status });
 }
 
 export function createCastBackfillRepository(pool: DatabasePool, enabled = () => false) {
@@ -91,9 +97,7 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
       if (!enabled()) return false;
       return withTransaction(pool, async client => {
         const campaign = (await client.query(`SELECT c.id,c.owner_user_id,c.active_turn_number,c.character_tracking FROM campaigns c
-          WHERE EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.campaign_id=c.id AND s.status IN ('queued','running')
-            -- A scan frozen under confident_v3 waits, still queued, for the newer binary that wrote it.
-            AND s.execution_snapshot->'admission'->>'identityPolicy' IS DISTINCT FROM 'confident_v3')
+          WHERE EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.campaign_id=c.id AND s.status IN ('queued','running'))
           AND NOT EXISTS (SELECT 1 FROM generation_jobs g WHERE g.campaign_id=c.id AND g.owner_user_id=c.owner_user_id
             AND g.status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable'))
           AND NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j JOIN campaign_cast_scans s ON s.id=j.scan_id

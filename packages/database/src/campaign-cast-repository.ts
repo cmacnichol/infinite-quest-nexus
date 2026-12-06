@@ -7,18 +7,18 @@ import { castPromoteSchema, castPromoteResultSchema, type CastPromotionPreview }
 import { castMergeRequestSchema, castUnmergePreviewSchema, castUnmergeRequestSchema } from "../../contracts/src/campaign-cast-merge.js";
 import { castMergeAuthoredValue, castMergeNeedsUnavailableWriter, previewCastMerge } from "../../domain/src/campaign-cast-merge.js";
 import { editAuthoredCastProfileSchema, castFromWorldPreviewQuerySchema, castFromWorldSchema, type EditAuthoredCastProfile, type CastFromWorld, type CastFromWorldPreviewQuery, type CastFromWorldPreview } from "../../contracts/src/campaign-cast-authored.js";
-import { detachCastAttachmentSchema } from "../../contracts/src/campaign-cast.js";
+import { castMatchQuerySchema, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
+import { isBlockedByNonCharacterRule } from "../../domain/src/campaign-cast-name-matching.js";
 import { buildCastDiscoverySource, supportsCastDraftFact, extractCastDraftFactSpan } from "../../domain/src/campaign-cast-discovery.js";
-import { castRangesOverlap, projectCastAttachments } from "../../domain/src/campaign-cast-attachments.js";
+import { castMatchConfirmation, castMatchedName, castRangesOverlap, heldLearnedAlias, isConfirmationMarker, isMatchHeldByMerge, projectCastAttachments } from "../../domain/src/campaign-cast-attachments.js";
 import { randomUUID } from "node:crypto";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
 import { castContextFictionFieldSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, POINT_OF_VIEW_SITUATION_VERSION, pointOfViewSituationSchema, type CastGenerationSnapshot, type PointOfViewSituation } from "../../contracts/src/campaign-cast-context.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
-import { characterTrackingSettingSchema, effectiveCharacterTrackingLevel, resolveCharacterTracking, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
-import { createCastReviewDecisionRepository, readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
-import { currentCastReviewCandidates } from "./campaign-cast-current-review.js";
-import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
-import { isProfileEditProposalDetail } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { NON_CHARACTER_RULE_LIMIT, characterMatchingSettingSchema, characterTrackingSettingSchema, effectiveCharacterTrackingLevel, nonCharacterRuleRequestSchema, normalizeNonCharacterPhrase, resolveCharacterMatching, resolveCharacterTracking, type CharacterMatchingSetting, type CharacterTrackingSetting, type NonCharacterRuleList } from "../../contracts/src/campaign-character-settings.js";
+import { createCastReviewDecisionRepository } from "./campaign-cast-review-decision-repository.js";
+import { countCastReviewItems, readCastKnownNames, readCastReviewItems } from "./campaign-cast-review-read.js";
+import { readCampaignMatchingSettings, readCastMatchPage, readCastMatchSources } from "./campaign-cast-matching-repository.js";
 import { readCastPhotos } from "./campaign-cast-photo-repository.js";
 import { createCastCandidateRepository } from "./campaign-cast-candidate-repository.js";
 import { z } from "zod";
@@ -32,7 +32,7 @@ import { castLifecycleChangeSchema, castWriteResultSchema as lifecycleWriteResul
 import { CampaignCastError, type CampaignCastRepositoryPort, type CampaignCastWritePort } from "../../application/src/campaign-cast/index.js";
 import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeededFixedCandidateHidden, projectCastAutomation, projectCastProfile, resolveSeededCastProfile, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { characterProfileSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../contracts/src/world-library.js";
-import { characterFictionAuthority, projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
+import { characterFictionAuthority, projectCastFictionText, projectCastName } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { buildScopedEntityCatalog } from "../../domain/src/entity-references.js";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
@@ -151,8 +151,11 @@ function protagonistProfile(campaign: Campaign): { name: string; aliases: string
     const appearance = Object.values(source.appearance).flat().filter(Boolean).join("; ");
     if (appearance) profile["appearance.description"] = truncateAtBoundary(appearance, 2000);
   }
-  return { name: truncateAtBoundary(authority.name || "Main character", 200),
-    aliases: (authority.profile?.identity.aliases ?? []).slice(0, 20).map((alias) => truncateAtBoundary(alias, 200)), profile };
+  // The player writes this name freely, so it must never make the whole cast unreadable. Aliases that are not fiction are left out.
+  const valid = (value: string) => { try { validateCastFiction(value); return true; } catch { return false; } };
+  const name = truncateAtBoundary(authority.name, 200);
+  return { name: (valid(name) ? name : projectCastName(authority.name)) || "Main character",
+    aliases: (authority.profile?.identity.aliases ?? []).slice(0, 20).map((alias) => truncateAtBoundary(alias, 200)).filter(valid), profile };
 }
 
 /** Always projects retained authority. A cached profile never hides a corrected source. */
@@ -235,8 +238,9 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
         const supportingTurns = current.filter((item) => item.characterId === row.id && validIds.has(item.id))
           .map((item) => castEvidenceOrder(item.evidence)[0]);
         supportingTurns.push(...mentions.filter((item) => item.characterId === row.id && !item.lexical).map((item) => item.turnNumber));
+        // A Learned alias is not an edit of the character: a confirmed match supports it through its mention, while that is current.
         for (const edit of events) if (edit.effective_turn_number <= boundary.turnNumber && edit.payload.some((item) =>
-          item.command.kind !== "create" && item.command.kind !== "observe" && item.command.kind !== "mention" && item.command.kind !== "detach" && item.command.kind !== "seed_profile" && item.command.kind !== "edit_authored_profile" && item.command.characterId === row.id
+          item.command.kind !== "create" && item.command.kind !== "observe" && item.command.kind !== "mention" && item.command.kind !== "detach" && item.command.kind !== "learn_alias" && item.command.kind !== "forget_alias" && item.command.kind !== "seed_profile" && item.command.kind !== "edit_authored_profile" && item.command.characterId === row.id
           && !(item.command.kind === "pin" && edit.payload.some((entry) => entry.command.kind === "seed_profile" && entry.command.characterId === row.id)))) supportingTurns.push(edit.effective_turn_number);
         if (!supportingTurns.length) continue;
         firstTurn = Math.min(...supportingTurns);
@@ -309,7 +313,7 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
     if (command.kind === "remove" || command.kind === "restore") { person.removed = command.kind === "remove"; person.revision++; continue; }
     if (command.kind === "set_point_of_view_eligible" || command.kind === "learn_alias" || command.kind === "forget_alias") {
       // A Learned alias is never visible before the turn that taught it, even if its event is stored at an earlier boundary.
-      if (command.kind === "learn_alias" && command.turnNumber > boundary.turnNumber) continue;
+      if (command.kind === "learn_alias" && (command.turnNumber > boundary.turnNumber || isConfirmationMarker(command, event.payload))) continue;
       if (applyCastPointOfViewAndAliasCommand(person, command)) person.revision++;
       continue;
     }
@@ -436,6 +440,31 @@ function reviewedUndoIdentity(target: CastCharacter, reviewed: string[] | undefi
 
 async function snapshot(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State | null, boundary: CastBoundary): Promise<CastSnapshot> {
   return (await snapshotProjection(client, scope, campaign, state, boundary)).snapshot;
+}
+
+/**
+ * Add or remove one Non-character rule. Both are idempotent by normalized phrase, so neither needs revision fences.
+ * An added phrase must not be a known name anywhere in the campaign or its world: the rule could never apply.
+ */
+async function changeNonCharacterRules(pool: DatabasePool, editingEnabled: boolean, rawScope: CastScope, rawRequest: unknown, action: "add" | "remove"): Promise<NonCharacterRuleList> {
+  const scope = castScopeSchema.parse(rawScope), { phrase } = nonCharacterRuleRequestSchema.parse(rawRequest);
+  return withTransaction(pool, async (client) => {
+    const campaign = await lockCampaign(client, scope);
+    if (!editingEnabled) throw new CampaignCastError("cast_editing_disabled");
+    const key = normalizeNonCharacterPhrase(phrase);
+    const { nonCharacterRules: rules } = await readCampaignMatchingSettings(client, scope);
+    const stored = rules.some(rule => normalizeNonCharacterPhrase(rule) === key);
+    if (stored === (action === "add")) return { rules };
+    if (action === "add") {
+      if (rules.length >= NON_CHARACTER_RULE_LIMIT) throw new CampaignCastError("cast_invalid_request");
+      const state = await initialize(client, scope, campaign);
+      const known = await readCastKnownNames(client, scope, await snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision }));
+      if (!isBlockedByNonCharacterRule(phrase, [phrase], known)) throw new CampaignCastError("cast_non_character_known_name");
+    }
+    const next = action === "add" ? [...rules, phrase] : rules.filter(rule => normalizeNonCharacterPhrase(rule) !== key);
+    await client.query("UPDATE campaigns SET non_character_rules=$3::jsonb WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId, JSON.stringify(next)]);
+    return { rules: next };
+  });
 }
 
 /** Reader-only: photo links live outside the journal, so write receipts never carry them. A link whose character is absent is ignored. */
@@ -633,11 +662,16 @@ async function cacheSnapshot(client: DatabaseClient, scope: CastScope, value: Ca
 
 /** Project current cast without taking locks or initializing state, for read-only review views. */
 export async function readCastSnapshotWithClient(client: DatabaseClient, scope: CastScope): Promise<CastSnapshot> {
+  return (await readCastProjection(client, scope)).snapshot;
+}
+
+/** The current cast and its journal, without a lock or a write. */
+async function readCastProjection(client: DatabaseClient, scope: CastScope) {
   const row = (await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
     FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
   if (!row) throw new CampaignCastError("cast_not_found");
   const campaign = campaignSchema.parse(row), state = await readState(client, scope);
-  return snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 });
+  return snapshotProjection(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 });
 }
 
 /** Lifecycle callers already own a transaction; never open a nested pool transaction. */
@@ -686,11 +720,12 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
       [stored.characterId, scope.ownerUserId, scope.campaignId, JSON.stringify(command.origin), first]);
     return;
   }
-  // The Starting Character holds evidence, and State Edits on its situation fields only; its stable fields stay with the campaign profile.
+  // The Starting Character holds evidence, Learned aliases, and State Edits on its situation fields only; its stable fields stay with the campaign profile.
   // Retract, restore and detach pass here because each is gated by its dedicated workflow, and applyCastBatchWithClient refuses all three:
-  // observationDecision admits retract and restore for situation-field observations only; detachAttachment admits a detach of its Automatic match only.
+  // observationDecision admits retract and restore for situation-field observations only; detachAttachment admits a detach of its own match only.
   await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention"
     || command.kind === "retract_observation" || command.kind === "restore_observation" || command.kind === "detach"
+    || command.kind === "learn_alias" || command.kind === "forget_alias"
     || (command.kind === "override" || command.kind === "clear_override") && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
   // Seed and authored-profile writes require the dedicated fenced workflow (3E).
   // Until that workflow is installed, generic batch callers cannot create authority.
@@ -721,6 +756,7 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
     return;
   }
   if (command.kind === "identity") { validateCastFiction(command.name); command.aliases.forEach(validateCastFiction); }
+  if (command.kind === "learn_alias") validateCastFiction(command.alias);
   if (command.kind === "override") validateCastFiction(command.value);
   if (command.kind !== "observe") return;
   if (command.evidence.kind === "historical_world") throw new Error("Historical provenance is import-only.");
@@ -747,7 +783,9 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
 }
 
 async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State,
-  batch: CastBatch, requestHash: string, publicCharacterId?: string, deferMetadataRefresh = false, attachmentInput?: { characterId: string; basis: "unique_name" | "unique_world_name"; sourceRanges: import("../../contracts/src/campaign-cast.js").CastSourceRange[] }, trustedAuthored = false, eventId = randomUUID(), validatedObservationDecision = false): Promise<CastBatchReceipt> {
+  batch: CastBatch, requestHash: string, publicCharacterId?: string, deferMetadataRefresh = false, attachmentInput?: { characterId: string; basis: "unique_name" | "unique_world_name"; sourceRanges: import("../../contracts/src/campaign-cast.js").CastSourceRange[] }, trustedAuthored = false, eventId = randomUUID(), validatedObservationDecision = false,
+  /** The cast before an undo. Only an undo may take away the last support of a character, who then leaves the cast. */
+  beforeUndo?: CastSnapshot): Promise<CastBatchReceipt> {
   if (!validatedObservationDecision && batch.commands.some(command => command.kind === "retract_observation" || command.kind === "restore_observation"))
     throw new Error("Observation decisions require the dedicated workflow.");
   const payload: StoredCommand[] = batch.commands.map((command) => ({ command,
@@ -783,15 +821,21 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   await client.query("UPDATE campaign_cast_state SET revision=$3 WHERE campaign_id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId, receipt.revision]);
   const value = await snapshot(client, scope, campaign, { ...state, revision: receipt.revision }, batch.boundary);
   await cacheSnapshot(client, scope, value);
-  if (!deferMetadataRefresh && batch.commands.some((command) => ["create", "identity", "merge", "unmerge", "remove", "restore"].includes(command.kind))) {
+  const someoneLeft = beforeUndo?.characters.some((person) => !value.characters.some((item) => item.id === person.id));
+  if (!deferMetadataRefresh && (someoneLeft || batch.commands.some((command) => ["create", "identity", "merge", "unmerge", "remove", "restore"].includes(command.kind)))) {
     await refreshCastChronicleMetadata(client, scope, value);
   }
   if (publicCharacterId) {
-    const character = structuredClone(value.characters.find((person) => person.id === publicCharacterId)!);
+    const remaining = value.characters.find((person) => person.id === publicCharacterId);
+    const character = structuredClone((remaining ?? beforeUndo?.characters.find((person) => person.id === publicCharacterId))!);
     // Before lifecycle authority exists, keep persisted receipts readable by older replicas.
     if (!batch.commands.some(command => ["merge", "unmerge", "remove", "restore"].includes(command.kind))
       && !value.characters.some(person => person.removed || person.mergedIntoCharacterId || person.activeMerges?.length)) {
       delete character.removed; delete character.mergedIntoCharacterId; delete character.activeMerges;
+    }
+    if (!remaining && beforeUndo) {
+      for (const command of batch.commands) if (command.kind === "forget_alias" && command.characterId === character.id) applyCastPointOfViewAndAliasCommand(character, command);
+      character.removed = true;
     }
     receipt.result = { character, revision: value.revision, boundary: value.boundary };
     await client.query("UPDATE campaign_cast_events SET receipt=$2 WHERE id=$1", [receipt.eventId, JSON.stringify(receipt)]);
@@ -829,8 +873,9 @@ export async function applyCastBatchWithClient(client: DatabaseClient, rawScope:
   const scope = castScopeSchema.parse(rawScope), batch = castBatchSchema.parse(rawBatch);
   if (batch.commands.some(command => ["merge", "unmerge", "remove", "restore", "retract_observation", "restore_observation", "detach"].includes(command.kind)
     || command.kind === "identity" && command.aliasChanges)) throw new Error("Lifecycle cast writes require the dedicated workflow.");
-  // Readers before writers: this release projects these commands but never writes them.
-  if (batch.commands.some(command => ["set_point_of_view_eligible", "learn_alias", "forget_alias"].includes(command.kind))) throw new Error("Point-of-View and Learned alias cast writes are not available.");
+  // A Learned alias is taught only by a match for the same character. Forgetting one and Point-of-View eligibility have their own workflows.
+  if (batch.commands.some(command => command.kind === "set_point_of_view_eligible" || command.kind === "forget_alias"
+    || command.kind === "learn_alias" && command.characterId !== options.attachment?.characterId)) throw new Error("Point-of-View and Learned alias cast writes are not available.");
   const campaign = await lockCampaign(client, scope);
   const state = await initialize(client, scope, campaign);
   const requestHash = sha256(stableStringify(options.attachment ? { batch, attachment: options.attachment } : batch));
@@ -1532,11 +1577,10 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
         const person = current.characters.find((item) => item.id === characterId);
         if (!person) throw new CampaignCastError("cast_not_found");
-        // The Starting Character may undo an Automatic match: its only attachment kind, checked below against the target event.
+        // The Starting Character may undo a match, checked below against the target event.
         if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
         const target = (await client.query("SELECT attachment,payload FROM campaign_cast_events WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3", [eventId, scope.campaignId, scope.ownerUserId])).rows[0];
-        // Merge choices depend on the target's seed, so the merge must be undone first.
-        if (person.activeMerges?.length && target?.payload?.some((item: { command: { kind: string } }) => item.command.kind === "seed_profile")) throw new CampaignCastError("cast_merge_invalid");
+        if (target && isMatchHeldByMerge(target.payload, person)) throw new CampaignCastError("cast_merge_invalid");
         const historicalId = target?.attachment && castAttachmentSchema.parse(target.attachment).characterId;
         const historical = current.characters.find(item => item.id === historicalId);
         if (!historicalId || (historical?.mergedIntoCharacterId ?? historicalId) !== characterId) throw new CampaignCastError("cast_invalid_request");
@@ -1546,9 +1590,13 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           if (!source || source.correction_revision !== range.narrationRevision || sha256(source.effective_narration) !== range.sourceHash)
             throw new CampaignCastError("cast_revision_conflict");
         }
+        // Undoing a confirmed match also forgets the alias it taught, unless that alias was forgotten since and taught again by another turn.
+        const payload = z.array(storedCommandSchema).parse(target.payload);
+        const taught = heldLearnedAlias(castMatchConfirmation(payload), historical);
         try {
           const receipt = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary,
-            idempotencyKey: request.idempotencyKey, commands: [{ kind: "detach", characterId: historicalId, eventId }] }, hash, characterId);
+            idempotencyKey: request.idempotencyKey, commands: [{ kind: "detach", characterId: historicalId, eventId },
+              ...(taught ? [{ kind: "forget_alias" as const, characterId: historicalId, alias: taught }] : [])] }, hash, characterId, false, undefined, false, undefined, false, current);
           // Reconstruct identity-only review from retained current source; the candidate is operational,
           // while the event and its receipt remain the durable undo authority.
           const attachment = castAttachmentSchema.parse(target.attachment);
@@ -1559,10 +1607,12 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
             const source = buildCastDiscoverySource({ scope, timelineRevision: state.timeline_revision, turnId: range.turnId,
               turnNumber: row.turn_number, narrationRevision: range.narrationRevision, narration: row.effective_narration });
             const quote = source.paragraphs.find((item) => item.id === range.paragraphId)?.text.slice(range.start, range.end);
+            // The passage returns under the form it was matched by.
+            const matchedName = (text: string) => castMatchedName(text, payload, [person, ...(historical && historical !== person ? [historical] : [])]);
             if (quote) await client.query(`INSERT INTO campaign_cast_discovery_candidates(owner_user_id,campaign_id,job_id,chunk_ordinal,local_key,source,proposal,reason)
               VALUES($1,$2,NULL,0,$3,$4,$5,'detached_attachment') ON CONFLICT DO NOTHING`, [scope.ownerUserId, scope.campaignId,
-              `detach:${eventId}`, JSON.stringify(source), JSON.stringify({ localKey: `detach:${eventId}`, name: person.name,
-                aliases: person.aliases, existingCharacterId: null, identityEvidence: [{ paragraphId: range.paragraphId, quote }], observations: [] })]);
+              `detach:${eventId}`, JSON.stringify(source), JSON.stringify({ localKey: `detach:${eventId}`, name: matchedName(quote),
+                aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: range.paragraphId, quote }], observations: [] })]);
           }
           return { ...receipt.result!, detachedEventId: eventId };
         } catch (error) {
@@ -1571,6 +1621,48 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         }
       });
     },
+    async forgetAlias(rawScope, rawCharacterId, rawRequest) {
+      const scope = castScopeSchema.parse(rawScope), characterId = z.uuid().parse(rawCharacterId);
+      const request = forgetCastAliasSchema.parse(rawRequest);
+      return withTransaction(pool, async (client) => {
+        const campaign = await lockCampaign(client, scope);
+        if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled");
+        const state = await initialize(client, scope, campaign);
+        const hash = sha256(stableStringify({ forgetAlias: characterId, request }));
+        const prior = (await client.query("SELECT request_hash,receipt FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND idempotency_key=$3", [scope.campaignId, scope.ownerUserId, request.idempotencyKey])).rows[0];
+        if (prior) {
+          const receipt = castBatchReceiptSchema.parse(prior.receipt);
+          if (prior.request_hash !== hash || !receipt.result) throw new CampaignCastError("cast_idempotency_conflict");
+          return receipt.result;
+        }
+        if (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision
+          || campaign.active_turn_number !== request.expectedBoundary.turnNumber) throw new CampaignCastError("cast_revision_conflict");
+        if ((await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+          AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
+        const person = (await snapshot(client, scope, campaign, state, request.expectedBoundary)).characters.find((item) => item.id === characterId);
+        if (!person) throw new CampaignCastError("cast_not_found");
+        if (person.removed) throw new CampaignCastError("cast_character_removed");
+        if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
+        if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
+        if (!person.learnedAliases?.some(entry => normalizeCastAlias(entry.alias) === normalizeCastAlias(request.alias))) throw new CampaignCastError("cast_invalid_request");
+        const receipt = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey,
+          commands: [{ kind: "forget_alias", characterId, alias: request.alias }] }, hash, characterId);
+        return receipt.result!;
+      });
+    },
+    async matches(rawScope, rawQuery) {
+      const scope = castScopeSchema.parse(rawScope), query = castMatchQuerySchema.parse(rawQuery);
+      return withTransaction(pool, async (client) => {
+        await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        const { snapshot: current, journal } = await readCastProjection(client, scope);
+        return readCastMatchPage(client, scope, current, journal, query);
+      });
+    },
+    async readNonCharacterRules(rawScope) {
+      return { rules: (await readCampaignMatchingSettings(pool, castScopeSchema.parse(rawScope))).nonCharacterRules };
+    },
+    addNonCharacterRule: (scope, request) => changeNonCharacterRules(pool, options.editingEnabled === true, scope, request, "add"),
+    removeNonCharacterRule: (scope, request) => changeNonCharacterRules(pool, options.editingEnabled === true, scope, request, "remove"),
     create: (scope, request) => write(scope, null, request),
     edit: (scope, id, request) => write(scope, z.uuid().parse(id), request),
     discoveryStatus: (scope) => readCastDiscoveryStatus(pool, scope, options.discoveryEnabled === true),
@@ -1584,21 +1676,24 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         // operational revision; authority and source changes retain their own fences.
         const readFingerprint = async () => {
           const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,c.character_profile_revision,
-            c.selected_character_id,c.character_tracking,s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
+            c.selected_character_id,c.character_tracking,c.character_matching,c.non_character_rules,s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
             FROM campaigns c LEFT JOIN campaign_cast_state s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
             LEFT JOIN campaign_story_memory_enrollments e ON e.campaign_id=c.id AND e.owner_user_id=c.owner_user_id
             WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
           if (!row) throw new CampaignCastError("cast_not_found");
           trackingSetting = characterTrackingSettingSchema.nullable().parse(row.character_tracking);
+          matchingSetting = characterMatchingSettingSchema.nullable().parse(row.character_matching);
           return stableStringify(row);
         };
-        let trackingSetting: CharacterTrackingSetting | null = null;
+        let trackingSetting: CharacterTrackingSetting | null = null, matchingSetting: CharacterMatchingSetting | null = null;
         const fastFingerprint = await readFingerprint(), cached = statusCache.get(cacheKey);
         if (statusOnly && cached?.fingerprint === fastFingerprint) return cached.value;
         const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
         const fingerprint = await readFingerprint();
         const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
-        const tracking = await readCastDiscoveryStatus(client, scope, options.discoveryEnabled === true);
+        const projected = await snapshotProjection(client, scope, campaign, state, boundary);
+        const reviewItems = await readCastReviewItems(client, scope, projected.snapshot);
+        const tracking = await readCastDiscoveryStatus(client, scope, options.discoveryEnabled === true, projected.snapshot, reviewItems);
         const gap = tracking.firstGap;
         const recoveryJob = gap?.jobId ? (await client.query(`SELECT j.scan_id,s.status AS scan_status FROM campaign_cast_discovery_jobs j
           LEFT JOIN campaign_cast_scans s ON s.id=j.scan_id AND s.campaign_id=j.campaign_id AND s.owner_user_id=j.owner_user_id
@@ -1607,43 +1702,18 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           : gap.status !== "failed" || !recoveryJob ? "none" as const : recoveryJob.scan_id ? "scan" as const : "forward" as const,
           turnNumber: gap.turnNumber, jobId: gap.jobId, scanId: recoveryJob?.scan_id ?? null, scanStatus: recoveryJob?.scan_status ?? null } : undefined;
         const enrollment = (await client.query("SELECT capability FROM campaign_story_memory_enrollments WHERE campaign_id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
-        const projected = await snapshotProjection(client, scope, campaign, state, boundary);
-        const rows = (await client.query(`SELECT p.source,p.proposal,p.resolution_receipt,p.detail_decisions,
-          ARRAY(SELECT (pending.item->>'index')::integer FROM (${pendingCastDetailSql}) pending) AS pending_indexes FROM campaign_cast_discovery_candidates p
-          JOIN effective_turn_narrations n ON n.turn_id=(p.source->>'turnId')::uuid AND n.campaign_id=p.campaign_id AND n.owner_user_id=p.owner_user_id
-          WHERE p.campaign_id=$1 AND p.owner_user_id=$2 AND p.status='pending'
-            AND (p.source->>'timelineRevision')::integer=$3 AND n.turn_number=(p.source->>'turnNumber')::integer AND n.turn_number<=$4
-            AND n.correction_revision=(p.source->>'narrationRevision')::integer
-            AND encode(digest(n.effective_narration,'sha256'),'hex')=p.source->>'sourceHash'`,
-        [scope.campaignId, scope.ownerUserId, boundary.timelineRevision, boundary.turnNumber])).rows;
         const reviewIds = new Set<string>(), conflictIds = new Set<string>();
         const attentionCounts: Record<string, { review: number; conflict: number }> = {};
         const addAttention = (id: string, review: number, conflict = 0) => {
           const count = attentionCounts[id] ??= { review: 0, conflict: 0 };
           count.review += review; count.conflict += conflict;
         };
-        let identities = 0, details = 0, conflicts = 0;
-        const byId = new Map(projected.snapshot.characters.map(person => [person.id, person]));
-        const activeReview = await readActiveReviewDismissals(client, scope, projected.snapshot.characters);
-        for (const row of rows) {
-          if (!row.resolution_receipt && isReviewDismissed(activeReview, row.source, { kind: "identity", proposal: row.proposal })) continue;
-          let id = row.resolution_receipt?.result?.character?.id ?? row.proposal?.existingCharacterId;
-          let person = byId.get(id);
-          while (person?.mergedIntoCharacterId) { id = person.mergedIntoCharacterId; person = byId.get(id); }
-          if (person?.removed) continue;
-          const pendingIndexes = row.pending_indexes.filter((index: number) => !isReviewDismissed(activeReview, row.source, { kind: "detail", proposal: row.proposal, observation: row.proposal.observations[index] }) && (isProfileEditProposalDetail(row.resolution_receipt, index) || !isSeededFixedCandidateHidden(
-            person?.campaignProfile && characterProfileSchema.parse(person.campaignProfile), row.proposal.observations[index].field)));
-          // Count the same actionable identity proposals that the review list returns.
-          if (!row.resolution_receipt && person?.ignored) continue;
-          if (id && (!row.resolution_receipt || pendingIndexes.length) && projected.snapshot.characters.some(person => person.id === id)) {
-            reviewIds.add(id);
-            addAttention(id, row.resolution_receipt ? pendingIndexes.length : 1);
-          }
-          if (!row.resolution_receipt) identities++;
-          else {
-            details += pendingIndexes.length;
-          }
+        for (const item of reviewItems) {
+          if (!item.characterId) continue;
+          reviewIds.add(item.characterId);
+          addAttention(item.characterId, item.kind === "identity" ? 1 : item.pendingIndexes.length);
         }
+        let conflicts = 0;
         const decisionCounts = (await client.query(`SELECT
           LEAST(10000,count(*) FILTER (WHERE p.resolution_receipt IS NOT NULL))::integer AS identities,
           LEAST(10000,COALESCE(sum((SELECT count(*) FROM jsonb_array_elements(p.detail_decisions) d WHERE d->'result'->>'disposition' IN ('confirm','accept'))),0))::integer AS confirmed,
@@ -1678,7 +1748,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           revision: state.revision, boundary, capabilities: { editing: options.editingEnabled === true,
             discovery: options.discoveryEnabled === true, autoMatch: options.castAutoMatchEnabled === true && options.discoveryEnabled === true && options.editingEnabled === true, backfill: options.backfillEnabled === true,
             context }, narratorState, contextDisabledReason: context ? null : "Story Memory or character context is unavailable.",
-          counts: { identities, details, conflicts }, reviewDecisions: decisionCounts, changeToken: sha256(fingerprint), tracking, characterTracking, recovery } };
+          counts: { ...countCastReviewItems(reviewItems), conflicts }, reviewDecisions: decisionCounts, changeToken: sha256(fingerprint), tracking, characterTracking,
+          characterMatching: resolveCharacterMatching(options.castAutoMatchEnabled === true, matchingSetting), recovery } };
         statusCache.delete(cacheKey);
         statusCache.set(cacheKey, { fingerprint, value });
         if (statusCache.size > 32) statusCache.delete(statusCache.keys().next().value!);
@@ -1710,21 +1781,13 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const events = (await client.query("SELECT id,effective_turn_number,payload,receipt,attachment FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND effective_turn_number <= $3 ORDER BY sequence", [scope.campaignId, scope.ownerUserId, boundary.turnNumber])).rows.map((row) => eventSchema.parse(row));
         const attachmentProjection = projectCastAttachments(events, boundary.turnNumber);
         const autoMatches: CastDetail["autoMatches"] = [];
-        for (const attachment of attachmentProjection.active.filter((item) => (value.characters.find(person => person.id === item.characterId)?.mergedIntoCharacterId ?? item.characterId) === id)) {
-          let validSource = true;
-          for (const sourceRange of attachment.sourceRanges) {
-            const sourceRow = (await client.query(`SELECT correction_revision,effective_narration FROM effective_turn_narrations
-              WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3`, [sourceRange.turnId, scope.campaignId, scope.ownerUserId])).rows[0];
-            if (!sourceRow || sourceRow.correction_revision !== sourceRange.narrationRevision || sha256(sourceRow.effective_narration) !== sourceRange.sourceHash) validSource = false;
-          }
-          if (!validSource) continue;
-          const range = attachment.sourceRanges[0]!;
-          const row = (await client.query(`SELECT turn_number,correction_revision,effective_narration FROM effective_turn_narrations
-            WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3`, [range.turnId, scope.campaignId, scope.ownerUserId])).rows[0];
-          if (!row || row.correction_revision !== range.narrationRevision || sha256(row.effective_narration) !== range.sourceHash) continue;
-          const source = buildCastDiscoverySource({ scope, timelineRevision: boundary.timelineRevision, turnId: range.turnId, turnNumber: row.turn_number, narrationRevision: range.narrationRevision, narration: row.effective_narration });
-          const quote = source.paragraphs.find((item) => item.id === range.paragraphId)?.text.slice(range.start, range.end);
-          if (quote) autoMatches.push({ ...attachment, turnNumber: row.turn_number, quote });
+        const ownAttachments = attachmentProjection.active.filter((item) => (value.characters.find(person => person.id === item.characterId)?.mergedIntoCharacterId ?? item.characterId) === id);
+        const cite = await readCastMatchSources(client, scope, boundary.timelineRevision, ownAttachments);
+        for (const attachment of ownAttachments) {
+          const cited = cite(attachment);
+          if (!cited) continue;
+          const confirmed = castMatchConfirmation(events.find(event => event.id === attachment.eventId)!.payload) !== undefined;
+          autoMatches.push({ ...attachment, ...cited, ...(confirmed ? { confirmed: true as const } : {}) });
         }
         for (const event of events) for (const { command, characterId } of event.payload) {
           if (command.kind === "mention" && command.kindOfMention !== "lexical" && command.characterId === id && !attachmentProjection.detachedEventIds.has(event.id)) {
@@ -1760,7 +1823,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
             : character.origin.kind === "protagonist" && !(CAST_POV_SITUATION_FIELDS as readonly string[]).includes(item.field) ? "protagonist" : isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), item.field) || character.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(item.field) ? "fixed_field" : item.mode !== "fact" || item.evidence.kind !== "turn" ? "not_turn_fact" : null;
           return { observationId: item.id, state: reason ? "read_only" : retractionEventId ? "retracted" : "eligible", retractionEventId, reason };
         });
-        const unresolvedCandidateIds = (await currentCastReviewCandidates(client, scope, value)).filter(item => item.characterId === id).map(item => item.id);
+        const unresolvedCandidateIds = (await readCastReviewItems(client, scope, value)).filter(item => item.characterId === id).map(item => item.id);
         return { character, revision: value.revision, boundary, draftFromStoryEligible, observations, observationDecisionStatus, retractedObservationHistory, overrides: activeOverrides, autoMatches, identityEvents, authoredHistory, unresolvedCandidateIds,
           editorDestination: character.origin.kind === "protagonist" ? `/api/v1/campaigns/${scope.campaignId}/character-profile` : null };
       });

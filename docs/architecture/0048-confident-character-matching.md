@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-02. Supersedes the "does not alter aliases" clause of [ADR 0041](./0041-campaign-cast-unique-name-matching.md) and extends its policy set; the rest of ADR 0041 stands. Amends D32 of the [character tracking design](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) for one flag and implements its D38. Records §4.4 and §7.5 of the [character editor redesign](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) and its decisions D-R8, D-R9, D-R10, D-R16, D-R17, D-R18, D-R24, B-1 and B-2. No code exists yet. Terms follow [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md).
+Accepted 2026-12-02. The server side is implemented by Phase 7a (2026-12-06); the review and settings screens follow in Phase 7b. Supersedes the "does not alter aliases" clause of [ADR 0041](./0041-campaign-cast-unique-name-matching.md) and extends its policy set; the rest of ADR 0041 stands. Amends D32 of the [character tracking design](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) for one flag and implements its D38. Records §4.4 and §7.5 of the [character editor redesign](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) and its decisions D-R8, D-R9, D-R10, D-R16, D-R17, D-R18, D-R24, B-1 and B-2. The Context section describes the code before Phase 7a. Terms follow [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md).
 
 ## Context
 

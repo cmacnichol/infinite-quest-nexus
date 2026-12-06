@@ -14,8 +14,9 @@ import { createPostgresSystemArchiveImportRepository } from "../../packages/data
 import { canonicalArchiveJson } from "../../packages/contracts/src/archives.js";
 import { SYSTEM_ARCHIVE_DOMAINS, type SystemRecordEnvelope } from "../../packages/contracts/src/system-archives.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
+import { campaignCreateSchema } from "../../packages/contracts/src/world-library.js";
 import { campaignTransferPreviewRequestSchema, campaignTransferCommitRequestSchema } from "../../packages/contracts/src/campaign-transfer.js";
-import { importLegacyStory, branchCampaign, previewCampaignWorldTransfer, transferCampaignWorld, listCampaigns } from "../helpers/memory-aware-services.js";
+import { importLegacyStory, branchCampaign, previewCampaignWorldTransfer, transferCampaignWorld, listCampaigns, createCampaign, updateCampaign } from "../helpers/memory-aware-services.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 
@@ -79,6 +80,27 @@ integration("campaign matching setting and Non-character rules", () => {
     expect(list.find(candidate => candidate.id === unset.scope.campaignId)).toMatchObject({ characterMatching: null, nonCharacterRules: [] });
     expect(await sync(stored.scope)).toMatchObject({ characterMatching: "strict", nonCharacterRules: ["The Manager", "old guard"] });
     expect(await sync(unset.scope)).toMatchObject({ characterMatching: null, nonCharacterRules: [] });
+  });
+
+  it("create stores null unless the request names a setting", async () => {
+    const { imported } = await fixture();
+    const create = async (extra: { characterMatching?: "confident_v3" | "strict" }) => (await createCampaign(pool, campaignCreateSchema.parse({
+      worldVersionId: imported.worldVersionId, title: "Matching create", ...extra }))).id;
+    expect(await columns(pool, await create({}))).toEqual(DEFAULT_COLUMNS);
+    expect(await columns(pool, await create({ characterMatching: "strict" }))).toEqual({ ...DEFAULT_COLUMNS, character_matching: "strict" });
+  });
+
+  it("update changes only the named setting and an unrelated update keeps it", async () => {
+    const { scope } = await fixture();
+    const matching = async () => (await listCampaigns(pool)).find(candidate => candidate.id === scope.campaignId)!.characterMatching;
+    await updateCampaign(pool, scope.campaignId, { title: "Renamed" });
+    expect(await matching()).toBeNull();
+    await updateCampaign(pool, scope.campaignId, { characterMatching: "strict" });
+    expect(await matching()).toBe("strict");
+    await updateCampaign(pool, scope.campaignId, { characterTracking: "track" });
+    expect(await matching()).toBe("strict");
+    await updateCampaign(pool, scope.campaignId, { characterMatching: "confident_v3" });
+    expect(await columns(pool, scope.campaignId)).toEqual({ ...DEFAULT_COLUMNS, character_matching: "confident_v3" });
   });
 
   it("branch and transfer copy matching settings", async () => {

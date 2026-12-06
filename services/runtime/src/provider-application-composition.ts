@@ -48,9 +48,10 @@ import type { DirectAuthoringTextPlanOptions, PreparedAuthoringTextExecutor } fr
 import { prepareCastDiscoveryExecution } from "./campaign-cast-discovery-adapter.js";
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { createPreparedTextExecutor } from "./prepared-text-executor.js";
+import { readCampaignMatchingSettings } from "../../../packages/database/src/campaign-cast-matching-repository.js";
 import { createTextProviderCapacityRepository } from "../../../packages/database/src/text-provider-capacity-repository.js";
 import { createSharedTextProviderCapacity } from "./text-provider-capacity.js";
-import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
+import { resolveCharacterMatching, type CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 
 type ProviderCompositionOptions = Readonly<{
   credentialSecret: string;
@@ -96,7 +97,7 @@ export type ProviderConsumerRuntime = Readonly<{
 
 export type ApiGenerationProviderCollaborators = ProviderConsumerRuntime & Readonly<{
   authoringTextPlans?: DirectAuthoringTextPlanOptions;
-  prepareCastDiscoveryExecution?(input: { ownerUserId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
+  prepareCastDiscoveryExecution?(input: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
   /** Provider-free lexical mention tracking is available while editing is enabled; the campaign's level decides at commit. */
   castLexicalMentionsEnabled?: boolean;
   /** Installation flags each campaign's Character tracking level resolves against. */
@@ -379,6 +380,13 @@ function createInternals(
     recordInfiniteWorldsCost: (database, command) => costs.recordCost(database, command)
   };
 
+  /** The campaign's matching setting, read now, is frozen into the admission as its identity policy. */
+  const prepareCampaignCastDiscoveryExecution = async ({ ownerUserId, campaignId, execution }: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }) => {
+    const { characterMatching } = await readCampaignMatchingSettings(pool, { ownerUserId, campaignId });
+    return prepareCastDiscoveryExecution({ ownerUserId, execution, identityPolicy: resolveCharacterMatching(options.castAutoMatchEnabled === true, characterMatching).effective,
+      castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities });
+  };
+
   const worldGeneration = Object.freeze({ ...runtime, prompts: worldPrompts, costs: worldCosts, authoringTextPlans });
   const infiniteWorlds = Object.freeze({
     ...runtime,
@@ -414,14 +422,12 @@ function createInternals(
       return result;
     },
     generation: Object.freeze({ ...runtime, authoringTextPlans, castLexicalMentionsEnabled: options.castEditingEnabled === true, characterTracking: characterTrackingInstallation(options), prompts: generationPrompts, costs: generationCosts, reads: costs, responseFormatCapabilities, responseFormatInventory: base.runtime.inventory,
-      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: (input: { ownerUserId: string; execution: RuntimeTextExecution }) =>
-        prepareCastDiscoveryExecution({ ...input, identityPolicy: options.castAutoMatchEnabled === true ? "unique_name" : "strict", castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities }) } : {}),
+      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: prepareCampaignCastDiscoveryExecution } : {}),
       loadQueuedTextProfile: (client: DatabaseClient, ownerUserId: string, providerProfileId: string, model?: string) =>
         bind(client).runtime.execution.text({ ownerUserId }, providerProfileId, "text", model) }),
     workerGeneration: Object.freeze({
       castLexicalMentionsEnabled: options.castEditingEnabled === true, characterTracking: characterTrackingInstallation(options),
-      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: (input: { ownerUserId: string; execution: RuntimeTextExecution }) =>
-        prepareCastDiscoveryExecution({ ...input, identityPolicy: options.castAutoMatchEnabled === true ? "unique_name" : "strict", castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities }) } : {}),
+      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: prepareCampaignCastDiscoveryExecution } : {}),
       ...runtime,
       prompts: generationPrompts,
       costs: generationCosts,

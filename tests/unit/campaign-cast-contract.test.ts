@@ -285,6 +285,12 @@ describe("cast archive format v6", () => {
     expect(castArchiveNeedsV7(portableCampaignCastSchema.parse(archive(7, ...commands)).events, [])).toBe(true);
     expect(castArchiveNeedsV7(portableCampaignCastSchema.parse(archive(6, { command: { kind: "pin", characterId: manual, value: true } })).events, [])).toBe(false);
   });
+  it("reads the Starting Character's Learned alias commands at v7 only", () => {
+    for (const command of [{ command: { kind: "learn_alias", characterId: pov, alias: "the Courier", turnNumber: 1 } }, { command: { kind: "forget_alias", characterId: pov, alias: "the Courier" } }]) {
+      expect(portableCampaignCastSchema.safeParse(archive(7, command)).success).toBe(true);
+      expect(portableCampaignCastSchema.safeParse(archive(6, command)).success).toBe(false);
+    }
+  });
   it("refuses a stored eligibility value for the Starting Character at every version", () => {
     for (const formatVersion of SUPPORTED_CAST_ARCHIVE_VERSIONS) {
       for (const value of [true, false]) {

@@ -53,14 +53,33 @@ export function effectiveCharacterTrackingLevel(resolved: EffectiveCharacterTrac
 /** Campaign matching setting. A campaign with no value (null) lets the installation decide. */
 export const characterMatchingSettingSchema = z.enum(["confident_v3", "strict"]);
 export type CharacterMatchingSetting = z.infer<typeof characterMatchingSettingSchema>;
+export const characterMatchingLimitSchema = z.enum(["auto_match_disabled"]);
+export type CharacterMatchingLimit = z.infer<typeof characterMatchingLimitSchema>;
+
+export const CHARACTER_MATCHING_LIMIT_COPY: Record<CharacterMatchingLimit, string> = {
+  auto_match_disabled: "Automatic matching is turned off for this installation."
+};
+
+/**
+ * The identity policy new discovery work gets. The installation's auto-match flag is a ceiling: while it is off,
+ * every campaign works strictly. A null setting means confident matching wherever the ceiling allows it.
+ */
+export function resolveCharacterMatching(castAutoMatchEnabled: boolean, setting: CharacterMatchingSetting | null): {
+  setting: CharacterMatchingSetting | null; effective: CharacterMatchingSetting; limitedBy: CharacterMatchingLimit | null;
+} {
+  if (setting === "strict") return { setting, effective: "strict", limitedBy: null };
+  return castAutoMatchEnabled ? { setting, effective: "confident_v3", limitedBy: null }
+    : { setting, effective: "strict", limitedBy: "auto_match_disabled" };
+}
 
 /** Comparison form of a Non-character rule: trimmed, single-spaced, lower-case, without one leading article. */
 export function normalizeNonCharacterPhrase(phrase: string): string {
   return phrase.trim().replace(/\s+/gu, " ").toLowerCase().replace(/^(?:a|an|the) (?=\S)/u, "");
 }
 
+export const NON_CHARACTER_RULE_LIMIT = 500;
 /** Non-character rules: at most 500 trimmed phrases of 1-120 characters, no two sharing a normalized form. */
-export const nonCharacterRulesSchema: z.ZodType<string[]> = z.array(z.string().trim().min(1).max(120)).max(500)
+export const nonCharacterRulesSchema: z.ZodType<string[]> = z.array(z.string().trim().min(1).max(120)).max(NON_CHARACTER_RULE_LIMIT)
   .superRefine((phrases, context) => {
     const seen = new Set<string>();
     phrases.forEach((phrase, index) => {
@@ -69,6 +88,13 @@ export const nonCharacterRulesSchema: z.ZodType<string[]> = z.array(z.string().t
       seen.add(key);
     });
   });
+
+/** Add or remove one Non-character rule. The phrase keeps the user's trimmed text; identity is its normalized form. */
+export const nonCharacterRuleRequestSchema = z.object({ phrase: z.string().trim().min(1).max(120) }).strict();
+export type NonCharacterRuleRequest = z.infer<typeof nonCharacterRuleRequestSchema>;
+/** The complete rule list every Non-character rules route returns. */
+export const nonCharacterRuleListSchema = z.object({ rules: nonCharacterRulesSchema }).strict();
+export type NonCharacterRuleList = z.infer<typeof nonCharacterRuleListSchema>;
 
 /** Read-side campaign fields. Absent matching keys read as null and []. */
 export const campaignCharacterSettingsSchema = z.object({

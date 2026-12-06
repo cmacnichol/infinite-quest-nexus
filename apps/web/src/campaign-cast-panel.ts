@@ -707,7 +707,7 @@ export function createLegacyCastPanel(options: {
       dialog.append(node("p", "Merged from " + merge.sourceName), button("Undo merge", () => launch("unmerge", detail, merge.mergeEventId), locked() || !merge.canUndo));
     }
     for (const match of detail.autoMatches) {
-      const row = node("section"); row.append(node("p", `${match.basis === "unique_world_name" ? "Unique world name" : "Unique campaign name"} · turn ${match.turnNumber}: “${match.quote}”`));
+      const row = node("section"); row.append(node("p", `${match.confirmed ? "Confirmed by you" : match.basis === "unique_world_name" ? "Unique world name" : "Unique campaign name"} · turn ${match.turnNumber}: “${match.quote}”`));
       row.append(button("Not this character", async () => {
         if (options.campaignPage && !await syncLock()) {
           row.append(node("p", "Finish or resolve generation before changing this match."));

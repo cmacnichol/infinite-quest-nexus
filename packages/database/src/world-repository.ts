@@ -1264,13 +1264,13 @@ function createPostgresCampaignRepository(
         `INSERT INTO campaigns (
            owner_user_id, world_version_id, title, story_length_profile, story_context_budget_tokens, turn_control_style,
            selected_character_id, character_snapshot, character_profile, character_profile_revision, legacy_settings, first_appearance_eligible, selected_character_world_id,
-           character_tracking
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+           character_tracking, character_matching
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
         [scope.ownerUserId, request.worldVersionId, request.title, request.storyLengthProfile,
           request.storyContextBudgetTokens, request.turnControlStyle, seed.character.id, json(snapshot), campaignProfile ? json(campaignProfile) : null,
           campaignProfile ? 1 : 0, json({ useRpgStats: seed.rpgStats.length > 0 }), collaborators.castPresetsEnabled === true, source.world_id,
           // New campaigns track and use characters unless the request names another level; imports and branches keep theirs.
-          request.characterTracking ?? "track_and_use"]
+          request.characterTracking ?? "track_and_use", request.characterMatching ?? null]
       );
       const campaignId = campaign.rows[0]?.id;
       if (!campaignId) throw new Error("Could not create campaign.");
@@ -1456,7 +1456,8 @@ function createPostgresCampaignRepository(
              story_length_profile = COALESCE($9, story_length_profile),
              story_context_budget_tokens = COALESCE($10, story_context_budget_tokens),
              turn_control_style = COALESCE($11, turn_control_style),
-             character_tracking = COALESCE($12, character_tracking), updated_at = now()
+             character_tracking = COALESCE($12, character_tracking),
+             character_matching = COALESCE($13, character_matching), updated_at = now()
           WHERE id = $1 AND owner_user_id = $2
           RETURNING id, title, status, active_turn_number AS "activeTurnNumber",
             text_provider_profile_id AS "textProviderProfileId",
@@ -1469,7 +1470,7 @@ function createPostgresCampaignRepository(
           request.textProviderProfileId !== undefined, request.textProviderProfileId ?? null,
           request.imageProviderProfileId !== undefined, request.imageProviderProfileId ?? null,
           request.storyLengthProfile ?? null, request.storyContextBudgetTokens ?? null,
-          request.turnControlStyle ?? null, request.characterTracking ?? null]
+          request.turnControlStyle ?? null, request.characterTracking ?? null, request.characterMatching ?? null]
       );
       const row = updated.rows[0];
       if (!row) return failure("campaign_not_found", { campaignId: scope.campaignId });

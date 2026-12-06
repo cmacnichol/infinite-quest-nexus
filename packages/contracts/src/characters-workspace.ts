@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { characterTrackingLimitSchema, characterTrackingSettingSchema } from "./campaign-character-settings.js";
+import { characterMatchingLimitSchema, characterMatchingSettingSchema, characterTrackingLimitSchema, characterTrackingSettingSchema } from "./campaign-character-settings.js";
 import { castBoundarySchema } from "./campaign-cast.js";
 import { castDiscoveryStatusSchema } from "./campaign-cast-discovery.js";
 
@@ -22,6 +22,11 @@ export const charactersWorkspaceStatusSchema = z.object({
     setting: characterTrackingSettingSchema.nullable(),
     effective: characterTrackingSettingSchema,
     limitedBy: characterTrackingLimitSchema.nullable()
+  }).optional(),
+  characterMatching: z.object({
+    setting: characterMatchingSettingSchema.nullable(),
+    effective: characterMatchingSettingSchema,
+    limitedBy: characterMatchingLimitSchema.nullable()
   }).optional()
 });
 export type CharactersWorkspaceStatus = z.infer<typeof charactersWorkspaceStatusSchema>;
