@@ -131,6 +131,8 @@ export { createIndexedDbActivityCache, type IndexedDbActivityCacheOptions } from
 export { canonicalActivityApiBase, createActivityVisibilitySource, createActivityConnectivitySource, createActivityTabNotifications } from "./activity/platform.js";
 export * from "./characters-workspace-session.js";
 export { buildReviewQueue, reviewPassProgress, type ReviewItem } from "./cast-review-queue.js";
+export * from "./cast-review-groups.js";
+export * from "./cast-review-answers.js";
 export * from "./instance-settings-api.js";
 
 export * from "./device-storage.js";

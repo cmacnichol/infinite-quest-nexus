@@ -90,6 +90,49 @@ describe("cast browser adapter", () => {
     expect(requested).toContain("view=matches");
     expect(requested).toContain("limit=1");
   });
+  it("calls the matching, Learned alias and Non-character rule routes", async () => {
+    const id = "11111111-1111-4111-8111-111111111111", boundary = { turnNumber: 3, timelineRevision: 0 };
+    const character = { id, name: "Dana Reyes", aliases: [], origin: { kind: "discovered" }, profile: {}, revision: 2, pinned: false, ignored: false, firstObservedTurn: 1, lastObservedTurn: 1 };
+    const sent: { method: string; path: string; body: unknown }[] = [];
+    let malformed = false;
+    const api = createCampaignCastApi({ basePath: "/api/v1", session: { authorization: async () => ({}), onUnauthorized: async () => false },
+      fetchImpl: async (url, init) => {
+        const path = String(url);
+        sent.push({ method: init?.method ?? "GET", path, body: init?.body ? JSON.parse(String(init.body)) : null });
+        const body = path.includes("/matches") ? { revision: 4, boundary, nextCursor: null, matches: [] }
+          : path.endsWith("/forget-alias") ? { character, revision: 5, boundary }
+            : path.includes("/non-character-rules") ? { rules: ["the manager"] } : { id };
+        return new Response(JSON.stringify(malformed ? { ...body, extra: true } : body), { headers: { "content-type": "application/json" } });
+      } });
+    const forget = { expectedCastRevision: 4, expectedBoundary: boundary, expectedCharacterRevision: 1, alias: "the doctor", idempotencyKey: "key" };
+    expect((await api.matches("campaign", { cursor: id, limit: 5 })).matches).toEqual([]);
+    await api.matches("campaign");
+    expect((await api.forgetAlias("campaign", id, forget)).revision).toBe(5);
+    expect(await api.nonCharacterRules.list("campaign")).toEqual({ rules: ["the manager"] });
+    expect(await api.nonCharacterRules.add("campaign", "the manager")).toEqual({ rules: ["the manager"] });
+    expect(await api.nonCharacterRules.remove("campaign", "a clerk")).toEqual({ rules: ["the manager"] });
+    expect(await api.setCharacterMatching("campaign", "strict")).toBeUndefined();
+    const base = "/api/v1/campaigns/campaign";
+    expect(sent).toEqual([
+      { method: "GET", path: `${base}/cast/matches?limit=5&cursor=${id}`, body: null },
+      { method: "GET", path: `${base}/cast/matches?limit=20`, body: null },
+      { method: "POST", path: `${base}/cast/${id}/forget-alias`, body: forget },
+      { method: "GET", path: `${base}/cast/non-character-rules`, body: null },
+      { method: "POST", path: `${base}/cast/non-character-rules`, body: { phrase: "the manager" } },
+      { method: "POST", path: `${base}/cast/non-character-rules/remove`, body: { phrase: "a clerk" } },
+      { method: "PATCH", path: base, body: { characterMatching: "strict" } }
+    ]);
+    malformed = true;
+    for (const call of [() => api.matches("campaign"), () => api.forgetAlias("campaign", id, forget), () => api.nonCharacterRules.list("campaign")]) {
+      await expect(call()).rejects.toMatchObject({ phase: "response" });
+    }
+    sent.length = 0;
+    await expect(api.matches("campaign", { limit: 51 })).rejects.toMatchObject({ phase: "request" });
+    await expect(api.forgetAlias("campaign", id, { ...forget, alias: "" })).rejects.toMatchObject({ phase: "request" });
+    await expect(api.nonCharacterRules.add("campaign", "x".repeat(121))).rejects.toMatchObject({ phase: "request" });
+    await expect(api.setCharacterMatching("campaign", "sometimes" as never)).rejects.toMatchObject({ phase: "request" });
+    expect(sent).toEqual([]);
+  });
   it("validates scan ranges before dispatch and preserves explicit Start keys", async () => {
     const sent: unknown[] = [];
     const progress = { id: "11111111-1111-4111-8111-111111111111", fromTurn: 1, throughTurn: 3,
