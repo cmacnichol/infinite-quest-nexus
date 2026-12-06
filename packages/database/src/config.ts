@@ -308,7 +308,7 @@ export function loadRuntimeConfig(): RuntimeConfig {
     castLifecycleEnabled: booleanSetting("CAST_LIFECYCLE_ENABLED", false),
     castPresetsEnabled,
     castContextWithoutDiscoveryEnabled,
-    castAutoMatchEnabled: booleanSetting("CAST_AUTO_MATCH_ENABLED", false) && castDiscoveryEnabled,
+    castAutoMatchEnabled: booleanSetting("CAST_AUTO_MATCH_ENABLED", true) && castDiscoveryEnabled,
     castContextEnabled: booleanSetting("CAST_CONTEXT_ENABLED", true) && castEditingEnabled && (castDiscoveryEnabled || castContextWithoutDiscoveryEnabled),
     historyCoverageEnabled: booleanSetting("HISTORY_COVERAGE_ENABLED", true),
     castBackfillEnabled: booleanSetting("CAST_BACKFILL_ENABLED", false) && castDiscoveryEnabled,

@@ -39,7 +39,7 @@ const url=process.env.TEST_DATABASE_URL;
    const auth={...headers,cookie,"x-settings-csrf":csrf};
    const environment=(await apps[0]!.inject({url:"/api/v1/settings/instance",headers:auth})).json();
    // Cast editing off also turns off the gates that depend on it, whatever their runtime defaults.
-   expect(environment.resetDefaults).toEqual({...snapshot,castEditingEnabled:false,castDiscoveryEnabled:false,castContextEnabled:false,castPresetsEnabled:false});expect(environment.activeRevision).toBeNull();expect(environment.fields.every((field:any)=>field.source==="environment")).toBe(true);
+   expect(environment.resetDefaults).toEqual({...snapshot,castEditingEnabled:false,castDiscoveryEnabled:false,castAutoMatchEnabled:false,castContextEnabled:false,castPresetsEnabled:false});expect(environment.activeRevision).toBeNull();expect(environment.fields.every((field:any)=>field.source==="environment")).toBe(true);
    await createInstanceSettingsRepository(pool,{activationGuard:async()=>{}}).activate({expectedActiveRevision:null,expectedRequestedRevision:"1",policyDigest:settingsDigest(policy),maintenanceReference:"http-test-maintenance",actor:{userId:actor,cliReference:"http-test"}});
    await Promise.all(apps.map(app=>app.close()));
    const running={...config,castEditingEnabled:false};
