@@ -7,23 +7,36 @@ import { writeStartingCharacterProfile } from "./campaign-transfer-character-rep
 import { randomUUID } from "node:crypto";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
-import { CAST_POV_SITUATION_FIELDS, castFieldSchema, castScopeSchema, type CastCharacter, type CastScope, type CastEvidence } from "../../contracts/src/campaign-cast.js";
+import { CAST_POV_SITUATION_FIELDS, castEffectiveAliases, castFieldSchema, castScopeSchema, type CastCharacter, type CastScope, type CastEvidence } from "../../contracts/src/campaign-cast.js";
 import { castCandidateQuerySchema, castCandidateListSchema, castCandidateResolutionSchema, castDiscoverySourceSchema, castPersistedCandidateSchema,
-  resolveCastCandidateSchema, type CastCandidateQuery, type CastPersistedCandidate, type ResolveCastCandidate } from "../../contracts/src/campaign-cast-discovery.js";
+  resolveCastCandidateSchema, type CastCandidateQuery, type CastDiscoveryCandidate, type CastPersistedCandidate, type ResolveCastCandidate } from "../../contracts/src/campaign-cast-discovery.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
-import { buildCastDiscoverySource, canAcceptReviewedCastObservation, resolveCastDiscoveryEvidence } from "../../domain/src/campaign-cast-discovery.js";
+import { buildCastDiscoverySource, castWorldNames, canAcceptReviewedCastObservation, resolveCastDiscoveryEvidence } from "../../domain/src/campaign-cast-discovery.js";
 import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
-import { confirmedMatchAlias } from "./campaign-cast-matching-repository.js";
+import { holdsForm, isTeachableForm } from "../../domain/src/campaign-cast-name-matching.js";
+import { captureCastDiscoveryIdentities } from "./campaign-cast-discovery-publication.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWithClient, retractedDiscoveryFactFilterWithClient } from "./campaign-cast-repository.js";
-import { withTransaction, type DatabasePool } from "./pool.js";
+import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
 import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, authoredValueForCastField, isProfileEditProposalDetail, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
 import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient, readEffectiveStartingProfileAt } from "./campaign-cast-profile-proposal-split.js";
 
 const optionalCurrentValue = (value: string | undefined) => value?.trim() ? { currentValue: value } : {};
+
+/**
+ * The `learn_alias` value for a match the user confirms: the matched form when it can be taught, else the character's
+ * current name, which only marks the match as confirmed.
+ */
+async function confirmedMatchAlias(client: DatabaseClient, scope: CastScope, characters: readonly CastCharacter[], target: CastCharacter,
+  candidate: Pick<CastDiscoveryCandidate, "name" | "identityEvidence">): Promise<string> {
+  if (!candidate.identityEvidence.some(citation => holdsForm(citation.quote, candidate.name))) return target.name;
+  const cast = characters.filter(person => !person.mergedIntoCharacterId).map(person => ({ characterId: person.id, names: [person.name, ...castEffectiveAliases(person)] }));
+  const { worldCharacters, representedWorldCharacters = [] } = await captureCastDiscoveryIdentities(client, scope);
+  return isTeachableForm(candidate.name, target.id, cast, castWorldNames([...worldCharacters, ...representedWorldCharacters], representedWorldCharacters)) ? candidate.name : target.name;
+}
 
 export function createCastCandidateRepository(pool: DatabasePool, editingEnabled: boolean, castPresetsEnabled = false) {
   return {
@@ -362,8 +375,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         // A confirmed match is undoable like an automatic one, and its learn_alias tells the two apart.
         // A passage that cannot be located exactly cannot be undone, so it records no match and teaches nothing.
         const sourceRanges = request.action === "attach" && resolved ? castCitationRanges(buildCastDiscoverySource({ ...source, narration: turn.effective_narration }), candidate.identityEvidence) : null;
-        const alias = sourceRanges && await confirmedMatchAlias(client, scope, cast.characters, resolved!, candidate);
-        const match = sourceRanges && alias ? { alias, attachment: { characterId, basis: "unique_name" as const, sourceRanges } } : null;
+        const match = sourceRanges ? { alias: await confirmedMatchAlias(client, scope, cast.characters, resolved!, candidate), attachment: { characterId, basis: "unique_name" as const, sourceRanges } } : null;
         const receipt = await applyCastBatchWithClient(client, scope, { boundary: cast.boundary, idempotencyKey: `${key}:evidence`, commands: [
           ...(match ? [{ kind: "learn_alias" as const, characterId, alias: match.alias, turnNumber: source.turnNumber }] : []),
           ...(match ? candidate.identityEvidence : candidate.identityEvidence.slice(0, 1)).map(citation => ({ kind: "mention" as const, characterId: characterId!, evidence: evidence(citation) })),
