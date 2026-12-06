@@ -14,6 +14,8 @@
   --shadow: 0 12px 32px rgba(16, 20, 24, .18);
   background: var(--surface-page);
   color: var(--text-primary);
+  /* campaign-cast.css hard-codes a #0009 halo; the token keeps it quiet in the light theme. */
+  box-shadow: var(--shadow);
 }
 
 :root[data-theme="dark"] .cast-dialog {

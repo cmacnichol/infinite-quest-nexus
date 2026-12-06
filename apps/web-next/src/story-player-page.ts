@@ -363,7 +363,20 @@ export function mountStoryPlayerPage(
   });
   const unsubscribeIllustrations = illustrations.subscribe(() => render());
 
-  const onRetry = () => { void load(); };
+  /**
+   * The `#characters` deep link, read before the first load so a failed load and a Retry still honour it.
+   * It is consumed (the hash removed) once the panel opens, so a reload does not reopen it.
+   */
+  let pendingCharactersTarget = charactersHashTarget(scrollWindow?.location?.hash ?? "");
+  const openPendingCharacters = (): void => {
+    const target = pendingCharactersTarget;
+    if (disposed || target === null || !projection.campaign) return;
+    pendingCharactersTarget = null;
+    const location = scrollWindow?.location;
+    if (location) scrollWindow?.history?.replaceState(null, "", location.pathname + location.search);
+    void openCharacters(target === "starting" ? "starting" : null, charactersButton);
+  };
+  const onRetry = () => { void load().then(openPendingCharacters); };
   const historyOpener = (element: HTMLElement | null): Readonly<{ element: HTMLElement; selector: string }> | null => {
     if (element === null) return null;
     const selector = element.matches("[data-action='open-complete-history']")
@@ -1336,7 +1349,10 @@ export function mountStoryPlayerPage(
       return;
     }
     if (action === "open-characters") {
-      void openCharacters(null, toolDialogOpener);
+      // The panel owns its own focus return; leaving toolDialogOpener set would let another dialog steal it later.
+      const opener = toolDialogOpener;
+      toolDialogOpener = null;
+      void openCharacters(null, opener);
       return;
     }
     if (action === "edit-campaign-state" && !canEditCurrentState()) return;
@@ -1448,12 +1464,7 @@ export function mountStoryPlayerPage(
   toolsDisclosure?.addEventListener("click", onToolsClick);
   charactersButton?.addEventListener("click", onCharactersClick);
   render();
-  void load().then(() => {
-    const target = charactersHashTarget(root.ownerDocument.defaultView?.location?.hash ?? "");
-    if (!disposed && target !== null && projection.campaign) {
-      void openCharacters(target === "starting" ? "starting" : null, charactersButton);
-    }
-  });
+  void load().then(openPendingCharacters);
 
   return {
     dispose() {
