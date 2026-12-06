@@ -1032,6 +1032,27 @@ describe("web-next campaign settings Play Mode", () => {
     expect(patches[0]).toMatchObject({ turnControlStyle: "flexible_action", expectedTurnControlStyle: "action_only", expectedActiveTurnNumber: 1, expectedStateRevision: 4 });
   });
 
+  it("keeps Character tracking out of the Story behavior form and its payload, in a section of its own that saves at once", async () => {
+    const { host, win, patches } = await mountStory({ ...base, characterTracking: "track", characterMatching: null } as typeof base);
+    const section = host.querySelector<HTMLElement>("section#characters")!, tracking = section.querySelector("select")!;
+    expect(section.querySelector("h3")?.textContent).toBe("Character tracking and matching");
+    expect(section.querySelector("form")).toBeNull();
+    expect(tracking.closest("label")?.textContent).toContain("Character tracking");
+    const form = host.querySelector<HTMLFormElement>("#story form")!;
+    expect(form.textContent).not.toContain("Character tracking");
+    expect(form.querySelector("[name=characterTracking]")).toBeNull();
+    tracking.value = "off";
+    tracking.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(patches).toEqual([{ characterTracking: "off" }]));
+    const length = form.querySelector<HTMLSelectElement>("[name=storyLengthProfile]")!;
+    length.value = "brief";
+    length.dispatchEvent(new win.Event("change", { bubbles: true }));
+    form.reportValidity = () => true;
+    form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]).toEqual({ storyLengthProfile: "brief" });
+  });
+
   async function submitStoryteller(host: HTMLElement, win: Window & typeof globalThis) {
     const select = host.querySelector<HTMLSelectElement>("select[name=turnControlStyle]")!;
     const form = select.closest("form")! as HTMLFormElement;

@@ -1247,3 +1247,101 @@ describe("matched automatically", () => {
     view.panel.requestClose();
   });
 });
+
+describe("the upgrade notice on the roster", () => {
+  const NOTICE = "Characters are now matched automatically when the match is clear. This applies to new turns only.", LOCK = "Finish or resolve the current generation before editing characters.";
+  type Matching = { setting: string | null; effective: string; limitedBy: string | null };
+  const fresh: Matching = { setting: null, effective: "confident_v3", limitedBy: null };
+  function matchingServer(matching = fresh) {
+    const server = { matching, ...api([person(MARA, "Mara")]),
+      workspaceStatus: vi.fn(async (): Promise<unknown> => ({ revision: 1, boundary, capabilities: {}, counts: { identities: 0, details: 0, conflicts: 0 }, characterMatching: server.matching })),
+      setCharacterMatching: vi.fn(async (_campaign: string, value: string): Promise<void> => { server.matching = { setting: value, effective: value, limitedBy: null }; }) };
+    return server;
+  }
+  async function roster(server: ReturnType<typeof matchingServer>, options: Record<string, unknown> = {}) {
+    const focused: Element[] = [], onMatchingChanged = vi.fn();
+    const view = setup(server, { onMatchingChanged, ...options }, undefined, window => { window.HTMLElement.prototype.focus = function () { focused.push(this); }; });
+    await view.panel.open(); await view.settle();
+    return { ...view, focused, onMatchingChanged, result: () => view.dialog.querySelector('.cast-matching-notice [role="status"]')?.textContent };
+  }
+  /** Makes the next save wait for the returned function. */
+  function slowSave(server: ReturnType<typeof matchingServer>) {
+    let finish = () => {}; server.setCharacterMatching.mockImplementationOnce(() => new Promise<void>(done => { finish = done; })); return () => finish();
+  }
+
+  it.each([["Keep automatic", "confident_v3", "Automatic when confident"], ["Always ask", "strict", "Always ask"]])("%s saves the choice, removes the notice and tells the host", async (text, value, label) => {
+    const server = matchingServer(), view = await roster(server);
+    expect(view.dialog.textContent).toContain(NOTICE);
+    view.click(text); await view.settle();
+    expect(server.setCharacterMatching.mock.calls).toEqual([["campaign", value]]); expect(view.onMatchingChanged.mock.calls).toEqual([["campaign", value]]);
+    expect(view.dialog.textContent).not.toContain(NOTICE); expect(view.find("Keep automatic")).toBeUndefined();
+    expect(view.result()).toBe(`Saved: ${label}. You can change this in the campaign settings.`); expect(view.focused.at(-1)?.id).toBe("cast-title");
+    view.panel.requestClose();
+  });
+
+  it.each([
+    ["a stored choice", { setting: "confident_v3", effective: "confident_v3", limitedBy: null }],
+    ["automatic matching off for the installation", { setting: null, effective: "strict", limitedBy: "auto_match_disabled" }]
+  ])("does not show with %s", async (_name, matching) => {
+    const view = await roster(matchingServer(matching)); expect(view.dialog.textContent).not.toContain(NOTICE); view.panel.requestClose();
+  });
+
+  it("does not show without a matching status", async () => {
+    const server = matchingServer(); server.workspaceStatus.mockRejectedValue(new Error("Offline."));
+    const view = await roster(server); expect(view.card("Mara")).toBeDefined(); expect(view.dialog.textContent).not.toContain(NOTICE); view.panel.requestClose();
+  });
+
+  it("a failed save keeps the notice, shows the error and can be tried again", async () => {
+    const server = matchingServer(), view = await roster(server); server.setCharacterMatching.mockRejectedValueOnce(new Error("Refused."));
+    view.click("Always ask"); await view.settle();
+    expect(view.dialog.textContent).toContain(NOTICE); expect(view.result()).toBe("Your choice was not saved: Refused."); expect(view.onMatchingChanged).not.toHaveBeenCalled();
+    expect(view.focused.at(-1)?.textContent).toBe("Always ask"); expect(view.find("Always ask")!.disabled).toBe(false);
+    view.click("Always ask"); await view.settle();
+    expect(view.dialog.textContent).not.toContain(NOTICE); expect(view.onMatchingChanged).toHaveBeenCalledTimes(1);
+    view.panel.requestClose();
+  });
+
+  it.each([["the server's lock", (active: () => boolean) => ({ checkLock: async () => active() })], ["the host's own lock", (active: () => boolean) => ({ generationActive: active })]])("saves nothing under %s", async (_name, lock) => {
+    let active = true; const server = matchingServer(), view = await roster(server, lock(() => active));
+    view.click("Always ask"); await view.settle();
+    expect(server.setCharacterMatching).not.toHaveBeenCalled(); expect(view.result()).toBe(LOCK); expect(view.dialog.textContent).toContain(NOTICE);
+    active = false; view.click("Always ask"); await view.settle();
+    expect(server.setCharacterMatching).toHaveBeenCalledTimes(1); expect(view.dialog.textContent).not.toContain(NOTICE);
+    view.panel.requestClose();
+  });
+
+  it("a status from before the choice does not bring the notice back", async () => {
+    const server = matchingServer(), view = await roster(server);
+    view.click("Always ask"); await view.settle(); server.matching = fresh;
+    view.click("Refresh characters"); await view.settle();
+    expect(view.card("Mara")).toBeDefined(); expect(view.dialog.textContent).not.toContain(NOTICE);
+    view.panel.requestClose();
+  });
+
+  it("a failed save still shows its error when the status became unreadable meanwhile", async () => {
+    const server = matchingServer(), view = await roster(server); let fail = (_error: Error) => {};
+    server.setCharacterMatching.mockImplementationOnce(() => new Promise<void>((_done, reject) => { fail = reject; }));
+    view.click("Always ask"); await view.settle(); server.workspaceStatus.mockRejectedValue(new Error("Offline."));
+    view.click("Refresh characters"); await view.settle(); expect(view.dialog.textContent).not.toContain(NOTICE);
+    fail(new Error("Refused.")); await view.settle();
+    expect(view.result()).toBe("Your choice was not saved: Refused."); expect(view.onMatchingChanged).not.toHaveBeenCalled();
+    view.panel.requestClose();
+  });
+
+  it("one choice is saved at a time, also when the roster is drawn again meanwhile", async () => {
+    const server = matchingServer(), view = await roster(server), finish = slowSave(server);
+    view.click("Always ask"); await view.settle(); view.click("Refresh characters"); await view.settle();
+    expect(view.find("Keep automatic")!.disabled).toBe(true); view.click("Keep automatic");
+    finish(); await view.settle();
+    expect(server.setCharacterMatching.mock.calls).toEqual([["campaign", "strict"]]); expect(view.dialog.textContent).not.toContain(NOTICE);
+    view.panel.requestClose();
+  });
+
+  it("a save that ends on another screen tells the host and draws nothing there", async () => {
+    const server = { ...matchingServer(), matches: async () => ({ revision: 1, boundary, nextCursor: null, matches: [] }) }, view = await roster(server), finish = slowSave(server);
+    view.click("Always ask"); await view.settle(); view.click("Matched automatically"); await view.settle();
+    const before = view.dialog.innerHTML, focused = view.focused.length; finish(); await view.settle();
+    expect(view.onMatchingChanged).toHaveBeenCalledWith("campaign", "strict"); expect(view.dialog.innerHTML).toBe(before); expect(view.focused).toHaveLength(focused);
+    view.panel.requestClose();
+  });
+});

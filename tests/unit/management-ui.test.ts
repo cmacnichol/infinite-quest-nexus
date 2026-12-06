@@ -75,8 +75,7 @@ function managementFunctions<T extends Record<string, (...args: never[]) => unkn
       "embeddingDocumentPrefix", "embeddingQueryPrefix", "embeddingBatchSize", "budgetTokens", "compression", "memoryQuery"
     ],
     renderCampaignStoryMemorySettings: vi.fn(),
-    renderCampaignCharacterTracking: vi.fn(),
-    campaignCharacterTrackingStatus: undefined,
+    showCampaignCharacterSettings: vi.fn(),
     renderPlayModeSelect,
     PLAY_MODE_LOCKED_NOTE,
     ...bindings
@@ -96,9 +95,48 @@ function deferred<T>() {
 }
 
 describe("Nexus management UI contracts", () => {
-  it("keeps the Story Memory group together and places Character tracking after it", () => {
-    const ids = [...managementDocument.querySelectorAll("#campaignStoryMemoryLevel, #campaignContinuityReviewEnabled, #campaignStoryMemoryStatus, #campaignCharacterTracking, #campaignCharacterTrackingHelp, #campaignCharacterTrackingStatus")].map(element => element.id);
-    expect(ids).toEqual(["campaignStoryMemoryLevel", "campaignContinuityReviewEnabled", "campaignStoryMemoryStatus", "campaignCharacterTracking", "campaignCharacterTrackingHelp", "campaignCharacterTrackingStatus"]);
+  it("keeps the Story Memory group together and places the character settings section after it", () => {
+    const ids = [...managementDocument.querySelectorAll("#campaignStoryMemoryLevel, #campaignContinuityReviewEnabled, #campaignStoryMemoryStatus, #campaignPanelStory #campaignCharacterSettings")].map(element => element.id);
+    expect(ids).toEqual(["campaignStoryMemoryLevel", "campaignContinuityReviewEnabled", "campaignStoryMemoryStatus", "campaignCharacterSettings"]);
+    expect(managementSourceHtml).not.toContain('id="campaignCharacterTracking');
+  });
+
+  it("caches a saved character setting, and refreshes the section when the Characters panel or an earlier section saved it", async () => {
+    type Section = { refresh: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; options: { campaignId: string; current: Record<string, unknown>; isCurrent(): boolean; save(patch: object): Promise<void> } };
+    const sections: Section[] = [];
+    const mountCharacterSettings = vi.fn((_host: unknown, options: Section["options"]) => {
+      const section = { refresh: vi.fn(async () => undefined), dispose: vi.fn(), options };
+      sections.push(section);
+      return section;
+    });
+    const api = vi.fn(async () => ({})), campaign = { id: "campaign-a", characterTracking: null, characterMatching: null };
+    const { showCampaignCharacterSettings, campaignCharacterSettingsChanged } = managementFunctions<{
+      showCampaignCharacterSettings: (campaign: unknown) => void; campaignCharacterSettingsChanged: (campaignId: string, patch: unknown) => void;
+    }>(["showCampaignCharacterSettings", "campaignCharacterSettingsChanged"], {
+      mountCharacterSettings, api, campaignCastApi: {}, elements: {}, selectedCampaign: campaign, campaigns: [campaign], campaignCharacterSettings: null
+    });
+    showCampaignCharacterSettings(campaign);
+    const first = sections[0]!, { options } = first;
+    expect(options.campaignId).toBe("campaign-a");
+    expect(options.isCurrent()).toBe(true);
+    await options.save({ characterTracking: "off" });
+    expect(api).toHaveBeenCalledWith("/api/v1/campaigns/campaign-a", { method: "PATCH", body: JSON.stringify({ characterTracking: "off" }) });
+    expect(options.current.characterTracking).toBe("off");
+    expect(first.refresh).not.toHaveBeenCalled();
+    campaignCharacterSettingsChanged("campaign-a", { characterMatching: "strict" });
+    expect(options.current.characterMatching).toBe("strict");
+    expect(first.refresh).toHaveBeenCalledTimes(1);
+    campaignCharacterSettingsChanged("campaign-b", { characterMatching: "confident_v3" });
+    expect(options.current.characterMatching).toBe("strict");
+    expect(first.refresh).toHaveBeenCalledTimes(1);
+    // The same campaign selected again while a save runs: the new section shows what was saved.
+    showCampaignCharacterSettings(campaign);
+    expect(first.dispose).toHaveBeenCalledTimes(1);
+    await options.save({ characterTracking: "track" });
+    expect(sections[1]!.refresh).toHaveBeenCalledTimes(1);
+    showCampaignCharacterSettings(null);
+    expect(sections[1]!.dispose).toHaveBeenCalledTimes(1);
+    expect(sections).toHaveLength(2);
   });
 
   it("keeps text model and preset selection in settings rather than individual turns", () => {

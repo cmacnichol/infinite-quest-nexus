@@ -6,7 +6,7 @@ import { createStoryDraftReview } from "./character-editor/story-draft.js";
 import { canOrganize, organizeProfileAction } from "./character-editor/profile-organize.js";
 import { showLifecycle } from "./character-editor/cast-lifecycle.js";
 import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
-import { EDITING_OFF_REASON, castNarratorNotice, trackingSettingView, presetFields, SUPPORTING_FIELDS } from "@infinite-quest/client-core";
+import { CHARACTER_MATCHING_UPGRADE_NOTICE, EDITING_OFF_REASON, castNarratorNotice, characterMatchingLabel, matchingSettingView, trackingSettingView, presetFields, SUPPORTING_FIELDS } from "@infinite-quest/client-core";
 import { renderCastReview } from "./cast-review-queue.js";
 import { createReviewSource } from "./character-review-source.js";
 import { isGenerationConflict, isReviewConflict, renderReviewGroups, type ReviewOutcome } from "./character-editor/review-groups-view.js";
@@ -14,7 +14,7 @@ import { matchUndoMessage, renderMatchFeed } from "./character-editor/match-feed
 import { renderReviewCreateForm } from "./character-editor/review-create-form.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
 import { answerReviewGroup, buildReviewQueue, createCharactersWorkspaceSession, groupReviewIdentities, loadCastReview, undoReviewAnswer, type CampaignCastApi, type CastReview, type ReviewAnswerApi, type ReviewAnswerContext, type ReviewAnswerResult, type ReviewFence, type ReviewGroup } from "@infinite-quest/client-web";
-import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
+import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, CharacterMatchingSetting, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
 import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
 import type { CHARACTER_ACTIONS } from "@infinite-quest/client-core";
@@ -75,6 +75,8 @@ export function createLegacyCastPanel(options: {
   /** Asks the organizer for evidence-backed profile assignments; without it the Starting Character page has no Organize action. */
   organizeCharacter?(campaign: string, request: CharacterProfileOrganizationRequest): Promise<CharacterProfileOrganizationResult>;
   navigateToTurn(turn: number): Promise<void>;
+  /** The upgrade notice saved a matching setting, so the host can update what it has cached. */
+  onMatchingChanged?(campaign: string, value: CharacterMatchingSetting): void;
 }) {
   const dialog = document.createElement("dialog");
   dialog.id = "campaignCastDialog"; dialog.className = "cast-dialog";
@@ -118,6 +120,15 @@ export function createLegacyCastPanel(options: {
   let narratorState: import("@infinite-quest/contracts").CastNarratorState | undefined;
   let characterTracking: CharactersWorkspaceStatus["characterTracking"];
   let characterMatching: CharactersWorkspaceStatus["characterMatching"];
+  /** The upgrade notice's answer for each campaign. It is kept here, so a roster drawn again while it is saved shows the same. */
+  const matchingAnswers = new Map<string, { saving: boolean; problem: string; saved: CharacterMatchingSetting | null }>();
+  let matchingNotice: { body: HTMLElement; result: HTMLElement; shown: boolean } | null = null;
+  const matchingOf = (value: CharacterMatchingSetting) => ({ setting: value, effective: value, limitedBy: null });
+  /** A saved choice never goes back to none, so a status without one was read before the notice was answered. */
+  function knownMatching(next: typeof characterMatching): typeof characterMatching {
+    const saved = matchingAnswers.get(campaign)?.saved;
+    return saved && next?.setting === null ? matchingOf(saved) : next;
+  }
   let recovery: Awaited<ReturnType<CampaignCastApi["workspaceStatus"]>>["recovery"];
   let rosterVisible = false;
   let attention: { identities: number | null; details: number | null; conflicts: number | null } | null = null;
@@ -127,7 +138,8 @@ export function createLegacyCastPanel(options: {
   }
   const workspace = createCharactersWorkspaceSession({ api: options.api, onChange(next) {
     if (!dialog.open || next.campaignId !== campaign) return;
-    attention = next.status?.counts ?? null; characterMatching = next.status?.characterMatching;
+    attention = next.status?.counts ?? null; characterMatching = knownMatching(next.status?.characterMatching);
+    if (matchingNotice?.body.isConnected && matchingNotice.shown !== upgradeNotice()) drawMatchingNotice();
     const notice = dialog.querySelector<HTMLElement>("[data-cast-attention]");
     if (notice) notice.textContent = attentionSummary();
     if (next.status?.characterTracking) {
@@ -203,7 +215,7 @@ export function createLegacyCastPanel(options: {
       if (workspaceResult.status === "fulfilled") attention = workspaceResult.value.counts;
       narratorState = workspaceResult.status === "fulfilled" ? workspaceResult.value.narratorState : undefined;
       characterTracking = workspaceResult.status === "fulfilled" ? workspaceResult.value.characterTracking : undefined;
-      characterMatching = workspaceResult.status === "fulfilled" ? workspaceResult.value.characterMatching : undefined;
+      characterMatching = workspaceResult.status === "fulfilled" ? knownMatching(workspaceResult.value.characterMatching) : undefined;
       recovery = workspaceResult.status === "fulfilled" ? workspaceResult.value.recovery : undefined;
       scanData = scanResult.status === "fulfilled" ? scanResult.value : null;
       list = cursor && list ? { ...response, characters: [...list.characters, ...response.characters] } : response;
@@ -449,6 +461,33 @@ export function createLegacyCastPanel(options: {
     }
     return alerts;
   }
+  const upgradeNotice = () => matchingSettingView(characterMatching, characterMatching?.setting ?? null).upgradeNotice;
+  /** Draws the upgrade notice, or takes it away; `saved` then says what was chosen. Focus that was in it moves to `focus`, or to the title. */
+  function drawMatchingNotice(saved = "", focus?: CharacterMatchingSetting) {
+    if (!matchingNotice?.body.isConnected) return;
+    const { body, result } = matchingNotice, answer = matchingAnswers.get(campaign), active = document.activeElement;
+    const focusHere = focus !== undefined && (!active || active === document.body || active === dialog) || body.contains(active), shown = matchingNotice.shown = upgradeNotice();
+    const choices = ([["Keep automatic", "confident_v3"], ["Always ask", "strict"]] as const).map(([text, value]) => ({ value, control: button(text, () => { void answerMatching(value); }, answer?.saving) }));
+    body.replaceChildren(...(shown ? [node("p", CHARACTER_MATCHING_UPGRADE_NOTICE), ...choices.map(choice => choice.control)] : []));
+    // An error no longer matters once the campaign has a choice.
+    result.textContent = answer?.saving ? "Saving…" : answer?.problem && !characterMatching?.setting ? answer.problem : saved;
+    if (!focusHere || answer?.saving) return;
+    const target = shown ? choices.find(choice => choice.value === focus)?.control : undefined;
+    if (target) target.focus(); else if (!shown) focusTitle();
+  }
+  async function answerMatching(value: CharacterMatchingSetting) {
+    const id = campaign, answer = matchingAnswers.get(id) ?? { saving: false, problem: "", saved: null };
+    if (answer.saving) return;
+    matchingAnswers.set(id, answer); answer.saving = true; answer.problem = ""; drawMatchingNotice();
+    try {
+      if (await syncLock()) { await options.api.setCharacterMatching(id, value); answer.saved = value; }
+      else answer.problem = locked() ? GENERATION_LOCK : "Your choice was not saved. Try again.";
+    } catch (error) { answer.problem = isGenerationConflict(error) ? GENERATION_LOCK : `Your choice was not saved: ${message(error)}`; }
+    answer.saving = false;
+    if (answer.saved && campaign === id) characterMatching = matchingOf(value);
+    if (answer.saved) options.onMatchingChanged?.(id, value);
+    if (campaign === id) drawMatchingNotice(answer.saved ? `Saved: ${characterMatchingLabel(value)}. You can change this in the campaign settings.` : "", value);
+  }
   function renderRoster() {
     const activeSearch = dialog.querySelector<HTMLInputElement>("#cast-search");
     const selection = activeSearch && document.activeElement === activeSearch
@@ -482,7 +521,8 @@ export function createLegacyCastPanel(options: {
       }, !enabled));
     }
     const filters = characterFilterChips(list?.recentWindow, list?.capabilities.castLifecycle !== undefined).map(chip => [chip.value, chip.label] as [CharacterFilter, string]);
-    const host = node("div"); dialog.append(host);
+    const notice = node("div"), result = node("p"), host = node("div"); notice.className = "cast-matching-notice"; result.setAttribute("role", "status");
+    matchingNotice = { body: node("div"), result, shown: false }; notice.append(matchingNotice.body, result); dialog.append(notice, host); drawMatchingNotice();
     const counts = attention && Object.values(attention).every(value => value !== null) ? Object.values(attention).reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
     rosterView = renderCastRoster(host, { characters: list!.characters, attention: Object.fromEntries((list!.attention ?? []).map(item => [item.characterId, { review: item.review, conflict: item.conflict, ...(item.reviewCount === undefined ? {} : { reviewCount: item.reviewCount }), ...(item.conflictCount === undefined ? {} : { conflictCount: item.conflictCount }) }])),
       tracking: discovery, attentionTotal: counts, filters, filter, query, secondaryActions, tools: [tools], alerts, cards: { context: characterContext() },
@@ -934,6 +974,7 @@ export function createLegacyCastPanel(options: {
     const characterId = typeof target === "string" ? target : null;
     const focusTarget = typeof target === "string" ? opener : target;
     campaign = id; query = ""; filter = "all"; startingOnlyMode = false; returnFocus = focusTarget ?? document.activeElement as HTMLElement | null;
+    const answer = matchingAnswers.get(id); if (answer && !answer.saving) answer.problem = "";
     shell("Characters"); dialog.showModal();
     if (!options.castEditing()) { await openStartingOnly(); return; }
     workspace.open(campaign); await loadRoster();

@@ -290,6 +290,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
     worldVersionId: versionId, worldVersionNumber: 1, latestWorldVersionNumber: 1, worldUpdateAvailable: false,
     selectedCharacterId: null, selectedCharacterName: "", characterSnapshot: null, characterProfile: null,
     characterProfileRevision: 0, storyLengthProfile: "standard", storyContextBudgetTokens: 32000, characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
+    characterMatching: "confident_v3", nonCharacterRules: ["the crowd", "Guards"],
     turnControlStyle: "flexible_action", textProviderProfileId: null, imageProviderProfileId: null, costInformation: [] };
   const turn = { id: "55555555-5555-4555-8555-555555555555", turnNumber: 1, action: "Look around.", narration: "Mara waits at the gate.",
     inputMode: "action", inputModeSource: "explicit", choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
@@ -315,7 +316,13 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
       }
       if (id === "context-preview") return send(route, { mode: "estimate", boundary, castRevision: revision, budgetTokens: 500, usedTokens: 25, coverage: { fromTurn: 1, throughTurn: 1, baseTurn: 1, current: true }, selected: [{ characterId: protagonistId, name: "Iven", reason: "pinned" }], omitted: [{ characterId: candidateId, reason: "budget" }], disabledReason: null });
       if (id === "workspace-status") return send(route, { revision, boundary, capabilities: { editing: enabled, discovery: true, autoMatch: true, backfill: true, context: true, ...(reviewFixture ? { reviewDecisions: true, reviewDecisionReadVersion: 1 } : {}), ...(observationFixture ? { observationDecisions: true } : {}) }, contextDisabledReason: null, counts: { identities: pendingMatch ? 1 : 0, details: 0, conflicts: 1 }, tracking: { enabled: true, state: trackingComplete ? "complete" : "catching_up", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: trackingComplete ? 1 : 0, unresolvedCount: pendingMatch ? 1 : 0, firstGap: trackingComplete ? null : { turnNumber: 1, jobId: null, status: "missing", diagnosticCode: null } },
-        characterTracking: { setting: campaign.characterTracking, effective: campaign.characterTracking ?? "track_and_use", limitedBy: null } });
+        characterTracking: { setting: campaign.characterTracking, effective: campaign.characterTracking ?? "track_and_use", limitedBy: null },
+        characterMatching: { setting: campaign.characterMatching, effective: campaign.characterMatching ?? "confident_v3", limitedBy: null } });
+      if (id === "non-character-rules") return send(route, { rules: campaign.nonCharacterRules });
+      if (id === "non-character-rules/remove") {
+        campaign.nonCharacterRules = campaign.nonCharacterRules.filter((rule: string) => rule !== request.postDataJSON().phrase);
+        return send(route, { rules: campaign.nonCharacterRules });
+      }
       if (id === "discovery") return trackingUnavailable ? send(route, {}, 503) : send(route, {
         enabled: true, state: trackingComplete ? "complete" : "catching_up", activeTurnNumber: 1,
         coverageStartTurn: 1, trackedThroughTurn: trackingComplete ? 1 : 0, unresolvedCount: pendingMatch ? 1 : 0,
@@ -413,7 +420,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
   await page.route(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/story/${campaignId}*`, (route) => route.fulfill({ contentType: "text/html", body: html }));
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/story/${campaignId}${deepLink ? `?character=${candidateId}` : ""}`);
   await expect(page.locator("#storyTitle")).toHaveText("Cast fixture");
-  return { characters, writes, profileWrites, campaignWrites, failCampaignWrites: () => { campaignWriteFails = true; }, setInvalidSource: () => { sourceInvalid = true; retracted = true; }, advanceRevision: () => { revision++; }, setLock: (value: boolean) => { liveLock = value; }, conflict: () => { conflict = true; }, disable: () => { enabled = false; },
+  return { characters, writes, profileWrites, campaign, campaignWrites, failCampaignWrites: () => { campaignWriteFails = true; }, setInvalidSource: () => { sourceInvalid = true; retracted = true; }, advanceRevision: () => { revision++; }, setLock: (value: boolean) => { liveLock = value; }, conflict: () => { conflict = true; }, disable: () => { enabled = false; },
     publishDiscovery: () => {
       revision++; trackingComplete = true; pendingMatch = false;
       let person = characters.find((character) => character.origin.kind === "discovered");
@@ -620,13 +627,14 @@ test("changing Character tracking in campaign settings saves and the Characters 
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#campaigns`);
   await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
   await page.locator("#campaignTabStory").click();
-  const select = page.locator("#campaignCharacterTracking");
+  const section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
+  const select = section.getByRole("combobox", { name: "Character tracking", exact: true });
   await expect(select).toBeEnabled();
   await expect(select.locator("option:checked")).toHaveText("Installation default");
-  await expect(page.locator("#campaignCharacterTrackingHelp")).toHaveText("Track and use in story sends supporting characters to the story only when Story Memory is on. The point-of-view character's situation is always sent.");
-  await expect(page.locator("#campaignCharacterTrackingStatus")).toHaveText("Character tracking: Installation default (Track and use in story).");
+  await expect(section).toContainText("Track and use in story sends supporting characters to the story only when Story Memory is on. The point-of-view character's situation is always sent.");
+  await expect(section).toContainText("Character tracking: Installation default (Track and use in story).");
   await select.selectOption("track");
-  await expect(page.locator("#campaignCharacterTrackingStatus")).toHaveText("Character tracking: Track characters.");
+  await expect(section).toContainText("Character tracking: Track characters.");
   expect(api.campaignWrites).toEqual([{ characterTracking: "track" }]);
   await expect(select.locator("option")).toHaveText(["Off", "Track characters", "Track and use in story"]);
   await page.locator("#campaignTabOverview").click();
@@ -643,14 +651,48 @@ test("a failed Character tracking save shows the saved value and keeps the error
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#campaigns`);
   await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
   await page.locator("#campaignTabStory").click();
-  const select = page.locator("#campaignCharacterTracking");
+  const section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
+  const select = section.getByRole("combobox", { name: "Character tracking", exact: true });
   await expect(select).toBeEnabled();
   await select.selectOption("off");
-  await expect(page.locator("#campaignCharacterTrackingStatus")).toContainText("Character tracking was not saved:");
+  await expect(section.getByRole("status").filter({ hasText: "Character tracking was not saved:" })).toBeVisible();
   expect(api.campaignWrites).toEqual([{ characterTracking: "off" }]);
   await expect(select).toHaveValue("");
   await expect(select.locator("option:checked")).toHaveText("Installation default");
   await expect(select).toBeEnabled();
+});
+
+test("the upgrade notice and the campaign settings show the same matching choice, and a rule can be removed", async ({ page }, info) => {
+  const api = await fixture(page);
+  api.campaign.characterMatching = null;
+  await openNexusCampaignCharacters(page);
+  const dialog = page.locator("#campaignCastDialog"), notice = "Characters are now matched automatically when the match is clear. This applies to new turns only.";
+  await expect(dialog).toContainText(notice);
+  await dialog.screenshot({ path: info.outputPath("upgrade-notice.png") });
+  api.setLock(true);
+  await dialog.getByRole("button", { name: "Always ask", exact: true }).click();
+  await expect(dialog).toContainText("Finish or resolve the current generation before editing characters.");
+  expect(api.campaignWrites).toEqual([]);
+  api.setLock(false);
+  await expect(dialog.getByRole("button", { name: "Always ask", exact: true })).toBeFocused();
+  await dialog.getByRole("button", { name: "Always ask", exact: true }).click();
+  await expect(dialog.getByRole("status").filter({ hasText: "Saved: Always ask." })).toBeVisible();
+  await expect(dialog).not.toContainText(notice);
+  await expect(dialog.locator("#cast-title")).toBeFocused();
+  expect(api.campaignWrites).toEqual([{ characterMatching: "strict" }]);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator("#campaignTabStory").click();
+  const section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
+  await expect(section.getByRole("radio", { name: "Always ask", exact: true })).toBeChecked();
+  for (const control of [section.getByRole("combobox"), section.locator("label", { hasText: "Always ask" }), section.getByRole("button", { name: "Remove “the crowd”", exact: true })]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await section.screenshot({ path: info.outputPath("nexus-character-settings.png") });
+  await section.getByRole("radio", { name: "Automatic when confident", exact: true }).check();
+  await expect(section).toContainText("Character matching: Automatic when confident.");
+  expect(api.campaignWrites).toEqual([{ characterMatching: "strict" }, { characterMatching: "confident_v3" }]);
+  await section.getByRole("button", { name: "Remove “the crowd”", exact: true }).click();
+  await expect(section.getByRole("status").filter({ hasText: "“the crowd” can be suggested again." })).toBeVisible();
+  await expect(section.getByRole("button", { name: "Remove “Guards”", exact: true })).toBeFocused();
+  await expect(section.getByRole("listitem")).toHaveCount(1);
 });
 
 test("legacy candidate review distinguishes same-name targets and previews their profiles", async ({ page }) => {
