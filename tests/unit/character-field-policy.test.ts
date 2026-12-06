@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { castTrackedFieldSchema, characterProfileSchema, playableCharacterSchema, type CastDetail } from "../../packages/contracts/src/index.js";
 import { fieldPolicy, MECHANICS_PATH, playModeForTurnControl, subjectFieldPolicies, subjectFields, type CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
+import { actionPolicy } from "../../packages/client-core/src/characters/action-policy.js";
 import { PROFILE_FIELDS, STATUS_FIELD, SUPPORTING_FIELDS } from "../../packages/client-core/src/characters/profile-fields.js";
 import { startingSubject, type CharacterSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
 
@@ -63,6 +64,12 @@ describe("fieldPolicy", () => {
     expect(pick(fieldPolicy(starting(), "story.goals", allowed))).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
     expect(pick(fieldPolicy(starting(), "state.location", allowed))).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
     expect(fieldPolicy(starting(), "story.role", allowed).writeTarget).toBe("profile");
+  });
+
+  it("Starting Character without cast detail routes story.goals to profile, and Pin is not visible", () => {
+    const allowed = context({ startingCharacterCastWrites: true });
+    expect(fieldPolicy(starting(false), "story.goals", allowed)).toMatchObject({ writeTarget: "profile", editable: true });
+    expect(actionPolicy(starting(false), "pin", allowed).visible).toBe(false);
   });
 
   it("the Starting Character's situation fields and status are editable State Edits routed to cast-edit", () => {

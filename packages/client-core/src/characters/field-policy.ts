@@ -53,7 +53,8 @@ function tablePolicy(subject: CharacterSubject, path: string, context: Character
   // Campaign mechanics are shown for reference; they are never written through field policy.
   if (path === MECHANICS_PATH) return { ...open(path, "mechanics", "none", subject.origin === "starting" && context.playMode === "game"), editable: false };
   if (subject.origin === "starting") {
-    const castWrites = context.startingCharacterCastWrites === true;
+    // Cast writes need the cast record; until it loads, goals stay on the profile.
+    const castWrites = context.startingCharacterCastWrites === true && subject.detail !== null;
     if (STARTING_SITUATION_PATHS.includes(path)) {
       if (castWrites) return open(path, "state", "cast-edit", subject.detail !== null);
       return { path, visible: subject.detail !== null, editable: false, kind: "state", writeTarget: "none", lockedReason: "Updated by the story." };

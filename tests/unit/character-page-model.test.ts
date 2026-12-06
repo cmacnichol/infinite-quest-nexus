@@ -48,13 +48,13 @@ describe("buildCharacterPage", () => {
     expect(game.sections.flatMap((item) => item.fields).every((field) => field.policy.visible && field.policy.path === field.path)).toBe(true);
   });
 
-  it("marks a section editable only when its fields share a write target", () => {
+  it("a page section spanning two targets is editable", () => {
     const today = buildCharacterPage(startingSubject(profile(), protagonist()), context());
     expect(section(today, "Current situation")).toMatchObject({ editable: true, lockedReason: null });
     expect(section(today, "Identity")).toMatchObject({ editable: true, lockedReason: null });
     // With cast writes on, goals and the situation save to the cast record while motivations stay on the profile.
     const split = buildCharacterPage(startingSubject(profile(), protagonist()), context({ startingCharacterCastWrites: true }));
-    expect(section(split, "Current situation")).toMatchObject({ editable: false, lockedReason: null });
+    expect(section(split, "Current situation")).toMatchObject({ editable: true, lockedReason: null });
     const locked = buildCharacterPage(cast(), context({ editing: false }));
     expect(locked.sections.every((item) => !item.editable && item.lockedReason === "Character editing is disabled. Saved characters remain available to read.")).toBe(true);
     expect(buildCharacterPage(cast(), context()).sections.map((item) => item.name)).toEqual(buildSubjectSheet(cast()).sections.map((item) => item.name));
