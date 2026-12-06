@@ -267,7 +267,5 @@
   - the untick warning (D-R23);
   - the selector in both apps.
 - **Phase 10:** photos replace the initials avatar.
-- **Open from Phase 5, not in this plan:**
-  - Add from world of a *both* entry overwrites a stored untick;
-  - the Add form has no unsaved-name guard;
-  - the persisted "Main character" fallback name.
+- **Phase 7b:** the follow-ups from Phases 5 and 6, listed under the phase table in §9 of the spec. They include the Add from world untick and the Add form's unsaved name.
+- **Phase 9:** the persisted "Main character" fallback name.
