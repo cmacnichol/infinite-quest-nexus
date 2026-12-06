@@ -2287,6 +2287,51 @@ describe("Story Characters", () => {
     mounted.dispose();
   });
 
+  it.each([["#characters", "list"], ["#characters/starting", "detail"]] as const)("%s stays after the panel fails to open; the tools reload opens it again and then removes it once", async (hash, read) => {
+    const { page, story, cast, dialog, pageTitle, button, replaceState } = charactersFixture({ hash });
+    const shown = () => read === "list" ? dialog()?.querySelectorAll(".cast-roster-card").length === 2 : pageTitle() === "Iven Ash";
+    const rewind = vi.fn(async () => ({}));
+    Object.assign((story.api as unknown as { campaigns: object }).campaigns, { rewind });
+    Object.defineProperty(page.window, "confirm", { configurable: true, value: () => true });
+    const undoLatest = () => page.root.querySelector<HTMLButtonElement>("[data-action='undo-latest']")!.click();
+    cast[read].mockRejectedValueOnce(new Error("offline"));
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain("offline"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(replaceState).not.toHaveBeenCalled();
+    button("Close")!.click();
+    expect(dialog()?.hasAttribute("open")).toBe(false);
+
+    undoLatest();
+    await vi.waitFor(() => expect(shown()).toBe(true));
+    expect(dialog()?.hasAttribute("open")).toBe(true);
+    await vi.waitFor(() => expect(replaceState).toHaveBeenCalledOnce());
+    expect(replaceState).toHaveBeenCalledWith(null, "", `/app/story/${campaignId}?from=library`);
+    button("Close")!.click();
+
+    const list = vi.mocked(story.api.campaigns.list), loads = list.mock.calls.length;
+    undoLatest();
+    await vi.waitFor(() => expect(list.mock.calls.length).toBe(loads + 1));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(rewind).toHaveBeenCalledTimes(2);
+    expect(dialog()?.hasAttribute("open")).toBe(false);
+    expect(replaceState).toHaveBeenCalledOnce();
+    mounted.dispose();
+  });
+
+  it("a story page disposed while the linked panel loads leaves the address alone", async () => {
+    const { page, story, cast, dialog, replaceState } = charactersFixture({ hash: "#characters" });
+    const roster = await cast.list(), pending = deferred<typeof roster>();
+    cast.list.mockClear().mockReturnValueOnce(pending.promise);
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    await vi.waitFor(() => expect(cast.list).toHaveBeenCalled());
+    mounted.dispose();
+    pending.resolve(roster);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(dialog()).toBeNull();
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+
   it("the web-awesome campaign menu's Characters command opens the workspace", async () => {
     const { page, story, cast, dialog } = charactersFixture();
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "web-awesome", cast: cast as never });

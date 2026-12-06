@@ -238,6 +238,36 @@ test("#characters opens the workspace from a cold load", async ({ page }) => {
   await expectNoSecondEditor(page);
 });
 
+test("#characters/starting stays in the address when the panel fails to open, so a browser reload opens it", async ({ page }) => {
+  let offline = true;
+  const api = await routeCharactersApi(page, "flexible_action");
+  await page.route(`**/api/v1/campaigns/${campaignId}/cast/${ids.starting}`, route => offline ? route.abort() : route.fallback());
+  await page.goto(`${appOrigin}${storyPath}#characters/starting`);
+  const dialog = page.locator("dialog.cast-dialog");
+  await expect(dialog).toContainText("Could not load this character");
+  await expect(page).toHaveURL(`${appOrigin}${storyPath}#characters/starting`);
+  offline = false;
+  await page.reload();
+  await expect(dialog.locator(".character-page h1")).toHaveText("Iven");
+  await expect(page).toHaveURL(`${appOrigin}${storyPath}`);
+  expect(api.writes).toEqual([]);
+});
+
+for (const width of [1081, 1200, 1300]) test(`the story header fits at ${width}px, and Characters and Campaign Tools can be clicked`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await fixture(page);
+  await expectHeaderFits(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  for (const selector of ["[data-story-characters]", "[data-campaign-tools] > summary"]) await expect(page.locator(selector)).toBeInViewport({ ratio: 1 });
+  await expectToolsWithoutCharacters(page);
+  await openCharacters(page);
+});
+
+for (const [theme, shadow] of [["light", "rgba(16, 20, 24, 0.18) 0px 12px 32px 0px"], ["dark", "rgba(0, 0, 0, 0.5) 0px 12px 32px 0px"]] as const) test(`the Characters dialog shadow in the ${theme} theme`, async ({ page }) => {
+  await fixture(page, { theme });
+  await expect(await openCharacters(page)).toHaveCSS("box-shadow", shadow);
+});
+
 for (const theme of ["light", "dark"] as const) for (const width of [1366, 390]) test(`screenshots: cards and every origin's page at ${width}px in ${theme} theme`, async ({ page }) => {
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   await page.setViewportSize({ width, height: 900 });

@@ -632,6 +632,60 @@ describe("legacy cast panel", () => {
     unlisted.panel.requestClose();
   });
 
+  it("open resolves true once the list or a character page is shown", async () => {
+    const people = [person(MARA, "Mara"), starting()];
+    for (const [castApi, options, target, shown] of [
+      [api(people), {}, undefined, ".cast-roster-card"], [api(people), {}, MARA, ".character-page"], [api(people), {}, "starting", ".character-page"],
+      [api([person(MARA, "Mara")]), {}, "starting", ".character-page"], [api(people), { castEditing: () => false }, undefined, ".character-page"],
+      [api(people, {}, { castEditing: false }), {}, undefined, ".character-page"],
+      // The list failed, but the page that was asked for is shown.
+      [api(people, { list: async () => { throw new Error("offline"); } }), {}, MARA, ".character-page"]
+    ] as const) {
+      const { panel, dialog } = setup(castApi, options);
+      await expect(panel.open(target)).resolves.toBe(true);
+      expect(dialog.querySelector(shown)).not.toBeNull();
+      // Already open: nothing opened.
+      await expect(panel.open()).resolves.toBe(false);
+      panel.dispose();
+    }
+  });
+
+  it("open resolves false when loading failed or there is no campaign", async () => {
+    const fails = async () => { throw new Error("offline"); }, people = [person(MARA, "Mara"), starting()];
+    for (const [castApi, options, target] of [
+      [api(people, { list: fails }), {}, undefined], [api(people, { detail: fails }), {}, MARA], [api(people, { detail: fails }), {}, "starting"],
+      [api([person(MARA, "Mara")]), { loadProfile: fails }, "starting"], [api(people), { castEditing: () => false, loadProfile: fails }, undefined],
+      [api(people, {}, { castEditing: false }), { loadProfile: fails }, "starting"]
+    ] as const) {
+      const { panel, dialog } = setup(castApi, options);
+      await expect(panel.open(target)).resolves.toBe(false);
+      expect(dialog.textContent).toContain("offline");
+      panel.dispose();
+    }
+    const none = setup(api(people), { campaignId: () => null });
+    await expect(none.panel.open()).resolves.toBe(false);
+    expect(none.dialog.open).toBe(false);
+  });
+
+  it("open resolves false when the panel was closed, opened again or disposed before its load ended", async () => {
+    const roster = { revision: 1, boundary, capabilities: { castEditing: true }, characters: [person(MARA, "Mara"), starting()], nextCursor: null };
+    const answers: Array<() => void> = [];
+    const castApi = api(roster.characters, { list: () => new Promise(resolve => { answers.push(() => resolve(roster)); }) });
+    const { panel, dialog } = setup(castApi);
+    const closed = panel.open(MARA); panel.requestClose(); answers[0]!();
+    await expect(closed).resolves.toBe(false);
+    // The first open does not take its character into the panel that was opened after it.
+    const first = panel.open(MARA); panel.requestClose();
+    const second = panel.open();
+    answers[1]!(); await expect(first).resolves.toBe(false);
+    answers[2]!(); await expect(second).resolves.toBe(true);
+    expect(castApi.detail).not.toHaveBeenCalled();
+    expect(dialog.querySelectorAll(".cast-roster-card")).toHaveLength(2);
+    panel.requestClose();
+    const disposed = panel.open("starting"); panel.dispose(); answers[3]!();
+    await expect(disposed).resolves.toBe(false);
+  });
+
   it("dispose removes the dialog, the beforeunload listener and the lock poll", async () => {
     vi.useFakeTimers();
     const checkLock = vi.fn(async () => false);

@@ -322,7 +322,7 @@ export function mountStoryPlayerPage(
         turns: projection.turns.map((turn) => ({ id: turn.id, turnNumber: turn.turnNumber, action: turn.action }))
       };
     },
-    reload: async () => load(),
+    reload: () => load().then(openPendingCharacters),
     navigate: (campaignId) => {
       const view = root.ownerDocument.defaultView;
       if (view) view.location.href = `/app/story/${encodeURIComponent(campaignId)}`;
@@ -365,16 +365,18 @@ export function mountStoryPlayerPage(
 
   /**
    * The `#characters` deep link, read before the first load so a failed load and a Retry still honour it.
-   * It is consumed (the hash removed) once the panel opens, so a reload does not reopen it.
+   * It is consumed (the hash removed) once the panel shows it, so a later reload does not reopen it. Until then every load tries again.
    */
   let pendingCharactersTarget = charactersHashTarget(scrollWindow?.location?.hash ?? "");
   const openPendingCharacters = (): void => {
     const target = pendingCharactersTarget;
     if (disposed || target === null || !projection.campaign) return;
-    pendingCharactersTarget = null;
-    const location = scrollWindow?.location;
-    if (location) scrollWindow?.history?.replaceState(null, "", location.pathname + location.search);
-    void openCharacters(target === "starting" ? "starting" : null, charactersButton);
+    void openCharacters(target === "starting" ? "starting" : null, charactersButton).then((shown) => {
+      if (!shown || disposed) return;
+      pendingCharactersTarget = null;
+      const location = scrollWindow?.location;
+      if (location) scrollWindow?.history?.replaceState(null, "", location.pathname + location.search);
+    });
   };
   const onRetry = () => { void load().then(openPendingCharacters); };
   const historyOpener = (element: HTMLElement | null): Readonly<{ element: HTMLElement; selector: string }> | null => {
@@ -1323,8 +1325,8 @@ export function mountStoryPlayerPage(
   const charactersButton = root.querySelector<HTMLButtonElement>("[data-story-characters]");
   /** The shared Characters panel, created on first open so a page that never opens it adds no dialog, listener or poll. */
   let characters: ReturnType<typeof createCampaignCharacters> | null = null;
-  const openCharacters = (target: "starting" | null, opener: HTMLElement | null): Promise<void> => {
-    if (disposed || !projection.campaign) return Promise.resolve();
+  const openCharacters = (target: "starting" | null, opener: HTMLElement | null): Promise<boolean> => {
+    if (disposed || !projection.campaign) return Promise.resolve(false);
     characters ??= createCampaignCharacters({
       api: composition.api,
       ...(options.cast ? { cast: options.cast } : {}),

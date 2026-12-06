@@ -36,17 +36,11 @@ Report passed, failed, and skipped checks separately, including reasons for skip
 
 The focused UI suites are `nexus-character-workspace`, `nexus-protagonist-workspace`, `nexus-roster-mechanics`, and `nexus-character-native-zoom` under `tests/e2e/`. Run them alongside character authoring, unified editor, campaign cast, authoring disclosures, campaign edits and campaign creation after changing shared character presentation. Set `CAST_SCREENSHOT_ROOT` to an evidence directory when capturing artifacts. The native-zoom proof uses a disposable Chromium profile and extension to set and verify tab zoom; CSS zoom or a smaller viewport is separate evidence.
 
-The composed PostgreSQL/browser proof remains in `tests/integration/world-library.integration.test.ts`. Start a task-owned legacy Vite server on an unused port, set `PLAYWRIGHT_LEGACY_PORT` to that port and `NEXUS_CAST_BROWSER_PROOF=1`, then run:
-
-```powershell
-node node_modules/vitest/vitest.mjs run --config vitest.integration.config.ts tests/integration/world-library.integration.test.ts
-```
-
-Confirm that the opt-in browser case ran. Use the integration configuration's isolated database, and stop only the Vite process you started. [Acceptance evidence](../review/nexus-character-workspace-acceptance.md) distinguishes database, fixture-browser, native-zoom and physical-keyboard verification.
+[Acceptance evidence](../review/nexus-character-workspace-acceptance.md) distinguishes database, fixture-browser, native-zoom and physical-keyboard verification.
 
 ## Character review dismissal verification
 
-For pending-review changes, run the decision, discovery, migration and API PostgreSQL suites, including automatic publication after detail dismissal and distinct identities sharing a quotation. Extend the opt-in composed world-library proof through the real API and database: dismiss a source-backed detail, resolve its identity, reload, repeat publication, inspect receipts and isolation, and undo from Dismissed. Pair it with the affected browser suite for both clients and narrow layouts, plus an actual browser zoom test. Record fixture-browser and composed database evidence separately. Native browser zoom does not establish physical mobile-keyboard behavior. See the [acceptance record](../review/character-review-dismissal-and-retraction-acceptance.md).
+For pending-review changes, run the decision, discovery, migration and API PostgreSQL suites, including automatic publication after detail dismissal and distinct identities sharing a quotation. Cover the whole path through the real API and database: dismiss a source-backed detail, resolve its identity, reload, repeat publication, inspect receipts and isolation, and undo from Dismissed. Pair it with the affected browser suite for both clients and narrow layouts, plus an actual browser zoom test. Record fixture-browser and composed database evidence separately. Native browser zoom does not establish physical mobile-keyboard behavior. See the [acceptance record](../review/character-review-dismissal-and-retraction-acceptance.md).
 
 For fact-correction changes, also cover preview, retract, reload, context projection, exact-source rescan suppression, restore, merge/unmerge and portable journal remapping. Exercise archive, branch and transfer with PostgreSQL, preserve supersession edges, and check another campaign and pinned world. The composed proof must use a real API and database; fixture saves do not prove persistence. Record expected console failures and any limitations of their correlation.
 

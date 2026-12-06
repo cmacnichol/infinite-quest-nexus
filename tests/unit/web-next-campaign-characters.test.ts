@@ -73,6 +73,21 @@ describe("web-next campaign Characters", () => {
     characters.dispose();
   });
 
+  it("open resolves true when something is shown and false when loading failed", async () => {
+    for (const target of [undefined, "starting", MARA]) {
+      const { characters } = setup();
+      await expect(characters.open(target)).resolves.toBe(true);
+      characters.dispose();
+    }
+    const cast = castApi([starting()]);
+    cast.list.mockRejectedValueOnce(new Error("offline")); cast.detail.mockRejectedValueOnce(new Error("offline"));
+    const { characters, click } = setup({ cast });
+    await expect(characters.open()).resolves.toBe(false);
+    click("Close");
+    await expect(characters.open("starting")).resolves.toBe(false);
+    characters.dispose();
+  });
+
   it("the lock is read from sync status: a pending or recoverable generation locks the page", async () => {
     for (const [status, held] of [[{ pendingGeneration: { generationId: "g" } }, true], [{ generationRecovery: { status: "recoverable" } }, true], [{ generationRecovery: { status: "resolved" } }, false]] as const) {
       const { api } = nexusApi(status);

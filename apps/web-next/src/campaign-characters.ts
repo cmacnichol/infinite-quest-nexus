@@ -40,8 +40,8 @@ export function createCampaignCharacters(options: CampaignCharactersOptions) {
     navigateToTurn: options.navigateToTurn
   });
   return {
-    /** `"starting"` opens the Starting Character's page; a character id opens that character; nothing opens the cast list. */
-    open(target?: "starting" | string | null, opener?: HTMLElement | null): Promise<void> {
+    /** `"starting"` opens the Starting Character's page; a character id opens that character; nothing opens the cast list. Resolves true once it is shown. */
+    open(target?: "starting" | string | null, opener?: HTMLElement | null): Promise<boolean> {
       return typeof target === "string" ? panel.open(target, opener ?? null) : panel.open(opener ?? null);
     },
     dispose(): void { panel.dispose(); }
