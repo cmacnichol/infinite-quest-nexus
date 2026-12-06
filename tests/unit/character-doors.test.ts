@@ -30,6 +30,7 @@ describe("one Characters workspace: the other doors are closed", () => {
     expect(document.getElementById("btnOpenEditCharacterProfile")).toBeNull();
     expect(document.getElementById("editCharacterProfileDialog")).toBeNull();
     expect(storyHtml).not.toMatch(/Edit Character Profile/u);
+    expect(read("apps/web/public/story.css")).not.toMatch(/editCharacterProfileDialog|\.character-profile-field/u);
   });
 
   it("story.js no longer references openEditCharacterProfile, createCampaignMainController or createCharacterProfileForm", () => {
@@ -41,7 +42,7 @@ describe("one Characters workspace: the other doors are closed", () => {
 
   it("nexus.js no longer references openCampaignCharacterDialog or mountMainCharacterWorkspace, and #characterDialog has no campaign-mode branch", () => {
     for (const name of ["openCampaignCharacterDialog", "mountMainCharacterWorkspace", "createCampaignMainController", "buildCampaignProfileUpdate", "campaignCharacterController",
-      "campaignCharacterPresentation", "refreshCampaignCharacterLock", "setCampaignCharacterReviewLock", "recheckCampaignCharacterGeneration", "Edit campaign character profile", "\"campaign-main\""]) {
+      "campaignCharacterPresentation", "refreshCampaignCharacterLock", "setCampaignCharacterReviewLock", "recheckCampaignCharacterGeneration", "recheckCampaignReviewGeneration", "Edit campaign character profile", "\"campaign-main\""]) {
       expect(nexusScript, name).not.toContain(name);
     }
     expect(existsSync("apps/web/src/character-editor/main-workspace.ts")).toBe(false);
@@ -49,6 +50,7 @@ describe("one Characters workspace: the other doors are closed", () => {
     const { document } = parseHTML(nexusHtml);
     renderCharacterEditor(document.getElementById("characterDialog") as unknown as HTMLElement, null, {});
     expect(document.getElementById("recheckCampaignCharacterGeneration")).toBeNull();
+    expect(document.getElementById("recheckCampaignReviewGeneration")).toBeNull();
     expect(document.getElementById("campaignCharacterFeedback")).toBeNull();
     // Saving the shared form outside the world editor does nothing: there is no campaign mode to save.
     const save = nexusScript.slice(nexusScript.indexOf("async function saveCharacterFromModal(event)"));

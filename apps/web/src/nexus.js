@@ -8032,7 +8032,6 @@ elements.worldCharacterEditor.addEventListener("close", () => {
 });
 elements.characterDialog.addEventListener("close", () => {
   characterDialogClosedAt = performance.now();
-  elements.recheckCampaignReviewGeneration.hidden = true;
   editingCharacterId = "";
   characterModalWorkingCharacter = null;
   characterEditorDraft = null;

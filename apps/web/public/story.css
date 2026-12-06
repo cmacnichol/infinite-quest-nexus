@@ -855,11 +855,6 @@ dialog.getting-started-dialog { width: min(680px, calc(100vw - 28px)); }
 #activityLogDialog .dialog-actions { margin-top: 12px; }
 #activityLogDialog .mini { margin: 4px 0; }
 #activityLogDialog .activity-log-toolbar { margin: 8px 0; }
-.character-profile-fields { display: grid; gap: 1rem; }
-.character-profile-field { display: grid; gap: .3rem; margin-block: .6rem; }
-.character-profile-field textarea { width: 100%; min-height: 4rem; }
-/* Keep character editor actions comfortable to reach on narrow screens. */
-#editCharacterProfileDialog button, #editCharacterProfileDialog summary { min-height: 44px; }
 .cast-unsaved-confirm { position: sticky; bottom: 0; z-index: 2; padding: 1rem; border: 1px solid var(--border); border-radius: 12px; background: #101928; box-shadow: 0 8px 30px #000a; }
 .cast-unsaved-confirm button { margin: .25rem; }
 
