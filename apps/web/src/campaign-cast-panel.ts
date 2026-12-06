@@ -1,4 +1,4 @@
-import { castActivityText, campaignSubject, characterFilterChips, presetField, retractionRequest, sectionRequest, sectionRequests, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
+import { WORLD_PROFILE_FIELDS, castActivityText, campaignSubject, characterFilterChips, presetField, retractionRequest, sectionRequest, sectionRequests, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
 import { renderCastRoster } from "./character-editor/cast-roster-view.js";
 import { mountCharacterPage, type CharacterPageHandle } from "./character-editor/character-page-view.js";
 import { renderObservationReview } from "./character-editor/observation-review.js";
@@ -631,6 +631,9 @@ export function createLegacyCastPanel(options: {
       return organizeProfileAction({ host: region, checkLock: readLock,
         async organize() {
           const loaded = await options.loadProfile(campaign), { name, profile } = loaded.profile;
+          if (!WORLD_PROFILE_FIELDS.some(({ path }) => { const value = path.split(".").reduce<unknown>((item, key) => (item as Record<string, unknown> | undefined)?.[key], profile); return Array.isArray(value) ? value.length > 0 : Boolean(String(value ?? "").trim()); })) {
+            throw new Error("Add notes or story details to this character before organizing it.");
+          }
           const result = await options.organizeCharacter!(campaign, { expectedRevision: loaded.revision, character: { id: crypto.randomUUID(), name, characterText: "", profile, rpgStats: [], defaultTriggers: [], source: {} } as never });
           return { ...result, name, current: profile, revision: loaded.revision };
         },
@@ -639,7 +642,12 @@ export function createLegacyCastPanel(options: {
             const saved = await write({ endpoint: "profile", body: { name: result.name, profile, expectedRevision: revision, editSource: "ai_organized", organizerProtocolVersion: result.protocolVersion } });
             if (stillCurrent()) page?.update(saved.subject, pageContext());
           } catch (error) {
-            throw (error as { statusCode?: number }).statusCode === 409 ? new Error("This character changed. Organize again to review the latest profile.") : error;
+            const problem = error as { statusCode?: number; domainCode?: string };
+            if (problem?.domainCode && ["generation_in_progress", "invalid_transition", "cast_generation_active"].includes(problem.domainCode)) {
+              lockedByServer = true; pushLock?.();
+              throw new Error(GENERATION_LOCK);
+            }
+            throw problem?.statusCode === 409 ? new Error("This character changed. Organize again to review the latest profile.") : error;
           }
         } });
     }

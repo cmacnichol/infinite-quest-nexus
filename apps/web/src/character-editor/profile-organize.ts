@@ -1,6 +1,5 @@
 import type { CharacterProfile, CharacterProfileOrganizationResult } from "@infinite-quest/contracts";
-import { generationLockReason, type CharacterPolicyContext } from "../../../../packages/client-core/src/characters/field-policy.js";
-import { WORLD_PROFILE_FIELDS } from "../../../../packages/client-core/src/characters/profile-fields.js";
+import { GENERATION_LOCK_REASON, WORLD_PROFILE_FIELDS } from "@infinite-quest/client-core";
 
 /** The organizer's proposal with the profile and revision it was made against. */
 export type OrganizeResult = CharacterProfileOrganizationResult & { name: string; current: CharacterProfile; revision: number };
@@ -9,7 +8,7 @@ type Value = string | string[] | undefined;
 const valueAt = (profile: unknown, path: string) => path.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], profile) as Value;
 const hasValue = (value: Value) => Array.isArray(value) ? value.length > 0 : Boolean(String(value ?? "").trim());
 const valueText = (value: Value) => Array.isArray(value) ? value.join("; ") : String(value ?? "") || "(empty)";
-const lockMessage = () => generationLockReason({ generationActive: true } as CharacterPolicyContext)!;
+const lockMessage = () => GENERATION_LOCK_REASON;
 
 /** The profile with the chosen paths replaced by the proposed values. */
 function withProposals(current: CharacterProfile, candidate: CharacterProfile, paths: string[]): CharacterProfile {
@@ -46,7 +45,7 @@ export function organizeProfileAction(options: {
   const busyState = (value: boolean) => { busy = value; action.disabled = value; };
   const close = () => { review.replaceChildren(); review.hidden = true; };
 
-  function show(result: OrganizeResult) {
+  function show(result: OrganizeResult): boolean {
     review.replaceChildren(el("h3", "Proposed changes"));
     for (const { path, label } of WORLD_PROFILE_FIELDS) {
       const proposed = valueAt(result.candidate, path), existing = valueAt(result.current, path);
@@ -58,10 +57,15 @@ export function organizeProfileAction(options: {
       if (sources) caption.append(el("span", sources));
       row.append(check, caption); review.append(row);
     }
+    if (!review.querySelector("input[data-profile-path]")) { close(); report("Nothing to organize: the profile has no notes or story details to assign."); return false; }
     const notices = [...result.conflicts, ...result.warnings, ...result.unassignedText.map(text => `Unassigned: ${text}`)];
     if (notices.length) review.append(el("p", notices.join("\n")));
     const apply = el("button", "Apply selected"), cancel = el("button", "Cancel");
     apply.type = cancel.type = "button";
+    const boxes = [...review.querySelectorAll<HTMLInputElement>("input[data-profile-path]")];
+    const sync = () => { apply.disabled = !boxes.some(box => box.checked); };
+    for (const box of boxes) box.addEventListener("change", sync);
+    sync();
     cancel.onclick = () => { if (!busy) { close(); report(""); } };
     apply.onclick = async () => {
       if (busy) return;
@@ -72,9 +76,10 @@ export function organizeProfileAction(options: {
         await options.apply(withProposals(result.current, result.candidate, paths), result.revision, result);
         close(); report("Applied the selected proposals.");
       } catch (error) { report(error instanceof Error ? error.message : "Could not apply the proposals."); }
-      finally { busyState(false); apply.disabled = false; }
+      finally { busyState(false); sync(); }
     };
     review.append(apply, cancel); review.hidden = false;
+    return true;
   }
 
   action.addEventListener("click", async () => {
@@ -84,7 +89,7 @@ export function organizeProfileAction(options: {
       if (await options.checkLock()) { report(lockMessage()); return; }
       report("Organizing supplied facts into targeted profile fields…");
       const result = await options.organize();
-      show(result); report("Review the evidence-backed proposals before applying them.");
+      if (show(result)) report("Review the evidence-backed proposals before applying them.");
     } catch (error) { report(error instanceof Error ? error.message : "Could not organize this character."); }
     finally { busyState(false); }
   });

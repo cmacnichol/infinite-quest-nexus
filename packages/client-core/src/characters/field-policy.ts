@@ -70,8 +70,9 @@ function tablePolicy(subject: CharacterSubject, path: string, context: Character
 export function editingLockReason(context: CharacterPolicyContext): string | null {
   return context.editing ? null : "Character editing is disabled. Saved characters remain available to read.";
 }
+export const GENERATION_LOCK_REASON = "Finish or resolve the current generation before editing characters.";
 export function generationLockReason(context: CharacterPolicyContext): string | null {
-  return context.generationActive ? "Finish or resolve the current generation before editing characters." : null;
+  return context.generationActive ? GENERATION_LOCK_REASON : null;
 }
 
 function lockReason(subject: CharacterSubject, context: CharacterPolicyContext): string | null {

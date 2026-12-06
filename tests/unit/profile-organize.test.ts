@@ -92,6 +92,25 @@ describe("organize the Starting Character's profile", () => {
   });
 });
 
+describe("Organize review edge cases", () => {
+  it("disables Apply selected when no field is ticked", async () => {
+    const { host, button } = mount();
+    organizeProfileAction({ organize: async () => proposal(), apply: vi.fn(), checkLock: async () => false, host }).click();
+    await vi.waitFor(() => expect(button("Apply selected")).toBeDefined());
+    expect(button("Apply selected")!.disabled).toBe(false);
+    for (const box of host.querySelectorAll<HTMLInputElement>("input[data-profile-path]")) { box.checked = false; box.dispatchEvent(new window.Event("change")); }
+    expect(button("Apply selected")!.disabled).toBe(true);
+  });
+
+  it("shows a message instead of an empty review when there is nothing to assign", async () => {
+    const { host, button } = mount();
+    const empty = { ...proposal(), current: characterProfileSchema.parse({}), candidate: characterProfileSchema.parse({}) };
+    organizeProfileAction({ organize: async () => empty, apply: vi.fn(), checkLock: async () => false, host }).click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Nothing to organize"));
+    expect(button("Apply selected")).toBeUndefined();
+  });
+});
+
 describe("Organize on the page", () => {
   const person = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, name, aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 2, lastMentionedTurn: null, ...extra });
   const starting = () => person(IVEN, "Iven Ash", { origin: { kind: "protagonist", selectedCharacterId: null } });
@@ -135,6 +154,34 @@ describe("Organize on the page", () => {
     await panel.open(); find("Iven Ash")!.click(); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
     expect(find("Organize with AI")).toBeUndefined();
+    panel.requestClose();
+  });
+
+  const organized = () => ({ candidate: proposal().candidate, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "organizer-1" });
+
+  it("a save refused for an active generation keeps the proposal and shows the lock reason; a plain 409 says the character changed", async () => {
+    for (const [domainCode, expected] of [["generation_in_progress", LOCK], ["character_profile_revision_conflict", "This character changed."]] as const) {
+      const saveProfile = vi.fn(async () => { throw Object.assign(new Error("refused"), { statusCode: 409, domainCode }); });
+      const { panel, dialog, find } = setup({ organizeCharacter: vi.fn(async () => organized()), saveProfile, castEditing: () => false });
+      await panel.open();
+      await vi.waitFor(() => expect(find("Organize with AI")).toBeDefined());
+      find("Organize with AI")!.click();
+      await vi.waitFor(() => expect(find("Apply selected")).toBeDefined());
+      find("Apply selected")!.click();
+      await vi.waitFor(() => expect(dialog.querySelector(".cast-organize")?.textContent).toContain(expected));
+      expect(dialog.querySelector('.cast-organize input[data-profile-path="story.goals"]')).not.toBeNull();
+      panel.requestClose();
+    }
+  });
+
+  it("does not call the organizer for an empty profile", async () => {
+    const organizeCharacter = vi.fn();
+    const { panel, dialog, find } = setup({ organizeCharacter, castEditing: () => false, loadProfile: async () => ({ profile: { name: "Iven Ash", profile: characterProfileSchema.parse({}) }, revision: 1, stats: [] }) });
+    await panel.open();
+    await vi.waitFor(() => expect(find("Organize with AI")).toBeDefined());
+    find("Organize with AI")!.click();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-organize")?.textContent).toContain("Add notes or story details"));
+    expect(organizeCharacter).not.toHaveBeenCalled();
     panel.requestClose();
   });
 
