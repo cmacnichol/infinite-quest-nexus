@@ -498,6 +498,34 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
+  it("Add character keeps the typed name on a create 409, re-reads the cast and saves again", async () => {
+    let fails = true;
+    const created = person(SERA, "Sera");
+    const create = vi.fn(async () => { if (fails) throw Object.assign(new Error("conflict"), { statusCode: 409 }); return { revision: 3, boundary, character: created }; });
+    const castApi = api([person(MARA, "Mara")], { create });
+    castApi.detail = vi.fn(async () => detailOf(created));
+    const { panel, dialog, window, click, settle } = setup(castApi);
+    await panel.open(); click("Add character"); await settle();
+    const listsBefore = castApi.list.mock.calls.length;
+    castApi.list.mockImplementation(async () => ({ revision: 2, boundary, capabilities: { castEditing: true }, characters: [person(MARA, "Mara")], nextCursor: null }));
+    const name = dialog.querySelector<HTMLInputElement>("#cast-name")!;
+    name.value = "Sera"; name.dispatchEvent(new window.Event("input"));
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { cancelable: true }));
+
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-add [role=alert]")?.textContent).toBe("The cast changed, or generation is active. Your name is kept; save again to add the character."));
+    expect(dialog.querySelector<HTMLInputElement>("#cast-name")!.value).toBe("Sera");
+    await vi.waitFor(() => expect(castApi.list.mock.calls.length).toBe(listsBefore + 1));
+    expect(create.mock.calls[0]).toEqual(["campaign", expect.objectContaining({ name: "Sera", expectedCastRevision: 1 })]);
+
+    fails = false;
+    await vi.waitFor(() => expect(dialog.querySelector<HTMLButtonElement>("#cast-save")!.disabled).toBe(false));
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Sera"));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]).toEqual(["campaign", expect.objectContaining({ name: "Sera", expectedCastRevision: 2, expectedBoundary: boundary })]);
+    panel.requestClose();
+  });
+
   it("Draft from story previews, then saves the chosen suggestions with their evidence fences", async () => {
     let mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
     const evidence = { evidenceId: "e1", characterId: MARA, turnId: SERA, turnNumber: 2, narrationRevision: 1, sourceHash: "h", paragraphId: "p1", start: 0, end: 10, quote: "Mara rows the ferry." };

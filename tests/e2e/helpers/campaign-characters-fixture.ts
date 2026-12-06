@@ -53,7 +53,9 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
   };
   const character = (id: string) => {
     const person = characters[id];
-    const authored = person.campaignProfile ? { "story.role": person.campaignProfile.story.role ?? "", "story.goals": person.campaignProfile.story.goals ?? "" } : {};
+    // The Starting Character's cast entry is seeded with its profile's role, so its card shows "Courier", not "No role".
+    const authored = person.campaignProfile ? { "story.role": person.campaignProfile.story.role ?? "", "story.goals": person.campaignProfile.story.goals ?? "" }
+      : id === ids.starting ? { "story.role": starting.profile.story?.role ?? "" } : {};
     return { ...person, profile: Object.fromEntries(Object.entries({ ...authored, ...observed[id], ...overrides[id] }).filter(([, value]) => value)) };
   };
   const detail = (id: string) => ({ character: character(id), revision: castRevision, boundary,
@@ -118,8 +120,13 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     if (path.endsWith("/memory/metrics")) return send(route, { turns: 1, estimatedCompleteHistoryTokens: 10, memoryCount: 0, embeddedMemories: 0, semanticHealth: { indexedMemories: 0, jobStatus: "idle" } });
     if (path.endsWith("/cost-summary")) return send(route, { hasReportedCosts: false, totals: [] });
     if (path.endsWith("/memory/embedding-config")) return send(route, { enabled: false, retrievalImplementation: "disabled", retrievalShadowEnabled: false, model: null, documentPrefix: null, queryPrefix: null, batchSize: 1 });
-    if (path.endsWith("/illustration-config")) return send(route, { enabled: false, sourcePolicy: "off", matchingScope: "world", confidenceProfile: "balanced", repetitionWindow: 5, maxAttempts: 3, segmentWordCount: 500, imagesPerSegment: 1, segmentPromptMode: "direct" });
-    if (path.endsWith("/illustrations/segments")) return send(route, { segments: [] });
+    // A complete, disabled illustration config and empty reads: a partial config fails the client contract and the story
+    // view shows "Illustrations are unavailable. The server returned invalid illustration data."
+    if (path.endsWith("/illustration-config")) return send(route, { enabled: false, sourcePolicy: "off", matchingScope: "campaign", confidenceProfile: "balanced", repetitionWindow: 5, providerProfileId: null,
+      model: "disabled", size: "1024x1024", aspectRatio: "1:1", quality: "standard", outputFormat: "png", maxAttempts: 3, segmentWordCount: 500, imagesPerSegment: 1, segmentPromptMode: "direct",
+      refinementPrompt: "No image generation is configured for this fixture.", defaultRefinementPrompt: "No image generation is configured for this fixture.", updatedAt: null });
+    if (path.endsWith("/illustration-segments")) return send(route, { segments: [] });
+    if (path.endsWith("/image-jobs")) return send(route, { jobs: [] });
     if (path.includes("context-preview")) return send(route, { selectedCompression: "none", retrieval: { mode: "local" }, budget: { estimatedSelectedTokens: 0, configuredTokens: 32000, truncated: false }, scopes: { chronicle: [] } });
     return send(route, {});
   });

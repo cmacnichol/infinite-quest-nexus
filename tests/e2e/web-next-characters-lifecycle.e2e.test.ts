@@ -48,14 +48,26 @@ for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo m
   await page.screenshot({ path: info.outputPath(`lifecycle-merge-${width}.png`) });
   await modal.locator("select").selectOption("source"); await modal.getByRole("button", { name: "Confirm merge" }).click();
   await expect(modal).toHaveCount(0);
+  // The merged page names its source and offers Undo merge.
+  await expect(workspace.locator(".character-page h1")).toHaveText("Mara");
+  await expect(workspace).toContainText("Sera merged into Mara.");
+  await expect(workspace.getByText("Merged from Sera", { exact: true })).toBeVisible();
   await workspace.getByRole("button", { name: "Undo merge" }).click(); modal = page.locator("dialog.cast-lifecycle"); await modal.getByRole("button", { name: "Confirm undo merge" }).click(); await expect(modal).toHaveCount(0);
+  await expect(workspace).toContainText("Merge undone.");
+  await expect(workspace.getByText("Merged from Sera", { exact: true })).toHaveCount(0);
   await menuAction("Remove"); modal = page.locator("dialog.cast-lifecycle"); await page.screenshot({ path: info.outputPath(`lifecycle-remove-${width}.png`) }); await modal.getByRole("button", { name: "Confirm remove" }).click();
   await expect(modal).toHaveCount(0);
+  // Remove returns to the roster, where Mara is no longer listed.
+  await expect(workspace).toContainText("Mara removed. Use the Removed filter to restore them.");
+  await expect(workspace.locator(`.cast-roster-card[data-character-id="${id}"]`)).toHaveCount(0);
   // A removed character is found under the Removed filter and restored from its page.
   await workspace.locator('.cast-roster-chip[data-filter="removed"]').click();
   await workspace.getByRole("button", { name: "Mara", exact: true }).click();
   await expect(workspace.locator(".character-page-badges")).toContainText("Removed");
   await menuAction("Restore"); modal = page.locator("dialog.cast-lifecycle"); await modal.getByRole("button", { name: "Restore character" }).click(); await expect(modal).toHaveCount(0);
+  await expect(workspace).toContainText("Mara restored.");
+  await expect(workspace.locator(".character-page h1")).toHaveText("Mara");
+  await expect(workspace.locator(".character-page-badges")).not.toContainText("Removed");
   expect(writes.map(write => write.tail.split("/").at(-1))).toEqual(["merge", "unmerge", "remove", "restore"]);
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
 });

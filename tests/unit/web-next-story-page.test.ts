@@ -2177,8 +2177,20 @@ describe("Story Characters", () => {
     Object.defineProperty(dialogPrototype, "open", { configurable: true,
       get(this: HTMLElement) { return this.hasAttribute("open"); },
       set(this: HTMLElement, value: boolean) { if (value) this.setAttribute("open", ""); else this.removeAttribute("open"); } });
+    const location = { origin: "https://story.example.test", pathname: `/app/story/${campaignId}`, search: "?from=library", hash: options.hash ?? "" };
+    const replaceState = vi.fn((_state: unknown, _title: string, url: string) => { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; });
     if (options.hash !== undefined) {
-      Object.defineProperty(page.window, "location", { configurable: true, value: { origin: "https://story.example.test", hash: options.hash } });
+      // Linkedom's window falls back to globalThis, so a defined location can outlive the test; put back what was there.
+      const targets = [page.window as object, globalThis as object];
+      const before = targets.map(target => (["location", "history"] as const).map(name => [target, name, Object.getOwnPropertyDescriptor(target, name)] as const)).flat();
+      onTestFinished(() => {
+        for (const [target, name, descriptor] of before) {
+          if (descriptor) Object.defineProperty(target, name, descriptor);
+          else delete (target as Record<string, unknown>)[name];
+        }
+      });
+      Object.defineProperty(page.window, "location", { configurable: true, value: location });
+      Object.defineProperty(page.window, "history", { configurable: true, value: { replaceState } });
     }
     const loaded = sync({ campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7, turns: turnWindow([7]) });
     const story = composition({ syncStatus: options.syncStatus ?? vi.fn().mockResolvedValue(loaded) });
@@ -2194,7 +2206,7 @@ describe("Story Characters", () => {
     const dialog = () => page.document.querySelector<HTMLDialogElement>("#campaignCastDialog");
     const pageTitle = () => dialog()?.querySelector(".character-page h1")?.textContent;
     const button = (text: string) => [...(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(item => item.textContent === text);
-    return { page, story, cast, profiles, loaded, dialog, pageTitle, button };
+    return { page, story, cast, profiles, loaded, dialog, pageTitle, button, replaceState };
   }
 
   it("the story header has a visible Characters button that opens the workspace", async () => {
@@ -2236,6 +2248,59 @@ describe("Story Characters", () => {
     const { page, story, cast, dialog } = charactersFixture({ hash: "#characters" });
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
     await vi.waitFor(() => expect(dialog()?.querySelectorAll(".cast-roster-card").length).toBe(2));
+    mounted.dispose();
+  });
+
+  it("the #characters hash is consumed once the panel opens, so a reload does not reopen it", async () => {
+    const pending = deferred<CampaignSyncStatus>();
+    const syncStatus = vi.fn().mockReturnValueOnce(pending.promise).mockImplementation(async () => sync());
+    const { page, story, cast, dialog, loaded, replaceState } = charactersFixture({ hash: "#characters", syncStatus });
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    await settle();
+    expect(replaceState).not.toHaveBeenCalled();
+
+    pending.resolve(loaded);
+    await vi.waitFor(() => expect(dialog()?.querySelectorAll(".cast-roster-card").length).toBe(2));
+    expect(replaceState).toHaveBeenCalledOnce();
+    expect(replaceState).toHaveBeenCalledWith(null, "", `/app/story/${campaignId}?from=library`);
+    mounted.dispose();
+  });
+
+  it("#characters/starting still opens after a failed load and a Retry, and is consumed only then", async () => {
+    const syncStatus = vi.fn().mockRejectedValueOnce(new Error("offline"));
+    const { page, story, cast, dialog, pageTitle, loaded, replaceState } = charactersFixture({ hash: "#characters/starting", syncStatus });
+    syncStatus.mockImplementation(async () => loaded);
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
+    const retry = await vi.waitFor(() => {
+      const control = page.root.querySelector<HTMLButtonElement>('[data-action="retry-story"]');
+      expect(control).not.toBeNull();
+      return control!;
+    });
+    expect(dialog()?.hasAttribute("open") ?? false).toBe(false);
+    expect(replaceState).not.toHaveBeenCalled();
+
+    retry.click();
+    await vi.waitFor(() => expect(pageTitle()).toBe("Iven Ash"));
+    expect(dialog()?.hasAttribute("open")).toBe(true);
+    expect(replaceState).toHaveBeenCalledOnce();
+    expect(replaceState).toHaveBeenCalledWith(null, "", `/app/story/${campaignId}?from=library`);
+    mounted.dispose();
+  });
+
+  it("the web-awesome campaign menu's Characters command opens the workspace", async () => {
+    const { page, story, cast, dialog } = charactersFixture();
+    const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "web-awesome", cast: cast as never });
+    const command = await vi.waitFor(() => {
+      const item = page.root.querySelector<HTMLElement>("wa-dropdown-item[value='open-characters']");
+      expect(item).not.toBeNull();
+      expect(item!.hasAttribute("disabled")).toBe(false);
+      return item!;
+    });
+    command.closest("wa-dropdown")?.dispatchEvent(new page.window.CustomEvent("wa-select", {
+      detail: { item: { value: "open-characters" } }
+    }));
+    await vi.waitFor(() => expect(dialog()?.querySelectorAll(".cast-roster-card").length).toBe(2));
+    expect(dialog()?.hasAttribute("open")).toBe(true);
     mounted.dispose();
   });
 
