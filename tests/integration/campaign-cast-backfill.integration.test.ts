@@ -316,6 +316,53 @@ describe("accepted-history scan preview", () => {
     await pool.query("UPDATE campaign_cast_discovery_candidates SET status='resolved' WHERE job_id=$1", [claim.id]);
     expect(await repo.get(f.scope, scan.id)).toMatchObject({ pendingReviewCount: 0 });
   });
+  it("counts only the scan's items that the review list shows", async () => {
+    const f = await fixture(), scans = createCastBackfillRepository(pool, () => true), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
+    const jobs = createCastDiscoveryJobRepository(pool, () => true, () => true), claims: NonNullable<Awaited<ReturnType<typeof jobs.claim>>>[] = [];
+    for (const turnId of f.turnIds.slice(0, 2)) {
+      await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId, execution: f.execution, enabled: true }));
+      const claim = (await jobs.claim("scan-review"))!;
+      await jobs.checkpoint(claim, { version: 1, characters: [] }); await jobs.publish(claim); claims.push(claim);
+    }
+    const fence = async () => { const cast = await editor.current(f.scope); return { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: randomUUID() }; };
+    const create = async (name: string) => (await editor.create(f.scope, { ...await fence(), name, aliases: [], profile: {} })).character;
+    const ignored = await create("Hob"), removed = await create("Corin"), mara = await create("Mara");
+    const add = async (claim: typeof claims[number], name: string, existingCharacterId: string | null = null, details: string[] = []) => {
+      const id = randomUUID(), cite = { paragraphId: "p1", quote: "Mara has blue eyes." }, cast = await editor.current(f.scope);
+      const proposal = { localKey: id, name, aliases: [], existingCharacterId, identityEvidence: [cite],
+        observations: details.map(value => ({ ...cite, field: "appearance.description", value, mode: "fact", speakerCharacterId: null })) };
+      const receipt = details.length ? { result: { character: mara, revision: cast.revision, boundary: cast.boundary, candidateId: id, observationIds: [],
+        pendingObservations: details.map((_, index) => ({ index, reason: "claim_not_fact" })) } } : null;
+      await pool.query(`INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,job_id,chunk_ordinal,local_key,source,proposal,reason,resolution_receipt)
+        VALUES($1,$2,$3,$4,0,$5,$6,$7,'identity_needs_review',$8)`, [id, ownerUserId, f.scope.campaignId, claim.id, id, JSON.stringify(claim.source), JSON.stringify(proposal), receipt && JSON.stringify(receipt)]);
+      return id;
+    };
+    const dismissed = await add(claims[0]!, "Elena");
+    await add(claims[0]!, "Hob", ignored.id); await add(claims[0]!, "Corin", removed.id); await add(claims[0]!, "the manager");
+    const scan = await scans.start(f.scope, { ...f.request, throughTurn: 1 }, f.execution);
+    expect(scan.pendingReviewCount).toBe(4);
+    await editor.reviewDecision(f.scope, dismissed, { ...await fence(), action: "dismiss_identity", expectedReviewRevision: 0, sourceHash: claims[0]!.source.sourceHash });
+    await editor.edit(f.scope, ignored.id, { ...await fence(), expectedCharacterRevision: ignored.revision, ignored: true });
+    await editor.changeRemoval!(f.scope, removed.id, "remove", { ...await fence(), expectedCharacterRevision: removed.revision });
+    await pool.query("UPDATE campaigns SET non_character_rules=$2 WHERE id=$1", [f.scope.campaignId, JSON.stringify(["manager"])]);
+    expect((await editor.candidates(f.scope, { view: "review" })).candidates).toEqual([]);
+    expect((await scans.get(f.scope, scan.id)).pendingReviewCount).toBe(0);
+    // A row counts once however many details it has; another turn's item is not the scan's.
+    const shown = [await add(claims[0]!, "Vane"), await add(claims[0]!, "Mara", mara.id, ["blue eyes", "red hair"])];
+    const elsewhere = await add(claims[1]!, "Aldous");
+    const listed = (await editor.candidates(f.scope, { view: "review" })).candidates.map(item => item.id);
+    expect(listed).toEqual([...shown, elsewhere].sort());
+    expect((await scans.get(f.scope, scan.id)).pendingReviewCount).toBe(listed.filter(id => id !== elsewhere).length);
+  });
+  it("reads no cast for a scan without pending candidates", async () => {
+    const f = await fixture(), scan = await createCastBackfillRepository(pool, () => true).start(f.scope, f.request, f.execution);
+    const client = await pool.connect(), statements: string[] = [];
+    try {
+      const counted = { connect: async () => ({ query: async (...args: any[]) => { statements.push(String(args[0])); return (client.query as any)(...args); }, release() {} }) } as unknown as DatabasePool;
+      expect((await createCastBackfillRepository(counted, () => true).get(f.scope, scan.id)).pendingReviewCount).toBe(0);
+      expect(statements.filter(text => !/^(?:BEGIN|COMMIT)/u.test(text))).toHaveLength(1);
+    } finally { client.release(); }
+  });
   it("schedules frozen sources in order and resumes from durable discovery receipts", async () => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
     const scan = await scans.start(f.scope, f.request, f.execution);

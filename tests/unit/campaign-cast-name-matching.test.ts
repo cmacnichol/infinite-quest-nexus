@@ -170,5 +170,21 @@ describe("cast identity suggestions", () => {
     expect(suggest("Corin", [aldous, mara])).toEqual({ answer: "new_character", targets: [] });
     expect(suggest("He", [aldous, mara])).toEqual({ answer: null, targets: [] });
     expect(suggest("the captain", [aldous], { world: [{ entityId: "w1", names: ["The Captain"] }] })).toEqual({ answer: "new_character", targets: [] });
+    expect(suggest("guard", [person(A, "Harbour Guard")])).toEqual({ answer: "not_a_character", targets: [] });
+  });
+  it("does not offer a new character when the world or a longer name may already hold the person", () => {
+    const none = { answer: null, targets: [] };
+    expect(suggest("Corin Marsh", [aldous], { world: [{ entityId: "w1", names: ["Corin Marsh"] }, { entityId: "w2", names: ["Corin Marsh"] }] })).toEqual(none);
+    // The world entity is in the cast under another name.
+    for (const state of [{}, { removed: true }, { ignored: true }]) {
+      expect(suggest("Corin Marsh", [person(A, "Harbourmaster", state)], { world: [{ entityId: "w1", names: ["Corin Marsh"], characterId: A }] })).toEqual(none);
+    }
+    expect(suggest("Corin", [person(A, "Harbourmaster", { aliases: ["Corin Marsh"] })])).toEqual(none);
+    expect(suggest("Corin", [person(A, "Harbourmaster", { learnedAliases: ["Corin Marsh"], removed: true })])).toEqual(none);
+    expect(suggest("Marsh", [aldous], { world: [{ entityId: "w1", names: ["Corin Marsh"] }, { entityId: "w2", names: ["Elena Marsh"] }] })).toEqual(none);
+    expect(suggest("Corin", [aldous], { world: [{ entityId: "w1", names: ["Corin Marsh"] }] })).toEqual(none);
+    expect(suggest("Corin", [aldous], { world: [{ entityId: "w1", names: ["Corin"] }, { entityId: "w2", names: ["Corin Marsh"] }] })).toEqual(none);
+    // One unrepresented entity that is called exactly this is the person to create.
+    expect(suggest("Corin", [aldous], { world: [{ entityId: "w1", names: ["Corin Marsh", "Corin"] }] })).toEqual({ answer: "new_character", targets: [] });
   });
 });

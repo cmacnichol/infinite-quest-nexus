@@ -20,7 +20,7 @@ import { sha256, stableStringify } from "../../domain/src/text.js";
 import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWithClient, retractedDiscoveryFactFilterWithClient } from "./campaign-cast-repository.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
-import { countCastReviewItems, readCastReviewItems, readCastReviewNames } from "./campaign-cast-review-read.js";
+import { countCastReviewItems, readCastReview, readCastReviewNames } from "./campaign-cast-review-read.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
 import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, authoredValueForCastField, isProfileEditProposalDetail, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
 import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient, readEffectiveStartingProfileAt } from "./campaign-cast-profile-proposal-split.js";
@@ -46,11 +46,10 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
       return withTransaction(pool, async (client) => {
         const cast = await initializeCastWithClient(client, scope);
         const effective = (id: string | null | undefined) => { const person = cast.characters.find(item => item.id === id); return person?.mergedIntoCharacterId ?? id; };
-        const items = await readCastReviewItems(client, scope, cast);
+        const { items, active } = await readCastReview(client, scope, cast), reviewRevision = await readReviewRevision(client, scope);
         const listed = items.filter(item => (query.view !== "matches" || item.kind === "identity") && (query.view !== "details" || item.kind === "details")
           && (!query.cursor || item.id > query.cursor.toLowerCase()));
         const page = listed.slice(0, query.limit);
-        const active = await readActiveReviewDismissals(client, scope, cast.characters), reviewRevision = await readReviewRevision(client, scope);
         const names = query.view === "review" && page.some(item => item.kind === "identity") ? await readCastReviewNames(client, scope, cast) : null;
         const narrations = new Map((await client.query(`SELECT turn_id,effective_narration FROM effective_turn_narrations
           WHERE campaign_id=$1 AND owner_user_id=$2 AND turn_id=ANY($3::uuid[])`, [scope.campaignId, scope.ownerUserId,

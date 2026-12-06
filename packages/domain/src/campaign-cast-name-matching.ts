@@ -185,8 +185,14 @@ export function suggestCastIdentity(input: { form: string; proposedCharacterId: 
   const targets = matches.filter(match => match.eligible).slice(0, 3).map(({ characterId, reason }) => ({ characterId, reason }));
   const [best, next] = matches;
   if (!best) {
-    const worldName = input.world.some(entity => named(entity.names));
-    return { answer: isPronounForm(input.form) ? null : !worldName && isGenericPersonPhrase(input.form) ? "not_a_character" : "new_character", targets };
+    const namesakes = input.world.filter(entity => named(entity.names)), namesakeIds = new Set(namesakes.map(entity => entity.entityId));
+    const generic = isGenericPersonPhrase(input.form);
+    // "Corin" may be someone known only as "Corin Marsh". A role noun inside a name ("Harbour Guard") says nothing.
+    const insideName = !generic && (input.cast.some(person => hasToken([...person.names, ...person.learnedAliases ?? []], key))
+      || input.world.some(entity => !namesakeIds.has(entity.entityId) && hasToken(entity.names, key)));
+    // A represented namesake is in the cast under another name, so a new character would double it.
+    if (isPronounForm(input.form) || namesakeIds.size > 1 || namesakes.some(entity => entity.characterId !== undefined) || insideName) return { answer: null, targets };
+    return { answer: generic && !namesakes.length ? "not_a_character" : "new_character", targets };
   }
   const worldNamesake = input.world.some(entity => entity.characterId !== best.characterId && named(entity.names));
   // A full name or taught form outweighs a shared name part; the proposed character does not.

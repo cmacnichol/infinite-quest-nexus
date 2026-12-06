@@ -35,13 +35,19 @@ async function blockedByRules(client: DatabaseClient, scope: CastScope, snapshot
   const ruled = open.filter(item => isBlockedByNonCharacterRule(item.row.proposal.name, nonCharacterRules, []));
   if (!ruled.length) return new Set();
   const { cast, world } = await readCastReviewNames(client, scope, snapshot);
+  // Learned aliases always count as known names, whatever the policy: this errs toward showing an item.
   const known = [...cast.flatMap(person => [...person.names, ...person.learnedAliases ?? []]), ...world.flatMap(entity => entity.names)];
   return new Set(ruled.filter(({ row }) => !castCandidateHasName(row.proposal, known)
     && isBlockedByNonCharacterRule(row.proposal.name, nonCharacterRules, known)).map(item => item.id));
 }
 
-/** Every actionable review item, ordered by id. The list, the counts, the attention badges and the tracking status all come from this read. */
+/** Every actionable review item, ordered by id. The list, the counts, the attention badges, the tracking status and the scan progress all come from this read. */
 export async function readCastReviewItems(client: DatabaseClient, scope: CastScope, snapshot: CastSnapshot): Promise<CastReviewItem[]> {
+  return (await readCastReview(client, scope, snapshot)).items;
+}
+
+/** `readCastReviewItems` with the active dismissals it applied. */
+export async function readCastReview(client: DatabaseClient, scope: CastScope, snapshot: CastSnapshot): Promise<{ items: CastReviewItem[]; active: Awaited<ReturnType<typeof readActiveReviewDismissals>> }> {
   const rows: CastReviewRow[] = (await client.query(`SELECT p.id,p.reason,p.proposal,p.source,p.resolution_receipt,
     ARRAY(SELECT (pending.item->>'index')::integer FROM (${pendingCastDetailSql}) pending) AS pending_indexes
     FROM campaign_cast_discovery_candidates p
@@ -51,7 +57,6 @@ export async function readCastReviewItems(client: DatabaseClient, scope: CastSco
       AND n.correction_revision=(p.source->>'narrationRevision')::integer
       AND encode(digest(n.effective_narration,'sha256'),'hex')=p.source->>'sourceHash'
     ORDER BY p.id`, [scope.campaignId, scope.ownerUserId, snapshot.boundary.timelineRevision, snapshot.boundary.turnNumber])).rows;
-  if (!rows.length) return [];
   const active = await readActiveReviewDismissals(client, scope, snapshot.characters);
   const byId = new Map(snapshot.characters.map(person => [person.id, person]));
   const items = rows.flatMap((row): CastReviewItem[] => {
@@ -70,7 +75,7 @@ export async function readCastReviewItems(client: DatabaseClient, scope: CastSco
     return pendingIndexes.length ? [{ id: row.id, ...character, kind: "details", pendingIndexes, row }] : [];
   });
   const blocked = await blockedByRules(client, scope, snapshot, items);
-  return items.filter(item => !blocked.has(item.id));
+  return { items: items.filter(item => !blocked.has(item.id)), active };
 }
 
 /** `details` counts observations, not rows. */

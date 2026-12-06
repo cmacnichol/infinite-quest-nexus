@@ -323,9 +323,9 @@ describe('cast review decisions', () => {
   });
 
   it('suggests ranked answers for unresolved identities in the review view only', async () => {
-    const f = await reviewFixture('Vane, Marsh, the manager, Corin and Mara talk.', { entities: [{ id: 'w1', name: 'Corin Marsh', kind: 'character' }] });
+    const f = await reviewFixture('Vane, Marsh, the manager, Corin, Hob and Mara talk.', { entities: [{ id: 'w1', name: 'Corin Marsh', kind: 'character' }] });
     const aldous = await f.create('Aldous Vane'), elena = await f.create('Elena Marsh'), mara = await f.create('Mara');
-    const [vane, marsh, manager, corin, proposed] = [await f.add('Vane'), await f.add('Marsh'), await f.add('the manager'), await f.add('Corin'), await f.add('Mara', aldous.id)];
+    const [vane, marsh, manager, corin, hob, proposed] = [await f.add('Vane'), await f.add('Marsh'), await f.add('the manager'), await f.add('Corin'), await f.add('Hob'), await f.add('Mara', aldous.id)];
     const snapshot = await f.repo.current(f.scope);
     const resolved = await f.add('Mara', mara.id, ['blue eyes'], { revision: snapshot.revision, boundary: snapshot.boundary, character: mara });
     const suggestions = Object.fromEntries((await f.repo.candidates(f.scope, { view: 'review' })).candidates.map(item => [item.id, item.suggestion]));
@@ -334,7 +334,9 @@ describe('cast review decisions', () => {
       // The world roster has another Marsh who is not in the cast.
       [marsh]: { answer: null, targets: [{ characterId: elena.id, reason: 'name_part' }] },
       [manager]: { answer: 'not_a_character', targets: [] },
-      [corin]: { answer: 'new_character', targets: [] },
+      // Corin may be the world's Corin Marsh.
+      [corin]: { answer: null, targets: [] },
+      [hob]: { answer: 'new_character', targets: [] },
       [proposed]: { answer: 'same_as', targets: [{ characterId: mara.id, reason: 'exact_name' }, { characterId: aldous.id, reason: 'proposed' }] },
       [resolved]: undefined
     });
@@ -344,6 +346,21 @@ describe('cast review decisions', () => {
     const again = await f.add('the manager');
     expect((await f.repo.candidates(f.scope, { view: 'review' })).candidates.find(item => item.id === again)?.suggestion)
       .toEqual({ answer: 'same_as', targets: [{ characterId: aldous.id, reason: 'learned_alias' }] });
+  });
+
+  it('skips and repeats nothing when an item is resolved between pages', async () => {
+    const f = await reviewFixture('Hob, Corin, Elena, Mara and Vane talk.');
+    const ids = [await f.add('Hob'), await f.add('Corin'), await f.add('Elena'), await f.add('Mara'), await f.add('Vane')].sort();
+    const first = await f.repo.candidates(f.scope, { view: 'review', limit: 2 });
+    expect(first.candidates.map(item => item.id)).toEqual(ids.slice(0, 2));
+    // The cursor itself leaves the list.
+    await f.repo.resolveCandidate!(f.scope, ids[1]!, { ...await f.fence(), action: 'create' });
+    const second = await f.repo.candidates(f.scope, { view: 'review', limit: 2, cursor: first.nextCursor! });
+    expect(second.candidates.map(item => item.id)).toEqual(ids.slice(2, 4));
+    const third = await f.repo.candidates(f.scope, { view: 'review', limit: 2, cursor: second.nextCursor! });
+    expect(third.candidates.map(item => item.id)).toEqual(ids.slice(4));
+    expect(third.nextCursor).toBeNull();
+    expect(third.counts).toEqual({ identities: 4, details: 0 });
   });
 
   it('hides what a Non-character rule blocks and never a known name', async () => {
