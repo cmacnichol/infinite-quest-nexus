@@ -31,7 +31,7 @@ import {
 import { castLifecycleChangeSchema, castWriteResultSchema as lifecycleWriteResultSchema, createCastCharacterSchema, editCastCharacterSchema, type CreateCastCharacter, type EditCastCharacter, type CastWriteResult } from "../../contracts/src/campaign-cast.js";
 import { CampaignCastError, type CampaignCastRepositoryPort, type CampaignCastWritePort } from "../../application/src/campaign-cast/index.js";
 import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeededFixedCandidateHidden, projectCastAutomation, projectCastProfile, resolveSeededCastProfile, validateCastFiction } from "../../domain/src/campaign-cast.js";
-import { characterProfileSchema, worldContentSchema, type PlayableCharacter } from "../../contracts/src/world-library.js";
+import { characterProfileSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../contracts/src/world-library.js";
 import { characterFictionAuthority, projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { buildScopedEntityCatalog } from "../../domain/src/entity-references.js";
@@ -875,6 +875,8 @@ export async function seedCampaignCastWithClient(client: DatabaseClient, rawScop
     { kind: "seed_profile", characterId: input.characterId, worldVersionId: input.worldVersionId, entityId: input.entry.id,
       rosterName: input.entry.name, rosterAliases: aliases, legacyCharacterText: input.entry.characterText, profile, evidence },
     ...(input.alwaysInContext ? [{ kind: "pin" as const, characterId: input.characterId, value: true }] : []),
+    // Copy the world entry's Available as point of view (stored, else defaulted from Character use). Absent reads as false.
+    ...(worldPointOfViewEligible(input.entry) ? [{ kind: "set_point_of_view_eligible" as const, characterId: input.characterId, value: true }] : []),
     ...(input.evidenceCommands ?? [])
   ];
   const batch = castBatchSchema.parse({ boundary: input.boundary, idempotencyKey: input.idempotencyKey, commands });
@@ -1018,8 +1020,10 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         // Ignore and identity reassignment are never available to the Starting Character. Its State Edits are limited to the
         // situation fields; its stable fields belong to the campaign character profile.
         if (person.origin.kind === "protagonist") {
-          if (edit.ignored !== undefined || edit.name !== undefined || edit.aliases !== undefined) throw new CampaignCastError("cast_starting_character_fixed");
+          // It is always a Point-of-View Candidate and its value is never stored (D-R13): false is refused, true is a no-op.
+          if (edit.pointOfViewEligible === false || edit.ignored !== undefined || edit.name !== undefined || edit.aliases !== undefined) throw new CampaignCastError("cast_starting_character_fixed");
           const situation: readonly string[] = CAST_POV_SITUATION_FIELDS, touched = [...Object.keys(edit.setOverrides ?? {}), ...(edit.clearOverrides ?? [])];
+          if (edit.pointOfViewEligible && edit.pinned === undefined && !touched.length) return { character: person, revision: current.revision, boundary: current.boundary };
           if (edit.pinned !== undefined || !touched.length || touched.some(field => !situation.includes(field))) throw new CampaignCastError("cast_protagonist_read_only");
           // Its goals reach the story only through the Point-of-View block, which sends at most 600 characters.
           if ((edit.setOverrides?.["story.goals"]?.length ?? 0) > POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH)
@@ -1040,6 +1044,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         for (const field of edit.clearOverrides ?? []) commands.push({ kind: "clear_override", characterId, field });
         if (edit.pinned !== undefined) commands.push({ kind: "pin", characterId, value: edit.pinned });
         if (edit.ignored !== undefined) commands.push({ kind: "ignore", characterId, value: edit.ignored });
+        // The Starting Character's true was dropped above: it stores nothing.
+        if (edit.pointOfViewEligible !== undefined && person.origin.kind !== "protagonist") commands.push({ kind: "set_point_of_view_eligible", characterId, value: edit.pointOfViewEligible });
       } else {
         const create = request as CreateCastCharacter;
         const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);

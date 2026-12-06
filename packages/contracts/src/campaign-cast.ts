@@ -284,11 +284,13 @@ export const createCastCharacterSchema = z.object({ ...castWriteBase, name,
 export const editCastCharacterSchema = z.object({ ...castWriteBase,
   expectedCharacterRevision: ordinal, name: name.optional(), aliases: z.array(name).max(20).optional(),
   setOverrides: castOverrideProfileSchema.optional(), clearOverrides: z.array(castTrackedFieldSchema).max(castTrackedFieldSchema.options.length).optional(),
-  pinned: z.boolean().optional(), ignored: z.boolean().optional(), draftEvidenceFences: castDraftEvidenceFencesSchema.optional()
+  pinned: z.boolean().optional(), ignored: z.boolean().optional(), draftEvidenceFences: castDraftEvidenceFencesSchema.optional(),
+  /** Available as point of view. Writes `set_point_of_view_eligible`; for the Starting Character true is a no-op and false is refused. */
+  pointOfViewEligible: z.boolean().optional()
 }).strict().refine((value) => !value.clearOverrides?.some((field) => Object.hasOwn(value.setOverrides ?? {}, field)),
   "Cannot set and clear the same override.").refine((value) => value.name !== undefined || value.aliases !== undefined
     || Object.keys(value.setOverrides ?? {}).length > 0 || (value.clearOverrides?.length ?? 0) > 0
-    || value.pinned !== undefined || value.ignored !== undefined, "An edit must change at least one field.");
+    || value.pinned !== undefined || value.ignored !== undefined || value.pointOfViewEligible !== undefined, "An edit must change at least one field.");
 export const castLifecycleChangeSchema = z.object({ ...castWriteBase, expectedCharacterRevision: ordinal }).strict();
 export type CastLifecycleChange = z.infer<typeof castLifecycleChangeSchema>;
 export const detachCastAttachmentSchema = z.object({ ...castWriteBase, expectedCharacterRevision: ordinal }).strict();
