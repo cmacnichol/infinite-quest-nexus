@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { castTrackedFieldSchema, characterProfileSchema, playableCharacterSchema, type CastDetail } from "../../packages/contracts/src/index.js";
-import { fieldPolicy, MECHANICS_PATH, playModeForTurnControl, subjectFieldPolicies, subjectFields, type CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
+import { fieldPolicy, MECHANICS_PATH, POINT_OF_VIEW_PATH, STARTING_POINT_OF_VIEW_REASON, playModeForTurnControl, subjectFieldPolicies, subjectFields, type CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
+import { actionPolicy } from "../../packages/client-core/src/characters/action-policy.js";
 import { PROFILE_FIELDS, STATUS_FIELD, SUPPORTING_FIELDS } from "../../packages/client-core/src/characters/profile-fields.js";
 import { startingSubject, type CharacterSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
 
@@ -63,6 +64,12 @@ describe("fieldPolicy", () => {
     expect(pick(fieldPolicy(starting(), "story.goals", allowed))).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
     expect(pick(fieldPolicy(starting(), "state.location", allowed))).toEqual({ kind: "state", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
     expect(fieldPolicy(starting(), "story.role", allowed).writeTarget).toBe("profile");
+  });
+
+  it("Starting Character without cast detail routes story.goals to profile, and Pin is not visible", () => {
+    const allowed = context({ startingCharacterCastWrites: true });
+    expect(fieldPolicy(starting(false), "story.goals", allowed)).toMatchObject({ writeTarget: "profile", editable: true });
+    expect(actionPolicy(starting(false), "pin", allowed).visible).toBe(false);
   });
 
   it("the Starting Character's situation fields and status are editable State Edits routed to cast-edit", () => {
@@ -151,6 +158,24 @@ describe("fieldPolicy", () => {
     expect(fieldPolicy(removed, "story.role", context({ generationActive: true }))).toMatchObject({ editable: false, lockedReason: "This character was removed. Restore it to edit." });
     const merged = cast("startingCast", (d) => { d.character.mergedIntoCharacterId = id; });
     expect(fieldPolicy(merged, "story.role", context())).toMatchObject({ editable: false, writeTarget: "authored-profile", lockedReason: "This character was merged into another character." });
+  });
+
+  it("Available as point of view has its own entry: a cast edit, locked on for the Starting Character, hidden in Game", () => {
+    const story = context({ playMode: "storyteller" });
+    for (const subject of [cast("startingCast"), cast("discovered"), cast("added")])
+      expect(pick(fieldPolicy(subject, POINT_OF_VIEW_PATH, story))).toEqual({ kind: "identity", writeTarget: "cast-edit", visible: true, editable: true, lockedReason: null });
+    // With or without its cast record (Cast editing off), the Starting Character's box is shown, locked on and never written.
+    for (const subject of [starting(), starting(false)])
+      expect(pick(fieldPolicy(subject, POINT_OF_VIEW_PATH, story))).toEqual({ kind: "identity", writeTarget: "none", visible: true, editable: false, lockedReason: STARTING_POINT_OF_VIEW_REASON });
+    // Game campaigns hide it (D-R26); the world editor and review keep their own handling.
+    for (const subject of campaignSubjects()) expect(fieldPolicy(subject, POINT_OF_VIEW_PATH, context()).visible).toBe(false);
+    expect(fieldPolicy(review, POINT_OF_VIEW_PATH, story).visible).toBe(false);
+    expect(fieldPolicy(world("supporting"), POINT_OF_VIEW_PATH, context())).toMatchObject({ visible: true, editable: true, writeTarget: "world-draft" });
+    // The shared locks disable it.
+    expect(fieldPolicy(cast("discovered"), POINT_OF_VIEW_PATH, context({ playMode: "storyteller", generationActive: true }))).toMatchObject({ editable: false, lockedReason: "Finish or resolve the current generation before editing characters." });
+    expect(fieldPolicy(cast("added"), POINT_OF_VIEW_PATH, context({ playMode: "storyteller", editing: false }))).toMatchObject({ editable: false, lockedReason: "Character editing is disabled. Saved characters remain available to read." });
+    expect(fieldPolicy(cast("discovered", (d) => { d.character.removed = true; }), POINT_OF_VIEW_PATH, story)).toMatchObject({ editable: false, lockedReason: "This character was removed. Restore it to edit." });
+    expect(fieldPolicy(cast("startingCast", (d) => { d.character.mergedIntoCharacterId = id; }), POINT_OF_VIEW_PATH, story)).toMatchObject({ editable: false, lockedReason: "This character was merged into another character." });
   });
 });
 

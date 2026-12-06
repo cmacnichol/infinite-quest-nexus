@@ -1340,7 +1340,7 @@ function createPostgresCampaignRepository(
         await seedCampaignCastWithClient(client, { ownerUserId: scope.ownerUserId, campaignId }, {
           characterId: randomUUID(), worldVersionId: request.worldVersionId, entry, index,
           boundary: { turnNumber: 0, timelineRevision: 0 },
-          idempotencyKey: `campaign-seed:${campaignId}:${entry.id}`, alwaysInContext
+          idempotencyKey: `campaign-seed:${campaignId}:${entry.id}`, alwaysInContext, copyPointOfViewEligible: true
         });
       }
       return success<CampaignCreateView>({

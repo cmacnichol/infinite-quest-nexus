@@ -17,6 +17,9 @@ export type FieldKind = "identity" | "authored" | "correction" | "state" | "mech
 export type FieldWriteTarget = "world-draft" | "profile" | "cast-edit" | "authored-profile" | "none";
 export type FieldPolicy = { path: string; visible: boolean; editable: boolean; kind: FieldKind; writeTarget: FieldWriteTarget; lockedReason: string | null };
 export const MECHANICS_PATH = "mechanics";
+/** *Available as point of view* (§7.6): the cast `pointOfViewEligible` value, shown in Identity. */
+export const POINT_OF_VIEW_PATH = "pointOfViewEligible";
+export const STARTING_POINT_OF_VIEW_REASON = "The Starting Character is always available as point of view.";
 
 const STARTING_SITUATION_PATHS = ["state.location", "state.condition", "state.clothing", "state.status"];
 /** Structured appearance a cast correction can set when no authored profile owns it; the list field has no override form. */
@@ -49,11 +52,18 @@ function tablePolicy(subject: CharacterSubject, path: string, context: Character
     if (path === MECHANICS_PATH) return open(path, "mechanics", "world-draft", subject.entry.campaignUse !== "supporting");
     return open(path, isIdentityPath(path) ? "identity" : "authored", "world-draft");
   }
-  if (subject.host === "review") return castPolicy(path, "none");
+  if (subject.host === "review") return path === POINT_OF_VIEW_PATH ? open(path, "identity", "none", false) : castPolicy(path, "none");
+  // Hidden in Game campaigns, stored values kept (D-R26); always on and never written for the Starting Character (D-R13).
+  if (path === POINT_OF_VIEW_PATH) {
+    const visible = context.playMode !== "game";
+    if (subject.origin === "starting") return { path, visible, editable: false, kind: "identity", writeTarget: "none", lockedReason: STARTING_POINT_OF_VIEW_REASON };
+    return open(path, "identity", "cast-edit", visible);
+  }
   // Campaign mechanics are shown for reference; they are never written through field policy.
   if (path === MECHANICS_PATH) return { ...open(path, "mechanics", "none", subject.origin === "starting" && context.playMode === "game"), editable: false };
   if (subject.origin === "starting") {
-    const castWrites = context.startingCharacterCastWrites === true;
+    // Cast writes need the cast record; until it loads, goals stay on the profile.
+    const castWrites = context.startingCharacterCastWrites === true && subject.detail !== null;
     if (STARTING_SITUATION_PATHS.includes(path)) {
       if (castWrites) return open(path, "state", "cast-edit", subject.detail !== null);
       return { path, visible: subject.detail !== null, editable: false, kind: "state", writeTarget: "none", lockedReason: "Updated by the story." };
@@ -69,8 +79,9 @@ function tablePolicy(subject: CharacterSubject, path: string, context: Character
 export function editingLockReason(context: CharacterPolicyContext): string | null {
   return context.editing ? null : "Character editing is disabled. Saved characters remain available to read.";
 }
+export const GENERATION_LOCK_REASON = "Finish or resolve the current generation before editing characters.";
 export function generationLockReason(context: CharacterPolicyContext): string | null {
-  return context.generationActive ? "Finish or resolve the current generation before editing characters." : null;
+  return context.generationActive ? GENERATION_LOCK_REASON : null;
 }
 
 function lockReason(subject: CharacterSubject, context: CharacterPolicyContext): string | null {

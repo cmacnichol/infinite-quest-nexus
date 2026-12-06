@@ -126,6 +126,16 @@ test("deleting an existing character edits only the open World draft", async ({ 
   expect(api.writes).toHaveLength(0);
 });
 
+/** The Nexus Overview's Characters button opens the Starting Character's page (Cast editing is off in this fixture). */
+async function openStartingCharacterPage(page: Page, campaignId: string) {
+  await page.goto(`${origin}/nexus/index.html#campaigns`);
+  await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
+  await page.locator("#editCampaignCharacter").click();
+  const dialog = page.locator("#campaignCastDialog");
+  await expect(dialog.locator(".character-page h1")).toHaveText("The Observer");
+  return dialog;
+}
+
 for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize provenance survive Save at ${width}px`, async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });
   const path = `/api/v1/campaigns/${fixture.campaignId}/character-profile`;
@@ -138,38 +148,39 @@ for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize pr
     conflicts: [], warnings: [], unassignedText: [], protocolVersion
   } }));
   await page.setViewportSize({ width, height: 900 });
-  await page.goto(`${origin}/nexus/index.html#campaigns`);
-  await page.locator(`#campaignList [data-campaign-id="${fixture.campaignId}"]`).click();
-  await page.locator("#editCampaignCharacter").click();
-  await worldSection(page, "Identity");
-  await page.locator("#characterAliases").fill("Wren, the Keeper\nNorth Star");
-  await worldSection(page, "History and notes");
-  await page.locator("#organizeCharacterProfile").click();
-  await expect(page.locator("#characterProfileReviewList")).toContainText("blue cloak");
-  expect(await page.locator("#characterProfileReviewDialog").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: resolve(evidenceDirectory, `campaign-organize-review-${width}.png`) });
-  await page.locator("#applyCharacterProfileReview").click();
-  expect(saves()).toHaveLength(0);
-  await page.locator("#saveCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  const dialog = await openStartingCharacterPage(page, fixture.campaignId);
+  const identity = dialog.locator('.character-page-section[data-section="Identity"]');
+  await identity.getByRole("button", { name: "Edit", exact: true }).click();
+  await identity.getByLabel("Aliases", { exact: true }).fill("Wren, the Keeper\nNorth Star");
+  await identity.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(identity.getByRole("status")).toContainText("Saved Aliases.");
   expect(saves()).toHaveLength(1);
-  expect(saves()[0]).toMatchObject({
-    expectedRevision: 3, editSource: "ai_organized", organizerProtocolVersion: protocolVersion,
+  expect(saves()[0]).toMatchObject({ expectedRevision: 3, profile: { identity: { aliases: ["Wren, the Keeper", "North Star"] } } });
+  expect(saves()[0]).not.toHaveProperty("organizerProtocolVersion");
+  await dialog.getByRole("button", { name: "Organize with AI", exact: true }).click();
+  const review = dialog.locator(".profile-organize-review");
+  await expect(review).toContainText("blue cloak");
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await page.screenshot({ path: resolve(evidenceDirectory, `campaign-organize-review-${width}.png`) });
+  expect(saves()).toHaveLength(1);
+  await review.getByRole("button", { name: "Apply selected", exact: true }).click();
+  await expect(dialog.locator(".cast-organize")).toContainText("Applied the selected proposals.");
+  expect(saves()).toHaveLength(2);
+  expect(saves()[1]).toMatchObject({
+    expectedRevision: 4, editSource: "ai_organized", organizerProtocolVersion: protocolVersion,
     profile: { identity: { aliases: ["Wren, the Keeper", "North Star"] }, appearance: { clothing: "blue cloak" } }
   });
-  await page.locator("#editCampaignCharacter").click();
-  await worldSection(page, "Identity");
-  await expect(page.locator("#characterAliases")).toHaveValue("Wren, the Keeper\nNorth Star");
-  await worldSection(page, "History and notes");
-  await page.locator("#organizeCharacterProfile").click();
-  await page.locator("#cancelCharacterProfileReview").click();
-  await worldSection(page, "Overview");
-  await page.locator("#characterRole").fill("Archivist");
-  await page.locator("#saveCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
-  expect(saves()).toHaveLength(2);
-  expect(saves()[1]).toMatchObject({ expectedRevision: 4, editSource: "manual" });
-  expect(saves()[1]).not.toHaveProperty("organizerProtocolVersion");
+  await expect(identity).toContainText("North Star");
+  await dialog.getByRole("button", { name: "Organize with AI", exact: true }).click();
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await identity.getByRole("button", { name: "Edit", exact: true }).click();
+  await identity.getByLabel("Role", { exact: true }).fill("Archivist");
+  await identity.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(identity.getByRole("status")).toContainText("Saved Role.");
+  expect(saves()).toHaveLength(3);
+  expect(saves()[2]).toMatchObject({ expectedRevision: 5, profile: { story: { role: "Archivist" }, appearance: { clothing: "blue cloak" } } });
+  expect(saves()[2]).not.toHaveProperty("organizerProtocolVersion");
+  expect((saves()[2] as { editSource?: string } | undefined)?.editSource).not.toBe("ai_organized");
 });
 
 test("invalid hidden mechanics field opens its disclosure before focus", async ({ page }) => {
@@ -345,7 +356,7 @@ test("campaign Organize review survives generation lock and profile conflict", a
   const path = `/api/v1/campaigns/${fixture.campaignId}/character-profile`;
   const api = await installLegacyUiFixture(page, fixture);
   const saves = () => api.writes.filter(write => write.path === path && write.method === "PUT");
-  let generationActive = false, conflict = true;
+  let generationActive = false, conflict = true, conflicts = 0;
   await page.route(`**/api/v1/campaigns/${fixture.campaignId}/sync-status`, route => route.fulfill({ json: {
     ...fixture.syncStatus,
     pendingGeneration: generationActive ? { id: "88888888-8888-4888-8888-888888888888", status: "generating", action: "Look", expectedTurnNumber: 2,
@@ -357,37 +368,34 @@ test("campaign Organize review survives generation lock and profile conflict", a
   } }));
   await page.route(`**${path}`, route => {
     if (route.request().method() === "PUT" && conflict) {
-      conflict = false;
+      conflict = false; conflicts++;
       return route.fulfill({ status: 409, json: { error: "fixture_error", message: "Profile changed", details: { code: "state_revision_changed" } } });
     }
     return route.fallback();
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`${origin}/nexus/index.html#campaigns`);
-  await page.locator(`#campaignList [data-campaign-id="${fixture.campaignId}"]`).click();
-  await page.locator("#editCampaignCharacter").click();
-  await worldSection(page, "History and notes");
-  await page.locator("#organizeCharacterProfile").click();
-  const review = page.locator("#characterProfileReviewDialog"), apply = page.locator("#applyCharacterProfileReview");
+  const dialog = await openStartingCharacterPage(page, fixture.campaignId);
+  const organize = dialog.getByRole("button", { name: "Organize with AI", exact: true });
+  const review = dialog.locator(".profile-organize-review"), apply = review.getByRole("button", { name: "Apply selected", exact: true });
+  const status = dialog.locator(".cast-organize [role=status]");
+  await organize.click();
   await expect(review).toContainText("blue cloak"); await expect(apply).toBeEnabled();
   generationActive = true;
   await apply.click();
-  await expect(apply).toBeDisabled();
-  await expect(review).toContainText("Proposals are retained");
-  await expect(page.locator("#saveCharacter")).toBeDisabled();
+  await expect(status).toHaveText("Proposals are kept. Finish or resolve the current generation before editing characters.");
+  await expect(review).toContainText("blue cloak");
+  expect(saves()).toHaveLength(0);
   generationActive = false;
-  await review.getByRole("button", { name: "Check generation status" }).click();
-  await expect(apply).toBeEnabled();
-  await apply.click(); await expect(review).toBeHidden();
-  await page.locator("#saveCharacter").click();
-  const editor = page.locator("#characterDialog");
-  await expect(editor).toContainText("Compare the latest");
-  await expect(page.locator("#saveCharacter")).toBeDisabled();
-  await editor.getByRole("button", { name: "Compare latest", exact: true }).click();
-  await editor.getByRole("button", { name: "Reapply my changes", exact: true }).click();
-  await expect(page.locator("#saveCharacter")).toBeEnabled();
-  await page.locator("#saveCharacter").click();
-  await expect(editor).toBeHidden();
+  await apply.click();
+  // The server's 409 keeps nothing applied; organizing again reviews the latest profile.
+  await expect(status).toHaveText("This character changed. Organize again to review the latest profile.");
+  expect(conflicts).toBe(1);
+  expect(saves()).toHaveLength(0);
+  await organize.click();
+  await expect(review).toContainText("blue cloak");
+  await apply.click();
+  await expect(status).toHaveText("Applied the selected proposals.");
+  await expect(review).toBeHidden();
   expect(saves()).toHaveLength(1);
   expect(saves()[0]!.body).toMatchObject({ editSource: "ai_organized", organizerProtocolVersion: "fixture-organizer-v1", profile: { appearance: { clothing: "blue cloak" } } });
 });

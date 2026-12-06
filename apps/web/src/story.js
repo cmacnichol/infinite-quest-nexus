@@ -37,8 +37,7 @@ import {
 } from "./story-generation-monitor.js";
 import { handleStoryEscape } from "./story-keyboard.js";
 import { bindLegacyTabGroup } from "./legacy-tabs.js";
-import { createCharacterProfileForm, createCampaignMainController } from "./character-editor/campaign-main-form.js";
-import { createLegacyCastPanel } from "./campaign-cast-panel.js";
+import { characterPageProfile, createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { createStoryStreamRenderer } from "./story-stream-renderer.js";
 import {
   createChoiceDraftSelection,
@@ -76,7 +75,8 @@ import {
   reconcileStoryAcceptedSceneReplacement,
   DEFAULT_READER_PREFERENCES,
   normalizeReaderPreferences,
-  campaignHidesGameData
+  campaignHidesGameData,
+  playModeForTurnControl
 } from "@infinite-quest/client-core";
 
 "use strict";
@@ -151,15 +151,24 @@ const apiClient = composition.api;
 const illustrationApi = composition.illustrations;
 const readerHistoryApi = composition.readerHistory;
 const readerPositionStore = composition.readerPositions;
+// Unknown until the server metadata arrives; until then the roster opens as before.
+let castEditingAvailable = true;
 const castPanel = composition.cast ? createLegacyCastPanel({ api: composition.cast,
   campaignId: () => state.campaignId, generationActive: () => characterProfileGenerationLocked(),
   checkLock: async campaign => {
     const status = await apiClient.generation.syncStatus(campaign);
     return Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable");
   },
-  getProfile: (campaign) => apiClient.campaigns.getCharacterProfile(campaign),
-  saveProfile: (campaign, update) => apiClient.campaigns.updateCharacterProfile(campaign, update),
-  openProtagonist: (onClose) => { void openEditCharacterProfile(onClose); },
+  playMode: () => playModeForTurnControl(campaignTurnControlStyle()),
+  loadProfile: async (campaign) => characterPageProfile(await apiClient.campaigns.getCharacterProfile(campaign)),
+  castEditing: () => castEditingAvailable,
+  saveProfile: async (campaign, update) => {
+    const saved = await apiClient.campaigns.updateCharacterProfile(campaign, update);
+    if (state.campaignId === campaign) state.playerConfig = { ...(state.playerConfig || {}), selectedCharacterName: saved.name,
+      characterProfile: { name: saved.name, profile: saved.profile }, characterProfileRevision: saved.revision };
+    return saved;
+  },
+  organizeCharacter: (campaign, request) => apiClient.campaigns.organizeCharacter(campaign, request),
   navigateToTurn: async (turn) => { await ensureCompleteTurnHistory(); navigateToTurn(turn); }
 }) : null;
 // ── DOM Helpers ────────────────────────────────────────────────
@@ -465,7 +474,6 @@ const state = {
   storyMemoryRequestId: 0,
   runtimeState: null,
   editStateSession: null,
-  characterProfileEditSession: null,
   responseEditSession: null,
   turns: [],
   historyNextCursor: null,
@@ -544,8 +552,6 @@ let historySearchJumpSearchIdentity = null;
 let storyTurnWindowEpoch = 0;
 let activityActivationEpoch = 0;
 let nextEditStateSessionId = 0;
-let nextCharacterProfileEditSessionId = 0;
-let characterProfileEditRequestToken = 0;
 let editStateTabBinding = null;
 let nextResponseEditSessionId = 0;
 let userProfileSaving = false;
@@ -931,7 +937,6 @@ function clickedDialogBackdrop(dialog, event) {
 
 function requestModalDismissal(dialog) {
   if (dialog.id === "campaignCastDialog") { castPanel?.requestClose(); return; }
-  if (dialog.id === "editCharacterProfileDialog" && state.characterProfileEditSession?.controller) { state.characterProfileEditSession.controller.requestClose(); return; }
   if (dialog.id === "userProfileDialog") {
     if (!userProfileSaving) dialog.close();
     return;
@@ -1095,9 +1100,6 @@ function syncInputState() {
   const editStateLocked = generationLocked || recoveryVisible || Boolean(state.editStateSession?.saving);
   const editStateButton = $("btnOpenEditState");
   if (editStateButton) editStateButton.disabled = editStateLocked;
-  const editCharacterProfileLocked = characterProfileGenerationLocked();
-  const editCharacterProfileButton = $("btnOpenEditCharacterProfile");
-  if (editCharacterProfileButton) editCharacterProfileButton.disabled = editCharacterProfileLocked;
   const editResponseButton = $("btnOpenEditResponse");
   if (editResponseButton) {
     editResponseButton.disabled = !canEditCurrentResponse()
@@ -1108,9 +1110,6 @@ function syncInputState() {
     document.querySelectorAll("#editStateDialog textarea, #editStateDialog button").forEach(control => {
       control.disabled = editStateLocked;
     });
-  }
-  if (state.characterProfileEditSession) {
-    state.characterProfileEditSession.controller?.setLocked(editCharacterProfileLocked);
   }
   const turnCount = state.turns ? state.turns.length : 0;
   const curr = viewedTurnIndex();
@@ -1652,8 +1651,7 @@ function latestCompletedResponseTurn() {
 
 function characterProfileGenerationLocked() {
   return state.busy || !state.campaignLoaded || Boolean(state.pendingGeneration)
-    || state.generationDisplayActive || state.generationRecovery?.status === "recoverable"
-    || Boolean(state.characterProfileEditSession?.externalLock);
+    || state.generationDisplayActive || state.generationRecovery?.status === "recoverable";
 }
 
 function responseGenerationIsActive() {
@@ -3543,9 +3541,6 @@ function resetGenerationStateForCampaignLoad() {
   state.generationDisplayAction = "";
   state.generationJobId = null;
   state.cancellationConfirmed = false;
-  if (state.characterProfileEditSession?.lockTimer) window.clearInterval(state.characterProfileEditSession.lockTimer);
-  state.characterProfileEditSession = null;
-  characterProfileEditRequestToken += 1;
   $("generationProgress")?.classList.add("hidden");
   clearStreamingPreview();
   hideGenerationRecovery();
@@ -5918,107 +5913,6 @@ async function saveEditState() {
   }
 }
 
-// ── Character Profile Dialog ───────────────────────────────────
-async function refreshStoryCharacterLock(session) {
-  if (state.characterProfileEditSession !== session || state.campaignId !== session.campaignId || session.controller?.saving || session.lockCheckPending) return;
-  session.lockCheckPending = true;
-  try {
-    const status = await apiClient.generation.syncStatus(session.campaignId);
-    if (state.characterProfileEditSession !== session || state.campaignId !== session.campaignId || session.controller?.saving) return;
-    session.externalLock = Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable");
-    const message = $("editCharacterProfileStatus");
-    if (message) message.textContent = session.externalLock
-      ? "Finish or resolve generation before saving the character profile."
-      : `Editing character profile revision ${session.form.draft.loaded.revision}.`;
-  } catch (error) {
-    if (state.characterProfileEditSession !== session || state.campaignId !== session.campaignId) return;
-    session.externalLock = true;
-    const message = $("editCharacterProfileStatus");
-    if (message) message.textContent = `Generation status could not be checked: ${error.message}`;
-  } finally {
-    session.lockCheckPending = false;
-    if (state.characterProfileEditSession === session) syncInputState();
-  }
-}
-
-async function openEditCharacterProfile(onClose = null) {
-  const dialog = $("editCharacterProfileDialog");
-  if (!dialog || !state.campaignId) return;
-  if (characterProfileGenerationLocked()) {
-    toast("Finish or resolve the active generation before editing the character profile.");
-    return;
-  }
-
-  const campaignId = state.campaignId;
-  const opener = document.activeElement;
-  const requestToken = ++characterProfileEditRequestToken;
-  try {
-    showBusy("Loading campaign character profile…");
-    const profile = await apiClient.campaigns.getCharacterProfile(campaignId);
-    if (requestToken !== characterProfileEditRequestToken || state.campaignId !== campaignId || dialog.open) return;
-    const fields = $("editCharacterProfileFields");
-    const status = $("editCharacterProfileStatus");
-    if (!fields) return;
-    const restoreFocus = (saved = false) => {
-      if (onClose) { onClose(saved); return; }
-      if (opener instanceof HTMLElement && opener.isConnected && opener.getClientRects().length) opener.focus();
-      else document.querySelector('[aria-controls="storySetupMenu"]')?.focus();
-    };
-    const session = { id: `edit-character-profile:${++nextCharacterProfileEditSessionId}`, campaignId, saving: false };
-    state.characterProfileEditSession = session;
-    const form = createCharacterProfileForm(fields, profile);
-    session.form = form;
-    const current = () => state.campaignId === campaignId && state.characterProfileEditSession?.id === session.id;
-    session.controller = createCampaignMainController(form, {
-      host: fields,
-      saveButton: $("btnSaveEditCharacterProfile"),
-      load: () => apiClient.campaigns.getCharacterProfile(campaignId),
-      save: async (payload) => {
-        let latestStatus;
-        try { latestStatus = await apiClient.generation.syncStatus(campaignId); }
-        catch (error) {
-          if (current()) { session.externalLock = true; syncInputState(); }
-          throw error;
-        }
-        if (!current()) throw new Error("The editor is no longer current.");
-        if (latestStatus.pendingGeneration || latestStatus.generationRecovery?.status === "recoverable") {
-          session.externalLock = true;
-          syncInputState();
-          throw new Error("Finish or resolve generation before saving the character profile.");
-        }
-        return apiClient.campaigns.updateCharacterProfile(campaignId, payload);
-      },
-      isCurrent: current,
-      isLocked: characterProfileGenerationLocked,
-      onDiscard: () => { dialog.close(); restoreFocus(); },
-      onSaved: (saved) => {
-        state.playerConfig = { ...(state.playerConfig || {}), selectedCharacterName: saved.name,
-          characterProfile: { name: saved.name, profile: saved.profile }, characterProfileRevision: saved.revision };
-        dialog.close();
-        restoreFocus(true);
-        toast("Campaign character profile saved. The next story turn will use these changes.");
-      }
-    });
-    if (status) status.textContent = `Editing character profile revision ${profile.revision}.`;
-    openManagedModal(dialog);
-    session.lockTimer = window.setInterval(() => { void refreshStoryCharacterLock(session); }, 2000);
-    syncInputState();
-  } catch (error) {
-    if (requestToken === characterProfileEditRequestToken && state.campaignId === campaignId && !dialog.open) {
-      toast(`Character profile could not be loaded: ${error.message}`);
-    }
-  } finally {
-    if (requestToken === characterProfileEditRequestToken && state.campaignId === campaignId) {
-      hideBusy();
-      if (dialog.open) state.characterProfileEditSession?.form?.focus();
-    }
-  }
-}
-
-async function saveEditCharacterProfile() {
-  await state.characterProfileEditSession?.controller?.save();
-}
-
 // ── World Setup Dialog ────────────────────────────────────────
 function openWorldSetup() {
   const dlg = $("worldSetupDialog");
@@ -6412,8 +6306,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initializeNavigationMenus();
   const castButton = $("btnOpenCast");
+  if (castButton) castButton.hidden = !castPanel;
   if (castButton && castPanel) castButton.addEventListener("click", () => {
-    closeNavigationMenus(); void castPanel.open(document.querySelector('[aria-controls="storySetupMenu"]'));
+    void castPanel.open(castButton);
   });
 
   // Navigation menu items
@@ -6427,8 +6322,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnExportPdf) btnExportPdf.addEventListener("click", () => { closeNavigationMenus(); printStory(); });
   const btnOpenEditState = $("btnOpenEditState");
   if (btnOpenEditState) btnOpenEditState.addEventListener("click", () => { closeNavigationMenus(); openEditState(); });
-  const btnOpenEditCharacterProfile = $("btnOpenEditCharacterProfile");
-  if (btnOpenEditCharacterProfile) btnOpenEditCharacterProfile.addEventListener("click", () => { closeNavigationMenus(); void openEditCharacterProfile(); });
   const btnOpenEditResponse = $("btnOpenEditResponse");
   if (btnOpenEditResponse) btnOpenEditResponse.addEventListener("click", () => {
     closeNavigationMenus();
@@ -6519,27 +6412,6 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.querySelectorAll("#editStateDialog .tab").forEach(tab => {
     tab.addEventListener("click", () => switchEditStateTab(tab.dataset.tab));
-  });
-
-  // Character profile dialog
-  const btnSaveEditCharacterProfile = $("btnSaveEditCharacterProfile");
-  if (btnSaveEditCharacterProfile) btnSaveEditCharacterProfile.addEventListener("click", () => { void saveEditCharacterProfile(); });
-  ["btnCloseEditCharacterProfile", "btnCancelEditCharacterProfile"].forEach((id) => {
-    const button = $(id);
-    if (button) button.addEventListener("click", () => {
-      const dialog = $("editCharacterProfileDialog");
-      if (dialog) requestModalDismissal(dialog);
-    });
-  });
-  const editCharacterProfileDialog = $("editCharacterProfileDialog");
-  if (editCharacterProfileDialog) editCharacterProfileDialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    requestModalDismissal(editCharacterProfileDialog);
-  });
-  if (editCharacterProfileDialog) editCharacterProfileDialog.addEventListener("close", () => {
-    characterProfileEditRequestToken += 1;
-    if (state.characterProfileEditSession?.lockTimer) window.clearInterval(state.characterProfileEditSession.lockTimer);
-    state.characterProfileEditSession = null;
   });
 
   // Turn History / Navigation dialog and pills
@@ -6786,6 +6658,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Start
   apiClient.meta.get()
     .then(metadata => {
+      castEditingAvailable = metadata?.capabilities?.castEditing === true;
       const application = metadata?.application;
       if (!application?.version) return;
       const versionLabel = `Nexus v${application.version}`;

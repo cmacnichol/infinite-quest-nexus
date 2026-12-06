@@ -1,8 +1,47 @@
-import { castDetailSchema, characterProfileSchema } from "../../packages/contracts/src/index.js";
+import { castDetailSchema, characterProfileOrganizationRequestSchema, characterProfileSchema } from "../../packages/contracts/src/index.js";
 import { buildPresetRequest, changePresetField, createPresetDraft, presetField } from "../../packages/client-core/src/characters/preset-editor.js";
+import { recentFilterLabel } from "../../packages/client-core/src/characters/workspace.js";
 import { parseHTML } from "linkedom";
-import { describe, expect, it, vi } from "vitest";
-import { mainProfileSourceLabel, createLegacyCastPanel } from "../../apps/web/src/campaign-cast-panel.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { characterPageProfile, createLegacyCastPanel, untrackedRangeText } from "../../apps/web/src/campaign-cast-panel.js";
+
+const MARA = "11111111-1111-4111-8111-111111111111", IVEN = "22222222-2222-4222-8222-222222222222", SERA = "33333333-3333-4333-8333-333333333333";
+const boundary = { turnNumber: 2, timelineRevision: 0 };
+type Person = Record<string, unknown> & { id: string; name: string };
+const person = (id: string, name: string, extra: Record<string, unknown> = {}): Person => ({ id, name, aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 2, lastMentionedTurn: null, ...extra });
+const starting = (extra: Record<string, unknown> = {}) => person(IVEN, "Iven Ash", { origin: { kind: "protagonist", selectedCharacterId: null }, ...extra });
+const detailOf = (character: Person, capabilities: Record<string, unknown> = { castEditing: true }, extra: Record<string, unknown> = {}) =>
+  ({ revision: 1, boundary, capabilities, character, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null, ...extra });
+const profileOf = (name = "Iven Ash", role = "Scout", revision = 1) => ({ profile: { name, profile: characterProfileSchema.parse({ story: { role } }) }, revision, stats: [{ name: "Grit", value: 4 }] });
+
+function api(people: Person[], overrides: Record<string, unknown> = {}, capabilities: Record<string, unknown> = { castEditing: true }) {
+  return { list: vi.fn(async () => ({ revision: 1, boundary, capabilities, characters: people, nextCursor: null })),
+    detail: vi.fn(async (_campaign: string, id: string) => detailOf(people.find(item => item.id === id)!, capabilities)),
+    candidates: async () => ({ revision: 1, boundary, capabilities, candidates: [], nextCursor: null }),
+    discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); }, ...overrides };
+}
+function setup(castApi: unknown, options: Record<string, unknown> = {}, html = "<html><body></body></html>") {
+  const { document, window } = parseHTML(html);
+  vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
+  // Lifecycle dialogs open themselves; linkedom has no modal dialogs.
+  const dialogPrototype = Object.getPrototypeOf(document.createElement("dialog")) as { showModal?: () => void; close?: () => void };
+  dialogPrototype.showModal ??= function (this: HTMLElement) { this.setAttribute("open", ""); };
+  dialogPrototype.close ??= function (this: HTMLElement) { this.removeAttribute("open"); this.dispatchEvent(new window.Event("close")); };
+  const panel = createLegacyCastPanel({ api: castApi as never, campaignId: () => "campaign", generationActive: () => false, playMode: () => "game", castEditing: () => true,
+    loadProfile: async () => profileOf(), navigateToTurn: async () => {}, ...options } as never);
+  const dialog = document.querySelector<HTMLDialogElement>("#campaignCastDialog")!;
+  Object.defineProperty(dialog, "open", { get: () => dialog.hasAttribute("open") });
+  dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
+  const buttons = () => [...dialog.querySelectorAll("button")];
+  const find = (text: string) => buttons().find(button => button.textContent === text);
+  const click = (text: string) => { const target = find(text); if (!target) throw new Error(`No button ${text}`); target.click(); };
+  const card = (name: string) => [...dialog.querySelectorAll<HTMLElement>(".cast-roster-card")].find(item => item.querySelector("button")?.textContent === name)!;
+  const editSection = (name: string) => [...dialog.querySelectorAll(`[data-section="${name}"] button`)].find(button => button.textContent === "Edit")!.dispatchEvent(new window.Event("click"));
+  const type = (path: string, value: string) => { const input = dialog.querySelector<HTMLInputElement>(`[data-path="${path}"] input, [data-path="${path}"] textarea`)!; input.value = value; input.dispatchEvent(new window.Event("input")); return input; };
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  return { document, window, panel, dialog, buttons, find, click, card, editSection, type, settle };
+}
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("legacy cast panel", () => {
   it("projects each seeded field badge and builds one edit from reset, clear and restore actions", () => {
@@ -33,360 +72,540 @@ describe("legacy cast panel", () => {
     expect(buildPresetRequest(state, id)).toEqual({ expectedCastRevision: 4, expectedCharacterRevision: 3, expectedBoundary: detail.boundary,
       idempotencyKey: id, resetIdentity: true, reset: ["story.role"], restoreAuthoredGoals: true, setOverrides: { "appearance.description": "" } });
   });
-  it.each(["Added Character", "Starting Cast Character"])("conflict link opens that field's choices on the sheet with focus on the first action: %s", async kind => {
-    const { document, window } = parseHTML("<html><body></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
+
+  it("cards show initials, role, badges and last seen; the Starting Character is first", async () => {
+    const mara = person(MARA, "Mara Vell", { profile: { "story.role": "Guide", "state.status": "missing" }, pinned: true, lastObservedTurn: 5 });
+    const castApi = api([mara, starting()]);
+    castApi.list = vi.fn(async () => ({ revision: 1, boundary, capabilities: { castEditing: true }, characters: [mara, starting()], nextCursor: null, attention: [{ characterId: MARA, review: true, conflict: true, reviewCount: 2, conflictCount: 1 }] }));
+    const { panel, dialog, card } = setup(castApi);
+    await panel.open();
+    const cards = [...dialog.querySelectorAll<HTMLElement>(".cast-roster-card")];
+    expect(cards.map(item => item.querySelector("button")?.textContent)).toEqual(["Iven Ash", "Mara Vell"]);
+    expect(card("Iven Ash").querySelector(".cast-card-initials")?.textContent).toBe("IA");
+    expect([...card("Iven Ash").querySelectorAll(".cast-badge")].map(badge => badge.textContent)).toEqual(["Started as", "Point of view"]);
+    expect(card("Iven Ash").querySelector(".cast-card-role")?.textContent).toBe("No role");
+    expect(card("Mara Vell").querySelector(".cast-card-initials")?.textContent).toBe("MV");
+    expect(card("Mara Vell").querySelector(".cast-card-role")?.textContent).toBe("Guide");
+    expect([...card("Mara Vell").querySelectorAll(".cast-badge")].map(badge => badge.textContent)).toEqual(["Missing", "Pinned", "Needs review (2)", "Conflict (1)"]);
+    expect(card("Mara Vell").querySelector(".cast-roster-last-seen")?.textContent).toBe("Last seen turn 5");
+    panel.requestClose();
+  });
+
+  it("instant search still narrows the cards as the user types", async () => {
+    const people = [starting(), person(MARA, "Mara Vell", { aliases: ["The Guide"] }), person(SERA, "Sera")];
+    const castApi = api(people);
+    const { panel, dialog, window, card } = setup(castApi);
+    await panel.open(); vi.useFakeTimers();
+    const search = dialog.querySelector<HTMLInputElement>("#cast-search")!;
+    search.value = "guide"; search.dispatchEvent(new window.Event("input"));
+    expect(card("Mara Vell").hidden).toBe(false); expect(card("Sera").hidden).toBe(true); expect(card("Iven Ash").hidden).toBe(true);
+    expect(castApi.list).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(castApi.list).toHaveBeenLastCalledWith("campaign", { query: "guide", filter: "all" });
+    panel.requestClose();
+  });
+
+  it("filter chips filter the roster; there is no Main chip", async () => {
+    const castApi = api([starting(), person(MARA, "Mara", { pinned: true })], {}, { castEditing: true, castLifecycle: true });
+    const { panel, dialog, click } = setup(castApi);
+    await panel.open();
+    expect(dialog.querySelector("#cast-filter")).toBeNull();
+    const chips = () => [...dialog.querySelectorAll<HTMLButtonElement>(".cast-roster-chip")];
+    expect(chips().map(chip => chip.textContent)).toEqual(["All", recentFilterLabel(undefined), "Pinned", "Needs review", "Conflicts", "Ignored", "Removed"]);
+    expect(chips().find(chip => chip.textContent === "All")?.getAttribute("aria-pressed")).toBe("true");
+    click("Pinned");
+    await vi.waitFor(() => expect(castApi.list).toHaveBeenLastCalledWith("campaign", { query: "", filter: "pinned" }));
+    await vi.waitFor(() => expect(chips().find(chip => chip.textContent === "Pinned")?.getAttribute("aria-pressed")).toBe("true"));
+    panel.requestClose();
+    const withoutLifecycle = setup(api([starting()]));
+    await withoutLifecycle.panel.open();
+    expect([...withoutLifecycle.dialog.querySelectorAll(".cast-roster-chip")].map(chip => chip.textContent)).not.toContain("Removed");
+    withoutLifecycle.panel.requestClose();
+  });
+
+  it("opening a character mounts the page; the Starting Character page has no Pin, Ignore, Merge or Remove", async () => {
+    const castApi = api([starting(), person(MARA, "Mara", { origin: { kind: "discovered" } })], { lifecycle: {} }, { castEditing: true, castLifecycle: true });
+    const { panel, dialog, click, find, settle } = setup(castApi);
+    await panel.open(); click("Iven Ash"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+    expect(dialog.querySelector("#cast-title")?.textContent).toBe("Iven Ash");
+    expect(dialog.querySelector('[data-section="Campaign stats"]')?.textContent).toContain("Grit");
+    for (const label of ["Pin", "Unpin", "Ignore", "Merge", "Remove", "More actions"]) expect(find(label)).toBeUndefined();
+    click("Mara"); await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Mara"));
+    expect(find("Pin")).toBeDefined(); expect(find("More actions")).toBeDefined();
+    panel.requestClose();
+  });
+
+  it("More actions lists only the actions actionPolicy allows, for a Discovered character and a removed one", async () => {
+    const changeRemoval = vi.fn();
+    const people = [person(MARA, "Mara", { origin: { kind: "discovered" } }), person(SERA, "Sera", { removed: true })];
+    const castApi = api(people, { lifecycle: { changeRemoval } }, { castEditing: true, castLifecycle: true });
+    const { panel, dialog, document, click, settle } = setup(castApi);
+    const menu = () => [...dialog.querySelectorAll('[role="menuitem"]')].map(item => item.textContent);
+    await panel.open(); click("Mara"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    click("More actions");
+    expect(menu()).toEqual(["Merge", "Remove", "Add to world draft", "Ignore"]);
+    click("Back to characters"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-roster-card")).not.toBeNull());
+    click("Sera"); await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Sera"));
+    click("More actions"); expect(menu()).toEqual(["Restore"]);
+    click("Restore");
+    await vi.waitFor(() => expect(document.querySelector("dialog.cast-lifecycle h2")?.textContent).toBe("Restore Sera"));
+    panel.requestClose();
+  });
+
+  it("Ignore and Pin save the toggle through the cast edit route", async () => {
+    let mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
+    const edit = vi.fn(async (_campaign: string, _id: string, body: { pinned?: boolean; ignored?: boolean }) => {
+      mara = { ...mara, ...body.pinned === undefined ? {} : { pinned: body.pinned }, ...body.ignored === undefined ? {} : { ignored: body.ignored }, revision: 2 };
+      return { revision: 2, boundary, character: mara };
+    });
+    const castApi = api([mara], { edit });
+    castApi.detail = vi.fn(async () => detailOf(mara));
+    const { panel, dialog, click, settle } = setup(castApi);
+    await panel.open(); click("Mara"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    click("Pin");
+    await vi.waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+    expect(edit.mock.calls[0]![2]).toMatchObject({ expectedCastRevision: 1, expectedCharacterRevision: 1, pinned: true });
+    await vi.waitFor(() => expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Unpin")).toBe(true));
+    panel.requestClose();
+  });
+
+  it.each([true, false])("tracking banner names the untracked range and retries (campaignPage %s)", async campaignPage => {
+    const jobId = "44444444-4444-4444-8444-444444444444";
+    const discovery = { enabled: true, state: "failed" as const, activeTurnNumber: 5, coverageStartTurn: 1, trackedThroughTurn: 2, unresolvedCount: 0,
+      firstGap: { turnNumber: 3, jobId, status: "failed" as const, diagnosticCode: "provider_failed" as const } };
+    const retryDiscovery = vi.fn(async () => { throw Object.assign(new Error("busy"), { statusCode: 409 }); });
+    const castApi = api([starting()], { discoveryStatus: async () => discovery, retryDiscovery,
+      workspaceStatus: async () => ({ revision: 1, boundary, capabilities: { autoMatch: false }, counts: { identities: 0, details: 0, conflicts: 0 }, recovery: { kind: "forward", turnNumber: 3, jobId, scanId: null, scanStatus: null } }) });
+    const { panel, dialog, click } = setup(castApi, { campaignPage });
+    await panel.open();
+    const alerts = dialog.querySelector(".cast-roster-alerts")!;
+    expect(alerts.textContent).toContain("Turns 3–5 are not tracked");
+    click("Retry character tracking");
+    await vi.waitFor(() => expect(retryDiscovery).toHaveBeenCalledWith("campaign", jobId, expect.objectContaining({ expectedCastRevision: 1, expectedBoundary: boundary })));
+    await vi.waitFor(() => expect(dialog.textContent).toContain("The story or cast changed, or generation is active. Refresh characters before retrying."));
+    panel.requestClose();
+  });
+
+  it("names a single untracked turn", () => {
+    const status = { enabled: true, state: "failed" as const, activeTurnNumber: 9, coverageStartTurn: 1, trackedThroughTurn: 9, unresolvedCount: 0,
+      firstGap: { turnNumber: 4, jobId: null, status: "failed" as const, diagnosticCode: null } };
+    expect(untrackedRangeText(status)).toBe("Turn 4 is not tracked");
+    expect(untrackedRangeText({ ...status, trackedThroughTurn: 3 })).toBe("Turns 4–9 are not tracked");
+    expect(untrackedRangeText({ ...status, firstGap: null })).toBeNull();
+  });
+
+  it("cast editing off shows only the Starting Character page with profile fields editable", async () => {
+    const castApi = api([starting()]);
+    const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => ({ campaignId: "campaign", name: body.name, profile: body.profile, revision: 2 }));
+    let profile = profileOf();
+    const loadProfile = vi.fn(async () => profile);
+    const { panel, dialog, find, editSection, type, click } = setup(castApi, { castEditing: () => false, saveProfile, loadProfile });
+    await panel.open();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+    expect(castApi.list).not.toHaveBeenCalled(); expect(castApi.detail).not.toHaveBeenCalled();
+    expect(dialog.textContent).toContain("Character editing for other Cast members is turned off for this installation.");
+    expect(dialog.querySelector(".cast-roster-card")).toBeNull();
+    for (const label of ["Pin", "More actions", "Back to characters", "Add character", "Needs attention"]) expect(find(label)).toBeUndefined();
+    editSection("Story");
+    expect(dialog.querySelector('[data-path="state.location"]')).toBeNull();
+    click("Cancel");
+    editSection("Identity"); type("story.role", "Ranger");
+    profile = profileOf("Iven Ash", "Ranger", 2);
+    click("Save");
+    await vi.waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+    expect(saveProfile.mock.calls[0]![1]).toMatchObject({ name: "Iven Ash", expectedRevision: 1, profile: { story: { role: "Ranger" } } });
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role."));
+    panel.requestClose();
+  });
+
+  it("back and switch ask before leaving a dirty section", async () => {
+    const castApi = api([person(MARA, "Mara", { profile: { "story.role": "Guard" } }), person(SERA, "Sera")]);
+    const { panel, dialog, click, editSection, type, settle, find } = setup(castApi);
+    await panel.open(); click("Mara"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Mara"));
+    editSection("Identity"); const input = type("story.role", "Captain");
+    click("Back to characters"); await settle();
+    expect(dialog.textContent).toContain("Discard unsaved changes to Identity?");
+    click("Keep editing"); await settle();
+    expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Mara");
+    expect(dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')?.value).toBe("Captain"); void input;
+    click("Sera"); await settle();
+    expect(dialog.textContent).toContain("Discard unsaved changes to Identity?");
+    click("Keep editing"); await settle();
+    expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Mara");
+    panel.requestClose(); await settle();
+    expect(dialog.hasAttribute("open")).toBe(true); expect(dialog.textContent).toContain("Discard unsaved changes to Identity?");
+    click("Keep editing"); await settle();
+    click("Sera"); await settle(); click("Discard changes");
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Sera"));
+    expect(find("Keep editing")).toBeUndefined();
+    panel.requestClose(); await settle(); expect(dialog.hasAttribute("open")).toBe(false);
+  });
+
+  it("no \"Edit main character\" or \"Edit character\" form editor, and no text matching /main character/iu", async () => {
+    const castApi = api([starting(), person(MARA, "Mara")]);
+    const { panel, dialog, click, find, settle } = setup(castApi);
+    await panel.open();
+    expect(dialog.textContent).not.toMatch(/main character/iu);
+    click("Iven Ash"); await settle(); await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    expect(find("Edit main character")).toBeUndefined(); expect(find("Edit character")).toBeUndefined();
+    expect(dialog.querySelector("form.cast-editor")).toBeNull(); expect(dialog.textContent).not.toMatch(/main character/iu);
+    click("Mara"); await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Mara"));
+    expect(find("Edit character")).toBeUndefined(); expect(dialog.querySelector("form.cast-editor")).toBeNull();
+    expect(dialog.textContent).not.toMatch(/main character/iu);
+    panel.requestClose();
+  });
+
+  it("conflict link opens that character's page at the conflicting field", async () => {
     let focused: Element | null = null;
+    const conflicted = person(MARA, "Marin");
+    const observations = ["Tinker", "Sailor"].map(value => ({ id: crypto.randomUUID(), characterId: MARA, field: "story.role", value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "world", worldVersionId: MARA, sourcePath: "/characters/0" } }));
+    const castApi = api([conflicted], { detail: async () => detailOf(conflicted, { castEditing: true }, { observations }) });
+    const { panel, dialog, window, click } = setup(castApi);
     window.HTMLElement.prototype.focus = function () { focused = this; };
-    const id = "11111111-1111-4111-8111-111111111111", boundary = { turnNumber: 2, timelineRevision: 0 }, capabilities = { castEditing: true };
-    const worldProfile = characterProfileSchema.parse({});
-    const originProfile = { seedEventId: id, worldVersionId: id, entityId: "marin", rosterName: "Marin", rosterAliases: [], legacyCharacterText: "", profile: worldProfile, evidence: { kind: "world", worldVersionId: id, sourcePath: "/characters/0" } };
-    const person = { id, name: "Marin", aliases: [], origin: kind === "Added Character" ? { kind: "manual" } : { kind: "world", entityId: "marin", worldVersionId: id }, ...(kind === "Starting Cast Character" ? { originProfile, campaignProfile: worldProfile } : {}), profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 2, lastMentionedTurn: null };
-    const observations = ["Tinker", "Sailor"].map(value => ({ id: crypto.randomUUID(), characterId: id, field: "story.role", value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "world", worldVersionId: id, sourcePath: "/characters/0" } }));
-    const authority = { revision: 1, boundary, capabilities };
-    const detail = { ...authority, character: person, observations, overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null };
-    const api = { editAuthoredProfile: async () => { throw new Error("not used"); }, list: async () => ({ ...authority, characters: [person], nextCursor: null }), detail: async () => detail, candidates: async () => ({ ...authority, candidates: [], nextCursor: null }), discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Needs attention")!.click();
+    await panel.open(); click("Needs attention");
     await vi.waitFor(() => expect(dialog.textContent).toContain("Marin · Role"));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Marin · Role")!.click();
+    click("Marin · Role");
     await vi.waitFor(() => expect(dialog.querySelector('[data-path="story.role"]')?.textContent).toContain("Tinker"));
     const row = dialog.querySelector('[data-path="story.role"]')!;
     expect(row.textContent).toContain("Sailor");
-    expect(focused).toBe(row.querySelector(".character-sheet-choice button"));
-    panel.requestClose(); vi.unstubAllGlobals();
-  });
-  it("ignores an older conflict navigation after a newer character opens", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const boundary = { turnNumber: 2, timelineRevision: 0 }, capabilities = { castEditing: true }, authority = { revision: 1, boundary, capabilities };
-    const people = ["Marin", "Mara"].map((name, i) => ({ id: i ? "22222222-2222-4222-8222-222222222222" : "11111111-1111-4111-8111-111111111111", name, aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 2, lastMentionedTurn: null }));
-    const details = people.map(character => ({ ...authority, character, observations: ["story.role", "story.motivations"].flatMap(field => ["First", "Second"].map(value => ({ id: crypto.randomUUID(), characterId: character.id, field, value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "world", worldVersionId: character.id, sourcePath: "/characters/0" } }))), overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null }));
-    let defer = false; const pending = new Map<string, (value: typeof details[number]) => void>();
-    const api = { list: async () => ({ ...authority, characters: people, nextCursor: null }), detail: async (_campaign: string, id: string) => defer ? await new Promise<typeof details[number]>(resolve => pending.set(id, resolve)) : details.find(item => item.character.id === id)!, candidates: async () => ({ ...authority, candidates: [], nextCursor: null }), discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Needs attention")!.click();
-    await vi.waitFor(() => expect(dialog.textContent).toContain("Mara · Motivations"));
-    const first = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Marin · Role")!;
-    const second = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Mara · Motivations")!;
-    defer = true; first.click(); second.click();
-    await vi.waitFor(() => expect(pending.size).toBe(2));
-    pending.get(people[1]!.id)!(details[1]!);
-    await vi.waitFor(() => expect(dialog.querySelector('[data-path="story.motivations"] .character-sheet-choice')).not.toBeNull());
-    pending.get(people[0]!.id)!(details[0]!); await new Promise(resolve => setTimeout(resolve, 0));
-    expect(dialog.querySelector("#cast-title")?.textContent).toBe("Mara");
-    expect(dialog.querySelector('[data-path="story.motivations"] .character-sheet-choice')).not.toBeNull();
-    expect(dialog.querySelector('[data-path="story.role"] .character-sheet-choice')).toBeNull();
-    panel.requestClose(); vi.unstubAllGlobals();
-  });
-  it("offers an inline edit on an Added Character sheet", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const person = { id: "11111111-1111-4111-8111-111111111111", name: "Marin", aliases: [], origin: { kind: "manual" as const }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
-    const authority = { revision: 1, boundary: { turnNumber: 0, timelineRevision: 0 }, capabilities: { castEditing: true } };
-    const detail = { ...authority, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null };
-    const api = { list: async () => ({ ...authority, characters: [person], nextCursor: null }), detail: async () => detail, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open();
-    [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Marin"))!.click();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Edit Name")).toBe(true);
+    expect(focused).toBe(row);
     panel.requestClose();
   });
-  it("retains a receipt-fenced Undo after saving an Added Character field", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const boundary = { turnNumber: 0, timelineRevision: 0 }, capabilities = { castEditing: true };
-    const person = { id: "11111111-1111-4111-8111-111111111111", name: "Marin", aliases: [], origin: { kind: "manual" as const }, profile: { "story.role": "Guard" }, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
-    let detail = { revision: 1, boundary, capabilities, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null };
-    const edit = vi.fn(async (_campaign, _id, body) => { detail = { ...detail, revision: detail.revision + 1, character: { ...detail.character, revision: detail.character.revision + 1, profile: { "story.role": body.setOverrides?.["story.role"] ?? "Guard" } } }; return { revision: detail.revision, boundary, character: detail.character }; });
-    const api = { list: async () => ({ revision: 1, boundary, capabilities, characters: [person], nextCursor: null }), detail: async () => detail, edit, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Marin"))!.click(); await new Promise(resolve => setTimeout(resolve, 0));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit Role")!.click();
-    const input = dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')!; input.value = "Captain"; input.dispatchEvent(new window.Event("input"));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Save")!.click(); await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role."));
+
+  it("ignores an older conflict navigation after a newer character opens", async () => {
+    const people = [person(MARA, "Marin"), person(SERA, "Mara")];
+    const details = people.map(character => detailOf(character, { castEditing: true }, { observations: ["story.role", "story.motivations"].flatMap(field => ["First", "Second"].map(value => ({ id: crypto.randomUUID(), characterId: character.id, field, value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "world", worldVersionId: character.id, sourcePath: "/characters/0" } }))) }));
+    let defer = false; const pending = new Map<string, (value: typeof details[number]) => void>();
+    const castApi = api(people, { detail: async (_campaign: string, id: string) => defer ? await new Promise<typeof details[number]>(resolve => pending.set(id, resolve)) : details.find(item => item.character.id === id)! });
+    const { panel, dialog, find, settle, click } = setup(castApi);
+    await panel.open(); click("Needs attention");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Mara · Motivations"));
+    const first = find("Marin · Role")!, second = find("Mara · Motivations")!;
+    defer = true; first.click(); second.click();
+    await vi.waitFor(() => expect(pending.size).toBe(2));
+    pending.get(SERA)!(details[1]!);
+    await vi.waitFor(() => expect(dialog.querySelector('[data-path="story.motivations"] .character-page-choice')).not.toBeNull());
+    pending.get(MARA)!(details[0]!); await settle();
+    expect(dialog.querySelector("#cast-title")?.textContent).toBe("Mara");
+    expect(dialog.querySelector('[data-path="story.role"] .character-page-choice')?.textContent).not.toContain("Marin");
+    panel.requestClose();
+  });
+
+  it("offers one section Edit on an Added Character page and no per-field Edit", async () => {
+    const { panel, dialog, click, settle, buttons } = setup(api([person(MARA, "Marin")]));
+    await panel.open(); click("Marin"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    expect(dialog.querySelectorAll('[data-section="Identity"] button').length).toBeGreaterThan(0);
+    expect(buttons().some(button => button.textContent === "Edit Name")).toBe(false);
+    expect(buttons().filter(button => button.textContent === "Edit").length).toBe(dialog.querySelectorAll("[data-section]").length);
+    panel.requestClose();
+  });
+
+  it("saves an Added Character section with a receipt-fenced Undo", async () => {
+    const mara = person(MARA, "Marin", { profile: { "story.role": "Guard" } });
+    let detail = detailOf(mara);
+    const edit = vi.fn(async (_campaign: string, _id: string, body: { setOverrides?: Record<string, string> }) => { detail = { ...detail, revision: detail.revision + 1, character: { ...detail.character, revision: (detail.character.revision as number) + 1, profile: { "story.role": body.setOverrides?.["story.role"] ?? "Guard" } } }; return { revision: detail.revision, boundary, character: detail.character }; });
+    const castApi = api([mara], { edit, detail: async () => detail });
+    const { panel, dialog, click, settle, editSection, type } = setup(castApi);
+    await panel.open(); click("Marin"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    editSection("Identity"); type("story.role", "Captain"); click("Save");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role."));
     expect(edit.mock.calls[0]![2]).toEqual({ expectedCastRevision: 1, expectedCharacterRevision: 1, expectedBoundary: boundary, idempotencyKey: expect.any(String), setOverrides: { "story.role": "Captain" } });
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Undo")!.click(); await vi.waitFor(() => expect(dialog.textContent).toContain("Undone"));
+    await vi.waitFor(() => expect(dialog.querySelector('[data-path="story.role"]')?.textContent).toContain("Captain"));
+    click("Undo"); await vi.waitFor(() => expect(dialog.textContent).toContain("Undone"));
     expect(edit.mock.calls[1]![2]).toEqual({ expectedCastRevision: 2, expectedCharacterRevision: 2, expectedBoundary: boundary, idempotencyKey: expect.any(String), clearOverrides: ["story.role"] });
     panel.requestClose();
   });
-  it("does not restore or execute expired Undo when a Retraction preview rerenders the sheet", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const id = "11111111-1111-4111-8111-111111111111", observationId = "22222222-2222-4222-8222-222222222222", boundary = { turnNumber: 1, timelineRevision: 0 }, capabilities = { castEditing: true, castObservationDecisions: true };
-    const person = { id, name: "Marin", aliases: [], origin: { kind: "manual" as const }, profile: { "story.role": "Guard" }, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 1, lastMentionedTurn: null };
-    const observation = { id: observationId, characterId: id, field: "story.role" as const, value: "Guard", mode: "fact" as const, speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn" as const, turnNumber: 1, turnId: id, quote: "A guard appeared", startOffset: 0, endOffset: 16, invalidated: false } };
-    let detail = { revision: 1, boundary, capabilities, character: person, observations: [observation], observationDecisionStatus: [{ observationId, state: "eligible" as const, retractionEventId: null, reason: null }], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null };
-    const edit = vi.fn(async (_campaign: string, _id: string, body: { name?: string }) => { detail = { ...detail, revision: 2, character: { ...person, name: body.name ?? person.name, revision: 2 } }; return { revision: 2, boundary, character: detail.character }; });
-    const previewObservationDecision = vi.fn(async () => ({ currentValue: "Guard", projectedValue: null }));
-    const api = { list: async () => ({ revision: 1, boundary, capabilities, characters: [person], nextCursor: null }), detail: async () => detail, edit, previewObservationDecision, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Marin"))!.click(); await new Promise(resolve => setTimeout(resolve, 0));
-    vi.useFakeTimers();
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit Name")!.click();
-    const input = dialog.querySelector<HTMLInputElement>('[data-path="name"] input')!; input.value = "Mara"; input.dispatchEvent(new window.Event("input"));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Save")!.click(); await vi.advanceTimersByTimeAsync(0);
-    const oldUndo = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Undo")!; expect(oldUndo).toBeTruthy();
-    await vi.advanceTimersByTimeAsync(30000); expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Undo")).toBe(false);
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "This is wrong")!.click(); await vi.advanceTimersByTimeAsync(0);
-    expect(dialog.textContent).toContain("After this"); expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Undo")).toBe(false);
-    oldUndo.click(); await vi.advanceTimersByTimeAsync(0); expect(edit).toHaveBeenCalledTimes(1);
-    panel.requestClose(); vi.useRealTimers();
-  });
-  it.each(["before refresh", "after refresh", "refresh fails"] as const)("handles %s without rebasing Undo", async scenario => {
-    const { document, window } = parseHTML("<html><body></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const boundary = { turnNumber: 0, timelineRevision: 0 }, capabilities = { castEditing: true };
-    const person = { id: "11111111-1111-4111-8111-111111111111", name: "Marin", aliases: [], origin: { kind: "manual" as const }, profile: { "story.role": "Guard" }, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
-    let detail = { revision: 1, boundary, capabilities, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null }, reads = 0;
-    const read = vi.fn(async () => { reads++; if (reads === 2 && scenario === "refresh fails") throw new Error("offline"); if (reads === 2 && scenario === "before refresh") detail = { ...detail, revision: 3 }; return detail; });
-    const edit = vi.fn(async (_campaign, _id, _body) => { if (scenario === "after refresh" && detail.revision === 2) throw Object.assign(new Error("conflict"), { statusCode: 409 }); detail = { ...detail, revision: 2, character: { ...person, revision: 2, profile: { "story.role": "Captain" } } }; return { revision: 2, boundary, character: detail.character }; });
-    const api = { list: async () => ({ revision: 1, boundary, capabilities, characters: [person], nextCursor: null }), detail: read, edit, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Marin"))!.click(); await new Promise(resolve => setTimeout(resolve, 0));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit Role")!.click(); const input = dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')!; input.value = "Captain"; input.dispatchEvent(new window.Event("input"));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Save")!.click();
-    if (scenario === "before refresh") { await vi.waitFor(() => expect(dialog.textContent).toContain("Undo expired: the character was updated after your save.")); expect(edit).toHaveBeenCalledTimes(1); expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Undo")).toBe(false); }
-    if (scenario === "after refresh") { await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role.")); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Undo")!.click(); await vi.waitFor(() => expect(dialog.textContent).toContain("Could not undo. The character changed; review the latest values.")); expect(edit).toHaveBeenCalledTimes(2); }
-    if (scenario === "refresh fails") { await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role. Could not refresh this character.")); expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Undo")).toBe(false); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Reload")!.click(); await vi.waitFor(() => expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Undo")).toBe(true)); expect(edit).toHaveBeenCalledTimes(1); }
+
+  it.each(["before refresh", "after refresh"] as const)("does not rebase an Added Character's Undo when the character changes %s", async scenario => {
+    const mara = person(MARA, "Marin", { profile: { "story.role": "Guard" } });
+    let detail = detailOf(mara), reads = 0;
+    const read = vi.fn(async () => { reads++; if (reads === 2 && scenario === "before refresh") detail = { ...detail, revision: 3 }; return detail; });
+    const edit = vi.fn(async () => { if (scenario === "after refresh" && detail.revision === 2) throw Object.assign(new Error("conflict"), { statusCode: 409 }); detail = { ...detail, revision: 2, character: { ...mara, revision: 2, profile: { "story.role": "Captain" } } }; return { revision: 2, boundary, character: detail.character }; });
+    const { panel, dialog, click, settle, editSection, type, find } = setup(api([mara], { detail: read, edit }));
+    await panel.open(); click("Marin"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    editSection("Identity"); type("story.role", "Captain"); click("Save");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role."));
+    if (scenario === "before refresh") { await vi.waitFor(() => expect(find("Undo")).toBeUndefined()); expect(edit).toHaveBeenCalledTimes(1); }
+    else { await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2)); click("Undo"); await vi.waitFor(() => expect(dialog.textContent).toContain("Could not undo. The character changed; review the latest values.")); expect(edit).toHaveBeenCalledTimes(2); }
     panel.requestClose();
   });
-  it("clears the refresh-failure notice after Reload once Undo is gone", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const boundary = { turnNumber: 0, timelineRevision: 0 }, capabilities = { castEditing: true };
-    const person = { id: "11111111-1111-4111-8111-111111111111", name: "Marin", aliases: [], origin: { kind: "manual" as const }, profile: { "story.role": "Guard" }, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
-    let detail = { revision: 1, boundary, capabilities, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null }, reads = 0;
-    // Read 1 opens the sheet, read 2 follows the save, read 3 follows Undo and fails, read 4 is Reload.
-    const read = vi.fn(async () => { reads++; if (reads === 3) throw new Error("offline"); return detail; });
-    const edit = vi.fn(async () => { const revision = detail.revision + 1; detail = { ...detail, revision, character: { ...person, revision } }; return { revision, boundary, character: detail.character }; });
-    const api = { list: async () => ({ revision: 1, boundary, capabilities, characters: [person], nextCursor: null }), detail: read, edit, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    const buttons = () => [...dialog.querySelectorAll("button")];
-    await panel.open(); buttons().find(button => button.textContent?.includes("Marin"))!.click(); await new Promise(resolve => setTimeout(resolve, 0));
-    buttons().find(button => button.textContent === "Edit Role")!.click(); const input = dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')!; input.value = "Captain"; input.dispatchEvent(new window.Event("input"));
-    buttons().find(button => button.textContent === "Save")!.click();
-    await vi.waitFor(() => expect(buttons().some(button => button.textContent === "Undo")).toBe(true));
-    buttons().find(button => button.textContent === "Undo")!.click();
-    await vi.waitFor(() => expect(dialog.textContent).toContain("Undone. Could not refresh this character."));
-    buttons().find(button => button.textContent === "Reload")!.click();
-    await vi.waitFor(() => expect(dialog.textContent).not.toContain("Could not refresh this character."));
-    expect(buttons().some(button => button.textContent === "Reload")).toBe(false); expect(reads).toBe(4);
-    panel.requestClose();
-  });
+
   it("uses the authored-profile endpoint for a Starting Cast Character", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>"); vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const id = "11111111-1111-4111-8111-111111111111", boundary = { turnNumber: 0, timelineRevision: 0 }, capabilities = { castEditing: true };
     const profile = characterProfileSchema.parse({ story: { role: "Scout" } });
-    const person = { id, name: "Marin", aliases: [], origin: { kind: "world" as const, entityId: "marin", worldVersionId: id }, originProfile: { seedEventId: id, worldVersionId: id, entityId: "marin", rosterName: "Marin", rosterAliases: [], legacyCharacterText: "", profile, evidence: { kind: "world" as const, worldVersionId: id, sourcePath: "/characters/0" } }, campaignProfile: profile, profile: { "story.role": "Scout" }, revision: 1, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
-    const detail = { revision: 1, boundary, capabilities, character: person, observations: [], overrides: [], identityEvents: [], authoredHistory: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null };
-    const editAuthoredProfile = vi.fn(async (_campaign: string, _id: string, _body: unknown) => ({ revision: 2, boundary, character: { ...person, revision: 2 } }));
-    const api = { list: async () => ({ revision: 1, boundary, capabilities, characters: [person], nextCursor: null }), detail: async () => detail, editAuthoredProfile, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Marin"))!.click(); await new Promise(resolve => setTimeout(resolve, 0));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit Role")!.click(); const input = dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')!; input.value = "Guide"; input.dispatchEvent(new window.Event("input")); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Save")!.click();
-    await vi.waitFor(() => expect(editAuthoredProfile).toHaveBeenCalled()); expect(editAuthoredProfile.mock.calls[0]![2]).toEqual({ expectedCastRevision: 1, expectedCharacterRevision: 1, expectedBoundary: boundary, idempotencyKey: expect.any(String), set: { "story.role": "Guide" } }); await vi.waitFor(() => expect(dialog.textContent).toContain("Undo expired")); panel.requestClose();
-  });
-  it("keeps a Main Character edit on conflict and offers the latest version", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>"); vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const id = "11111111-1111-4111-8111-111111111111", boundary = { turnNumber: 0, timelineRevision: 0 }, capabilities = { castEditing: true };
-    const person = { id, name: "Marin", aliases: [], origin: { kind: "protagonist" as const }, profile: {}, revision: 1, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
-    const detail = { revision: 1, boundary, capabilities, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null };
-    const profile = { name: "Marin", profile: characterProfileSchema.parse({ story: { role: "Scout" } }), revision: 3 };
-    const saveProfile = vi.fn(async () => { throw Object.assign(new Error("conflict"), { statusCode: 409 }); });
-    const api = { list: async () => ({ revision: 1, boundary, capabilities, characters: [person], nextCursor: null }), detail: async () => detail, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, getProfile: async () => profile, saveProfile, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Marin"))!.click(); await new Promise(resolve => setTimeout(resolve, 0));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit Role")!.click(); const input = dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')!; input.value = "Guide"; input.dispatchEvent(new window.Event("input")); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Save")!.click();
-    await vi.waitFor(() => expect(dialog.textContent).toContain("This character changed. Your edit is kept")); expect(input.value).toBe("Guide"); expect(dialog.textContent).toContain("Load latest version"); expect(saveProfile).toHaveBeenCalledOnce();
-  });
-  it("previews and applies a Retraction before refreshing the sheet", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>"); vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const id = "11111111-1111-4111-8111-111111111111", observationId = "22222222-2222-4222-8222-222222222222", boundary = { turnNumber: 1, timelineRevision: 0 }, capabilities = { castEditing: true, castObservationDecisions: true };
-    const person = { id, name: "Marin", aliases: [], origin: { kind: "manual" as const }, profile: { "story.role": "Guard" }, revision: 1, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 1, lastMentionedTurn: null };
-    const observation = { id: observationId, characterId: id, field: "story.role" as const, value: "Guard", mode: "fact" as const, speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn" as const, turnNumber: 1, turnId: id, quote: "A guard appeared", startOffset: 0, endOffset: 16, invalidated: false } };
-    const detail = { revision: 1, boundary, capabilities, character: person, observations: [observation], observationDecisionStatus: [{ observationId, state: "eligible" as const, retractionEventId: null, reason: null }], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null };
-    const previewObservationDecision = vi.fn(async () => ({ currentValue: "Guard", projectedValue: null })); const applyObservationDecision = vi.fn(async (_campaign: string, _id: string, _observation: string, _body: unknown) => ({})); const read = vi.fn(async () => detail);
-    const api = { list: async () => ({ revision: 1, boundary, capabilities, characters: [person], nextCursor: null }), detail: read, previewObservationDecision, applyObservationDecision, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} }); const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Marin"))!.click(); await new Promise(resolve => setTimeout(resolve, 0));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "This is wrong")!.click(); await vi.waitFor(() => expect(dialog.textContent).toContain("After this")); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Confirm")!.click();
-    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2)); expect(previewObservationDecision).toHaveBeenCalledOnce(); expect(applyObservationDecision).toHaveBeenCalledOnce(); expect(applyObservationDecision.mock.calls[0]![3]).toEqual({ action: "retract", expectedCastRevision: 1, expectedCharacterRevision: 1, expectedBoundary: boundary, idempotencyKey: expect.any(String) });
-  });
-  it.each(["before refresh", "after refresh"] as const)("fences Main Character Undo %s", async scenario => {
-    const { document, window } = parseHTML("<html><body></body></html>"); vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const id = "11111111-1111-4111-8111-111111111111", boundary = { turnNumber: 0, timelineRevision: 0 }, capabilities = { castEditing: true };
-    const person = { id, name: "Marin", aliases: [], origin: { kind: "protagonist" as const }, profile: {}, revision: 1, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
-    const detail = { revision: 1, boundary, capabilities, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null };
-    let profile = { name: "Marin", profile: characterProfileSchema.parse({ story: { role: "Scout" } }), revision: 1 }, reads = 0;
-    const getProfile = vi.fn(async () => { reads++; if (reads === 2 && scenario === "before refresh") profile = { ...profile, revision: 3 }; return profile; });
-    const saveProfile = vi.fn(async (_campaign: string, _body: unknown) => { if (scenario === "after refresh" && profile.revision === 2) throw Object.assign(new Error("conflict"), { statusCode: 409 }); profile = { ...profile, revision: 2, profile: characterProfileSchema.parse({ story: { role: "Guide" } }) }; return profile; });
-    const api = { list: async () => ({ revision: 1, boundary, capabilities, characters: [person], nextCursor: null }), detail: async () => detail, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, getProfile, saveProfile, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} }); const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Marin"))!.click(); await new Promise(resolve => setTimeout(resolve, 0)); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit Role")!.click(); const input = dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')!; input.value = "Guide"; input.dispatchEvent(new window.Event("input")); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Save")!.click();
-    if (scenario === "before refresh") { await vi.waitFor(() => expect(dialog.textContent).toContain("Undo expired")); expect(saveProfile).toHaveBeenCalledTimes(1); }
-    else { await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role.")); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Undo")!.click(); await vi.waitFor(() => expect(dialog.textContent).toContain("Could not undo. The character changed")); expect(saveProfile).toHaveBeenCalledTimes(2); }
+    const marin = person(MARA, "Marin", { origin: { kind: "world", entityId: "marin", worldVersionId: MARA }, originProfile: { seedEventId: MARA, worldVersionId: MARA, entityId: "marin", rosterName: "Marin", rosterAliases: [], legacyCharacterText: "", profile, evidence: { kind: "world", worldVersionId: MARA, sourcePath: "/characters/0" } }, campaignProfile: profile, profile: { "story.role": "Scout" } });
+    const editAuthoredProfile = vi.fn(async (_campaign: string, _id: string, _body: unknown) => ({ revision: 2, boundary, character: { ...marin, revision: 2 } }));
+    const { panel, dialog, click, settle, editSection, type } = setup(api([marin], { editAuthoredProfile, detail: async () => detailOf(marin, { castEditing: true }, { authoredHistory: [] }) }));
+    await panel.open(); click("Marin"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    editSection("Identity"); type("story.role", "Guide"); click("Save");
+    await vi.waitFor(() => expect(editAuthoredProfile).toHaveBeenCalled());
+    expect(editAuthoredProfile.mock.calls[0]![2]).toEqual({ expectedCastRevision: 1, expectedCharacterRevision: 1, expectedBoundary: boundary, idempotencyKey: expect.any(String), set: { "story.role": "Guide" } });
     panel.requestClose();
   });
-  it("waits for a sheet save before switching character", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>"); vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement); window.confirm = () => true;
-    const boundary = { turnNumber: 0, timelineRevision: 0 }, capabilities = { castEditing: true };
-    const person = (id: string, name: string) => ({ id, name, aliases: [], origin: { kind: "manual" as const }, profile: { "story.role": "Guard" }, revision: 1, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null });
-    const first = person("11111111-1111-4111-8111-111111111111", "Marin"), second = person("22222222-2222-4222-8222-222222222222", "Mara");
-    let finish!: (value: unknown) => void; const edit = vi.fn(() => new Promise(resolve => { finish = resolve; }));
-    const api = { list: async () => ({ revision: 1, boundary, capabilities, characters: [first, second], nextCursor: null }), detail: async (_campaign: string, id: string) => ({ revision: 1, boundary, capabilities, character: id === first.id ? first : second, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null }), edit, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} }); const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("Marin"))!.click(); await new Promise(resolve => setTimeout(resolve, 0)); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit Role")!.click(); const input = dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')!; input.value = "Guide"; input.dispatchEvent(new window.Event("input")); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Save")!.click();
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Mara")!.click(); expect(dialog.querySelector("#cast-title")?.textContent).toBe("Marin");
-    finish({ revision: 2, boundary, character: { ...first, revision: 2 } }); await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role."));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Mara")!.click(); await vi.waitFor(() => expect(dialog.querySelector("#cast-title")?.textContent).toBe("Mara")); expect(dialog.textContent).not.toContain("Saved Role."); panel.requestClose();
+
+  it("keeps a Starting Character edit on conflict and offers Compare latest", async () => {
+    const saveProfile = vi.fn(async () => { throw Object.assign(new Error("conflict"), { statusCode: 409 }); });
+    let profile = profileOf("Iven Ash", "Scout", 3);
+    const loadProfile = vi.fn(async () => profile);
+    const { panel, dialog, click, settle, editSection, type } = setup(api([starting()]), { saveProfile, loadProfile });
+    await panel.open(); click("Iven Ash"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    editSection("Identity"); type("story.role", "Guide"); click("Save");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("This character changed. Your edit is kept"));
+    expect(dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')?.value).toBe("Guide"); expect(saveProfile).toHaveBeenCalledOnce();
+    profile = profileOf("Iven Ash", "Pilot", 4);
+    click("Compare latest");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Latest: Pilot"));
+    expect(dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')?.value).toBe("Guide");
+    expect(dialog.textContent).not.toMatch(/main character/iu);
+    panel.requestClose();
   });
+
+  it("previews and applies a Retraction before refreshing the page", async () => {
+    const observationId = "55555555-5555-4555-8555-555555555555";
+    const mara = person(MARA, "Marin", { profile: { "story.role": "Guard" }, lastObservedTurn: 1 });
+    const observation = { id: observationId, characterId: MARA, field: "story.role" as const, value: "Guard", mode: "fact" as const, speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn" as const, turnNumber: 1, turnId: MARA, quote: "A guard appeared", startOffset: 0, endOffset: 16, invalidated: false } };
+    const capabilities = { castEditing: true, castObservationDecisions: true };
+    const detail = detailOf(mara, capabilities, { boundary: { turnNumber: 1, timelineRevision: 0 }, observations: [observation], observationDecisionStatus: [{ observationId, state: "eligible", retractionEventId: null, reason: null }] });
+    const previewObservationDecision = vi.fn(async () => ({ currentValue: "Guard", projectedValue: null }));
+    const applyObservationDecision = vi.fn(async (_campaign: string, _id: string, _observation: string, _body: unknown) => ({}));
+    const read = vi.fn(async () => detail);
+    const { panel, dialog, click, settle } = setup(api([mara], { detail: read, previewObservationDecision, applyObservationDecision }, capabilities));
+    await panel.open(); click("Marin"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    click("This is wrong"); await vi.waitFor(() => expect(dialog.textContent).toContain("After this")); click("Confirm");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(previewObservationDecision).toHaveBeenCalledOnce(); expect(applyObservationDecision).toHaveBeenCalledOnce();
+    expect(applyObservationDecision.mock.calls[0]![3]).toEqual({ action: "retract", expectedCastRevision: 1, expectedCharacterRevision: 1, expectedBoundary: { turnNumber: 1, timelineRevision: 0 }, idempotencyKey: expect.any(String) });
+    panel.requestClose();
+  });
+
+  it.each(["before refresh", "after refresh"] as const)("fences the Starting Character's Undo %s", async scenario => {
+    let profile = profileOf("Iven Ash", "Scout", 1), reads = 0;
+    const loadProfile = vi.fn(async () => { reads++; if (reads === 2 && scenario === "before refresh") profile = { ...profile, revision: 3 }; return profile; });
+    const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => {
+      if (scenario === "after refresh" && profile.revision === 2) throw Object.assign(new Error("conflict"), { statusCode: 409 });
+      profile = { ...profileOf("Iven Ash", "Guide", 2) }; return { campaignId: "campaign", name: body.name, profile: body.profile, revision: 2 };
+    });
+    const { panel, dialog, click, settle, editSection, type, find } = setup(api([starting()]), { saveProfile, loadProfile });
+    await panel.open(); click("Iven Ash"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    editSection("Identity"); type("story.role", "Guide"); click("Save");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role."));
+    if (scenario === "before refresh") { await vi.waitFor(() => expect(find("Undo")).toBeUndefined()); expect(saveProfile).toHaveBeenCalledTimes(1); }
+    else { await vi.waitFor(() => expect(loadProfile).toHaveBeenCalledTimes(2)); click("Undo"); await vi.waitFor(() => expect(dialog.textContent).toContain("Could not undo. The character changed")); expect(saveProfile).toHaveBeenCalledTimes(2); }
+    panel.requestClose();
+  });
+
+  it("waits for a section save before switching character", async () => {
+    const first = person(MARA, "Marin", { profile: { "story.role": "Guard" } }), second = person(SERA, "Mara", { profile: { "story.role": "Guard" } });
+    let finish!: (value: unknown) => void; const edit = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+    const { panel, dialog, click, settle, editSection, type } = setup(api([first, second], { edit }));
+    await panel.open(); click("Marin"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    editSection("Identity"); type("story.role", "Guide"); click("Save");
+    await vi.waitFor(() => expect(edit).toHaveBeenCalled());
+    click("Mara"); await settle(); expect(dialog.querySelector("#cast-title")?.textContent).toBe("Marin");
+    finish({ revision: 2, boundary, character: { ...first, revision: 2, profile: { "story.role": "Guide" } } });
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role."));
+    click("Mara"); await vi.waitFor(() => expect(dialog.querySelector("#cast-title")?.textContent).toBe("Mara")); expect(dialog.textContent).not.toContain("Saved Role.");
+    panel.requestClose();
+  });
+
   it("debounces search once and ignores an older response", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
     const authority = { revision: 1, boundary: { turnNumber: 0, timelineRevision: 0 }, capabilities: { castEditing: true, castLifecycle: false }, nextCursor: null };
-    const person = (name: string) => ({ id: name, name, aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null });
+    const named = (name: string) => person(name, name);
     const pending = new Map<string, (value: unknown) => void>();
     const list = vi.fn((_campaign: string, args?: { query?: string }) => args?.query ? new Promise(resolve => pending.set(args.query!, resolve)) : Promise.resolve({ ...authority, characters: [] }));
-    const api = { list, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false, openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); expect(dialog.querySelector('#cast-filter option[value="removed"]')).not.toBeNull();
+    const { panel, dialog, window } = setup({ list, discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } });
+    await panel.open(); expect([...dialog.querySelectorAll(".cast-roster-chip")].map(chip => chip.textContent)).toContain("Removed");
     vi.useFakeTimers();
     const search = dialog.querySelector<HTMLInputElement>("#cast-search")!;
     search.value = "a"; search.dispatchEvent(new window.Event("input")); search.value = "old"; search.dispatchEvent(new window.Event("input"));
     await vi.advanceTimersByTimeAsync(249); expect(list).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1); expect(list).toHaveBeenCalledTimes(2);
-    // An in-flight response cannot replace a newer pending input.
     search.value = "new"; search.dispatchEvent(new window.Event("input"));
-    pending.get("old")!({ ...authority, characters: [person("Old")] }); await vi.advanceTimersByTimeAsync(0);
+    pending.get("old")!({ ...authority, characters: [named("Old")] }); await vi.advanceTimersByTimeAsync(0);
     expect(dialog.querySelector<HTMLInputElement>("#cast-search")?.value).toBe("new");
     await vi.advanceTimersByTimeAsync(250); expect(list).toHaveBeenCalledTimes(3);
-    pending.get("new")!({ ...authority, characters: [person("New")] }); await vi.advanceTimersByTimeAsync(0);
+    pending.get("new")!({ ...authority, characters: [named("New")] }); await vi.advanceTimersByTimeAsync(0);
     expect(dialog.textContent).toContain("New"); expect(dialog.textContent).not.toContain("Old");
     const nextSearch = dialog.querySelector<HTMLInputElement>("#cast-search")!;
     nextSearch.value = "first"; nextSearch.dispatchEvent(new window.Event("input")); await vi.advanceTimersByTimeAsync(250);
     nextSearch.value = "second"; nextSearch.dispatchEvent(new window.Event("input")); await vi.advanceTimersByTimeAsync(250);
-    pending.get("second")!({ ...authority, characters: [person("Second")] }); await vi.advanceTimersByTimeAsync(0);
-    pending.get("first")!({ ...authority, characters: [person("First")] }); await vi.advanceTimersByTimeAsync(0);
+    pending.get("second")!({ ...authority, characters: [named("Second")] }); await vi.advanceTimersByTimeAsync(0);
+    pending.get("first")!({ ...authority, characters: [named("First")] }); await vi.advanceTimersByTimeAsync(0);
     expect(dialog.textContent).toContain("Second"); expect(dialog.textContent).not.toContain("First");
-    panel.requestClose(); vi.useRealTimers();
+    panel.requestClose();
   });
-  it("labels main profile provenance from the profile read, with an unknown fallback", () => {
-    expect(mainProfileSourceLabel({ inheritedFromSnapshot: true, storedProfile: null })).toBe("World snapshot");
-    expect(mainProfileSourceLabel({ inheritedFromSnapshot: false, storedProfile: {} })).toBe("Campaign profile");
-    expect(mainProfileSourceLabel(null)).toBe("Source unavailable");
-  });
-  it("renders hostile names as text and keeps a failed edit draft", async () => {
-    const { document, window } = parseHTML("<html><body><button id='entry'>Characters</button></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const person = { id: "11111111-1111-4111-8111-111111111111", name: "<img src=x onerror=alert(1)>", aliases: [],
-      origin: { kind: "manual" as const }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
-    const authority = { revision: 1, boundary: { turnNumber: 0, timelineRevision: 0 }, capabilities: { castEditing: true } };
-    let saveFails = true;
-    const api = { previewObservationDecision: async () => { throw new Error("not used"); }, applyObservationDecision: async () => { throw new Error("not used"); }, reviewDecision: async () => { throw new Error("not used"); }, dismissedReview: async () => { throw new Error("not used"); }, contextPreview: async () => { throw new Error("not used"); }, resolveDetail: async () => { throw new Error("not used"); }, detachAttachment: async () => { throw new Error("not used"); }, workspaceStatus: async () => { throw new Error("not used"); }, retryDiscovery: async () => { throw new Error("not used"); }, candidates: async () => ({ revision: 1, boundary: authority.boundary, candidates: [], nextCursor: null }),
-      resolveCandidate: async () => { throw new Error("not used"); },
-      discoveryStatus: async () => ({ enabled: true, state: "catching_up" as const, activeTurnNumber: 3,
-      coverageStartTurn: 2, trackedThroughTurn: 2, unresolvedCount: 1,
-      firstGap: { turnNumber: 3, jobId: null, status: "missing" as const, diagnosticCode: null } }),
-      list: async (_campaign?: string, query?: { cursor?: string }) => ({ ...authority,
-        characters: query?.cursor ? [{ ...person, id: "22222222-2222-4222-8222-222222222222", name: "Mara" }] : [person], nextCursor: query?.cursor ? null : "page-two" }),
-      detail: async () => ({ ...authority, character: person, observations: [], overrides: [{ field: "story.role" as const, value: "guard", evidence: { kind: "user" as const, editId: "33333333-3333-4333-8333-333333333333", effectiveTurnNumber: 0 } }], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null }),
-      create: async () => { throw new Error("offline"); }, edit: async () => { if (saveFails) throw new Error("offline"); return { ...authority, character: person, eventId: "33333333-3333-4333-8333-333333333333" }; } };
+
+  it("renders hostile names as text and keeps the roster's tracking and tools", async () => {
+    const hostile = person(MARA, "<img src=x onerror=alert(1)>");
+    const castApi = api([hostile], {
+      discoveryStatus: async () => ({ enabled: true, state: "catching_up" as const, activeTurnNumber: 3, coverageStartTurn: 2, trackedThroughTurn: 2, unresolvedCount: 1, firstGap: { turnNumber: 3, jobId: null, status: "missing" as const, diagnosticCode: null } }),
+      list: async (_campaign?: string, query?: { cursor?: string }) => ({ revision: 1, boundary, capabilities: { castEditing: true }, characters: query?.cursor ? [person(SERA, "Mara")] : [hostile], nextCursor: query?.cursor ? null : "page-two" })
+    });
     let generationActive = true;
-    const panel = createLegacyCastPanel({ api, campaignId: () => "campaign", generationActive: () => generationActive,
-      openProtagonist: () => {}, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!;
-    dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
+    const { panel, dialog, buttons, find, settle } = setup(castApi, { generationActive: () => generationActive });
     await panel.open();
-    expect([...dialog.querySelectorAll("button")].filter(button => button.textContent === "Needs attention")).toHaveLength(1);
-    expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Review conflicts")).toBe(false);
+    expect(buttons().filter(button => button.textContent === "Needs attention")).toHaveLength(1);
     expect(dialog.textContent).toContain("Character tracking is catching up");
     expect(dialog.textContent).toContain("Tracked turns 2–2");
     expect(dialog.textContent).toContain("1 character match needs review");
+    expect(dialog.querySelector(".cast-roster-alerts")?.textContent).toContain("Turn 3 is not tracked");
     expect(dialog.querySelector("img")).toBeNull();
     expect(dialog.textContent).toContain("Finish or resolve the current generation");
-    expect([...dialog.querySelectorAll("button")].find((button) => button.textContent === "Add character")?.disabled).toBe(true);
-    expect(dialog.querySelector(".cast-roster-status")?.compareDocumentPosition(dialog.querySelector("#cast-search")!)! & 4).toBeTruthy();
+    expect(find("Add character")?.disabled).toBe(true);
     const tools = dialog.querySelector(".cast-roster-tools")!;
-    expect(tools.textContent).toContain("Refresh characters");
-    expect(tools.textContent).toContain("Likely included for this input");
-    expect(dialog.querySelector("#cast-filter option[value=removed]")).toBeNull();
+    expect(tools.textContent).toContain("Refresh characters"); expect(tools.textContent).toContain("Likely included for this input");
+    expect(dialog.querySelector('.cast-roster-chip[data-filter="removed"]')).toBeNull();
     generationActive = false;
-    const row = [...dialog.querySelectorAll("button")].find((button) => button.textContent?.includes("<img"))!;
-    row.click(); await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(dialog.textContent).not.toContain("Pronouns: Unknown");
-    expect(dialog.textContent).toContain("Your override: Role");
-    expect(dialog.textContent).not.toContain("Your override: story.role");
+    buttons().find(button => button.textContent?.includes("<img"))!.click(); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    expect(dialog.querySelector("img")).toBeNull();
     expect(dialog.querySelector('[aria-current="true"]')?.textContent).toContain("<img");
-    const toggle = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Show empty fields")!;
-    toggle.click();
-    expect(dialog.querySelector('[data-path="identity.pronouns"]')?.textContent).toContain("Unknown");
-    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Edit character")!.click();
-    expect([...dialog.querySelectorAll("summary")].map(item => item.textContent)).toContain("Personality and voice");
-    const reset = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Use discovered value for role")!;
-    reset.click();
-    expect(dialog.querySelector("#cast-story-role")?.parentElement?.querySelector('[role="status"]')?.textContent).toContain("discovered value");
-    const name = dialog.querySelector<HTMLInputElement>("#cast-name")!;
-    name.value = "Mara"; name.dispatchEvent(new window.Event("input"));
-    await vi.waitFor(() => expect(dialog.textContent).toContain("already exists"));
-    expect(dialog.querySelector<HTMLButtonElement>("#cast-save")!.disabled).toBe(false);
-    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(dialog.querySelector<HTMLInputElement>("#cast-name")!.value).toBe("Mara");
-    expect(dialog.textContent).toContain("offline");
-    expect(dialog.querySelector('[role="alert"]')?.getAttribute("tabindex")).toBe("-1");
-    panel.requestClose(); expect(dialog.hasAttribute("open")).toBe(true);
-    expect(dialog.textContent).toContain("Save changes");
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Keep editing")!.click();
-    expect(dialog.querySelector<HTMLInputElement>("#cast-name")!.value).toBe("Mara");
-    saveFails = false;
-    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { cancelable: true }));
-    await vi.waitFor(() => expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Edit character")).toBe(true));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit character")!.click();
-    const secondName = dialog.querySelector<HTMLInputElement>("#cast-name")!;
-    secondName.value = "Aria"; secondName.dispatchEvent(new window.Event("input"));
     panel.requestClose();
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Save changes")!.click();
-    await vi.waitFor(() => expect(dialog.hasAttribute("open")).toBe(false));
-    await panel.open();
-    [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("<img"))!.click();
-    await vi.waitFor(() => expect([...dialog.querySelectorAll("button")].some(button => button.textContent === "Edit character")).toBe(true));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit character")!.click();
-    const discardedName = dialog.querySelector<HTMLInputElement>("#cast-name")!;
-    discardedName.value = "Discarded"; discardedName.dispatchEvent(new window.Event("input"));
-    dialog.dispatchEvent(new window.Event("cancel", { cancelable: true }));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Discard changes")!.click();
-    expect(dialog.hasAttribute("open")).toBe(false);
-    vi.unstubAllGlobals();
-  });
-  it("refreshes the main sheet after a successful profile edit", async () => {
-    const { document, window } = parseHTML("<html><body></body></html>");
-    vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
-    const person = { id: "11111111-1111-4111-8111-111111111111", name: "Iven", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null };
-    const authority = { revision: 1, boundary: { turnNumber: 0, timelineRevision: 0 }, capabilities: { castEditing: true } };
-    let name = "Iven"; let finish: ((saved: boolean) => void) | undefined;
-    const api = { list: async () => ({ ...authority, characters: [person], nextCursor: null }), detail: async () => ({ ...authority, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [] }), discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("offline"); } };
-    const panel = createLegacyCastPanel({ api: api as never, campaignId: () => "campaign", generationActive: () => false,
-      getProfile: async () => ({ name, profile: { identity: {}, story: {}, appearance: {} }, revision: 1 } as never),
-      openProtagonist: callback => { finish = callback; }, navigateToTurn: async () => {} });
-    const dialog = document.querySelector("dialog")!; Object.defineProperty(dialog, "open", { get: () => dialog.hasAttribute("open") }); dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
-    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Iven")!.click();
-    await vi.waitFor(() => expect(dialog.textContent).toContain("Edit main character"));
-    [...dialog.querySelectorAll("button")].find(button => button.textContent === "Edit main character")!.click();
-    name = "Updated Iven"; finish!(true);
-    await vi.waitFor(() => expect(dialog.querySelector("#cast-title")?.textContent).toBe("Updated Iven"));
-    vi.unstubAllGlobals();
   });
 
+  it("Add character creates from a name, keeps a failed draft and opens the new page", async () => {
+    let fails = true;
+    const created = person(SERA, "Sera");
+    const create = vi.fn(async () => { if (fails) throw new Error("offline"); return { revision: 2, boundary, character: created }; });
+    const castApi = api([person(MARA, "Mara")], { create });
+    castApi.detail = vi.fn(async () => detailOf(created));
+    const { panel, dialog, window, click, settle } = setup(castApi);
+    await panel.open(); click("Add character"); await settle();
+    const name = dialog.querySelector<HTMLInputElement>("#cast-name")!;
+    name.value = "Mara"; name.dispatchEvent(new window.Event("input"));
+    expect(dialog.textContent).toContain("A character with this name already exists. You can still save.");
+    name.value = "Sera"; name.dispatchEvent(new window.Event("input"));
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(dialog.textContent).toContain("offline"));
+    expect(dialog.querySelector<HTMLInputElement>("#cast-name")!.value).toBe("Sera");
+    fails = false;
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Sera"));
+    expect(create.mock.calls.at(-1)).toEqual(["campaign", expect.objectContaining({ name: "Sera", aliases: [], expectedCastRevision: 1, expectedBoundary: boundary })]);
+    panel.requestClose();
+  });
+
+  it("Draft from story previews, then saves the chosen suggestions with their evidence fences", async () => {
+    let mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
+    const evidence = { evidenceId: "e1", characterId: MARA, turnId: SERA, turnNumber: 2, narrationRevision: 1, sourceHash: "h", paragraphId: "p1", start: 0, end: 10, quote: "Mara rows the ferry." };
+    const fence = { path: "story.role", value: "Ferryman", evidence: [evidence] };
+    const draftPreview = vi.fn(async () => ({ boundary, characterRevision: 1, proposals: [{ path: "story.role", value: "Ferryman", evidenceIds: ["e1"], draftEvidenceFence: fence }], evidence: [evidence], omitted: [] }));
+    const edit = vi.fn(async (_campaign: string, _id: string, body: { setOverrides?: Record<string, string> }) => { mara = { ...mara, profile: { ...body.setOverrides }, revision: 2 }; return { revision: 2, boundary, character: mara }; });
+    const castApi = api([mara], { draftPreview, edit });
+    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }));
+    const { panel, dialog, click, settle } = setup(castApi);
+    await panel.open(); click("Mara"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    const toggle = dialog.querySelector<HTMLButtonElement>(".character-page button[aria-controls='cast-story-draft']")!;
+    expect(toggle.textContent).toBe("Draft from story"); toggle.click();
+    // The region opens right under the page header, not at the end of the dialog.
+    expect(dialog.querySelector(".character-page > header")?.nextElementSibling?.className).toContain("cast-story-draft");
+    dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Suggestion: Ferryman"));
+    expect(draftPreview).toHaveBeenCalledWith("campaign", MARA, expect.objectContaining({ expectedCastRevision: 1, expectedCharacterRevision: 1, expectedBoundary: boundary }));
+    expect(edit).not.toHaveBeenCalled();
+    click("Apply selected suggestions");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Saved the selected suggestions."));
+    expect(edit.mock.calls[0]![2]).toMatchObject({ setOverrides: { "story.role": "Ferryman" }, draftEvidenceFences: [fence] });
+    expect(dialog.querySelector('[data-section="Identity"]')?.textContent).toContain("Ferryman");
+    panel.requestClose();
+  });
+
+  it("Draft from story refuses under the generation lock without reading the story", async () => {
+    let active = false;
+    const draftPreview = vi.fn();
+    const mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
+    const castApi = api([mara], { draftPreview });
+    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }));
+    const { panel, dialog, settle } = setup(castApi, { checkLock: async () => active });
+    await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Mara")!.click(); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-story-draft']")!.click();
+    active = true;
+    dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Finish or resolve the current generation before editing characters."));
+    expect(draftPreview).not.toHaveBeenCalled();
+    panel.requestClose();
+  });
+
+  it.each([
+    ["the capability is off", { lifecycle: { changeRemoval: vi.fn() } }, { castEditing: true, castLifecycle: false }],
+    ["the lifecycle API is missing", {}, { castEditing: true, castLifecycle: true }]
+  ])("hides Merge, Remove, Add to world draft and Undo merge when %s", async (_case, overrides, capabilities) => {
+    const mara = person(MARA, "Mara", { origin: { kind: "discovered" }, activeMerges: [{ mergeEventId: SERA, sourceName: "Sera", canUndo: true }] });
+    const { panel, dialog, click, find, settle } = setup(api([mara], overrides, capabilities));
+    await panel.open(); click("Mara"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    click("More actions");
+    expect([...dialog.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(["Ignore"]);
+    expect(find("Undo merge")).toBeUndefined(); expect(dialog.textContent).not.toContain("Merged from Sera");
+    expect(dialog.textContent).not.toContain("disabled on this server");
+    panel.requestClose();
+  });
+
+  it("a cast list with editing off shows only the Starting Character page", async () => {
+    const castApi = api([starting(), person(MARA, "Mara")], {}, { castEditing: false });
+    const { panel, dialog, find } = setup(castApi);
+    await panel.open();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
+    expect(dialog.textContent).toContain("Character editing for other Cast members is turned off for this installation.");
+    expect(dialog.querySelector(".cast-roster-card")).toBeNull();
+    for (const label of ["Back to characters", "Add character", "More actions"]) expect(find(label)).toBeUndefined();
+    panel.requestClose();
+  });
+
+  it("refreshes the Starting Character page after a profile save", async () => {
+    let profile = profileOf("Iven", "Scout", 1);
+    const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => { profile = { ...profileOf(body.name, "Scout", 2) }; return { campaignId: "campaign", name: body.name, profile: body.profile, revision: 2 }; });
+    const { panel, dialog, click, settle, editSection, type } = setup(api([starting({ name: "Iven" })]), { saveProfile, loadProfile: async () => profile });
+    await panel.open(); click("Iven"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
+    editSection("Identity"); type("name", "Updated Iven"); click("Save");
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Updated Iven"));
+    expect(saveProfile.mock.calls[0]![1]).toMatchObject({ name: "Updated Iven", expectedRevision: 1 });
+    expect(dialog.querySelector("#cast-title")?.textContent).toBe("Updated Iven");
+    panel.requestClose();
+  });
+
+  it("Organize with AI works from the legacy character text alone and sends it with the stats and triggers", async () => {
+    const view = { campaignId: "campaign", name: "Iven", profile: characterProfileSchema.parse({}), revision: 4, characterId: "world-iven", storedProfile: null, inheritedFromSnapshot: false,
+      legacyCharacterText: "A courier who never opens the letters.", rpgStats: [{ id: "grit", name: "Grit", value: 4, note: "" }], defaultTriggers: [] };
+    const organizeCharacter = vi.fn(async (_campaign: string, _request: unknown) => ({ candidate: view.profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }));
+    const { panel, dialog, click, settle } = setup(api([starting({ name: "Iven" })]), { saveProfile: vi.fn(), organizeCharacter, loadProfile: async () => characterPageProfile(view) });
+    await panel.open(); click("Iven"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
+    click("Organize with AI");
+    await vi.waitFor(() => expect(organizeCharacter).toHaveBeenCalledTimes(1));
+    expect(organizeCharacter.mock.calls[0]![1]).toEqual({ expectedRevision: 4, character: { id: "world-iven", name: "Iven", characterText: "A courier who never opens the letters.", profile: view.profile,
+      rpgStats: view.rpgStats, defaultTriggers: [], source: {}, campaignUse: "playable", startingCastDefault: true, alwaysInContext: false } });
+    expect(characterProfileOrganizationRequestSchema.safeParse(organizeCharacter.mock.calls[0]![1]).success).toBe(true);
+    expect(dialog.textContent).not.toContain("Add notes or story details");
+    // Organize with AI's region sits right under the page header, not at the end of the dialog.
+    expect(dialog.querySelector(".character-page > header")?.nextElementSibling?.className).toContain("cast-organize");
+    panel.requestClose();
+  });
+
+  it("Organize with AI still refuses an empty profile without legacy text", async () => {
+    const view = { campaignId: "campaign", name: "Iven", profile: characterProfileSchema.parse({}), revision: 4, characterId: null, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "  ", rpgStats: [], defaultTriggers: [] };
+    const organizeCharacter = vi.fn();
+    const { panel, dialog, click, settle } = setup(api([starting({ name: "Iven" })]), { saveProfile: vi.fn(), organizeCharacter, loadProfile: async () => characterPageProfile(view) });
+    await panel.open(); click("Iven"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
+    click("Organize with AI");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Add notes or story details to this character before organizing it."));
+    expect(organizeCharacter).not.toHaveBeenCalled();
+    panel.requestClose();
+  });
 });

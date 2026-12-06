@@ -3,19 +3,16 @@ import { MAX_PLAYABLE_CHARACTERS, playableCharacterSchema } from "@infinite-ques
 import { renderPlayModeSelect } from "./play-mode-select.js";
 import { openCastSuggestions } from "./character-editor/suggest-cast.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "./character-editor/world-roster-lists.js";
-import { createLegacyCastPanel } from "./campaign-cast-panel.js";
-import { mountMainCharacterWorkspace } from "./character-editor/main-workspace.js";
+import { characterPageProfile, createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { createWorldFormSession } from "./character-editor/world-form-session.js";
 import { duplicateNameMessage, mountWorldCharacterEditor, worldEditorSectionForPath } from "./character-editor/world-character-editor.js";
 import { renderCharacterEditor } from "./character-editor/renderer.js";
-import { buildCampaignProfileUpdate, createCampaignMainController } from "./character-editor/campaign-main-form.js";
 import { settingsBookmarkDestination } from "./settings-bookmark.js";
 import { createCampaignCastApi, createStoryMemoryApi, createNexusApiClient, createNoopSessionPort, writeCampaignSettings, browserDeviceStorage } from "@infinite-quest/client-web";
 import { mountLegacyDeviceProfile } from "../../shared-ui/profile/legacy-device-profile.js";
 import { mountReaderPreferenceFields } from "../../shared-ui/profile/profile-controls.js";
 import {
   sectionRefineRequest,
-  summarizeEditorSections,
   previewEntityConversions,
   WORLD_PROFILE_FIELDS,
   profileHasGuidance,
@@ -24,8 +21,6 @@ import {
   setEditorDraftField,
   projectEditorProfile,
   stageEditorOrganize,
-  reapplyEditorDraft,
-  markEditorConflict,
   buildCampaignCreateRequest,
   createCampaignCreationDraft,
   defaultStartingCastTick,
@@ -39,6 +34,7 @@ import {
   PLAY_MODE_LOCKED_NOTE,
   CHARACTER_TRACKING_DEFAULT_LABEL,
   trackingSettingView,
+  playModeForTurnControl,
 } from "@infinite-quest/client-core";
 import { bindEditDialogDismissal, requestEditDismissal } from "./legacy-edit-session.js";
 import { createLegacySectionLoader } from "./legacy-section-loader.js";
@@ -309,18 +305,12 @@ let editingCharacterId = "";
 let characterModalWorkingCharacter = null;
 let characterEditorDraft = null;
 let worldCharacterSession = null;
-let campaignCharacterPresentation = null;
 /** The mounted world character editor; set only while #worldCharacterEditor hosts the character form. */
 let worldCharacterEditor = null;
 let worldCharacterInvalidControl = null;
 let worldCharacterMechanicsRecovery = false;
 let characterDialogClosedAt = -Infinity;
 let characterModalBusy = false;
-let campaignCharacterProfileRevision = 0;
-let campaignCharacterController = null;
-let campaignCharacterLocked = false;
-let campaignCharacterOpenEpoch = 0;
-let campaignCharacterLockEpoch = 0;
 let characterProfileOrganizationResult = null;
 const characterRowOriginals = new WeakMap();
 const characterMechanicsInitialValues = new Map();
@@ -794,10 +784,6 @@ function setCampaignSaveDecisionVisible(visible) {
 }
 
 function dismissEditDialog(dialog) {
-  if (dialog === elements.characterDialog && campaignCharacterController) {
-    campaignCharacterController.requestClose();
-    return Promise.resolve("pending");
-  }
   const state = editDialogSessions.get(dialog);
   if (!state) {
     dialog.close();
@@ -888,7 +874,9 @@ installClickAwayModalDismissal();
 
 let castContextAvailable = false;
 let castPresetsAvailable = false;
-let castRosterAvailable = false;
+/** Unknown (undefined) until /meta answers; only an explicit false turns Cast editing off here, and otherwise the cast list's
+ * capabilities.castEditing decides, as on the Story page. */
+let castEditingEnabled;
 
 async function loadApplicationMetadata() {
   try {
@@ -907,7 +895,7 @@ async function loadApplicationMetadata() {
       elements.nexusVersion.textContent = `v${version}`;
       elements.nexusVersion.classList.remove("hidden");
     }
-    castRosterAvailable = Boolean(metadata?.capabilities && Object.hasOwn(metadata.capabilities, "castEditing"));
+    castEditingEnabled = metadata?.capabilities?.castEditing === true;
     castContextAvailable = metadata?.capabilities?.castContext === true;
     castPresetsAvailable = metadata?.capabilities?.castPresets === true;
     elements.worldCharacterPresetsUnavailable.hidden = castPresetsAvailable;
@@ -3023,7 +3011,6 @@ function setCharacterStatus(message = "", type = "") {
   elements.characterStatus.textContent = message;
   elements.characterStatus.className = `status ${type}${message ? "" : " hidden"}`.trim();
   worldCharacterEditor?.refresh();
-  campaignCharacterPresentation?.refresh();
   const extra = elements.characterForm.querySelector("[data-quick-character-additional]");
   if (extra && characterEditorDraft) {
     const count = WORLD_PROFILE_FIELDS.filter(field => !["name", "story.role", "story.personality"].includes(field.path) && String(elements[field.world.id].value || "").trim()).length;
@@ -3137,7 +3124,7 @@ function profileFromForm() {
   return projectEditorProfile(characterEditorDraft);
 }
 
-function populateCharacterForm(character, readOnly = false, context = worldCharacterEditor ? "world-draft" : "campaign-main") {
+function populateCharacterForm(character, readOnly = false, context = "world-draft") {
   characterModalWorkingCharacter = copyJsonValue(character);
   characterEditorDraft = createEditorDraft(context, character);
   elements.characterForm.querySelectorAll(".character-advanced-disclosure").forEach((disclosure) => { disclosure.open = false; });
@@ -3168,7 +3155,7 @@ function setCharacterModalControls(readOnly, busy = false) {
   worldCharacterEditor?.setDisabled(readOnly || busy);
   const organizationAvailable = !suggestionApply && (!worldCharacterEditor || worldAuthorMode === "edit");
   elements.organizeCharacterProfile.disabled = readOnly || busy || !organizationAvailable;
-  elements.organizeCharacterProfile.classList.toggle("hidden", Boolean(worldCharacterEditor) && !organizationAvailable);
+  elements.organizeCharacterProfile.classList.toggle("hidden", !worldCharacterEditor || !organizationAvailable);
   dialog.querySelectorAll("[data-character-profile-path]").forEach((control) => {
     control.disabled = readOnly || busy;
   });
@@ -3226,7 +3213,6 @@ function openWorldCharacterEditor(characterId = null, { preset = null, concept =
   worldCharacterEditor?.destroy();
   suggestionApply = apply;
   editingCharacterId = character?.id || "";
-  setCampaignCharacterReviewLock();
   characterProfileOrganizationResult = null;
   elements.characterMechanics.querySelector(".character-mechanic-undo")?.remove();
   const initial = character || { id: "", name: "", characterText: "", rpgStats: [], defaultTriggers: [], source: { type: "world-library-editor" }, ...(preset || {}) };
@@ -4497,7 +4483,8 @@ function renderCharacterProfileReview(result) {
 }
 
 async function organizeCharacterProfile() {
-  if ((worldAuthorBusy && worldCharacterEditor) || characterModalBusy) return;
+  // Campaign characters organize from the Characters workspace; this is the world editor's action.
+  if (!worldCharacterEditor || worldAuthorBusy || characterModalBusy) return;
   let character;
   try {
     character = characterFromForm({ forOrganization: true });
@@ -4517,52 +4504,24 @@ async function organizeCharacterProfile() {
     }
     return;
   }
-  const campaignScope = !worldCharacterEditor;
-  if (campaignScope ? !selectedCampaign : !selectedWorld) return;
-  const expectedRevision = campaignScope ? campaignCharacterProfileRevision : selectedWorld.draftRevision;
-  const campaignId = campaignScope ? selectedCampaign.id : null;
-  const controller = campaignScope ? campaignCharacterController : null;
-  if (campaignScope) setCampaignCharacterReviewLock(true);
+  if (!selectedWorld) return;
   setCharacterModalControls(false, true);
   setCharacterProfileOrganizationProgress(true);
   setCharacterStatus("Organizing supplied facts into targeted profile fields…");
   try {
-    const result = await (campaignScope
-      ? characterApi.campaigns.organizeCharacter(selectedCampaign.id, { expectedRevision, character })
-      : characterApi.worlds.organizeCharacter(selectedWorld.id, { expectedRevision, character }));
+    const result = await characterApi.worlds.organizeCharacter(selectedWorld.id, { expectedRevision: selectedWorld.draftRevision, character });
     renderCharacterProfileReview(result);
     setCharacterStatus("Review the evidence-backed proposals before applying them.", "success");
   } catch (error) {
     setCharacterStatus(characterAdmissionError(error), "error");
   } finally {
     setCharacterProfileOrganizationProgress(false);
-    if (campaignScope && controller && campaignCharacterController === controller && selectedCampaign?.id === campaignId && elements.characterDialog.open) {
-      characterModalBusy = false;
-      campaignCharacterLocked = true;
-      controller.setLocked(true);
-      setCampaignCharacterReviewLock();
-      await refreshCampaignCharacterLock(campaignId, controller);
-    } else if (!campaignScope) {
-      setCharacterModalControls(false, false);
-    }
+    setCharacterModalControls(false, false);
   }
 }
 
 async function applyCharacterProfileReview() {
-  const campaignScope = !worldCharacterEditor;
-  if ((worldAuthorBusy && !campaignScope) || !characterProfileOrganizationResult
-    || (campaignScope && (campaignCharacterLocked || characterModalBusy || campaignCharacterController?.draft.conflict))) return;
-  if (campaignScope) {
-    const controller = campaignCharacterController;
-    const campaignId = selectedCampaign?.id;
-    const proposal = characterProfileOrganizationResult;
-    if (!controller || !campaignId) return;
-    setCampaignCharacterReviewLock(true);
-    const checked = await refreshCampaignCharacterLock(campaignId, controller);
-    if (!checked || controller !== campaignCharacterController || campaignId !== selectedCampaign?.id
-      || !elements.characterProfileReviewDialog.open || proposal !== characterProfileOrganizationResult
-      || campaignCharacterLocked || controller.draft.conflict) return;
-  }
+  if (!worldCharacterEditor || worldAuthorBusy || !characterProfileOrganizationResult) return;
   const stagedValues = {};
   for (const checkbox of elements.characterProfileReviewList.querySelectorAll("[data-profile-path]:checked")) {
     const path = checkbox.dataset.profilePath;
@@ -4583,176 +4542,13 @@ async function applyCharacterProfileReview() {
   setCharacterStatus("Selected proposals applied to the unsaved form. Save the character to persist them.", "success");
 }
 
-function campaignProfileEditorRecord(result) {
-  return { ...result, id: result.characterId || "", characterText: result.legacyCharacterText || "", profile: result.profile || emptyCharacterProfile() };
-}
-
-function syncCampaignCharacterDraft() {
-  elements.characterName.value = characterEditorDraft.values.name || "";
-  for (const { path, world: { id } } of WORLD_PROFILE_FIELDS) {
-    const value = characterEditorDraft.values[path];
-    elements[id].value = Array.isArray(value) ? value.join("\n") : String(value || "");
-  }
-}
-
 function campaignCharacterGenerationLocked(status) {
   return Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable");
 }
 
-function setCampaignCharacterReviewLock(force = false) {
-  if (!elements.applyCharacterProfileReview) return;
-  const locked = force || (!worldCharacterEditor && (campaignCharacterLocked || Boolean(campaignCharacterController?.draft.conflict)));
-  elements.applyCharacterProfileReview.disabled = locked;
-  elements.applyCharacterProfileReview.title = locked ? "Finish or resolve generation and profile conflicts before applying proposals." : "";
-  if (elements.characterReviewLockNotice) elements.characterReviewLockNotice.textContent = locked
-    ? "Proposals are retained. Finish or resolve generation and profile conflicts before applying them."
-    : "";
-}
-
-async function refreshCampaignCharacterLock(campaignId, controller) {
-  if (characterModalBusy || controller.saving) return;
-  const epoch = ++campaignCharacterLockEpoch;
-  try {
-    const status = await characterApi.generation.syncStatus(campaignId);
-    if (epoch !== campaignCharacterLockEpoch || campaignCharacterController !== controller || selectedCampaign?.id !== campaignId || !elements.characterDialog.open || characterModalBusy || controller.saving) return;
-    const wasLocked = campaignCharacterLocked;
-    campaignCharacterLocked = campaignCharacterGenerationLocked(status);
-    controller.setLocked(campaignCharacterLocked);
-    setCampaignCharacterReviewLock();
-    if (campaignCharacterLocked) setCharacterStatus("Finish or resolve generation before saving the character profile.");
-    else if (wasLocked) setCharacterStatus();
-    return true;
-  } catch (error) {
-    if (epoch !== campaignCharacterLockEpoch || campaignCharacterController !== controller || selectedCampaign?.id !== campaignId || !elements.characterDialog.open) return;
-    campaignCharacterLocked = true;
-    controller.setLocked(true);
-    setCampaignCharacterReviewLock();
-    setCharacterStatus(`Generation status could not be checked: ${error.message || String(error)}`, "error");
-  }
-}
-
-async function openCampaignCharacterDialog() {
-  if (!selectedCampaign) return;
-  const campaignId = selectedCampaign.id;
-  const openEpoch = ++campaignCharacterOpenEpoch;
-  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  try {
-    const [result, status] = await Promise.all([
-      characterApi.campaigns.getCharacterProfile(campaignId),
-      characterApi.generation.syncStatus(campaignId)
-    ]);
-    if (openEpoch !== campaignCharacterOpenEpoch || selectedCampaign?.id !== campaignId || elements.characterDialog.open || worldCharacterEditor) return;
-    campaignCharacterProfileRevision = result.revision;
-    editingCharacterId = result.characterId || "";
-    characterProfileOrganizationResult = null;
-    populateCharacterForm(campaignProfileEditorRecord(result));
-    elements.characterPlayableContext.hidden = true;
-    elements.characterWorldGuidanceHint.hidden = true;
-    elements.characterDuplicateWarning?.classList.add("hidden");
-    elements.characterDialog.querySelector(".eyebrow").textContent = "Campaign";
-    elements.characterDialogTitle.textContent = "Edit campaign character profile";
-    elements.characterDialogDescription.textContent = "Changes apply to this campaign.";
-    elements.characterGenerator.classList.add("hidden");
-    elements.characterUseLabel.hidden = true;
-    elements.characterSupportingOptions.hidden = true;
-    elements.characterMechanicsFields.classList.add("hidden");
-    elements.characterMechanics.classList.add("hidden");
-    elements.deleteCharacter.classList.add("hidden");
-    elements.saveCharacter.classList.remove("hidden");
-    elements.saveCharacter.textContent = "Save campaign profile";
-    elements.cancelCharacter.textContent = "Cancel";
-    setCharacterStatus();
-    setCharacterModalControls(false);
-    openEditDialog(elements.characterDialog);
-    const form = {
-      update() {
-        return buildCampaignProfileUpdate(characterEditorDraft, campaignCharacterProfileRevision);
-      },
-      get dirty() { return characterEditorDraft.changedPaths.length > 0; },
-      get draft() { return characterEditorDraft; },
-      reapply(latest) { characterEditorDraft = reapplyEditorDraft(characterEditorDraft, campaignProfileEditorRecord(latest)); campaignCharacterProfileRevision = latest.revision; syncCampaignCharacterDraft(); },
-      load(latest) { characterEditorDraft = createEditorDraft("campaign-main", campaignProfileEditorRecord(latest)); campaignCharacterProfileRevision = latest.revision; syncCampaignCharacterDraft(); },
-      markConflict() { characterEditorDraft = markEditorConflict(characterEditorDraft); },
-      setLocked(locked) {
-        setCharacterModalControls(locked);
-        elements.recheckCampaignCharacterGeneration.hidden = !locked || controller.saving;
-        elements.recheckCampaignReviewGeneration.hidden = !locked || controller.saving;
-        campaignCharacterPresentation?.refresh();
-      },
-      focus() {
-        const visible = [...elements.characterForm.querySelectorAll(".character-workspace-fields input, .character-workspace-fields textarea")].find(control => control.getClientRects().length && !control.disabled);
-        (visible || elements.characterName).focus();
-      },
-      fieldControl(path) {
-        return elements[WORLD_PROFILE_FIELDS.find((field) => field.path === path)?.world.id] ?? elements.characterName;
-      }
-    };
-    const controller = createCampaignMainController(form, {
-      host: elements.campaignCharacterFeedback,
-      saveButton: elements.saveCharacter,
-      load: () => characterApi.campaigns.getCharacterProfile(campaignId),
-      save: async (payload) => {
-        ++campaignCharacterLockEpoch;
-        let currentStatus;
-        try {
-          currentStatus = await characterApi.generation.syncStatus(campaignId);
-        } catch (error) {
-          campaignCharacterLocked = true;
-          controller.setLocked(true);
-          throw new Error(`Generation status could not be checked: ${error.message || String(error)}`);
-        }
-        if (campaignCharacterGenerationLocked(currentStatus)) {
-          campaignCharacterLocked = true;
-          controller.setLocked(true);
-          throw new Error("Finish or resolve generation before saving the character profile.");
-        }
-        return characterApi.campaigns.updateCharacterProfile(campaignId, payload);
-      },
-      isCurrent: () => campaignCharacterController === controller && elements.characterDialog.open && selectedCampaign?.id === campaignId,
-      isLocked: () => campaignCharacterLocked,
-      onSaved: (saved) => {
-        elements.characterDialog.close("saved");
-        void loadCampaigns(campaignId).then(() => {
-          (elements.editCampaignCharacter || opener)?.focus();
-          campaignMessage(`Campaign character profile saved at revision ${saved.revision}.`, "success");
-        }, (error) => {
-          (elements.editCampaignCharacter || opener)?.focus();
-          campaignMessage(`Profile saved, but campaigns could not be refreshed: ${error.message || String(error)}`, "error");
-        });
-      },
-      onDiscard: () => { elements.characterDialog.close(); opener?.focus(); }
-    });
-    campaignCharacterController = controller;
-    campaignCharacterLocked = campaignCharacterGenerationLocked(status);
-    controller.setLocked(campaignCharacterLocked);
-    setCampaignCharacterReviewLock();
-    campaignCharacterPresentation = mountMainCharacterWorkspace(elements.characterForm, {
-      flush() { profileFromForm(); },
-      snapshot() {
-        const errors = [...elements.characterForm.querySelectorAll('[aria-invalid="true"]')].map(control => control.dataset.characterProfilePath || "name");
-        return { name: elements.characterName.value, destination: `Campaign: ${selectedCampaign?.title || "Current campaign"}`,
-          status: elements.characterStatus.textContent || (characterEditorDraft.changedPaths.length ? "Unsaved campaign changes" : "No unsaved changes"),
-          dirty: characterEditorDraft.changedPaths.length > 0 && !characterEditorDraft.conflict,
-          busy: characterModalBusy || controller.saving, locked: campaignCharacterLocked, readOnly: false,
-          sections: summarizeEditorSections("campaign-main", characterEditorDraft.values, errors) };
-      },
-      async commit() { await controller.save(); return elements.characterDialog.open ? "blocked" : "saved"; },
-      async requestClose() { controller.requestClose(); return !elements.characterDialog.open; }
-    });
-    if (campaignCharacterLocked) setCharacterStatus("Finish or resolve generation before saving the character profile.");
-    elements.characterName.focus();
-  } catch (error) {
-    if (openEpoch !== campaignCharacterOpenEpoch || selectedCampaign?.id !== campaignId) return;
-    campaignMessage(`Character profile could not be opened: ${error.message || String(error)}`, "error");
-  }
-}
-
 async function saveCharacterFromModal(event) {
   event.preventDefault();
-  if (!worldCharacterEditor) {
-    if (characterModalBusy || !elements.characterDialog.open) return false;
-    await campaignCharacterController?.save(); return;
-  }
+  if (!worldCharacterEditor) return false;
   if (worldAuthorBusy || characterModalBusy || !elements.worldCharacterEditor.open) return false;
   let character;
   try {
@@ -8193,16 +7989,6 @@ elements.clearWorldCharacterSearch.addEventListener("click", () => {
   renderPlayableCharacterRoster(playableCharactersFromContent(worldAuthorWorkingContent));
   elements.worldCharacterSearch.focus();
 });
-const characterReviewLockNotice = document.createElement("p");
-characterReviewLockNotice.setAttribute("role", "status");
-characterReviewLockNotice.className = "field-note";
-elements.applyCharacterProfileReview.parentElement.before(characterReviewLockNotice);
-elements.characterReviewLockNotice = characterReviewLockNotice;
-for (const control of [elements.recheckCampaignCharacterGeneration, elements.recheckCampaignReviewGeneration]) {
-  control.addEventListener("click", () => {
-    if (selectedCampaign && campaignCharacterController) void refreshCampaignCharacterLock(selectedCampaign.id, campaignCharacterController);
-  });
-}
 elements.cancelCharacterProfileReview.addEventListener("click", () => {
   characterProfileOrganizationResult = null;
   elements.characterProfileReviewDialog.close();
@@ -8210,27 +7996,24 @@ elements.cancelCharacterProfileReview.addEventListener("click", () => {
 elements.applyCharacterProfileReview.addEventListener("click", applyCharacterProfileReview);
 const campaignCastApi = createCampaignCastApi();
 const campaignCastPanel = createLegacyCastPanel({
-  editorPresentation: "workspace",
   api: campaignCastApi, campaignPage: true, campaignId: () => selectedCampaign?.id ?? null,
   generationActive: () => false,
   checkLock: async id => campaignCharacterGenerationLocked(await characterApi.generation.syncStatus(id)),
-  getProfile: id => characterApi.campaigns.getCharacterProfile(id),
+  playMode: () => playModeForTurnControl(campaignTurnControlStyle(selectedCampaign?.turnControlStyle)),
+  loadProfile: async id => characterPageProfile(await characterApi.campaigns.getCharacterProfile(id)),
+  castEditing: () => castEditingEnabled !== false,
   saveProfile: (campaign, update) => characterApi.campaigns.updateCharacterProfile(campaign, update),
-  openProtagonist: afterClose => {
-    elements.characterDialog.addEventListener("close", () => afterClose?.(elements.characterDialog.returnValue === "saved"), { once: true });
-    void openCampaignCharacterDialog();
-  },
+  organizeCharacter: (campaign, request) => characterApi.campaigns.organizeCharacter(campaign, request),
   navigateToTurn: async turn => { if (selectedCampaign) window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id) + "?turn=" + encodeURIComponent(turn)); }
 });
 elements.editCampaignCharacter.addEventListener("click", () => {
-  if (castRosterAvailable) void campaignCastPanel.open(elements.editCampaignCharacter);
-  else void openCampaignCharacterDialog();
+  void campaignCastPanel.open(elements.editCampaignCharacter);
 });
 elements.worldCharacterEditor.addEventListener("close", () => {
   // close is queued: if the editor reopened before this event ran, the open editor is not the one that closed.
   if (elements.worldCharacterEditor.open) return;
   characterDialogClosedAt = performance.now();
-  // Destroying the editor returns the character form to #characterDialog for campaign mode.
+  // Destroying the editor returns the character form to #characterDialog.
   worldCharacterEditor?.destroy();
   worldCharacterEditor = null;
   worldCharacterSession = null;
@@ -8251,15 +8034,6 @@ elements.worldCharacterEditor.addEventListener("close", () => {
 });
 elements.characterDialog.addEventListener("close", () => {
   characterDialogClosedAt = performance.now();
-  campaignCharacterPresentation?.dispose();
-  campaignCharacterPresentation = null;
-  ++campaignCharacterOpenEpoch;
-  ++campaignCharacterLockEpoch;
-  elements.recheckCampaignCharacterGeneration.hidden = true;
-  elements.recheckCampaignReviewGeneration.hidden = true;
-  campaignCharacterController?.dispose();
-  campaignCharacterController = null;
-  campaignCharacterLocked = false;
   editingCharacterId = "";
   characterModalWorkingCharacter = null;
   characterEditorDraft = null;

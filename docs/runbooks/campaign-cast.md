@@ -50,7 +50,7 @@ The server resolves the owner. Routes under `/api/v1/campaigns/:campaignId/cast`
 
 Writes require `expectedCastRevision`, `expectedBoundary` (turn number and timeline revision), and an `idempotencyKey`; edits also require `expectedCharacterRevision`. Read the current response before writing. Reusing an identical request returns its original receipt, even after another edit; reusing its key with different contents returns a conflict. On a stale-revision conflict, reread and reconcile rather than blindly resubmitting an old edit.
 
-Create accepts a name, aliases, and a sparse profile. Edit supports name/aliases, `setOverrides`, `clearOverrides`, `pinned`, and `ignored`. Setting a field to an empty string deliberately overrides any discovered value; clearing that override restores the supported discovered value, or leaves the field unknown when none exists. Names are not identity keys, so two characters can share a name. There is no public delete operation.
+Create accepts a name, aliases, and a sparse profile. Edit supports name/aliases, `setOverrides`, `clearOverrides`, `pinned`, `ignored`, and `pointOfViewEligible` (from Phase 5; see [Character editor redesign point-of-view writer](#character-editor-redesign-point-of-view-writer)). Setting a field to an empty string deliberately overrides any discovered value; clearing that override restores the supported discovered value, or leaves the field unknown when none exists. Names are not identity keys, so two characters can share a name. There is no public delete operation.
 
 Detail returns observations, current overrides, identity-event evidence, automatic attachments, and `unresolvedCandidateIds`. Writes to the Starting Character (the protagonist) are refused with one of two codes, listed after the table below; its profile authority stays in the existing protagonist system. Pin/ignore flags influence selection when the separate character-context gate is enabled.
 
@@ -71,7 +71,7 @@ Detail returns observations, current overrides, identity-event evidence, automat
   - Remove and Restore;
   - Merge on either side, including merge preview and a self-merge;
   - promotion preview and Promote;
-  - a PATCH containing `ignored`, `name` or `aliases`, with or without other fields;
+  - a PATCH containing `ignored`, `name`, `aliases` or `pointOfViewEligible: false`, with or without other fields (`pointOfViewEligible: true` is a no-op; see [Character editor redesign point-of-view writer](#character-editor-redesign-point-of-view-writer));
   - an authored-profile request containing `ignored`, `name`, `aliases` or `resetIdentity`, with or without other fields.
 - `cast_protagonist_read_only`, with `editorDestination` pointing to `/api/v1/campaigns/{id}/character-profile`, for every other refused write:
   - a PATCH of other fields;
@@ -270,6 +270,27 @@ The review candidate listing now offers accept for the Starting Character, and c
 **Still refused.** Remove, Restore, Merge, Promote, Ignore and name or alias changes return `cast_starting_character_fixed`. Other Starting Character writes keep `cast_protagonist_read_only` with `editorDestination` through the compatibility window described under API contract. Behaviour for Discovered, Added and Starting Cast characters is unchanged.
 
 **Rollback boundary.** Part 3b is the first release that writes retract, restore and detach on the Starting Character, and it is a rollback boundary. After it ships, roll back only to a binary that has Part 3a, never an earlier one. A binary older than Part 3a still reads these journal shapes but cannot export them, so that campaign's Campaign Archive export and its owner's System Archive export fail; see [Deployment and rollback](deployment.md#character-editor-redesign-starting-character-writers-rollback-boundary). Do not delete data to force a downgrade.
+
+## Character editor redesign point-of-view writer
+
+Phase 5 Part 5b of the [character editor redesign](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) is the first writer of the cast `pointOfViewEligible` value, the `set_point_of_view_eligible` journal command (cast format v7). The Phase 2 readers already parse, project, archive and import it. It adds no migration.
+
+**PATCH field.** `PATCH /api/v1/campaigns/:campaignId/cast/:characterId` accepts `pointOfViewEligible: boolean`, with the usual `expectedCastRevision`, `expectedBoundary`, `expectedCharacterRevision` and `idempotencyKey`. It counts as a change on its own.
+
+- For any character except the Starting Character, the value is stored as `{ "kind": "set_point_of_view_eligible", characterId, value }`. The cast revision and the character revision each go up by one, and the detail's `character.pointOfViewEligible` shows the value.
+- Cast rows written before this release have no value and read as `false`, except the Starting Character.
+- While a generation is queued, active or recoverable, the write is refused with 409 `cast_generation_active`, like other edits. A stale fence gets 409 `cast_revision_conflict`.
+
+**Starting Character rule.** The Starting Character is always available as point of view (D-R13). Its value is never stored, and readers treat it as `true`.
+
+- `pointOfViewEligible: false` is refused with 422 `cast_starting_character_fixed`, with or without other fields.
+- `pointOfViewEligible: true` alone is a no-op. It returns the current detail, stores nothing and leaves both revisions unchanged. Sent with situation State Edits, it is dropped and only the State Edits are stored.
+
+**Seeding.** Two user-started seeds copy the world value: campaign creation, for each Starting Cast Character, and **Add from world**, for the character it creates or seeds. The copied value is the world entry's stored `pointOfViewEligible`, or else the default: `true` for a `playable` or `both` entry and `false` for a `supporting` one. The command is written only when the value is `true`, so Add from world from a `supporting` entry leaves an existing character's stored value as it is. Discovered and Added Characters start unchecked, including world characters seeded later by review or discovery publication.
+
+**Client.** The character page shows **Available as point of view** in Identity, read-only until the section is opened with **Edit**. It saves with the section through this PATCH, sent only when the value changed; Cancel reverts it and Undo restores the saved value. A Starting Cast Character's Identity save writes its authored-profile fields first, then this PATCH fenced to that write. A 409 keeps the section edit and offers *Compare latest*. It is checked and locked for the Starting Character, also when Cast editing is off. Game campaigns hide it and keep stored values.
+
+**Rollback boundary.** After the first write, roll back only to a binary that has the Phase 2 readers, never an older one. A campaign-creation seed written by an older binary and retried by this one under the same idempotency key gets `cast_idempotency_conflict`: see [Deployment and rollback](deployment.md#character-editor-redesign-point-of-view-writer-rollback-boundary).
 
 ## Character tracking R1b writers
 

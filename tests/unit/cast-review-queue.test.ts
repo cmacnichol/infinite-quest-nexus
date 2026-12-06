@@ -134,4 +134,18 @@ describe("character review queue", () => {
     expect((resolveDetail.mock.calls as unknown[][])[1]![2]).toMatchObject({ action: "dismiss" });
     expect((resolveDetail.mock.calls as unknown[][])[1]![2]).not.toHaveProperty("expectedProfileRevision");
   });
+
+  it("points a Starting Character detail to the character's page, never to a main character profile", async () => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const boundary = { turnNumber: 6, timelineRevision: 0 };
+    const candidate = { id: "one", resolvedCharacterId: "ada", proposal: { name: "Ada" }, source: { turnNumber: 6 },
+      details: [{ field: "story.role", value: "Captain", observationIndex: 0, quote: "They crowned her captain.", sourceHash: "hash" }] };
+    const person = { id: "ada", name: "Ada", revision: 2, origin: { kind: "protagonist", selectedCharacterId: null }, profile: {} };
+    const api = { candidates: async () => ({ revision: 3, boundary, candidates: [candidate], nextCursor: null }),
+      list: async () => ({ revision: 3, boundary, characters: [person], nextCursor: null }), detail: async () => ({ character: person }), resolveDetail: vi.fn() };
+    renderCastReview({ document, container: document.body, api: api as unknown as CampaignCastApi, campaign: "campaign", current: () => true, editing: () => true, navigate() {}, back() {}, key: () => "test", clearKeys() {} });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Proposed: Captain"));
+    expect(document.body.textContent).toContain("Change this field on the character's page, or dismiss the suggestion.");
+    expect(document.body.textContent).not.toMatch(/main character/iu);
+  });
 });

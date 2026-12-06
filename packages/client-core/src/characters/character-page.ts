@@ -21,11 +21,10 @@ function badgesFor(subject: CampaignSubject, context: CharacterPolicyContext): P
   return badges;
 }
 
-/** One Edit saves one request, so a section is editable only when its editable fields all write to the same place. */
+/** A section is editable when any field is; a save that spans write targets is split by the write router. */
 function pageSection(name: CharacterSectionName, fields: PageField[]): PageSection {
   const editable = fields.filter((field) => field.policy.editable);
-  const targets = new Set(editable.map((field) => field.policy.writeTarget));
-  return { name, fields, editable: targets.size === 1, lockedReason: editable.length ? null : fields[0]?.policy.lockedReason ?? null };
+  return { name, fields, editable: editable.length > 0, lockedReason: editable.length ? null : fields[0]?.policy.lockedReason ?? null };
 }
 
 export function buildCharacterPage(subject: CampaignSubject, context: CharacterPolicyContext): CharacterPage {
@@ -34,7 +33,6 @@ export function buildCharacterPage(subject: CampaignSubject, context: CharacterP
   // Stats are campaign-owned; the apps render them into this placeholder.
   const mechanics: PageSection[] = policies.get(MECHANICS_PATH)?.visible ? [{ name: "Mechanics", fields: [], editable: false, lockedReason: null }] : [];
   const sections = sheet.sections.flatMap(({ name, fields }) => {
-    if (name === "Mechanics") return mechanics.splice(0);
     const visible = fields.flatMap((field) => {
       const policy = policies.get(field.path);
       return policy?.visible ? [{ ...field, policy }] : [];

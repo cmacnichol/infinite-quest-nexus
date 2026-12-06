@@ -745,10 +745,6 @@ legend { padding: 0 8px; color: var(--purple); font-size: .8rem; font-weight: 80
   .character-dialog-modal button, .character-dialog-modal summary, .character-profile-review-dialog button { min-height: 44px; }
 }
 
-.character-field-error { color: var(--danger, #ffa8a8); margin: .25rem 0 .75rem; }
-.campaign-character-feedback button { margin: .25rem .5rem .25rem 0; }
-
-#campaignCharacterFeedback:empty, #campaignCharacterFeedback:has(.campaign-character-feedback:empty) { display: none; }
 
 .starting-cast-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--border, #ccc); }
 .starting-cast-row details { grid-column: 1 / -1; }
@@ -834,7 +830,6 @@ dialog.character-workspace-dialog > #characterForm { display: block; height: 100
 .character-workspace-fields { border: 0; padding: 0; margin: 0; min-inline-size: 0; max-width: 62rem; }
 
 /* Campaign adapters mount the shared viewport shell inside the incumbent form. */
-dialog.character-workspace-dialog > .campaign-presentation-form { display: block; height: 100%; min-height: 0; padding: 0; margin: 0; gap: 0; }
 
 .character-roster-controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-block: 1rem; }
 .character-roster-controls label { flex: 1 1 12rem; min-width: 0; }

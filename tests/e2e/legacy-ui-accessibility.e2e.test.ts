@@ -19,7 +19,6 @@ const storyDialogHeadings = [
   ["branchStoryDialog", "branchStoryTitle"],
   ["gettingStartedDialog", "gettingStartedTitle"],
   ["worldSetupDialog", "worldSetupTitle"],
-  ["editCharacterProfileDialog", "editCharacterProfileTitle"],
   ["editStateDialog", "editStateTitle"],
   ["turnHistoryDialog", "turnHistoryTitle"],
   ["activityLogDialog", "activityLogTitle"],
@@ -88,7 +87,8 @@ test("every_open_dialog_has_accessible_name", async ({ page }) => {
   const openedDialogs = [
     ["#btnOpenWorldSetup", "worldSetupDialog", "Current World Setup"],
     ["#btnOpenEditState", "editStateDialog", "Edit State"],
-    ["#btnOpenEditCharacterProfile", "editCharacterProfileDialog", "Edit Character Profile"],
+    // The Characters workspace dialog, opened from the story view.
+    ["#btnOpenCast", "campaignCastDialog", "Characters"],
     ["#btnReaderHistory", "turnHistoryDialog", "Turn History & State"],
     ["#btnOpenActivityLog", "activityLogDialog", "Activity Log"],
     ["#btnOpenUserProfile", "userProfileDialog", "User Profile"]
@@ -98,7 +98,7 @@ test("every_open_dialog_has_accessible_name", async ({ page }) => {
     if (trigger === "#btnOpenActivityLog") {
       await page.locator(".nav-menu-trigger").filter({ hasText: "About" }).click();
       await page.locator(`#storyAboutMenu ${trigger}`).click();
-    } else if (trigger === "#btnOpenUserProfile") {
+    } else if (trigger === "#btnOpenUserProfile" || trigger === "#btnOpenCast") {
       await page.locator(trigger).click();
     } else if (trigger.startsWith("#btnOpen")) {
       await page.locator(".nav-menu-trigger").filter({ hasText: "Setup" }).click();
