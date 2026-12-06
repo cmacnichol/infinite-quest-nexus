@@ -20,9 +20,10 @@ function api(people: Person[], overrides: Record<string, unknown> = {}, capabili
     candidates: async () => ({ revision: 1, boundary, capabilities, candidates: [], nextCursor: null }),
     discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); }, ...overrides };
 }
-function setup(castApi: unknown, options: Record<string, unknown> = {}, html = "<html><body></body></html>") {
+function setup(castApi: unknown, options: Record<string, unknown> = {}, html = "<html><body></body></html>", prepare?: (window: ReturnType<typeof parseHTML>["window"]) => void) {
   const { document, window } = parseHTML(html);
   vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
+  prepare?.(window);
   // Lifecycle dialogs open themselves; linkedom has no modal dialogs.
   const dialogPrototype = Object.getPrototypeOf(document.createElement("dialog")) as { showModal?: () => void; close?: () => void };
   dialogPrototype.showModal ??= function (this: HTMLElement) { this.setAttribute("open", ""); };
@@ -597,7 +598,15 @@ describe("legacy cast panel", () => {
   it("dispose removes the dialog, the beforeunload listener and the lock poll", async () => {
     vi.useFakeTimers();
     const checkLock = vi.fn(async () => false);
-    const { panel, document, window, dialog, editSection, type } = setup(api([person(MARA, "Mara", { profile: { "story.role": "Guard" } })]), { checkLock });
+    // Linkedom's window is a proxy that vi.spyOn cannot patch, so the listener methods are wrapped by hand.
+    let added: unknown;
+    const removed = vi.fn();
+    const { panel, document, window, dialog, editSection, type } = setup(api([person(MARA, "Mara", { profile: { "story.role": "Guard" } })]), { checkLock }, undefined, target => {
+      const add = target.addEventListener.bind(target), remove = target.removeEventListener.bind(target);
+      target.addEventListener = ((name: string, listener: never, ...rest: []) => { if (name === "beforeunload") added = listener; return add(name, listener, ...rest); }) as typeof target.addEventListener;
+      target.removeEventListener = ((name: string, listener: never, ...rest: []) => { removed(name, listener); return remove(name, listener, ...rest); }) as typeof target.removeEventListener;
+    });
+    expect(added).toBeTypeOf("function");
     await panel.open(MARA); await vi.advanceTimersByTimeAsync(0);
     expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Mara");
     editSection("Identity"); type("story.role", "Captain");
@@ -612,6 +621,8 @@ describe("legacy cast panel", () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(checkLock).toHaveBeenCalledTimes(polled);
     expect(vi.getTimerCount()).toBe(0);
+    // The exact listener the panel added is the one it removed.
+    expect(removed).toHaveBeenCalledWith("beforeunload", added);
     expect(unload()).toBe(false);
   });
 
