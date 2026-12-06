@@ -25,7 +25,7 @@ function setup(extra: Partial<CharacterPageOptions> = {}) {
   const clickIn = (section: string, text: string) => click(Array.from(sectionNode(section).querySelectorAll("button")).find(b => b.textContent === text));
   const input = (path: string) => root.querySelector(`[data-path="${path}"] textarea, [data-path="${path}"] input, [data-path="${path}"] select`) as HTMLTextAreaElement;
   const type = (path: string, value: string) => { const node = input(path); node.value = value; node.dispatchEvent(new Event("input", { bubbles: true })); };
-  return { root, options, page, buttons, sectionNode, click, clickIn, input, type };
+  return { root, options, page, buttons, sectionNode, click, clickIn, input, type, Event };
 }
 
 describe("character page view", () => {
@@ -313,6 +313,55 @@ describe("character page view", () => {
     click(buttons("More actions")[0]);
     expect(Array.from(root.querySelectorAll('[role="menuitem"]')).map(item => item.textContent)).toEqual(["Ignore"]);
     expect(buttons("Pin")).toHaveLength(1);
+  });
+
+  describe("Available as point of view", () => {
+    const storyteller = { playMode: "storyteller" as const, context: context({ playMode: "storyteller" }) };
+    const checkbox = (root: HTMLElement) => root.querySelector('[data-section="Identity"] [data-point-of-view] input[type="checkbox"]') as HTMLInputElement | null;
+    const discovered = (eligible?: boolean, revision = 2) => { const d = detail({ kind: "discovered" }, "Mira"); d.character.revision = revision; if (eligible !== undefined) d.character.pointOfViewEligible = eligible; return campaignSubject(d); };
+
+    it("Identity shows Available as point of view: checked and locked on the Starting Character, unchecked on an older Discovered row, hidden in game mode", () => {
+      const startingPage = setup(storyteller);
+      expect(startingPage.sectionNode("Identity").querySelector("[data-point-of-view]")!.textContent).toContain("Available as point of view");
+      expect(checkbox(startingPage.root)!.checked).toBe(true);
+      expect(checkbox(startingPage.root)!.disabled).toBe(true);
+      // A row written before the field existed reads false, and can be ticked.
+      const older = setup({ ...storyteller, subject: discovered() });
+      expect(checkbox(older.root)!.checked).toBe(false);
+      expect(checkbox(older.root)!.disabled).toBe(false);
+      expect(checkbox(setup({ ...storyteller, subject: discovered(true) }).root)!.checked).toBe(true);
+      // Game campaigns hide it; nothing is written.
+      for (const subject of [starting(), discovered(true)]) {
+        const game = setup({ subject });
+        expect(checkbox(game.root)).toBeNull();
+        expect(game.root.textContent).not.toContain("Available as point of view");
+        expect(game.options.write).not.toHaveBeenCalled();
+      }
+      // Locked while a generation runs, like every other edit.
+      expect(checkbox(setup({ subject: discovered(), playMode: "storyteller", context: context({ playMode: "storyteller", generationActive: true }) }).root)!.disabled).toBe(true);
+      expect(setup({ ...storyteller, subject: discovered() }).root.textContent).not.toMatch(/main character/iu);
+    });
+
+    it("ticking it PATCHes pointOfViewEligible with the current expectedCharacterRevision, and a 409 restores the saved value with Compare latest", async () => {
+      const write = vi.fn(async (_request: SheetRequest): Promise<{ subject: CampaignSubject }> => { throw { statusCode: 409, domainCode: "cast_revision_conflict", message: "stale" }; });
+      const reload = vi.fn(async () => ({ subject: discovered(false, 4) }));
+      const { root, options, sectionNode, clickIn, Event } = setup({ ...storyteller, subject: discovered(), write, reload });
+      const tick = () => { const box = checkbox(root)!; box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true })); };
+      tick(); await flush();
+      expect(options.checkLock).toHaveBeenCalled();
+      expect(write).toHaveBeenCalledOnce();
+      expect(write.mock.calls[0]![0]).toMatchObject({ endpoint: "edit", body: { pointOfViewEligible: true, expectedCharacterRevision: 2, expectedCastRevision: 5, expectedBoundary: { turnNumber: 9, timelineRevision: 0 } } });
+      // The refused value goes back to the saved one.
+      expect(checkbox(root)!.checked).toBe(false);
+      expect(sectionNode("Identity").querySelector('[role="alert"]')!.textContent).toContain("This character changed.");
+      clickIn("Identity", "Compare latest"); await flush();
+      expect(reload).toHaveBeenCalledOnce();
+      write.mockImplementation(async () => ({ subject: discovered(true, 5) }));
+      tick(); await flush();
+      expect(write.mock.calls.at(-1)![0]).toMatchObject({ endpoint: "edit", body: { pointOfViewEligible: true, expectedCharacterRevision: 4 } });
+      expect(checkbox(root)!.checked).toBe(true);
+      expect(sectionNode("Identity").textContent).toContain("Saved Available as point of view.");
+    });
   });
 
   it("names the first two requests saved and the third not saved", () => {

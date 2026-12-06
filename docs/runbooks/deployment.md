@@ -471,6 +471,16 @@ Phase 3 Part 3b ships the first writers of retract, restore and detach on the St
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-writers).
 
+### Character editor redesign point-of-view writer rollback boundary
+
+Phase 5 Part 5b ships the first writer of the cast `pointOfViewEligible` value, the `set_point_of_view_eligible` journal command (cast format v7). It adds no migration. `PATCH /api/v1/campaigns/:campaignId/cast/:characterId` accepts `pointOfViewEligible`, and the character page in Nexus and on the Story page shows **Available as point of view** in Identity. Campaign creation now also writes the command into the seed batch of each Starting Cast Character whose world entry is `playable` or `both` (or stores `true`). The Starting Character's value is never stored.
+
+- **Before deploying this release,** replace every API, worker and import node with a binary that has the Phase 2 readers and verify no older image remains. Rolling deploys are not supported.
+- **After the first write, roll back only to a binary that has the Phase 2 readers, never an older one.** A binary older than Phase 2 cannot parse the v7 journal command, so cast projection, generation and export break for every campaign that holds it. A binary with the Phase 2 readers but without this release reads, projects and exports the value, and refuses new PATCH writes of it as an unknown key. To go further back, restore a recovery set taken before the first write and account for later writes. Do not delete data to force a downgrade.
+- **A campaign-creation seed retried across the deploy gets `cast_idempotency_conflict`.** The extra `set_point_of_view_eligible` command changes the request hash of a seed batch for a `playable` or `both` Starting Cast entry. A campaign-creation seed written by an older binary and retried by this one under the same idempotency key is refused with `cast_idempotency_conflict`. The same holds in reverse after a rollback. The seed key is `campaign-seed:{campaignId}:{entryId}` and the seed runs inside the campaign-creation transaction, which makes a new campaign id each time, so only a seed retried across the deploy for the same campaign is affected; a new campaign-creation request is not.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-point-of-view-writer).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

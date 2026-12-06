@@ -27,7 +27,8 @@ const NON_STARTING_ACTIONS = ["Merge", "Remove", "Add to world draft", "Ignore"]
 
 type Write = { method: string; path: string; body: any };
 
-async function fixture(page: Page) {
+/** `flexible_scene` makes a Storyteller campaign, which shows *Available as point of view*; the default is a Game campaign. */
+async function fixture(page: Page, turnControlStyle: "flexible_action" | "flexible_scene" = "flexible_action") {
   const boundary = { turnNumber: 1, timelineRevision: 0 };
   let castRevision = 0;
   const writes: Write[] = [];
@@ -59,7 +60,7 @@ async function fixture(page: Page) {
   const campaign = { id: campaignId, title: "Characters fixture", status: "active", activeTurnNumber: 1, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", worldId, worldTitle: "Fixture world",
     worldVersionId: versionId, worldVersionNumber: 1, latestWorldVersionNumber: 1, worldUpdateAvailable: false, selectedCharacterId: null, selectedCharacterName: "", characterSnapshot: null, characterProfile: null,
     characterProfileRevision: 0, storyLengthProfile: "standard", storyContextBudgetTokens: 32000, characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
-    turnControlStyle: "flexible_action", textProviderProfileId: null, imageProviderProfileId: null, costInformation: [] };
+    turnControlStyle, textProviderProfileId: null, imageProviderProfileId: null, costInformation: [] };
   const turn = { id: turnId, turnNumber: 1, action: "Look around.", narration: "Mara waits at the gate.", inputMode: "action", inputModeSource: "explicit", choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
     acceptedAt: "2026-09-16T12:00:00.000Z", chronicleRetrieval: null, reportedCost: null };
   const send = (route: Route, value: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
@@ -83,7 +84,7 @@ async function fixture(page: Page) {
       if (method === "PATCH" && !action) {
         for (const [field, value] of Object.entries(body.setOverrides ?? {})) overrides[id!]![field] = value as string;
         for (const field of body.clearOverrides ?? []) delete overrides[id!]![field];
-        for (const key of ["pinned", "ignored", "name", "aliases"]) if (key in body) characters[id!][key] = body[key];
+        for (const key of ["pinned", "ignored", "name", "aliases", "pointOfViewEligible"]) if (key in body) characters[id!][key] = body[key];
         return send(route, bump(id!));
       }
       if (method === "POST" && action === "authored-profile") {
@@ -265,6 +266,40 @@ for (const width of [1366, 390]) {
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   });
 }
+
+test("Available as point of view: tick on a Discovered character, reload, and it is still ticked", async ({ page }) => {
+  const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+  const api = await fixture(page, "flexible_scene");
+  let dialog = await openCharacters(page);
+  // The Starting Character's box is checked and locked.
+  await openCard(dialog, "starting");
+  const startingBox = section(dialog, "Identity").getByLabel("Available as point of view", { exact: true });
+  await expect(startingBox).toBeChecked(); await expect(startingBox).toBeDisabled();
+  await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
+  await openCard(dialog, "discovered");
+  const identity = section(dialog, "Identity");
+  const box = identity.getByLabel("Available as point of view", { exact: true });
+  await expect(box).not.toBeChecked(); await expect(box).toBeEnabled();
+  await box.check();
+  await expect(identity.getByRole("status")).toContainText("Saved Available as point of view.");
+  expect(api.writes.at(-1)).toMatchObject({ method: "PATCH", path: `/api/v1/campaigns/${campaignId}/cast/${ids.discovered}`, body: { pointOfViewEligible: true, expectedCharacterRevision: 0 } });
+  await shoot(page, "characters-discovered-point-of-view");
+  await page.reload();
+  await expect(page.locator("#storyTitle")).toHaveText("Characters fixture");
+  dialog = await openCharacters(page);
+  await openCard(dialog, "discovered");
+  await expect(section(dialog, "Identity").getByLabel("Available as point of view", { exact: true })).toBeChecked();
+  await expectNoSecondEditor(page);
+  expect(errors).toEqual([]);
+});
+
+test("Available as point of view is hidden in a Game campaign", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openCharacters(page);
+  await openCard(dialog, "discovered");
+  await expect(section(dialog, "Identity")).toBeVisible();
+  await expect(dialog.getByText("Available as point of view")).toHaveCount(0);
+});
 
 for (const origin of ["starting", "startingCast", "discovered", "added"] as const) test(`${origin} page opens and cancels a section edit at native 200 percent zoom`, async ({}, info) => {
   const context = await zoomContext(info, "characters-native-zoom-");

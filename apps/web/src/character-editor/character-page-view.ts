@@ -1,8 +1,8 @@
-import type { CastCharacter } from "@infinite-quest/contracts";
+import { castPointOfViewEligible, type CastCharacter } from "@infinite-quest/contracts";
 import { actionPolicy, type CHARACTER_ACTIONS, type CharacterAction } from "../../../../packages/client-core/src/characters/action-policy.js";
 import { characterCard } from "../../../../packages/client-core/src/characters/character-cards.js";
 import { buildCharacterPage, type PageField, type PageSection } from "../../../../packages/client-core/src/characters/character-page.js";
-import { generationLockReason, type CharacterPolicyContext, type PlayMode } from "../../../../packages/client-core/src/characters/field-policy.js";
+import { fieldPolicy, generationLockReason, type CharacterPolicyContext, type PlayMode } from "../../../../packages/client-core/src/characters/field-policy.js";
 import { clearEditLabel, conflictChoices, sectionRequests, sectionUndoOperations, sheetFieldLimit, type SheetChange, type SheetRequest, type SheetUndo } from "../../../../packages/client-core/src/characters/sheet-changes.js";
 import type { CampaignSubject } from "../../../../packages/client-core/src/characters/subject.js";
 import { presetField } from "../../../../packages/client-core/src/characters/preset-editor.js";
@@ -27,7 +27,8 @@ export type CharacterPageHandle = { dirty(): boolean; confirmLeave(): Promise<bo
 
 type SectionName = "Appearance" | "Story" | "Identity" | "Campaign stats" | "Notes";
 type Group = { name: SectionName; fields: PageField[] };
-type Notice = { section: SectionName; message: string; conflict?: boolean; undo?: { operations: SheetUndo[]; stamp: string } };
+/** `reloadable` offers *Compare latest* on a conflict outside an open section (the point-of-view checkbox saves at once). */
+type Notice = { section: SectionName; message: string; conflict?: boolean; reloadable?: boolean; undo?: { operations: SheetUndo[]; stamp: string } };
 
 /** §7.3 page order; Campaign stats is the page's name for Mechanics. */
 const ORDER: readonly SectionName[] = ["Appearance", "Story", "Identity", "Campaign stats", "Notes"];
@@ -36,6 +37,8 @@ const ACTION_LABELS: Partial<Record<CharacterAction, string>> = { merge: "Merge"
 const GENERATION_CODES = new Set(["generation_in_progress", "invalid_transition", "cast_generation_active"]);
 const CONFLICT_MESSAGE = "This character changed. Your edit is kept; compare the latest before saving.";
 const UNDO_WINDOW_MS = 30_000;
+const POINT_OF_VIEW_LABEL = "Available as point of view";
+const POINT_OF_VIEW_CONFLICT = "This character changed. Compare latest, then try again.";
 
 function sectionOf(section: PageSection["name"], path: string): SectionName {
   if (section === "Mechanics") return "Campaign stats";
@@ -93,6 +96,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   let confirmation: { promise: Promise<boolean>; resolve(value: boolean): void } | null = null;
   let retraction: { path: string; id: string; data: RetractionPreview } | null = null;
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The value an in-flight point-of-view write asked for, shown until it settles. */
+  let pointOfViewPending: boolean | null = null;
   const inputs = new Map<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
   const lockReason = () => generationLockReason({ ...context, generationActive: true })!;
   /** The host's context, with the generation lock as last read by this page. */
@@ -221,13 +226,35 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   }
 
   async function compareLatest() {
-    if (!options.reload || pending || !open) return;
+    if (!options.reload || pending || (!open && !notice?.reloadable)) return;
+    const section = open?.name ?? notice?.section ?? "Story";
     syncDraft(); pending = true; render();
     try {
       const result = await options.reload(); if (!current()) return;
       subject = result.subject; if (open) open.latest = true;
       finish(null);
-    } catch { if (current()) finish({ section: open?.name ?? "Story", message: "Could not load the latest version. Please try again.", conflict: true }); }
+    } catch { if (current()) finish({ section, message: "Could not load the latest version. Please try again.", conflict: true, reloadable: !open }); }
+  }
+
+  /** Saves *Available as point of view* at once, fenced to the character as shown; a refusal shows the saved value again. */
+  async function setPointOfView(value: boolean) {
+    if (pending || !subject.detail || subject.origin === "starting") return;
+    pending = true; pointOfViewPending = value; notice = null; render();
+    const settle = (next: Notice | null) => { pointOfViewPending = null; finish(next); };
+    if (!await lockAllows()) { if (current()) settle(null); return; }
+    const shown = subject.detail;
+    if (!shown) return settle(null);
+    const request: SheetRequest = { endpoint: "edit", body: { expectedCastRevision: shown.revision, expectedBoundary: shown.boundary,
+      expectedCharacterRevision: shown.character.revision, idempotencyKey: operationKey(), pointOfViewEligible: value } };
+    try {
+      const result = await options.write(request); if (!current()) return;
+      subject = result.subject;
+      settle({ section: "Identity", message: `Saved ${POINT_OF_VIEW_LABEL}.` });
+    } catch (error) {
+      if (!current()) return;
+      const failure = failureOf(error);
+      settle({ section: "Identity", message: failure.conflict ? POINT_OF_VIEW_CONFLICT : failure.message, ...(failure.conflict ? { conflict: true, reloadable: true } : {}) });
+    }
   }
 
   async function checkAgain() {
@@ -322,7 +349,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const region = el("div"); region.className = "character-page-notice"; region.setAttribute("role", notice.conflict ? "alert" : "status");
     region.append(el("span", notice.message));
     if (notice.undo) region.append(button("Undo", () => { void undo(); }, pending || generationLocked));
-    if (notice.conflict && options.reload && open?.name === section) region.append(button("Compare latest", () => { void compareLatest(); }));
+    if (notice.conflict && options.reload && (open?.name === section || notice.reloadable)) region.append(button("Compare latest", () => { void compareLatest(); }));
     return region;
   }
 
@@ -372,6 +399,22 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     return row;
   }
 
+  /** Identity's *Available as point of view* (§7.6): checked and locked on the Starting Character, hidden in Game campaigns
+   * (stored values are kept) and wherever the cast record is not loaded. */
+  function renderPointOfView(): HTMLElement | null {
+    const detail = subject.detail;
+    if (options.playMode === "game" || !detail) return null;
+    const locked = subject.origin === "starting" || detail.character.origin.kind === "protagonist";
+    const row = el("div"); row.className = "character-page-field character-page-point-of-view"; row.dataset.pointOfView = "";
+    const label = el("label"), input = el("input"); input.type = "checkbox"; input.id = `${idPrefix}-point-of-view`;
+    input.checked = locked || (pointOfViewPending ?? castPointOfViewEligible(detail.character));
+    input.disabled = locked || pending || !fieldPolicy(subject, "name", effectiveContext()).editable;
+    input.addEventListener("change", () => { void setPointOfView(input.checked); });
+    label.append(input, ` ${POINT_OF_VIEW_LABEL}`); row.append(label);
+    if (locked) row.append(el("p", "The Starting Character is always available as point of view."));
+    return row;
+  }
+
   function renderSection(group: Group): HTMLElement {
     const section = el("section"); section.className = "character-page-section"; section.dataset.section = group.name;
     section.append(el("h2", group.name));
@@ -398,6 +441,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
       const rows = group.fields.map(renderReadField).filter((row): row is HTMLElement => row !== null);
       section.append(...(rows.length ? rows : [el("p", "Nothing recorded yet.")]));
     }
+    const pointOfView = group.name === "Identity" ? renderPointOfView() : null;
+    if (pointOfView) section.append(pointOfView);
     if (group.name === "Identity" && options.extraIdentity) section.append(options.extraIdentity);
     return section;
   }
