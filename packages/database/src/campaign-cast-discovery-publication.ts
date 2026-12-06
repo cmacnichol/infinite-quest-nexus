@@ -185,7 +185,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
           const receipt = await seedCampaignCastWithClient(client, claim.scope, { characterId, worldVersionId: pinned.world_version_id, entry, index, boundary: current.boundary,
             idempotencyKey: `${key}:seed`, narrationAlias: candidate.name,
             attachment: { basis: "unique_world_name", sourceRanges }, evidenceCommands: [
-              { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
+              ...candidate.identityEvidence.map(citation => ({ kind: "mention" as const, characterId: characterId!, evidence: evidence(citation) })),
               ...seedSplit.observe.map(observation => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
                 mode: observation.mode, speakerCharacterId: observation.speakerCharacterId, evidence: evidence(observation), supersedesObservationId: null }))
             ] });
@@ -205,7 +205,8 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const split = subject ? await splitAuthored(subject, eligibleObservations) : { observe: eligibleObservations, propose: [] };
     assertStartingCharacterObservations(subject, split.observe);
     const receipt = await applyCastBatchWithClient(client, claim.scope, { boundary: current.boundary, idempotencyKey: `${key}:observations`, commands: [
-      { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
+      // Every range of an attachment needs a command that cites it.
+      ...(automatic ? candidate.identityEvidence : candidate.identityEvidence.slice(0, 1)).map(citation => ({ kind: "mention" as const, characterId: characterId!, evidence: evidence(citation) })),
       ...split.observe.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
         mode: observation.mode, speakerCharacterId: observation.speakerCharacterId, evidence: evidence(observation), supersedesObservationId: null }))
     ] }, automatic && sourceRanges ? { suppressRetractedFacts: true, attachment: { characterId, basis: identityBasis, sourceRanges } } : { suppressRetractedFacts: true });

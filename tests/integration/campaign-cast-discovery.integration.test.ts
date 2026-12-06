@@ -2249,7 +2249,7 @@ describe("durable cast discovery", () => {
       const jobs = createCastDiscoveryJobRepository(pool, () => true), job = (await jobs.claim("confident"))!;
       expect(job.id).toBe(id);
       await jobs.checkpoint(job, { version: 1, characters });
-      return { publish: async () => {
+      return { job, publish: async () => {
         expect(await jobs.publish(job)).toBe("complete");
         return (await pool.query("SELECT validation_summary FROM campaign_cast_discovery_receipts WHERE job_id=$1", [id])).rows[0].validation_summary;
       } };
@@ -2384,6 +2384,80 @@ describe("durable cast discovery", () => {
       expect(await pending(f)).toEqual([{ local_key: "learned", reason: "identity_needs_review" }, { local_key: "part", reason: "identity_needs_review" }]);
       expect(await attachments(f)).toEqual([expect.objectContaining({ characterId: mara.id, basis: "unique_name" })]);
       expect((await editorOf().current(f.scope)).characters.filter(person => person.origin.kind === "discovered").map(person => person.name)).toEqual(["The manager"]);
+    });
+    describe("several cited passages", () => {
+      const cited = (characterId: string | null, quotes: [paragraphId: string, quote: string][]): CastDiscoveryCandidate =>
+        ({ ...named("aldous", "Aldous Vane", characterId, ""), identityEvidence: quotes.map(([paragraphId, quote]) => ({ paragraphId, quote })) });
+      const mentionQuotes = async (f: Fixture) => (await pool.query(`SELECT p->'command'->'evidence'->>'quote' quote FROM campaign_cast_events e, jsonb_array_elements(e.payload) WITH ORDINALITY x(p,n)
+        WHERE e.campaign_id=$1 AND p->'command'->>'kind'='mention' ORDER BY e.created_at,n`, [f.scope.campaignId])).rows.map(row => row.quote);
+      const places = [
+        ["different paragraphs", "Aldous Vane nods.\n\nAldous Vane leaves.", [["p1", "Aldous Vane nods."], ["p2", "Aldous Vane leaves."]]],
+        ["the same paragraph", "Aldous Vane nods. Aldous Vane leaves.", [["p1", "Aldous Vane nods."], ["p1", "Aldous Vane leaves."]]]
+      ] as [string, string, [string, string][]][];
+      const cases = (["unique_name", "confident_v3"] as const).flatMap(policy => places.map(place => [policy, ...place] as const));
+
+      it.each(cases)("attaches and undoes a %s match that cites %s", async (policy, _label, narration, quotes) => {
+        const f = await fixture(1, false), editor = editorOf(), aldous = await create(f, "Aldous Vane");
+        expect(await (await extracted(f, narration, [cited(aldous.id, quotes)], policy)).publish()).toMatchObject({ accepted: 1, unresolved: 0, rejected: [] });
+        expect(await mentionQuotes(f)).toEqual(quotes.map(([, quote]) => quote));
+        const detail = await editor.detail(f.scope, aldous.id);
+        expect(detail.autoMatches).toHaveLength(1);
+        expect(detail.autoMatches[0]!.sourceRanges.map(range => range.paragraphId)).toEqual(quotes.map(([paragraphId]) => paragraphId));
+        expect(detail.character).toMatchObject({ aliases: [] });
+        await editor.detachAttachment(f.scope, aldous.id, detail.autoMatches[0]!.eventId, { expectedCastRevision: detail.revision,
+          expectedCharacterRevision: detail.character.revision, expectedBoundary: detail.boundary, idempotencyKey: randomUUID() });
+        const after = await editor.detail(f.scope, aldous.id);
+        expect(after.autoMatches).toEqual([]);
+        expect(after.identityEvents.filter(event => event.eventId === detail.autoMatches[0]!.eventId)).toEqual([]);
+        const [back] = (await pool.query("SELECT proposal FROM campaign_cast_discovery_candidates WHERE campaign_id=$1 AND reason='detached_attachment'", [f.scope.campaignId])).rows;
+        // The review item that undo creates cites the first passage.
+        expect(back.proposal.identityEvidence).toEqual([{ paragraphId: quotes[0]![0], quote: quotes[0]![1] }]);
+      });
+      it.each(cases)("seeds a world character from a %s match that cites %s", async (policy, _label, narration, quotes) => {
+        const f = await fixture();
+        await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ world: { title: "Fixture" },
+          playableCharacters: [{ id: "aldous", name: "Aldous Vane", characterText: "A guide", campaignUse: "supporting" }] })]);
+        await pool.query("UPDATE campaigns SET first_appearance_eligible=true WHERE id=$1", [f.scope.campaignId]);
+        const { job } = await extracted(f, narration, [cited(null, quotes)], policy);
+        expect(await createCastDiscoveryJobRepository(pool, () => true).publish(job, (client, current) => applyValidatedCastDiscovery(client,
+          { ...current, execution: { ...current.execution, admission: { ...current.execution.admission!, castPresetsEnabled: true } } }, true))).toBe("complete");
+        const seeded = (await editorOf().current(f.scope)).characters.find(person => person.origin.kind === "world")!;
+        expect(seeded.campaignProfile).toBeDefined();
+        const [match] = (await editorOf().detail(f.scope, seeded.id)).autoMatches;
+        expect(match).toMatchObject({ basis: "unique_world_name" });
+        expect(match!.sourceRanges).toHaveLength(2);
+        expect(await mentionQuotes(f)).toEqual(quotes.map(([, quote]) => quote));
+      });
+      it.each(["unique_name", "confident_v3"] as const)("holds a %s match when one of its quotes repeats", async (policy) => {
+        const f = await fixture(), aldous = await create(f, "Aldous Vane");
+        const job = await extracted(f, "Aldous Vane leaves. Aldous Vane nods. Aldous Vane nods.", [cited(aldous.id, [["p1", "Aldous Vane leaves."], ["p1", "Aldous Vane nods."]])], policy);
+        expect(await job.publish()).toMatchObject({ accepted: 0, unresolved: 1 });
+        expect(await pending(f)).toEqual([{ local_key: "aldous", reason: "identity_changed" }]);
+        expect(await attachments(f)).toEqual([]);
+        expect(await mentionQuotes(f)).toEqual([]);
+      });
+      it("still holds the same match under the strict policy", async () => {
+        const f = await fixture(), aldous = await create(f, "Aldous Vane"), [, narration, quotes] = places[0]!;
+        expect(await (await extracted(f, narration, [cited(aldous.id, quotes)], "strict")).publish()).toMatchObject({ accepted: 0, unresolved: 1 });
+        expect(await attachments(f)).toEqual([]);
+      });
+      it("writes one mention for a new character, which has no match to undo", async () => {
+        const f = await fixture(), [, narration, quotes] = places[0]!;
+        expect(await (await extracted(f, narration, [cited(null, quotes)])).publish()).toMatchObject({ accepted: 1 });
+        expect(await attachments(f)).toEqual([]);
+        expect(await mentionQuotes(f)).toEqual(["Aldous Vane nods."]);
+      });
+      it("writes nothing when the same chunk is applied again", async () => {
+        const f = await fixture(), aldous = await create(f, "Aldous Vane"), [, narration, quotes] = places[0]!;
+        const characters = [cited(aldous.id, quotes)], { job, publish } = await extracted(f, narration, characters);
+        const identities = await withTransaction(pool, client => captureCastDiscoveryIdentities(client, f.scope));
+        await publish();
+        const revision = (await editorOf().current(f.scope)).revision;
+        await withTransaction(pool, client => applyValidatedCastDiscovery(client, { ...job, output: { version: 1, characters }, identities }, false));
+        expect((await editorOf().current(f.scope)).revision).toBe(revision);
+        expect(await attachments(f)).toHaveLength(1);
+        expect(await mentionQuotes(f)).toHaveLength(2);
+      });
     });
     describe("confirmed matches", () => {
       /** Holds one candidate for review at a turn and returns its id. The strict policy also holds an exact name. */
