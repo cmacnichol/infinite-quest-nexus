@@ -570,6 +570,8 @@ export function createLegacyCastPanel(options: {
         } finally { writes--; }
       }
     } : null;
+    /** Re-renders an open Draft from story region, so its controls follow the generation lock. */
+    let refreshDraft: (() => void) | null = null;
     /** Draft from story: preview story suggestions for blank fields, then save the chosen ones with their evidence fences. */
     function renderDraftFromStory(): HTMLButtonElement | null {
       const shown = subject.detail;
@@ -619,9 +621,14 @@ export function createLegacyCastPanel(options: {
         } catch (error) {
           const problem = error as { statusCode?: number; domainCode?: string };
           note = problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 ? "This character changed. Run Draft from story again." : message(error);
+          // A rejected save leaves the shown character stale; read it again so the next draft is fenced to the latest.
+          if (problem?.statusCode === 409 && stillCurrent()) {
+            try { const fresh = await load(); if (stillCurrent()) { subject = fresh; title(fresh); page?.update(fresh, pageContext()); } } catch { /* The next draft reports the problem. */ }
+          }
         } finally { review.reset(); render(); }
       }
       dialog.append(region);
+      refreshDraft = render;
       return toggle;
     }
     /** Organize with AI, on the Starting Character's page only; the organized profile is saved through the profile authority. */
@@ -653,12 +660,14 @@ export function createLegacyCastPanel(options: {
     }
     const draft = renderDraftFromStory(), organize = renderOrganize();
     const headerActions = [draft, organize].filter((item): item is HTMLButtonElement => item !== null);
-    page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: readLock, onAction,
+    /** The page's lock re-read (Check again, Save) also refreshes Draft from story's controls. */
+    const checkPageLock = async () => { const held = await readLock(); refreshDraft?.(); return held; };
+    page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: checkPageLock, onAction,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
       ...(headerActions.length ? { headerActions } : {}),
       async reload() { refreshes++; subject = await load(); title(subject); return { subject }; },
       ...(retraction ? { retraction } : {}) });
-    pushLock = () => page?.update(subject, pageContext());
+    pushLock = () => { page?.update(subject, pageContext()); refreshDraft?.(); };
     if (startingOnly || !detail) return;
     if (lifecycleAvailable) for (const merge of detail.character.activeMerges ?? []) {
       dialog.append(node("p", "Merged from " + merge.sourceName), button("Undo merge", () => launch("unmerge", detail, merge.mergeEventId), locked() || !merge.canUndo));
