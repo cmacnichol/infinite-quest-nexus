@@ -32,7 +32,8 @@ const pronouns = new Set(["i", "me", "my", "mine", "myself", "you", "your", "you
   "hers", "herself", "it", "its", "itself", "we", "us", "our", "ours", "ourselves", "they", "them", "their", "theirs", "themselves", "one"]);
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-const wordRegExp = (value: string) => new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_])${escapeRegExp(value)}(?![\\p{L}\\p{N}\\p{M}_])`, "giu");
+/** Whole words, any case; a space in the value matches any run of whitespace. */
+const wordRegExp = (value: string) => new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_])${value.trim().split(/\s+/u).map(escapeRegExp).join("\\s+")}(?![\\p{L}\\p{N}\\p{M}_])`, "giu");
 const tokens = (value: string) => value.split(/\s+/u).map(token => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
 const lower = (value: string) => value.toLocaleLowerCase("en-US");
 const capitalised = (value: string) => /^\p{Lu}/u.test(value);
@@ -72,6 +73,25 @@ export function matchPartialName(form: string, cast: readonly NamedIdentity[], w
   return { kind: "ambiguous", characterIds: [...new Set([...ids, ...conflicts])].sort() };
 }
 
+/** The occurrence has another capitalised word directly beside it: a longer name or an honorific, but not an ordinary sentence opener. */
+function besideCapitalisedWord(text: string, start: number, end: number): boolean {
+  let previous = /(\p{L}[\p{L}\p{N}\p{M}'’-]*)(\.?)[^\S\r\n]+$/u.exec(text.slice(0, start));
+  if (previous?.[2] && !abbreviatedHonorifics.has(lower(previous[1]!))) previous = null;
+  return previous !== null && capitalised(previous[1]!)
+    && !(sentenceInitial(text, start - previous[0].length) && sentenceOpeners.has(lower(previous[1]!)))
+    || /^[^\S\r\n]+\p{Lu}/u.test(text.slice(end));
+}
+
+/** True when the text holds the part in a longer name that is not one of the person's own names ("Elena Vane" for Aldous Vane). */
+export function partInOtherName(text: string, part: string, ownNames: readonly string[]): boolean {
+  if (!part) return false;
+  const own = ownNames.filter(name => name.trim()).flatMap(name => [...text.matchAll(wordRegExp(name))].map(match => ({ start: match.index, end: match.index + match[0].length })));
+  return [...text.matchAll(wordRegExp(part))].some(match => {
+    const start = match.index, end = start + match[0].length;
+    return capitalised(match[0]) && besideCapitalisedWord(text, start, end) && !own.some(span => span.start <= start && span.end >= end);
+  });
+}
+
 /**
  * True when the part appears, never beside another capitalised word, and (for common words) somewhere other than sentence start.
  * A range limits which occurrences count; the text around it still supplies the neighbouring words.
@@ -83,11 +103,7 @@ export function partStandsAlone(text: string, part: string, from = 0, to = text.
     const start = match.index, end = start + match[0].length;
     if (start < from || end > to || !capitalised(match[0])) continue;
     found = true;
-    let previous = /(\p{L}[\p{L}\p{N}\p{M}'’-]*)(\.?)[^\S\r\n]+$/u.exec(text.slice(0, start));
-    if (previous?.[2] && !abbreviatedHonorifics.has(lower(previous[1]!))) previous = null;
-    if (previous && capitalised(previous[1]!)
-      && !(sentenceInitial(text, start - previous[0].length) && sentenceOpeners.has(lower(previous[1]!)))) return false;
-    if (/^[^\S\r\n]+\p{Lu}/u.test(text.slice(end))) return false;
+    if (besideCapitalisedWord(text, start, end)) return false;
     if (!sentenceInitial(text, start)) sentenceMedial = true;
   }
   return found && (sentenceMedial || !commonWordNames.has(lower(part)));
@@ -130,7 +146,7 @@ export function isTeachableForm(form: string, characterId: string, cast: readonl
 
 /** The longest full name in the quote, else a name part in it, else the first name. */
 export function matchedForm(quote: string, names: readonly string[]): string {
-  const inQuote = (value: string) => new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_])${value.trim().split(/\s+/u).map(escapeRegExp).join("\\s+")}(?![\\p{L}\\p{N}\\p{M}_])`, "iu").test(quote);
+  const inQuote = (value: string) => wordRegExp(value).test(quote);
   const full = names.filter(name => name && inQuote(name)).sort((a, b) => b.length - a.length)[0];
   if (full !== undefined) return full;
   for (const name of names) for (const part of nameParts(name)) if (inQuote(part)) return part;

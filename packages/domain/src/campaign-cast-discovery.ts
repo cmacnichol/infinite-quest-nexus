@@ -6,7 +6,7 @@ import { estimateTokens, sha256, stableStringify } from "./text.js";
 import { projectCastFictionText } from "./character-fiction-authority.js";
 import { validateCastFiction } from "./campaign-cast.js";
 import { normalizeEntityTerm } from "./entity-references.js";
-import { hasToken, isBlockedByNonCharacterRule, isGenericPersonPhrase, matchPartialName, nameParts, partStandsAlone, type NamedIdentity, type WorldName } from "./campaign-cast-name-matching.js";
+import { hasToken, isBlockedByNonCharacterRule, isGenericPersonPhrase, matchPartialName, nameParts, partInOtherName, partStandsAlone, type NamedIdentity, type WorldName } from "./campaign-cast-name-matching.js";
 
 export type CastDiscoveryWorldIdentity = CastDiscoveryIdentitySnapshot["worldCharacters"][number];
 
@@ -351,7 +351,10 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
       })
       && !output.characters.some((other) => other.localKey !== candidate.localKey
         && (other.existingCharacterId === partial.characterId || hasToken([other.name, ...other.aliases], normalizeEntityTerm(candidate.name))))
-      && candidate.identityEvidence.every((evidence) => quoteHoldsPartAlone(paragraphs.get(evidence.paragraphId)!, evidence.quote, candidate.name));
+      && candidate.identityEvidence.every((evidence) => quoteHoldsPartAlone(paragraphs.get(evidence.paragraphId)!, evidence.quote, candidate.name))
+      // Someone else with this name part in the passage is another candidate even when the model omitted them.
+      && !source.paragraphs.some((paragraph) => partInOtherName(paragraph.text, candidate.name,
+        castIdentities.find((identity) => identity.characterId === partial.characterId)!.names));
     if (partial.kind !== "none" && !partialAccepted) { hold("identity_needs_review"); continue; }
     if (!explicitIdentity && (matches.length > 1 || matches.length === 1 && candidate.existingCharacterId !== matches[0]!.id
       || candidate.existingCharacterId && !secondPersonIdentity && !partialAccepted && !matches.some((person) => person.id === candidate.existingCharacterId))) { hold("identity_needs_review"); continue; }

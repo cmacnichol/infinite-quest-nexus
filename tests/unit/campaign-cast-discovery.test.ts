@@ -515,7 +515,30 @@ describe("confident_v3 matching", () => {
     const result = run(narration, [vane, named("Elena Vane", "Elena Vane smiled.", null)]);
     expectHeld(result);
     expect(result.accepted.map(item => item.name)).toEqual(["Elena Vane"]);
-    expectHeld(run(narration, [vane, named("The Fox", "The Fox left.", aldousId)]));
+    // No longer name in the narration: the other candidate alone decides.
+    expectHeld(run("Vane nodded. The Fox left.", [vane, named("The Fox", "The Fox left.", aldousId)]));
+    expectHeld(run("Vane nodded. Smith-Vane left.", [vane, named("Smith-Vane", "Smith-Vane left.", null)]));
+  });
+  it("holds a name part when the passage names someone else the model omitted", () => {
+    for (const gap of [" ", "\n\n"]) {
+      const check = (first: string, second = "Vane nodded.", knownCharacters = [aldous]) => {
+        const text = source(`${first}${gap}${second}`);
+        return validateCastDiscovery({ source: text, knownCharacters, identityPolicy: "confident_v3", output: { version: 1, characters: [
+          { ...vane, identityEvidence: [{ paragraphId: text.paragraphs.at(-1)!.id, quote: "Vane nodded." }] }] } });
+      };
+      expectHeld(check("Elena Vane entered."));
+      expectHeld(check("Mrs. Vane entered."));
+      expect(check("Aldous Vane entered.").accepted).toEqual([expect.objectContaining({ existingCharacterId: aldousId, identityBasis: "unique_name" })]);
+      const learned: CastCharacter = { ...aldous, learnedAliases: [{ alias: "Doctor Vane", learnedFromTurn: 1 }] };
+      expect(check("Doctor Vane entered.", undefined, [learned]).accepted).toHaveLength(1);
+      expectHeld(check("Doctor Vane entered."));
+    }
+  });
+  it("requires a mid-sentence common word only in the identity evidence", () => {
+    const text = source("Will you come?\n\nThen she saw Will nod.");
+    const will: CastCharacter = { ...aldous, name: "Will Turner" };
+    expect(validateCastDiscovery({ source: text, knownCharacters: [will], identityPolicy: "confident_v3", output: { version: 1, characters: [
+      named("Will", "Then she saw Will nod.", aldousId, { identityEvidence: [{ paragraphId: "p2", quote: "Then she saw Will nod." }] })] } }).accepted).toHaveLength(1);
   });
   it("holds a name part that belongs to a longer name in the narration", () => {
     for (const [narration, quote] of [["Elena Vane nodded.", "Elena Vane nodded."], ["Elena Vane nodded.", "Vane nodded."], ["Mrs. Vane nodded.", "Vane nodded."]] as const) {

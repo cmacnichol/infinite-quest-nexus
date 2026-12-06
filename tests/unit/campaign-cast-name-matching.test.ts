@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBlockedByNonCharacterRule, isGenericPersonPhrase, isPronounForm, isTeachableForm, matchedForm, matchPartialName, nameParts, partStandsAlone }
+import { isBlockedByNonCharacterRule, isGenericPersonPhrase, isPronounForm, isTeachableForm, matchedForm, matchPartialName, nameParts, partInOtherName, partStandsAlone }
   from "../../packages/domain/src/campaign-cast-name-matching.js";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -51,6 +51,19 @@ describe("campaign cast name matching", () => {
     expect(partStandsAlone("He met Elena and saw Marcus Vane.", "Vane")).toBe(false);
     expect(partStandsAlone("Before Vane spoke, Mara left.", "Vane")).toBe(true);
     expect(partStandsAlone("Even Vane smiled. Still Vane waited.", "Vane")).toBe(true);
+  });
+  it("finds a part inside someone else's longer name", () => {
+    const own = ["Aldous Vane", "Dr. Vane"];
+    for (const text of ["Elena Vane entered. Vane nodded.", "Aldous Vane met Elena Vane.", "Mrs. Vane nodded.", "Mrs Vane nodded.", "He saw Vane Marsh.", "He met Old Vane."]) {
+      expect(partInOtherName(text, "Vane", own), text).toBe(true);
+    }
+    for (const text of ["Aldous Vane entered. Vane nodded.", "Aldous  Vane entered.", "Dr. Vane nodded.", "Then Vane nodded.", "Ask Mara. Vane nodded.",
+      "Elena's weather vane creaked.", "The Vanes left.", "Nobody here."]) {
+      expect(partInOtherName(text, "Vane", own), text).toBe(false);
+    }
+    // A common word at sentence start is not a name of someone else; only its neighbours matter.
+    expect(partInOtherName("Will you come?", "Will", ["Will Turner"])).toBe(false);
+    expect(partInOtherName("Aldous Vane entered.", "Vane", [])).toBe(true);
   });
   it("blocks only the exact phrase", () => {
     expect(isBlockedByNonCharacterRule("The Manager", ["manager"], [])).toBe(true);
