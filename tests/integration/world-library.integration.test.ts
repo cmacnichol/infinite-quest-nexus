@@ -524,6 +524,11 @@ integration("World Library and campaign version integration", () => {
         .records.find(record => record.characterId === mara.id)?.fields.find(field => field.field === "appearance.description");
     };
     expect((await contextField())?.evidenceId).toBe(observation.id);
+    // NOT REPAIRED: from here on the nexus-client steps (and the shared write-path loop
+    // below) drive controls the shared Characters panel removed: the per-field "Edit Name"
+    // button with its "Name" textbox, the "Undone" status text, and "This is wrong" on
+    // [data-path] rows. Rewrite them onto the panel's section Edit once the earlier legacy
+    // failure at line 259 is fixed; until then this opt-in proof cannot reach them.
     await page.goto(`${webOrigin}/story/${campaignId}?character=${mara.id}`);
     await browserExpect(review).toContainText("Review Mara");
     await review.getByRole("button", { name: "Edit Name", exact: true }).click();
@@ -578,6 +583,11 @@ integration("World Library and campaign version integration", () => {
     expect((await isolationRepository.detail(scope, mara.id)).character.profile["appearance.description"]).toBe("blue eyes");
     expect((await contextField())?.evidenceId).toBe(observation.id);
     // Exercise the second client against the same real API and PostgreSQL state.
+    // NOT REPAIRED: only how the Characters dialog opens was updated (header button,
+    // dialog.cast-dialog). Every later web-next step still drives the removed sheet:
+    // "Review <name>" cards, "Edit Name" with the "Name" textbox, "Undone" status text, and
+    // "This is wrong" on [data-path] rows. Rewrite them onto the shared panel's section Edit
+    // once the earlier legacy failure at line 259 is fixed.
     const nextPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const nextErrors: string[] = [];
     nextPage.on("pageerror", error => nextErrors.push(error.message));
@@ -615,6 +625,8 @@ integration("World Library and campaign version integration", () => {
     await browserExpect(retractedLabel).toBeInViewport();
     await nextSheet.screenshot({ path: resolve(screenshotRoot, "composed-web-next-retracted.png") });
     // Exercise all remaining sheet write paths against the same real database.
+    // NOT REPAIRED: both clients below still use the removed "Edit Name" and "This is wrong"
+    // controls; see the notes above.
     const beforeAdded = await isolationRepository.current(scope);
     const added = await isolationRepository.create(scope, { name: "Composed Added", aliases: [], profile: {}, expectedCastRevision: beforeAdded.revision, expectedBoundary: beforeAdded.boundary, idempotencyKey: crypto.randomUUID() });
     const roster = await isolationRepository.current(scope);
