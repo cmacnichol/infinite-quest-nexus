@@ -10,7 +10,7 @@ const seeded = () => { const d = detail({ kind: "manual" }), profile = character
 const profile = (): StartingProfile => ({ name: "Mira", profile: characterProfileSchema.parse({ story: { role: "Guide", goals: "Escape", background: "Sailor" } }), revision: 2 });
 const context = (overrides: Partial<CharacterPolicyContext> = {}): CharacterPolicyContext => ({ playMode: "game", editing: true, generationActive: false, pointOfViewCharacterId: null, ...overrides });
 const permissive = context();
-const base = { expectedCastRevision: 4, expectedCharacterRevision: 3, expectedBoundary: { turnNumber: 20, timelineRevision: 0 }, idempotencyKey: "k:cast" };
+const base = { expectedCastRevision: 4, expectedCharacterRevision: 3, expectedBoundary: { turnNumber: 20, timelineRevision: 0 }, idempotencyKey: "k" };
 const change = (path: string, value: string | string[] | null): SheetChange => ({ kind: "field", path, value });
 const asChange = (undo: SheetUndo): SheetChange => undo.kind === "toggle" ? undo : change(undo.path, undo.value);
 
@@ -32,7 +32,7 @@ describe("sectionRequest", () => {
       .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, setOverrides: { "state.location": "Port", "state.status": "missing", "story.goals": "Stay" } } } });
     expect(sectionRequest(subject, [change("state.status", "")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "edit", body: { ...base, clearOverrides: ["state.status"] } } });
     expect(sectionRequest(subject, [change("story.role", "Captain")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "profile" } });
-    expect(sheetRequest({ kind: "main", profile: profile(), detail: d }, change("state.status", "dead"), "k:cast")).toEqual({ endpoint: "edit", body: { ...base, setOverrides: { "state.status": "dead" } } });
+    expect(sheetRequest({ kind: "main", profile: profile(), detail: d }, change("state.status", "dead"), "k")).toEqual({ endpoint: "edit", body: { ...base, setOverrides: { "state.status": "dead" } } });
     expect(sheetRequest({ kind: "main", profile: profile(), detail: d }, change("story.role", "Captain"), "k")).toMatchObject({ endpoint: "profile" });
     const target: SheetTarget = { kind: "main", profile: profile(), detail: d };
     expect(sheetUndoOperation(target, change("state.status", "dead"))).toEqual({ kind: "restoreOverride", path: "state.status", value: null });
@@ -102,13 +102,13 @@ describe("sectionRequest", () => {
       const subject = target.kind === "main" ? startingSubject(target.profile) : campaignSubject(target.detail);
       const section = sectionRequest(subject, [c], permissive, "k");
       expect(section.ok).toBe(true);
-      expect(sheetRequest(target, c, "k:cast")).toEqual(section.ok && section.request);
+      expect(sheetRequest(target, c, "k")).toEqual(section.ok && section.request);
     }
   });
 
   it("builds the Starting Character's cast record on its cast route before the profile loads", () => {
     const d = detail({ kind: "protagonist", selectedCharacterId: null });
-    expect(sheetRequest({ kind: "cast", detail: d }, change("state.location", "Port"), "k:cast")).toEqual({ endpoint: "edit", body: { ...base, setOverrides: { "state.location": "Port" } } });
+    expect(sheetRequest({ kind: "cast", detail: d }, change("state.location", "Port"), "k")).toEqual({ endpoint: "edit", body: { ...base, setOverrides: { "state.location": "Port" } } });
   });
 });
 
@@ -130,12 +130,27 @@ describe("sectionRequests", () => {
   });
 
   it("never throws on malformed values", () => {
+    const invalid = "This change is not valid for this field.";
     for (const bad of [change("story.role", null), change("not.a.path", "x"), change("identity.aliases", "not-a-list"), change("name", ["x"])]) {
-      const result = sectionRequests(starting(), [bad], on, "k");
-      expect(result.ok, JSON.stringify(bad)).toBe(false);
-      expect(result.ok ? "" : result.reason).not.toMatch(/main character/iu);
+      expect(sectionRequests(starting(), [bad], on, "k"), JSON.stringify(bad)).toEqual({ ok: false, reason: invalid });
     }
-    expect(sectionRequests(campaignSubject(detail()), [change("story.role", null), change("identity.aliases", "x")], permissive, "k").ok).toBe(false);
+    expect(sectionRequests(campaignSubject(detail()), [change("story.role", null), change("identity.aliases", "x")], permissive, "k")).toEqual({ ok: false, reason: invalid });
+  });
+
+  it("splits a Starting Cast Character save into authored profile then cast edit", () => {
+    const result = sectionRequests(campaignSubject(seeded()), [change("state.status", "missing"), change("story.role", "Captain")], permissive, "k");
+    expect(result).toEqual({ ok: true, requests: [
+      { endpoint: "editAuthoredProfile", body: { ...base, idempotencyKey: "k:authored-profile", set: { "story.role": "Captain" } } },
+      { endpoint: "edit", body: { ...base, idempotencyKey: "k:cast", setOverrides: { "state.status": "missing" } } }] });
+  });
+
+  it("sectionRequest keeps the raw key when one request results", () => {
+    expect(sectionRequest(campaignSubject(detail()), [change("story.role", "Guard")], permissive, "k")).toMatchObject({ ok: true, request: { body: { idempotencyKey: "k" } } });
+  });
+
+  it("sectionUndoOperations never throws", () => {
+    expect(sectionUndoOperations(campaignSubject(detail()), [change("not.a.path", "x")], permissive)).toEqual([]);
+    expect(sectionUndoOperations(startingSubject(profile()), [{ kind: "toggle", key: "pinned", value: true }], context({ startingCharacterCastWrites: true }))).toEqual([]);
   });
 
   it("sectionRequest refuses when more than one request results", () => {
