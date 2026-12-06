@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { parseHTML } from "linkedom";
 import { renderAppShell } from "../../apps/web-next/src/app-shell.js";
-import { storyPlayerPath, storyRouteFromLocation } from "../../apps/web-next/src/story-route.js";
+import { charactersHashTarget, storyPlayerPath, storyRouteFromLocation } from "../../apps/web-next/src/story-route.js";
+
+describe("story route Characters hash", () => {
+  it("#characters opens the workspace", () => {
+    expect(charactersHashTarget("#characters")).toBe("workspace");
+  });
+
+  it("#characters/starting opens the Starting Character's page", () => {
+    expect(charactersHashTarget("#characters/starting")).toBe("starting");
+  });
+
+  it("anything else opens nothing", () => {
+    for (const hash of ["", "#", "characters", "#characters/", "#characters/starting/", "#characters/mara", "#Characters", "#characters?x=1", "#story"]) {
+      expect(charactersHashTarget(hash)).toBeNull();
+    }
+  });
+});
 
 describe("replacement Story routes", () => {
   it("parses chooser, campaign, and turn deep links", () => {

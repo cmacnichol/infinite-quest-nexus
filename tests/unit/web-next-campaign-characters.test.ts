@@ -120,6 +120,42 @@ describe("web-next campaign Characters", () => {
     on.characters.dispose();
   });
 
+  // Moved from web-next-characters-workspace.test.ts ("world picker"): the panel suites do not cover Add from world.
+  it("Add from world adds a world character and opens its page", async () => {
+    const WORLD = "33333333-3333-4333-8333-333333333333";
+    const people = [starting(), person(MARA, "Mara")];
+    const preview = { worldVersionId: WORLD, castRevision: 1, boundary, previewFingerprint: "fixture", changes: [], eligibleTargets: [] };
+    const cast = { ...castApi(people, { castEditing: true, castPresets: true }),
+      worldChoices: vi.fn(async () => ({ characters: [{ characterId: WORLD, name: "World Mara", alwaysInContext: false }] })),
+      fromWorldPreview: vi.fn(async () => preview), fromWorld: vi.fn(async () => ({ character: people[1] })) };
+    const { characters, dialog, document, click, pageTitle } = setup({ cast });
+    vi.stubGlobal("Option", function (label: string, value: string) { const option = document.createElement("option"); option.textContent = label; option.value = value; return option; });
+    try {
+      await characters.open();
+      await vi.waitFor(() => expect(find(dialog, "Add from world")).toBeDefined());
+      click("Add from world");
+      await vi.waitFor(() => expect(dialog.textContent).toContain("World Mara"));
+      const select = dialog.querySelector("select")!;
+      if (![...select.querySelectorAll("option")].some(option => option.value === WORLD)) throw new Error("World choice is missing.");
+      Object.defineProperty(select, "value", { configurable: true, value: WORLD });
+      select.dispatchEvent(new document.defaultView!.Event("change"));
+      await vi.waitFor(() => expect(find(dialog, "Add to campaign")).toBeDefined());
+      click("Add to campaign");
+      await vi.waitFor(() => expect(pageTitle()).toBe("Mara"));
+      expect(cast.fromWorld).toHaveBeenCalledTimes(1);
+      expect(cast.fromWorld.mock.calls[0]![0]).toBe("campaign");
+    } finally { characters.dispose(); }
+  });
+
+  // Moved from web-next-characters-workspace.test.ts ("hides world actions and Removed on older servers").
+  it("hides Add from world when the server has no cast presets", async () => {
+    const { characters, dialog } = setup();
+    await characters.open();
+    await vi.waitFor(() => expect(dialog.querySelectorAll(".cast-roster-card").length).toBe(2));
+    expect(find(dialog, "Add from world")).toBeUndefined();
+    characters.dispose();
+  });
+
   it("a generation that starts while a section is open locks the page", async () => {
     vi.useFakeTimers();
     let generating = false;

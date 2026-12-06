@@ -617,6 +617,8 @@ describe("web-next campaign parity inventory", () => {
       "/readable-export", "/export", "/branch", "/rewind", "/correction", "/generations/retry-latest",
       "/illustration-segments"
     ]) expect(source).toContain(seam);
+    // The Starting Character is edited on its Characters page, not through the folio.
+    expect(source).not.toContain("/character-profile");
   });
 
   it("keeps destructive and history-changing actions behind confirmation", () => {
