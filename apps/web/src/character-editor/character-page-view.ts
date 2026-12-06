@@ -2,7 +2,7 @@ import { castPointOfViewEligible, type CastCharacter } from "@infinite-quest/con
 import { actionPolicy, type CHARACTER_ACTIONS, type CharacterAction } from "../../../../packages/client-core/src/characters/action-policy.js";
 import { characterCard } from "../../../../packages/client-core/src/characters/character-cards.js";
 import { buildCharacterPage, type PageField, type PageSection } from "../../../../packages/client-core/src/characters/character-page.js";
-import { fieldPolicy, generationLockReason, type CharacterPolicyContext, type PlayMode } from "../../../../packages/client-core/src/characters/field-policy.js";
+import { POINT_OF_VIEW_PATH, STARTING_POINT_OF_VIEW_REASON, fieldPolicy, generationLockReason, type CharacterPolicyContext, type PlayMode } from "../../../../packages/client-core/src/characters/field-policy.js";
 import { clearEditLabel, conflictChoices, sectionRequests, sectionUndoOperations, sheetFieldLimit, type SheetChange, type SheetRequest, type SheetUndo } from "../../../../packages/client-core/src/characters/sheet-changes.js";
 import type { CampaignSubject } from "../../../../packages/client-core/src/characters/subject.js";
 import { presetField } from "../../../../packages/client-core/src/characters/preset-editor.js";
@@ -27,8 +27,7 @@ export type CharacterPageHandle = { dirty(): boolean; confirmLeave(): Promise<bo
 
 type SectionName = "Appearance" | "Story" | "Identity" | "Campaign stats" | "Notes";
 type Group = { name: SectionName; fields: PageField[] };
-/** `reloadable` offers *Compare latest* on a conflict outside an open section (the point-of-view checkbox saves at once). */
-type Notice = { section: SectionName; message: string; conflict?: boolean; reloadable?: boolean; undo?: { operations: SheetUndo[]; stamp: string } };
+type Notice = { section: SectionName; message: string; conflict?: boolean; undo?: { operations: SheetUndo[]; stamp: string } };
 
 /** §7.3 page order; Campaign stats is the page's name for Mechanics. */
 const ORDER: readonly SectionName[] = ["Appearance", "Story", "Identity", "Campaign stats", "Notes"];
@@ -38,7 +37,6 @@ const GENERATION_CODES = new Set(["generation_in_progress", "invalid_transition"
 const CONFLICT_MESSAGE = "This character changed. Your edit is kept; compare the latest before saving.";
 const UNDO_WINDOW_MS = 30_000;
 const POINT_OF_VIEW_LABEL = "Available as point of view";
-const POINT_OF_VIEW_CONFLICT = "This character changed. Compare latest, then try again.";
 
 function sectionOf(section: PageSection["name"], path: string): SectionName {
   if (section === "Mechanics") return "Campaign stats";
@@ -50,6 +48,10 @@ const joinLabels = (labels: string[]) => labels.length <= 1 ? labels.join("") : 
 const stampOf = (subject: CampaignSubject) => JSON.stringify([subject.origin === "starting" ? subject.profile.revision : null, subject.detail?.revision ?? null, subject.detail?.character.revision ?? null, subject.detail?.boundary ?? null]);
 const sameValue = (path: string, a: string, b: string | string[] | null) => JSON.stringify(readFieldInput(path, a)) === JSON.stringify(readFieldInput(path, fieldInputText(b)));
 const operationKey = () => globalThis.crypto.randomUUID();
+/** The key a change's label and draft are kept under: its path, or the toggle's key. */
+const changeKey = (change: SheetChange) => change.kind === "toggle" ? change.key : change.path;
+/** The saved *Available as point of view*: always on for the Starting Character, false on a row written before the field. */
+const savedPointOfView = (subject: CampaignSubject) => subject.origin === "starting" || (subject.detail ? castPointOfViewEligible(subject.detail.character) : false);
 
 /** The card fields for the header; the Starting Character's name and role live on its profile. */
 function headerCard(subject: CampaignSubject, context: CharacterPolicyContext, conflictCount: number) {
@@ -96,8 +98,6 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   let confirmation: { promise: Promise<boolean>; resolve(value: boolean): void } | null = null;
   let retraction: { path: string; id: string; data: RetractionPreview } | null = null;
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The value an in-flight point-of-view write asked for, shown until it settles. */
-  let pointOfViewPending: boolean | null = null;
   const inputs = new Map<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
   const lockReason = () => generationLockReason({ ...context, generationActive: true })!;
   /** The host's context, with the generation lock as last read by this page. */
@@ -130,8 +130,14 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
       if (invalid) return { changes, labels, invalid };
       changes.push({ kind: "field", path, value }); labels.set(path, field.label);
     }
+    // Available as point of view is drafted as "true" or "false" while Identity is open; only a changed value is sent.
+    const pointOfView = open?.name === "Identity" ? open.edited.get(POINT_OF_VIEW_PATH) : undefined;
+    if (pointOfView !== undefined && pointOfViewPolicy().editable && (pointOfView === "true") !== savedPointOfView(subject)) {
+      changes.push({ kind: "toggle", key: "pointOfViewEligible", value: pointOfView === "true" }); labels.set(POINT_OF_VIEW_PATH, POINT_OF_VIEW_LABEL);
+    }
     return { changes, labels, invalid: null };
   }
+  const pointOfViewPolicy = () => fieldPolicy(subject, POINT_OF_VIEW_PATH, effectiveContext());
   const target = () => subject.origin === "starting" ? { kind: "main" as const, profile: subject.profile, detail: subject.detail } : { kind: "cast" as const, detail: subject.detail };
   const dirty = () => Boolean(open && collect().changes.length);
   const current = () => !disposed;
@@ -179,14 +185,16 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   async function run(name: SectionName, changes: SheetChange[], labels: Map<string, string>, close: boolean) {
     pending = true; notice = null; render();
     if (!await lockAllows()) { if (current()) finish(null); return; }
-    const before = subject, ctx = effectiveContext(), plan = sectionRequests(before, changes, ctx, operationKey());
+    const key = operationKey(), before = subject, ctx = effectiveContext(), plan = sectionRequests(before, changes, ctx, key);
     if (!plan.ok) return finish({ section: name, message: plan.reason });
     // Each change belongs to the one request its own route builds; the plan keeps that order.
     const endpointOf = (change: SheetChange) => { const probe = sectionRequests(before, [change], ctx, "probe"); return probe.ok ? probe.requests[0]!.endpoint : null; };
-    const requestPaths = plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint).map(change => (change as { path: string }).path));
+    const requestChanges = plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint));
+    const requestPaths = requestChanges.map(group => group.map(changeKey));
     const requestLabels = requestPaths.map(paths => paths.map(path => labels.get(path)!));
     let saved = 0;
-    for (const request of plan.requests) {
+    for (const planned of plan.requests) {
+      const request = saved ? refenced(planned, requestChanges[saved]!, ctx, key) : planned;
       try {
         const result = await options.write(request); if (!current()) return;
         subject = result.subject;
@@ -206,15 +214,25 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     undoTimer = setTimeout(() => { if (current() && notice === savedNotice && savedNotice.undo) { delete savedNotice.undo; render(); } }, UNDO_WINDOW_MS);
   }
 
+  /** A later request of a split save, fenced to what the earlier ones wrote (an authored-profile write moves the character
+   * revision the cast edit is fenced to). The derived idempotency key is the same as in the original plan. */
+  function refenced(planned: SheetRequest, group: SheetChange[], ctx: CharacterPolicyContext, key: string): SheetRequest {
+    const again = sectionRequests(subject, group, ctx, key);
+    return again.ok && again.requests.length === 1 ? again.requests[0]! : planned;
+  }
+
   async function undo() {
     const saved = notice; if (!saved?.undo || pending) return;
     if (stampOf(subject) !== saved.undo.stamp) return finish({ section: saved.section, message: "Undo expired: the character was updated after your save." });
     pending = true; render();
     if (!await lockAllows()) { if (current()) { pending = false; render(); } return; }
     const changes = saved.undo.operations.map((operation): SheetChange => operation.kind === "toggle" ? operation : { kind: "field", path: operation.path, value: operation.value });
-    const plan = sectionRequests(subject, changes, effectiveContext(), operationKey());
+    const key = operationKey(), ctx = effectiveContext(), plan = sectionRequests(subject, changes, ctx, key);
     if (!plan.ok) return finish({ section: saved.section, message: plan.reason });
-    for (const request of plan.requests) {
+    const endpointOf = (change: SheetChange) => { const probe = sectionRequests(subject, [change], ctx, "probe"); return probe.ok ? probe.requests[0]!.endpoint : null; };
+    const groups = plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint));
+    for (const [index, planned] of plan.requests.entries()) {
+      const request = index ? refenced(planned, groups[index]!, ctx, key) : planned;
       try { const result = await options.write(request); if (!current()) return; subject = result.subject; }
       catch (error) {
         if (!current()) return;
@@ -226,35 +244,13 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   }
 
   async function compareLatest() {
-    if (!options.reload || pending || (!open && !notice?.reloadable)) return;
-    const section = open?.name ?? notice?.section ?? "Story";
+    if (!options.reload || pending || !open) return;
     syncDraft(); pending = true; render();
     try {
       const result = await options.reload(); if (!current()) return;
       subject = result.subject; if (open) open.latest = true;
       finish(null);
-    } catch { if (current()) finish({ section, message: "Could not load the latest version. Please try again.", conflict: true, reloadable: !open }); }
-  }
-
-  /** Saves *Available as point of view* at once, fenced to the character as shown; a refusal shows the saved value again. */
-  async function setPointOfView(value: boolean) {
-    if (pending || !subject.detail || subject.origin === "starting") return;
-    pending = true; pointOfViewPending = value; notice = null; render();
-    const settle = (next: Notice | null) => { pointOfViewPending = null; finish(next); };
-    if (!await lockAllows()) { if (current()) settle(null); return; }
-    const shown = subject.detail;
-    if (!shown) return settle(null);
-    const request: SheetRequest = { endpoint: "edit", body: { expectedCastRevision: shown.revision, expectedBoundary: shown.boundary,
-      expectedCharacterRevision: shown.character.revision, idempotencyKey: operationKey(), pointOfViewEligible: value } };
-    try {
-      const result = await options.write(request); if (!current()) return;
-      subject = result.subject;
-      settle({ section: "Identity", message: `Saved ${POINT_OF_VIEW_LABEL}.` });
-    } catch (error) {
-      if (!current()) return;
-      const failure = failureOf(error);
-      settle({ section: "Identity", message: failure.conflict ? POINT_OF_VIEW_CONFLICT : failure.message, ...(failure.conflict ? { conflict: true, reloadable: true } : {}) });
-    }
+    } catch { if (current()) finish({ section: open?.name ?? "Story", message: "Could not load the latest version. Please try again.", conflict: true }); }
   }
 
   async function checkAgain() {
@@ -349,7 +345,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const region = el("div"); region.className = "character-page-notice"; region.setAttribute("role", notice.conflict ? "alert" : "status");
     region.append(el("span", notice.message));
     if (notice.undo) region.append(button("Undo", () => { void undo(); }, pending || generationLocked));
-    if (notice.conflict && options.reload && (open?.name === section || notice.reloadable)) region.append(button("Compare latest", () => { void compareLatest(); }));
+    if (notice.conflict && options.reload && open?.name === section) region.append(button("Compare latest", () => { void compareLatest(); }));
     return region;
   }
 
@@ -399,19 +395,21 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     return row;
   }
 
-  /** Identity's *Available as point of view* (§7.6): checked and locked on the Starting Character, hidden in Game campaigns
-   * (stored values are kept) and wherever the cast record is not loaded. */
+  /** Identity's *Available as point of view* (§7.6): read-only outside Edit, a section field inside it. Its own field policy
+   * hides it in Game campaigns (stored values kept) and locks it on for the Starting Character, with or without its cast record. */
   function renderPointOfView(): HTMLElement | null {
-    const detail = subject.detail;
-    if (options.playMode === "game" || !detail) return null;
-    const locked = subject.origin === "starting" || detail.character.origin.kind === "protagonist";
+    const policy = pointOfViewPolicy();
+    if (!policy.visible) return null;
+    const saved = savedPointOfView(subject), editing = open?.name === "Identity" && policy.editable;
+    const drafted = editing ? open!.edited.get(POINT_OF_VIEW_PATH) : undefined;
     const row = el("div"); row.className = "character-page-field character-page-point-of-view"; row.dataset.pointOfView = "";
     const label = el("label"), input = el("input"); input.type = "checkbox"; input.id = `${idPrefix}-point-of-view`;
-    input.checked = locked || (pointOfViewPending ?? castPointOfViewEligible(detail.character));
-    input.disabled = locked || pending || !fieldPolicy(subject, "name", effectiveContext()).editable;
-    input.addEventListener("change", () => { void setPointOfView(input.checked); });
+    input.checked = drafted === undefined ? saved : drafted === "true";
+    input.disabled = !editing || pending || generationLocked;
+    if (editing) input.addEventListener("change", () => { open?.edited.set(POINT_OF_VIEW_PATH, String(input.checked)); });
     label.append(input, ` ${POINT_OF_VIEW_LABEL}`); row.append(label);
-    if (locked) row.append(el("p", "The Starting Character is always available as point of view."));
+    if (subject.origin === "starting" && policy.lockedReason === STARTING_POINT_OF_VIEW_REASON) row.append(el("p", policy.lockedReason));
+    if (editing && open!.latest && drafted !== undefined && (drafted === "true") !== saved) row.append(el("p", `Latest: ${saved ? "checked" : "not checked"}`));
     return row;
   }
 
@@ -423,7 +421,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
       else { const table = el("table"), body = el("tbody"); for (const stat of options.stats) { const row = el("tr"); row.append(el("th", stat.name), el("td", String(stat.value))); body.append(row); } table.append(body); section.append(table); }
       return section;
     }
-    const editing = open?.name === group.name, editable = group.fields.some(field => field.policy.editable);
+    const editing = open?.name === group.name, editable = group.fields.some(field => field.policy.editable) || (group.name === "Identity" && pointOfViewPolicy().editable);
     if (!editing) section.append(button("Edit", () => startEdit(group), pending || generationLocked || !editable));
     const lockedReason = group.fields.find(field => field.policy.lockedReason)?.policy.lockedReason;
     if (!editable && lockedReason && lockedReason !== lockReason()) section.append(el("p", lockedReason));

@@ -267,7 +267,7 @@ for (const width of [1366, 390]) {
   });
 }
 
-test("Available as point of view: tick on a Discovered character, reload, and it is still ticked", async ({ page }) => {
+test("Available as point of view: tick it in Identity Edit on a Discovered character, Save, reload, and it is still ticked", async ({ page }) => {
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   const api = await fixture(page, "flexible_scene");
   let dialog = await openCharacters(page);
@@ -279,9 +279,14 @@ test("Available as point of view: tick on a Discovered character, reload, and it
   await openCard(dialog, "discovered");
   const identity = section(dialog, "Identity");
   const box = identity.getByLabel("Available as point of view", { exact: true });
-  await expect(box).not.toBeChecked(); await expect(box).toBeEnabled();
+  // Read-only outside Edit; Identity's Edit opens it with the section's other fields.
+  await expect(box).not.toBeChecked(); await expect(box).toBeDisabled();
+  await identity.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(box).toBeEnabled();
   await box.check();
+  await identity.getByRole("button", { name: "Save", exact: true }).click();
   await expect(identity.getByRole("status")).toContainText("Saved Available as point of view.");
+  await expect(box).toBeChecked(); await expect(box).toBeDisabled();
   expect(api.writes.at(-1)).toMatchObject({ method: "PATCH", path: `/api/v1/campaigns/${campaignId}/cast/${ids.discovered}`, body: { pointOfViewEligible: true, expectedCharacterRevision: 0 } });
   await shoot(page, "characters-discovered-point-of-view");
   await page.reload();

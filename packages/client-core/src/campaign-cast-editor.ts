@@ -3,7 +3,7 @@ import { createCastCharacterSchema, editCastCharacterSchema, type CastBoundary, 
 
 /** Tracked fields include status and structured appearance; only an existing character's edit may set them. */
 export type CastOverrideValues = Partial<Record<CastTrackedField, string>>;
-export type CastEditorDraft = { name: string; aliases: string[]; profile: CastOverrideValues; pinned: boolean; ignored: boolean };
+export type CastEditorDraft = { name: string; aliases: string[]; profile: CastOverrideValues; pinned: boolean; ignored: boolean; pointOfViewEligible?: boolean };
 export type CastEditorState = {
   characterId: string | null; draft: CastEditorDraft; dirty: boolean; saving: boolean; conflict: boolean; error: string | null;
   authority: { revision: number; boundary: CastBoundary }; loaded: CastDetail | null;

@@ -158,6 +158,30 @@ describe("sectionRequests", () => {
   });
 });
 
+describe("Available as point of view", () => {
+  const story = context({ playMode: "storyteller", startingCharacterCastWrites: true });
+  const tick = (value: boolean): SheetChange => ({ kind: "toggle", key: "pointOfViewEligible", value });
+  it("routes to the cast edit for every origin but the Starting Character, even beside authored-profile fields", () => {
+    expect(sectionRequest(campaignSubject(detail()), [tick(true), change("name", "Mara")], story, "k"))
+      .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, name: "Mara", pointOfViewEligible: true } } });
+    expect(sectionRequests(campaignSubject(seeded()), [change("name", "Mara"), tick(true)], story, "k")).toEqual({ ok: true, requests: [
+      { endpoint: "editAuthoredProfile", body: { ...base, idempotencyKey: "k:authored-profile", name: "Mara" } },
+      { endpoint: "edit", body: { ...base, idempotencyKey: "k:cast", pointOfViewEligible: true } }] });
+  });
+  it("is refused for the Starting Character, in Game mode and under the shared locks", () => {
+    const starting = startingSubject(profile(), detail({ kind: "protagonist", selectedCharacterId: null }));
+    expect(sectionRequests(starting, [tick(false)], story, "k")).toEqual({ ok: false, reason: "The Starting Character is always available as point of view." });
+    expect(sectionRequests(campaignSubject(detail()), [tick(true)], context(), "k")).toMatchObject({ ok: false });
+    expect(sectionRequests(campaignSubject(detail()), [tick(true)], context({ playMode: "storyteller", generationActive: true }), "k")).toEqual({ ok: false, reason: "Finish or resolve the current generation before editing characters." });
+  });
+  it("Undo restores the saved value, false for a row written before the field", () => {
+    expect(sectionUndoOperations(campaignSubject(detail()), [tick(true)], story)).toEqual([{ kind: "toggle", key: "pointOfViewEligible", value: false }]);
+    const eligible = detail(); eligible.character.pointOfViewEligible = true;
+    expect(sectionUndoOperations(campaignSubject(eligible), [tick(false)], story)).toEqual([{ kind: "toggle", key: "pointOfViewEligible", value: true }]);
+    expect(sectionUndoOperations(startingSubject(profile(), detail({ kind: "protagonist", selectedCharacterId: null })), [tick(true)], story)).toEqual([]);
+  });
+});
+
 describe("sectionUndoOperations with a policy context", () => {
   it("respects the policy context", () => {
     const d = detail({ kind: "protagonist", selectedCharacterId: null }), subject = startingSubject(profile(), d);

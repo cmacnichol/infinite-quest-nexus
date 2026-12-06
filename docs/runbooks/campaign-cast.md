@@ -288,7 +288,7 @@ Phase 5 Part 5b of the [character editor redesign](../superpowers/specs/2026-12-
 
 **Seeding.** Only campaign creation copies the world value, and only for Starting Cast Characters. The copied value is the world entry's stored `pointOfViewEligible`, or else the default: `true` for a `playable` or `both` entry and `false` for a `supporting` one. The command is written only when the value is `true`. Discovered and Added Characters start unchecked, including world characters seeded later by review or discovery.
 
-**Client.** The character page shows **Available as point of view** in Identity. Ticking or unticking it saves at once through this PATCH. It is checked and locked for the Starting Character. Game campaigns hide it and keep stored values. A 409 shows the saved value again and offers *Compare latest*.
+**Client.** The character page shows **Available as point of view** in Identity, read-only until the section is opened with **Edit**. It saves with the section through this PATCH, sent only when the value changed; Cancel reverts it and Undo restores the saved value. A Starting Cast Character's Identity save writes its authored-profile fields first, then this PATCH fenced to that write. A 409 keeps the section edit and offers *Compare latest*. It is checked and locked for the Starting Character, also when Cast editing is off. Game campaigns hide it and keep stored values.
 
 **Rollback boundary.** After the first write, roll back only to a binary that has the Phase 2 readers, never an older one. A campaign-creation seed written by an older binary and retried by this one under the same idempotency key gets `cast_idempotency_conflict`: see [Deployment and rollback](deployment.md#character-editor-redesign-point-of-view-writer-rollback-boundary).
 

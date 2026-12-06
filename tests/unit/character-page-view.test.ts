@@ -325,9 +325,16 @@ describe("character page view", () => {
       expect(startingPage.sectionNode("Identity").querySelector("[data-point-of-view]")!.textContent).toContain("Available as point of view");
       expect(checkbox(startingPage.root)!.checked).toBe(true);
       expect(checkbox(startingPage.root)!.disabled).toBe(true);
-      // A row written before the field existed reads false, and can be ticked.
+      // Locked on even inside Identity's Edit, and with no cast record loaded (Cast editing off).
+      startingPage.clickIn("Identity", "Edit");
+      expect(checkbox(startingPage.root)!.checked).toBe(true); expect(checkbox(startingPage.root)!.disabled).toBe(true);
+      const castOff = setup({ ...storyteller, subject: startingSubject(profile(), null) });
+      expect(checkbox(castOff.root)!.checked).toBe(true); expect(checkbox(castOff.root)!.disabled).toBe(true);
+      // A row written before the field existed reads false: read-only outside Edit, editable inside it.
       const older = setup({ ...storyteller, subject: discovered() });
       expect(checkbox(older.root)!.checked).toBe(false);
+      expect(checkbox(older.root)!.disabled).toBe(true);
+      older.clickIn("Identity", "Edit");
       expect(checkbox(older.root)!.disabled).toBe(false);
       expect(checkbox(setup({ ...storyteller, subject: discovered(true) }).root)!.checked).toBe(true);
       // Game campaigns hide it; nothing is written.
@@ -342,25 +349,56 @@ describe("character page view", () => {
       expect(setup({ ...storyteller, subject: discovered() }).root.textContent).not.toMatch(/main character/iu);
     });
 
-    it("ticking it PATCHes pointOfViewEligible with the current expectedCharacterRevision, and a 409 restores the saved value with Compare latest", async () => {
+    it("ticking it in the Identity section saves pointOfViewEligible with the current expectedCharacterRevision, Undo restores it, and a 409 keeps the section edit with Compare latest", async () => {
       const write = vi.fn(async (_request: SheetRequest): Promise<{ subject: CampaignSubject }> => { throw { statusCode: 409, domainCode: "cast_revision_conflict", message: "stale" }; });
       const reload = vi.fn(async () => ({ subject: discovered(false, 4) }));
-      const { root, options, sectionNode, clickIn, Event } = setup({ ...storyteller, subject: discovered(), write, reload });
-      const tick = () => { const box = checkbox(root)!; box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true })); };
-      tick(); await flush();
-      expect(options.checkLock).toHaveBeenCalled();
+      const { root, page, buttons, click, sectionNode, clickIn, Event } = setup({ ...storyteller, subject: discovered(), write, reload });
+      const tick = (value = true) => { const box = checkbox(root)!; box.checked = value; box.dispatchEvent(new Event("change", { bubbles: true })); };
+      // Cancel reverts the tick and sends nothing.
+      clickIn("Identity", "Edit"); tick(); expect(page.dirty()).toBe(true);
+      clickIn("Identity", "Cancel"); click(buttons("Discard changes")[0]); await flush();
+      expect(checkbox(root)!.checked).toBe(false); expect(checkbox(root)!.disabled).toBe(true);
+      expect(write).not.toHaveBeenCalled();
+      // A 409 keeps the section open with the tick and offers Compare latest.
+      clickIn("Identity", "Edit"); tick(); clickIn("Identity", "Save"); await flush();
       expect(write).toHaveBeenCalledOnce();
       expect(write.mock.calls[0]![0]).toMatchObject({ endpoint: "edit", body: { pointOfViewEligible: true, expectedCharacterRevision: 2, expectedCastRevision: 5, expectedBoundary: { turnNumber: 9, timelineRevision: 0 } } });
-      // The refused value goes back to the saved one.
-      expect(checkbox(root)!.checked).toBe(false);
+      expect(Object.keys(write.mock.calls[0]![0].body)).not.toContain("name");
+      expect(checkbox(root)!.checked).toBe(true); expect(buttons("Save")).toHaveLength(1);
       expect(sectionNode("Identity").querySelector('[role="alert"]')!.textContent).toContain("This character changed.");
       clickIn("Identity", "Compare latest"); await flush();
       expect(reload).toHaveBeenCalledOnce();
-      write.mockImplementation(async () => ({ subject: discovered(true, 5) }));
-      tick(); await flush();
-      expect(write.mock.calls.at(-1)![0]).toMatchObject({ endpoint: "edit", body: { pointOfViewEligible: true, expectedCharacterRevision: 4 } });
       expect(checkbox(root)!.checked).toBe(true);
+      expect(sectionNode("Identity").querySelector("[data-point-of-view]")!.textContent).toContain("Latest: not checked");
+      // Saving again is fenced to the latest character.
+      write.mockImplementation(async (request: SheetRequest) => ({ subject: discovered((request.body as { pointOfViewEligible: boolean }).pointOfViewEligible, 5) }));
+      clickIn("Identity", "Save"); await flush();
+      expect(write.mock.calls.at(-1)![0]).toMatchObject({ endpoint: "edit", body: { pointOfViewEligible: true, expectedCharacterRevision: 4 } });
+      expect(buttons("Save")).toHaveLength(0);
+      expect(checkbox(root)!.checked).toBe(true); expect(checkbox(root)!.disabled).toBe(true);
       expect(sectionNode("Identity").textContent).toContain("Saved Available as point of view.");
+      // Undo writes the saved value back.
+      clickIn("Identity", "Undo"); await flush();
+      expect(write.mock.calls.at(-1)![0]).toMatchObject({ endpoint: "edit", body: { pointOfViewEligible: false, expectedCharacterRevision: 5 } });
+      expect(checkbox(root)!.checked).toBe(false);
+      expect(sectionNode("Identity").textContent).toContain("Undone.");
+    });
+
+    it("a Starting Cast Identity save sends name to the authored profile, then the checkbox fenced to that write", async () => {
+      const seededDetail = (revision: number, name: string) => {
+        const d = detail({ kind: "world", worldVersionId: id, entityId: "mira" } as unknown as CastDetail["character"]["origin"], name);
+        d.character.originProfile = { seedEventId: id, worldVersionId: id, entityId: "mira", rosterName: "Mira", rosterAliases: [], legacyCharacterText: "", profile: characterProfileSchema.parse({}), evidence: { kind: "world", worldVersionId: id, sourcePath: "/x" } };
+        d.character.campaignProfile = characterProfileSchema.parse({}); d.authoredHistory = []; d.character.revision = revision; return campaignSubject(d);
+      };
+      const write = vi.fn(async (request: SheetRequest) => ({ subject: seededDetail(request.endpoint === "editAuthoredProfile" ? 3 : 4, "Mira Vane") }));
+      const { clickIn, type, Event, root } = setup({ ...storyteller, subject: seededDetail(2, "Mira"), write });
+      clickIn("Identity", "Edit"); type("name", "Mira Vane");
+      const box = checkbox(root)!; box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true }));
+      clickIn("Identity", "Save"); await flush();
+      expect(write.mock.calls.map(([request]) => request.endpoint)).toEqual(["editAuthoredProfile", "edit"]);
+      expect(write.mock.calls[0]![0].body).toMatchObject({ name: "Mira Vane", expectedCharacterRevision: 2 });
+      expect(write.mock.calls[1]![0].body).toMatchObject({ pointOfViewEligible: true, expectedCharacterRevision: 3 });
+      expect(root.textContent).toContain("Saved Name and Available as point of view.");
     });
   });
 

@@ -1,4 +1,4 @@
-import { CAST_POV_SITUATION_FIELDS, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, castEvidenceOrder, castFieldSchema, castTrackedFieldSchema, observationDecisionRequestSchema, stateEditReplacement,
+import { CAST_POV_SITUATION_FIELDS, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, castEvidenceOrder, castPointOfViewEligible, castFieldSchema, castTrackedFieldSchema, observationDecisionRequestSchema, stateEditReplacement,
   type CampaignCharacterProfile, type CampaignCharacterProfileUpdate, type CastBoundary, type CastDetail, type CastTrackedField,
   type EditAuthoredCastProfile, type EditCastCharacter, type ObservationDecisionRequest } from "@infinite-quest/contracts";
 import { changeCastEditor, createCastEditor, prepareCastSubmission, setCastEditorField } from "../campaign-cast-editor.js";
@@ -6,16 +6,18 @@ import { buildPresetRequest, changePresetField, createPresetDraft, presetField }
 import { CHARACTER_FIELD_DESCRIPTORS, buildProfileUpdate, createProfileDraft, seededCharacterFieldPolicy, setProfileDraftField } from "./profile-fields.js";
 import { activeRetractedIds, type CharacterField } from "./sheet.js";
 import { actionPolicy } from "./action-policy.js";
-import { fieldPolicy, type CharacterPolicyContext, type FieldWriteTarget } from "./field-policy.js";
+import { POINT_OF_VIEW_PATH, fieldPolicy, type CharacterPolicyContext, type FieldWriteTarget } from "./field-policy.js";
 import { campaignOrigin, campaignSubject, startingSubject, type CampaignSubject } from "./subject.js";
 
 /** `restore` returns a Starting Cast Character's authored value: `name` resets name and aliases to the world roster (resetIdentity), `story.goals` restores the authored goals. */
-export type SheetChange = { kind: "field"; path: string; value: string | string[] | null } | { kind: "toggle"; key: "pinned" | "ignored"; value: boolean } | { kind: "restore"; path: "name" | "story.goals" };
+/** `pointOfViewEligible` is *Available as point of view*, a cast-edit field of Identity; pin and ignore are header actions. */
+export type SheetToggleKey = "pinned" | "ignored" | "pointOfViewEligible";
+export type SheetChange = { kind: "field"; path: string; value: string | string[] | null } | { kind: "toggle"; key: SheetToggleKey; value: boolean } | { kind: "restore"; path: "name" | "story.goals" };
 export type SheetRequest = { endpoint: "edit"; body: EditCastCharacter } | { endpoint: "editAuthoredProfile"; body: EditAuthoredCastProfile } | { endpoint: "profile"; body: CampaignCharacterProfileUpdate };
 /** A Starting Character target may carry its cast record: its situation and status are State Edits there, the rest stays on the profile. */
 export type SheetTarget = { kind: "cast"; detail: CastDetail } | { kind: "main"; profile: CampaignCharacterProfile & { revision: number }; detail?: CastDetail | null };
 export type SheetWriteFence = { kind: "cast"; revision: number; characterRevision: number; boundary: CastBoundary } | { kind: "main"; revision: number };
-export type SheetUndo = { kind: "restoreValue"; path: string; value: string | string[] } | { kind: "restoreOverride"; path: CastTrackedField; value: string | null } | { kind: "restoreAuthored"; path: string; value: string | string[] | null } | { kind: "toggle"; key: "pinned" | "ignored"; value: boolean };
+export type SheetUndo = { kind: "restoreValue"; path: string; value: string | string[] } | { kind: "restoreOverride"; path: CastTrackedField; value: string | null } | { kind: "restoreAuthored"; path: string; value: string | string[] | null } | { kind: "toggle"; key: SheetToggleKey; value: boolean };
 
 const INVALID_CHANGE = "This change is not valid for this field.";
 function identityValue(path: string, value: string | string[] | null): string | string[] {
@@ -32,6 +34,7 @@ const SPLIT_SECTION = "Save these fields separately: they are stored in differen
 const TOGGLE_ACTIONS = { pinned: "pin", ignored: "ignore" } as const;
 /** Toggles live on the cast record, so they take its route; fields take the route field policy names. */
 function changeWriteTarget(subject: CampaignSubject, change: SheetChange, startingCharacterCastWrites: boolean): FieldWriteTarget {
+  if (change.kind === "toggle" && change.key === POINT_OF_VIEW_PATH) return fieldPolicy(subject, POINT_OF_VIEW_PATH, { playMode: "storyteller", editing: true, generationActive: false, pointOfViewCharacterId: null, startingCharacterCastWrites }).writeTarget;
   if (change.kind === "toggle") return !subject.detail ? "none" : subject.detail.character.originProfile ? "authored-profile" : "cast-edit";
   if (change.kind === "restore") return subject.origin === "startingCast" ? "authored-profile" : "none";
   return fieldPolicy(subject, change.path, { playMode: "game", editing: true, generationActive: false, pointOfViewCharacterId: null, startingCharacterCastWrites }).writeTarget;
@@ -51,7 +54,7 @@ function profileRequest(subject: CampaignSubject, changes: readonly SheetChange[
 function authoredProfileRequest(detail: CastDetail, changes: readonly SheetChange[], idempotencyKey: string): SheetRequest {
   const draft = createPresetDraft(detail);
   for (const change of changes) {
-    if (change.kind === "toggle") { draft[change.key] = change.value; continue; }
+    if (change.kind === "toggle") { if (change.key === POINT_OF_VIEW_PATH) throw new Error(INVALID_CHANGE); draft[change.key] = change.value; continue; }
     if (change.kind === "restore") {
       if (change.path === "story.goals") changePresetField(draft, change.path, presetField(detail, change.path).original, "restore");
       else for (const path of ["name", "identity.aliases"]) changePresetField(draft, path, presetField(detail, path).original, "reset");
@@ -95,6 +98,10 @@ export type SectionRequests = { ok: true; requests: SheetRequest[] } | { ok: fal
 /** The first reason a change can't be saved under this context, or null. */
 function changeRefusal(subject: CampaignSubject, change: SheetChange, context: CharacterPolicyContext): string | null {
   if (change.kind === "toggle") {
+    if (change.key === "pointOfViewEligible") {
+      const policy = fieldPolicy(subject, POINT_OF_VIEW_PATH, context);
+      return policy.editable ? null : policy.lockedReason ?? "This field can't be edited here.";
+    }
     const action = actionPolicy(subject, TOGGLE_ACTIONS[change.key], context);
     return !action.visible || !action.enabled ? action.reason ?? "This action isn't available for this character." : null;
   }
@@ -184,7 +191,7 @@ export function sheetUndoOperation(before: SheetTarget, change: SheetChange): Sh
   before = routedTarget(before, change);
   if (change.kind === "toggle") {
     if (before.kind !== "cast") throw new Error(INVALID_CHANGE);
-    return { kind: "toggle", key: change.key, value: before.detail.character[change.key] };
+    return { kind: "toggle", key: change.key, value: change.key === POINT_OF_VIEW_PATH ? castPointOfViewEligible(before.detail.character) : before.detail.character[change.key] };
   }
   if (before.kind === "main") return { kind: "restoreValue", path: change.path, value: readValue(before.profile, change.path) };
   const d = before.detail;
@@ -242,6 +249,7 @@ export function clearEditLabel(field: CharacterField, kind: "plain" | "startingC
 export function sheetSavedMessage(change: SheetChange, fieldLabel: string): string {
   if (change.kind !== "toggle") return `Saved ${fieldLabel}.`;
   if (change.key === "pinned") return change.value ? "Pinned." : "Unpinned.";
+  if (change.key === POINT_OF_VIEW_PATH) return `Saved ${fieldLabel}.`;
   return change.value ? "Ignored." : "No longer ignored.";
 }
 /** Character limit the server accepts for a campaign edit (override) of a cast field. */
