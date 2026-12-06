@@ -510,6 +510,8 @@ describe("legacy cast panel", () => {
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
     const toggle = dialog.querySelector<HTMLButtonElement>(".character-page button[aria-controls='cast-story-draft']")!;
     expect(toggle.textContent).toBe("Draft from story"); toggle.click();
+    // The region opens right under the page header, not at the end of the dialog.
+    expect(dialog.querySelector(".character-page > header")?.nextElementSibling?.className).toContain("cast-story-draft");
     dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click();
     await vi.waitFor(() => expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Suggestion: Ferryman"));
     expect(draftPreview).toHaveBeenCalledWith("campaign", MARA, expect.objectContaining({ expectedCastRevision: 1, expectedCharacterRevision: 1, expectedBoundary: boundary }));
@@ -580,7 +582,7 @@ describe("legacy cast panel", () => {
   it("Organize with AI works from the legacy character text alone and sends it with the stats and triggers", async () => {
     const view = { campaignId: "campaign", name: "Iven", profile: characterProfileSchema.parse({}), revision: 4, characterId: "world-iven", storedProfile: null, inheritedFromSnapshot: false,
       legacyCharacterText: "A courier who never opens the letters.", rpgStats: [{ id: "grit", name: "Grit", value: 4, note: "" }], defaultTriggers: [] };
-    const organizeCharacter = vi.fn(async () => ({ candidate: view.profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }));
+    const organizeCharacter = vi.fn(async (_campaign: string, _request: unknown) => ({ candidate: view.profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }));
     const { panel, dialog, click, settle } = setup(api([starting({ name: "Iven" })]), { saveProfile: vi.fn(), organizeCharacter, loadProfile: async () => characterPageProfile(view) });
     await panel.open(); click("Iven"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
@@ -590,6 +592,8 @@ describe("legacy cast panel", () => {
       rpgStats: view.rpgStats, defaultTriggers: [], source: {}, campaignUse: "playable", startingCastDefault: true, alwaysInContext: false } });
     expect(characterProfileOrganizationRequestSchema.safeParse(organizeCharacter.mock.calls[0]![1]).success).toBe(true);
     expect(dialog.textContent).not.toContain("Add notes or story details");
+    // Organize with AI's region sits right under the page header, not at the end of the dialog.
+    expect(dialog.querySelector(".character-page > header")?.nextElementSibling?.className).toContain("cast-organize");
     panel.requestClose();
   });
 

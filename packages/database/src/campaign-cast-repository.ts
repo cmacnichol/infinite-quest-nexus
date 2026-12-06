@@ -1047,7 +1047,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         for (const field of edit.clearOverrides ?? []) commands.push({ kind: "clear_override", characterId, field });
         if (edit.pinned !== undefined) commands.push({ kind: "pin", characterId, value: edit.pinned });
         if (edit.ignored !== undefined) commands.push({ kind: "ignore", characterId, value: edit.ignored });
-        // The Starting Character's true was dropped above: it stores nothing.
+        // The Starting Character's value is never stored: false was refused above, true alone returned the current detail, and a
+        // true sent with situation State Edits is skipped here, so only the State Edits are written.
         if (edit.pointOfViewEligible !== undefined && person.origin.kind !== "protagonist") commands.push({ kind: "set_point_of_view_eligible", characterId, value: edit.pointOfViewEligible });
       } else {
         const create = request as CreateCastCharacter;

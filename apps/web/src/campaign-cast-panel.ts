@@ -587,13 +587,17 @@ export function createLegacyCastPanel(options: {
     /** Re-renders an open Draft from story region, so its controls follow the generation lock. */
     let refreshDraft: (() => void) | null = null;
     /** Draft from story: preview story suggestions for blank fields, then save the chosen ones with their evidence fences. */
-    function renderDraftFromStory(): HTMLButtonElement | null {
+    function renderDraftFromStory(): { action: HTMLButtonElement; region: HTMLElement } | null {
       const shown = subject.detail;
       if (!shown || !characterId || subject.origin === "starting" || !options.api.draftPreview || shown.character.removed || shown.character.mergedIntoCharacterId) return null;
       const region = node("section"); region.className = "cast-story-draft"; region.hidden = true; region.setAttribute("aria-label", "Draft from story");
       const review = createStoryDraftReview(), applied = new Map<string, string>();
       let note = "";
-      const toggle = button("Draft from story", () => { region.hidden = !region.hidden; toggle.setAttribute("aria-expanded", String(!region.hidden)); render(); });
+      const toggle = button("Draft from story", () => {
+        region.hidden = !region.hidden; toggle.setAttribute("aria-expanded", String(!region.hidden)); render();
+        // The region opens under the page header; focus follows it so a narrow screen shows it.
+        if (!region.hidden) { region.tabIndex = -1; region.focus(); }
+      });
       toggle.setAttribute("aria-expanded", "false"); toggle.setAttribute("aria-controls", region.id = "cast-story-draft");
       const valueOf = (path: string) => {
         const detail = subject.detail!, value = subject.origin === "startingCast" ? presetField(detail, path).effective : detail.character.profile[path as CastField];
@@ -641,15 +645,14 @@ export function createLegacyCastPanel(options: {
           }
         } finally { review.reset(); render(); }
       }
-      dialog.append(region);
       refreshDraft = render;
-      return toggle;
+      return { action: toggle, region };
     }
     /** Organize with AI, on the Starting Character's page only; the organized profile is saved through the profile authority. */
-    function renderOrganize(): HTMLButtonElement | null {
+    function renderOrganize(): { action: HTMLButtonElement; region: HTMLElement } | null {
       if (subject.origin !== "starting" || !options.organizeCharacter || !options.saveProfile) return null;
-      const region = node("section"); region.className = "cast-organize"; dialog.append(region);
-      return organizeProfileAction({ host: region, checkLock: readLock,
+      const region = node("section"); region.className = "cast-organize"; region.setAttribute("aria-label", "Organize with AI");
+      const action = organizeProfileAction({ host: region, checkLock: readLock,
         async organize() {
           const loaded = await options.loadProfile(campaign), { name, profile } = loaded.profile;
           if (!canOrganize(profile, loaded.organizer?.legacyCharacterText)) throw new Error("Add notes or story details to this character before organizing it.");
@@ -669,14 +672,16 @@ export function createLegacyCastPanel(options: {
             throw problem?.statusCode === 409 ? new Error("This character changed. Organize again to review the latest profile.") : error;
           }
         } });
+      return { action, region };
     }
-    const draft = renderDraftFromStory(), organize = renderOrganize();
-    const headerActions = [draft, organize].filter((item): item is HTMLButtonElement => item !== null);
+    /** Each header action's region shows right under the page header rather than at the end of the dialog. */
+    const tools = [renderDraftFromStory(), renderOrganize()].filter(item => item !== null);
+    const headerActions = tools.map(item => item.action), headerRegions = tools.map(item => item.region);
     /** The page's lock re-read (Check again, Save) also refreshes Draft from story's controls. */
     const checkPageLock = async () => { const held = await readLock(); refreshDraft?.(); return held; };
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: checkPageLock, onAction,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
-      ...(headerActions.length ? { headerActions } : {}),
+      ...(headerActions.length ? { headerActions, headerRegions } : {}),
       async reload() { refreshes++; subject = await load(); title(subject); return { subject }; },
       ...(retraction ? { retraction } : {}) });
     pushLock = () => { page?.update(subject, pageContext()); refreshDraft?.(); };

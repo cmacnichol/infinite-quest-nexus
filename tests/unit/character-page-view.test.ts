@@ -180,6 +180,42 @@ describe("character page view", () => {
     other.click(other.buttons("Merge")[0]); expect(onAction).toHaveBeenCalledWith("merge");
   });
 
+  it("More actions: Escape closes only the menu and returns to the button, arrows move between items, an outside press closes it", () => {
+    const { root, buttons, click, Event } = setup({ subject: campaignSubject(detail({ kind: "manual" }, "Mira")) });
+    const doc = root.ownerDocument, focused: Element[] = [];
+    const proto = Object.getPrototypeOf(doc.createElement("button")) as { focus(): void };
+    const original = proto.focus;
+    proto.focus = function (this: Element) { focused.push(this); };
+    try {
+      const host = root.parentElement!, reachedHost: string[] = []; host.addEventListener("keydown", event => reachedHost.push((event as KeyboardEvent).key));
+      const key = (target: Element, name: string) => { const event = new Event("keydown", { bubbles: true, cancelable: true }) as Event & { key: string }; Object.defineProperty(event, "key", { value: name }); target.dispatchEvent(event); return event; };
+      const items = () => Array.from(root.querySelectorAll('[role="menuitem"]')) as HTMLElement[];
+      const trigger = () => buttons("More actions")[0]!;
+      click(trigger());
+      expect(trigger().getAttribute("aria-expanded")).toBe("true");
+      // Opening moves focus to the first item; the arrows, Home and End move between items and wrap.
+      expect(focused.at(-1)?.textContent).toBe("Merge");
+      key(items()[0]!, "ArrowDown"); expect(focused.at(-1)?.textContent).toBe("Remove");
+      key(items()[0]!, "ArrowUp"); expect(focused.at(-1)?.textContent).toBe("Ignore");
+      key(items()[1]!, "End"); expect(focused.at(-1)?.textContent).toBe("Ignore");
+      key(items()[3]!, "Home"); expect(focused.at(-1)?.textContent).toBe("Merge");
+      // Escape is handled by the menu: it never bubbles to the host dialog, whose cancel would close the workspace.
+      const escape = key(items()[2]!, "Escape");
+      expect(escape.defaultPrevented).toBe(true);
+      expect(reachedHost).not.toContain("Escape");
+      expect(root.querySelector('[role="menu"]')).toBeNull();
+      expect(trigger().getAttribute("aria-expanded")).toBe("false");
+      expect(focused.at(-1)).toBe(trigger());
+      // A press outside the menu closes it in place; a press inside does not.
+      click(trigger());
+      items()[0]!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      expect(root.querySelector('[role="menu"]')).not.toBeNull();
+      root.querySelector("h1")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      expect(root.querySelector('[role="menu"]')).toBeNull();
+      expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    } finally { proto.focus = original; }
+  });
+
   it("no text matches /main character/iu", () => {
     const { root, clickIn } = setup();
     expect(root.textContent).not.toMatch(/main character/iu);

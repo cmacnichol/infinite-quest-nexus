@@ -51,7 +51,8 @@ export function organizeProfileAction(options: {
   const close = () => { review.replaceChildren(); review.hidden = true; };
 
   function show(result: OrganizeResult): boolean {
-    review.replaceChildren(el("h3", "Proposed changes"));
+    const heading = el("h3", "Proposed changes"); heading.tabIndex = -1;
+    review.replaceChildren(heading);
     for (const { path, label } of WORLD_PROFILE_FIELDS) {
       const proposed = valueAt(result.candidate, path), existing = valueAt(result.current, path);
       if (!hasValue(proposed) && !hasValue(existing)) continue;
@@ -94,7 +95,11 @@ export function organizeProfileAction(options: {
       if (await options.checkLock()) { report(lockMessage()); return; }
       report("Organizing supplied facts into targeted profile fields…");
       const result = await options.organize();
-      if (show(result)) report("Review the evidence-backed proposals before applying them.");
+      if (show(result)) {
+        report("Review the evidence-backed proposals before applying them.");
+        // The review opens under the page header; focus moves to it so a narrow screen shows it.
+        review.querySelector<HTMLElement>("h3")?.focus();
+      }
     } catch (error) { report(error instanceof Error ? error.message : "Could not organize this character."); }
     finally { busyState(false); }
   });

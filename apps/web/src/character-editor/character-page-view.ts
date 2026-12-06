@@ -18,6 +18,8 @@ export type CharacterPageOptions = {
   /** Whether the host can carry out an action at all (for example, the server has no cast lifecycle); policy decides the rest. */
   actionAvailable?(action: CharacterAction): boolean;
   extraIdentity?: HTMLElement; headerActions?: HTMLElement[];
+  /** Host regions opened by header actions (Organize with AI, Draft from story); shown right under the header. */
+  headerRegions?: HTMLElement[];
   /** Loads the latest character for *Compare latest* after a 409; without it the page only reports the conflict. */
   reload?(): Promise<{ subject: CampaignSubject }>;
   /** *This is wrong* on a displayed or conflicting story fact. */
@@ -305,6 +307,33 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   }
   const sectionFor = (path: string): SectionName => groups().find(group => group.fields.some(field => field.path === path))?.name ?? "Story";
 
+  /** More actions is a menu button: it opens on the first item, Escape closes only the menu (never the host dialog) and
+   * returns to the button, the arrow keys, Home and End move between items, and a click outside closes it. */
+  const menuItems = () => Array.from(root.querySelectorAll<HTMLButtonElement>('.character-page-menu [role="menuitem"]')).filter(item => !item.disabled);
+  function setMenu(next: boolean, focus: "first" | "trigger" | null) {
+    menuOpen = next; render();
+    if (next) doc.addEventListener("pointerdown", outsideMenu, true); else doc.removeEventListener("pointerdown", outsideMenu, true);
+    if (focus === "first") menuItems()[0]?.focus();
+    if (focus === "trigger") root.querySelector<HTMLElement>("[data-menu-trigger]")?.focus();
+  }
+  function outsideMenu(event: Event) {
+    const target = event.target as Node | null, menu = root.querySelector(".character-page-menu"), trigger = root.querySelector("[data-menu-trigger]");
+    if (target && (menu?.contains(target) || trigger?.contains(target))) return;
+    // Closed in place rather than re-rendered, so the press that closed it still reaches the control under the pointer.
+    menuOpen = false; doc.removeEventListener("pointerdown", outsideMenu, true);
+    menu?.remove(); trigger?.setAttribute("aria-expanded", "false");
+  }
+  function menuKey(event: KeyboardEvent) {
+    if (!menuOpen) return;
+    const items = menuItems(), index = items.indexOf(event.target as HTMLButtonElement);
+    const move = (to: number) => { event.preventDefault(); items[(to + items.length) % items.length]?.focus(); };
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMenu(false, "trigger"); }
+    else if (event.key === "ArrowDown") move(index + 1);
+    else if (event.key === "ArrowUp") move(index < 0 ? -1 : index - 1);
+    else if (event.key === "Home") move(0);
+    else if (event.key === "End") move(-1);
+  }
+
   function renderHeader(fields: PageField[]): HTMLElement {
     const header = el("header"); header.className = "character-page-header";
     const built = page(), card = headerCard(subject, context, fields.filter(field => field.origin === "conflicted").length);
@@ -326,14 +355,16 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     if (pin.visible && available("pin")) { const toggle = button(character?.pinned ? "Unpin" : "Pin", () => options.onAction("pin"), pending || !pin.enabled); toggle.setAttribute("aria-pressed", String(Boolean(character?.pinned))); if (pin.reason) toggle.title = pin.reason; actions.append(toggle); }
     const overflow = OVERFLOW.filter(available).map(action => actionPolicy(subject, action, ctx)).filter(policy => policy.visible);
     if (overflow.length) {
-      const more = button("More actions", () => { menuOpen = !menuOpen; render(); }, false);
-      more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", String(menuOpen)); actions.append(more);
+      const more = button("More actions", () => setMenu(!menuOpen, menuOpen ? null : "first"), false);
+      more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", String(menuOpen)); more.dataset.menuTrigger = "";
+      more.addEventListener("keydown", menuKey); actions.append(more);
       if (menuOpen) {
-        const menu = el("div"); menu.setAttribute("role", "menu");
+        const menu = el("div"); menu.setAttribute("role", "menu"); menu.className = "character-page-menu"; menu.setAttribute("aria-label", "More actions");
+        menu.addEventListener("keydown", menuKey);
         for (const policy of overflow) {
           const label = policy.action === "ignore" ? (character?.ignored ? "Stop ignoring" : "Ignore") : ACTION_LABELS[policy.action]!;
-          const item = button(label, () => { menuOpen = false; render(); options.onAction(policy.action); }, pending || !policy.enabled);
-          item.setAttribute("role", "menuitem"); if (policy.reason) item.title = policy.reason; menu.append(item);
+          const item = button(label, () => { setMenu(false, null); options.onAction(policy.action); }, pending || !policy.enabled);
+          item.setAttribute("role", "menuitem"); item.tabIndex = -1; if (policy.reason) item.title = policy.reason; menu.append(item);
         }
         actions.append(menu);
       }
@@ -455,6 +486,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     syncDraft(); inputs.clear();
     const all = groups(), container = el("div"); container.className = "character-page";
     container.append(renderHeader(all.flatMap(group => group.fields)));
+    for (const region of options.headerRegions ?? []) { region.classList.add("character-page-header-region"); container.append(region); }
     if (generationLocked) {
       const lock = el("div"); lock.className = "character-page-lock"; lock.setAttribute("role", "status");
       lock.append(el("p", lockReason()), button("Check again", () => { void checkAgain(); }));
@@ -475,6 +507,6 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
       if (notice?.undo && stampOf(next) !== notice.undo.stamp) delete notice.undo;
       render();
     },
-    dispose() { disposed = true; clearTimeout(undoTimer); confirmation?.resolve(true); confirmation = null; root.replaceChildren(); }
+    dispose() { disposed = true; clearTimeout(undoTimer); doc.removeEventListener("pointerdown", outsideMenu, true); confirmation?.resolve(true); confirmation = null; root.replaceChildren(); }
   };
 }

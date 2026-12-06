@@ -855,7 +855,3 @@ dialog.getting-started-dialog { width: min(680px, calc(100vw - 28px)); }
 #activityLogDialog .dialog-actions { margin-top: 12px; }
 #activityLogDialog .mini { margin: 4px 0; }
 #activityLogDialog .activity-log-toolbar { margin: 8px 0; }
-.cast-unsaved-confirm { position: sticky; bottom: 0; z-index: 2; padding: 1rem; border: 1px solid var(--border); border-radius: 12px; background: #101928; box-shadow: 0 8px 30px #000a; }
-.cast-unsaved-confirm button { margin: .25rem; }
-
-.character-field-error { color: var(--danger, #ffa8a8); margin: .25rem 0 .75rem; }

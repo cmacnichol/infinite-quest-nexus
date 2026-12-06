@@ -874,7 +874,9 @@ installClickAwayModalDismissal();
 
 let castContextAvailable = false;
 let castPresetsAvailable = false;
-let castEditingEnabled = false;
+/** Unknown (undefined) until /meta answers; only an explicit false turns Cast editing off here, and otherwise the cast list's
+ * capabilities.castEditing decides, as on the Story page. */
+let castEditingEnabled;
 
 async function loadApplicationMetadata() {
   try {
@@ -7999,7 +8001,7 @@ const campaignCastPanel = createLegacyCastPanel({
   checkLock: async id => campaignCharacterGenerationLocked(await characterApi.generation.syncStatus(id)),
   playMode: () => playModeForTurnControl(campaignTurnControlStyle(selectedCampaign?.turnControlStyle)),
   loadProfile: async id => characterPageProfile(await characterApi.campaigns.getCharacterProfile(id)),
-  castEditing: () => castEditingEnabled,
+  castEditing: () => castEditingEnabled !== false,
   saveProfile: (campaign, update) => characterApi.campaigns.updateCharacterProfile(campaign, update),
   organizeCharacter: (campaign, request) => characterApi.campaigns.organizeCharacter(campaign, request),
   navigateToTurn: async turn => { if (selectedCampaign) window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id) + "?turn=" + encodeURIComponent(turn)); }

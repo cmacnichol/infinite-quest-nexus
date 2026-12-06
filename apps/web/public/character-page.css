@@ -105,3 +105,6 @@
   .character-page-header { padding: .8rem; gap: .5rem .75rem; }
   .character-page-header .character-page-initials { width: 3rem; height: 3rem; font-size: 1rem; }
 }
+
+/* The page feedback line holds no space until it has a message. */
+.cast-dialog .cast-page-feedback:empty { display: none; }

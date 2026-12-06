@@ -337,3 +337,4 @@
   - the **Point of view** badge and the Pin rule follow it;
   - the untick warning for the current Point-of-View Character (D-R23), which cannot be reached while only the Starting Character can be it.
 - **Phase 10:** photos replace the initials avatar when present.
+- **Not yet delivered, no phase assigned:** the page header's current-situation text (§7.3, "current situation as of turn N"). Phase 5's header shows the name, role, badges and "As of turn N", but no situation summary.

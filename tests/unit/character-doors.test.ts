@@ -75,6 +75,16 @@ describe("one Characters workspace: the other doors are closed", () => {
     }
   });
 
+  it("Nexus leaves Cast editing to the cast list until /meta turns it off, as the Story page does", () => {
+    // Unknown until /meta answers; a failed or pending /meta never shows Starting-only mode.
+    expect(nexusScript).toMatch(/^let castEditingEnabled;$/mu);
+    expect(nexusScript.match(/castEditingEnabled = /gu)).toHaveLength(1);
+    expect(nexusScript).toContain("castEditingEnabled = metadata?.capabilities?.castEditing === true;");
+    const option = nexusScript.match(/^ {2}castEditing: (\(\) => [^\n]+),$/mu)![1]!;
+    for (const [value, expected] of [[undefined, true], [true, true], [false, false]] as const)
+      expect([value, Function("castEditingEnabled", `return (${option})();`)(value)]).toEqual([value, expected]);
+  });
+
   it("?character=<id> still opens that character", () => {
     expect(storyScript).toContain('const character = new URLSearchParams(window.location.search).get("character");');
     expect(storyScript).toContain('await castPanel?.open(character, $("btnOpenCast"));');
