@@ -82,15 +82,22 @@ const nameAfter = new RegExp(`^(?:${gap}|${hyphen})${between}\\p{Lu}`, "u");
 /** "Smith-" or "O'" directly before the word. */
 const joinedBefore = /\p{Lu}[\p{L}\p{N}\p{M}]*[-\u2010\u2011'’]$/u;
 
+/** Far longer than any name. Without a limit the two patterns above are quadratic on one long unbroken token. */
+const maximumBefore = 200;
+const textBefore = (text: string, start: number) => text.slice(Math.max(0, start - maximumBefore), start);
+
 /** The occurrence has another name word beside it: a longer name, an initial or an honorific, but not an ordinary sentence opener. */
 function besideCapitalisedWord(text: string, start: number, end: number): boolean {
-  if (nameAfter.test(text.slice(end)) || joinedBefore.test(text.slice(0, start))) return true;
-  const previous = wordBefore.exec(text.slice(0, start));
+  if (nameAfter.test(text.slice(end)) || joinedBefore.test(textBefore(text, start))) return true;
+  const offset = Math.max(0, start - maximumBefore);
+  const previous = wordBefore.exec(textBefore(text, start));
   if (!previous) return false;
+  // A word cut by the limit has lost its first letter, so it counts as a name word.
+  if (offset > 0 && previous.index === 0 && /\S/u.test(text[offset - 1]!)) return true;
   const word = previous[1]!;
   // A full stop ends the sentence unless it follows an honorific or a single initial.
   if (previous[2] && !abbreviatedHonorifics.has(lower(word)) && !/^\p{Lu}$/u.test(word)) return false;
-  return word.split(/[-\u2010\u2011'’]/u).some(capitalised) && !(sentenceInitial(text, previous.index) && sentenceOpeners.has(lower(word)));
+  return word.split(/[-\u2010\u2011'’]/u).some(capitalised) && !(sentenceInitial(text, offset + previous.index) && sentenceOpeners.has(lower(word)));
 }
 
 /** True when the text holds the part in a longer name that is not one of the person's own names ("Elena Vane" for Aldous Vane). */
@@ -98,7 +105,7 @@ export function partInOtherName(text: string, part: string, ownNames: readonly s
   if (!part) return false;
   // "Aldous Vane" inside "Aldous Vane Marsh" is not the person's own name.
   const own = ownNames.filter(name => name.trim()).flatMap(name => [...text.matchAll(wordRegExp(name))].map(match => ({ start: match.index, end: match.index + match[0].length })))
-    .filter(span => !nameAfter.test(text.slice(span.end)) && !joinedBefore.test(text.slice(0, span.start)));
+    .filter(span => !nameAfter.test(text.slice(span.end)) && !joinedBefore.test(textBefore(text, span.start)));
   return [...text.matchAll(wordRegExp(part))].some(match => {
     const start = match.index, end = start + match[0].length;
     return capitalised(match[0]) && besideCapitalisedWord(text, start, end) && !own.some(span => span.start <= start && span.end >= end);

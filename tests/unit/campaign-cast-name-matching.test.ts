@@ -88,6 +88,23 @@ describe("campaign cast name matching", () => {
     expect(partInOtherName("Smith-Vane entered.", "Vane", ["Aldous Vane", "Smith-Vane"])).toBe(false);
     expect(partInOtherName("Dr. Aldous Vane entered.", "Vane", ["Aldous Vane"])).toBe(false);
   });
+  it("stays fast on a long unbroken token and still sees the words beside a part far into the text", () => {
+    const started = performance.now();
+    for (const token of ["a".repeat(60_000), "A".repeat(60_000)]) {
+      expect(partStandsAlone(`${token}, Vane nodded.`, "Vane")).toBe(true);
+      // The start of a cut word is unknown, so it counts as a name word.
+      expect(partStandsAlone(`${token} Vane nodded.`, "Vane")).toBe(false);
+      expect(partInOtherName(`${token} Vane nodded.`, "Vane", ["Aldous Vane"])).toBe(true);
+    }
+    expect(performance.now() - started).toBeLessThan(1000);
+    const filler = "The rain went on over the empty square. ".repeat(50);
+    for (const name of ["Elena Vane", "Maximiliana-Theodora Vane", "Elena “the Fox of the Northern Harbour” de la Vane", `${"E".padEnd(190, "a")} Vane`]) {
+      expect(partInOtherName(`${filler}${name} nodded.`, "Vane", ["Aldous Vane"]), name).toBe(true);
+    }
+    expect(partStandsAlone(`${filler}Then Vane nodded.`, "Vane")).toBe(true);
+    // The limit falls exactly on a word start: that word is whole.
+    expect(partStandsAlone(`She saw ${"a".repeat(199)} Vane nod.`, "Vane")).toBe(true);
+  });
   it("blocks only the exact phrase", () => {
     expect(isBlockedByNonCharacterRule("The Manager", ["manager"], [])).toBe(true);
     expect(isBlockedByNonCharacterRule("the manager's daughter", ["manager"], [])).toBe(false);
