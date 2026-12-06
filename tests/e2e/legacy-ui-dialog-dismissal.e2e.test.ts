@@ -195,7 +195,7 @@ test("busy world save cannot be dismissed", async ({ page }) => {
   expect(writes).toContain("POST /worlds");
 });
 
-test("campaign character Save keeps its immediate server-authoritative meaning while busy", async ({ page }) => {
+test("Starting Character section Save keeps its immediate server-authoritative meaning while busy", async ({ page }) => {
   const fixtureCampaign = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });
   const path = `/api/v1/campaigns/${fixtureCampaign.campaignId}/character-profile`;
   const instrumentation = await installLegacyUiFixture(page, fixtureCampaign, { delays: { [`PUT ${path}`]: 1000 }, manualDelayReleaseTimeoutMs: 10000 });
@@ -203,22 +203,23 @@ test("campaign character Save keeps its immediate server-authoritative meaning w
   await page.locator(`#campaignList [data-campaign-id="${fixtureCampaign.campaignId}"]`).click();
   await expect(page.locator("#campaignTitle")).toHaveValue("Fixture Campaign 1");
   await page.locator("#editCampaignCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeVisible();
-  await page.locator("#characterName").fill("Synthetic campaign character");
-  await page.locator("#characterRole").fill("Synthetic role");
+  // Cast editing is off in this fixture, so the Characters workspace opens on the Starting Character page.
+  const dialog = page.locator("#campaignCastDialog");
+  await expect(dialog.locator(".character-page h1")).toHaveText("The Observer");
+  const story = dialog.locator('.character-page-section[data-section="Identity"]');
+  await story.getByRole("button", { name: "Edit", exact: true }).click();
+  await story.getByLabel("Role", { exact: true }).fill("Synthetic role");
   const saveRequest = page.waitForRequest(request => request.method() === "PUT" && new URL(request.url()).pathname === path);
-  await page.keyboard.press("Escape");
-  const dialog = page.locator("#characterDialog");
-  await expect(dialog.getByText("You have unsaved changes.")).toHaveCount(1);
-  await expect(dialog.getByRole("button", { name: "Keep editing" })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Discard changes" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await story.getByRole("button", { name: "Save", exact: true }).click();
   await saveRequest;
+  // Leaving waits for the write in flight; nothing asks to discard what is already being saved.
   await page.keyboard.press("Escape");
-  await expect(page.locator("#characterDialog")).toBeVisible();
-  await expect(page.locator("#discardChangesDialog")).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Discard changes" })).toHaveCount(0);
   instrumentation.releaseDelayedRoute();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(story.getByRole("status")).toContainText("Saved Role.");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   expect(instrumentation.writes.filter(write => write.path === path)).toHaveLength(1);
 });
 
