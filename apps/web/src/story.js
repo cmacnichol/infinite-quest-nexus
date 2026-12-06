@@ -38,7 +38,7 @@ import {
 import { handleStoryEscape } from "./story-keyboard.js";
 import { bindLegacyTabGroup } from "./legacy-tabs.js";
 import { createCharacterProfileForm, createCampaignMainController } from "./character-editor/campaign-main-form.js";
-import { createLegacyCastPanel } from "./campaign-cast-panel.js";
+import { characterPageProfile, createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { createStoryStreamRenderer } from "./story-stream-renderer.js";
 import {
   createChoiceDraftSelection,
@@ -76,7 +76,8 @@ import {
   reconcileStoryAcceptedSceneReplacement,
   DEFAULT_READER_PREFERENCES,
   normalizeReaderPreferences,
-  campaignHidesGameData
+  campaignHidesGameData,
+  playModeForTurnControl
 } from "@infinite-quest/client-core";
 
 "use strict";
@@ -151,15 +152,18 @@ const apiClient = composition.api;
 const illustrationApi = composition.illustrations;
 const readerHistoryApi = composition.readerHistory;
 const readerPositionStore = composition.readerPositions;
+// Unknown until the server metadata arrives; until then the roster opens as before.
+let castEditingAvailable = true;
 const castPanel = composition.cast ? createLegacyCastPanel({ api: composition.cast,
   campaignId: () => state.campaignId, generationActive: () => characterProfileGenerationLocked(),
   checkLock: async campaign => {
     const status = await apiClient.generation.syncStatus(campaign);
     return Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable");
   },
-  getProfile: (campaign) => apiClient.campaigns.getCharacterProfile(campaign),
+  playMode: () => playModeForTurnControl(campaignTurnControlStyle()),
+  loadProfile: async (campaign) => characterPageProfile(await apiClient.campaigns.getCharacterProfile(campaign)),
+  castEditing: () => castEditingAvailable,
   saveProfile: (campaign, update) => apiClient.campaigns.updateCharacterProfile(campaign, update),
-  openProtagonist: (onClose) => { void openEditCharacterProfile(onClose); },
   navigateToTurn: async (turn) => { await ensureCompleteTurnHistory(); navigateToTurn(turn); }
 }) : null;
 // ── DOM Helpers ────────────────────────────────────────────────
@@ -6786,6 +6790,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Start
   apiClient.meta.get()
     .then(metadata => {
+      castEditingAvailable = metadata?.capabilities?.castEditing === true;
       const application = metadata?.application;
       if (!application?.version) return;
       const versionLabel = `Nexus v${application.version}`;

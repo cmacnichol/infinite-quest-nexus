@@ -3,7 +3,7 @@ import { MAX_PLAYABLE_CHARACTERS, playableCharacterSchema } from "@infinite-ques
 import { renderPlayModeSelect } from "./play-mode-select.js";
 import { openCastSuggestions } from "./character-editor/suggest-cast.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "./character-editor/world-roster-lists.js";
-import { createLegacyCastPanel } from "./campaign-cast-panel.js";
+import { characterPageProfile, createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { mountMainCharacterWorkspace } from "./character-editor/main-workspace.js";
 import { createWorldFormSession } from "./character-editor/world-form-session.js";
 import { duplicateNameMessage, mountWorldCharacterEditor, worldEditorSectionForPath } from "./character-editor/world-character-editor.js";
@@ -39,6 +39,7 @@ import {
   PLAY_MODE_LOCKED_NOTE,
   CHARACTER_TRACKING_DEFAULT_LABEL,
   trackingSettingView,
+  playModeForTurnControl,
 } from "@infinite-quest/client-core";
 import { bindEditDialogDismissal, requestEditDismissal } from "./legacy-edit-session.js";
 import { createLegacySectionLoader } from "./legacy-section-loader.js";
@@ -889,6 +890,7 @@ installClickAwayModalDismissal();
 let castContextAvailable = false;
 let castPresetsAvailable = false;
 let castRosterAvailable = false;
+let castEditingEnabled = false;
 
 async function loadApplicationMetadata() {
   try {
@@ -908,6 +910,7 @@ async function loadApplicationMetadata() {
       elements.nexusVersion.classList.remove("hidden");
     }
     castRosterAvailable = Boolean(metadata?.capabilities && Object.hasOwn(metadata.capabilities, "castEditing"));
+    castEditingEnabled = metadata?.capabilities?.castEditing === true;
     castContextAvailable = metadata?.capabilities?.castContext === true;
     castPresetsAvailable = metadata?.capabilities?.castPresets === true;
     elements.worldCharacterPresetsUnavailable.hidden = castPresetsAvailable;
@@ -8214,12 +8217,10 @@ const campaignCastPanel = createLegacyCastPanel({
   api: campaignCastApi, campaignPage: true, campaignId: () => selectedCampaign?.id ?? null,
   generationActive: () => false,
   checkLock: async id => campaignCharacterGenerationLocked(await characterApi.generation.syncStatus(id)),
-  getProfile: id => characterApi.campaigns.getCharacterProfile(id),
+  playMode: () => playModeForTurnControl(campaignTurnControlStyle(selectedCampaign?.turnControlStyle)),
+  loadProfile: async id => characterPageProfile(await characterApi.campaigns.getCharacterProfile(id)),
+  castEditing: () => castEditingEnabled,
   saveProfile: (campaign, update) => characterApi.campaigns.updateCharacterProfile(campaign, update),
-  openProtagonist: afterClose => {
-    elements.characterDialog.addEventListener("close", () => afterClose?.(elements.characterDialog.returnValue === "saved"), { once: true });
-    void openCampaignCharacterDialog();
-  },
   navigateToTurn: async turn => { if (selectedCampaign) window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id) + "?turn=" + encodeURIComponent(turn)); }
 });
 elements.editCampaignCharacter.addEventListener("click", () => {
