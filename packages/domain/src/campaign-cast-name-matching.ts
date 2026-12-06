@@ -79,7 +79,8 @@ export function matchPartialName(form: string, cast: readonly NamedIdentity[], w
 // What may join two words of one name: spaces or one line break (a blank line separates), a hyphen, lowercase particles, a quoted nickname.
 const gap = "(?:[^\\S\\r\\n]+|[^\\S\\r\\n]*(?:\\r\\n|\\r|\\n)[^\\S\\r\\n]*)";
 const hyphen = "[-\\u2010\\u2011]";
-const between = `(?:(?:von|van|de|del|della|der|den|di|da|du|la|le|bin|ibn|al)(?:${gap}|${hyphen})|["“‘'][^"“”‘’.,!?;:\\r\\n]{1,40}["”’']${gap})*`;
+// In a nickname, a ' before a letter is an apostrophe and any other closes it. One reading per text keeps long runs of quoted words fast.
+const between = `(?:(?:von|van|de|del|della|der|den|di|da|du|la|le|bin|ibn|al)(?:${gap}|${hyphen})|["“‘'](?:[^"'“”‘’.,!?;:\\r\\n]|'(?=\\p{L})){1,40}["”’']${gap})*`;
 const wordBefore = new RegExp(`(\\p{L}[\\p{L}\\p{N}\\p{M}'’\\u2010\\u2011-]*)(?:(\\.)${gap}?|${gap})${between}$`, "u");
 const nameAfter = new RegExp(`^(?:${gap}|${hyphen})${between}\\p{Lu}`, "u");
 /** "Smith-" or "O'" directly before the word. */
@@ -88,15 +89,25 @@ const joinedBefore = /\p{Lu}[\p{L}\p{N}\p{M}]*[-\u2010\u2011'’]$/u;
 /** Far longer than any name. Without a limit the two patterns above are quadratic on one long unbroken token. */
 const maximumBefore = 200;
 const textBefore = (text: string, start: number) => text.slice(Math.max(0, start - maximumBefore), start);
+const tokenCharacters = "[\\p{L}\\p{N}\\p{M}'’\\u2010\\u2011-]";
+const tokenCharacter = new RegExp(tokenCharacters, "u");
+const onlyJoining = new RegExp(`^${gap}?${between}$`, "u");
+const onlyJoinedToken = new RegExp(`^${tokenCharacters}*[-\\u2010\\u2011'’]$`, "u");
+
+/** The word is joined to a capitalised word before it. When the limit hides the start of what joins them, that counts too. */
+function joinedToWordBefore(text: string, start: number): boolean {
+  const before = textBefore(text, start), offset = start - maximumBefore;
+  return joinedBefore.test(before) || offset > 0 && (onlyJoining.test(before) || onlyJoinedToken.test(before) && tokenCharacter.test(text[offset - 1]!));
+}
 
 /** The occurrence has another name word beside it: a longer name, an initial or an honorific, but not an ordinary sentence opener. */
 function besideCapitalisedWord(text: string, start: number, end: number): boolean {
-  if (nameAfter.test(text.slice(end)) || joinedBefore.test(textBefore(text, start))) return true;
-  const offset = Math.max(0, start - maximumBefore);
-  const previous = wordBefore.exec(textBefore(text, start));
+  if (nameAfter.test(text.slice(end)) || joinedToWordBefore(text, start)) return true;
+  const offset = Math.max(0, start - maximumBefore), before = textBefore(text, start);
+  const previous = wordBefore.exec(before);
   if (!previous) return false;
   // A word cut by the limit has lost its first letter, so it counts as a name word.
-  if (offset > 0 && previous.index === 0 && /\S/u.test(text[offset - 1]!)) return true;
+  if (offset > 0 && /^[\p{N}\p{M}'’\u2010\u2011-]*$/u.test(before.slice(0, previous.index)) && /\S/u.test(text[offset - 1]!)) return true;
   const word = previous[1]!;
   // A full stop ends the sentence unless it follows an honorific or a single initial.
   if (previous[2] && !abbreviatedHonorifics.has(lower(word)) && !/^\p{Lu}$/u.test(word)) return false;
@@ -108,7 +119,7 @@ export function partInOtherName(text: string, part: string, ownNames: readonly s
   if (!part) return false;
   // "Aldous Vane" inside "Aldous Vane Marsh" is not the person's own name.
   const own = ownNames.filter(name => name.trim()).flatMap(name => [...text.matchAll(wordRegExp(name))].map(match => ({ start: match.index, end: match.index + match[0].length })))
-    .filter(span => !nameAfter.test(text.slice(span.end)) && !joinedBefore.test(textBefore(text, span.start)));
+    .filter(span => !nameAfter.test(text.slice(span.end)) && !joinedToWordBefore(text, span.start));
   return [...text.matchAll(wordRegExp(part))].some(match => {
     const start = match.index, end = start + match[0].length;
     return capitalised(match[0]) && besideCapitalisedWord(text, start, end) && !own.some(span => span.start <= start && span.end >= end);

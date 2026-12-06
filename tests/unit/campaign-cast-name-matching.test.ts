@@ -20,7 +20,6 @@ describe("campaign cast name matching", () => {
     expect(matchPartialName("Vane", [...cast, { characterId: C, names: ["Elena Smith-Vane"] }], []).kind).toBe("ambiguous");
     expect(matchPartialName("Vane", cast, [{ entityId: "w1", names: ["Vane's Rest"] }]).kind).toBe("ambiguous");
     expect(matchPartialName("Venn", [...cast, { characterId: C, names: ["Mara the Venn"] }], [])).toEqual({ kind: "ambiguous", characterIds: [B, C] });
-    expect(matchPartialName("Venn", [...cast, { characterId: C, names: ["Mara the Venn"] }], [])).toEqual({ kind: "ambiguous", characterIds: [B, C] });
   });
   it.each([["The Grey Man", []], ["Captain Aldous Vane", ["Aldous", "Vane"]], ["Smith", []], ["Will Hunter", ["Will", "Hunter"]]])("nameParts(%s)", (name, parts) => expect(nameParts(name)).toEqual(parts));
   it("drops short, lower-case and role-noun parts", () => {
@@ -89,14 +88,13 @@ describe("campaign cast name matching", () => {
     expect(partInOtherName("Dr. Aldous Vane entered.", "Vane", ["Aldous Vane"])).toBe(false);
   });
   it("stays fast on a long unbroken token and still sees the words beside a part far into the text", () => {
-    const started = performance.now();
-    for (const token of ["a".repeat(60_000), "A".repeat(60_000)]) {
+    // Linear work takes milliseconds here; quadratic work takes many minutes, so only that can reach the timeout.
+    for (const token of ["a".repeat(600_000), "A".repeat(600_000)]) {
       expect(partStandsAlone(`${token}, Vane nodded.`, "Vane")).toBe(true);
       // The start of a cut word is unknown, so it counts as a name word.
       expect(partStandsAlone(`${token} Vane nodded.`, "Vane")).toBe(false);
       expect(partInOtherName(`${token} Vane nodded.`, "Vane", ["Aldous Vane"])).toBe(true);
     }
-    expect(performance.now() - started).toBeLessThan(1000);
     const filler = "The rain went on over the empty square. ".repeat(50);
     for (const name of ["Elena Vane", "Maximiliana-Theodora Vane", "Elena “the Fox of the Northern Harbour” de la Vane", `${"E".padEnd(190, "a")} Vane`]) {
       expect(partInOtherName(`${filler}${name} nodded.`, "Vane", ["Aldous Vane"]), name).toBe(true);
@@ -104,7 +102,28 @@ describe("campaign cast name matching", () => {
     expect(partStandsAlone(`${filler}Then Vane nodded.`, "Vane")).toBe(true);
     // The limit falls exactly on a word start: that word is whole.
     expect(partStandsAlone(`She saw ${"a".repeat(199)} Vane nod.`, "Vane")).toBe(true);
+  }, 60_000);
+  it("treats a part as beside a name word when the limit hides what stands before it", () => {
+    for (const before of [`Elena${" ".repeat(200)}`, `Elena${" ".repeat(5_000)}`, `Elena${" ".repeat(150)}
+${" ".repeat(150)}`, `Elena ${"de la ".repeat(60)}`,
+      `E${"a".repeat(250)}-`, `E${"a".repeat(250)}‑`, `Elena-${"a".repeat(198)} `, `Elena-${"a".repeat(250)}-`]) {
+      const text = `She saw ${before}Vane nod.`;
+      expect(partStandsAlone(text, "Vane"), before.slice(0, 20)).toBe(false);
+      expect(partInOtherName(text, "Vane", ["Aldous Vane"]), before.slice(0, 20)).toBe(true);
+    }
+    expect(partInOtherName(`She saw J${"e".repeat(250)}-Aldous Vane nod.`, "Vane", ["Aldous Vane"])).toBe(true);
+    // Whole words, a sentence end or a blank line inside the limit still separate.
+    for (const before of [`She saw ${"a".repeat(199)}-`, `She saw Elena.${" ".repeat(150)}`, `She saw Elena${" ".repeat(250)}
+
+`]) expect(partStandsAlone(`${before}Vane nod.`, "Vane"), before.slice(0, 20)).toBe(true);
   });
+  it("stays fast on a long run of quoted words beside a part", () => {
+    for (const run of ["'a' ", "' ' ", "'a 'b' ", "“a' 'a” "]) {
+      expect(partStandsAlone(`Then Vane ${run.repeat(2_000)}- nodded.`, "Vane"), run).toBe(true);
+      partStandsAlone(`He saw ${run.repeat(2_000)}-Vane nod.`, "Vane");
+    }
+    expect(partStandsAlone("Elena “the King's Fox” Vane nodded.", "Vane")).toBe(false);
+  }, 60_000);
   it("blocks only the exact phrase", () => {
     expect(isBlockedByNonCharacterRule("The Manager", ["manager"], [])).toBe(true);
     expect(isBlockedByNonCharacterRule("the manager's daughter", ["manager"], [])).toBe(false);

@@ -12,8 +12,9 @@ export const commonWordNames = new Set(["hope", "grace", "faith", "joy", "will",
   "forest", "brook", "glen", "dale", "cliff", "gale", "blaze", "ember", "raven", "wolf", "fox", "bear", "hawk", "crow", "wren"]);
 
 export function sentenceInitial(text: string, start: number): boolean {
-  const before = text.slice(0, start).replace(/[\s"'“‘«([—–-]+$/u, "");
-  return before === "" || /[.!?…:]$/u.test(before);
+  let end = start;
+  while (end > 0 && /[\s"'“‘«([—–-]/u.test(text[end - 1]!)) end--;
+  return end === 0 || /[.!?…:]/u.test(text[end - 1]!);
 }
 
 /** Every stored spelling. The search is case-sensitive, so spellings that differ only in case all count. */

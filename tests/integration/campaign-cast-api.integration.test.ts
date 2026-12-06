@@ -16,6 +16,7 @@ import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 import { branchCampaign, updateCampaign } from "../helpers/memory-aware-services.js";
 import { applyCastBoundaryChange } from "../../packages/database/src/campaign-cast-lifecycle.js";
+import { exportCampaignCast } from "../../packages/database/src/campaign-cast-portability.js";
 import { createApiCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
 import { loadCampaignArchiveExportSnapshot } from "../../packages/database/src/campaign-archive-export-repository.js";
 import { campaignArchivePayloads } from "../../services/runtime/src/campaign-archive-export-composition.js";
@@ -558,6 +559,11 @@ integration("campaign cast editing API", () => {
         try {
           const page = await f.feed();
           expect((await undo(f, page, page.matches[0]!)).statusCode).toBe(200);
+          // Older readers of formats 2 and 3 do not know a receipt whose character is removed.
+          const cast = (await withTransaction(pool, client => exportCampaignCast(client, f.scope)))!;
+          expect(cast.formatVersion).toBeGreaterThanOrEqual(4);
+          expect(cast.events.at(-1)!.commands[0]).toMatchObject({ command: { kind: "detach", eventId: page.matches[0]!.eventId } });
+          expect(cast.events.at(-1)).toMatchObject({ receipt: { result: { character: { id, removed: true } } } });
           const payload = JSON.parse(JSON.stringify(campaignArchivePayloads(await loadCampaignArchiveExportSnapshot(pool, ownerUserId, f.campaignId))));
           const worldId = (await pool.query("SELECT world_id FROM world_versions WHERE id=$1", [f.version])).rows[0].world_id;
           const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
@@ -607,8 +613,8 @@ integration("campaign cast editing API", () => {
       } finally { await f.app.close(); await stranger.close(); await off.close(); }
     });
 
-    it("reads a page and a character with the same number of queries whatever the number of matches", async () => {
-      const f = await story(["Aldous Vane nods. Aldous Vane waits. Aldous Vane leaves. Aldous Vane sighs."]);
+    it("adds no query per match or source turn to the cast projection", async () => {
+      const f = await story(["Aldous Vane nods.", "Aldous Vane waits. Aldous Vane leaves.", "Aldous Vane sighs.", "Aldous Vane returns."]);
       const client = await pool.connect();
       try {
         const aldous = await f.create("Aldous Vane");
@@ -619,10 +625,12 @@ integration("campaign cast editing API", () => {
         const both = async () => [await queries(() => repository.matches(f.scope, { limit: 20 })), await queries(() => repository.detail(f.scope, aldous.id))];
         await f.automatic(aldous.id, 1, ["Aldous Vane nods."]);
         const one = await both();
-        await f.automatic(aldous.id, 1, ["Aldous Vane waits.", "Aldous Vane leaves."]);
-        await f.automatic(aldous.id, 1, ["Aldous Vane sighs."]);
-        expect(await both()).toEqual(one);
-        expect((await f.feed()).matches).toHaveLength(3);
+        await f.automatic(aldous.id, 2, ["Aldous Vane waits.", "Aldous Vane leaves."]);
+        await f.automatic(aldous.id, 3, ["Aldous Vane sighs."]);
+        await f.automatic(aldous.id, 4, ["Aldous Vane returns."]);
+        // A projection reads each cited turn once; a character page projects twice. The feed itself adds nothing for three more turns.
+        expect(await both()).toEqual([one[0]! + 3, one[1]! + 6]);
+        expect(turnsOf(await f.feed())).toEqual([4, 3, 2, 1]);
       } finally { client.release(); await f.app.close(); }
     });
   });

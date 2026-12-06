@@ -6,12 +6,13 @@ import { join, resolve } from "node:path";
 import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createInstanceSettingsRepository, readSettingsRevision } from "../../packages/database/src/instance-settings-repository.js";
-import { createSeedPolicy, exportSettingsSeed } from "../../services/runtime/src/settings-operator.js";
+import { createSeedPolicy, exportSettingsSeed, runInstanceSettingsCommand } from "../../services/runtime/src/settings-operator.js";
 import { createSettingsActivationGuard } from "../../services/runtime/src/settings-activation.js";
 import { initializeLocalSingleUserSettings } from "../../services/runtime/src/local-single-user-settings.js";
 import { loadActiveRuntimeSettings, loadDeploymentSettingsPolicy, projectRuntimeSettings, settingsDigest } from "../../services/runtime/src/instance-settings.js";
 import { exportRollback } from "../../services/runtime/src/settings-rollback.js";
 import { createInstanceSettingsHttpComposition } from "../../services/api/src/instance-settings-composition.js";
+import { localAutoMatchDefault } from "../../packages/domain/src/instance-settings.js";
 import { bootstrap } from "../helpers/instance-settings-runtime.js";
 let pool: DatabasePool;
 beforeAll(async () => { pool = createDatabasePool(process.env.TEST_DATABASE_URL!); await migrateDatabase(pool, resolve("database/migrations")); }, 60000);
@@ -66,11 +67,20 @@ describe("automatic matching on an installation seeded with it off", () => {
         const repository = createInstanceSettingsRepository(database, { activationGuard: createSettingsActivationGuard(policy, { implicitLocal: true }) });
         const state = await repository.read();
         await repository.activate({ expectedActiveRevision: state.activeRevision, expectedRequestedRevision: state.requestedRevision!, expectedEpoch: state.activationEpoch, policyDigest: settingsDigest(policy), maintenanceReference: "auto-match-test", actor });
+      },
+      /** The operator command, with the ports its CLI builds. */
+      proposeRollback: async (revision: string) => {
+        const upgradeAutoMatch = localAutoMatchDefault(config), output: unknown[] = [];
+        const repository = createInstanceSettingsRepository(database, { upgradeAutoMatch, legacyLifecycleEnabled: config.castLifecycleEnabled });
+        await runInstanceSettingsCommand(["propose-rollback", "--expected-requested", (await repository.read()).requestedRevision!, "--revision", revision], { config, policy, repository,
+          actor: { userId: actor.userId, cliReference: "auto-match-test" }, readJson: async () => null, status: async () => null, output: value => output.push(value),
+          readRevision: value => readSettingsRevision(database, value, config.castLifecycleEnabled, upgradeAutoMatch) });
+        expect(output).toEqual([{ status: "ok", command: "propose-rollback" }]);
       } };
   }
   const stored = async (database: DatabasePool) => (await database.query("SELECT revision::text,snapshot->'castAutoMatchEnabled' AS value,policy_digest FROM instance_settings_revisions ORDER BY revision")).rows;
   const changedKeys = async (database: DatabasePool, revision: string) =>
-    (await database.query("SELECT changed_keys FROM instance_settings_events WHERE revision=$1 AND kind='proposal'", [revision])).rows[0].changed_keys;
+    (await database.query("SELECT changed_keys FROM instance_settings_events WHERE revision=$1 AND kind IN ('proposal','rollback')", [revision])).rows[0].changed_keys;
 
   it("reads as on after the upgrade and rewrites nothing", () => withSeededInstallation(async database => {
     const before = await stored(database);
@@ -109,9 +119,25 @@ describe("automatic matching on an installation seeded with it off", () => {
     await restarted.save({ logLevel: "debug" });
     await restarted.activate();
     expect((await start(database, upgraded)).autoMatch).toBe(false);
-    // An operator rollback to the untouched seed restores the value that seed was running with.
+  }));
+
+  it("turns on again when an operator rolls back to a revision from before the panel turned it off", () => withSeededInstallation(async database => {
+    const app = await start(database, upgraded);
+    await app.save({ castAutoMatchEnabled: false });
+    await app.activate();
+    const off = await start(database, upgraded);
+    expect(off.autoMatch).toBe(false);
+    // The seed stored false, but after the upgrade it ran, and therefore reads, as the environment's value.
+    expect((await stored(database))[0].value).toBe(false);
     expect((await readSettingsRevision(database, "1", false, true)).castAutoMatchEnabled).toBe(true);
-    expect((await readSettingsRevision(database, "3", false, true)).castAutoMatchEnabled).toBe(false);
+    expect((await readSettingsRevision(database, "2", false, true)).castAutoMatchEnabled).toBe(false);
+    await off.proposeRollback("1");
+    expect(await changedKeys(database, "3")).toEqual(["castAutoMatchEnabled"]);
+    expect((await start(database, upgraded)).autoMatch).toBe(false);
+    await off.activate();
+    expect((await start(database, upgraded)).autoMatch).toBe(true);
+    // The rollback saved "on", so the environment no longer turns it off.
+    expect((await start(database, environmentOff)).autoMatch).toBe(true);
   }));
 
   it("stays on after another setting is saved, until the environment says false", () => withSeededInstallation(async database => {
