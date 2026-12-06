@@ -63,7 +63,7 @@ describe("answering a review group", () => {
     const result = await answerReviewGroup(h.context, group(...items), sameAs, start);
     expect(h.calls.map(({ id, input }) => ({ id, input }))).toEqual([5, 6, 7].map((revision, index) => ({ id: items[index]!.id, input: {
       action: "attach", characterId: dana, expectedCastRevision: revision, expectedBoundary: boundary, expectedReviewRevision: 2, idempotencyKey: `key-${index + 1}` } })));
-    expect(result).toMatchObject({ fence: { revision: 8, boundary, reviewRevision: 2 }, character: { id: dana, revision: 8 }, undo: null, note: null, stopped: false });
+    expect(result).toMatchObject({ fence: { revision: 8, boundary, reviewRevision: 2 }, character: { id: dana, revision: 8 }, undo: null, note: null, refused: 0, stopped: false });
   });
 
   it("new_character creates once and attaches the rest", async () => {
@@ -71,6 +71,21 @@ describe("answering a review group", () => {
     const result = await answerReviewGroup(h.context, group(item("Brannoc"), item("Brannoc"), item("Brannoc")), { kind: "new_character" }, start);
     expect(h.calls.map(({ input }) => [input.action, input.characterId, input.expectedCastRevision])).toEqual([["create", undefined, 5], ["attach", created, 6], ["attach", created, 7]]);
     expect(result).toMatchObject({ character: { id: created, revision: 8 }, undo: null, stopped: false });
+  });
+
+  it("goes on after an item the server refuses, so the next one creates", async () => {
+    const items = [item("Brannoc"), item("Brannoc"), item("Brannoc")];
+    const h = harness({ fail: call => call.id === items[0]!.id ? refusal(422, "cast_invalid_request") : null });
+    const result = await answerReviewGroup(h.context, group(...items), { kind: "new_character" }, start);
+    expect(h.calls.map(({ input }) => [input.action, input.characterId, input.expectedCastRevision])).toEqual([["create", undefined, 5], ["create", undefined, 5], ["attach", created, 6]]);
+    expect(result).toEqual({ fence: { revision: 7, boundary, reviewRevision: 2 }, character: { id: created, revision: 7 }, undo: null, refused: 1, stopped: false,
+      note: "“Brannoc” could not be saved from this passage and is still in review." });
+  });
+
+  it("reports a group whose every item is refused, once per distinct name", async () => {
+    const h = harness({ fail: () => refusal(422, "cast_invalid_request") });
+    expect(await answerReviewGroup(h.context, group(item("Dana"), item("dana"), item("Dana Reyes")), sameAs, start)).toEqual({ fence: start, character: null, undo: null, refused: 3, stopped: false,
+      note: "“Dana” could not be saved from this passage and is still in review. “Dana Reyes” could not be saved from this passage and is still in review." });
   });
 
   it("a retry after a lost response repeats the same idempotency keys", async () => {
@@ -90,7 +105,7 @@ describe("answering a review group", () => {
     expect(h.calls.map(call => call.phrase ?? call.id ?? call.method)).toEqual(["list", "The manager", "the clerk", ...items.map(entry => entry.id)]);
     expect(h.calls.slice(3).map(({ input }) => [input.action, input.expectedCastRevision, input.expectedReviewRevision, input.sourceHash]))
       .toEqual([2, 3, 4, 5].map(review => ["dismiss_identity", 5, review, sourceHash]));
-    expect(result).toEqual({ fence: { revision: 5, boundary, reviewRevision: 6 }, character: null, note: null, stopped: false,
+    expect(result).toEqual({ fence: { revision: 5, boundary, reviewRevision: 6 }, character: null, note: null, refused: 0, stopped: false,
       undo: { rules: ["The manager", "the clerk"], restore: items.map((entry, index) => ({ candidateId: entry.id, decisionId: uuid(503 + index), sourceHash })) } });
   });
 
@@ -129,7 +144,7 @@ describe("answering a review group", () => {
     expect(await answerReviewGroup(h.context, group(item("Dana"), item("Dana")), sameAs, start)).toMatchObject({ fence: { revision: 6 }, stopped: true });
     expect(h.calls).toHaveLength(1);
     const none = harness({ writesAllowed: 0 });
-    expect(await answerReviewGroup(none.context, group(item("the clerk")), { kind: "dismiss" }, start)).toEqual({ fence: start, character: null, undo: null, note: null, stopped: true });
+    expect(await answerReviewGroup(none.context, group(item("the clerk")), { kind: "dismiss" }, start)).toEqual({ fence: start, character: null, undo: null, note: null, refused: 0, stopped: true });
     expect(none.calls).toEqual([]);
   });
 
@@ -157,6 +172,16 @@ describe("accepting every suggestion", () => {
   it("collects the notes of refused rules", async () => {
     const h = harness({ fail: call => call.method === "add" ? refusal(422, "cast_invalid_request") : null });
     expect((await acceptAllSuggestions(h.context, groups(item("the clerk", "not_a_character")), start, () => {})).notes).toEqual(["No rule was saved for “the clerk”. The item was dismissed."]);
+  });
+
+  it("goes on past a group with a refused item and does not count it", async () => {
+    const refused = item("Bea", "new_character"), progress: number[][] = [];
+    const h = harness({ fail: call => call.id === refused.id ? refusal(422, "cast_invalid_request") : null });
+    expect(await acceptAllSuggestions(h.context, groups(item("Ada", "new_character"), refused, item("Bea", "new_character"), item("Cleo", "new_character")), start, (done, total) => progress.push([done, total])))
+      .toEqual({ accepted: 2, total: 3, fence: { revision: 8, boundary, reviewRevision: 2 }, stopped: false, error: null,
+        notes: ["“Bea” could not be saved from this passage and is still in review."] });
+    expect(h.calls.map(({ input }) => input.expectedCastRevision)).toEqual([5, 6, 6, 7]);
+    expect(progress).toEqual([[0, 3], [1, 3], [2, 3], [3, 3]]);
   });
 
   it("acceptAllSuggestions stops at the first error", async () => {

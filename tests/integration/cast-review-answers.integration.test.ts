@@ -75,6 +75,43 @@ describe("answering review groups on the real cast", () => {
     expect(await api.nonCharacterRules.list(f.campaignId)).toEqual({ rules: ["the manager"] });
   });
 
+  it("saves the groups after an item the server refuses", async () => {
+    // A passage with "if" never proves a person, whoever answers.
+    const f = await fixture(["The bell rings if Corin arrives.", "Brannoc waits."]), refused = await f.add("Corin", 1);
+    await f.add("Brannoc", 2);
+    const { groups, fence } = await f.review();
+    groups.sort((a, b) => Number(b.names[0] === "Corin") - Number(a.names[0] === "Corin"));
+    expect(groups.map(group => [group.names[0], group.suggested?.kind])).toEqual([["Corin", "new_character"], ["Brannoc", "new_character"]]);
+
+    expect(await acceptAllSuggestions(f.context, groups, fence, () => {})).toMatchObject({ accepted: 1, total: 2, stopped: false, error: null,
+      notes: ["“Corin” could not be saved from this passage and is still in review."] });
+
+    const after = await f.review();
+    expect(after.ids).toEqual([refused]);
+    expect(after.people.map(person => person.name)).toContain("Brannoc");
+    expect(after.people.map(person => person.name)).not.toContain("Corin");
+  });
+
+  it("finishes a new character after a lost response without creating it twice", async () => {
+    const f = await fixture(["Brannoc waits.", "Brannoc leaves."]), keys = new Map<string, string>();
+    await f.add("Brannoc", 1); await f.add("Brannoc", 2);
+    const { groups, fence } = await f.review();
+    let writes = 0;
+    const context: ReviewAnswerContext = { ...f.context,
+      key(operation, payload) { const text = JSON.stringify([operation, payload]), key = keys.get(text) ?? randomUUID(); keys.set(text, key); return key; },
+      api: { ...api, async resolveCandidate(...input) {
+        const saved = await api.resolveCandidate(...input);
+        if (++writes === 2) throw new Error("The response was lost.");
+        return saved;
+      } } };
+    await expect(answerReviewGroup(context, groups[0]!, { kind: "new_character" }, fence)).rejects.toThrow("The response was lost.");
+    expect(await answerReviewGroup(context, groups[0]!, { kind: "new_character" }, fence)).toMatchObject({ character: { name: "Brannoc" }, refused: 0, stopped: false });
+
+    const after = await f.review();
+    expect(after.ids).toEqual([]);
+    expect(after.people.filter(person => person.name === "Brannoc")).toHaveLength(1);
+  });
+
   it("undoes Not a character, for an item a second scan repeated too", async () => {
     const f = await fixture(["The clerk waits."]), ids = [await f.add("The clerk", 1), await f.add("The clerk", 1)].sort();
     const { groups, fence } = await f.review();
