@@ -5,13 +5,13 @@ export type CastMention = { characterId: string; paragraphId: string; quote: str
 const generic = /^(?:guard|captain|doctor|merchant|king|queen|stranger|soldier|innkeeper|keeper|sir|lady|lord)$/iu;
 const word = /[\p{L}\p{N}\p{M}_]/u;
 /** Single-word names that are also ordinary words; a capital at sentence start proves nothing. */
-const commonWordNames = new Set(["hope", "grace", "faith", "joy", "will", "may", "june", "april", "august", "rose", "lily", "ivy",
+export const commonWordNames = new Set(["hope", "grace", "faith", "joy", "will", "may", "june", "april", "august", "rose", "lily", "ivy",
   "iris", "dawn", "summer", "autumn", "winter", "sky", "storm", "rain", "river", "stone", "ash", "hunter", "mark", "bill", "frank",
   "rich", "sunny", "pat", "sue", "art", "jack", "drew", "chase", "wade", "lance", "miles", "max", "victor", "amber", "ruby", "pearl",
   "olive", "honey", "star", "mercy", "patience", "prudence", "charity", "constance", "earnest", "noble", "young", "rowan", "reed",
   "forest", "brook", "glen", "dale", "cliff", "gale", "blaze", "ember", "raven", "wolf", "fox", "bear", "hawk", "crow", "wren"]);
 
-function sentenceInitial(text: string, start: number): boolean {
+export function sentenceInitial(text: string, start: number): boolean {
   const before = text.slice(0, start).replace(/[\s"'“‘«([—–-]+$/u, "");
   return before === "" || /[.!?…:]$/u.test(before);
 }
