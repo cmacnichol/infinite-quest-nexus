@@ -536,6 +536,7 @@ describe("durable cast discovery", () => {
       expectedCastRevision: page.revision, expectedBoundary: page.boundary, idempotencyKey: "attach-rollback" });
     const detail = (await editor.candidates(f.scope, { view: "review" })).candidates.find(item => item.id === original.id)!.details![0]!;
     expect(detail).toMatchObject({ allowedActions: ["dismiss"], acceptDisabledReason: "source_not_eligible" });
+    expect((await editor.workspaceRead!(f.scope)).status.counts.details).toBe(1);
     const dismissed = await editor.resolveDetail!(f.scope, original.id, { action: "dismiss", expectedCastRevision: saved.revision,
       expectedBoundary: saved.boundary, expectedCharacterRevision: saved.character.revision, sourceHash: detail.sourceHash,
       observationIndex: 0, idempotencyKey: "dismiss-seeded-rollback" });
@@ -1248,7 +1249,7 @@ describe("durable cast discovery", () => {
     const second = await editor.candidates(f.scope, { view: "matches", limit: 1, cursor: first.nextCursor! });
     expect(second.candidates.map(person => person.id)).toEqual([ids[2]]);
     expect(second.nextCursor).toBeNull();
-    expect((await editor.candidates(f.scope, {})).candidates).toHaveLength(3);
+    expect((await editor.candidates(f.scope, {})).candidates).toHaveLength(2);
     const inbox = await editor.workspaceRead!(f.scope, true);
     expect(inbox.status.counts.identities).toBe(2);
     expect(inbox.reviewIds).not.toContain(created.character.id);

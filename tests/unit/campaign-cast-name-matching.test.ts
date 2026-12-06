@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBlockedByNonCharacterRule, isGenericPersonPhrase, isPronounForm, isTeachableForm, matchedForm, matchPartialName, nameParts, partInOtherName, partStandsAlone }
+import { isBlockedByNonCharacterRule, isGenericPersonPhrase, isPronounForm, isTeachableForm, matchedForm, matchPartialName, nameParts, partInOtherName, partStandsAlone, suggestCastIdentity }
   from "../../packages/domain/src/campaign-cast-name-matching.js";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -122,5 +122,53 @@ describe("campaign cast name matching", () => {
     expect(matchedForm("She nodded.", ["Aldous Vane"])).toBe("Aldous Vane");
     expect(matchedForm("Aldous Vane nodded.", ["Aldous Vane"])).toBe("Aldous Vane");
     expect(matchedForm("Aldous\nVane nodded.", ["Aldous Vane"])).toBe("Aldous Vane");
+  });
+});
+
+describe("cast identity suggestions", () => {
+  const person = (characterId: string, name: string, changes: { aliases?: string[]; learnedAliases?: string[]; ignored?: boolean; removed?: boolean } = {}) =>
+    ({ characterId, names: [name, ...changes.aliases ?? []], learnedAliases: changes.learnedAliases ?? [], ignored: changes.ignored ?? false, removed: changes.removed ?? false });
+  const suggest = (form: string, people: ReturnType<typeof person>[], changes: { proposed?: string; world?: { entityId: string; names: string[]; characterId?: string }[] } = {}) =>
+    suggestCastIdentity({ form, proposedCharacterId: changes.proposed ?? null, cast: people, world: changes.world ?? [] });
+  const aldous = person(A, "Aldous Vane", { learnedAliases: ["your father"] }), mara = person(B, "Mara Venn"), elena = person(C, "Elena Vane");
+
+  it("ranks an exact name, a Learned alias, the proposed character, then a name part", () => {
+    expect(suggest("Mara Venn", [aldous, mara], { proposed: A })).toEqual({ answer: "same_as",
+      targets: [{ characterId: B, reason: "exact_name" }, { characterId: A, reason: "proposed" }] });
+    expect(suggest("your father", [aldous, mara], { proposed: B })).toEqual({ answer: "same_as",
+      targets: [{ characterId: A, reason: "learned_alias" }, { characterId: B, reason: "proposed" }] });
+    expect(suggest("Vane", [aldous, mara])).toEqual({ answer: "same_as", targets: [{ characterId: A, reason: "name_part" }] });
+    expect(suggest("the manager", [aldous, mara], { proposed: A })).toEqual({ answer: "same_as", targets: [{ characterId: A, reason: "proposed" }] });
+    expect(suggest("He", [aldous, mara], { proposed: A }).answer).toBe("same_as");
+    // An alias the author wrote counts as a name even after it was also taught.
+    expect(suggest("the fox", [person(A, "Aldous Vane", { aliases: ["the fox"], learnedAliases: ["the fox"] })]).targets).toEqual([{ characterId: A, reason: "exact_name" }]);
+  });
+  it("offers every namesake without choosing one", () => {
+    expect(suggest("Mara", [person(B, "Mara"), person(A, "Mara")], { proposed: B })).toEqual({ answer: null,
+      targets: [{ characterId: A, reason: "exact_name" }, { characterId: B, reason: "exact_name" }] });
+    expect(suggest("Vane", [elena, aldous])).toEqual({ answer: null,
+      targets: [{ characterId: A, reason: "name_part" }, { characterId: C, reason: "name_part" }] });
+    expect(suggest("Mara", [A.replaceAll("a", "d"), C, B, A].map(id => person(id, "Mara"))).targets.map(target => target.characterId)).toEqual([A, B, C]);
+  });
+  it("does not choose when someone else shares the name", () => {
+    expect(suggest("Vane", [aldous], { world: [{ entityId: "w1", names: ["Corin Vane"] }] })).toEqual({ answer: null, targets: [{ characterId: A, reason: "name_part" }] });
+    expect(suggest("Vane", [aldous], { proposed: A, world: [{ entityId: "w1", names: ["Corin Vane"] }] })).toEqual({ answer: null, targets: [{ characterId: A, reason: "proposed" }] });
+    expect(suggest("Vane", [aldous, elena], { proposed: A }).answer).toBeNull();
+    expect(suggest("Venn", [aldous, mara], { proposed: A }).answer).toBeNull();
+    expect(suggest("Mara Venn", [mara], { world: [{ entityId: "w1", names: ["Mara Venn"] }] }).answer).toBeNull();
+    expect(suggest("Mara Venn", [mara], { world: [{ entityId: "w1", names: ["Mara Venn"], characterId: B }] }).answer).toBe("same_as");
+  });
+  it("never targets an ignored or removed character, and never doubles one", () => {
+    for (const state of [{ ignored: true }, { removed: true }]) {
+      expect(suggest("Mara", [person(A, "Mara", state)])).toEqual({ answer: null, targets: [] });
+      expect(suggest("Mara", [person(A, "Mara", state), person(B, "Mara")])).toEqual({ answer: null, targets: [{ characterId: B, reason: "exact_name" }] });
+      expect(suggest("Vane", [aldous, person(C, "Elena Vane", state)])).toEqual({ answer: null, targets: [{ characterId: A, reason: "name_part" }] });
+    }
+  });
+  it("answers forms that match nobody", () => {
+    expect(suggest("the manager", [aldous, mara])).toEqual({ answer: "not_a_character", targets: [] });
+    expect(suggest("Corin", [aldous, mara])).toEqual({ answer: "new_character", targets: [] });
+    expect(suggest("He", [aldous, mara])).toEqual({ answer: null, targets: [] });
+    expect(suggest("the captain", [aldous], { world: [{ entityId: "w1", names: ["The Captain"] }] })).toEqual({ answer: "new_character", targets: [] });
   });
 });

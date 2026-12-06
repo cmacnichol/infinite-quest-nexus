@@ -88,8 +88,16 @@ export const PROFILE_EDIT_PROPOSAL_REASON = "profile_edit_proposal";
 export function authoredPathForCastField(field: CastField): CastAuthoredPath {
   return (field === "appearance.description" ? "appearance.otherVisualDetails" : field) as CastAuthoredPath;
 }
+/** Who an unresolved identity probably is, best target first. `answer` is null when only the user can tell, so accepting every suggestion never settles an ambiguity. */
+export const castIdentitySuggestionSchema = z.object({
+  answer: z.enum(["same_as", "new_character", "not_a_character"]).nullable(),
+  targets: z.array(z.object({ characterId: z.uuid(), reason: z.enum(["exact_name", "learned_alias", "proposed", "name_part"]) }).strict()).max(3)
+}).strict();
+export type CastIdentitySuggestion = z.infer<typeof castIdentitySuggestionSchema>;
 export const castPendingCandidateSchema = z.object({ id: z.uuid(), reason: z.string().min(1).max(100), proposal: castPersistedCandidateSchema,
   resolvedCharacterId: z.uuid().optional(), suggestedCharacterId: z.uuid().optional(),
+  /** Unresolved identities in the `review` view only. */
+  suggestion: castIdentitySuggestionSchema.optional(),
   reviewRevision: z.number().int().nonnegative().optional(),
   reviewDetails: z.array(z.object({ observationIndex: z.number().int().min(0).max(19), observation: castPersistedCandidateSchema.shape.observations.element }).strict()).max(20).optional(),
   details: z.array(z.object({ observationIndex: z.number().int().min(0).max(19), field: castTrackedFieldSchema,
@@ -100,7 +108,9 @@ export const castPendingCandidateSchema = z.object({ id: z.uuid(), reason: z.str
     profileRevision: z.number().int().nonnegative().optional() }).strict()).optional(),
   source: z.object({ turnId: z.uuid(), turnNumber: z.number().int().positive(), narrationRevision: z.number().int().nonnegative(), sourceHash: z.string().regex(/^[a-f0-9]{64}$/u).optional() }).strict() }).strict();
 export const castCandidateListSchema = z.object({ revision: z.number().int().nonnegative(), boundary: castBoundarySchema,
-  candidates: z.array(castPendingCandidateSchema).max(50), nextCursor: z.uuid().nullable() }).strict();
+  candidates: z.array(castPendingCandidateSchema).max(50), nextCursor: z.uuid().nullable(),
+  /** Every actionable item in the campaign, whatever the view or page. `details` counts observations. */
+  counts: z.object({ identities: z.number().int().nonnegative(), details: z.number().int().nonnegative() }).strict().optional() }).strict();
 export const resolveCastCandidateSchema = z.discriminatedUnion("action", [
   z.object({ ...castWriteBase, expectedReviewRevision: z.number().int().nonnegative().optional(), action: z.literal("attach"), characterId: z.uuid() }).strict(),
   z.object({ ...castWriteBase, expectedReviewRevision: z.number().int().nonnegative().optional(), action: z.literal("create") }).strict()

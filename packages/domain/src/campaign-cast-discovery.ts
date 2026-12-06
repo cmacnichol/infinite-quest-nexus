@@ -136,6 +136,12 @@ function contains(text: string, term: string) {
   const escaped = normalizeEntityTerm(term).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, "u").test(normalizeEntityTerm(text));
 }
+/** True when the candidate uses one of these names, as its name or an alias, and its identity evidence holds it. */
+export function castCandidateHasName(candidate: Pick<CastDiscoveryCandidate, "name" | "aliases" | "identityEvidence">, names: readonly string[]): boolean {
+  const identityText = candidate.identityEvidence.map((evidence) => evidence.quote).join("\n");
+  const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
+  return names.some((name) => terms.includes(normalizeEntityTerm(name)) && contains(identityText, name));
+}
 function directlyAttributes(text: string, names: string[], value: string) {
   const escape = (term: string) => normalizeEntityTerm(term).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   // Automatically publish only an extractive subject/predicate/value statement.
@@ -315,8 +321,8 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     if (citations.some((evidence) => !paragraphs.get(evidence.paragraphId)?.includes(evidence.quote))) { reject("quote_not_in_source"); continue; }
     const identityText = candidate.identityEvidence.map((evidence) => evidence.quote).join("\n");
     const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
-    const matches = knownCharacters.filter((person) => [person.name, ...person.aliases, ...historicalNamesOf(person.id)].some((alias) => terms.includes(normalizeEntityTerm(alias)) && contains(identityText, alias)));
-    const worldMatches = (input.worldCharacters ?? []).filter((person) => [person.name, ...person.aliases].some((alias) => terms.includes(normalizeEntityTerm(alias)) && contains(identityText, alias)));
+    const matches = knownCharacters.filter((person) => castCandidateHasName(candidate, [person.name, ...person.aliases, ...historicalNamesOf(person.id)]));
+    const worldMatches = (input.worldCharacters ?? []).filter((person) => castCandidateHasName(candidate, [person.name, ...person.aliases]));
     const unmatched = !candidate.existingCharacterId && matches.length === 0 && worldMatches.length === 0;
     // Both rejections come before the holds below, so a blocked or generic phrase never reaches review.
     if (unmatched && isBlockedByNonCharacterRule(candidate.name, nonCharacterRules, knownNames)) { reject("non_character_rule"); continue; }

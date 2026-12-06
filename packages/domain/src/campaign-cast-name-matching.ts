@@ -1,8 +1,11 @@
+import type { CastIdentitySuggestion } from "../../contracts/src/campaign-cast-discovery.js";
 import { normalizeNonCharacterPhrase } from "../../contracts/src/campaign-character-settings.js";
 import { commonWordNames, sentenceInitial } from "./campaign-cast-mentions.js";
 import { normalizeEntityTerm } from "./entity-references.js";
 
 export type NamedIdentity = { characterId: string; names: string[] };
+/** `names` are the character's own names; `learnedAliases` are the forms confirmed matches taught. A form in both is a name. */
+export type SuggestibleIdentity = NamedIdentity & { learnedAliases?: readonly string[]; ignored: boolean; removed: boolean };
 export type WorldName = { entityId: string; names: string[]; characterId?: string };
 export type PartialNameMatch = { kind: "none" } | { kind: "unique"; characterId: string } | { kind: "ambiguous"; characterIds: string[] };
 
@@ -162,6 +165,33 @@ export function isTeachableForm(form: string, characterId: string, cast: readonl
   const taken = (names: readonly string[]) => names.some(name => normalizeEntityTerm(name) === key);
   return !cast.some(identity => identity.characterId !== characterId && taken(identity.names))
     && !world.some(entity => entity.characterId !== characterId && taken(entity.names));
+}
+
+const suggestionRank = { exact_name: 0, learned_alias: 1, proposed: 2, name_part: 3 } as const satisfies Record<CastIdentitySuggestion["targets"][number]["reason"], number>;
+
+/**
+ * Who a form under review probably is. Ignored and removed characters are never targets, but with world names they still
+ * make a name ambiguous, and an ambiguous form gets no answer.
+ */
+export function suggestCastIdentity(input: { form: string; proposedCharacterId: string | null; cast: readonly SuggestibleIdentity[]; world: readonly WorldName[] }): CastIdentitySuggestion {
+  const key = normalizeEntityTerm(input.form), named = (names: readonly string[] = []) => names.some(name => normalizeEntityTerm(name) === key);
+  const part = matchPartialName(input.form, input.cast.map(({ characterId, names, learnedAliases = [] }) => ({ characterId, names: [...names, ...learnedAliases] })), input.world);
+  const partOf = part.kind === "unique" ? [part.characterId] : part.kind === "ambiguous" ? part.characterIds : [];
+  const matches = input.cast.flatMap(({ characterId, names, learnedAliases, ignored, removed }) => {
+    const reason = named(names) ? "exact_name" as const : named(learnedAliases) ? "learned_alias" as const
+      : characterId === input.proposedCharacterId ? "proposed" as const : partOf.includes(characterId) ? "name_part" as const : null;
+    return reason ? [{ characterId, reason, eligible: !ignored && !removed }] : [];
+  }).sort((a, b) => suggestionRank[a.reason] - suggestionRank[b.reason] || (a.characterId < b.characterId ? -1 : 1));
+  const targets = matches.filter(match => match.eligible).slice(0, 3).map(({ characterId, reason }) => ({ characterId, reason }));
+  const [best, next] = matches;
+  if (!best) {
+    const worldName = input.world.some(entity => named(entity.names));
+    return { answer: isPronounForm(input.form) ? null : !worldName && isGenericPersonPhrase(input.form) ? "not_a_character" : "new_character", targets };
+  }
+  const worldNamesake = input.world.some(entity => entity.characterId !== best.characterId && named(entity.names));
+  // A full name or taught form outweighs a shared name part; the proposed character does not.
+  const sharedPart = suggestionRank[best.reason] >= suggestionRank.proposed && (part.kind === "ambiguous" || partOf.some(id => id !== best.characterId));
+  return { answer: best.eligible && next?.reason !== best.reason && !worldNamesake && !sharedPart ? "same_as" : null, targets };
 }
 
 /** True when the text holds the form as whole words, in any case. */

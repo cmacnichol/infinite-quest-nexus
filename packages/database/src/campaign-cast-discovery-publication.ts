@@ -1,5 +1,5 @@
 import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
-import { castEffectiveAliases, type CastCharacter, type CastEvidence, type CastScope } from "../../contracts/src/campaign-cast.js";
+import { castEffectiveAliases, type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
 import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
 import type { AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
@@ -32,9 +32,9 @@ export function compactCastDiscoveryCharacters(cast: CastCharacter[]) {
   return { characters, historicalNames, identityHints: castDiscoveryCharacterHints(cast.filter(person => !person.mergedIntoCharacterId)), seedActivations };
 }
 
-/** Capture once per chunk, before the first physical extraction attempt. */
-export async function captureCastDiscoveryIdentities(client: DatabaseClient, scope: CastScope): Promise<CastDiscoveryIdentitySnapshot> {
-  const cast = await initializeCastWithClient(client, scope);
+/** Capture once per chunk, before the first physical extraction attempt. A caller that already has the cast passes it, and nothing is written. */
+export async function captureCastDiscoveryIdentities(client: DatabaseClient, scope: CastScope, snapshot?: CastSnapshot): Promise<CastDiscoveryIdentitySnapshot> {
+  const cast = snapshot ?? await initializeCastWithClient(client, scope);
   const world = (await client.query(`SELECT c.world_version_id,c.selected_character_id,c.selected_character_world_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id
     WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
   const origins = cast.characters.flatMap(person => [

@@ -16,10 +16,8 @@ import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata
 import { castContextFictionFieldSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, POINT_OF_VIEW_SITUATION_VERSION, pointOfViewSituationSchema, type CastGenerationSnapshot, type PointOfViewSituation } from "../../contracts/src/campaign-cast-context.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { characterMatchingSettingSchema, characterTrackingSettingSchema, effectiveCharacterTrackingLevel, resolveCharacterMatching, resolveCharacterTracking, type CharacterMatchingSetting, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
-import { createCastReviewDecisionRepository, readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
-import { currentCastReviewCandidates } from "./campaign-cast-current-review.js";
-import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
-import { isProfileEditProposalDetail } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { createCastReviewDecisionRepository } from "./campaign-cast-review-decision-repository.js";
+import { countCastReviewItems, readCastReviewItems } from "./campaign-cast-review-read.js";
 import { readCastPhotos } from "./campaign-cast-photo-repository.js";
 import { createCastCandidateRepository } from "./campaign-cast-candidate-repository.js";
 import { z } from "zod";
@@ -1642,7 +1640,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
         const fingerprint = await readFingerprint();
         const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
-        const tracking = await readCastDiscoveryStatus(client, scope, options.discoveryEnabled === true);
+        const projected = await snapshotProjection(client, scope, campaign, state, boundary);
+        const reviewItems = await readCastReviewItems(client, scope, projected.snapshot);
+        const tracking = await readCastDiscoveryStatus(client, scope, options.discoveryEnabled === true, projected.snapshot, reviewItems);
         const gap = tracking.firstGap;
         const recoveryJob = gap?.jobId ? (await client.query(`SELECT j.scan_id,s.status AS scan_status FROM campaign_cast_discovery_jobs j
           LEFT JOIN campaign_cast_scans s ON s.id=j.scan_id AND s.campaign_id=j.campaign_id AND s.owner_user_id=j.owner_user_id
@@ -1651,43 +1651,18 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           : gap.status !== "failed" || !recoveryJob ? "none" as const : recoveryJob.scan_id ? "scan" as const : "forward" as const,
           turnNumber: gap.turnNumber, jobId: gap.jobId, scanId: recoveryJob?.scan_id ?? null, scanStatus: recoveryJob?.scan_status ?? null } : undefined;
         const enrollment = (await client.query("SELECT capability FROM campaign_story_memory_enrollments WHERE campaign_id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
-        const projected = await snapshotProjection(client, scope, campaign, state, boundary);
-        const rows = (await client.query(`SELECT p.source,p.proposal,p.resolution_receipt,p.detail_decisions,
-          ARRAY(SELECT (pending.item->>'index')::integer FROM (${pendingCastDetailSql}) pending) AS pending_indexes FROM campaign_cast_discovery_candidates p
-          JOIN effective_turn_narrations n ON n.turn_id=(p.source->>'turnId')::uuid AND n.campaign_id=p.campaign_id AND n.owner_user_id=p.owner_user_id
-          WHERE p.campaign_id=$1 AND p.owner_user_id=$2 AND p.status='pending'
-            AND (p.source->>'timelineRevision')::integer=$3 AND n.turn_number=(p.source->>'turnNumber')::integer AND n.turn_number<=$4
-            AND n.correction_revision=(p.source->>'narrationRevision')::integer
-            AND encode(digest(n.effective_narration,'sha256'),'hex')=p.source->>'sourceHash'`,
-        [scope.campaignId, scope.ownerUserId, boundary.timelineRevision, boundary.turnNumber])).rows;
         const reviewIds = new Set<string>(), conflictIds = new Set<string>();
         const attentionCounts: Record<string, { review: number; conflict: number }> = {};
         const addAttention = (id: string, review: number, conflict = 0) => {
           const count = attentionCounts[id] ??= { review: 0, conflict: 0 };
           count.review += review; count.conflict += conflict;
         };
-        let identities = 0, details = 0, conflicts = 0;
-        const byId = new Map(projected.snapshot.characters.map(person => [person.id, person]));
-        const activeReview = await readActiveReviewDismissals(client, scope, projected.snapshot.characters);
-        for (const row of rows) {
-          if (!row.resolution_receipt && isReviewDismissed(activeReview, row.source, { kind: "identity", proposal: row.proposal })) continue;
-          let id = row.resolution_receipt?.result?.character?.id ?? row.proposal?.existingCharacterId;
-          let person = byId.get(id);
-          while (person?.mergedIntoCharacterId) { id = person.mergedIntoCharacterId; person = byId.get(id); }
-          if (person?.removed) continue;
-          const pendingIndexes = row.pending_indexes.filter((index: number) => !isReviewDismissed(activeReview, row.source, { kind: "detail", proposal: row.proposal, observation: row.proposal.observations[index] }) && (isProfileEditProposalDetail(row.resolution_receipt, index) || !isSeededFixedCandidateHidden(
-            person?.campaignProfile && characterProfileSchema.parse(person.campaignProfile), row.proposal.observations[index].field)));
-          // Count the same actionable identity proposals that the review list returns.
-          if (!row.resolution_receipt && person?.ignored) continue;
-          if (id && (!row.resolution_receipt || pendingIndexes.length) && projected.snapshot.characters.some(person => person.id === id)) {
-            reviewIds.add(id);
-            addAttention(id, row.resolution_receipt ? pendingIndexes.length : 1);
-          }
-          if (!row.resolution_receipt) identities++;
-          else {
-            details += pendingIndexes.length;
-          }
+        for (const item of reviewItems) {
+          if (!item.characterId) continue;
+          reviewIds.add(item.characterId);
+          addAttention(item.characterId, item.kind === "identity" ? 1 : item.pendingIndexes.length);
         }
+        let conflicts = 0;
         const decisionCounts = (await client.query(`SELECT
           LEAST(10000,count(*) FILTER (WHERE p.resolution_receipt IS NOT NULL))::integer AS identities,
           LEAST(10000,COALESCE(sum((SELECT count(*) FROM jsonb_array_elements(p.detail_decisions) d WHERE d->'result'->>'disposition' IN ('confirm','accept'))),0))::integer AS confirmed,
@@ -1722,7 +1697,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           revision: state.revision, boundary, capabilities: { editing: options.editingEnabled === true,
             discovery: options.discoveryEnabled === true, autoMatch: options.castAutoMatchEnabled === true && options.discoveryEnabled === true && options.editingEnabled === true, backfill: options.backfillEnabled === true,
             context }, narratorState, contextDisabledReason: context ? null : "Story Memory or character context is unavailable.",
-          counts: { identities, details, conflicts }, reviewDecisions: decisionCounts, changeToken: sha256(fingerprint), tracking, characterTracking,
+          counts: { ...countCastReviewItems(reviewItems), conflicts }, reviewDecisions: decisionCounts, changeToken: sha256(fingerprint), tracking, characterTracking,
           characterMatching: resolveCharacterMatching(options.castAutoMatchEnabled === true, matchingSetting), recovery } };
         statusCache.delete(cacheKey);
         statusCache.set(cacheKey, { fingerprint, value });
@@ -1806,7 +1781,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
             : character.origin.kind === "protagonist" && !(CAST_POV_SITUATION_FIELDS as readonly string[]).includes(item.field) ? "protagonist" : isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), item.field) || character.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(item.field) ? "fixed_field" : item.mode !== "fact" || item.evidence.kind !== "turn" ? "not_turn_fact" : null;
           return { observationId: item.id, state: reason ? "read_only" : retractionEventId ? "retracted" : "eligible", retractionEventId, reason };
         });
-        const unresolvedCandidateIds = (await currentCastReviewCandidates(client, scope, value)).filter(item => item.characterId === id).map(item => item.id);
+        const unresolvedCandidateIds = (await readCastReviewItems(client, scope, value)).filter(item => item.characterId === id).map(item => item.id);
         return { character, revision: value.revision, boundary, draftFromStoryEligible, observations, observationDecisionStatus, retractedObservationHistory, overrides: activeOverrides, autoMatches, identityEvents, authoredHistory, unresolvedCandidateIds,
           editorDestination: character.origin.kind === "protagonist" ? `/api/v1/campaigns/${scope.campaignId}/character-profile` : null };
       });
