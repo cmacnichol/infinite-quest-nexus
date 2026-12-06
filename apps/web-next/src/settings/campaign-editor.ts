@@ -31,6 +31,7 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
   const dirty = new Set<HTMLFormElement>();
   let selected = "";
   let playModeNotice = "";
+  let characterSettings: ReturnType<typeof mountCharacterSettings> | undefined;
   const picker = doc.createElement("select");
   picker.setAttribute("aria-label", "Campaign");
   picker.append(new Option("Choose a campaign", ""));
@@ -56,6 +57,7 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
     selected = context?.campaignId ?? "";
     picker.value = selected;
     dirty.clear();
+    characterSettings?.dispose();
     panels.replaceChildren();
     if (!context) {
       panels.textContent = id ? "This campaign is unavailable to your account. Choose one of your campaigns." : "Choose a campaign before editing its settings.";
@@ -229,11 +231,12 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
     characters.id = "characters";
     characters.className = "campaign-form";
     panels.append(characters);
-    void mountCharacterSettings(characters, {
+    characterSettings = mountCharacterSettings(characters, {
       campaignId: id, current: campaign, api: cast, isCurrent: () => ctx.current(),
       // Not tied to the selection's signal: choosing another campaign does not cancel a choice already made.
       async save(patch) { await campaignApi.saveSettings(id,"behavior",patch); Object.assign(campaign,patch); }
-    }).refresh().then(() => { if (ctx.current() && win.location.hash === "#characters") characters.scrollIntoView(); });
+    });
+    void characterSettings.refresh().then(() => { if (ctx.current() && win.location.hash === "#characters") characters.scrollIntoView(); });
     section("Story Memory", async container => {
       let settings = await memory.get(id,signal);
       container.innerHTML = storyMemorySettingsMarkup(settings,false);
@@ -343,5 +346,5 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
     panels.append(links);
   }
   void choose(requestedId ?? "", false);
-  return {dispose() { scope.dispose(); dirty.clear(); win.removeEventListener("beforeunload",beforeUnload); host.replaceChildren(); }};
+  return {dispose() { scope.dispose(); characterSettings?.dispose(); dirty.clear(); win.removeEventListener("beforeunload",beforeUnload); host.replaceChildren(); }};
 }

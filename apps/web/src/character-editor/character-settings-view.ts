@@ -30,7 +30,8 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
 
   /** `saved` is what the server holds; `chosen` is a newer choice that is still being saved. */
   const cached = (): Settings => ({ characterTracking: options.current.characterTracking ?? null, characterMatching: options.current.characterMatching ?? null });
-  let saved = cached();
+  const saved = cached();
+  let seen = cached();
   const chosen: Choice = {}, refused: Choice = {}, latest = { characterTracking: 0, characterMatching: 0 };
   let status: CharactersWorkspaceStatus | undefined, statusRead = 0, statusSettled = false, pending = 0, queue = Promise.resolve(), drawnTracking = "";
   let rules: string[] | null = null, rulesFailed = false, rulesRead = 0, removing = false, drawnRules = "";
@@ -65,10 +66,11 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     // Unchanged options stay, so a list the user has open is not drawn again.
     const drawn = JSON.stringify([choices, tracking.value]);
     if (drawn !== drawnTracking || select.value !== (tracking.value ?? "")) select.replaceChildren(...choices.map(choice => { const option = node("option", choice.label); option.value = choice.value; option.disabled = choice.disabled; if (choice.value === (tracking.value ?? "")) option.setAttribute("selected", ""); return option; }));
-    drawnTracking = drawn; select.disabled = reason !== null; trackingHelp.textContent = tracking.help; trackingLine.textContent = reason ?? tracking.statusLine;
-    const view = matchingSettingView(status?.characterMatching, chosen.characterMatching ?? saved.characterMatching);
+    drawnTracking = drawn; select.disabled = reason !== null; trackingHelp.textContent = tracking.help; trackingLine.textContent = reason ?? (status?.characterTracking?.setting === tracking.value ? tracking.statusLine : "");
+    const choice = chosen.characterMatching ?? saved.characterMatching, view = matchingSettingView(status?.characterMatching, choice);
     for (const option of view.options) { const radio = radios.get(option.value)!; radio.checked = option.value === view.value; radio.disabled = option.disabledReason !== null; }
-    matchingLine.textContent = view.statusLine;
+    // A status from before the shown choice says nothing about it.
+    matchingLine.textContent = status?.characterMatching?.setting === choice ? view.statusLine : "";
   }
   const savedLine = (key: keyof Settings) => `${LABELS[key]} saved. It applies to turns from now on.`;
   function choose<K extends keyof Settings>(key: K, value: NonNullable<Settings[K]>) {
@@ -77,7 +79,7 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     pending++; statusRead++; delete refused[key]; Object.assign(chosen, patch); results[key].textContent = "Saving…"; drawSettings();
     queue = queue.then(async () => {
       let error: unknown = null;
-      try { await options.save(patch); Object.assign(saved, patch); } catch (reason) { error = reason ?? new Error("The request failed."); }
+      try { await options.save(patch); Object.assign(saved, patch); seen = cached(); } catch (reason) { error = reason ?? new Error("The request failed."); }
       pending--;
       if (mine === latest[key]) {
         delete chosen[key];
@@ -93,7 +95,8 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     const read = ++statusRead;
     const next = await api.workspaceStatus(campaignId).catch(() => undefined);
     if (read !== statusRead || !live()) return;
-    status = next; statusSettled = true;
+    // A failed read keeps the limits that are known.
+    status = next ?? status; statusSettled = true;
     if (next?.characterTracking) saved.characterTracking = next.characterTracking.setting;
     if (next?.characterMatching) saved.characterMatching = next.characterMatching.setting;
     // A save that reported an error can still have reached the server.
@@ -160,14 +163,21 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     refocus(rulesFailed ? ruleList.querySelector("button")! : buttons[kept ? Math.max(0, rules!.indexOf(phrase)) : Math.min(index, buttons.length - 1)] ?? ruleHeading);
   }
 
+  async function refresh() {
+    if (!live()) return;
+    // A running save or removal reads what it needs when it ends.
+    if (!pending) {
+      // Only a value the host changed since replaces what the server last said.
+      const next = cached();
+      if (next.characterTracking !== seen.characterTracking) saved.characterTracking = next.characterTracking;
+      if (next.characterMatching !== seen.characterMatching) saved.characterMatching = next.characterMatching;
+      seen = next; drawSettings();
+    }
+    await Promise.all([...(pending ? [] : [readStatus()]), ...(removing ? [] : [readRules()])]);
+  }
+  /** Back can restore this page as it was left, after the settings changed on the Story page. */
+  const restored = (event: Event) => { if ((event as PageTransitionEvent).persisted) void refresh(); };
+  doc.defaultView?.addEventListener("pageshow", restored);
   drawSettings(); drawRules();
-  return {
-    async refresh() {
-      if (!live()) return;
-      // A running save or removal reads what it needs when it ends.
-      if (!pending) { saved = cached(); drawSettings(); }
-      await Promise.all([...(pending ? [] : [readStatus()]), ...(removing ? [] : [readRules()])]);
-    },
-    dispose() { disposed = true; host.replaceChildren(); }
-  };
+  return { refresh, dispose() { disposed = true; doc.defaultView?.removeEventListener("pageshow", restored); host.replaceChildren(); } };
 }

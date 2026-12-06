@@ -318,6 +318,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
       if (id === "workspace-status") return send(route, { revision, boundary, capabilities: { editing: enabled, discovery: true, autoMatch: true, backfill: true, context: true, ...(reviewFixture ? { reviewDecisions: true, reviewDecisionReadVersion: 1 } : {}), ...(observationFixture ? { observationDecisions: true } : {}) }, contextDisabledReason: null, counts: { identities: pendingMatch ? 1 : 0, details: 0, conflicts: 1 }, tracking: { enabled: true, state: trackingComplete ? "complete" : "catching_up", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: trackingComplete ? 1 : 0, unresolvedCount: pendingMatch ? 1 : 0, firstGap: trackingComplete ? null : { turnNumber: 1, jobId: null, status: "missing", diagnosticCode: null } },
         characterTracking: { setting: campaign.characterTracking, effective: campaign.characterTracking ?? "track_and_use", limitedBy: null },
         characterMatching: { setting: campaign.characterMatching, effective: campaign.characterMatching ?? "confident_v3", limitedBy: null } });
+      if (id === "non-character-rules" && request.method() === "POST") campaign.nonCharacterRules.push(request.postDataJSON().phrase);
       if (id === "non-character-rules") return send(route, { rules: campaign.nonCharacterRules });
       if (id === "non-character-rules/remove") {
         campaign.nonCharacterRules = campaign.nonCharacterRules.filter((rule: string) => rule !== request.postDataJSON().phrase);
@@ -693,6 +694,35 @@ test("the upgrade notice and the campaign settings show the same matching choice
   await expect(section.getByRole("status").filter({ hasText: "“the crowd” can be suggested again." })).toBeVisible();
   await expect(section.getByRole("button", { name: "Remove “Guards”", exact: true })).toBeFocused();
   await expect(section.getByRole("listitem")).toHaveCount(1);
+});
+
+test("an opened Story behavior tab shows a phrase that was answered Not a character since, and keeps unsaved edits", async ({ page }) => {
+  const api = await fixture(page, false, false, false, false, false, false, false, true);
+  let memoryReads = 0;
+  page.on("request", request => { if (request.url().endsWith("/story-memory")) memoryReads++; });
+  await openNexusCampaignCharacters(page);
+  const dialog = page.locator("#campaignCastDialog"), section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator("#campaignTabStory").click();
+  await expect(section.getByRole("listitem")).toHaveCount(2);
+  // The retired Story fields still hold a draft of the campaign form.
+  const draft = page.locator("#campaignStoryLengthProfile");
+  await draft.evaluate((select: HTMLSelectElement) => { select.value = "long"; });
+  await page.locator("#campaignTabOverview").click();
+  await page.locator("#campaignTitle").fill("Unsaved title");
+  await page.locator("#editCampaignCharacter").click();
+  await dialog.getByRole("button", { name: /^Needs attention/ }).click();
+  const group = dialog.getByRole("region", { name: "Mara", exact: true });
+  await group.getByRole("radio", { name: "Not a character", exact: true }).check();
+  await group.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(dialog).toContainText("No identity questions.");
+  expect(api.campaign.nonCharacterRules).toEqual(["the crowd", "Guards", "Mara"]);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator("#campaignTabStory").click();
+  await expect(section.getByRole("button", { name: "Remove “Mara”", exact: true })).toBeVisible();
+  await expect(draft).toHaveValue("long");
+  await expect(page.locator("#campaignTitle")).toHaveValue("Unsaved title");
+  expect(memoryReads).toBe(1);
 });
 
 test("legacy candidate review distinguishes same-name targets and previews their profiles", async ({ page }) => {

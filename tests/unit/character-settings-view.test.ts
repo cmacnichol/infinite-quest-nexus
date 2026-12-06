@@ -182,6 +182,34 @@ describe("Character tracking and matching settings", () => {
     expect(view.host.textContent).toContain("Character editing is disabled. Saved characters remain available to read."); expect(view.select().disabled).toBe(disabled);
   });
 
+  it("keeps the last known limits when a later status read fails", async () => {
+    const current = { characterTracking: "track", characterMatching: "confident_v3" } as const;
+    const view = await mounted({ current, rules: ["the crowd"], status: async () => statusOf(current, { tracking: { effective: "off", limitedBy: "editing_disabled" }, matching: { effective: "strict", limitedBy: "auto_match_disabled" }, editing: false }) });
+    view.workspaceStatus.mockRejectedValue(new Error("Offline.")); await view.view.refresh();
+    expect(view.buttons("Remove")).toEqual([]); expect(view.select().disabled).toBe(true); expect(view.radio("confident_v3").disabled).toBe(true);
+    expect(view.host.textContent).toContain("Character editing is turned off for this installation.");
+  });
+
+  it("does not describe an older choice when the status read after a save fails", async () => {
+    const view = await mounted({ current: { characterTracking: "track", characterMatching: "strict" } });
+    view.workspaceStatus.mockRejectedValue(new Error("Offline.")); view.track("off"); view.match("confident_v3"); await settle();
+    expect(view.tracking()).toBe("Off"); expect(view.matching()).toEqual(["confident_v3"]);
+    expect(view.host.textContent).not.toContain("Character tracking: Track characters."); expect(view.host.textContent).not.toContain("Character matching: Always ask.");
+  });
+
+  it("refresh keeps what the server last said when the cached campaign has not changed", async () => {
+    const view = await mounted(); view.stored.characterMatching = "strict"; await view.view.refresh(); expect(view.matching()).toEqual(["strict"]);
+    view.workspaceStatus.mockRejectedValue(new Error("Offline.")); await view.view.refresh(); expect(view.matching()).toEqual(["strict"]);
+  });
+
+  it("reads again when the browser brings the page back as it was left, until it is disposed", async () => {
+    const view = await mounted(), show = (persisted: boolean) => view.document.defaultView!.dispatchEvent(Object.assign(new view.document.defaultView!.Event("pageshow"), { persisted }));
+    view.rules.push("the crowd"); show(false); await settle(); expect(view.phrases()).toEqual([]);
+    show(true); await settle(); expect(view.phrases()).toEqual(["the crowd"]);
+    const reads = view.nonCharacterRules.list.mock.calls.length; view.view.dispose(); show(true); await settle();
+    expect(view.nonCharacterRules.list).toHaveBeenCalledTimes(reads);
+  });
+
   it("offers Remove only once the status read says whether editing is on", async () => {
     const status = deferred<unknown>();
     const view = await mounted({ rules: ["the crowd"], status: () => status.promise });

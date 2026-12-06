@@ -76,6 +76,7 @@ function managementFunctions<T extends Record<string, (...args: never[]) => unkn
     ],
     renderCampaignStoryMemorySettings: vi.fn(),
     showCampaignCharacterSettings: vi.fn(),
+    campaignCharacterSettings: null,
     renderPlayModeSelect,
     PLAY_MODE_LOCKED_NOTE,
     ...bindings
@@ -877,6 +878,25 @@ describe("Nexus management UI contracts", () => {
       expect(node).not.toBeNull();
       expect(chronicleBodies.some((body) => body.contains(node))).toBe(false);
     }
+  });
+
+  it("reads the character settings each time Story behavior opens, without loading the rest of the section again", async () => {
+    const refresh = vi.fn(async () => undefined), loadSectionData = vi.fn(async () => true);
+    const campaignSectionLoader = createLegacySectionLoader({ loadSection: loadSectionData } as never);
+    campaignSectionLoader.setSelection("campaign-current", 8);
+    const { loadCampaignSettingsSectionForPanel } = managementFunctions<{ loadCampaignSettingsSectionForPanel: (panelId: string) => void }>(["loadCampaignSettingsSectionForPanel"], {
+      elements: {}, setCampaignSettingsSectionFeedback: vi.fn(), CAMPAIGN_SETTINGS_SECTIONS: { story: "story", usage: "usage" }, CAMPAIGN_SETTINGS_SECTION_LABELS: {},
+      campaignSelectionRequest: 8, selectedCampaign: { id: "campaign-current" }, campaignCoreReady: true, campaignSectionLoader, campaignCharacterSettings: { refresh }
+    });
+    loadCampaignSettingsSectionForPanel("story");
+    await vi.waitFor(() => expect(loadSectionData).toHaveBeenCalledTimes(1));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    loadCampaignSettingsSectionForPanel("usage");
+    await vi.waitFor(() => expect(loadSectionData).toHaveBeenCalledTimes(2));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    loadCampaignSettingsSectionForPanel("story");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(loadSectionData).toHaveBeenCalledTimes(2);
   });
 
   it("keeps current Chronicle errors private while preserving explicit retry", async () => {

@@ -445,6 +445,8 @@ function loadCampaignSettingsSectionForPanel(panelId) {
     elements.previewContext.disabled = false;
   }
   setCampaignSettingsSectionFeedback(panelId, "loading", `Loading ${CAMPAIGN_SETTINGS_SECTION_LABELS[section]}…`, selectionRequest, campaignId);
+  // The loader keeps a loaded section, but the Characters panel can have changed these since.
+  if (section === "story") void campaignCharacterSettings?.refresh();
   void campaignSectionLoader.loadSection(section).then(() => {
     if (selectionRequest !== campaignSelectionRequest || selectedCampaign?.id !== campaignId
       || campaignSettingsSectionLoadEpochs.get(panelId) !== sectionLoadEpoch) return;
@@ -560,10 +562,7 @@ async function loadCampaignSettingsSectionData(request) {
   if (!campaignSectionRequestIsCurrent(request)) throw new DOMException("The campaign selection changed.", "AbortError");
   const { campaignId, selectionEpoch, section, signal } = request;
   if (section === "story") {
-    const [settings] = await Promise.all([
-      loadCampaignStoryMemory(campaignId, selectionEpoch, signal),
-      campaignCharacterSettings?.refresh()
-    ]);
+    const settings = await loadCampaignStoryMemory(campaignId, selectionEpoch, signal);
     if (!campaignSectionRequestIsCurrent(request)) throw new DOMException("The campaign selection changed.", "AbortError");
     return settings;
   }

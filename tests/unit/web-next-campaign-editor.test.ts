@@ -996,9 +996,9 @@ describe("web-next campaign settings Play Mode", () => {
       option.textContent = label; option.setAttribute("value", value);
       return option;
     });
-    mountCampaignSettings(host, [campaign] as never, campaign.id, reload as never);
+    const settings = mountCampaignSettings(host, [campaign] as never, campaign.id, reload as never);
     await vi.waitFor(() => expect(host.querySelector("select[name=turnControlStyle]"), host.textContent ?? "").toBeTruthy());
-    return { host, win, patches };
+    return { host, win, patches, fetchMock, settings };
   }
 
   it("renders the Play Mode field with the locked note when the campaign has turns", async () => {
@@ -1051,6 +1051,23 @@ describe("web-next campaign settings Play Mode", () => {
     form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1]).toEqual({ storyLengthProfile: "brief" });
+  });
+
+  it("reads the character settings again when Back restores the page, and keeps unsaved Story behavior edits", async () => {
+    const { host, win, fetchMock, settings } = await mountStory(base);
+    const reads = () => fetchMock.mock.calls.filter(([url]) => url.endsWith("/cast/non-character-rules")).length;
+    const restore = () => win.dispatchEvent(Object.assign(new win.Event("pageshow"), { persisted: true }));
+    const length = host.querySelector<HTMLSelectElement>("[name=storyLengthProfile]")!;
+    length.value = "brief";
+    await vi.waitFor(() => expect(reads()).toBe(1));
+    restore();
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    expect(host.querySelector<HTMLSelectElement>("[name=storyLengthProfile]")).toBe(length);
+    expect(length.value).toBe("brief");
+    settings.dispose();
+    restore();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reads()).toBe(2);
   });
 
   async function submitStoryteller(host: HTMLElement, win: Window & typeof globalThis) {
