@@ -1,11 +1,10 @@
-import { castEvidenceOrder } from "@infinite-quest/contracts";
-import { SHEET_FIELD_DESCRIPTORS } from "../../../../packages/client-core/src/characters/profile-fields.js";
 import { clearEditLabel, conflictChoices, type SheetChange } from "../../../../packages/client-core/src/characters/sheet-changes.js";
 import type { CharacterField, CharacterSheet } from "../../../../packages/client-core/src/characters/sheet.js";
+import { conflictChoiceText, createFieldInput, defaultFieldLimit, fieldDisplayValue, fieldInputError, hasFieldValue, provenanceNotes, readFieldInput, retractableChoiceObservation, retractableFieldObservation, retractionPreviewLines, type RetractionPreview } from "./sheet-field-parts.js";
 
 export type SheetResult = { ok: true } | { ok: false; conflict: boolean; message: string };
 export type SheetFeedback = { message: string; undo?: () => Promise<SheetResult> };
-export type RetractionPreview = { currentValue: string | null; projectedValue: string | null; quote: string; turn: number };
+export type { RetractionPreview };
 export type CharacterSheetViewOptions = {
   sheet: CharacterSheet; kind: "main" | "supporting";
   editable(path: string): boolean; lockedReason: string | null;
@@ -54,40 +53,39 @@ export function renderCharacterSheetView(host: HTMLElement, options: CharacterSh
     }
     const show = button(options.showEmpty ? "Hide empty fields" : "Show empty fields", () => { if (allowRefresh()) options.onShowEmpty(!options.showEmpty); }); show.dataset.showEmptyToggle = ""; root.append(show);
     for (const section of options.sheet.sections) {
-      const visible = section.fields.filter(field => options.showEmpty || field.value !== null && (Array.isArray(field.value) ? field.value.length > 0 : field.value.trim().length > 0) || field.origin === "conflicted" || field.origin === "claim" || field.path === activePath);
+      const visible = section.fields.filter(field => options.showEmpty || hasFieldValue(field) || field.origin === "conflicted" || field.origin === "claim" || field.path === activePath);
       if (!visible.length) continue;
       const sectionNode = el("section"); sectionNode.append(el("h3", section.name)); root.append(sectionNode);
       for (const field of visible) {
         const row = el("div"); row.className = "character-sheet-field"; row.dataset.path = field.path; sectionNode.append(row);
-        row.append(el("strong", field.label)); const shown = Array.isArray(field.value) ? field.value.join(", ") : field.value; const value = shown && SHEET_FIELD_DESCRIPTORS.find(item => item.path === field.path)?.options?.find(option => option.value === shown)?.label || shown; row.append(el("p", value || "Unknown"));
+        row.append(el("strong", field.label), el("p", fieldDisplayValue(field) ?? "Unknown"));
         if (options.kind === "supporting") {
-          const badge = field.origin === "user" && field.editTurn !== null ? `Your edit · turn ${field.editTurn}` : field.origin === "observed" && field.observedTurn !== null ? `From story · turn ${field.observedTurn}` : field.origin === "claim" ? "Unverified claim" : field.origin === "conflicted" ? "Conflict" : "";
+          const { badge, notes } = provenanceNotes(field);
           if (badge) row.append(el("span", badge));
-          if (field.replacedEditTurn !== null) row.append(el("p", `Replaced your edit from turn ${field.replacedEditTurn}`));
-          if (field.storyDiffers) row.append(el("p", `Story differs: ${field.storyDiffers.value} · turn ${field.storyDiffers.turn}`));
+          for (const note of notes) row.append(el("p", note));
         }
         if (!options.editable(field.path)) continue;
         if (activePath === field.path && mode === "edit") {
-          const descriptor = SHEET_FIELD_DESCRIPTORS.find(item => item.path === field.path); const label = el("label", field.label); const input = descriptor?.input === "select" ? el("select") : descriptor?.input === "text" ? el("input") : el("textarea"); if (descriptor?.input === "select") { if (!descriptor?.options?.some(option => option.value === field.value)) { const unknown = el("option", "Unknown"); unknown.value = ""; unknown.disabled = true; input.append(unknown); } for (const option of descriptor?.options ?? []) { const choice = el("option", option.label); choice.value = option.value; input.append(choice); } } input.id = `${idPrefix}-${field.path.replace(/[^a-zA-Z0-9_-]/g, "-")}`; label.htmlFor = input.id; input.value = Array.isArray(field.value) ? field.value.join("\n") : field.value ?? ""; const limit = options.limit?.(field.path) ?? { maxLength: descriptor?.maxLength ?? 20000, ...(descriptor?.maxItems ? { maxItems: descriptor.maxItems } : {}) }; if (descriptor?.input !== "list" && descriptor?.input !== "select") (input as HTMLInputElement | HTMLTextAreaElement).maxLength = limit.maxLength;
+          const limit = options.limit?.(field.path) ?? defaultFieldLimit(field.path); const { label, input } = createFieldInput(doc, field, `${idPrefix}-${field.path.replace(/[^a-zA-Z0-9_-]/g, "-")}`, limit);
           editor = { path: field.path, input, initial: input.value }; row.append(label, input);
           input.addEventListener("keydown", event => { if ((event as KeyboardEvent).key === "Escape") { event.stopPropagation(); if (dirty() && !options.confirmDiscard()) return; activePath = null; editor = null; render(); focusField(field.path, "button"); options.onInteractionEnd?.(field.path); } });
-          row.append(button("Save", () => { const raw = input.value; if (descriptor?.input === "select" && !raw) return; const next = descriptor?.input === "list" ? raw.split(/\r?\n/).map(item => item.trim()).filter(Boolean) : raw.trim(); const invalid = Array.isArray(next) ? limit.maxItems !== undefined && next.length > limit.maxItems ? `${field.label} can have at most ${limit.maxItems} entries.` : next.some(item => item.length > limit.maxLength) ? `Each ${field.label} entry can be at most ${limit.maxLength} characters.` : null : null; if (invalid) { host.querySelector(".character-sheet-error")?.replaceChildren(el("span", invalid)); input.focus(); return; } void run(() => options.onChange({ kind: "field", path: field.path, value: next })); }), button("Cancel", () => { if (dirty() && !options.confirmDiscard()) return; activePath = null; editor = null; render(); focusField(field.path, "button"); options.onInteractionEnd?.(field.path); }));
+          row.append(button("Save", () => { const next = readFieldInput(field.path, input.value); if (next === undefined) return; const invalid = fieldInputError(field.label, next, limit); if (invalid) { host.querySelector(".character-sheet-error")?.replaceChildren(el("span", invalid)); input.focus(); return; } void run(() => options.onChange({ kind: "field", path: field.path, value: next })); }), button("Cancel", () => { if (dirty() && !options.confirmDiscard()) return; activePath = null; editor = null; render(); focusField(field.path, "button"); options.onInteractionEnd?.(field.path); }));
         } else {
           row.append(button(`Edit ${field.label}`, () => open(field.path, "edit")));
           if (options.kind === "supporting" && field.origin === "user" && field.editTurn !== null && field.path !== "name" && field.path !== "identity.aliases") row.append(button(field.storyDiffers ? "Use story value" : clearEditLabel(field, field.override ? "plain" : "startingCast"), () => { if (allowRefresh()) void run(() => options.onChange({ kind: "field", path: field.path, value: null })); }));
           if (field.origin === "conflicted") row.append(button("Resolve conflict", () => open(field.path, "conflict")));
-          if (options.retraction && field.retractable && field.retractableObservationIds.includes(field.retractable.id)) row.append(button("This is wrong", () => { void startRetraction(field, field.retractable!.id); }));
+          const retractable = retractableFieldObservation(field); if (options.retraction && retractable) row.append(button("This is wrong", () => { void startRetraction(field, retractable); }));
         }
         if (activePath === field.path && mode === "conflict") {
           for (const choice of conflictChoices(field)) {
-            const item = el("div"); item.className = "character-sheet-choice"; item.append(el("span", `${choice.value}${choice.latestTurn === null ? "" : ` · turn ${choice.latestTurn}`}${choice.quote === null ? "" : ` · “${choice.quote}”`}`));
+            const item = el("div"); item.className = "character-sheet-choice"; item.append(el("span", conflictChoiceText(choice)));
             if (!options.retraction) item.append(button("Use this", () => { void run(() => options.onChange({ kind: "field", path: field.path, value: choice.value })); }));
-            else { const candidates = field.observations.filter(obs => choice.observationIds.includes(obs.id)).sort((a, b) => { const x = castEvidenceOrder(a.evidence), y = castEvidenceOrder(b.evidence); return y[0] - x[0] || y[1] - x[1]; }); if (choice.retractableObservationId && candidates[0]?.id === choice.retractableObservationId && field.retractableObservationIds.includes(choice.retractableObservationId)) item.append(button("This is wrong", () => { void startRetraction(field, choice.retractableObservationId!); })); }
+            else { const observationId = retractableChoiceObservation(field, choice); if (observationId) item.append(button("This is wrong", () => { void startRetraction(field, observationId); })); }
             row.append(item);
           }
           const writeOwn = button("Write my own", () => open(field.path, "edit")); writeOwn.className = "character-sheet-write-own"; row.append(writeOwn);
         }
-        if (preview?.field.path === field.path) { const region = el("div"); region.className = "character-sheet-confirm"; region.append(el("p", `${field.label} now reads: ${preview.data.currentValue || "Unknown"}`), el("p", `After this, ${field.label} will read: ${preview.data.projectedValue || "Unknown"}`), el("p", `“${preview.data.quote}” · turn ${preview.data.turn}`), button("Confirm", () => { const id = preview!.id; void run(() => options.retraction!.apply(id)); }), button("Cancel", () => { preview = null; render(); focusField(field.path, "button"); options.onInteractionEnd?.(field.path); })); row.append(region); }
+        if (preview?.field.path === field.path) { const region = el("div"); region.className = "character-sheet-confirm"; region.append(...retractionPreviewLines(field.label, preview.data).map(line => el("p", line)), button("Confirm", () => { const id = preview!.id; void run(() => options.retraction!.apply(id)); }), button("Cancel", () => { preview = null; render(); focusField(field.path, "button"); options.onInteractionEnd?.(field.path); })); row.append(region); }
       }
     }
   }

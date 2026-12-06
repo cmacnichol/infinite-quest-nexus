@@ -1,0 +1,375 @@
+import type { CastCharacter } from "@infinite-quest/contracts";
+import { actionPolicy, type CHARACTER_ACTIONS, type CharacterAction } from "../../../../packages/client-core/src/characters/action-policy.js";
+import { characterCard } from "../../../../packages/client-core/src/characters/character-cards.js";
+import { buildCharacterPage, type PageField, type PageSection } from "../../../../packages/client-core/src/characters/character-page.js";
+import { generationLockReason, type CharacterPolicyContext, type PlayMode } from "../../../../packages/client-core/src/characters/field-policy.js";
+import { conflictChoices, sectionRequests, sectionUndoOperations, sheetFieldLimit, type SheetChange, type SheetRequest, type SheetUndo } from "../../../../packages/client-core/src/characters/sheet-changes.js";
+import type { CampaignSubject } from "../../../../packages/client-core/src/characters/subject.js";
+import { conflictChoiceText, createFieldInput, fieldDisplayValue, fieldInputError, fieldInputText, hasFieldValue, provenanceNotes, readFieldInput, retractableChoiceObservation, retractableFieldObservation, retractionPreviewLines, setFieldInputValue, type RetractionPreview } from "./sheet-field-parts.js";
+
+export type CharacterPageOptions = {
+  subject: CampaignSubject; context: CharacterPolicyContext; playMode: PlayMode; stats: { name: string; value: number }[];
+  /** Sends one request; rejects with `{ statusCode, domainCode?, message }` the way the API client does. */
+  write(request: SheetRequest): Promise<{ subject: CampaignSubject }>;
+  /** Re-reads the generation lock; resolves true while a generation is queued, active or recoverable. */
+  checkLock(): Promise<boolean>;
+  onAction(action: (typeof CHARACTER_ACTIONS)[number]): void;
+  extraIdentity?: HTMLElement; headerActions?: HTMLElement[];
+  /** Loads the latest character for *Compare latest* after a 409; without it the page only reports the conflict. */
+  reload?(): Promise<{ subject: CampaignSubject }>;
+  /** *This is wrong* on a displayed or conflicting story fact. */
+  retraction?: { preview(observationId: string): Promise<RetractionPreview>; apply(observationId: string): Promise<{ subject: CampaignSubject }> };
+};
+export type CharacterPageHandle = { dirty(): boolean; confirmLeave(): Promise<boolean>; update(subject: CampaignSubject, context: CharacterPolicyContext): void; dispose(): void };
+
+type SectionName = "Appearance" | "Story" | "Identity" | "Campaign stats" | "Notes";
+type Group = { name: SectionName; fields: PageField[] };
+type Notice = { section: SectionName; message: string; conflict?: boolean; undo?: { operations: SheetUndo[]; stamp: string } };
+
+/** §7.3 page order; Campaign stats is the page's name for Mechanics. */
+const ORDER: readonly SectionName[] = ["Appearance", "Story", "Identity", "Campaign stats", "Notes"];
+const OVERFLOW: readonly CharacterAction[] = ["merge", "remove", "restore", "addToWorldDraft", "undoMerge", "ignore"];
+const ACTION_LABELS: Partial<Record<CharacterAction, string>> = { merge: "Merge", remove: "Remove", restore: "Restore", addToWorldDraft: "Add to world draft", undoMerge: "Undo merge" };
+const GENERATION_CODES = new Set(["generation_in_progress", "invalid_transition", "cast_generation_active"]);
+const CONFLICT_MESSAGE = "This character changed. Your edit is kept; compare the latest before saving.";
+const UNDO_WINDOW_MS = 30_000;
+
+function sectionOf(section: PageSection["name"], path: string): SectionName {
+  if (section === "Mechanics") return "Campaign stats";
+  if (path === "unclassifiedNotes") return "Notes";
+  return section === "Identity" || section === "Appearance" ? section : "Story";
+}
+const joinLabels = (labels: string[]) => labels.length <= 1 ? labels.join("") : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
+/** Revisions a saved Undo is fenced to. */
+const stampOf = (subject: CampaignSubject) => JSON.stringify([subject.origin === "starting" ? subject.profile.revision : null, subject.detail?.revision ?? null, subject.detail?.character.revision ?? null, subject.detail?.boundary ?? null]);
+const sameValue = (path: string, a: string, b: string | string[] | null) => JSON.stringify(readFieldInput(path, a)) === JSON.stringify(readFieldInput(path, fieldInputText(b)));
+const operationKey = () => globalThis.crypto.randomUUID();
+
+/** The card fields for the header; the Starting Character's name and role live on its profile. */
+function headerCard(subject: CampaignSubject, context: CharacterPolicyContext, conflictCount: number) {
+  const base = subject.detail?.character;
+  const character: CastCharacter = subject.origin !== "starting" ? base! : {
+    ...(base ?? { id: "", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null }, revision: 0, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }),
+    name: subject.profile.name, profile: { ...base?.profile, "story.role": subject.profile.profile.story.role }
+  } as CastCharacter;
+  const reviewCount = subject.detail?.unresolvedCandidateIds.length ?? 0;
+  return characterCard(character, { ...(reviewCount ? { reviewCount } : {}), ...(conflictCount ? { conflictCount } : {}) }, context);
+}
+
+let pageSequence = 0;
+export function mountCharacterPage(root: HTMLElement, options: CharacterPageOptions): CharacterPageHandle {
+  const doc = root.ownerDocument, idPrefix = `character-page-${++pageSequence}`;
+  let subject = options.subject, context = options.context, generationLocked = context.generationActive;
+  let open: { name: SectionName; paths: string[]; draft: Map<string, string>; latest: boolean } | null = null;
+  let notice: Notice | null = null, pending = false, disposed = false, menuOpen = false;
+  let confirmation: { promise: Promise<boolean>; resolve(value: boolean): void } | null = null;
+  let retraction: { path: string; id: string; data: RetractionPreview } | null = null;
+  let undoTimer: ReturnType<typeof setTimeout> | undefined;
+  const inputs = new Map<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
+  const lockReason = () => generationLockReason({ ...context, generationActive: true })!;
+  /** The host's context, with the generation lock as last read by this page. */
+  const effectiveContext = (): CharacterPolicyContext => ({ ...context, generationActive: generationLocked });
+  const page = () => buildCharacterPage(subject, effectiveContext());
+
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] => { const node = doc.createElement(tag); if (text !== undefined) node.textContent = text; return node; };
+  const button = (text: string, action: () => void, disabled = pending) => { const node = el("button", text); node.type = "button"; node.disabled = disabled; node.addEventListener("click", action); return node; };
+
+  function groups(): Group[] {
+    const built = page(), result = new Map<SectionName, PageField[]>();
+    for (const section of built.sections) {
+      if (section.name === "Mechanics") { if (options.playMode === "game") result.set("Campaign stats", []); continue; }
+      for (const field of section.fields) { const name = sectionOf(section.name, field.path); result.set(name, [...result.get(name) ?? [], field]); }
+    }
+    return ORDER.filter(name => result.has(name)).map(name => ({ name, fields: result.get(name)! }));
+  }
+  const fieldAt = (path: string) => groups().flatMap(group => group.fields).find(field => field.path === path);
+  function syncDraft() { if (open) for (const [path, input] of inputs) if (open.paths.includes(path)) open.draft.set(path, input.value); }
+  function collect(): { changes: SheetChange[]; labels: Map<string, string>; invalid: string | null } {
+    syncDraft();
+    const changes: SheetChange[] = [], labels = new Map<string, string>();
+    for (const path of open?.paths ?? []) {
+      const field = fieldAt(path), raw = open!.draft.get(path);
+      if (!field || raw === undefined || sameValue(path, raw, field.value)) continue;
+      const value = readFieldInput(path, raw);
+      if (value === undefined) continue;
+      const invalid = fieldInputError(field.label, value, sheetFieldLimit(target(), path));
+      if (invalid) return { changes, labels, invalid };
+      changes.push({ kind: "field", path, value }); labels.set(path, field.label);
+    }
+    return { changes, labels, invalid: null };
+  }
+  const target = () => subject.origin === "starting" ? { kind: "main" as const, profile: subject.profile, detail: subject.detail } : { kind: "cast" as const, detail: subject.detail };
+  const dirty = () => Boolean(open && collect().changes.length);
+  const current = () => !disposed;
+  const setOpen = (next: typeof open) => { open = next; inputs.clear(); };
+
+  /** A failed write's reason; a generation refusal also locks the page. */
+  function failureOf(error: unknown): { message: string; conflict: boolean } {
+    const problem = error as { statusCode?: number; domainCode?: string | null; message?: string } | null;
+    if (problem?.statusCode === 409 && problem.domainCode && GENERATION_CODES.has(problem.domainCode)) { generationLocked = true; return { message: lockReason(), conflict: false }; }
+    if (problem?.statusCode === 409) return { message: CONFLICT_MESSAGE, conflict: true };
+    return { message: problem?.message || "Could not save. Please try again.", conflict: false };
+  }
+  /** Re-reads the lock before a write; false when the write must not go ahead. */
+  async function lockAllows(): Promise<boolean> {
+    let locked: boolean;
+    try { locked = await options.checkLock(); } catch { locked = true; }
+    if (!current()) return false;
+    generationLocked = locked;
+    return !locked;
+  }
+  const finish = (next: Notice | null) => { pending = false; notice = next; render(); };
+
+  async function save() {
+    if (!open || pending) return;
+    const name = open.name, { changes, labels, invalid } = collect();
+    if (invalid) return finish({ section: name, message: invalid });
+    if (!changes.length) { setOpen(null); return finish(null); }
+    pending = true; notice = null; render();
+    if (!await lockAllows()) { if (current()) finish(null); return; }
+    const before = subject, ctx = effectiveContext(), plan = sectionRequests(before, changes, ctx, operationKey());
+    if (!plan.ok) return finish({ section: name, message: plan.reason });
+    // Each change belongs to the one request its own route builds; the plan keeps that order.
+    const endpointOf = (change: SheetChange) => { const probe = sectionRequests(before, [change], ctx, "probe"); return probe.ok ? probe.requests[0]!.endpoint : null; };
+    const requestLabels = plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint).map(change => labels.get((change as { path: string }).path)!));
+    let saved = 0;
+    for (const request of plan.requests) {
+      try { const result = await options.write(request); if (!current()) return; subject = result.subject; saved++; }
+      catch (error) {
+        if (!current()) return;
+        const failure = failureOf(error), done = requestLabels.slice(0, saved).flat(), rest = requestLabels.slice(saved).flat();
+        return finish({ section: name, message: done.length ? `Saved ${joinLabels(done)}. ${joinLabels(rest)} were not saved: ${failure.message}` : failure.message, conflict: failure.conflict });
+      }
+    }
+    const operations = sectionUndoOperations(before, changes, ctx);
+    setOpen(null);
+    const savedNotice: Notice = { section: name, message: `Saved ${joinLabels(requestLabels.flat())}.`, ...(operations.length ? { undo: { operations, stamp: stampOf(subject) } } : {}) };
+    finish(savedNotice);
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(() => { if (current() && notice === savedNotice && savedNotice.undo) { delete savedNotice.undo; render(); } }, UNDO_WINDOW_MS);
+  }
+
+  async function undo() {
+    const saved = notice; if (!saved?.undo || pending) return;
+    if (stampOf(subject) !== saved.undo.stamp) return finish({ section: saved.section, message: "Undo expired: the character was updated after your save." });
+    pending = true; render();
+    if (!await lockAllows()) { if (current()) { pending = false; render(); } return; }
+    const changes = saved.undo.operations.map((operation): SheetChange => operation.kind === "toggle" ? operation : { kind: "field", path: operation.path, value: operation.value });
+    const plan = sectionRequests(subject, changes, effectiveContext(), operationKey());
+    if (!plan.ok) return finish({ section: saved.section, message: plan.reason });
+    for (const request of plan.requests) {
+      try { const result = await options.write(request); if (!current()) return; subject = result.subject; }
+      catch (error) {
+        if (!current()) return;
+        const failure = failureOf(error);
+        return finish({ section: saved.section, message: failure.conflict ? "Could not undo. The character changed; review the latest values." : failure.message });
+      }
+    }
+    finish({ section: saved.section, message: "Undone." });
+  }
+
+  async function compareLatest() {
+    if (!options.reload || pending || !open) return;
+    syncDraft(); pending = true; render();
+    try {
+      const result = await options.reload(); if (!current()) return;
+      subject = result.subject; if (open) open.latest = true;
+      finish(null);
+    } catch { if (current()) finish({ section: open?.name ?? "Story", message: "Could not load the latest version. Please try again.", conflict: true }); }
+  }
+
+  async function checkAgain() {
+    if (pending) return;
+    syncDraft(); pending = true; render();
+    const allowed = await lockAllows(); if (!current()) return;
+    finish(allowed && notice?.message === lockReason() ? null : notice);
+  }
+
+  function askDiscard(): Promise<boolean> {
+    if (!dirty()) return Promise.resolve(true);
+    if (confirmation) return confirmation.promise;
+    let resolve!: (value: boolean) => void;
+    const promise = new Promise<boolean>(done => { resolve = done; });
+    confirmation = { promise, resolve }; render();
+    root.querySelector<HTMLElement>("[data-keep-editing]")?.focus();
+    return promise;
+  }
+  function answer(discard: boolean) {
+    const asked = confirmation; confirmation = null;
+    if (discard) { setOpen(null); notice = null; } else syncDraft();
+    render(); asked?.resolve(discard);
+  }
+  function startEdit(group: Group) {
+    if (pending || generationLocked || open?.name === group.name) return;
+    const begin = () => {
+      setOpen({ name: group.name, paths: group.fields.filter(field => field.policy.editable).map(field => field.path), draft: new Map(), latest: false });
+      notice = null; retraction = null; render();
+      root.querySelector<HTMLElement>(`[data-section="${group.name}"] [data-path] input, [data-section="${group.name}"] [data-path] textarea, [data-section="${group.name}"] [data-path] select`)?.focus();
+    };
+    // Only a dirty section needs the asynchronous question; a clean one switches at once.
+    if (!dirty()) begin(); else void askDiscard().then(ok => { if (ok && current()) begin(); });
+  }
+  function cancel() {
+    if (pending) return;
+    const close = () => { setOpen(null); notice = null; render(); };
+    if (!dirty()) close(); else void askDiscard().then(ok => { if (ok && current()) close(); });
+  }
+
+  async function startRetraction(path: string, id: string) {
+    if (!options.retraction || pending || open) return;
+    pending = true; render();
+    try { const data = await options.retraction.preview(id); if (!current()) return; retraction = { path, id, data }; finish(null); }
+    catch { if (current()) finish({ section: sectionFor(path), message: "Could not preview this change. Please try again." }); }
+  }
+  async function applyRetraction() {
+    const chosen = retraction; if (!chosen || !options.retraction || pending) return;
+    pending = true; render();
+    if (!await lockAllows()) { if (current()) { pending = false; render(); } return; }
+    try { const result = await options.retraction.apply(chosen.id); if (!current()) return; subject = result.subject; retraction = null; finish(null); }
+    catch (error) { if (current()) finish({ section: sectionFor(chosen.path), message: failureOf(error).message }); }
+  }
+  const sectionFor = (path: string): SectionName => groups().find(group => group.fields.some(field => field.path === path))?.name ?? "Story";
+
+  function renderHeader(fields: PageField[]): HTMLElement {
+    const header = el("header"); header.className = "character-page-header";
+    const built = page(), card = headerCard(subject, context, fields.filter(field => field.origin === "conflicted").length);
+    const initials = el("span", card.initials); initials.className = "character-page-initials"; initials.setAttribute("aria-hidden", "true");
+    const role = el("p", card.role); role.className = "character-page-role";
+    header.append(initials, el("h1", card.name), role);
+    const badges = el("div"); badges.className = "character-page-badges";
+    const labels = [...card.badges.map(badge => badge.label), ...built.summary.badges.filter(badge => badge.kind === "ignored" || badge.kind === "removed").map(badge => badge.label)];
+    for (const label of labels) { const badge = el("span", label); badge.className = "character-page-badge"; badges.append(badge); }
+    header.append(badges);
+    if (subject.detail) header.append(el("p", `As of turn ${subject.detail.character.lastObservedTurn}`));
+    const actions = el("div"); actions.className = "character-page-actions";
+    const ctx = effectiveContext(), character = subject.detail?.character;
+    const pin = actionPolicy(subject, "pin", ctx);
+    if (pin.visible) { const toggle = button(character?.pinned ? "Unpin" : "Pin", () => options.onAction("pin"), pending || !pin.enabled); toggle.setAttribute("aria-pressed", String(Boolean(character?.pinned))); if (pin.reason) toggle.title = pin.reason; actions.append(toggle); }
+    const overflow = OVERFLOW.map(action => actionPolicy(subject, action, ctx)).filter(policy => policy.visible);
+    if (overflow.length) {
+      const more = button("More actions", () => { menuOpen = !menuOpen; render(); }, false);
+      more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", String(menuOpen)); actions.append(more);
+      if (menuOpen) {
+        const menu = el("div"); menu.setAttribute("role", "menu");
+        for (const policy of overflow) {
+          const label = policy.action === "ignore" ? (character?.ignored ? "Stop ignoring" : "Ignore") : ACTION_LABELS[policy.action]!;
+          const item = button(label, () => { menuOpen = false; render(); options.onAction(policy.action); }, pending || !policy.enabled);
+          item.setAttribute("role", "menuitem"); if (policy.reason) item.title = policy.reason; menu.append(item);
+        }
+        actions.append(menu);
+      }
+    }
+    for (const action of options.headerActions ?? []) actions.append(action);
+    header.append(actions);
+    return header;
+  }
+
+  function renderNotice(section: SectionName): HTMLElement | null {
+    if (notice?.section !== section) return null;
+    const region = el("div"); region.className = "character-page-notice"; region.setAttribute("role", notice.conflict ? "alert" : "status");
+    region.append(el("span", notice.message));
+    if (notice.undo) region.append(button("Undo", () => { void undo(); }, pending || generationLocked));
+    if (notice.conflict && options.reload && open?.name === section) region.append(button("Compare latest", () => { void compareLatest(); }));
+    return region;
+  }
+
+  function renderReadField(field: PageField): HTMLElement | null {
+    if (!hasFieldValue(field) && field.origin !== "conflicted" && field.origin !== "claim") return null;
+    const row = el("div"); row.className = "character-page-field"; row.dataset.path = field.path;
+    row.append(el("strong", field.label), el("p", fieldDisplayValue(field) ?? "Unknown"));
+    const { badge, notes } = provenanceNotes(field);
+    if (badge) row.append(el("span", badge));
+    for (const note of notes) row.append(el("p", note));
+    if (field.origin === "conflicted") for (const choice of conflictChoices(field)) {
+      const item = el("div"); item.className = "character-page-choice"; item.append(el("span", conflictChoiceText(choice)));
+      const observationId = options.retraction ? retractableChoiceObservation(field, choice) : null;
+      if (observationId) item.append(button("This is wrong", () => { void startRetraction(field.path, observationId); }, pending || generationLocked));
+      row.append(item);
+    }
+    const retractable = options.retraction ? retractableFieldObservation(field) : null;
+    if (retractable) row.append(button("This is wrong", () => { void startRetraction(field.path, retractable); }, pending || generationLocked));
+    if (retraction?.path === field.path) {
+      const region = el("div"); region.className = "character-page-confirm";
+      region.append(...retractionPreviewLines(field.label, retraction.data).map(line => el("p", line)),
+        button("Confirm", () => { void applyRetraction(); }, pending || generationLocked), button("Cancel", () => { retraction = null; render(); }));
+      row.append(region);
+    }
+    return row;
+  }
+
+  function renderEditField(field: PageField): HTMLElement {
+    const row = el("div"); row.className = "character-page-field"; row.dataset.path = field.path;
+    const text = open!.draft.get(field.path) ?? fieldInputText(field.value);
+    const { label, input } = createFieldInput(doc, field, `${idPrefix}-${field.path.replace(/[^a-zA-Z0-9_-]/g, "-")}`, sheetFieldLimit(target(), field.path), text);
+    input.addEventListener("input", () => { open?.draft.set(field.path, input.value); });
+    inputs.set(field.path, input); row.append(label, input);
+    const { badge, notes } = provenanceNotes(field);
+    if (badge) row.append(el("span", badge));
+    for (const note of notes) row.append(el("p", note));
+    if (field.origin === "conflicted") for (const choice of conflictChoices(field)) {
+      const item = el("div"); item.className = "character-page-choice"; item.append(el("span", conflictChoiceText(choice)));
+      item.append(button("Use this", () => { setFieldInputValue(input, choice.value); open?.draft.set(field.path, choice.value); input.focus(); }));
+      row.append(item);
+    }
+    if (open!.latest && !sameValue(field.path, text, field.value)) row.append(el("p", `Latest: ${fieldDisplayValue(field) ?? "Unknown"}`));
+    return row;
+  }
+
+  function renderSection(group: Group): HTMLElement {
+    const section = el("section"); section.className = "character-page-section"; section.dataset.section = group.name;
+    section.append(el("h2", group.name));
+    if (group.name === "Campaign stats") {
+      if (!options.stats.length) section.append(el("p", "No campaign stats yet."));
+      else { const table = el("table"), body = el("tbody"); for (const stat of options.stats) { const row = el("tr"); row.append(el("th", stat.name), el("td", String(stat.value))); body.append(row); } table.append(body); section.append(table); }
+      return section;
+    }
+    const editing = open?.name === group.name, editable = group.fields.some(field => field.policy.editable);
+    if (!editing) section.append(button("Edit", () => startEdit(group), pending || generationLocked || !editable));
+    const lockedReason = group.fields.find(field => field.policy.lockedReason)?.policy.lockedReason;
+    if (!editable && lockedReason && lockedReason !== lockReason()) section.append(el("p", lockedReason));
+    const status = renderNotice(group.name); if (status) section.append(status);
+    if (editing) {
+      for (const field of group.fields) section.append(open!.paths.includes(field.path) ? renderEditField(field) : renderReadField(field) ?? el("span"));
+      section.append(button("Save", () => { void save(); }, pending || generationLocked), button("Cancel", cancel));
+      if (confirmation) {
+        const ask = el("div"); ask.className = "character-page-confirm"; ask.setAttribute("role", "alertdialog");
+        const keep = button("Keep editing", () => answer(false), false); keep.dataset.keepEditing = "";
+        ask.append(el("p", `Discard unsaved changes to ${group.name}?`), button("Discard changes", () => answer(true), false), keep);
+        section.append(ask);
+      }
+    } else {
+      const rows = group.fields.map(renderReadField).filter((row): row is HTMLElement => row !== null);
+      section.append(...(rows.length ? rows : [el("p", "Nothing recorded yet.")]));
+    }
+    if (group.name === "Identity" && options.extraIdentity) section.append(options.extraIdentity);
+    return section;
+  }
+
+  function render() {
+    if (!current()) return;
+    syncDraft(); inputs.clear();
+    const all = groups(), container = el("div"); container.className = "character-page";
+    container.append(renderHeader(all.flatMap(group => group.fields)));
+    if (generationLocked) {
+      const lock = el("div"); lock.className = "character-page-lock"; lock.setAttribute("role", "status");
+      lock.append(el("p", lockReason()), button("Check again", () => { void checkAgain(); }));
+      container.append(lock);
+    }
+    for (const group of all) container.append(renderSection(group));
+    root.replaceChildren(container);
+  }
+
+  render();
+  return {
+    dirty,
+    confirmLeave: askDiscard,
+    update(next, nextContext) {
+      if (!current()) return;
+      syncDraft();
+      subject = next; context = nextContext; generationLocked = nextContext.generationActive;
+      if (notice?.undo && stampOf(next) !== notice.undo.stamp) delete notice.undo;
+      render();
+    },
+    dispose() { disposed = true; clearTimeout(undoTimer); confirmation?.resolve(true); confirmation = null; root.replaceChildren(); }
+  };
+}

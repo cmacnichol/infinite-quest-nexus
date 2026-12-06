@@ -1,0 +1,188 @@
+import { describe, expect, it, vi } from "vitest";
+import { parseHTML } from "linkedom";
+import { characterProfileSchema, type CastDetail } from "../../packages/contracts/src/index.js";
+import type { CharacterPolicyContext } from "../../packages/client-core/src/characters/field-policy.js";
+import type { SheetRequest } from "../../packages/client-core/src/characters/sheet-changes.js";
+import { campaignSubject, startingSubject, type CampaignSubject, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
+import { mountCharacterPage, type CharacterPageOptions } from "../../apps/web/src/character-editor/character-page-view.js";
+
+const id = "10000000-0000-4000-8000-000000000001";
+const detail = (origin: CastDetail["character"]["origin"] = { kind: "protagonist", selectedCharacterId: null }, name = "Ada Lovelace"): CastDetail => ({ character: { id, name, aliases: [], origin, profile: {}, revision: 2, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 7, lastMentionedTurn: null }, revision: 5, boundary: { turnNumber: 9, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [], editorDestination: null });
+const profile = (story: Record<string, string> = {}, revision = 3): StartingProfile => ({ name: "Ada Lovelace", profile: characterProfileSchema.parse({ story: { role: "Guide", personality: "Calm", goals: "Find the map", ...story }, appearance: { hair: "Dark" }, unclassifiedNotes: "Owes the ferryman" }), revision });
+const starting = (story?: Record<string, string>, revision?: number): CampaignSubject => startingSubject(profile(story, revision), detail());
+const context = (overrides: Partial<CharacterPolicyContext> = {}): CharacterPolicyContext => ({ playMode: "game", editing: true, generationActive: false, pointOfViewCharacterId: null, startingCharacterCastWrites: true, ...overrides });
+const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+
+function setup(extra: Partial<CharacterPageOptions> = {}) {
+  const { document, Event } = parseHTML("<html><body><div id='root'></div></body></html>");
+  const root = document.getElementById("root") as unknown as HTMLElement;
+  const options: CharacterPageOptions = { subject: starting(), context: context(), playMode: "game", stats: [{ name: "Strength", value: 3 }],
+    write: vi.fn(async () => ({ subject: starting() })), checkLock: vi.fn(async () => false), onAction: vi.fn(), ...extra };
+  const page = mountCharacterPage(root, options);
+  const buttons = (text: string) => Array.from(root.querySelectorAll("button")).filter(b => b.textContent === text) as HTMLButtonElement[];
+  const sectionNode = (name: string) => Array.from(root.querySelectorAll("section")).find(s => s.querySelector("h2")?.textContent === name) as HTMLElement;
+  const click = (node: Element | undefined) => { expect(node).toBeTruthy(); node!.dispatchEvent(new Event("click", { bubbles: true })); };
+  const clickIn = (section: string, text: string) => click(Array.from(sectionNode(section).querySelectorAll("button")).find(b => b.textContent === text));
+  const input = (path: string) => root.querySelector(`[data-path="${path}"] textarea, [data-path="${path}"] input, [data-path="${path}"] select`) as HTMLTextAreaElement;
+  const type = (path: string, value: string) => { const node = input(path); node.value = value; node.dispatchEvent(new Event("input", { bubbles: true })); };
+  return { root, options, page, buttons, sectionNode, click, clickIn, input, type };
+}
+
+describe("character page view", () => {
+  it("renders the summary and sections in §7.3 order", () => {
+    const { root } = setup();
+    const header = root.querySelector("header")!;
+    expect(header.querySelector(".character-page-initials")?.textContent).toBe("AL");
+    expect(header.querySelector("h1")?.textContent).toBe("Ada Lovelace");
+    expect(Array.from(header.querySelectorAll(".character-page-badge")).map(b => b.textContent)).toEqual(["Started as", "Point of view"]);
+    expect(header.textContent).toContain("Guide");
+    expect(header.textContent).toContain("As of turn 7");
+    expect(Array.from(root.querySelectorAll("section > h2")).map(h => h.textContent)).toEqual(["Appearance", "Story", "Identity", "Campaign stats", "Notes"]);
+    const before = setup({ subject: startingSubject(profile(), null) });
+    expect(before.root.querySelector("header")!.textContent).not.toContain("As of turn");
+  });
+
+  it("one Edit per section; per-field Edit buttons are absent", () => {
+    const { root, buttons, clickIn, input } = setup();
+    expect(buttons("Edit")).toHaveLength(4);
+    expect(Array.from(root.querySelectorAll("button")).some(b => /^Edit ./u.test(b.textContent ?? ""))).toBe(false);
+    clickIn("Story", "Edit");
+    for (const path of ["story.motivations", "story.personality", "story.goals", "state.location"]) expect(input(path), path).toBeTruthy();
+    expect(input("appearance.hair")).toBeNull();
+    expect(buttons("Save")).toHaveLength(1); expect(buttons("Cancel")).toHaveLength(1);
+    expect(Array.from(root.querySelectorAll("button")).some(b => /^Edit ./u.test(b.textContent ?? ""))).toBe(false);
+  });
+
+  it("saves a mixed Story section in order and reports a partial failure", async () => {
+    const write = vi.fn(async (request: SheetRequest) => {
+      if (request.endpoint === "profile") return { subject: starting({ personality: "Stern" }, 4) };
+      throw { statusCode: 503, message: "The cast service is unavailable." };
+    });
+    const { root, clickIn, input, type, buttons } = setup({ write });
+    clickIn("Story", "Edit"); type("story.personality", "Stern"); type("story.goals", "Reach the tower");
+    clickIn("Story", "Save"); await flush();
+    expect(write.mock.calls.map(([request]) => request.endpoint)).toEqual(["profile", "edit"]);
+    expect(write.mock.calls[0]![0].body).toMatchObject({ profile: { story: { personality: "Stern", goals: "Find the map" } } });
+    expect(write.mock.calls[1]![0].body).toMatchObject({ setOverrides: { "story.goals": "Reach the tower" } });
+    expect(root.textContent).toMatch(/Saved Personality\. Goals were not saved: The cast service is unavailable\./u);
+    expect(input("story.goals").value).toBe("Reach the tower");
+    expect(buttons("Save")).toHaveLength(1);
+    // A retry sends only what is still unsaved, against the saved profile.
+    write.mockImplementation(async () => ({ subject: starting({ personality: "Stern" }, 4) }));
+    clickIn("Story", "Save"); await flush();
+    expect(write.mock.calls.slice(2).map(([request]) => request.endpoint)).toEqual(["edit"]);
+  });
+
+  it("shows Undo after a save and writes the inverse", async () => {
+    const write = vi.fn(async (request: SheetRequest) => ({ subject: request.endpoint === "profile" && (request.body as { profile: { story: { personality: string } } }).profile.story.personality === "Stern" ? starting({ personality: "Stern" }, 4) : starting(undefined, 5) }));
+    const { root, clickIn, type, buttons } = setup({ write });
+    clickIn("Story", "Edit"); type("story.personality", "Stern"); clickIn("Story", "Save"); await flush();
+    expect(root.textContent).toContain("Saved Personality.");
+    expect(buttons("Save")).toHaveLength(0);
+    clickIn("Story", "Undo"); await flush();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1]![0]).toMatchObject({ endpoint: "profile", body: { expectedRevision: 4, profile: { story: { personality: "Calm" } } } });
+    expect(root.textContent).toContain("Undone.");
+  });
+
+  it("locks Edit while a generation is active and re-enables after Check again", async () => {
+    const checkLock = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const { root, buttons, click } = setup({ context: context({ generationActive: true }), checkLock });
+    expect(root.textContent).toContain("Finish or resolve the current generation before editing characters.");
+    expect(buttons("Edit").every(b => b.disabled)).toBe(true);
+    click(buttons("Check again")[0]); await flush();
+    expect(buttons("Edit").every(b => b.disabled)).toBe(true);
+    click(buttons("Check again")[0]); await flush();
+    expect(checkLock).toHaveBeenCalledTimes(2);
+    expect(buttons("Edit").every(b => !b.disabled)).toBe(true);
+    expect(buttons("Check again")).toHaveLength(0);
+  });
+
+  it("refuses Save when a generation starts while a section is open, keeping the edits", async () => {
+    const checkLock = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const write = vi.fn(async () => ({ subject: starting({ personality: "Stern" }, 4) }));
+    const { root, buttons, click, clickIn, type, input } = setup({ checkLock, write });
+    clickIn("Story", "Edit"); type("story.personality", "Stern"); clickIn("Story", "Save"); await flush();
+    expect(write).not.toHaveBeenCalled();
+    expect(root.textContent).toContain("Finish or resolve the current generation before editing characters.");
+    expect(input("story.personality").value).toBe("Stern");
+    expect(buttons("Save")[0]!.disabled).toBe(true);
+    click(buttons("Check again")[0]); await flush();
+    expect(buttons("Save")[0]!.disabled).toBe(false);
+    // The server can still refuse for a generation; the edits stay.
+    write.mockRejectedValueOnce({ statusCode: 409, domainCode: "generation_in_progress", message: "busy" });
+    checkLock.mockResolvedValue(false);
+    clickIn("Story", "Save"); await flush();
+    expect(input("story.personality").value).toBe("Stern");
+    expect(buttons("Save")[0]!.disabled).toBe(true);
+    expect(buttons("Check again")).toHaveLength(1);
+  });
+
+  it("a 409 offers Compare latest and keeps the edits", async () => {
+    const write = vi.fn(async (_request: SheetRequest): Promise<{ subject: CampaignSubject }> => { throw { statusCode: 409, message: "stale" }; });
+    const reload = vi.fn(async () => ({ subject: starting({ personality: "Wary" }, 9) }));
+    const { root, buttons, clickIn, type, input } = setup({ write, reload });
+    clickIn("Story", "Edit"); type("story.personality", "Stern"); clickIn("Story", "Save"); await flush();
+    expect(root.textContent).toContain("This character changed. Your edit is kept; compare the latest before saving.");
+    expect(input("story.personality").value).toBe("Stern");
+    clickIn("Story", "Compare latest"); await flush();
+    expect(reload).toHaveBeenCalledOnce();
+    expect(input("story.personality").value).toBe("Stern");
+    expect(root.querySelector('[data-path="story.personality"]')!.textContent).toContain("Latest: Wary");
+    write.mockImplementation(async () => ({ subject: starting({ personality: "Stern" }, 10) }));
+    clickIn("Story", "Save"); await flush();
+    expect(write.mock.calls.at(-1)![0]).toMatchObject({ endpoint: "profile", body: { expectedRevision: 9 } });
+    expect(buttons("Save")).toHaveLength(0);
+  });
+
+  it("confirmLeave asks when a section is dirty", async () => {
+    const { page, buttons, click, clickIn, type, input } = setup();
+    await expect(page.confirmLeave()).resolves.toBe(true);
+    clickIn("Story", "Edit"); expect(page.dirty()).toBe(false);
+    type("story.personality", "Stern"); expect(page.dirty()).toBe(true);
+    const staying = page.confirmLeave();
+    click(buttons("Keep editing")[0]);
+    await expect(staying).resolves.toBe(false);
+    expect(input("story.personality").value).toBe("Stern");
+    const leaving = page.confirmLeave();
+    click(buttons("Discard changes")[0]);
+    await expect(leaving).resolves.toBe(true);
+    expect(page.dirty()).toBe(false);
+    expect(buttons("Save")).toHaveLength(0);
+  });
+
+  it("Campaign stats are read-only and appear only in game mode on the Starting Character", () => {
+    const game = setup();
+    const stats = game.sectionNode("Campaign stats");
+    expect(stats.textContent).toContain("Strength"); expect(stats.textContent).toContain("3");
+    expect(stats.querySelectorAll("button, input, textarea, select")).toHaveLength(0);
+    const headings = (root: HTMLElement) => Array.from(root.querySelectorAll("section > h2")).map(h => h.textContent);
+    expect(headings(setup({ playMode: "storyteller", context: context({ playMode: "storyteller" }) }).root)).not.toContain("Campaign stats");
+    expect(headings(setup({ subject: campaignSubject(detail({ kind: "manual" }, "Mira")) }).root)).not.toContain("Campaign stats");
+  });
+
+  it("header actions follow actionPolicy: Pin toggle and More actions", () => {
+    const onAction = vi.fn();
+    const startingPage = setup({ onAction });
+    expect(startingPage.buttons("Pin")).toHaveLength(0);
+    expect(startingPage.buttons("More actions")).toHaveLength(0);
+    const extra = startingPage.root.ownerDocument.createElement("button"); extra.textContent = "Organize with AI";
+    const identity = startingPage.root.ownerDocument.createElement("p"); identity.textContent = "Available as point of view";
+    const withExtras = setup({ headerActions: [extra], extraIdentity: identity });
+    expect(withExtras.root.querySelector("header")!.textContent).toContain("Organize with AI");
+    expect(withExtras.sectionNode("Identity").textContent).toContain("Available as point of view");
+    const other = setup({ subject: campaignSubject(detail({ kind: "manual" }, "Mira")), onAction });
+    other.click(other.buttons("Pin")[0]); expect(onAction).toHaveBeenCalledWith("pin");
+    other.click(other.buttons("More actions")[0]);
+    expect(Array.from(other.root.querySelectorAll("[role=menu] button")).map(b => b.textContent)).toEqual(["Merge", "Remove", "Add to world draft", "Ignore"]);
+    other.click(other.buttons("Merge")[0]); expect(onAction).toHaveBeenCalledWith("merge");
+  });
+
+  it("no text matches /main character/iu", () => {
+    const { root, clickIn } = setup();
+    expect(root.textContent).not.toMatch(/main character/iu);
+    clickIn("Story", "Edit");
+    expect(root.textContent).not.toMatch(/main character/iu);
+    expect(setup({ subject: campaignSubject(detail({ kind: "manual" }, "Mira")) }).root.textContent).not.toMatch(/main character/iu);
+  });
+});
