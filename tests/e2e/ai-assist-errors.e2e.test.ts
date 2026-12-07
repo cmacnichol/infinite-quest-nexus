@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mockAuthoringSession } from "./helpers/authoring-session.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 test.beforeEach(mockAuthoringSession);
 
@@ -25,9 +26,11 @@ test("world creation retains its prompt and renders a safe authoring error", asy
   await expect(status).toContainText("fixture-correlation");
   await expect(page.locator('[data-concept-prompt="compact"]')).toHaveValue("Keep this world concept");
   await expect(status).not.toContainText(marker);
-  await page.screenshot({ path: testInfo.outputPath("world-authoring-error.png"), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: testInfo.outputPath("world-authoring-error-narrow.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("world-authoring-error.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: testInfo.outputPath("world-authoring-error-narrow.png"), fullPage: true });
+  }
 });
 
 test("character workspace retains its prompt and renders a safe provider recovery", async ({ page }, testInfo) => {
@@ -64,7 +67,9 @@ test("character workspace retains its prompt and renders a safe provider recover
   await expect(status).toContainText("character-correlation");
   await expect(page.locator('[data-character-prompt="compact"]')).toHaveValue("Keep this character concept");
   await expect(status).not.toContainText("private-provider.example");
-  await page.screenshot({ path: testInfo.outputPath("character-authoring-error.png"), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: testInfo.outputPath("character-authoring-error-narrow.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("character-authoring-error.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: testInfo.outputPath("character-authoring-error-narrow.png"), fullPage: true });
+  }
 });

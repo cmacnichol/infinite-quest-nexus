@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const entryPath = "/nexus/src/legacy-client-entry.ts";
@@ -57,7 +58,7 @@ async function readDraft(page: Page, userId: string, campaignId: string): Promis
 
 async function capture(page: Page, testInfo: TestInfo, label: string, evidence: Record<string, unknown>) {
   evidence[label] = await snapshot(page);
-  await page.screenshot({ path: testInfo.outputPath(`${label}.png`), fullPage: false });
+  await captureEvidence(page, { path: testInfo.outputPath(`${label}.png`), fullPage: false });
   await writeFile(testInfo.outputPath("cold-input-evidence.json"), JSON.stringify(evidence, null, 2));
 }
 

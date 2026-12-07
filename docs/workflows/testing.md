@@ -47,6 +47,18 @@ The integration runner continues after a failed file and lists every failure at 
 
 Browser tests run in parallel within a file, so each test must set up its own state and must not depend on test order.
 
+CI retries a failed browser test once. The job summary lists every test that needed the retry. Treat each one as a bug: find the race and wait for the state the test depends on, rather than raising a timeout. To reproduce a race that appears only in CI, repeat the test with `--repeat-each=25` while throttling the page's CPU through a CDP session (`Emulation.setCPUThrottlingRate`).
+
+### Browser evidence
+
+Screenshots are evidence for reviewers, not assertions. Browser tests take them only when `E2E_EVIDENCE=1` is set, or when one of the existing evidence-directory variables such as `CAST_SCREENSHOT_ROOT` is set:
+
+```sh
+E2E_EVIDENCE=1 pnpm exec playwright test legacy-ui-journeys
+```
+
+In PowerShell, set `$env:E2E_EVIDENCE = "1"` first. Files go to `test-results/` unless the test names another directory. Use `captureEvidence` from `tests/e2e/helpers/evidence.ts` in new tests, and never rely on a capture to let the page settle. Visible UI changes still need screenshots in the pull request.
+
 If this checkout contains nested worktrees, the root unit script can discover their tests. Use this explicit exclusion until test discovery is constrained in code:
 
 ```sh

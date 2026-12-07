@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = resolve(process.env.PLAYWRIGHT_EVIDENCE_DIRECTORY ?? "test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T18");
@@ -61,7 +62,7 @@ test("new character offers manual fallback and detailed notes while keeping empt
   await expect(page.locator("#characterUnclassifiedNotes")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.locator("#worldCharacterEditor").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: resolve(evidenceDirectory, "new-character-mobile-notes.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "new-character-mobile-notes.png") });
   await page.locator("#cancelCharacter").click();
   await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.locator("#discardChangesDialog")).toBeHidden();
@@ -94,7 +95,7 @@ test("section changes preserve appearance, mechanics, and imported metadata thro
   await page.locator("#cancelCharacter").click();
   await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.locator("#discardChangesDialog")).toBeHidden();
-  await page.screenshot({ path: info.outputPath("clean-character-cancel.png") });
+  await captureEvidence(page, { path: info.outputPath("clean-character-cancel.png") });
   expect(writes).toEqual([]);
   await page.locator("#saveWorldDraft").click();
   await expect(page.locator("#worldAuthorDialog")).toBeHidden();
@@ -161,7 +162,7 @@ for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize pr
   const review = dialog.locator(".profile-organize-review");
   await expect(review).toContainText("blue cloak");
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-  await page.screenshot({ path: resolve(evidenceDirectory, `campaign-organize-review-${width}.png`) });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, `campaign-organize-review-${width}.png`) });
   expect(saves()).toHaveLength(1);
   await review.getByRole("button", { name: "Apply selected", exact: true }).click();
   await expect(dialog.locator(".cast-organize")).toContainText("Applied the selected proposals.");
@@ -236,7 +237,7 @@ test("Genre and tone stay optional and disclosure toggling alone does not dirty 
   await page.locator("#worldGenreToneDisclosure summary").click();
   await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
   await expect(page.locator("#worldGenreToneDisclosure summary")).toBeVisible();
-  await page.screenshot({ path: resolve(evidenceDirectory, "world-genre-tone-collapsed-at-200-percent.png"), fullPage: false });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "world-genre-tone-collapsed-at-200-percent.png"), fullPage: false });
   await page.evaluate(() => { document.documentElement.style.zoom = "1"; });
   await page.locator("#cancelWorldAuthor").click();
   await expect(page.locator("#worldAuthorDialog")).toBeHidden();
@@ -302,7 +303,7 @@ test("character organization busy state freezes disclosure navigation and restor
   await expect(mechanicsSummary).toHaveAttribute("aria-disabled", "false");
   await expect(mechanicsSummary).toHaveAttribute("tabindex", "0");
   await expect(page.locator("#characterMechanics")).toHaveJSProperty("open", true);
-  await page.screenshot({ path: resolve(evidenceDirectory, "character-organization-error-retains-form.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "character-organization-error-retains-form.png") });
 });
 
 test("character sections support keyboard navigation and narrow zoom-equivalent layout", async ({ page }) => {
@@ -315,7 +316,7 @@ test("character sections support keyboard navigation and narrow zoom-equivalent 
   await page.setViewportSize({ width: 640, height: 400 });
   await expect(page.getByRole("combobox", { name: "Section", exact: true })).toBeVisible();
   await expect(page.locator("#saveCharacter")).toBeInViewport();
-  await page.screenshot({ path: resolve(evidenceDirectory, "character-appearance-keyboard-200-percent.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "character-appearance-keyboard-200-percent.png") });
 });
 
 test("existing imported advanced character round-trips source, unknown fields, and mechanic metadata unchanged", async ({ page }) => {
@@ -349,7 +350,7 @@ test("existing imported advanced character round-trips source, unknown fields, a
   await page.locator("#saveWorldDraft").click();
   const save = api.writes.find((write) => write.method === "PUT" && write.path.endsWith("/draft"))?.body as { content?: { playableCharacters?: unknown[] } };
   expect(save.content?.playableCharacters?.[0]).toEqual(character);
-  await page.screenshot({ path: resolve(evidenceDirectory, "imported-advanced-character-roundtrip.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "imported-advanced-character-roundtrip.png") });
 });
 test("campaign Organize review survives generation lock and profile conflict", async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });

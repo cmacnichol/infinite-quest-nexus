@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const webNextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -149,9 +150,9 @@ for (const surface of ["legacy", "web-next"] as const) {
     await expect(page.locator(ui.recovery)).toBeVisible();
     expect(api.writes).toHaveLength(1);
     expect(api.writes[0]!.body).toMatchObject({ action: "Follow the blue lantern.", requestedInputMode: "scene", resolvedInputMode: "scene" });
-    await page.screenshot({ path: `test-results/review-assets/failed-turn-prompt-retention/${surface}-failed-1440.png`, fullPage: true });
+    await captureEvidence(page, { path: `test-results/review-assets/failed-turn-prompt-retention/${surface}-failed-1440.png`, fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: `test-results/review-assets/failed-turn-prompt-retention/${surface}-failed-390.png`, fullPage: true });
+    await captureEvidence(page, { path: `test-results/review-assets/failed-turn-prompt-retention/${surface}-failed-390.png`, fullPage: true });
     if (surface === "legacy") await expect(page.locator("[data-turn-input-mode='scene']")).toBeChecked();
     else await expect(page.locator("[data-input-mode='scene']")).toHaveAttribute("aria-checked", "true");
     await page.locator(ui.discard).click();

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 const mode = process.env.VITE_UI_COMPONENTS === "web-awesome" ? "web-awesome" : "native";
@@ -61,7 +62,7 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     await expect(page.getByRole("link",{name:"Characters",exact:true}).last()).toBeVisible();
     await expect(page.locator('button[data-action="rebuild-images"],#narration-correction-form,input[name=displayName]')).toHaveCount(0);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({path:`test-results/review-assets/settings-panel/${mode}-campaign-${size}.png`,fullPage:true});
+    await captureEvidence(page, {path:`test-results/review-assets/settings-panel/${mode}-campaign-${size}.png`,fullPage:true});
   });
 }
 for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
@@ -86,7 +87,7 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     await expect(page.locator("#story form")).not.toContainText("Character tracking");
     await expect(section.getByRole("listitem")).toContainText("the crowd");
     for (const control of [select,section.locator("label",{hasText:"Always ask"}),section.getByRole("button",{name:"Remove “the crowd”",exact:true})]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    await section.screenshot({path:`test-results/review-assets/settings-panel/${mode}-characters-${size}.png`});
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/${mode}-characters-${size}.png`});
     tracking = {setting:"track_and_use",effective:"track_and_use",limitedBy:"context_disabled"};
     await select.selectOption("track_and_use");
     await expect.poll(()=>writes.length).toBe(1);

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 const PRIVATE_CANARY = "PRIVATE_PROMPT_AND_PROVIDER_ERROR_CANARY";
 const generationId = "55555555-5555-4555-8555-555555555555";
@@ -182,18 +183,20 @@ for (const [source, message, retryAt, timing] of [
   expect(payloads.requests.filter(value => value.startsWith("POST "))).toEqual([]);
   await expect(page.locator("body")).not.toContainText(PRIVATE_CANARY);
   await mkdir("test-results/review-assets/provider-failure-diagnostics", { recursive: true });
-  await page.screenshot({ path: `test-results/review-assets/provider-failure-diagnostics/${source}-live-desktop.png`, fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: `test-results/review-assets/provider-failure-diagnostics/${source}-live-mobile.png`, fullPage: true });
+  await captureEvidence(page, { path: `test-results/review-assets/provider-failure-diagnostics/${source}-live-desktop.png`, fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: `test-results/review-assets/provider-failure-diagnostics/${source}-live-mobile.png`, fullPage: true });
+  }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.reload();
   await expect(recovery).toContainText("The provider rate limit was reached. Wait before retrying.");
   await expect(recovery).toContainText(message);
   await expect(recovery).toContainText(timing);
-  await page.screenshot({ path: `test-results/review-assets/provider-failure-diagnostics/${source}-reload-desktop.png`, fullPage: true });
+  await captureEvidence(page, { path: `test-results/review-assets/provider-failure-diagnostics/${source}-reload-desktop.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(recovery.getByRole("button", { name: "Retry generation", exact: true })).toBeVisible();
-  await page.screenshot({ path: `test-results/review-assets/provider-failure-diagnostics/${source}-reload-mobile.png`, fullPage: true });
+  await captureEvidence(page, { path: `test-results/review-assets/provider-failure-diagnostics/${source}-reload-mobile.png`, fullPage: true });
   await recovery.getByRole("button", { name: "Retry generation", exact: true }).click();
   await expect.poll(() => payloads.requests.some(request => request === `POST /api/v1/generation-jobs/${generationId}/retry`)).toBe(true);
   expect(payloads.requests.filter(request => request === `POST /api/v1/generation-jobs/${generationId}/retry`)).toHaveLength(1);
@@ -228,10 +231,12 @@ test("web-next Story renders only safe recovery guidance and recovery actions", 
   await expect(recovery.getByRole("button", { name: "Retry generation", exact: true })).toBeVisible();
   await expect(recovery.getByRole("button", { name: "Discard generation job", exact: true })).toBeVisible();
   await expect(page.locator("body")).not.toContainText(PRIVATE_CANARY);
-  await page.screenshot({ path: "test-results/review-assets/structured-output/story-web-next-response-format-desktop.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/review-assets/structured-output/story-web-next-response-format-desktop.png", fullPage: true });
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: "test-results/review-assets/structured-output/story-web-next-response-format-mobile.png", fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: "test-results/review-assets/structured-output/story-web-next-response-format-mobile.png", fullPage: true });
+  }
   expect(errors).toEqual([]);
 });
 
@@ -264,10 +269,12 @@ test("legacy Story renders safe recovery guidance without private diagnostic dat
   await expect(recovery.getByRole("button", { name: "Retry generation job", exact: true })).toBeVisible();
   await expect(recovery.getByRole("button", { name: "Discard generation job", exact: true })).toBeVisible();
   await expect(page.locator("body")).not.toContainText(PRIVATE_CANARY);
-  await page.screenshot({ path: "test-results/review-assets/structured-output/story-legacy-response-format-desktop.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/review-assets/structured-output/story-legacy-response-format-desktop.png", fullPage: true });
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: "test-results/review-assets/structured-output/story-legacy-response-format-mobile.png", fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: "test-results/review-assets/structured-output/story-legacy-response-format-mobile.png", fullPage: true });
+  }
   expect(errors).toEqual([]);
 });
 
@@ -314,7 +321,7 @@ for (const scope of ["application", "campaign"] as const) test(`Prompt Library s
   await page.locator("#promptLibraryContent").fill("Keep the established creative voice. Edited.");
   await page.getByRole("button", { name: "Save prompt", exact: true }).click();
   await expect.poll(() => savedOverride).not.toBeNull();
-  await page.screenshot({ path: join(tmpdir(), `prompt-library-default-${scope}.png`), fullPage: true });
+  await captureEvidence(page, { path: join(tmpdir(), `prompt-library-default-${scope}.png`), fullPage: true });
   expect(savedOverride).toMatchObject({
     key: "story_system",
     scope,
@@ -372,7 +379,7 @@ test("Prompt Library previews current cast settings and unresolved direct-model 
   await preview.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await preview.scrollIntoViewIfNeeded();
   await mkdir("test-results/review-assets/prompt-system-review", { recursive: true });
-  await page.screenshot({ path: "test-results/review-assets/prompt-system-review/preview.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/review-assets/prompt-system-review/preview.png", fullPage: true });
 });
 
 for (const surface of ["legacy", "web-next"] as const) {
@@ -508,7 +515,7 @@ for (const surface of ["legacy", "web-next"] as const) {
       await discard.focus(); await expect(discard).toBeFocused();
       for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
         await page.setViewportSize(viewport);
-        await page.screenshot({ path: `test-results/review-assets/generation-integrity-diagnostics/${surface}-${status}-${viewport.width}.png`, fullPage: true });
+        await captureEvidence(page, { path: `test-results/review-assets/generation-integrity-diagnostics/${surface}-${status}-${viewport.width}.png`, fullPage: true });
       }
       await discard.click();
       await expect.poll(() => payloads.requests.some((request) => request.endsWith(`/${generationId}/discard`))).toBe(true);
@@ -581,7 +588,7 @@ for (const operation of ["append", "replace_latest"] as const) {
     if (operation === "append") {
       for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
         await page.setViewportSize(viewport);
-        await page.screenshot({ path: `test-results/review-assets/generation-integrity-diagnostics/web-next-profile-recovery-editor-${viewport.width}.png`, fullPage: true });
+        await captureEvidence(page, { path: `test-results/review-assets/generation-integrity-diagnostics/web-next-profile-recovery-editor-${viewport.width}.png`, fullPage: true });
       }
     }
     await expect(draft).toHaveValue("Keep this harbor profile repair with the new turn.");
@@ -629,7 +636,7 @@ for (const operation of ["append", "replace_latest"] as const) {
     if (operation === "append") {
       for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
         await page.setViewportSize(viewport);
-        await page.screenshot({ path: `test-results/review-assets/generation-integrity-diagnostics/legacy-profile-recovery-editor-${viewport.width}.png`, fullPage: true });
+        await captureEvidence(page, { path: `test-results/review-assets/generation-integrity-diagnostics/legacy-profile-recovery-editor-${viewport.width}.png`, fullPage: true });
       }
     }
     await story.getByLabel("Name", { exact: true }).fill("Mira Vale, Harbor Warden");

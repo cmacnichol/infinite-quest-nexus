@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = resolve("test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T17");
@@ -166,7 +167,7 @@ test("world authoring controls stay frozen while a draft save is pending", async
   await page.locator("#saveWorldDraft").click();
   await saveStarted;
   try {
-    await page.screenshot({ path: resolve(evidenceDirectory, "author-save-pending.png") });
+    await captureEvidence(page, { path: resolve(evidenceDirectory, "author-save-pending.png") });
     await expect(page.locator("#worldTitle")).toBeDisabled();
     await expect(page.locator("#addCanStartAs")).toBeDisabled();
     await expect(page.locator("#worldAuthorStatus")).toContainText("Creating authoritative world draft");
@@ -187,7 +188,7 @@ test("a failed draft save preserves values, enables retry, and restores optional
   await expect(page.locator("#saveWorldDraft")).toBeEnabled();
   await expect(page.locator("#generateWorldPreview")).toBeDisabled();
   await expect(page.locator("#worldTitle")).toHaveValue("Aster Vale revised");
-  await page.screenshot({ path: resolve(evidenceDirectory, "author-save-failure-retryable.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "author-save-failure-retryable.png") });
   await page.locator("#saveWorldDraft").click();
   await expect(page.locator("#worldAuthorDialog")).toBeHidden();
   expect(api.writes.filter((write) => write.path === `/api/v1/worlds/${worldId}/draft`)).toHaveLength(2);
@@ -195,7 +196,7 @@ test("a failed draft save preserves values, enables retry, and restores optional
   await expect(page.locator("#worldTitle")).toBeEnabled();
   await expect(page.locator("#addCanStartAs")).toBeEnabled();
   await expect(page.locator("#saveWorldDraft")).toBeEnabled();
-  await page.screenshot({ path: resolve(evidenceDirectory, "author-save-reopened-controls-restored.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "author-save-reopened-controls-restored.png") });
 });
 
 test("title-only drafts can be saved and the checklist treats lore as guidance", async ({ page }) => {
@@ -210,7 +211,7 @@ test("title-only drafts can be saved and the checklist treats lore as guidance",
   await expect(page.locator("#saveWorldDraft")).toBeEnabled();
   await page.locator("#worldAuthorPublishedReadiness").scrollIntoViewIfNeeded();
   await expect(page.locator("#worldAuthorPublishedReadiness")).toBeInViewport();
-  await page.screenshot({ path: resolve(evidenceDirectory, "title-only-draft-review.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "title-only-draft-review.png") });
   await page.locator("#saveWorldDraft").click();
   await expect(page.locator("#worldAuthorDialog")).toBeHidden();
   expect(api.writes.filter((write) => write.path === "/api/v1/worlds")).toHaveLength(1);
@@ -232,7 +233,7 @@ test("published readiness stays attached to its immutable version, separate from
   await expect(page.locator("#worldAuthorPublishedReadiness")).toContainText("immutable version only");
   await page.locator("#worldAuthorPublishedReadiness").scrollIntoViewIfNeeded();
   await expect(page.locator("#worldAuthorPublishedReadiness")).toBeInViewport();
-  await page.screenshot({ path: resolve(evidenceDirectory, "published-readiness-scoped-to-version.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "published-readiness-scoped-to-version.png") });
   expect(api.writes).toEqual([]);
 });
 
@@ -250,7 +251,7 @@ test("a new world does not inherit readiness from the previously selected publis
   const fixEvidenceDirectory = resolve("test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T17-fix1");
   mkdirSync(fixEvidenceDirectory, { recursive: true });
   await readiness.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: resolve(fixEvidenceDirectory, "new-world-no-inherited-readiness.png") });
+  await captureEvidence(page, { path: resolve(fixEvidenceDirectory, "new-world-no-inherited-readiness.png") });
   await expect(readiness).toContainText("No published version is available");
   await expect(readiness).toContainText("current draft has not been assessed");
   await expect(readiness).not.toContainText("Aster Vale");
@@ -274,7 +275,7 @@ test("recognized character issues open its editor and unknown messages render as
   await page.getByRole("button", { name: "Open character editor for Mira Vale" }).click();
   await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   await expect(page.locator("#characterName")).toHaveValue("Mira Vale");
-  await page.screenshot({ path: resolve(evidenceDirectory, "readiness-character-link-opens-editor.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "readiness-character-link-opens-editor.png") });
   expect(api.writes).toEqual([]);
 });
 
@@ -302,7 +303,7 @@ test("failed server readiness stays unknown rather than presenting success", asy
   await expect(page.locator("#worldAuthorPublishedReadiness")).toContainText("could not be checked");
   await expect(page.locator("#worldAuthorPublishedReadiness")).toContainText("not campaign-ready");
   await expect(page.locator("#worldAuthorPublishedReadiness")).not.toContainText("Campaign-ready");
-  await page.screenshot({ path: resolve(evidenceDirectory, "readiness-server-failure-not-ready.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "readiness-server-failure-not-ready.png") });
 });
 
 
@@ -331,7 +332,7 @@ test("failed readiness can be retried without losing current draft or character 
   await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   expect(api.getReadinessCalls()).toBe(2);
   expect(api.writes).toEqual([]);
-  await page.screenshot({ path: resolve(evidenceDirectory, "readiness-retry-preserves-unsaved-authoring.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "readiness-retry-preserves-unsaved-authoring.png") });
 });
 
 test("a readiness issue button rendered during a failed draft save becomes usable afterward", async ({ page }) => {
@@ -367,7 +368,7 @@ test("a readiness issue button rendered during a failed draft save becomes usabl
   releaseSave();
   await expect(page.locator("#worldAuthorStatus")).toContainText("Synthetic retryable draft save failure");
   await expect(page.getByRole("button", { name: "Open character editor for Mira Vale" })).toBeEnabled();
-  await page.screenshot({ path: resolve(evidenceDirectory, "readiness-issue-action-restored-after-save-failure.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "readiness-issue-action-restored-after-save-failure.png") });
   await page.getByRole("button", { name: "Open character editor for Mira Vale" }).click();
   await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   expect(api.writes.filter((write) => write.path.endsWith("/draft"))).toHaveLength(1);
@@ -389,7 +390,7 @@ test("publishing and creating a campaign remain explicit and preserve existing v
   expect(api.writes.some((write) => write.path === "/api/v1/campaigns" && write.method === "POST")).toBe(false);
   expect(api.getWorld()?.campaigns[0].worldVersionId).toBe(versionOneId);
   await expect(page.locator("#createCampaignModalBtn")).toBeEnabled();
-  await page.screenshot({ path: resolve(evidenceDirectory, "publish-does-not-create-campaign.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "publish-does-not-create-campaign.png") });
   await page.locator("#createCampaignModalBtn").click();
   await expect(page.locator("#createCampaignDialog")).toBeVisible();
   await page.locator("#newCampaignTitle").fill("Explicit campaign action");
@@ -420,7 +421,7 @@ test("world author steps remain usable at 200 percent page zoom", async ({ page 
   await expect(page.locator('[data-world-author-step="basics"]')).toBeVisible();
   await page.locator('[data-world-author-step="lore"]').click();
   await expect(page.locator("#world-author-lore")).toBeVisible();
-  await page.screenshot({ path: resolve(evidenceDirectory, "world-author-steps-200-percent.png"), fullPage: false });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "world-author-steps-200-percent.png"), fullPage: false });
 });
 
 test("world author can save and duplicate a name-only supporting character", async ({ page }) => {
@@ -432,16 +433,16 @@ test("world author can save and duplicate a name-only supporting character", asy
   await page.locator("#worldCharacterStoryStarts").check(); await page.locator("#worldCharacterCanStartAs").uncheck();
   await expect(page.locator("#characterGenerator")).toBeHidden();
   await page.locator("#worldCharacterStoryStarts").check();
-  if (process.env.CAST_SCREENSHOT_ROOT) await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-editor.png") });
+  if (process.env.CAST_SCREENSHOT_ROOT) await captureEvidence(page, { path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-editor.png") });
   await page.setViewportSize({ width: 390, height: 844 });
-  if (process.env.CAST_SCREENSHOT_ROOT) await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-editor-mobile.png") });
+  if (process.env.CAST_SCREENSHOT_ROOT) await captureEvidence(page, { path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-editor-mobile.png") });
   await page.locator("#saveCharacter").click();
   await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.locator("#playableCharacterRoster [data-roster-list=\"startsInStory\"]")).toContainText("Scout");
   await expect(page.locator("#worldAuthorCharacterStatus")).toContainText("at least one character to Can start as");
   await page.locator("#playableCharacterRoster").getByRole("button", { name: "Duplicate Scout" }).click();
   await expect(page.locator("#playableCharacterRoster")).toContainText("Scout copy");
-  if (process.env.CAST_SCREENSHOT_ROOT) await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-roster.png") });
+  if (process.env.CAST_SCREENSHOT_ROOT) await captureEvidence(page, { path: resolve(process.env.CAST_SCREENSHOT_ROOT, "supporting-world-roster.png") });
 });
 
 test("switching character use preserves existing mechanics", async ({ page }) => {
@@ -486,10 +487,10 @@ test("converts reviewed entities locally while preserving relationships", async 
   await dialog.getByLabel("Keep Mira Vale as an alias if renamed").check();
   await dialog.getByLabel("Convert Iven").check();
   if (process.env.CAST_SCREENSHOT_ROOT) {
-    await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "conversion-preview.png") });
+    await captureEvidence(page, { path: resolve(process.env.CAST_SCREENSHOT_ROOT, "conversion-preview.png") });
     await page.setViewportSize({ width: 390, height: 844 });
     await dialog.evaluate((element) => { element.scrollTop = 0; });
-    await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "conversion-preview-mobile.png") });
+    await captureEvidence(page, { path: resolve(process.env.CAST_SCREENSHOT_ROOT, "conversion-preview-mobile.png") });
   }
   await dialog.getByRole("button", { name: "Convert selected" }).click();
   expect(api.getWorld()?.draftContent.playableCharacters).toHaveLength(1);

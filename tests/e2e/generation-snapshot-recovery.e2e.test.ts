@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { generationJobSnapshotSchema, generationResultSchema } from "../../packages/contracts/src/index.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 for (const surface of ["legacy", "web-next"] as const) {
   test(`${surface} loads the saved turn after rejected stream and polling snapshots without refresh or regeneration`, async ({ page }, testInfo) => {
@@ -80,7 +81,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(pollingReads).toBeGreaterThanOrEqual(2);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
-    await page.screenshot({ path: process.env.SNAPSHOT_RECOVERY_SCREENSHOTS
+    await captureEvidence(page, { path: process.env.SNAPSHOT_RECOVERY_SCREENSHOTS
       ? join(process.env.SNAPSHOT_RECOVERY_SCREENSHOTS, `${surface}.png`)
       : testInfo.outputPath(`${surface}.png`), fullPage: true });
   });

@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect, test, type Page, type Route, type Locator } from "@playwright/test";
 
 import { resolve } from "node:path";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const worldId = "33333333-3333-4333-8333-333333333333";
@@ -64,14 +65,14 @@ for (const width of [1280, 390]) test(`legacy previews and controls an explicit 
   await expect(page).toHaveURL(new RegExp(`/story/${campaignId}$`));
   const dialog = page.locator("#campaignCastDialog");
   await openTrackingTools(dialog);
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/roster-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/roster-${width}.png` });
   await dialog.getByRole("button", { name: "Scan earlier story", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Start scan", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Preview scan", exact: true }).click();
   await expect(dialog).toContainText("fixture-model");
   await expect(dialog).toContainText("1 estimated request");
   expect(starts).toEqual([]);
-  if (screenshotRoot) await page.screenshot({ path: `${screenshotRoot}/scan-preview-${width}.png`, fullPage: true });
+  if (screenshotRoot) await captureEvidence(page, { path: `${screenshotRoot}/scan-preview-${width}.png`, fullPage: true });
   await dialog.getByRole("button", { name: "Start scan", exact: true }).click();
   await expect(dialog).toContainText("0 of 1 turns complete");
   expect(starts).toHaveLength(1);
@@ -83,7 +84,7 @@ for (const width of [1280, 390]) test(`legacy previews and controls an explicit 
   await dialog.getByRole("button", { name: "Cancel scan", exact: true }).click();
   await expect(dialog).toContainText("Scan cancelled");
   await expect(dialog).toContainText("keeps characters already discovered");
-  if (screenshotRoot) await page.screenshot({ path: `${screenshotRoot}/scan-cancelled-${width}.png`, fullPage: true });
+  if (screenshotRoot) await captureEvidence(page, { path: `${screenshotRoot}/scan-cancelled-${width}.png`, fullPage: true });
   expect(pageErrors).toEqual([]);
   // The isolated Vite fixture does not copy the optional PhotoSwipe stylesheet.
   expect(consoleErrors.filter(error => !(error.url.endsWith("/vendor/photoswipe/photoswipe.css")
@@ -110,7 +111,7 @@ for (const surface of ["legacy", "next"]) test(`history scan updates progress an
   await expect(dialog).toContainText("processing turn 9");
   await expect(dialog).toContainText("8 queued · 1 waiting to retry · 2 failed · 4 complete");
   await expect(dialog).toContainText("Scan running");
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/live-scan-${surface}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/live-scan-${surface}.png` });
   jobs.runningTurn = null;
   jobs.complete++;
   scan.status = "complete";
@@ -170,7 +171,7 @@ test("legacy discovery retry requires refresh after conflict and respects editin
   await openTrackingTools(dialog);
   await retry.click(); await expect(retry).toBeDisabled();
   await expect(dialog).toContainText("Refresh characters before retrying");
-  if (screenshotRoot) await page.screenshot({ path: `${screenshotRoot}/retry-conflict-desktop.png`, fullPage: true });
+  if (screenshotRoot) await captureEvidence(page, { path: `${screenshotRoot}/retry-conflict-desktop.png`, fullPage: true });
   await openTrackingTools(dialog);
   await dialog.getByRole("button", { name: "Refresh characters", exact: true }).click(); await openTrackingTools(dialog); await expect(retry).toBeEnabled();
   api.disable();
@@ -204,7 +205,7 @@ test("legacy retries character discovery only and retains the request key after 
   await expect(dialog).toContainText("1 turn couldn’t be tracked. Later turns are still tracked, and your story is saved.");
   await openTrackingTools(dialog);
   await retry.click(); await expect(dialog).toContainText("Check the text provider settings");
-  if (screenshotRoot) await page.screenshot({ path: `${screenshotRoot}/retry-recovery-390.png`, fullPage: true });
+  if (screenshotRoot) await captureEvidence(page, { path: `${screenshotRoot}/retry-recovery-390.png`, fullPage: true });
   await openTrackingTools(dialog);
   await retry.click(); await expect(dialog).toContainText("Character tracking is catching up");
   expect(retries).toHaveLength(2); expect(retries[0]).toEqual(retries[1]);
@@ -227,7 +228,7 @@ for (const width of [1280, 390]) test(`legacy filters handled identities from ma
   } else await dialog.getByRole("button", { name: "New character", exact: true }).click();
   await expect(dialog).toContainText("Proposed: gatekeeper");
   await expect(dialog.getByRole("button", { name: "New character", exact: true })).toHaveCount(0);
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/filtered-matches-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/filtered-matches-${width}.png` });
   expect(api.writes).toHaveLength(1);
 });
 
@@ -243,7 +244,7 @@ test("legacy match targets are independent of the roster search", async ({ page 
   await expect(select.locator(`option[value="${protagonistId}"]`)).toHaveCount(1);
   await select.selectOption(protagonistId);
   await expect(dialog.getByRole("button", { name: "Same as Iven", exact: true })).toBeEnabled();
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/unfiltered-match-targets.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/unfiltered-match-targets.png` });
 });
 
 test("legacy Add asks only for a name and the page offers clear-edit only for an edited field", async ({ page }) => {
@@ -268,7 +269,7 @@ test("legacy Add asks only for a name and the page offers clear-edit only for an
   await identity.getByRole("button", { name: "Clear my edit", exact: true }).click();
   await expect.poll(() => api.writes.length).toBe(2);
   expect(api.writes.at(-1)).toMatchObject({ clearOverrides: ["story.role"] });
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/simplified-supporting-legacy.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/simplified-supporting-legacy.png` });
 });
 
 async function fixture(page: Page, deferredDetails = false, conflictFixture = false, presetFixture = false, applyFixture = false, seededFixture = false, deepLink = false, eligible = false, reviewFixture = false, observationFixture = false) {
@@ -507,7 +508,7 @@ test("legacy renders completed discovery and preserves edited and ignored charac
   await dialog.getByRole("button", { name: "More actions", exact: true }).click();
   await expect(dialog.getByRole("menuitem", { name: "Stop ignoring", exact: true })).toBeVisible();
   expect(api.writes).toHaveLength(2);
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/discovery-refresh-390.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/discovery-refresh-390.png` });
 });
 
 for (const width of [1440, 390]) test(`legacy cast add, edit, reset, conflict and capability loss at ${width}px`, async ({ page }) => {
@@ -520,7 +521,7 @@ for (const width of [1440, 390]) test(`legacy cast add, edit, reset, conflict an
   await openTrackingTools(dialog);
   await dialog.getByRole("button", { name: "Refresh characters", exact: true }).click();
   await expect(dialog).toContainText("Tracking starts at turn 1");
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/tracking-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/tracking-${width}.png` });
   api.finishTracking();
   await openTrackingTools(dialog);
   await dialog.getByRole("button", { name: "Refresh characters", exact: true }).click();
@@ -554,7 +555,7 @@ for (const width of [1440, 390]) test(`legacy cast add, edit, reset, conflict an
   await expect.poll(() => api.writes.at(-1)?.clearOverrides).toEqual(["appearance.description"]);
   await appearance.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(appearance).toContainText("blue eyes");
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/detail-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/detail-${width}.png` });
   api.conflict();
   await identity.getByRole("button", { name: "Edit", exact: true }).click();
   await identity.getByLabel("Name", { exact: true }).fill("Mara Reed");
@@ -563,14 +564,14 @@ for (const width of [1440, 390]) test(`legacy cast add, edit, reset, conflict an
   await expect(identity.getByLabel("Name", { exact: true })).toHaveValue("Mara Reed");
   await identity.getByRole("button", { name: "Compare latest", exact: true }).click();
   await expect(identity.getByLabel("Name", { exact: true })).toHaveValue("Mara Reed");
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/conflict-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/conflict-${width}.png` });
   await identity.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => api.characters[1].name).toBe("Mara Reed");
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await dialog.getByLabel("Search characters").fill("Watcher");
   await dialog.getByRole("button", { name: "Search", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Mara Reed", exact: true })).toBeVisible();
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/roster-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/roster-${width}.png` });
   await dialog.getByRole("button", { name: "Mara Reed", exact: true }).click();
   await identity.getByRole("button", { name: "Edit", exact: true }).click();
   api.disable();
@@ -591,7 +592,7 @@ for (const action of ["create", "attach"] as const) test(`legacy cast reviews a 
   const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
   await expect(dialog).toContainText("Mara waits at the gate.");
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/review-${action}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/review-${action}.png` });
   if (action === "attach") {
     await dialog.getByLabel("Existing character", { exact: true }).selectOption(protagonistId);
     await dialog.getByRole("button", { name: "Same as Iven", exact: true }).click();
@@ -609,7 +610,7 @@ test("Nexus campaign editor displays a pending match and attaches it to an exist
   await dialog.getByRole("button", { name: "Needs attention" }).click();
   await dialog.getByRole("region", { name: "Mara", exact: true }).getByRole("button", { name: "One at a time", exact: true }).click();
   await dialog.getByLabel("Existing character", { exact: true }).selectOption(candidateId);
-  await dialog.screenshot({ path: info.outputPath("campaign-match.png") });
+  await captureEvidence(dialog, { path: info.outputPath("campaign-match.png") });
   api.setLock(true);
   await dialog.getByRole("button", { name: "Same as Mara", exact: true }).click();
   await expect(dialog).toContainText("Finish or resolve generation");
@@ -665,7 +666,7 @@ test("the upgrade notice and the campaign settings show the same matching choice
   await openNexusCampaignCharacters(page);
   const dialog = page.locator("#campaignCastDialog"), notice = "Characters are now matched automatically when the match is clear. This applies to new turns only.";
   await expect(dialog).toContainText(notice);
-  await dialog.screenshot({ path: info.outputPath("upgrade-notice.png") });
+  await captureEvidence(dialog, { path: info.outputPath("upgrade-notice.png") });
   api.setLock(true);
   await dialog.getByRole("button", { name: "Always ask", exact: true }).click();
   await expect(dialog).toContainText("Finish or resolve the current generation before editing characters.");
@@ -682,7 +683,7 @@ test("the upgrade notice and the campaign settings show the same matching choice
   const section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
   await expect(section.getByRole("radio", { name: "Always ask", exact: true })).toBeChecked();
   for (const control of [section.getByRole("combobox"), section.locator("label", { hasText: "Always ask" }), section.getByRole("button", { name: "Remove “the crowd”", exact: true })]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await section.screenshot({ path: info.outputPath("nexus-character-settings.png") });
+  await captureEvidence(section, { path: info.outputPath("nexus-character-settings.png") });
   await section.getByRole("radio", { name: "Automatic when confident", exact: true }).check();
   await expect(section).toContainText("Character matching: Automatic when confident.");
   expect(api.campaignWrites).toEqual([{ characterMatching: "strict" }, { characterMatching: "confident_v3" }]);
@@ -814,19 +815,19 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1440, 39
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("conflicts: 1");
   await expect(dialog.getByRole("button", { name: "Iven", exact: true })).toBeVisible();
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/roster-${surface}-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/roster-${surface}-${width}.png` });
   await openTrackingTools(dialog);
   await dialog.getByRole("button", { name: "Likely included for this input", exact: true }).click();
   await dialog.getByRole("button", { name: "Refresh estimate", exact: true }).click(); await expect(dialog).toContainText("Estimate at turn 1");
   await expect(dialog).toContainText("Estimated usage: 25 of 500 tokens");
   await expect(dialog).toContainText("Included: Iven · pinned");
   await expect(dialog).toContainText("Omitted: Mara · budget");
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/context-${surface}-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/context-${surface}-${width}.png` });
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await dialog.getByRole("button", { name: "Iven", exact: true }).click();
   // The Story view edits the Starting Character on its page, section by section.
   const identity = dialog.locator('.character-page-section[data-section="Identity"]');
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/sheet-${surface}-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/sheet-${surface}-${width}.png` });
   await identity.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(identity.getByText("Profile JSON", { exact: true })).toHaveCount(0);
   await identity.getByLabel("Pronouns", { exact: true }).fill("they/them");
@@ -861,13 +862,13 @@ for (const surface of ["legacy", "next", "campaign"] as const) for (const width 
   const dialog = page.locator("#campaignCastDialog");
   await openReview(dialog);
   await expect(dialog).toContainText("gatekeeper");
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/review-${surface}-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/review-${surface}-${width}.png` });
   await dialog.getByRole("button", { name: "Apply and next", exact: true }).click();
   await expect.poll(() => decisions.length).toBe(1);
   await expect(dialog.getByRole("button", { name: "Dismiss detail", exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Apply and next", exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Keep as override", exact: true })).toHaveCount(0);
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/fixed-field-${surface}-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/fixed-field-${surface}-${width}.png` });
   await dialog.getByRole("button", { name: "Dismiss detail", exact: true }).click();
   await expect.poll(() => decisions.length).toBe(2); expect(decisions.map(item => item.action)).toEqual(["accept", "dismiss"]); expect(decisions[0]).not.toHaveProperty("confirmedValue");
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
@@ -883,7 +884,7 @@ for (const surface of ["legacy", "next"] as const) test(`character accessibility
   const dialog = page.locator("#campaignCastDialog");
   await expect(dialog.getByRole("button", { name: "Iven", exact: true })).toBeVisible();
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/zoom-${surface}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/zoom-${surface}.png` });
   await dialog.getByRole("button", { name: "Close", exact: true }).click(); await expect(dialog).not.toBeVisible();
   if (surface === "legacy") await expect(page.locator("#storyContainer").getByRole("button", { name: "Characters", exact: true })).toBeFocused();
   else await expect(page.locator("[data-story-characters]")).toBeFocused();
@@ -925,7 +926,7 @@ test("legacy exposes recovery for a failed tracking gap", async ({ page }) => {
   await dialog.getByRole("button", { name: "Open tracking recovery", exact: true }).click();
   await expect(dialog).toContainText("First tracking gap: turn 1");
   await expect(dialog.getByRole("button", { name: "Retry turn 1", exact: true })).toBeEnabled();
-  if (screenshotRoot) await page.screenshot({ path: `${screenshotRoot}/tracking-recovery.png`, fullPage: true });
+  if (screenshotRoot) await captureEvidence(page, { path: `${screenshotRoot}/tracking-recovery.png`, fullPage: true });
 });
 
 for (const surface of ["legacy", "next"] as const) test(`starting another scan from tracking recovery follows the new scan on ${surface}`, async ({ page }) => {
@@ -966,7 +967,7 @@ for (const surface of ["legacy", "next"] as const) test(`starting another scan f
   next.status = "running";
   await button("Refresh scan").click();
   await expect(dialog.getByRole("heading", { name: "Scan running" })).toBeVisible();
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/replacement-scan-${surface}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/replacement-scan-${surface}.png` });
   await button("Pause scan").click();
   await expect(dialog.getByRole("heading", { name: "Scan paused" })).toBeVisible();
   await button("Cancel scan").click();
@@ -1105,7 +1106,7 @@ for (const width of [1440, 390]) test(`legacy needs attention routes individual 
   expect(await identity.evaluate((element, later) => Boolean(element.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING), await detail.elementHandle())).toBe(true);
   expect(await detail.evaluate((element, later) => Boolean(element.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING), await conflict.elementHandle())).toBe(true);
   await conflict.focus();
-  await dialog.screenshot({ path: `test-results/review-assets/unified-character-editor-phase-2/cast-inbox-${width}.png` });
+  await captureEvidence(dialog, { path: `test-results/review-assets/unified-character-editor-phase-2/cast-inbox-${width}.png` });
   await identity.focus(); await page.keyboard.press("Enter");
   await expect(dialog).toContainText("Mara waits at the gate.");
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
@@ -1168,7 +1169,7 @@ for (const width of [1440, 390]) test(`Add from world refreshes a stale preview 
   await dialog.getByRole("button", { name: "Add from world" }).click();
   await dialog.getByLabel("World character").selectOption("world-scout");
   await expect(dialog).toContainText("Campaign identity: Scout");
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/world-add-preview-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/world-add-preview-${width}.png` });
   await dialog.getByRole("button", { name: "Add to campaign" }).click();
   await expect(dialog).toContainText("Review a fresh preview");
   await dialog.getByRole("button", { name: "Refresh preview" }).click();
@@ -1221,7 +1222,7 @@ test("a generation on an open page disables Organize with AI and leaves its prop
   await expect(organize).toBeDisabled({ timeout: 7000 });
   await expect(dialog.locator(".cast-organize")).toContainText("Finish or resolve the current generation before editing characters.");
   await expect(goals).toBeFocused(); await expect(goals).toBeChecked();
-  await dialog.screenshot({ path: info.outputPath("organize-locked.png") });
+  await captureEvidence(dialog, { path: info.outputPath("organize-locked.png") });
   api.setLock(false);
   await expect(organize).toBeEnabled({ timeout: 7000 }); await expect(goals).toBeFocused();
 });
@@ -1251,7 +1252,7 @@ for (const surface of ["Story", "Nexus"]) test(`${surface} Add character asks be
   const name = dialog.locator("#cast-name");
   await name.fill("Sera"); await page.keyboard.press("Escape");
   await expect(question.getByRole("button", { name: "Keep editing", exact: true })).toBeFocused();
-  await dialog.screenshot({ path: info.outputPath("add-form-question.png") });
+  await captureEvidence(dialog, { path: info.outputPath("add-form-question.png") });
   await page.keyboard.press("Enter");
   await expect(question).toHaveCount(0); await expect(name).toBeFocused(); await expect(name).toHaveValue("Sera");
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
@@ -1351,7 +1352,7 @@ for (const surface of ["Story", "Nexus"]) for (const seeded of [false, true]) te
   if (seeded) await expect(region.getByText("Creative guidance: Let the tide set the mood.")).toBeVisible();
   expect(previewBodies[0]).toMatchObject({ expectedCastRevision: 0, expectedCharacterRevision: 0, direction: "Early years" });
   await region.getByRole("button", { name: "Apply selected suggestions" }).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: `test-results/review-assets/unified-character-editor-phase-5/story-draft-${seeded ? "preset" : "supporting"}.png` });
+  await captureEvidence(page, { path: `test-results/review-assets/unified-character-editor-phase-5/story-draft-${seeded ? "preset" : "supporting"}.png` });
   await region.getByRole("button", { name: "Apply selected suggestions" }).click();
   await expect(region).toContainText("The cited story evidence changed. Run Draft from story again to review fresh evidence.");
   expect(rejectedBodies[0].draftEvidenceFences).toEqual([fence]); expect(api.writes).toEqual([]);
@@ -1429,7 +1430,7 @@ for (const width of [1280, 390]) test(`lifecycle review, merge, undo, remove and
     return route.fallback();
   });
   const root = "test-results/review-assets/unified-character-editor-phase-6"; await mkdir(root, { recursive: true });
-  const capture = async (name: string) => page.screenshot({ path: `${root}/${name}-${width}.png` });
+  const capture = async (name: string) => captureEvidence(page, { path: `${root}/${name}-${width}.png` });
   if (width === 390) await openNexusCampaignCharacters(page);
   else await open(page);
   const workspace = page.locator("#campaignCastDialog");
@@ -1472,7 +1473,7 @@ for (const width of [1280, 390]) test(`lifecycle review, merge, undo, remove and
   await expect(dialog.getByText("21 selected (maximum 20)")).toBeVisible();
   const finalRoot = "test-results/review-assets/unified-character-editor-final-review";
   await mkdir(finalRoot, { recursive: true });
-  await page.screenshot({ path: `${finalRoot}/undo-alias-selection-${width}.png` });
+  await captureEvidence(page, { path: `${finalRoot}/undo-alias-selection-${width}.png` });
   await dialog.getByLabel("Alias 1", { exact: true }).uncheck();
   await expect(dialog.getByText("20 selected (maximum 20)")).toBeVisible();
   await confirmUndo.click(); await expect(confirmUndo).toBeEnabled();
@@ -1574,7 +1575,7 @@ for (const width of [1280, 390]) test(`Nexus Add creates a named character and i
   await story.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(story.getByRole('status')).toContainText('Saved Personality.');
   expect(api.writes.slice(1).map(write => write.setOverrides)).toEqual([{ 'story.role': 'Guide' }, { 'story.personality': 'Patient' }]);
-  await page.screenshot({ path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/campaign-supporting-detail-${width}.png` : info.outputPath(`campaign-supporting-detail-${width}.png`) });
+  await captureEvidence(page, { path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/campaign-supporting-detail-${width}.png` : info.outputPath(`campaign-supporting-detail-${width}.png`) });
 });
 
 /** A Nexus Cast page for Mara with lifecycle support and an Identity section left unsaved. */
@@ -1612,7 +1613,7 @@ test("Nexus unsaved section guards every lifecycle action and Remove goes ahead 
   }
   expect(removals).toBe(0); expect(api.writes).toEqual([]);
   await role.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/inline-draft-remove.png` : info.outputPath("inline-draft-remove.png") });
+  await captureEvidence(page, { path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/inline-draft-remove.png` : info.outputPath("inline-draft-remove.png") });
   await menuAction("Remove");
   await identity.getByRole("alertdialog").getByRole("button", { name: "Discard changes", exact: true }).click();
   const lifecycle = page.locator("dialog.cast-lifecycle");
@@ -1746,11 +1747,11 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1440, 39
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   await openReview(dialog);
   await expect(dialog.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
-  await dialog.screenshot({ path: info.outputPath(`pending-${surface}-${width}.png`) });
+  await captureEvidence(dialog, { path: info.outputPath(`pending-${surface}-${width}.png`) });
   await dialog.getByRole("button", { name: "Dismiss", exact: true }).click();
   await expect(dialog.getByText("Dismissed.", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "Nothing needs review." })).toBeFocused();
-  await dialog.screenshot({ path: info.outputPath(`dismissed-${surface}-${width}.png`) });
+  await captureEvidence(dialog, { path: info.outputPath(`dismissed-${surface}-${width}.png`) });
   await dialog.getByRole("button", { name: "Dismissed", exact: true }).click();
   await expect(dialog).toContainText("Dismissals made with this review workflow");
   const undoKeys: string[] = [];
@@ -1833,7 +1834,7 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1280, 39
   const mara = dialog.getByRole("region", { name: "Mara", exact: true });
   await expect(mara).toContainText("2 passages");
   await expect(dialog.getByRole("region", { name: "Iven", exact: true }).getByRole("radio", { name: "Same as Iven", exact: true })).toBeChecked();
-  await dialog.screenshot({ path: info.outputPath(`groups-${surface}-${width}.png`) });
+  await captureEvidence(dialog, { path: info.outputPath(`groups-${surface}-${width}.png`) });
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   for (const target of await dialog.locator(".review-groups button, .review-groups select, .review-groups .cast-choice").all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await mara.getByRole("button", { name: "Dismiss", exact: true }).click();
@@ -1869,14 +1870,14 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1280, 39
   await expect(dialog.getByRole("heading", { name: "Matched automatically" })).toBeFocused();
   const first = dialog.getByRole("region", { name: "“your mother” is Iven" });
   await expect(first).toContainText("You confirmed this. “your mother” is now a name for Iven.");
-  await dialog.screenshot({ path: info.outputPath(`feed-${surface}-${width}.png`) }); await fits(".match-feed button");
+  await captureEvidence(dialog, { path: info.outputPath(`feed-${surface}-${width}.png`) }); await fits(".match-feed button");
   await first.getByRole("button", { name: "Not this person", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "“the captain” is Iven" })).toBeFocused();
   await expect(dialog.getByRole("status").filter({ hasText: "“your mother” is no longer a name for Iven." })).toBeVisible();
   await dialog.getByRole("button", { name: "Open Iven", exact: true }).click();
   const remove = dialog.getByRole("button", { name: "Remove “the captain”", exact: true });
   await expect(remove).toBeVisible(); await fits("[data-learned-alias] button");
-  await dialog.locator('[data-section="Identity"]').screenshot({ path: info.outputPath(`alias-${surface}-${width}.png`) });
+  await captureEvidence(dialog.locator('[data-section="Identity"]'), { path: info.outputPath(`alias-${surface}-${width}.png`) });
   await remove.click();
   await expect(dialog.getByRole("status").filter({ hasText: "“the captain” was removed. It affects future turns only." })).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "Identity", exact: true })).toBeFocused(); await expect(remove).toHaveCount(0);
@@ -1897,7 +1898,7 @@ for (const width of [1280, 390]) test(`New character from review asks before los
   await dialog.getByLabel("Name", { exact: true }).fill("Mara Reed");
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("alertdialog", { name: "Discard the new name?" })).toBeVisible();
-  await dialog.screenshot({ path: info.outputPath(`create-form-${width}.png`) });
+  await captureEvidence(dialog, { path: info.outputPath(`create-form-${width}.png`) });
   // Under the question neither the button nor Enter in the name submits: the name cannot take focus, and a submit is refused.
   const box = (await dialog.locator("form button[type=submit]").boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -1949,6 +1950,7 @@ test("review controls work at native Chromium 200 percent zoom", async ({}, info
     expect(geometry.left).toBeGreaterThanOrEqual(0);
     expect(geometry.right).toBeLessThanOrEqual(geometry.viewportWidth + 1);
     const capture = async (name: string) => {
+      if (!evidenceEnabled) return;
       const cdp = await context.newCDPSession(page);
       try { const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }); await writeFile(info.outputPath(name), Buffer.from(shot.data, "base64")); }
       finally { await cdp.detach(); }
@@ -1971,7 +1973,7 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1440, 39
   await dialog.getByText("Sources and edit history").click();
   await dialog.getByRole("button", { name: "Retract fact" }).click();
   await expect(dialog).toContainText("Before: guide"); await expect(dialog).toContainText("After: Unknown");
-  await dialog.screenshot({ path: info.outputPath(`fact-preview-${surface}-${width}.png`) });
+  await captureEvidence(dialog, { path: info.outputPath(`fact-preview-${surface}-${width}.png`) });
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click(); expect(api.writes).toHaveLength(0);
   await dialog.getByRole("button", { name: "Retract fact" }).click();
   await dialog.getByRole("button", { name: "Confirm retraction" }).click();
@@ -2001,7 +2003,7 @@ for (const surface of ["legacy", "next"] as const) test(`fact correction native 
     await expect.poll(() => worker.evaluate(id => (globalThis as any).chrome.tabs.getZoom(id), tab)).toBe(2);
     await dialog.getByRole("button", { name: "Retract fact" }).click(); await expect(dialog.getByRole("button", { name: "Confirm retraction" })).toBeFocused();
     const geometry = await dialog.evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth })); expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
-    const cdp = await context.newCDPSession(page); const capture = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }); await writeFile(info.outputPath(`fact-native-200-${surface}.png`), Buffer.from(capture.data, "base64"));
+    if (evidenceEnabled) { const cdp = await context.newCDPSession(page); const capture = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }); await writeFile(info.outputPath(`fact-native-200-${surface}.png`), Buffer.from(capture.data, "base64")); }
   } finally { await context.close(); }
 });
 for (const surface of ["legacy", "next"] as const) test(`fact correction safeguards ${surface}`, async ({ page }, info) => {
@@ -2019,7 +2021,7 @@ for (const surface of ["legacy", "next"] as const) test(`fact correction safegua
   const dialog = page.locator("#campaignCastDialog"); await dialog.getByRole("button", { name: "Mara", exact: true }).click(); await dialog.getByText("Sources and edit history").click();
   await dialog.getByRole("button", { name: "Retract fact" }).click(); await expect(dialog).toContainText("Refresh before trying again"); await expect(dialog.getByRole("button", { name: "Confirm retraction" })).toHaveCount(0);
   const reload = dialog.getByRole("button", { name: "Reload character" }); await expect(reload).toBeFocused();
-  await dialog.screenshot({ path: info.outputPath(`fact-stale-reload-${surface}.png`) });
+  await captureEvidence(dialog, { path: info.outputPath(`fact-stale-reload-${surface}.png`) });
   await reload.click(); await expect(dialog.getByText("Sources and edit history")).toBeFocused();
   await dialog.getByRole("button", { name: "Retract fact" }).click(); await expect(dialog).toContainText("displayed value will remain unchanged");
   const confirm = dialog.getByRole("button", { name: "Confirm retraction" }); await confirm.click(); await expect.poll(() => keys.length).toBe(1); await expect(confirm).toBeDisabled(); await confirm.evaluate((el: HTMLButtonElement) => el.click()); expect(keys).toHaveLength(1); release();
@@ -2060,7 +2062,7 @@ for (const width of [1280, 390]) test(`web-next roster search and world picker a
   await expect(dialog.locator(".cast-roster-row").first()).toBeVisible();
   await expect(dialog.locator(".cast-roster-status")).toBeVisible();
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/web-next-roster-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/web-next-roster-${width}.png` });
   const search = dialog.locator("#cast-search");
   await search.fill("Iven");
   await expect(dialog.locator(".cast-roster-row")).toHaveCount(1);
@@ -2071,7 +2073,7 @@ for (const width of [1280, 390]) test(`web-next roster search and world picker a
   await expect(dialog.getByLabel("World character")).toBeVisible();
   await dialog.getByLabel("World character").selectOption("world-scout");
   await expect(dialog.getByRole("button", { name: "Add to campaign" })).toBeVisible();
-  if (screenshotRoot) await dialog.screenshot({ path: `${screenshotRoot}/web-next-world-picker-${width}.png` });
+  if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/web-next-world-picker-${width}.png` });
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

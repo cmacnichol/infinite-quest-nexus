@@ -2,6 +2,7 @@ import { expect, test, type Page, type BrowserContext, type TestInfo } from "@pl
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import type { AuthoringJobView, AuthoringSubmit } from "../../packages/contracts/src/authoring.js";
 import { mockAuthoringSession } from "./helpers/authoring-session.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 test.beforeEach(mockAuthoringSession);
 
@@ -79,10 +80,10 @@ async function evidence(page: Page, testInfo: TestInfo, name: string, errors: st
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
   expect((await page.locator("main").innerText()).length).toBeGreaterThan(80);
   expect(errors).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath(`${name}-desktop.png`), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath(`${name}-desktop.png`), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath(`${name}-narrow.png`), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath(`${name}-narrow.png`), fullPage: true });
 }
 
 test("world resume survives refresh and lost storage, reviews partial results and retries one failed child", async ({ page, context }, testInfo) => {

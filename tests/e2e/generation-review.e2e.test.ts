@@ -6,6 +6,7 @@ import {
   generationReviewDetailSchema
 } from "../../packages/contracts/src/index.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const webNextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -271,7 +272,7 @@ function recoveryFor(page: Page, surface: "legacy" | "web-next") {
 }
 
 async function captureRepairScenario(page: Page, surface: "legacy" | "web-next", scenario: string, width: number): Promise<void> {
-  await page.screenshot({ path: `test-results/review-assets/turn-validation-success/${surface}-${scenario}-${width}.png`, fullPage: true });
+  await captureEvidence(page, { path: `test-results/review-assets/turn-validation-success/${surface}-${scenario}-${width}.png`, fullPage: true });
 }
 
 async function installStagedReviewStream(page: Page, snapshots: { readonly generatingSnapshot: unknown; readonly snapshot: unknown; readonly queuedSnapshot: unknown; readonly completedSnapshot: unknown; readonly reofferedSnapshot: unknown; readonly reofferedQueuedSnapshot: unknown; readonly reofferedCompletedSnapshot: unknown }) {
@@ -388,7 +389,7 @@ for (const surface of ["legacy", "web-next"] as const) {
       expect(api.writePaths).toEqual([`POST /api/v1/generation-jobs/${jobId}/review-decision`]);
       expect(api.consoleErrors).toEqual([]);
       await expect(page).toHaveURL(new RegExp(`/story/${api.fixture.campaignId}$`, "u"));
-      await page.screenshot({ path: testInfo.outputPath("retry-completed.png"), fullPage: true });
+      await captureEvidence(page, { path: testInfo.outputPath("retry-completed.png"), fullPage: true });
     });
   }
   test(`${surface} restores the paused candidate while an automatic continuity fallback is still running`, async ({ page }) => {
@@ -419,7 +420,7 @@ for (const surface of ["legacy", "web-next"] as const) {
       await expect(keep).toBeVisible();
       await expect(retry).toBeVisible();
       await expect(recovery).not.toContainText("story itself failed validation");
-      await page.screenshot({ path: `test-results/review-assets/generation-format-recovery/${surface}-continuity-output-limit-${viewport.width}.png`, fullPage: true });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-format-recovery/${surface}-continuity-output-limit-${viewport.width}.png`, fullPage: true });
       await retry.click();
       await expect.poll(() => api.decisions).toEqual([{ reviewId, revision: 1, decision: "retry" }]);
       expect(api.writePaths).toEqual([`POST /api/v1/generation-jobs/${jobId}/review-decision`]);
@@ -464,10 +465,12 @@ for (const surface of ["legacy", "web-next"] as const) {
     await expect(recovery).toContainText("invalid structure");
     await expect(preview).toBeHidden();
     expect(await streamedNarration(page, surface)).toBe("");
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.screenshot({ path: `test-results/review-assets/generation-format-recovery/${surface}-structure-review-1440.png`, fullPage: true });
+    if (evidenceEnabled) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-format-recovery/${surface}-structure-review-1440.png`, fullPage: true });
+    }
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: `test-results/review-assets/generation-format-recovery/${surface}-structure-review-390.png`, fullPage: true });
+    await captureEvidence(page, { path: `test-results/review-assets/generation-format-recovery/${surface}-structure-review-390.png`, fullPage: true });
     const retry = surface === "legacy" ? page.locator("#btnRetryGenerationReview") : recovery.getByRole("button", { name: "Continue with retry", exact: true });
     await retry.click();
     await expect.poll(() => api.decisions).toEqual([{ reviewId, revision: 1, decision: "retry" }]);
@@ -514,7 +517,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     await page.reload();
     await expect(recovery.getByRole("button", { name: "Keep this turn", exact: true })).toBeVisible();
     expect(api.decisions).toEqual([]);
-    await page.screenshot({ path: `local-data/interrupted-qa/${surface}-recovery.png`, fullPage: true });
+    await captureEvidence(page, { path: `local-data/interrupted-qa/${surface}-recovery.png`, fullPage: true });
     await recovery.getByRole("button", { name: "Keep this turn", exact: true }).click();
     await expect.poll(() => api.decisions).toEqual([{ reviewId, revision: 1, decision: "keep" }]);
     expect(api.consoleErrors).toEqual([]);
@@ -547,10 +550,12 @@ for (const surface of ["legacy", "web-next"] as const) {
     await expect(keep).toBeFocused();
     expect(api.decisions).toEqual([]);
     expect(api.writePaths).toEqual([]);
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-eligible-1440.png`, fullPage: true });
+    if (evidenceEnabled) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-eligible-1440.png`, fullPage: true });
+    }
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-eligible-390.png`, fullPage: true });
+    await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-eligible-390.png`, fullPage: true });
     await keep.click();
     await expect.poll(() => api.decisions).toEqual([{ reviewId, revision: 1, decision: "keep" }]);
     await expect.poll(() => api.writePaths).toEqual([`POST /api/v1/generation-jobs/${jobId}/review-decision`]);
@@ -569,10 +574,12 @@ for (const surface of ["legacy", "web-next"] as const) {
     await expect(recovery).toContainText("candidate choices do not meet the required structure");
     await expect(recovery.getByRole("button", { name: "Keep this turn", exact: true })).toBeHidden();
     await expect(recovery.getByRole("button", { name: "Discard generation job", exact: true })).toBeVisible();
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-blocked-1440.png`, fullPage: true });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-blocked-390.png`, fullPage: true });
+    if (evidenceEnabled) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-blocked-1440.png`, fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-blocked-390.png`, fullPage: true });
+    }
     expect(api.consoleErrors).toEqual([]);
   });
 
@@ -611,10 +618,12 @@ for (const surface of ["legacy", "web-next"] as const) {
     await expect(page.locator("body")).toContainText("The lighthouse bell answered across the harbor.");
     await expect(recovery).toBeHidden();
     expect(api.writePaths).toEqual([`POST /api/v1/generation-jobs/${jobId}/review-decision`]);
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-accepted-1440.png`, fullPage: true });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-accepted-390.png`, fullPage: true });
+    if (evidenceEnabled) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-accepted-1440.png`, fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-accepted-390.png`, fullPage: true });
+    }
     expect(api.consoleErrors).toEqual([]);
   });
 
@@ -700,10 +709,12 @@ for (const surface of ["legacy", "web-next"] as const) {
     const keep = surface === "legacy" ? page.locator("#btnKeepGenerationReview") : recovery.getByRole("button", { name: "Keep this turn", exact: true });
     await expect(keep).toBeVisible();
     await expect(recovery).toContainText("The lighthouse bell answered across the harbor.");
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-retry-reoffered-1440.png`, fullPage: true });
+    if (evidenceEnabled) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-retry-reoffered-1440.png`, fullPage: true });
+    }
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-retry-reoffered-390.png`, fullPage: true });
+    await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-retry-reoffered-390.png`, fullPage: true });
     await keep.click();
     await expect.poll(() => api.decisions).toEqual([
       { reviewId, revision: 1, decision: "retry" },
@@ -735,10 +746,12 @@ for (const surface of ["legacy", "web-next"] as const) {
     await expect(recovery).toContainText("Your decision could not be saved. The turn remains unchanged.");
     await expect(retry).toBeEnabled();
     expect(api.writePaths).toEqual([`POST /api/v1/generation-jobs/${jobId}/review-decision`]);
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-decision-save-failure-1440.png`, fullPage: true });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: `test-results/review-assets/generation-rejection-review/${surface}-decision-save-failure-390.png`, fullPage: true });
+    if (evidenceEnabled) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-decision-save-failure-1440.png`, fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await captureEvidence(page, { path: `test-results/review-assets/generation-rejection-review/${surface}-decision-save-failure-390.png`, fullPage: true });
+    }
     expect(api.consoleErrors).toEqual(["Failed to load resource: the server responded with a status of 503 (Service Unavailable)"]);
   });
 

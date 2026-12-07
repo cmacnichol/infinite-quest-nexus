@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { storyMemorySettingsUpdateSchema } from "../../packages/contracts/src/story-memory-policy.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const screenshots = "test-results/sdd-evidence/nexus-story-continuity-implementation-plan-2026-09-16/story-memory-screenshots";
 const worldId = "33333333-3333-4333-8333-333333333333";
@@ -129,7 +130,7 @@ test("legacy Nexus persists Story Memory, retains a failed draft, and fences a s
   await expect.poll(() => api.writes.length).toBe(2);
   expect(api.writes[1]).toEqual({ campaignId: campaignBId, level: "enhanced", continuityReviewEnabled: false });
   await expect(page.locator("#campaignStoryMemoryLevel")).toHaveValue("enhanced");
-  await page.screenshot({ path: `${screenshots}/nexus-desktop.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/nexus-desktop.png`, fullPage: true });
 
   await page.reload();
   await page.locator(`#campaignList [data-campaign-id="${campaignBId}"]`).click();
@@ -183,11 +184,11 @@ test("legacy Story settings loads and persists the saved Story Memory level on m
   await page.locator("#btnOpenUserProfile").click();
   await expect(page.locator("#storyMemoryLevel")).toHaveValue("max");
   await expect(page.locator("#storyMemoryStatus")).toContainText("repairs eligible issues");
-  await page.screenshot({ path: `${screenshots}/story-mobile-max-enforce.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/story-mobile-max-enforce.png`, fullPage: true });
   await page.locator("#storyMemoryLevel").selectOption("off");
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.writes[0]).toEqual({ campaignId: campaignBId, level: "off", continuityReviewEnabled: false });
-  await page.screenshot({ path: `${screenshots}/story-mobile-off-saved.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/story-mobile-off-saved.png`, fullPage: true });
   await page.reload();
   await page.locator("#btnOpenUserProfile").click();
   await expect(page.locator("#storyMemoryLevel")).toHaveValue("off");

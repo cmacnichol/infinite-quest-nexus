@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = resolve("test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T20");
@@ -93,14 +94,14 @@ test("dashboard and management use the same creation payload and show the pinned
   await openDashboardCreation(page);
   await fillCampaignBasics(page);
   await expect(page.locator("#createCampaignAdvanced")).not.toHaveAttribute("open", "");
-  await page.screenshot({ path: resolve(evidenceDirectory, "dashboard-campaign-creation.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "dashboard-campaign-creation.png") });
   await page.getByRole("button", { name: "Create only" }).click();
   await expect(page.locator("#createCampaignDialog")).toBeHidden();
 
   await openManagementCreation(page);
   await fillCampaignBasics(page);
   await expect(page.locator("#createCampaignAdvanced")).not.toHaveAttribute("open", "");
-  await page.screenshot({ path: resolve(evidenceDirectory, "management-campaign-creation.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "management-campaign-creation.png") });
   await page.getByRole("button", { name: "Create only" }).click();
   await expect(page.locator("#createCampaignDialog")).toBeHidden();
 
@@ -219,7 +220,7 @@ test("double submission makes one POST and a failed post-commit refresh offers t
   await expect(page.locator("#newCampaignCharacter")).toBeDisabled();
   await expect(page.locator("#newCampaignTurnControlStyle")).toBeDisabled();
   await expect(page.getByRole("button", { name: "Cancel" })).toBeEnabled();
-  await page.screenshot({ path: resolve(evidenceDirectory, "committed-refresh-failure.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "committed-refresh-failure.png") });
   await page.locator("#createCampaignDialog").locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
   expect(api.creates).toHaveLength(1);
   await page.getByRole("button", { name: "Open story" }).click();
@@ -314,7 +315,7 @@ test("starting cast keeps selections as the protagonist changes", async ({ page 
   await page.locator("#newCampaignCharacter").selectOption("fixture-observer");
   await expect(page.getByLabel("Ally · Guide")).toBeChecked();
   await expect(page.locator("#startingCastNotice")).toContainText("2 of 30");
-  if (process.env.CAST_SCREENSHOT_ROOT) await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "starting-cast.png") });
+  if (process.env.CAST_SCREENSHOT_ROOT) await captureEvidence(page, { path: resolve(process.env.CAST_SCREENSHOT_ROOT, "starting-cast.png") });
 });
 
 for (const intent of ["Create only", "Create and start"]) {
@@ -361,7 +362,7 @@ test("starting cast caps defaults and keeps ticks across protagonist switches", 
   await expect(returning).toBeChecked();
   await expect(page.locator("#startingCastNotice")).toContainText("30 of 30");
   await page.setViewportSize({ width: 390, height: 844 });
-  if (process.env.CAST_SCREENSHOT_ROOT) await page.screenshot({ path: resolve(process.env.CAST_SCREENSHOT_ROOT, "starting-cast-mobile.png") });
+  if (process.env.CAST_SCREENSHOT_ROOT) await captureEvidence(page, { path: resolve(process.env.CAST_SCREENSHOT_ROOT, "starting-cast-mobile.png") });
   await page.locator("#newCampaignCharacter").selectOption("cast-0");
   await last.check();
   await page.locator("#newCampaignCharacter").selectOption("fixture-observer");
@@ -371,7 +372,7 @@ test("starting cast caps defaults and keeps ticks across protagonist switches", 
   await expect(page.locator("#startingCastNotice")).toContainText("River guide was left unticked because 30 characters are already selected.");
   await page.locator("#startingCastSearch").fill("River");
   await page.locator("#startingCastNotice").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: process.env.EDITOR_FINAL_EVIDENCE
+  await captureEvidence(page, { path: process.env.EDITOR_FINAL_EVIDENCE
     ? resolve(process.env.EDITOR_FINAL_EVIDENCE, "starting-cast-at-capacity-390.png") : info.outputPath("starting-cast-at-capacity-390.png") });
   await page.locator("#confirmCreateCampaign").click();
   await expect.poll(() => api.creates.length).toBe(1);

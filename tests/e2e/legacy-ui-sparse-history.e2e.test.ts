@@ -5,6 +5,7 @@ import {
   readerTurnResponseSchema
 } from "../../packages/contracts/src/index.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = "http://127.0.0.1:" + (process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173");
 const timestamp = "2026-10-03T12:00:00.000Z";
@@ -307,7 +308,7 @@ test("History initially renders every sparse accepted resident row without probi
   expect(requests.filter(request => request.method === "GET"
     && request.pathname === "/api/v1/campaigns/" + fixture.campaignId + "/turns")).toEqual([]);
   expect(requests.filter(request => request.pathname.includes("/reader/turns/"))).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath("sparse-history-initial.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("sparse-history-initial.png"), fullPage: true });
 });
 
 test("opaque sparse History pages replay without ordinal gaps or excess cards", async ({ page }, testInfo) => {
@@ -359,7 +360,7 @@ test("opaque sparse History pages replay without ordinal gaps or excess cards", 
   expect(networkRowsReceived).toBe(recentOrdinals.length + olderOrdinals.length);
   expect(networkRowsReceived).toBeLessThanOrEqual(100);
   expect(requests.filter(request => request.pathname.includes("/reader/turns/"))).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath("sparse-history-replay.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("sparse-history-replay.png"), fullPage: true });
 });
 
 test("an off-page sparse pin follows accepted neighbors while the current-base draft and live scene stay intact", async ({ page }, testInfo) => {
@@ -434,7 +435,7 @@ test("an off-page sparse pin follows accepted neighbors while the current-base d
   });
   expect(await page.locator("#turnHistoryModalList .history-card, #turnHistoryPreviewCard .history-card").count())
     .toBeLessThanOrEqual(50);
-  await page.screenshot({ path: testInfo.outputPath("sparse-history-pinned-neighbors.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("sparse-history-pinned-neighbors.png"), fullPage: true });
 });
 
 test("an anchor-only sparse boundary settles and its snapshot token continues toward the next accepted turn", async ({ page }, testInfo) => {
@@ -495,5 +496,5 @@ test("an anchor-only sparse boundary settles and its snapshot token continues to
   await expect(page.locator("#freeAction")).toHaveValue(draftText);
   expect(await readStoredDraft(page, fixture)).toMatchObject({ text: draftText, baseTurnId: currentTurn.id });
   await expect.poll(() => readStoredPosition(page, fixture)).toEqual(savedPosition);
-  await page.screenshot({ path: testInfo.outputPath("sparse-history-earliest-boundary.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("sparse-history-earliest-boundary.png"), fullPage: true });
 });

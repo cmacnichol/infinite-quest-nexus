@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const screenshots = "test-results";
 const worldId = "33333333-3333-4333-8333-333333333333";
@@ -78,7 +79,7 @@ test("legacy illustration settings edit the art style and exclusions and send bo
   await expect(page.getByLabel("Exclude from images")).toHaveValue("text, captions, watermark");
 
   await page.getByLabel("Exclude from images").fill("text, captions, watermark, picture frame");
-  await page.locator("#illustrations").screenshot({ path: `${screenshots}/legacy-illustration-style-desktop.png` });
+  await captureEvidence(page.locator("#illustrations"), { path: `${screenshots}/legacy-illustration-style-desktop.png` });
   await page.getByRole("button",{name:"Save illustration settings"}).click();
 
   await expect.poll(() => api.writes.length).toBe(1);
@@ -99,5 +100,5 @@ test("legacy illustration style settings fit a phone-width panel", async ({ page
   await group.scrollIntoViewIfNeeded();
   const box = await group.boundingBox();
   expect(box!.width).toBeLessThanOrEqual(390);
-  await group.screenshot({ path: `${screenshots}/legacy-illustration-style-mobile.png` });
+  await captureEvidence(group, { path: `${screenshots}/legacy-illustration-style-mobile.png` });
 });

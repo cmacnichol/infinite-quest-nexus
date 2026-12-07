@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mockAuthoringSession } from "./helpers/authoring-session.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 test.beforeEach(mockAuthoringSession);
 for (const width of [1280, 390]) test(`existing world character opens Review at ${width}px`, async ({ page }, info) => {
@@ -14,7 +15,7 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   await expect(page.locator("[data-character-review]")).toContainText("story");
   await expect(page.locator("[data-character-stage]:disabled")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(`review-${width}.png`), fullPage: true });
+  await captureEvidence(page, { path: info.outputPath(`review-${width}.png`), fullPage: true });
   // A name-only character is thin, not refused: Review shows the warning and no blocking error.
   await expect(page.locator("[data-character-review]")).toContainText("Only a name so far");
   await expect(page.locator('[data-character-review-error-path="candidate.profile.story.role"]')).toHaveCount(0);
@@ -39,7 +40,7 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   const role = page.locator('[name="candidate.profile.story.role"]');
   await expect(role).toHaveAttribute("placeholder", "e.g., Expedition leader and reluctant guide");
   await expect(page.locator(".character-field-hint", { hasText: "Their current story function" })).toBeVisible();
-  await page.screenshot({ path: info.outputPath(`guidance-${width}.png`), fullPage: true });
+  await captureEvidence(page, { path: info.outputPath(`guidance-${width}.png`), fullPage: true });
   await role.fill("Guide");
   await page.locator('[data-character-stage="mechanics"]').click();
   await page.getByRole("button", { name: "Add statistic" }).focus();
@@ -53,7 +54,7 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   await expect(page.getByRole("textbox", { name: "Name for row 1" }).first()).toBeFocused();
   await expect(page.getByRole("textbox", { name: "Name for row 1" }).first()).toHaveValue("Resolve");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(`mechanics-${width}.png`), fullPage: true });
+  await captureEvidence(page, { path: info.outputPath(`mechanics-${width}.png`), fullPage: true });
   await page.locator('[data-character-stage="identity"]').click();
   await expect(page.getByText("Can start as", { exact: true })).toBeVisible();
   await page.getByLabel("Starts in the story").check();
@@ -69,7 +70,7 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   const ledgerBox = await page.locator('.character-progress-ledger').boundingBox();
   expect(idBox!.y + idBox!.height).toBeLessThanOrEqual(ledgerBox!.y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(`identity-${width}.png`) });
+  await captureEvidence(page, { path: info.outputPath(`identity-${width}.png`) });
   await page.locator('[data-character-stage="method"]').click();
   await expect(page.getByRole("heading", { name: "Regenerate with AI" })).toBeVisible();
   await expect(page.locator('[data-character-placement]')).toHaveCount(0);
@@ -100,7 +101,7 @@ test("mechanics pagination preserves keyboard focus and reports its range", asyn
   await page.keyboard.press("Enter");
   await expect(page.getByRole("textbox", { name: "Name for row 51" })).toBeFocused();
   await expect(page.getByRole("status").filter({ hasText: "Rows 51–51 of 51" })).toBeVisible();
-  await page.screenshot({ path: info.outputPath("mechanics-pagination-390.png") });
+  await captureEvidence(page, { path: info.outputPath("mechanics-pagination-390.png") });
   await page.getByRole("button", { name: "Previous rows" }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("textbox", { name: "Name for row 1", exact: true })).toBeFocused();
@@ -121,7 +122,7 @@ for (const width of [1280, 390]) test(`organize retained guidance at ${width}px`
   await page.getByRole('button', { name: 'Organize notes with AI' }).click();
   await expect(page.getByText('Proposed: Guide')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(`organize-${width}.png`), fullPage: true });
+  await captureEvidence(page, { path: info.outputPath(`organize-${width}.png`), fullPage: true });
   await page.getByRole('button', { name: 'Apply selected' }).click();
   await expect(page.locator('[name="candidate.profile.story.role"]')).toHaveValue('Guide');
   expect(errors).toEqual([]);

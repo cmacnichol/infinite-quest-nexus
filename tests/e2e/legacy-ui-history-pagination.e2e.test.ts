@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import { readerSceneWindowResponseSchema } from "../../packages/contracts/src/index.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = "test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T13-pagination";
@@ -167,7 +168,7 @@ async function traverseHistory(page: Page, testInfo: import("@playwright/test").
   expect(firstPage.slice(1).every((turnNumber, index) => turnNumber === firstPage[index]! + 1)).toBe(true);
   expect(await page.locator("#turnHistoryModalList .history-card, #turnHistoryPreviewCard .history-card").count()).toBeLessThanOrEqual(50);
   await mkdir(evidenceDirectory, { recursive: true });
-  if (turnCount === 317) await page.screenshot({ path: `${evidenceDirectory}/history-recent-317.png`, fullPage: false });
+  if (turnCount === 317) await captureEvidence(page, { path: `${evidenceDirectory}/history-recent-317.png`, fullPage: false });
   expect(instrumentation.requests.filter(request => request.path === turnsPath)).toHaveLength(0);
 
   const windows = [firstPage];
@@ -357,7 +358,7 @@ test("History reveals the selected card on open, reopen, and explicit selection"
   const selected = page.locator('#turnHistoryModalList .history-card[data-turn-number="317"][aria-pressed="true"]');
   const desktopGeometry = await selectedHistoryCardGeometry(page, 317);
   await mkdir(evidenceDirectory, { recursive: true });
-  await page.screenshot({ path: `${evidenceDirectory}/history-selected-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDirectory}/history-selected-desktop.png`, fullPage: false });
   await writeFile(`${evidenceDirectory}/history-selected-desktop-geometry.json`, JSON.stringify(desktopGeometry, null, 2));
   await expect(selected).toBeVisible();
   expect(desktopGeometry.scrollHeight).toBeGreaterThan(desktopGeometry.clientHeight);
@@ -369,7 +370,7 @@ test("History reveals the selected card on open, reopen, and explicit selection"
   await page.setViewportSize({ width: 390, height: 844 });
   await openHistory(page);
   const mobileGeometry = await selectedHistoryCardGeometry(page, 317);
-  await page.screenshot({ path: `${evidenceDirectory}/history-selected-mobile.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDirectory}/history-selected-mobile.png`, fullPage: false });
   await writeFile(`${evidenceDirectory}/history-selected-mobile-geometry.json`, JSON.stringify(mobileGeometry, null, 2));
   expect(mobileGeometry.fullyVisible).toBe(true);
 

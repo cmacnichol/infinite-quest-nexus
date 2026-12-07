@@ -1,6 +1,7 @@
 import { expect, test, type Route, type Page } from "@playwright/test";
 import { installStoryApi } from "../fixtures/quiet-leaf-api.js";
 import { storyMemorySettingsUpdateSchema } from "../../packages/contracts/src/story-memory-policy.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 type MemoryLevel = "off" | "standard" | "enhanced" | "max";
 
@@ -53,9 +54,9 @@ test("campaign editor and Story Campaign Tools save and reload the same memory s
   await expect(editor.locator("[data-story-memory-guidance]")).toHaveText("Continuity review checks each new draft before acceptance. It adds a model request and may pause a turn for your decision.");
   expect(writes).toEqual([{ level: "max", continuityReviewEnabled: true }]);
   await expect(editor.locator("input[name='continuityReviewEnabled']")).toBeChecked();
-  await page.screenshot({ path: `${testInfo.outputPath("story-memory-editor-desktop.png")}`, fullPage: true });
+  await captureEvidence(page, { path: `${testInfo.outputPath("story-memory-editor-desktop.png")}`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: `${testInfo.outputPath("story-memory-editor-mobile.png")}`, fullPage: true });
+  await captureEvidence(page, { path: `${testInfo.outputPath("story-memory-editor-mobile.png")}`, fullPage: true });
 
   await page.goto(`/app/campaigns/${api.campaignId}/overview`);
   await expect(page.locator("#memory-settings-form input[name='continuityReviewEnabled']")).toBeChecked();
@@ -68,15 +69,17 @@ test("campaign editor and Story Campaign Tools save and reload the same memory s
   await expect(dialog).toBeVisible();
   await expect(dialog.locator("[data-story-memory-level]")).toHaveValue("max");
   await expect(dialog).toContainText("Max reviews continuity, attempts a repair, and blocks unresolved conflicts.");
-  await page.screenshot({ path: testInfo.outputPath("story-memory-dialog-mobile.png"), fullPage: true });
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.screenshot({ path: testInfo.outputPath("story-memory-dialog-desktop.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("story-memory-dialog-mobile.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await captureEvidence(page, { path: testInfo.outputPath("story-memory-dialog-desktop.png"), fullPage: true });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await dialog.locator("[data-story-memory-level]").selectOption("standard");
   await dialog.getByRole("button", { name: "Save Campaign Memory", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(draft).toHaveValue("Keep this unsent draft.");
-  await page.screenshot({ path: `${testInfo.outputPath("story-memory-story-mobile.png")}`, fullPage: true });
+  await captureEvidence(page, { path: `${testInfo.outputPath("story-memory-story-mobile.png")}`, fullPage: true });
 
   await page.reload();
   await expect(page.locator("[data-story-composer]")).toBeVisible();

@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = resolve("test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T04-fix1");
@@ -65,7 +66,7 @@ test("provider Escape, Cancel, and backdrop share guarded dismissal and failed s
   await page.keyboard.press("Escape");
   await expect(page.locator("#discardChangesDialog")).toBeVisible();
   await expect(page.locator("#saveCampaignEditsDecision")).toBeHidden();
-  await page.screenshot({ path: resolve(evidenceDirectory, "provider-dismissal-decision.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "provider-dismissal-decision.png") });
   await page.locator('#discardChangesDialog button[value="keep"]').click();
   await expect(page.locator("#providerDialog")).toBeVisible();
   await expect(page.locator("#providerName")).toHaveValue("Synthetic unsaved profile");
@@ -133,7 +134,7 @@ test("nested world character Cancel preserves parent edits and Apply changes onl
   await expect(page.locator("#worldTitle")).toHaveValue("Synthetic draft title");
   await expect(page.locator("#playableCharacterRoster")).toContainText("Applied child character");
   await expect(page.locator("#worldAuthorStatus")).toContainText("Save the world form to persist this change");
-  await page.screenshot({ path: resolve(evidenceDirectory, "world-draft-after-character-apply.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "world-draft-after-character-apply.png") });
   await page.locator("#cancelWorldAuthor").click();
   await expect(page.locator("#discardChangesDialog")).toBeVisible();
   await expect(page.locator("#saveCampaignEditsDecision")).toBeHidden();
@@ -159,7 +160,7 @@ test("applying a child character alone dirties an existing world draft and saves
   await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.getByRole("button", { name: "Edit Applied child only", exact: true })).toBeFocused();
   expect(writes).toEqual([]);
-  await page.screenshot({ path: resolve(evidenceDirectory, "existing-world-after-child-apply.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "existing-world-after-child-apply.png") });
 
   await page.locator("#cancelWorldAuthor").click();
   await expect(page.locator("#discardChangesDialog")).toBeVisible();
@@ -255,7 +256,7 @@ test("provider and world dismissal hide Save, then campaign metadata Save remain
   await page.locator(`#campaignList [data-campaign-id="${nextCampaign.id}"]`).click();
   await expect(page.locator("#discardChangesDialog")).toBeVisible();
   await expect(page.locator("#saveCampaignEditsDecision")).toBeVisible();
-  await page.screenshot({ path: resolve(evidenceDirectory, "campaign-metadata-save-after-staged-dismissal.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "campaign-metadata-save-after-staged-dismissal.png") });
   await page.locator("#saveCampaignEditsDecision").click();
   await expect(page.locator("#campaignTitle")).toHaveValue("Fixture Campaign 2");
   expect(instrumentation.writes.filter(write => write.method === "PATCH" && write.path.endsWith(`/${firstCampaign.id}`))).toHaveLength(1);

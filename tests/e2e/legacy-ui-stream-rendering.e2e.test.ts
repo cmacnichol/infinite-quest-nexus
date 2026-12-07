@@ -8,6 +8,7 @@ import {
   type GenerationStreamSnapshot
 } from "../../packages/contracts/src/index.js";
 import { legacyUiFixture, installLegacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const jobId = "55555555-5555-4555-8555-555555555555";
@@ -377,8 +378,7 @@ function expectOnlyGenerationSubmission(harness: StreamHarness): void {
 
 async function attachStreamScreenshot(page: Page, testInfo: TestInfo, name: string): Promise<void> {
   const path = testInfo.outputPath(name);
-  await page.screenshot({ path, fullPage: true });
-  await testInfo.attach(name, { path, contentType: "image/png" });
+  if (await captureEvidence(page, { path, fullPage: true })) await testInfo.attach(name, { path, contentType: "image/png" });
 }
 
 test("rapid cumulative snapshots batch narration DOM writes to one scheduled render", async ({ page }, testInfo) => {

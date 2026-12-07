@@ -8,6 +8,7 @@ import {
   type InducedTaskInterval,
   type NativeLongTaskEntry
 } from "./helpers/legacy-ui-long-tasks.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 declare global {
   interface Window {
@@ -29,10 +30,12 @@ async function installStoryDocument(page: Page, campaignId: string): Promise<voi
 }
 
 async function captureDesktopAndMobile(page: Page, testInfo: TestInfo, stem: string): Promise<void> {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.screenshot({ path: testInfo.outputPath(`${stem}-1280x800.png`), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: testInfo.outputPath(`${stem}-390x844.png`), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await captureEvidence(page, { path: testInfo.outputPath(`${stem}-1280x800.png`), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: testInfo.outputPath(`${stem}-390x844.png`), fullPage: true });
+  }
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 

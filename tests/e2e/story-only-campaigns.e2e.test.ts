@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 // Play Mode locks after the first turn: `campaignId` is the Storyteller campaign (already has a turn),
 // `gameCampaignId` is the Game campaign. Neither can change Play Mode; only Action only <-> Flexible on the Game one.
@@ -74,7 +75,7 @@ test("legacy Nexus persists Story Direction and its profile without Auto", async
   await expect(page.locator("#nexusUserProfileDialog")).not.toHaveAttribute("open", "");
   await page.locator("#openNexusUserProfile").click();
   await expect(page.locator("#nexusUserProfileDefaultTurnControlStyle")).toHaveValue("flexible_scene");
-  await page.screenshot({ path: `${screenshots}/management-profile-${testInfo.project.name}.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/management-profile-${testInfo.project.name}.png`, fullPage: true });
   await page.locator("#cancelNexusUserProfile").click();
   if (testInfo.project.name === "mobile") {
     await page.setViewportSize({ width: 320, height: 640 });
@@ -91,7 +92,7 @@ test("legacy Nexus persists Story Direction and its profile without Auto", async
         right: bounds.right
       };
     });
-    await page.screenshot({ path: `${screenshots}/management-profile-320.png` });
+    await captureEvidence(page, { path: `${screenshots}/management-profile-320.png` });
     expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
     expect(viewport.left).toBeGreaterThanOrEqual(0);
     expect(viewport.right).toBeLessThanOrEqual(viewport.viewportWidth);
@@ -126,7 +127,7 @@ test("legacy Story Direction accepts typed and choice submissions as scene turns
   await waitForTurnIncrement(page, secondCount);
   const accepted = await turns(page);
   expect(accepted.turns.at(-1)?.customActionSuggestion).toBe("Study the station map.");
-  await page.screenshot({ path: `${screenshots}/player-story-direction-${testInfo.project.name}.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/player-story-direction-${testInfo.project.name}.png`, fullPage: true });
   expect(classifierRequests).toEqual([]);
 });
 
@@ -151,7 +152,7 @@ test("legacy Story profile exposes separate automatic choice submission preferen
   await expect(page.locator("#freeAction")).toHaveValue(/Follow the lantern\.\nInspect the platform\./);
   await page.locator("#freeAction").press("Enter");
   await waitForTurnIncrement(page, before);
-  await page.screenshot({ path: `${screenshots}/player-profile-${testInfo.project.name}.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/player-profile-${testInfo.project.name}.png`, fullPage: true });
 });
 
 test("legacy campaign settings switch Action only and Flexible but refuse Storyteller after turns", async ({ page }, testInfo) => {
@@ -176,7 +177,7 @@ test("legacy campaign settings switch Action only and Flexible but refuse Storyt
   await expect(action).toBeChecked();
   await scene.check();
   await expect(scene).toBeChecked();
-  await page.screenshot({ path: `${screenshots}/player-action-controls-${testInfo.project.name}.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/player-action-controls-${testInfo.project.name}.png`, fullPage: true });
 });
 
 test("the server refuses a Game to Storyteller change with play_mode_locked after the first turn", async ({ page }) => {
@@ -249,7 +250,7 @@ test("stale Nexus settings save leaves the selected draft intact", async ({ page
       await waitForTurnIncrement(story, before, gameCampaignId, "action");
     } catch (error) {
       generationDiagnostics.push(await story.locator("body").innerText());
-      await story.screenshot({ path: "docs/review/story-only-campaigns/screenshots/legacy/stale-generation-failure.png", fullPage: true });
+      await captureEvidence(story, { path: "docs/review/story-only-campaigns/screenshots/legacy/stale-generation-failure.png", fullPage: true });
       throw new Error(`${String(error)}\n${generationDiagnostics.join("\n")}`);
     }
     await page.locator("#story button[type=submit]").click();

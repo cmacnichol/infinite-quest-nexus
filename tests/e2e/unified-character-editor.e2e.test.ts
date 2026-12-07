@@ -4,13 +4,14 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}`;
 
 async function capture(page: Page, info: TestInfo, name: string) {
   const path = process.env.EDITOR_PHASE2_EVIDENCE
     ? resolve(process.env.EDITOR_PHASE2_EVIDENCE, name + ".png") : info.outputPath(name + ".png");
-  await page.screenshot({ path });
+  await captureEvidence(page, { path });
 }
 
 test("Nexus conflict link opens the sheet choices", async ({ page }, info) => {
@@ -123,7 +124,7 @@ for (const kind of ["main", "supporting"] as const) {
     await expect(dialog).toContainText(/Finish or resolve/);
     await recheck.scrollIntoViewIfNeeded();
     const screenshot = `campaign-${kind}-blocked-save.png`;
-    await page.screenshot({ path: process.env.EDITOR_FINAL_EVIDENCE ? resolve(process.env.EDITOR_FINAL_EVIDENCE, screenshot) : info.outputPath(screenshot) });
+    await captureEvidence(page, { path: process.env.EDITOR_FINAL_EVIDENCE ? resolve(process.env.EDITOR_FINAL_EVIDENCE, screenshot) : info.outputPath(screenshot) });
     lockState = "failed";
     await recheck.click();
     await expect(name).toHaveValue("Draft companion");

@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { campaignSyncStatusSchema, generationJobSnapshotSchema, generationResultSchema } from "../../packages/contracts/src/index.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const campaignId = "11111111-1111-4111-8111-111111111111";
@@ -397,9 +398,11 @@ test("reload_restores_unsent_text_without_submit", async ({ page }) => {
   await expect(page.locator("[data-turn-input-mode='scene']")).toBeChecked();
   await expect(page.locator("#storySyncStatus")).toHaveText("Story synced");
   await mkdir(screenshotDirectory, { recursive: true });
-  await page.screenshot({ path: `${screenshotDirectory}/action-draft-1440x900.png`, fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: `${screenshotDirectory}/action-draft-390x844.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshotDirectory}/action-draft-1440x900.png`, fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: `${screenshotDirectory}/action-draft-390x844.png`, fullPage: true });
+  }
   expect(harness.writes).toEqual([]);
   expect(harness.errors).toEqual([]);
 });
@@ -489,7 +492,7 @@ test("active_job_completion_preserves_unowned_local_draft", async ({ page }) => 
   });
   await expect(page.locator("#actionDraftConflict")).toBeVisible();
   await mkdir(fix1EvidenceDirectory, { recursive: true });
-  await page.screenshot({ path: `${fix1EvidenceDirectory}/active-conflict-preserves-local-draft.png`, fullPage: true });
+  await captureEvidence(page, { path: `${fix1EvidenceDirectory}/active-conflict-preserves-local-draft.png`, fullPage: true });
   await expect.poll(() => readDraft(page)).toMatchObject(submitted);
   await expect(page.locator("#freeAction")).toHaveValue("My ordinary action.");
   expect(harness.writes[0]?.body.action).toBe("My ordinary action.");
@@ -521,7 +524,7 @@ test("same_text_ordinary_revision_survives_pending_opening_reload", async ({ pag
   await expect(page.locator("#actionDraftConflict")).toBeVisible();
   await expect(page.locator("#restoreActionDraft")).toBeVisible();
   await mkdir(fix1EvidenceDirectory, { recursive: true });
-  await page.screenshot({ path: `${fix1EvidenceDirectory}/opening-preserves-same-text-draft-after-acceptance.png`, fullPage: true });
+  await captureEvidence(page, { path: `${fix1EvidenceDirectory}/opening-preserves-same-text-draft-after-acceptance.png`, fullPage: true });
   await page.locator("#restoreActionDraft").click();
   await expect(page.locator("#freeAction")).toHaveValue(ordinary.text);
   await expect.poll(() => readDraft(otherTab)).toMatchObject(ordinary);
@@ -620,7 +623,7 @@ test("delayed_restore_does_not_replace_typing", async ({ page }) => {
   await page.locator("#freeAction").fill("Typed while restore waited.");
   await releaseDraftTransactionGate(page);
   await mkdir(fix1EvidenceDirectory, { recursive: true });
-  await page.screenshot({ path: `${fix1EvidenceDirectory}/delayed-restore-preserves-typing.png`, fullPage: true });
+  await captureEvidence(page, { path: `${fix1EvidenceDirectory}/delayed-restore-preserves-typing.png`, fullPage: true });
   await expect(page.locator("#freeAction")).toHaveValue("Typed while restore waited.");
   await expect(page.locator("#actionDraftConflict")).toBeVisible();
 });
@@ -721,7 +724,7 @@ test("newer_draft_survives_recovery_reconciliation", async ({ page }) => {
   await page.locator("#restoreActionDraft").click();
   await expect(page.locator("#freeAction")).toHaveValue("Fresh local action.");
   await mkdir(fix1EvidenceDirectory, { recursive: true });
-  await page.screenshot({ path: `${fix1EvidenceDirectory}/recovery-restores-newer-local-draft.png`, fullPage: true });
+  await captureEvidence(page, { path: `${fix1EvidenceDirectory}/recovery-restores-newer-local-draft.png`, fullPage: true });
   await expect.poll(() => readDraft(laterTab)).toMatchObject({ text: "Fresh local action.", draftRevision: expect.any(String) });
   expect(harness.writes).toEqual([]);
 });
