@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { CastGenerationSnapshot } from "../../packages/contracts/src/campaign-cast-context.js";
 import { defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySchema, type StoryMemoryPolicySnapshot } from "../../packages/contracts/src/story-memory-policy.js";
 import { HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { loadPostgresChronicleGenerationCandidates } from "../../packages/database/src/chronicle-context-repository.js";
@@ -78,7 +79,8 @@ integration("Chronicle recall on the generation path", () => {
   const insert = async (sql: string, values: readonly unknown[]): Promise<string> =>
     (await pool.query<{ id: string }>(sql, [...values])).rows[0]!.id;
 
-  async function campaign(factCount: number, semantic: Semantic, events: ReadonlyArray<readonly [passage: string, direction: string]> = EVENTS) {
+  async function campaign(factCount: number, semantic: Semantic, events: ReadonlyArray<readonly [passage: string, direction: string]> = EVENTS,
+    companion?: Readonly<{ name: string; aliases: string[] }>) {
     const { pick, sentence, prose, noise, toward } = generator(11 + factCount);
     const worldId = await insert("INSERT INTO worlds(owner_user_id,title) VALUES($1,'Recall fixture') RETURNING id", [ownerUserId]);
     const worldVersionId = await insert("INSERT INTO world_versions(owner_user_id,world_id,version_number,content) VALUES($1,$2,1,$3) RETURNING id",
@@ -92,6 +94,7 @@ integration("Chronicle recall on the generation path", () => {
         retrieval_implementation,retrieval_shadow_enabled) VALUES($1,$2,$3,$4,$5,'chunked_hybrid',false)`,
     [campaignId, ownerUserId, semantic !== "off", semantic === "off" ? null : providerId, semantic === "off" ? "" : "recall"]);
 
+    const companionId = randomUUID();
     const queryVectors = events.map(() => noise());
     const spacing = Math.floor((TURNS * 0.65) / events.length);
     const turnIds: string[] = [];
@@ -101,7 +104,9 @@ integration("Chronicle recall on the generation path", () => {
       const event = (ordinal - 8) % spacing === 0 ? (ordinal - 8) / spacing : -1;
       const passage = events[event]?.[0];
       const action = `I speak to ${pick(PEOPLE)} near ${pick(PLACES)}.`;
-      const paragraphs = [prose(9), passage ? `${passage} ${prose(7)}` : prose(8)];
+      // The companion is in every turn except the events, so the name alone proves nothing.
+      const presence = companion && !passage ? ` ${companion.name} walks beside you.` : "";
+      const paragraphs = [`${prose(9)}${presence}`, passage ? `${passage} ${prose(7)}` : prose(8)];
       scene = paragraphs.join("\n\n");
       const turnId = await insert("INSERT INTO turns(owner_user_id,campaign_id,turn_number,action,narration,state_snapshot_private) VALUES($1,$2,$3,$4,$5,'{}') RETURNING id",
         [ownerUserId, campaignId, ordinal, action, scene]);
@@ -132,6 +137,13 @@ integration("Chronicle recall on the generation path", () => {
       [ownerUserId, campaignId, worldVersionId, turnIds[ordinal - 1], ordinal, index, `Fact ${index}: ${sentence()}`]);
     }
 
+    const castSnapshot: CastGenerationSnapshot | undefined = companion && {
+      version: "cast-context-v1", scope: { ownerUserId, campaignId }, worldVersionId, revision: 1,
+      boundary: { turnNumber: TURNS, timelineRevision: 0 }, coverageStartTurn: 1, trackedThroughTurn: TURNS, discoveryStatus: "current",
+      characters: [{ id: companionId, name: companion.name, aliases: companion.aliases, origin: { kind: "manual" }, profile: {}, pinned: false,
+        ignored: false, revision: 1, firstObservedTurn: 1, lastObservedTurn: TURNS, lastMentionedTurn: null }],
+      details: [{ characterId: companionId, observations: [], overrides: [] }]
+    };
     const ranks = async (protocol: keyof typeof POLICIES, event: number) => {
       const direction = events[event]![1];
       const dependencies = { embeddings: {
@@ -153,6 +165,7 @@ integration("Chronicle recall on the generation path", () => {
         const result = await loadPostgresChronicleGenerationCandidates(client, {
           ownerUserId, campaignId, worldVersionId, query: direction, throughTurnNumber: TURNS, retrievalBudgetTokens: 32_000,
           storyMemoryPolicy: POLICIES[protocol], capturedSceneNarration: scene,
+          ...(castSnapshot ? { castSnapshot } : {}),
           generationExclusions: { recentTurnIds: turnIds.slice(-RECENT_TURNS), protectedFactIds: [] }
         }, dependencies, { useSavepoints: false });
         return new Map(result.candidates.map((candidate) => [candidate.id, candidate.rank]));
@@ -173,6 +186,13 @@ integration("Chronicle recall on the generation path", () => {
       }
     }
     expect(missed).toEqual([]);
+  }, 120_000);
+
+  // Only the lookup without embeddings sends a named character's aliases as extra queries.
+  it("finds an event although the direction names a character who is in every other turn", async () => {
+    const fixture = await campaign(0, "off", [["You slide the silver key under the stone.", "I ask Alden where he hid the silver key."]],
+      { name: "Alden", aliases: ["Alden", "the warden"] });
+    expect((await fixture.ranks("history", 0)).get(fixture.targetIds[0]!)).toBeLessThanOrEqual(3);
   }, 120_000);
 
   it.each(["strong", "off"] as const)("prefers the newer of two equally good matches: %s semantic match", async (semantic) => {

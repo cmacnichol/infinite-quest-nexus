@@ -564,11 +564,18 @@ async function loadContextMemories(
   queryEntityIds: string[],
   entityCatalog: readonly EntityReference[] = [],
 ): Promise<ContextMemoryRow[]> {
-  const castAliases = scope.castSnapshot ? matchEntityReferences(scope.request.query, entityCatalog)
+  const actionQueries = scope.storyMemoryPolicy
+    ? planBalancedChronicleQueries({ action: scope.request.query }).variants.map((variant) => variant.query) : null;
+  // A memory keeps its best query's score. An alias sent alone would give every memory with that name a perfect
+  // score, so each alias extends the part of the direction that names the character.
+  const castAliasQueries = scope.castSnapshot && actionQueries?.length ? matchEntityReferences(scope.request.query, entityCatalog)
     .filter(({ entity }) => entity.source === "campaign")
-    .flatMap(({ entity }) => [entity.displayName, ...entity.aliases]).slice(0, 24)
-    .map((alias) => `"${alias.replaceAll('"', ' ')}"`) : [];
-  const boundedQueries = scope.storyMemoryPolicy ? [...planBalancedChronicleQueries({ action: scope.request.query }).variants.map((variant) => variant.query), ...castAliases] : null;
+    .flatMap(({ entity, matchedAlias }) => {
+      const named = normalizeEntityTerm(matchedAlias);
+      const action = actionQueries.find((part) => normalizeEntityTerm(part).includes(named)) ?? actionQueries[0]!;
+      return [entity.displayName, ...entity.aliases].map((alias) => `${action} ${alias}`);
+    }).slice(0, 24) : [];
+  const boundedQueries = actionQueries ? [...actionQueries, ...castAliasQueries] : null;
   const lookupQuery = boundedQueries ? boundedQueries[0] ?? "" : query.trim();
   const queryFragments = (parameter: number) => boundedQueries
     ? `SELECT ordinality AS fragment_ordinal,value AS fragment FROM unnest($${parameter}::text[]) WITH ORDINALITY bounded(value,ordinality)`
