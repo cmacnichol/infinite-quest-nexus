@@ -1,6 +1,6 @@
 # Testing
 
-How this project tests, where each test runs, and what to run for a change. The rule for every change is in [AGENTS.md](../../AGENTS.md#testing-requirements).
+How this project tests, where each test runs, and what to run for a change. The rule for every change is in `AGENTS.md`, under "Testing Requirements".
 
 - [Layers](#layers)
 - [Tiers](#tiers)
@@ -62,7 +62,7 @@ A case may move to nightly only if a pull request test still covers the same beh
 | Ownership, import or the first user | Creating the first user twice has no extra effect. Content from before authentication gets an owner. Imports get the right owner. A caller cannot supply another identity. Queries never cross users. |
 | OIDC, when it is built | Linking to the existing first user keeps its UUID. A first login cannot claim ownership automatically. Identity links are unique. |
 | Visible UI | The interaction works in a rendered browser, with screenshots in the pull request. Consider startup, world and character selection, generation, choices, model switching, output-limit recovery, save and load, import and export, and narrow layouts. |
-| Documentation only | Local links work, the diff is reviewed, and `git diff --check` passes. |
+| Documentation only | `pnpm --filter @infinite-quest/docs build` passes, which checks local links. The diff is reviewed, and `git diff --check` passes. |
 
 New services should introduce:
 

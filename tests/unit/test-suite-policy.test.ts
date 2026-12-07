@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { PlaywrightTestConfig } from "@playwright/test";
 import { describe, expect, it, vi } from "vitest";
-import browserConfig from "../../playwright.config.js";
 
 const testFiles = (folder: string) => readdirSync(folder, { recursive: true, encoding: "utf8" })
   .map(file => file.replaceAll("\\", "/")).filter(file => isTest(file)).sort();
@@ -13,6 +15,9 @@ const repositoryFiles = () => execFileSync("git", ["ls-files", "--cached", "--ot
 /** The names that `pnpm test:unit`, `pnpm test:integration` and Playwright look for, and the folder for tests of real providers. */
 const runsSomewhere = (file: string) => /^tests\/(?:(?:unit|live)\/.+\.test\.m?[jt]s|integration\/.+\.integration\.test\.ts|e2e\/.+\.e2e\.test\.ts)$/u.test(file);
 const isTest = (file: string) => /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(file);
+
+/** Loads a configuration by path. The container build type-checks this file without the Playwright configurations. */
+const playwrightConfig = async (file: string) => (await import(/* @vite-ignore */ pathToFileURL(resolve(file)).href) as { default: PlaywrightTestConfig }).default;
 
 /** Test code that may call `.screenshot(` itself. The scripts in tests/fixtures are run by hand to make pictures. */
 const screenshotCallers = [
@@ -76,7 +81,8 @@ describe("test suite policy", () => {
     vi.stubEnv("IQ_UI_RUNTIME_BASE_URL", "http://127.0.0.1:1");
     vi.stubEnv("IQ_UI_TEST_CAMPAIGN_ID", "unused");
     try {
-      const runtimeConfig = (await import("../../playwright.story-only-runtime.config.js")).default;
+      const browserConfig = await playwrightConfig("playwright.config.ts");
+      const runtimeConfig = await playwrightConfig("playwright.story-only-runtime.config.ts");
       expect(browserConfig.testIgnore).toEqual(runtimeConfig.testMatch);
       expect(browserConfig.testMatch).toBeUndefined();
       for (const file of runtimeConfig.testMatch as string[]) expect(existsSync(`tests/e2e/${file}`), file).toBe(true);
