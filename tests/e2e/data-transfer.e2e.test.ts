@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { systemArchiveImportCommitRequestSchema } from "../../packages/contracts/src/system-archives.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
@@ -190,6 +191,8 @@ async function installDataTransferApi(
     }
     if (path === "/api/v1/system-imports/preview") return json(route, preview);
     if (path === "/api/v1/system-imports" && request.method() === "POST") {
+      const commit = systemArchiveImportCommitRequestSchema.safeParse(request.postDataJSON());
+      if (!commit.success) return json(route, { message: "The import was sent without every acknowledgement." }, 400);
       evidence.importCommits.push(request.postDataJSON() as Record<string, unknown>);
       if (options.disconnectFirstImportCommit && evidence.importCommits.length === 1) return route.abort("internetdisconnected");
       return json(route, { id: acceptedImportJobId, kind: "import", status: "queued", report: null, createdAt: NOW, updatedAt: NOW }, 202);

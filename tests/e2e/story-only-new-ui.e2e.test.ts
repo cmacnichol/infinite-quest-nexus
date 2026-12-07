@@ -18,11 +18,9 @@ function screenshotPath(name: string, renderer: string, project: string): string
 type TurnList = { turns: Array<{ id?: string; inputMode?: string; customActionSuggestion?: string }> };
 
 async function apiJson<T>(page: Page, path: string): Promise<T> {
-  return page.evaluate(async (requestPath) => {
-    const response = await fetch(requestPath);
-    if (!response.ok) throw new Error(`${requestPath} returned ${response.status}`);
-    return response.json();
-  }, path) as Promise<T>;
+  const response = await page.request.get(path);
+  if (!response.ok()) throw new Error(`${path} returned ${response.status()}`);
+  return await response.json() as T;
 }
 
 async function turns(page: Page, id = campaignId): Promise<TurnList> {
@@ -225,7 +223,7 @@ test("the server refuses a Game to Storyteller change with play_mode_locked afte
     return { status: response.status, body: await response.json() as { message?: string } };
   }, campaignId);
   expect(result.status).toBe(409);
-  expect(result.body.message).toBe(PLAY_MODE_LOCKED_MESSAGE);
+  expect(result.body.message).toContain(PLAY_MODE_LOCKED_MESSAGE);
 });
 
 test("new action-only campaign keeps Action locked", async ({ page }) => {

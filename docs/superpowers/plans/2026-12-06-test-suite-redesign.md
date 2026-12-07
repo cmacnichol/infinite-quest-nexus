@@ -324,6 +324,8 @@ The number of tests will fall modestly. That is intended: most of the cost came 
 
 ## 7. Results
 
+The checklists above are the original plan and are not ticked off. This section records what was done and what differs.
+
 ### Phase 1
 
 [PR 243](https://github.com/cmacnichol/infinite-quest-nexus/pull/243) finished in 10 minutes with no retries. The slowest jobs were browser shard 1 (9.7 minutes) and integration shard 4 (7.9 minutes). `ci-passed` is a required check on `main`.
@@ -335,12 +337,88 @@ None of the five intermittent tests failed in 30 local repeats. With the CPU thr
 | Test | Cause | Fix |
 | --- | --- | --- |
 | `generation-review` | **App bug.** The Story page replaced the Keep button between press and release, so the click was lost without a message. | The page waits for the button's release before rendering. Two regression tests. |
-| `legacy-activity` | The cached list appears before the restored feed refreshes, so the test counted reads too early. | Wait for that refresh. |
+| `legacy-activity` | A restored page reads the feed when it opens and again after its illustration check, so the test counted reads too early. | Wait until the reads stop before counting. |
 | `legacy-ui-action-drafts` | A request held by the page before the reload completed the job first. | Release it after the reloaded page watches the job. |
 | `legacy-ui-stream-rendering` | `scrollend` could belong to the auto-follow scroll. | Check the scroll position. |
 | `legacy-ui-workspaces` | Back arrived before the dialog's `close` event, so it joined the prompt just answered. The app keeps the edits, which is correct. | Wait for the dialog to finish closing. |
 
 After the fixes, 175 throttled repeats passed.
+
+[Ten full browser runs](https://github.com/cmacnichol/infinite-quest-nexus/actions/runs/47746701978) on one commit had no hard failure. The only retries were `legacy-activity`, in 4 of the 10, because the first fix waited for just one of the two reads. It now waits for both, and 15 local repeats passed.
+
+In CI, the four browser shards took 26.4 minutes in total and the slowest took 7.4, compared with 27.8 and 9.7 in Phase 1. That is one run each, so treat it as an indication only.
+
+A full local browser run without screenshots passed, apart from one test that failed because Windows ran out of sockets and passed when repeated.
+
+### Phase 3
+
+Local times for the reduced integration cases, whole file:
+
+| File | Pull request | Nightly |
+| --- | --- | --- |
+| `story-continuity-evaluator` | 83s | 158s |
+| `chronicle-chunk-retrieval` | 13s | 42s |
+| `history-coverage-context` | 17s | 24s |
+
+36 of the 928 browser tests moved to the nightly run. I kept phone width on pull requests wherever a test measures layout or branches on width, which is more than this plan expected. `campaign-cast` also keeps its sheet, review and lifecycle tests at phone width.
+
+The two `story-only-*` suites had never run in CI. Two things were stale: a helper called the API before opening a page, and a message comparison did not allow for the correlation ID that errors now include. After fixing both, all 46 tests pass.
+
+The first CI run failed in `campaign-cast-v2-context`. The test checks that a prompt does not contain `1d20`, and a random UUID did. That check and two like it now ignore generated ids.
+
+### Phase 4
+
+| | Before | After |
+| --- | --- | --- |
+| Unit tests that ran | 6,829 | 6,708 |
+| Browser tests on pull requests | 892 | 958 |
+| Lines of unit tests | | about 2,000 fewer |
+
+143 source-text tests are gone and 26 others kept only their behavior checks. The PR lists each one with what covers it now. The 66 new browser tests replace what had no other coverage. They make the browser jobs slightly longer; this phase trades that for coverage that fails only when something breaks.
+
+I checked the replacements by breaking 127 behaviors, one at a time. At first, more than 40 of the breakages went unnoticed, so those became new or stricter tests. Seven are still not caught on their own, because a second check in the code protects the same behavior. The PR names them.
+
+The work found three faults in the old interface:
+
+- Elements marked `hidden` stayed visible where a more specific style applied. These were the transfer acknowledgement, the import character choice and the import destination fields.
+- The Story scratchpad had no name for screen readers.
+- A script still looked for a Save button that no longer exists.
+
+`tests/unit/test-suite-policy.test.ts` lists the 33 unit tests that still read application source, each with a reason.
+
+### Phase 5
+
+| | Before | After |
+| --- | --- | --- |
+| Files named `task-14…` | 52 tests and 1 helper | 0 |
+| Unit test files | 495 | 484 |
+| Unit test names | 6,708 | 6,687 |
+| Integration test names | 2,284 | 2,284 |
+
+The renames changed no test. Afterwards, 14 unit files became three, and each boundary checker has one test file. `check:repository` is now the only place that scans the real source for private storage, portable imports, private composition, capacity, asset maintenance and retired modules.
+
+One part differs from the plan. The plan was to add the `14e3f` checker to `check:repository`. That checker describes the code from before production switched to the new storage. It reports ten violations on today's code, and its test expected exactly those ten. So I removed it.
+
+`test:e8:integration` and `test:e3f:integration` are gone. The normal runner already runs every file they listed.
+
+### Phase 6
+
+`tests/unit/test-suite-policy.test.ts` now also fails when:
+
+- a test file is where no test command would run it;
+- a browser file is missing from both Playwright configurations;
+- a file name starts with `task-`;
+- a test takes a screenshot without the evidence helper.
+
+The first rule found three files with 17 tests in `tests/fixtures/authoring` that no command ran. They pass, and are now in the unit suite.
+
+[The testing guide](../../workflows/testing.md) now covers layers, tiers, how to choose, how to run, CI and checks for specific areas, in that order. The measured benchmark results are in [a separate record](../../review/2026-12-07-benchmark-reference-results.md).
+
+Still open:
+
+- **Three passing nights.** The schedule starts only once Phase 3 is on `main`.
+- **`system-archive-e2e` fails now and then.** It failed on `main` before this work and once on the Phase 2 PR. The replacement worker reports `archive-export-inconsistent`, and the log does not say which check failed.
+- **Monthly upkeep.** The guide describes it.
 
 ## 8. Owner decisions (2026-12-06)
 

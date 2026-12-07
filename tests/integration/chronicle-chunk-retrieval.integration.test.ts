@@ -27,6 +27,7 @@ import {
   withTransaction
 } from "../../packages/database/src/pool.js";
 import { snapshotTurnRows } from "../helpers/turn-row-snapshot.js";
+import { fullScope } from "../helpers/test-scope.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe.sequential : describe.skip;
@@ -536,7 +537,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
     }
   });
 
-  it.each([300, 2_000])("measures bounded v5 PostgreSQL retrieval over %i embedded turns", async (turnCount) => {
+  it.each(fullScope ? [300, 2_000] : [300])("measures bounded v5 PostgreSQL retrieval over %i embedded turns", async (turnCount) => {
     const { fixture, providerId } = await configuredFixture(`v5 bounded benchmark ${turnCount}`);
     await pool.query(`INSERT INTO turns(owner_user_id,campaign_id,turn_number,action,narration,state_snapshot_private)
       SELECT $1,$2,n,'Benchmark action','Benchmark narration','{}'::jsonb FROM generate_series(1,$3) n`,

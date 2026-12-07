@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { campaignApi, CampaignEditorApiError, loadCampaign } from "../../apps/web-next/src/campaign-editor-api.js";
@@ -607,46 +606,6 @@ describe("web-next campaign editor API", () => {
 });
 
 describe("web-next campaign parity inventory", () => {
-  const source = readFileSync("apps/web-next/src/campaign-editor-page.ts", "utf8");
-
-  it("exposes every legacy campaign-management backend seam", () => {
-    for (const seam of [
-      "/state", "/turns?limit=100", "/memory/metrics", "/memory/embedding-config",
-      "/memory/context-preview", "/memory/reindex", "/memory/embeddings/reindex", "/illustration-backfill/preview",
-      "/illustration-backfill", "/migrate-world", "/transfer-world/preview", "/transfer-world",
-      "/readable-export", "/export", "/branch", "/rewind", "/correction", "/generations/retry-latest",
-      "/illustration-segments"
-    ]) expect(source).toContain(seam);
-    // The Starting Character is edited on its Characters page, not through the folio.
-    expect(source).not.toContain("/character-profile");
-  });
-
-  it("keeps destructive and history-changing actions behind confirmation", () => {
-    for (const action of ["Migrate this campaign", "Transfer this campaign", "Create a separate campaign", "Rewind this campaign", "Permanently delete"])
-      expect(source).toContain(action);
-  });
-
-  it("uses owner-scoped selectors instead of exposing opaque configuration identifiers", () => {
-    const fields = readFileSync("apps/web-next/src/settings/campaign-fields.ts", "utf8");
-    expect(fields).toContain('select name="textProviderProfileId"');
-    expect(fields).toContain('select name="providerProfileId"');
-    expect(source).toContain('select name="targetWorldVersionId"');
-    expect(source).not.toContain("Target world-version ID");
-    expect(source).toContain("No other published worlds available");
-  });
-
-  it("places malformed JSON errors beside the exact editor field", () => {
-    expect(source).toContain('setAttribute("aria-invalid", "true")');
-    expect(source).toContain("campaign-field-error");
-    expect(source).toContain("control.focus()");
-  });
-
-  it("keeps full turn content out of the visible History ledger", () => {
-    expect(source).toContain("firstNarrationSentence(turn.narration)");
-    expect(source).toContain("<summary>Manage turn</summary>");
-    expect(source).not.toContain('${text(turn.narration)}</div><div class="turn-actions">');
-  });
-
   it("renders the shared Semantic Retrieval controls and every health meaning", () => {
     const markup = campaignEditorPage.chronicleMarkup;
     const healthView = campaignEditorPage.semanticRetrievalHealthView;
@@ -935,14 +894,6 @@ describe("web-next campaign parity inventory", () => {
     expect(refresh).toHaveBeenCalledTimes(3);
     expect(onProgress.mock.calls.map(([job]) => job.status)).toEqual(["queued", "running", "completed"]);
     expect(wait).toHaveBeenCalledTimes(2);
-  });
-
-  it("wires every Chronicle enqueue response into durable job monitoring and metrics refresh", () => {
-    expect(source).toContain('/api/v1/jobs/${encodeURIComponent(jobId)}');
-    expect(source).not.toContain('if(form.id==="chronicle-form")');
-    expect(source).toContain('await monitorAndRefreshChronicle(queued.jobId, "Chronicle rebuild")');
-    expect(source).toContain('await monitorAndRefreshChronicle(queued.jobId, "Semantic Retrieval reindex")');
-    expect(source).toContain('campaignApi.get<JsonRecord>(campaign.id,"/memory/metrics",controller.signal)');
   });
 });
 

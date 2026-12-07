@@ -4,6 +4,7 @@ import { INSTANCE_SETTING_FIELDS } from "../../packages/domain/src/instance-sett
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import type { InstanceSettingsView } from "../../packages/contracts/src/instance-settings.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 const mode = process.env.VITE_UI_COMPONENTS === "web-awesome" ? "web-awesome" : "native";
 async function api(page: Page, options: { conflict?: boolean; locked?: boolean } = {}) {
@@ -228,7 +229,7 @@ for (const lockCause of ["expiry", "rejected save"] as const) {
 }
 
 for (const width of [1440, 390]) {
-  test(`${mode} stages character merging and context controls at ${width}px`, async ({ page }) => {
+  test(`${mode} stages character merging and context controls at ${width}px`, phoneNightly(width), async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const fixture = await api(page);
     await page.goto(`${base}/app/settings?section=characters`);

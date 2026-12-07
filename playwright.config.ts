@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { fullScope } from "./tests/helpers/test-scope.js";
 
 const legacyPort = Number(process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173");
 const webNextPort = Number(process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174");
@@ -8,6 +9,8 @@ export default defineConfig({
   testDir: "./tests/e2e",
   // These files need the runtime configured by playwright.story-only-runtime.config.ts.
   testIgnore: ["story-only-campaigns.e2e.test.ts", "story-only-new-ui.e2e.test.ts"],
+  // The nightly workflow runs these too, with TEST_SCOPE=full.
+  ...(fullScope ? {} : { grepInvert: /@nightly/u }),
   // CI shards split by test, so the largest files cannot dominate one shard.
   fullyParallel: true,
   // Zoom and contrast tests launch extra browsers on the shared CI runner.

@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 
 /** The Nexus Overview's Characters button opens the Starting Character's page (Cast editing is off in this fixture). */
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}`;
-for (const width of [1440, 390]) test(`Starting Character page keeps section edits and guards an unsaved section at ${width}px`, async ({ page }, info) => {
+for (const width of [1440, 390]) test(`Starting Character page keeps section edits and guards an unsaved section at ${width}px`, phoneNightly(width), async ({ page }, info) => {
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   const fixture = legacyUiFixture({ turnCount: 1, campaignCount: 1, worldCount: 1 });
   const api = await installLegacyUiFixture(page, fixture);
