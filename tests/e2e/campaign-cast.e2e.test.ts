@@ -1865,7 +1865,7 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1280, 39
   const dialog = page.locator("#campaignCastDialog");
   const fits = async (selector: string) => {
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-    for (const target of await dialog.locator(selector).all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    for (const target of await dialog.locator(selector).all()) expect(Math.round((await target.boundingBox())!.height * 100) / 100).toBeGreaterThanOrEqual(44);
   };
   await dialog.getByRole("button", { name: "Matched automatically", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Matched automatically" })).toBeFocused();

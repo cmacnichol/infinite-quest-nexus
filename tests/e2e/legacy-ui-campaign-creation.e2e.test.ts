@@ -155,6 +155,18 @@ test("creating a campaign defaults Character tracking to Track and use in story"
   expect(api.creates[1]).toMatchObject({ characterTracking: "off" });
 });
 
+test("Cancel asks before it discards a started campaign", async ({ page }) => {
+  await installCreationApi(page);
+  await openManagementCreation(page);
+  await fillCampaignBasics(page);
+  await page.locator("#cancelCreateCampaign").click();
+  await page.locator('#discardChangesDialog button[value="keep"]').click();
+  await expect(page.locator("#newCampaignTitle")).toHaveValue("Shared campaign title");
+  await page.locator("#cancelCreateCampaign").click();
+  await page.locator('#discardChangesDialog button[value="discard"]').click();
+  await expect(page.locator("#createCampaignDialog")).toBeHidden();
+});
+
 test("create and start opens the committed campaign ID", async ({ page }) => {
   const api = await installCreationApi(page);
   await openDashboardCreation(page);
