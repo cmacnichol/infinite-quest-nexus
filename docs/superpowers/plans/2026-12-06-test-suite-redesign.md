@@ -335,12 +335,14 @@ None of the five intermittent tests failed in 30 local repeats. With the CPU thr
 | Test | Cause | Fix |
 | --- | --- | --- |
 | `generation-review` | **App bug.** The Story page replaced the Keep button between press and release, so the click was lost without a message. | The page waits for the button's release before rendering. Two regression tests. |
-| `legacy-activity` | The cached list appears before the restored feed refreshes, so the test counted reads too early. | Wait for that refresh. |
+| `legacy-activity` | A restored page reads the feed when it opens and again after its illustration check, so the test counted reads too early. | Wait until the reads stop before counting. |
 | `legacy-ui-action-drafts` | A request held by the page before the reload completed the job first. | Release it after the reloaded page watches the job. |
 | `legacy-ui-stream-rendering` | `scrollend` could belong to the auto-follow scroll. | Check the scroll position. |
 | `legacy-ui-workspaces` | Back arrived before the dialog's `close` event, so it joined the prompt just answered. The app keeps the edits, which is correct. | Wait for the dialog to finish closing. |
 
 After the fixes, 175 throttled repeats passed.
+
+[Ten full browser runs](https://github.com/cmacnichol/infinite-quest-nexus/actions/runs/47746701978) on one commit had no hard failure. The only retries were `legacy-activity`, in 4 of the 10, because the first fix waited for just one of the two reads. It now waits for both, and 15 local repeats passed.
 
 In CI, the four browser shards took 26.4 minutes in total and the slowest took 7.4, compared with 27.8 and 9.7 in Phase 1. That is one run each, so treat it as an indication only.
 
@@ -359,6 +361,8 @@ Local times for the reduced integration cases, whole file:
 36 of the 928 browser tests moved to the nightly run. I kept phone width on pull requests wherever a test measures layout or branches on width, which is more than this plan expected. `campaign-cast` also keeps its sheet, review and lifecycle tests at phone width.
 
 The two `story-only-*` suites had never run in CI. Two things were stale: a helper called the API before opening a page, and a message comparison did not allow for the correlation ID that errors now include. After fixing both, all 46 tests pass.
+
+The first CI run failed in `campaign-cast-v2-context`. The test checks that a prompt does not contain `1d20`, and a random UUID did. That check and two like it now ignore generated ids.
 
 ## 8. Owner decisions (2026-12-06)
 
