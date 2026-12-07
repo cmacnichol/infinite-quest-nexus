@@ -176,6 +176,30 @@ export function characterMatchingJourneys(host: MatchingHost) {
     expect(errors).toEqual([]);
   });
 
+  test(`${host.name}: the settings save during a generation, because they apply to later turns`, async ({ page }) => {
+    const { dialog, sent, errors, setGenerationPending } = await start(page);
+    await openReview(dialog, 5);
+    await answer(dialog, "the crowd", "Not a character");
+    await expect(status(dialog, "Not a character: “the crowd”. Saved to the campaign's \"Not characters\" list.")).toBeVisible();
+    await host.toSettings(page, dialog);
+    const settings = settingsSection(page);
+    await expect(settings.getByRole("listitem")).toHaveText([/the crowd/u]);
+    setGenerationPending(true);
+    await button(settings, "Remove “the crowd”").click();
+    await expect(status(settings, "“the crowd” can be suggested again.")).toBeVisible();
+    await expect(settings.getByRole("listitem")).toHaveCount(0);
+    await settings.getByRole("radio", { name: "Always ask", exact: true }).check();
+    await expect(status(settings, "Character matching saved. It applies to turns from now on.")).toBeVisible();
+    await expect(settings).not.toContainText(LOCK);
+    expect(sent()).toEqual(["POST /cast/non-character-rules the crowd", "POST /cast/candidates/*/review-decisions dismiss_identity", "POST /cast/non-character-rules/remove the crowd", "PATCH strict"]);
+    // Both are stored: a fresh read of the settings shows them.
+    await host.fromSettings(page); await openPanel(page);
+    await host.toSettings(page, dialog);
+    await expect(settingsSection(page).getByRole("radio", { name: "Always ask", exact: true })).toBeChecked();
+    await expect(settingsSection(page).getByRole("listitem")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test(`${host.name}: a Learned alias is removed on the character's page`, async ({ page }) => {
     const { dialog, sent, errors } = await start(page);
     await openCard(dialog, "discovered");
