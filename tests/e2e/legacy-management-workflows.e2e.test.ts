@@ -181,6 +181,26 @@ test.describe("Campaign Archive import", () => {
     expect(commits).toEqual([{ previewToken: "fixture-token", destination: { kind: "embedded" } }]);
   });
 
+  test("keeps the preview of the file chosen last when an earlier one answers late", async ({ page }) => {
+    await openImports(page);
+    let answerFirst = () => {};
+    const first = new Promise<void>(resolve => { answerFirst = resolve; });
+    let count = 0;
+    await page.route("**/imports/campaign-archive/preview", async route => {
+      const title = count++ ? "Second campaign" : "First campaign";
+      if (title === "First campaign") await first;
+      await route.fulfill(json({ ...archivePreview, campaign: { ...archivePreview.campaign, title } })).catch(() => {});
+    });
+    await page.locator("#storyFile").setInputFiles(zip);
+    await expect.poll(() => count).toBe(1);
+    await page.locator("#storyFile").setInputFiles({ ...zip, name: "second.zip" });
+    await expect(page.locator("#importPreview")).toContainText("Second campaign");
+    answerFirst();
+    await page.waitForTimeout(500);
+    await expect(page.locator("#importPreview")).toContainText("Second campaign");
+    await expect(page.locator("#importPreview")).not.toContainText("First campaign");
+  });
+
   test("offers another preview of the same file when the preview expired", async ({ page }) => {
     await openImports(page);
     const { uploads } = await routeArchive(page, { status: 409, body: { message: "Expired", details: { code: "archive-preview-stale" } } });
@@ -375,6 +395,80 @@ test.describe("Story exports", () => {
     await expect(popup.locator("section.turn").nth(1)).toContainText("The gate opens.");
     await expect(popup.locator("script")).toHaveCount(0);
     expect(await popup.evaluate(() => window.opener)).toBeNull();
+  });
+});
+
+test("Load story opens the selected campaign", async ({ page }) => {
+  const fixture = legacyUiFixture({ turnCount: 2, worldCount: 1, campaignCount: 2 });
+  await installLegacyUiFixture(page, fixture);
+  await page.route("**/story/*", route => route.fulfill({ contentType: "text/html", body: "<h1>Story</h1>" }));
+  await openCampaign(page, fixture.campaignId);
+  await page.locator("#loadCampaign").click();
+  await expect(page).toHaveURL(`${origin}/story/${fixture.campaignId}`);
+});
+
+test.describe("world editing", () => {
+  const image = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+
+  async function openDraft(page: Page, prepare: (fixture: ReturnType<typeof legacyUiFixture>) => void | Promise<void> = () => {}) {
+    const fixture = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });
+    const { writes } = await installLegacyUiFixture(page, fixture);
+    await prepare(fixture);
+    await page.goto(`${origin}/nexus/index.html#world-library?worldId=${fixture.worldId}`);
+    await page.locator("#editWorldDraft").click();
+    await expect(page.locator("#worldAuthorDialog")).toBeVisible();
+    return { fixture, writes };
+  }
+
+  test("a cover can be chosen from the image library", async ({ page }) => {
+    const { fixture, writes } = await openDraft(page);
+    await page.route("**/api/v1/assets?**", route => route.fulfill(json({ total: 1, nextCursor: null, facets: {}, assets: [
+      { id: "cover-1", title: "Harbor at dusk", url: image, thumbnailUrl: image, alt: "", origin: "generated", createdAt: "2026-10-03T12:00:00.000Z" }
+    ] })));
+    await page.locator("#worldCoverOptions summary").click();
+    await page.locator("#worldCoverLibraryMode").check();
+    await page.locator("#chooseWorldCover").click();
+    await page.locator("#assetLibraryGrid .asset-library-item", { hasText: "Harbor at dusk" }).getByRole("button", { name: "Use image" }).click();
+    await expect(page.locator("#worldCoverStatus")).toHaveText("Selected retained image: Harbor at dusk.");
+    await page.locator("#saveWorldDraft").click();
+    await expect.poll(() => writes.filter(write => write.path.endsWith("/cover-asset"))).toEqual([
+      { method: "PUT", path: `/api/v1/worlds/${fixture.worldId}/cover-asset`, body: { assetId: "cover-1" } }
+    ]);
+  });
+
+  test("saving an older world drops its single-character field", async ({ page }) => {
+    const { writes } = await openDraft(page, fixture => {
+      const draft = fixture.worldDetails.get(fixture.worldId)!.draftContent as { world: Record<string, unknown> };
+      draft.world.character = "A retired single-character description.";
+    });
+    await page.locator("#worldTitle").fill("Renamed world");
+    await page.locator("#saveWorldDraft").click();
+    await expect.poll(() => writes.filter(write => write.path.endsWith("/draft")).length).toBe(1);
+    const { content } = writes.find(write => write.path.endsWith("/draft"))!.body as { content: { world: Record<string, unknown> } };
+    expect(content.world).toMatchObject({ title: "Renamed world", genre: "Quiet mystery" });
+    expect(content.world).not.toHaveProperty("character");
+  });
+
+  test("a cover that finishes after it was replaced does not come back", async ({ page }) => {
+    let finish = () => {};
+    let removed = false;
+    const { writes } = await openDraft(page, async fixture => {
+      const job = { id: "cover-job", status: "generating", worldId: fixture.worldId };
+      const finished = new Promise<void>(resolve => { finish = resolve; });
+      await page.route("**/cover-job", route => route.fulfill(json(removed ? null : job)));
+      await page.route("**/image-jobs/cover-job", async route => { await finished; await route.fulfill(json({ ...job, status: "completed", assetUrl: "/late-cover.png" })); });
+    });
+    await page.locator("#worldCoverOptions summary").click();
+    await page.locator('input[name="worldCoverMode"][value="remove"]').check();
+    removed = true;
+    await page.locator("#saveWorldDraft").click();
+    await expect(page.locator("#worldAuthorDialog")).toBeHidden();
+    await expect.poll(() => writes.some(write => write.path.endsWith("/cover-asset"))).toBe(true);
+    const answered = page.waitForResponse("**/image-jobs/cover-job");
+    finish();
+    await answered;
+    await page.waitForTimeout(250);
+    expect(await page.locator("#worldManagementCarousel").innerHTML()).not.toContain("late-cover");
   });
 });
 
