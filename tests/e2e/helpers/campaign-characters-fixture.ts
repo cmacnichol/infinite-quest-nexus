@@ -1,4 +1,16 @@
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { tsImport } from "tsx/esm/api";
+import type { ZodType } from "zod";
+import {
+  applyCastPointOfViewAndAliasCommand, campaignSummarySchema, campaignUpdateSchema, castCandidateListSchema, castCandidateResolutionSchema, castEffectiveAliases, castMatchPageSchema,
+  castWriteResultSchema, charactersWorkspaceStatusSchema, detachCastAttachmentResultSchema, detachCastAttachmentSchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
+  normalizeCastAlias, normalizeNonCharacterPhrase, resolveCastCandidateSchema, resolveCharacterMatching, reviewDecisionRequestSchema, reviewDecisionResultSchema, type CharacterMatchingSetting
+} from "../../../packages/contracts/src/index.js";
+import type { SuggestibleIdentity } from "../../../packages/domain/src/campaign-cast-name-matching.js";
+
+/** The server's own matching rules. Playwright's loader cannot follow the domain package's imports, so tsx loads it. */
+const matchingRules = tsImport("../../../packages/domain/src/campaign-cast-name-matching.ts", import.meta.url) as Promise<typeof import("../../../packages/domain/src/campaign-cast-name-matching.js")>;
 
 /**
  * A stateful API for one campaign with a Characters origin of each kind: the Starting Character (Iven), a
@@ -29,10 +41,23 @@ export const ROLE_EDITS: Record<Exclude<Origin, "starting">, { before: string; a
 
 export type Write = { method: string; path: string; body: any };
 
-/** `flexible_scene` makes a Storyteller campaign, which shows *Available as point of view*; the default is a Game campaign. */
-export async function routeCharactersApi(page: Page, turnControlStyle: "flexible_action" | "flexible_scene" = "flexible_action") {
-  const boundary = { turnNumber: 1, timelineRevision: 0 };
-  let castRevision = 0;
+/** Two more characters of the review seed, with a shared last name. */
+export const vanes = { aldous: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", elena: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2" } as const;
+/** `characterMatching` null is a campaign from before automatic matching, which shows the upgrade notice. */
+export type CharactersApiOptions = { review?: boolean; characterMatching?: CharacterMatchingSetting | null };
+type Candidate = { id: string; state: "pending" | "resolved" | "dismissed"; decisionId: string; paragraph: number; quote: string; name: string; role?: string; undoneEvent?: string };
+/** `confirmed` is what `learn_alias` stored when the user made the match; an automatic match has none. */
+type Match = { eventId: string; characterId: string; paragraph: number; quote: string; confirmed?: string; detached: boolean };
+
+/**
+ * `flexible_scene` makes a Storyteller campaign, which shows *Available as point of view*; the default is a Game campaign.
+ * `review` adds five passages in Needs attention, an automatic match (Aldous Vane) and a confirmed one that taught an alias (Mara).
+ * The suggestions come from the server's own rules: Mara (twice), Captain Holt and the crowd have one, and Vane is ambiguous.
+ */
+export async function routeCharactersApi(page: Page, turnControlStyle: "flexible_action" | "flexible_scene" = "flexible_action", { review = false, characterMatching = "confident_v3" }: CharactersApiOptions = {}) {
+  const { isBlockedByNonCharacterRule, isTeachableForm, matchedForm, suggestCastIdentity } = await matchingRules;
+  const boundary = { turnNumber: 1, timelineRevision: 0 }, sourceHash = "a".repeat(64);
+  let castRevision = 0, reviewRevision = 0;
   /** Set by `setGenerationPending`: sync status then reports a generation in progress, which locks open sections. */
   let pendingGeneration: unknown = null;
   const writes: Write[] = [];
@@ -51,6 +76,39 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     [ids.discovered]: { id: ids.discovered, name: "Mara", aliases: [], origin: { kind: "discovered" }, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 },
     [ids.added]: { id: ids.added, name: "Tobin", aliases: [], origin: { kind: "manual" }, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 }
   };
+  const paragraphs = ["Mara waits at the gate."];
+  const passage = (quote: string) => ({ paragraph: paragraphs.push(quote), quote });
+  const candidates: Candidate[] = [], matches: Match[] = [];
+  const discover = (id: string, name: string) => {
+    characters[id] = { id, name, aliases: [], origin: { kind: "discovered" }, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 };
+    observed[id] = {}; overrides[id] = {};
+  };
+  if (review) {
+    discover(vanes.aldous, "Aldous Vane"); discover(vanes.elena, "Elena Vane");
+    characters[ids.discovered].learnedAliases = [{ alias: "the gatekeeper", learnedFromTurn: 1 }];
+    for (const [index, item] of [{ name: "Mara", ...passage("Mara lifts her lantern.") }, { name: "Mara", ...passage("Somewhere below, Mara laughs.") },
+      { name: "Captain Holt", role: "Harbor captain", ...passage("Captain Holt, the harbor captain, ties up the launch.") }, { name: "the crowd", ...passage("Behind the cart, the crowd parts.") },
+      { name: "Vane", ...passage("A letter for Vane lies on the table.") }].entries())
+      candidates.push({ id: `bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb${index}`, state: "pending", decisionId: crypto.randomUUID(), ...item });
+    matches.push({ eventId: crypto.randomUUID(), characterId: ids.discovered, confirmed: "the gatekeeper", detached: false, ...passage("At dusk the gatekeeper opens the small door.") },
+      { eventId: crypto.randomUUID(), characterId: vanes.aldous, detached: false, ...passage("On the pier, Aldous leans on the rail.") });
+  }
+  const cast = (): SuggestibleIdentity[] => Object.values(characters).map(person => ({ characterId: person.id, names: [person.name, ...person.aliases],
+    learnedAliases: (person.learnedAliases ?? []).map((entry: { alias: string }) => entry.alias), ignored: person.ignored, removed: false }));
+  const world = [{ entityId: "world-sera", names: ["Sera"], characterId: ids.startingCast }];
+  const knownNames = () => [...cast().flatMap(person => [...person.names, ...person.learnedAliases ?? []]), ...world.flatMap(entity => entity.names)];
+  /** What is in review, as the server counts it: not answered, not dismissed and not blocked by a Non-character rule. */
+  const pending = () => candidates.filter(item => item.state === "pending" && !isBlockedByNonCharacterRule(item.name, campaign.nonCharacterRules, knownNames()));
+  const proposal = (item: Candidate) => ({ localKey: item.undoneEvent ? `detach:${item.undoneEvent}` : item.id, name: item.name, aliases: [], existingCharacterId: null,
+    identityEvidence: [{ paragraphId: `p${item.paragraph}`, quote: item.quote }],
+    observations: item.role ? [{ field: "story.role", value: item.role, mode: "fact", speakerCharacterId: null, paragraphId: `p${item.paragraph}`, quote: item.quote }] : [] });
+  const matchedName = (match: Match) => {
+    const person = characters[match.characterId];
+    return match.confirmed && match.confirmed !== person.name ? match.confirmed : matchedForm(match.quote, [person.name, ...castEffectiveAliases(person)]);
+  };
+  /** The alias a confirmed match taught, while its character still has it. */
+  const heldAlias = (match: Match): string | null => characters[match.characterId].learnedAliases
+    ?.find((entry: { alias: string }) => match.confirmed && normalizeCastAlias(entry.alias) === normalizeCastAlias(match.confirmed))?.alias ?? null;
   const character = (id: string) => {
     const person = characters[id];
     // The Starting Character's cast entry is seeded with its profile's role, so its card shows "Courier", not "No role".
@@ -61,15 +119,86 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
   const detail = (id: string) => ({ character: character(id), revision: castRevision, boundary,
     observations: Object.entries(observed[id] ?? {}).map(([field, value]) => observation(id, field, value)),
     overrides: Object.entries(overrides[id] ?? {}).map(([field, value]) => ({ field, value, evidence: { kind: "user", editId: crypto.randomUUID(), effectiveTurnNumber: 1 } })),
-    autoMatches: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities: { castEditing: true, castLifecycle: true } });
+    autoMatches: matches.filter(match => match.characterId === id && !match.detached).map(match => ({ eventId: match.eventId, characterId: id, basis: "unique_name",
+      sourceRanges: [{ turnId, narrationRevision: 0, sourceHash, paragraphId: `p${match.paragraph}`, start: 0, end: match.quote.length }], observationIds: [], turnNumber: 1, quote: match.quote, ...(match.confirmed ? { confirmed: true } : {}) })),
+    identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities: { castEditing: true, castLifecycle: true } });
   const bump = (id: string) => { castRevision++; characters[id].revision++; return { character: character(id), revision: castRevision, boundary }; };
-  const campaign = { id: campaignId, title: "Characters fixture", status: "active", activeTurnNumber: 1, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", worldId, worldTitle: "Fixture world",
+  const settings: { characterMatching: CharacterMatchingSetting | null; nonCharacterRules: string[] } = { characterMatching, nonCharacterRules: [] };
+  const campaign = { ...settings, id: campaignId, title: "Characters fixture", status: "active", activeTurnNumber: 1, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", worldId, worldTitle: "Fixture world",
     worldVersionId: versionId, worldVersionNumber: 1, latestWorldVersionNumber: 1, worldUpdateAvailable: false, selectedCharacterId: null, selectedCharacterName: "", characterSnapshot: null, characterProfile: null,
     characterProfileRevision: 0, storyLengthProfile: "standard", storyContextBudgetTokens: 32000, characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
     turnControlStyle, textProviderProfileId: null, imageProviderProfileId: null, costInformation: [] };
-  const turn = { id: turnId, turnNumber: 1, action: "Look around.", narration: "Mara waits at the gate.", inputMode: "action", inputModeSource: "explicit", choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
+  const turn = { id: turnId, turnNumber: 1, action: "Look around.", narration: paragraphs.join("\n\n"), inputMode: "action", inputModeSource: "explicit", choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
     acceptedAt: "2026-09-16T12:00:00.000Z", chronicleRetrieval: null, reportedCost: null };
   const send = (route: Route, value: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
+  /** Sends a value that the contract accepts, so this fixture cannot drift from the server. */
+  const reply = (route: Route, schema: ZodType, value: unknown) => { schema.parse(value); return send(route, value); };
+  const refuse = (route: Route, code: string, status = 409) => send(route, { code, error: "CampaignCastError", message: code, correlationId: "fixture", details: { code } }, status);
+  /** Why the server refuses a fenced write, or null. */
+  const refusal = (body: any, person?: { revision: number }) => body.expectedCastRevision !== castRevision || JSON.stringify(body.expectedBoundary) !== JSON.stringify(boundary)
+    || body.expectedReviewRevision !== undefined && body.expectedReviewRevision !== reviewRevision || person && body.expectedCharacterRevision !== person.revision ? "cast_revision_conflict"
+    : pendingGeneration ? "cast_generation_active" : null;
+  /** Needs attention, Matched automatically, Learned aliases and the Not characters list. Null for any other request. */
+  function matchingRoute(route: Route, method: string, tail: string, body: any): Promise<void> | null {
+    const [first, second, third, fourth] = tail.split("/") as [string, string?, string?, string?];
+    if (method === "GET" && tail === "candidates") return reply(route, castCandidateListSchema, { revision: castRevision, boundary, nextCursor: null, counts: { identities: pending().length, details: 0 },
+      candidates: pending().map(item => {
+        const undone = item.undoneEvent ? { characterId: matches.find(match => match.eventId === item.undoneEvent)?.characterId } : undefined;
+        return { id: item.id, reason: undone ? "detached_attachment" : "identity_needs_review", reviewRevision, proposal: proposal(item),
+          reviewDetails: proposal(item).observations.map((observation, observationIndex) => ({ observationIndex, observation })),
+          suggestion: suggestCastIdentity({ form: item.name, proposedCharacterId: null, cast: cast(), world, undone }), source: { turnId, turnNumber: 1, narrationRevision: 0, sourceHash } };
+      }) });
+    if (first === "candidates" && third === "resolve") {
+      const input = resolveCastCandidateSchema.parse(body), refused = refusal(body), item = pending().find(entry => entry.id === second);
+      if (refused || !item) return refuse(route, refused ?? "cast_revision_conflict");
+      const id = input.action === "attach" ? input.characterId : crypto.randomUUID();
+      if (input.action === "create") discover(id, item.name);
+      else {
+        const everyName = cast().map(person => ({ characterId: person.characterId, names: [...person.names, ...person.learnedAliases ?? []] }));
+        const alias = isTeachableForm(item.name, id, everyName, world) ? item.name : characters[id].name;
+        applyCastPointOfViewAndAliasCommand(characters[id], { kind: "learn_alias", characterId: id, alias, turnNumber: 1 });
+        matches.push({ eventId: crypto.randomUUID(), characterId: id, paragraph: item.paragraph, quote: item.quote, confirmed: alias, detached: false });
+      }
+      if (item.role) observed[id]!["story.role"] = item.role;
+      item.state = "resolved";
+      return reply(route, castCandidateResolutionSchema, { ...bump(id), candidateId: item.id, observationIds: [] });
+    }
+    if (first === "candidates" && third === "review-decisions") {
+      const input = reviewDecisionRequestSchema.parse(body), refused = refusal(body), item = candidates.find(entry => entry.id === second);
+      if (refused || item?.state !== (input.action === "restore" ? "dismissed" : "pending")) return refuse(route, refused ?? "cast_revision_conflict");
+      item.state = input.action === "restore" ? "pending" : "dismissed"; reviewRevision++;
+      return reply(route, reviewDecisionResultSchema, { decisionId: item.decisionId, candidateId: item.id, reviewRevision, revision: castRevision, boundary, disposition: input.action });
+    }
+    if (tail === "matches") return reply(route, castMatchPageSchema, { revision: castRevision, boundary, nextCursor: null,
+      matches: matches.filter(match => !match.detached && (!match.confirmed || heldAlias(match) !== null)).reverse().map(match => ({ eventId: match.eventId, characterId: match.characterId,
+        characterName: characters[match.characterId].name, characterRevision: characters[match.characterId].revision, kind: match.confirmed ? "confirmed" : "automatic", turnNumber: 1, quote: match.quote,
+        matchedName: matchedName(match), learnedAlias: heldAlias(match) })) });
+    if (second === "attachments" && fourth === "detach") {
+      detachCastAttachmentSchema.parse(body);
+      const refused = refusal(body, characters[first]), match = matches.find(entry => entry.eventId === third && entry.characterId === first && !entry.detached);
+      if (refused || !match) return refuse(route, refused ?? "cast_invalid_request", refused ? 409 : 422);
+      const name = matchedName(match), alias = heldAlias(match);
+      match.detached = true;
+      if (alias) applyCastPointOfViewAndAliasCommand(characters[first], { kind: "forget_alias", characterId: first, alias });
+      candidates.push({ id: crypto.randomUUID(), state: "pending", decisionId: crypto.randomUUID(), paragraph: match.paragraph, quote: match.quote, name, undoneEvent: match.eventId });
+      return reply(route, detachCastAttachmentResultSchema, { ...bump(first), detachedEventId: match.eventId });
+    }
+    if (second === "forget-alias") {
+      const { alias } = forgetCastAliasSchema.parse(body), refused = refusal(body, characters[first]);
+      if (refused) return refuse(route, refused);
+      if (!applyCastPointOfViewAndAliasCommand(characters[first], { kind: "forget_alias", characterId: first, alias })) return refuse(route, "cast_invalid_request", 422);
+      return reply(route, castWriteResultSchema, bump(first));
+    }
+    if (first !== "non-character-rules") return null;
+    if (method === "POST") {
+      // The server neither fences a rule nor refuses it during a generation.
+      const { phrase } = nonCharacterRuleRequestSchema.parse(body), key = normalizeNonCharacterPhrase(phrase), others = campaign.nonCharacterRules.filter(rule => normalizeNonCharacterPhrase(rule) !== key);
+      if (second === "remove") campaign.nonCharacterRules = others;
+      else if (!isBlockedByNonCharacterRule(phrase, [phrase], knownNames())) return refuse(route, "cast_non_character_known_name", 422);
+      else if (others.length === campaign.nonCharacterRules.length) campaign.nonCharacterRules = [...others, phrase];
+    }
+    return reply(route, nonCharacterRuleListSchema, { rules: campaign.nonCharacterRules });
+  }
   const profileView = () => ({ campaignId, name: starting.name, profile: starting.profile, revision: starting.revision, characterId: null, storedProfile: null, inheritedFromSnapshot: false,
     legacyCharacterText: "Iven", rpgStats: [], defaultTriggers: [] });
   await page.route("**/api/v1/**", async route => {
@@ -77,16 +206,18 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     if (method !== "GET") writes.push({ method, path, body: request.postDataJSON() });
     if (path.includes("/cast")) {
       const tail = path.split("/cast/")[1];
-      if (tail === "workspace-status") return send(route, { revision: castRevision, boundary, capabilities: { editing: true, discovery: true, autoMatch: true, backfill: false, context: true }, contextDisabledReason: null,
-        counts: { identities: 0, details: 0, conflicts: 0 }, tracking: { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: 0, firstGap: null } });
-      if (tail === "discovery") return send(route, { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: 0, firstGap: null });
+      const matching = tail ? matchingRoute(route, method, tail, method === "GET" ? null : request.postDataJSON()) : null;
+      if (matching) return matching;
+      if (tail === "workspace-status") return reply(route, charactersWorkspaceStatusSchema, { revision: castRevision, boundary, capabilities: { editing: true, discovery: true, autoMatch: true, backfill: false, context: true }, contextDisabledReason: null,
+        counts: { identities: pending().length, details: 0, conflicts: 0 }, characterMatching: resolveCharacterMatching(true, campaign.characterMatching), tracking: { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: pending().length, firstGap: null } });
+      if (tail === "discovery") return send(route, { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: pending().length, firstGap: null });
       if (tail?.startsWith("scans")) return send(route, { scan: null, capabilities: { castBackfill: false } });
-      if (tail === "candidates") return send(route, { revision: castRevision, boundary, nextCursor: null, candidates: [] });
-      if (!tail) return send(route, { revision: castRevision, boundary, characters: Object.keys(characters).map(character), nextCursor: null, capabilities: { castEditing: true, castLifecycle: true } });
+      if (!tail) return send(route, { revision: castRevision, boundary, characters: url.searchParams.get("filter") === "conflicts" ? [] : Object.keys(characters).map(character), nextCursor: null, capabilities: { castEditing: true, castLifecycle: true } });
       const [id, action] = tail.split("/");
       if (!characters[id!]) return send(route, { code: "cast_not_found" }, 404);
       if (method === "GET" && !action) return send(route, detail(id!));
-      const body = request.postDataJSON();
+      const body = request.postDataJSON(), refused = refusal(body, characters[id!]);
+      if (refused) return refuse(route, refused);
       if (method === "PATCH" && !action) {
         for (const [field, value] of Object.entries(body.setOverrides ?? {})) overrides[id!]![field] = value as string;
         for (const field of body.clearOverrides ?? []) delete overrides[id!]![field];
@@ -104,6 +235,7 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     if (path === "/api/v1/session") return send(route, { user: { id: worldId, displayName: "Fixture owner", settings: { autoSubmitTurnChoices: true, continuousReading: false, defaultTurnControlStyle: "flexible_action" } }, authentication: "deferred" });
     if (path === "/api/v1/meta") return send(route, { application: { name: "Infinite Quest Nexus", version: "test", commit: null, builtAt: null }, capabilities: { castEditing: true, systemArchive: false } });
     if (path === "/api/v1/providers") return send(route, { providers: [{ id: versionId, name: "Fixture text", providerType: "openai_compatible", providerRole: "text", enabled: true, isDefault: true }] });
+    if (path === `/api/v1/campaigns/${campaignId}` && method === "PATCH") { Object.assign(campaign, campaignUpdateSchema.parse(request.postDataJSON())); return reply(route, campaignSummarySchema, campaign); }
     if (path === "/api/v1/campaigns") return send(route, { campaigns: [campaign] });
     if (path.endsWith("/sync-status")) return send(route, { ...campaign, campaign, world: { id: worldId, title: "Fixture world", versionNumber: 1, genre: "test", tone: "quiet", premise: "Fixture premise", backgroundStory: "", character: "Iven", firstAction: "Look around.", rules: "", playableCharacters: [] },
       playerConfig: { selectedCharacterId: null, selectedCharacterName: "", characterSnapshot: null, characterProfile: null, characterProfileRevision: 0, rpgStats: [], trackers: [], eventTriggers: [], useRpgStats: false, suppressEventTriggers: false },
@@ -133,7 +265,24 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
   const setGenerationPending = (pending: boolean) => {
     pendingGeneration = pending ? { id: crypto.randomUUID(), status: "generating", action: "Look", expectedTurnNumber: 2, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", operationKind: "append", replacementTurnId: null } : null;
   };
-  return { writes, starting, overrides, characters, setGenerationPending };
+  return { writes, starting, overrides, characters, campaign, setGenerationPending };
+}
+
+const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
+
+/** The Story page, served from source. */
+export async function openStoryPage(page: Page) {
+  const html = (await readFile("apps/web/public/story.html", "utf8")).replace("/nexus/legacy-client.js", "/nexus/src/legacy-client-entry.ts");
+  await page.route(`${legacyOrigin}/story/${campaignId}*`, route => route.fulfill({ contentType: "text/html", body: html }));
+  await page.goto(`${legacyOrigin}/story/${campaignId}`);
+  await expect(page.locator("#storyTitle")).toHaveText("Characters fixture");
+}
+
+/** The campaign's editor in Nexus, on its Overview tab. */
+export async function openNexusCampaign(page: Page) {
+  await page.route(`**/worlds/${worldId}`, route => route.fulfill({ json: { versions: [{ id: versionId, versionNumber: 1 }] } }));
+  await page.goto(`${legacyOrigin}/nexus/index.html#campaigns`);
+  await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
 }
 
 export const section = (dialog: Locator, name: string) => dialog.locator(`.character-page-section[data-section="${name}"]`);

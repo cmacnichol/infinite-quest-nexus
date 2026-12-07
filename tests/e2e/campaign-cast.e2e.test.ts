@@ -1,5 +1,6 @@
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import { characterProfileSchema } from "../../packages/contracts/src/index.js";
+import { openNexusCampaign } from "./helpers/campaign-characters-fixture.js";
 import { tabTo } from "./helpers/keyboard.js";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect, test, type Page, type Route, type Locator } from "@playwright/test";
@@ -453,9 +454,7 @@ async function openNext(page: Page) {
 }
 
 async function openNexusCampaignCharacters(page: Page) {
-  await page.route(`**/worlds/${worldId}`, route => route.fulfill({ json: { versions: [{ id: versionId, versionNumber: 1 }] } }));
-  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#campaigns`);
-  await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
+  await openNexusCampaign(page);
   await page.locator("#editCampaignCharacter").click();
 }
 
@@ -625,9 +624,7 @@ test("Nexus campaign editor displays a pending match and attaches it to an exist
 
 test("changing Character tracking in campaign settings saves and the Characters workspace shows it", async ({ page }) => {
   const api = await fixture(page);
-  await page.route(`**/worlds/${worldId}`, route => route.fulfill({ json: { versions: [{ id: versionId, versionNumber: 1 }] } }));
-  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#campaigns`);
-  await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
+  await openNexusCampaign(page);
   await page.locator("#campaignTabStory").click();
   const section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
   const select = section.getByRole("combobox", { name: "Character tracking", exact: true });
@@ -649,9 +646,7 @@ test("changing Character tracking in campaign settings saves and the Characters 
 test("a failed Character tracking save shows the saved value and keeps the error", async ({ page }) => {
   const api = await fixture(page);
   api.failCampaignWrites();
-  await page.route(`**/worlds/${worldId}`, route => route.fulfill({ json: { versions: [{ id: versionId, versionNumber: 1 }] } }));
-  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#campaigns`);
-  await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
+  await openNexusCampaign(page);
   await page.locator("#campaignTabStory").click();
   const section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
   const select = section.getByRole("combobox", { name: "Character tracking", exact: true });
