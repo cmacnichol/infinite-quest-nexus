@@ -2,6 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { campaignSyncStatusSchema, generationJobSnapshotSchema, generationResultSchema, generationReviewDetailSchema } from "../../packages/contracts/src/index.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const campaignId = "11111111-1111-4111-8111-111111111111";
@@ -112,7 +113,7 @@ test("failed Story load preserves the prior resume ID and offers not-found recov
   expect([1, 2]).toContain(api.syncRequests());
 
   await mkdir(screenshots, { recursive: true });
-  await page.screenshot({ path: `${screenshots}/t06-story-not-found.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/t06-story-not-found.png`, fullPage: true });
 });
 
 test("403 Story load is shown as an access problem rather than a deleted campaign", async ({ page }) => {
@@ -241,7 +242,7 @@ test("successful Story retry resumes the pending generation and renders its acce
   expect(pageErrors).toEqual([]);
 
   await mkdir(screenshots, { recursive: true });
-  await page.screenshot({ path: `${screenshots}/t06-fix1-story-retry-resumed.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/t06-fix1-story-retry-resumed.png`, fullPage: true });
 });
 
 test("successful Story retry keeps an empty recoverable campaign at its explicit review choice", async ({ page }) => {
@@ -333,7 +334,7 @@ test("successful Story retry keeps an empty recoverable campaign at its explicit
   await expect(page.locator("#storyArea .turn")).toHaveCount(0);
 
   await mkdir(screenshots, { recursive: true });
-  await page.screenshot({ path: `${screenshots}/t06-fix1-story-retry-review-choice.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/t06-fix1-story-retry-review-choice.png`, fullPage: true });
 });
 
 test("dashboard validates stale resume IDs and chooses the newest active campaign after the list loads", async ({ page }) => {
@@ -354,7 +355,7 @@ test("dashboard validates stale resume IDs and chooses the newest active campaig
   expect(await page.evaluate(() => localStorage.getItem("infiniteQuestStoryDraft:preserve"))).toBe("draft-preserved");
   expect(await page.evaluate(() => localStorage.getItem("infiniteQuestReaderPreference:preserve"))).toBe("preference-preserved");
   await mkdir(screenshots, { recursive: true });
-  await page.screenshot({ path: `${screenshots}/t06-dashboard-resume-target.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshots}/t06-dashboard-resume-target.png`, fullPage: true });
 });
 
 test("dashboard permits an archived campaign after an explicit Campaigns selection", async ({ page }) => {

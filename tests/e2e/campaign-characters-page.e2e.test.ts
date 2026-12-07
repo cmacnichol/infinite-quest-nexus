@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { NON_STARTING_ACTIONS, ROLE_EDITS, campaignId, expectMoreActions, ids, openCard, openStoryPage, routeCharactersApi, section } from "./helpers/campaign-characters-fixture.js";
 import { captureViewport, setZoom, zoomContext } from "./helpers/native-zoom.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 /**
  * One journey per Characters origin on the Story page: open Characters from the story view, open the card,
@@ -41,7 +42,7 @@ async function expectNoSecondEditor(page: Page) {
 
 async function shoot(page: Page, name: string) {
   await mkdir(screenshotRoot, { recursive: true });
-  await page.screenshot({ path: resolve(screenshotRoot, `${name}.png`), fullPage: true });
+  await captureEvidence(page, { path: resolve(screenshotRoot, `${name}.png`), fullPage: true });
 }
 
 for (const width of [1366, 390]) {

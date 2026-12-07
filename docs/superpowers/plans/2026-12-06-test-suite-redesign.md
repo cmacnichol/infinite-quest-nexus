@@ -223,7 +223,7 @@ There are 74 phone-width tests with a desktop twin in the measured runs, about 2
 
 - [ ] Run each suite from its documented commands and record the result:
   - `story-only-*` (2 files): these need a disposable runtime from `scripts/story-only-ui-runtime.ts`.
-  - The Quiet Leaf and Web Awesome suites were removed by owner decision (section 7).
+  - The Quiet Leaf and Web Awesome suites were removed by owner decision (section 8).
 - [ ] Add each working suite to nightly. Make the `story-only-*` screenshots use the evidence helper, because they currently write into tracked `docs/review/` folders.
 - [ ] If a suite is broken, file an issue, then fix it or bring the owner a removal proposal. Do not leave it silently excluded.
 
@@ -322,7 +322,27 @@ The number of tests will fall modestly. That is intended: most of the cost came 
 
 **Rollback:** every phase changes only tests, scripts, docs and CI, apart from small module extractions in Phase 4 and any product race fixed in Task 2.1. Each can be reverted on its own.
 
-## 7. Owner decisions (2026-12-06)
+## 7. Results
+
+### Phase 1
+
+[PR 243](https://github.com/cmacnichol/infinite-quest-nexus/pull/243) finished in 10 minutes with no retries. The slowest jobs were browser shard 1 (9.7 minutes) and integration shard 4 (7.9 minutes). `ci-passed` is a required check on `main`.
+
+### Phase 2
+
+None of the five intermittent tests failed in 30 local repeats. With the CPU throttled 8 times, two failed with the same errors as CI.
+
+| Test | Cause | Fix |
+| --- | --- | --- |
+| `generation-review` | **App bug.** The Story page replaced the Keep button between press and release, so the click was lost without a message. | The page waits for the button's release before rendering. Two regression tests. |
+| `legacy-activity` | The cached list appears before the restored feed refreshes, so the test counted reads too early. | Wait for that refresh. |
+| `legacy-ui-action-drafts` | A request held by the page before the reload completed the job first. | Release it after the reloaded page watches the job. |
+| `legacy-ui-stream-rendering` | `scrollend` could belong to the auto-follow scroll. | Check the scroll position. |
+| `legacy-ui-workspaces` | Back arrived before the dialog's `close` event, so it joined the prompt just answered. The app keeps the edits, which is correct. | Wait for the dialog to finish closing. |
+
+After the fixes, 175 throttled repeats passed.
+
+## 8. Owner decisions (2026-12-06)
 
 1. **Nightly tier:** approved. The cases in Tasks 3.2 and 3.3 run nightly instead of on every PR.
 2. **Required check:** approved. Make `ci-passed` required on `main` after Phase 1 merges.

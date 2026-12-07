@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { currentStateFixture } from "../fixtures/current-state-corrections.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 const initial = currentStateFixture({ activeTurnNumber: 2, viewedTurnNumber: 2 });
 const campaignId = initial.campaignId;
@@ -105,9 +106,11 @@ test("new Campaign State saves individual facts and retains the draft on conflic
   await expect(page.locator("#state-form button[type=submit]")).toBeEnabled();
   await page.reload();
   await expect(page.locator("[data-fact-content]")).toHaveValue("The lens is silver glass.");
-  await page.screenshot({ path: "test-results/current-state-campaign.png", fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: "test-results/current-state-campaign-mobile.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/current-state-campaign.png", fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: "test-results/current-state-campaign-mobile.png", fullPage: true });
+  }
 });
 
 test("new Story editor targets current state while reading an earlier turn", async ({ page }) => {
@@ -117,9 +120,9 @@ test("new Story editor targets current state while reading an earlier turn", asy
   await page.getByText("Campaign Tools", { exact: true }).click();
   await page.locator("[data-tool-action=edit-campaign-state]").click();
   await expect(page.locator("[data-continuity-summary]")).toHaveValue(initial.continuitySummary);
-  await page.screenshot({ path: "test-results/current-state-story-next.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/current-state-story-next.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: "test-results/current-state-story-next-mobile.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/current-state-story-next-mobile.png", fullPage: true });
   await page.locator("[data-continuity-summary]").fill("The corrected current harbor.");
   api.rejectNextSave();
   await page.locator("[data-action=save-current-state]").click();
@@ -169,9 +172,9 @@ test("legacy Story saves current continuity with retained fact IDs", async ({ pa
   await page.locator("#scratchpadEditor").fill("The visitor has returned.");
   await page.locator("#editStateTabs").getByRole("tab", { name: "Current State", exact: true }).click();
   await expect(page.locator("#discardChangesDialog")).not.toBeVisible();
-  await page.screenshot({ path: "test-results/current-state-story-legacy.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/current-state-story-legacy.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: "test-results/current-state-story-legacy-mobile.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/current-state-story-legacy-mobile.png", fullPage: true });
   await page.locator("#editStateContinuitySummary").fill("The corrected current harbor.");
   await page.locator("#btnSaveEditState").click();
   await expect.poll(() => api.writes.length).toBe(1);

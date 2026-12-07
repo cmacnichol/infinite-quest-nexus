@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const webNextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -422,7 +423,7 @@ for (const surface of surfaces) {
       expect(sent.map(chunk => chunk.bytes)).toEqual(resume ? [cap*1.5, cap] : [cap, cap, cap/2]);
       expect(sent.map(chunk => chunk.index)).toEqual(resume ? [0,1] : [0,1,2]);
       expect(errors).toEqual([]); await expect(page.locator("vite-error-overlay")).toHaveCount(0);
-      await page.screenshot({ path: testInfo.outputPath("negotiated-upload.png"), fullPage: true });
+      await captureEvidence(page, { path: testInfo.outputPath("negotiated-upload.png"), fullPage: true });
     });
   }
 
@@ -490,7 +491,7 @@ for (const surface of surfaces) {
       return { foreground: style.color, background: style.backgroundColor };
     });
     expect(focusedActionColors.foreground).not.toBe(focusedActionColors.background);
-    await page.screenshot({
+    await captureEvidence(page, {
       path: testInfo.outputPath(`${surface.name.toLowerCase().replaceAll(" ", "-")}-data-transfer.png`),
       fullPage: true
     });

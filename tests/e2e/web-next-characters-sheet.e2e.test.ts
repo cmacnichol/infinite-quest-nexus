@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { campaignId, fixture } from "./helpers/web-next-sheet-fixture.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 /** Opens Mara's page in the shared Characters panel from web-next's story header. */
 async function openMara(page: Page) {
@@ -21,7 +22,7 @@ for (const width of [1280, 390]) test(`Web-Next character page saves and undoes 
   await identity.getByRole("button", { name: "Save", exact: true }).click();
   await expect(identity.getByRole("status")).toContainText("Saved Name.");
   expect(api.writes.at(-1)).toMatchObject({ name: "Marin" });
-  await page.screenshot({ path: info.outputPath(`web-next-sheet-${width}.png`) });
+  await captureEvidence(page, { path: info.outputPath(`web-next-sheet-${width}.png`) });
   await identity.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(identity.getByRole("status")).toContainText("Undone.");
   expect(api.writes.at(-1)).toMatchObject({ name: "Mara" });
@@ -38,7 +39,7 @@ test("Web-Next keeps a section draft and focus during a tracking refresh, and as
   const refreshed = page.waitForResponse(response => response.url().includes("/cast/workspace-status") && response.request().method() === "GET");
   api.advanceRevision(); await page.clock.fastForward(5_000); expect((await (await refreshed).json()).revision).toBe(1);
   await expect(input).toHaveValue("Draft Mara"); await expect(input).toBeFocused();
-  await page.screenshot({ path: info.outputPath("web-next-preserved-sheet-draft.png") });
+  await captureEvidence(page, { path: info.outputPath("web-next-preserved-sheet-draft.png") });
   await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
   const decision = identity.getByRole("alertdialog");
   await expect(decision).toContainText("Discard unsaved changes to Identity?");

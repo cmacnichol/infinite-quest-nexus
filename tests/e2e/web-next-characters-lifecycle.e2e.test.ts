@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { campaignId, fixture } from "./helpers/web-next-sheet-fixture.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 /** Web-next's story view hosts the shared Characters panel: lifecycle actions live in the page's More actions menu. */
 for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo merge, Remove and Restore at ${width}px`, async ({ page }, info) => {
@@ -45,7 +46,7 @@ for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo m
   await identity.getByRole("alertdialog").getByRole("button", { name: "Discard changes", exact: true }).click();
   let modal = page.locator("dialog.cast-lifecycle");
   await modal.getByRole("button", { name: "Sera", exact: true }).click(); await expect(modal).toContainText("Merge Sera into Mara.");
-  await page.screenshot({ path: info.outputPath(`lifecycle-merge-${width}.png`) });
+  await captureEvidence(page, { path: info.outputPath(`lifecycle-merge-${width}.png`) });
   await modal.locator("select").selectOption("source"); await modal.getByRole("button", { name: "Confirm merge" }).click();
   await expect(modal).toHaveCount(0);
   // The merged page names its source and offers Undo merge.
@@ -55,7 +56,7 @@ for (const width of [1280, 390]) test(`Web-Next lifecycle: guarded Merge, Undo m
   await workspace.getByRole("button", { name: "Undo merge" }).click(); modal = page.locator("dialog.cast-lifecycle"); await modal.getByRole("button", { name: "Confirm undo merge" }).click(); await expect(modal).toHaveCount(0);
   await expect(workspace).toContainText("Merge undone.");
   await expect(workspace.getByText("Merged from Sera", { exact: true })).toHaveCount(0);
-  await menuAction("Remove"); modal = page.locator("dialog.cast-lifecycle"); await page.screenshot({ path: info.outputPath(`lifecycle-remove-${width}.png`) }); await modal.getByRole("button", { name: "Confirm remove" }).click();
+  await menuAction("Remove"); modal = page.locator("dialog.cast-lifecycle"); await captureEvidence(page, { path: info.outputPath(`lifecycle-remove-${width}.png`) }); await modal.getByRole("button", { name: "Confirm remove" }).click();
   await expect(modal).toHaveCount(0);
   // Remove returns to the roster, where Mara is no longer listed.
   await expect(workspace).toContainText("Mara removed. Use the Removed filter to restore them.");

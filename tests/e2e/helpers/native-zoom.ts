@@ -1,6 +1,7 @@
 import { chromium, expect, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { evidenceEnabled } from "./evidence.js";
 
 /** A persistent Chromium context with an owned extension that can set real browser zoom on a tab. */
 export async function zoomContext(info: TestInfo, prefix = "native-zoom-"): Promise<BrowserContext> {
@@ -36,6 +37,7 @@ export async function setZoom(context: BrowserContext, page: Page, origin: strin
 /** Captures the visible viewport through CDP (Playwright's screenshot does not honour native zoom). */
 export async function captureViewport(context: BrowserContext, page: Page, root: string, name: string) {
   await mkdir(root, { recursive: true });
+  if (!evidenceEnabled) return;
   const cdp = await context.newCDPSession(page);
   try { const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }); await writeFile(resolve(root, `${name}.png`), Buffer.from(shot.data, "base64")); }
   finally { await cdp.detach(); }

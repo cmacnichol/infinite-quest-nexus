@@ -664,7 +664,26 @@ export function mountStoryPlayerPage(
       if (quietLeaf) render();
     });
   }
+  // Rendering replaces the controls. A button replaced between press and release never receives its click.
+  let buttonPressed = false;
+  let renderDeferred = false;
+  const onButtonPress = (event: Event) => {
+    const target = event.target as Element | null;
+    if (typeof target?.closest === "function" && target.closest("button")) buttonPressed = true;
+  };
+  // Runs before the control's own click handler, so that handler renders normally.
+  const onPressedClick = () => { buttonPressed = false; };
+  const onButtonRelease = () => {
+    if (!buttonPressed) return;
+    // The click follows pointerup in the same task.
+    setTimeout(() => {
+      buttonPressed = false;
+      if (renderDeferred && !disposed) render();
+    }, 0);
+  };
   function render(): void {
+    if (buttonPressed) { renderDeferred = true; return; }
+    renderDeferred = false;
     const activeElement = root.ownerDocument.activeElement as HTMLElement | null;
     continuityFocus = continuityEditor?.element.contains(activeElement) ? activeElement : null;
     const recoveryFocusAction = activeElement?.closest("[data-story-recovery]") ? activeElement.dataset.action : undefined;
@@ -1465,6 +1484,10 @@ export function mountStoryPlayerPage(
     }
     runCampaignCommand(action);
   };
+  root.addEventListener("pointerdown", onButtonPress, true);
+  root.addEventListener("click", onPressedClick, true);
+  root.ownerDocument.addEventListener("pointerup", onButtonRelease);
+  root.ownerDocument.addEventListener("pointercancel", onButtonRelease);
   root.addEventListener("click", onClick);
   toolsDisclosure?.addEventListener("click", onToolsClick);
   charactersButton?.addEventListener("click", onCharactersClick);
@@ -1480,6 +1503,10 @@ export function mountStoryPlayerPage(
       generation.dispose();
       scrollWindow?.removeEventListener("scroll", onDocumentScroll);
       programmaticFollowTarget = null;
+      root.removeEventListener("pointerdown", onButtonPress, true);
+      root.removeEventListener("click", onPressedClick, true);
+      root.ownerDocument.removeEventListener("pointerup", onButtonRelease);
+      root.ownerDocument.removeEventListener("pointercancel", onButtonRelease);
       root.removeEventListener("click", onClick);
       toolsDisclosure?.removeEventListener("click", onToolsClick);
       charactersButton?.removeEventListener("click", onCharactersClick);

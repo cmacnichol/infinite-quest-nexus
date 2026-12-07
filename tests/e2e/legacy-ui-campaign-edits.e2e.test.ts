@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = resolve("test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T03");
@@ -92,7 +93,7 @@ test("keeps unsaved title and selection when Stay is chosen", async ({ page }) =
   await page.locator('#campaignList [data-campaign-id="campaign-b"]').click();
   await expect(page.locator("#discardChangesDialog")).toBeVisible();
   await expect(page.locator("#saveCampaignEditsDecision")).toBeVisible();
-  await page.screenshot({ path: resolve(evidenceDirectory, "campaign-edits-stay.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "campaign-edits-stay.png") });
   await page.locator('#discardChangesDialog button[value="keep"]').click();
   await expect(page.locator("#campaignTitle")).toHaveValue("Local Alpha title");
   await expect(page.locator("#memoryTitle")).toHaveText("Campaign Alpha");
@@ -120,7 +121,7 @@ test("waits for explicit campaign save success before switching", async ({ page 
   await patchStarted;
   await expect(page.locator("#memoryTitle")).toHaveText("Campaign Alpha");
   await expect(page.locator("#campaignSaveStatus")).toHaveAttribute("data-state", "saving");
-  await page.screenshot({ path: resolve(evidenceDirectory, "campaign-edits-saving.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "campaign-edits-saving.png") });
   release();
   await expect(page.locator("#memoryTitle")).toHaveText("Campaign Beta");
   expect(apiLog.find((entry) => entry.method === "PATCH")?.requestBody).toContain("Saved Alpha title");
@@ -137,7 +138,7 @@ test("saved campaign fields survive a selection cycle and later saves use the pe
   await expect(page.locator("#memoryTitle")).toHaveText("Campaign Beta");
   await page.locator("#campaignList [data-campaign-id=\"campaign-a\"]").click();
   await expect(page.locator("#campaignTitle")).toHaveValue("Committed Alpha title");
-  await page.screenshot({ path: resolve(evidenceDirectory, "campaign-edits-save-select-cycle.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "campaign-edits-save-select-cycle.png") });
   await page.locator("#campaignTabOverview").click();
   await page.locator("#campaignTitle").fill("Second Alpha title");
   await page.locator("#saveCampaign").click();
@@ -188,7 +189,7 @@ test("active-turn conflict explains how to recover without exposing server detai
   expect(writes[0]).toMatchObject({ method: "PATCH", path: "/campaigns/campaign-a", status: 409 });
   expect(JSON.parse(writes[0]?.requestBody ?? "{}")).toEqual({ title: "Retained Alpha title", status: "active" });
   expect(campaignRecords.get("campaign-a")).toMatchObject({ title: "Campaign Alpha", storyLengthProfile: "standard" });
-  await page.screenshot({ path: testInfo.outputPath("campaign-active-turn-conflict.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("campaign-active-turn-conflict.png"), fullPage: true });
 });
 
 test("unknown campaign conflicts retain the generic safe save failure", async ({ page }) => {

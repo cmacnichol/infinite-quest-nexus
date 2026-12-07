@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 // Play Mode locks after the first turn. `campaignId` is the Game campaign and `sceneCampaignId` the Storyteller
 // campaign (both already have turns); `empty*` campaigns have no turns, so only they may change Play Mode.
@@ -195,7 +196,7 @@ test("new UI saves Story Direction without Auto", async ({ page }, testInfo) => 
   await form.locator('button[type="submit"]').click();
   await expect(page.locator("#story [role=status]")).toContainText(/saved/i);
   await expect(style).toHaveValue("flexible_scene");
-  await page.screenshot({ path: screenshotPath("management", renderer, testInfo.project.name), fullPage: true });
+  await captureEvidence(page, { path: screenshotPath("management", renderer, testInfo.project.name), fullPage: true });
   await page.reload();
   await expect(style).toHaveValue("flexible_scene");
 
@@ -262,7 +263,7 @@ test("new UI profile persists Story Direction without Auto", async ({ page }, te
     await page.locator("wa-button.command-menu__trigger").filter({ hasText: "Profile" }).click();
     await page.locator("wa-dropdown-item[value='preferences']").click();
     await expect(turnStyle).toHaveJSProperty("value", "flexible_scene");
-    await page.screenshot({ path: screenshotPath("profile", implementation, testInfo.project.name), fullPage: true });
+    await captureEvidence(page, { path: screenshotPath("profile", implementation, testInfo.project.name), fullPage: true });
     await turnStyle.scrollIntoViewIfNeeded();
     const dialogMetrics = await page.evaluate(() => {
       const dialog = document.querySelector<HTMLElement>("dialog[open]");
@@ -274,7 +275,7 @@ test("new UI profile persists Story Direction without Auto", async ({ page }, te
       body: JSON.stringify({ profileDialog: dialogMetrics }),
       contentType: "application/json"
     });
-    await page.screenshot({ path: screenshotPath("profile-visible", implementation, testInfo.project.name), fullPage: false });
+    await captureEvidence(page, { path: screenshotPath("profile-visible", implementation, testInfo.project.name), fullPage: false });
     return;
   }
 
@@ -293,7 +294,7 @@ test("new UI profile persists Story Direction without Auto", async ({ page }, te
   await page.reload();
   await page.locator(".user-profile-toggle").click();
   await expect(page.locator(turnStyle)).toHaveValue("flexible_scene");
-  await page.screenshot({ path: screenshotPath("profile", implementation ?? "native", testInfo.project.name), fullPage: true });
+  await captureEvidence(page, { path: screenshotPath("profile", implementation ?? "native", testInfo.project.name), fullPage: true });
 });
 
 test("new Story Direction composer has no classifier controls and submits scene turns", async ({ page }, testInfo) => {
@@ -313,7 +314,7 @@ test("new Story Direction composer has no classifier controls and submits scene 
   await (await storyDraft(page)).fill("Continue through the station concourse.");
   await (await continueStoryButton(page)).click();
   await waitForNextSceneTurn(page, before, sceneCampaignId);
-  await page.screenshot({ path: screenshotPath("player", renderer, testInfo.project.name), fullPage: true });
+  await captureEvidence(page, { path: screenshotPath("player", renderer, testInfo.project.name), fullPage: true });
   expect(classifierRequests).toEqual([]);
 });
 
@@ -489,5 +490,5 @@ test("empty new Story Direction campaign begins a persisted scene for each rende
   await begin.click();
   await expect.poll(() => turnCount(page, emptyCampaignId), { timeout: 30_000 }).toBe(1);
   expect((await turns(page, emptyCampaignId)).turns[0]?.inputMode).toBe("scene");
-  await page.screenshot({ path: screenshotPath("empty-opening", renderer, testInfo.project.name), fullPage: true });
+  await captureEvidence(page, { path: screenshotPath("empty-opening", renderer, testInfo.project.name), fullPage: true });
 });

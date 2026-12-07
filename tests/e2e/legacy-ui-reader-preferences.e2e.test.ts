@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = resolve("test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T12");
@@ -299,7 +300,7 @@ test("reader appearance previews locally, cancels without writes, and saves all 
   });
   expect(keyboardFocusVisible, "keyboard navigation exposes a visible focus indicator").toBe(true);
   await mkdir(evidenceDirectory, { recursive: true });
-  await page.locator("#storyContainer").screenshot({ path: resolve(evidenceDirectory, "reader-dark-desktop.png") });
+  await captureEvidence(page.locator("#storyContainer"), { path: resolve(evidenceDirectory, "reader-dark-desktop.png") });
 
   await openReadingAppearance(page);
   await expect(page.locator("#userProfileDialog [data-reader-width]")).toHaveValue("72");
@@ -315,7 +316,7 @@ test("reader appearance previews locally, cancels without writes, and saves all 
   await expect(page.locator("#storyContainer")).toHaveAttribute("data-reader-theme", "light");
   expect(await page.locator("html").evaluate((element) => getComputedStyle(element).getPropertyValue("--text").trim())).toBe(originalGlobalText);
   expect(await page.locator("#btnOpenUserProfile").evaluate((element) => getComputedStyle(element).color)).toBe(originalNavigationText);
-  await page.locator("#storyArea").screenshot({ path: resolve(evidenceDirectory, "reader-light-desktop.png") });
+  await captureEvidence(page.locator("#storyArea"), { path: resolve(evidenceDirectory, "reader-light-desktop.png") });
   await page.locator("#btnCancelUserProfile").click();
   await expect(page.locator("#userProfileDialog")).toBeHidden();
   await expect(page.locator("#storyContainer")).toHaveAttribute("data-reader-theme", "dark");
@@ -371,7 +372,7 @@ test("reader appearance previews locally, cancels without writes, and saves all 
   await expect(page.locator("#storyContainer")).toHaveAttribute("data-reader-theme", "sepia");
 
   await expect(page.locator("#storyContainer")).toHaveAttribute("data-reader-theme", "sepia");
-  await page.locator("#storyContainer").screenshot({ path: resolve(evidenceDirectory, "reader-sepia-desktop.png") });
+  await captureEvidence(page.locator("#storyContainer"), { path: resolve(evidenceDirectory, "reader-sepia-desktop.png") });
 
   await page.setViewportSize({ width: 390, height: 844 });
   const narrowMetrics = await page.evaluate(() => ({
@@ -382,10 +383,10 @@ test("reader appearance previews locally, cancels without writes, and saves all 
   }));
   expect(narrowMetrics.documentWidth).toBeLessThanOrEqual(narrowMetrics.viewportWidth);
   expect(narrowMetrics.storyWidth).toBeLessThanOrEqual(narrowMetrics.storyClientWidth);
-  await page.locator("#storyContainer").screenshot({ path: resolve(evidenceDirectory, "reader-sepia-narrow.png") });
+  await captureEvidence(page.locator("#storyContainer"), { path: resolve(evidenceDirectory, "reader-sepia-narrow.png") });
   await page.setViewportSize({ width: 640, height: 400 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.screenshot({ path: resolve(evidenceDirectory, "reader-sepia-effective-200-percent.png"), fullPage: false });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "reader-sepia-effective-200-percent.png"), fullPage: false });
 });
 
 test("appearance-only save preserves an untouched action-only story setting", async ({ page }) => {
@@ -507,7 +508,7 @@ test("saved reader themes keep real focus, hover, contrast, and viewport behavio
       });
       expect(overflow.documentWidth, `${theme} ${viewport.name} document width`).toBeLessThanOrEqual(overflow.viewportWidth);
       expect(overflow.storyScrollWidth, `${theme} ${viewport.name} story width`).toBeLessThanOrEqual(overflow.storyClientWidth);
-      await page.screenshot({
+      await captureEvidence(page, {
         path: resolve(evidenceDirectory, `reader-proof-${theme}-${viewport.name}.png`),
         fullPage: false
       });

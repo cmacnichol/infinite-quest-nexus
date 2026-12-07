@@ -2,6 +2,7 @@ import { chromium, expect, test } from "@playwright/test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { evidenceEnabled } from "./helpers/evidence.js";
 
 test("actual Nexus world editor supports native Chromium 200 percent tab zoom", async ({}, info) => {
   const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
@@ -81,6 +82,7 @@ test("actual Nexus world editor supports native Chromium 200 percent tab zoom", 
     const screenshotRoot = process.env.CAST_SCREENSHOT_ROOT ?? info.outputDir;
     await mkdir(screenshotRoot, { recursive: true });
     const capture = async (name: string) => {
+      if (!evidenceEnabled) return;
       const cdp = await context.newCDPSession(page);
       try {
         const screenshot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });

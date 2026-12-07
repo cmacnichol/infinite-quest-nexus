@@ -3,6 +3,7 @@ import { authoringJobViewSchema, type AuthoringJobView } from "../../packages/co
 import { normalizeSourceDocument } from "../../packages/domain/src/source-authoring.js";
 import { validateSourceCitation } from "../../packages/domain/src/source-authoring.js";
 import { mockAuthoringSession } from "./helpers/authoring-session.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 test.beforeEach(mockAuthoringSession);
 
@@ -45,11 +46,13 @@ test("source intake preserves a pasted chapter and renders the visible boundary 
   await expect(page.locator("[data-source-boundary] option")).toHaveCount(2);
   await expect(page.getByRole("heading", { name: "From story or chapter", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Extract source facts" })).toBeEnabled();
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.screenshot({ path: testInfo.outputPath("source-intake-desktop.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await captureEvidence(page, { path: testInfo.outputPath("source-intake-desktop.png"), fullPage: true });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("source-intake-narrow.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("source-intake-narrow.png"), fullPage: true });
   expect(errors).toEqual([]);
 });
 
@@ -110,11 +113,13 @@ test("a lost submit response keeps the original request immutable and restores p
   await page.locator("[data-source-text]").fill("");
   await expect(page.getByRole("button", { name: "Retry original source submission" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Start new proposal from edited source" })).toBeVisible();
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.screenshot({ path: testInfo.outputPath("source-submit-cleared-retry-desktop.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await captureEvidence(page, { path: testInfo.outputPath("source-submit-cleared-retry-desktop.png"), fullPage: true });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("source-submit-cleared-retry-narrow.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("source-submit-cleared-retry-narrow.png"), fullPage: true });
   await page.locator("[data-source-text]").fill("Edited first.\n\nEdited second.");
   await page.locator("[data-source-boundary]").selectOption("paragraph:0");
   await page.getByRole("button", { name: "Retry original source submission" }).click();
@@ -125,11 +130,13 @@ test("a lost submit response keeps the original request immutable and restores p
   await expect(page.locator("[data-source-text]")).toHaveValue("Edited first.\n\nEdited second.");
   await expect(page.locator("[data-source-boundary]")).toHaveValue("paragraph:0");
   await expect(page.locator("[data-source-intake-status]")).toContainText("new durable proposal");
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.screenshot({ path: testInfo.outputPath("source-submit-recovery-desktop.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await captureEvidence(page, { path: testInfo.outputPath("source-submit-recovery-desktop.png"), fullPage: true });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("source-submit-recovery-narrow.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("source-submit-recovery-narrow.png"), fullPage: true });
   await page.getByRole("button", { name: "Extract source facts" }).click();
   await expect.poll(() => posted.length).toBe(3);
   expect(posted[2]).toMatchObject({ text: "Edited first.\n\nEdited second.", boundaryParagraphId: "paragraph:0" });
@@ -219,8 +226,10 @@ test("evidence review keeps same-name identities separate, joins supporting fact
   await page.getByRole("button", { name: "Save fact selections" }).click();
   await expect.poll(() => reviews.length).toBe(2);
   expect(reviews[1]!.selectedCharacterFactIds).toEqual([]);
-  await page.setViewportSize({ width: 1280, height: 720 }); await page.screenshot({ path: testInfo.outputPath("source-evidence-desktop.png"), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 }); await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true); await page.screenshot({ path: testInfo.outputPath("source-evidence-narrow.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 720 }); await captureEvidence(page, { path: testInfo.outputPath("source-evidence-desktop.png"), fullPage: true });
+  }
+  await page.setViewportSize({ width: 390, height: 844 }); await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true); await captureEvidence(page, { path: testInfo.outputPath("source-evidence-narrow.png"), fullPage: true });
 });
 
 test("manual facts remap request-local character identity to server IDs without duplicate resubmission", async ({ page }, testInfo) => {
@@ -240,7 +249,7 @@ test("manual facts remap request-local character identity to server IDs without 
   await page.getByRole("button", { name: "Save fact selections" }).click(); await expect.poll(() => reviews.length).toBe(1);
   const first = reviews[0]!; const firstManual = first.manualFacts as Array<Record<string, unknown>>; expect(firstManual).toHaveLength(2); expect(new Set(firstManual.map((fact) => fact.id)).size).toBe(2); expect(firstManual).toEqual(expect.arrayContaining([expect.objectContaining({ provenance: "manual", citations: [], kind: "character" }), expect.objectContaining({ provenance: "manual", citations: [], kind: "rule" })])); expect(first.acceptedFactIds).toEqual(expect.arrayContaining(firstManual.map((fact) => fact.id))); expect(first.selectedCharacterFactIds).toHaveLength(1);
   await page.getByRole("button", { name: "Save fact selections" }).click(); await expect.poll(() => reviews.length).toBe(2);
-  expect(reviews[1]!.manualFacts).toEqual([]); expect(reviews[1]!.acceptedFactIds).toEqual(["server-manual-0", "server-manual-1"]); expect(reviews[1]!.selectedCharacterFactIds).toEqual(["server-manual-0"]); expect(reviews[1]!.characterIdentityGroups).toEqual([{ representativeFactId: "server-manual-0", factIds: ["server-manual-0"] }]); await expect(page.locator("[data-source-fact-id='server-manual-0']")).toHaveAttribute("aria-label", "manual: Mara — guards: the gate"); await expect(page.locator("[data-source-fact-id='server-manual-1']")).toHaveAttribute("aria-label", "manual: Gate — requires: a key"); await page.screenshot({ path: testInfo.outputPath("source-manual-review.png"), fullPage: true });
+  expect(reviews[1]!.manualFacts).toEqual([]); expect(reviews[1]!.acceptedFactIds).toEqual(["server-manual-0", "server-manual-1"]); expect(reviews[1]!.selectedCharacterFactIds).toEqual(["server-manual-0"]); expect(reviews[1]!.characterIdentityGroups).toEqual([{ representativeFactId: "server-manual-0", factIds: ["server-manual-0"] }]); await expect(page.locator("[data-source-fact-id='server-manual-0']")).toHaveAttribute("aria-label", "manual: Mara — guards: the gate"); await expect(page.locator("[data-source-fact-id='server-manual-1']")).toHaveAttribute("aria-label", "manual: Gate — requires: a key"); await captureEvidence(page, { path: testInfo.outputPath("source-manual-review.png"), fullPage: true });
 });
 
 function sourceListItem(job: SourceJob) {
@@ -316,11 +325,13 @@ test("current source-stage failure stays actionable and a rejected retry remains
   await expect(page.getByText("Retry source:synthesis", { exact: true })).toHaveCount(0);
   await page.locator("[data-retry-stage-id='current-chunk']").click();
   await expect(page.locator("[data-source-command-status]")).toContainText("unavailable");
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.screenshot({ path: testInfo.outputPath("source-failure-retry-desktop.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await captureEvidence(page, { path: testInfo.outputPath("source-failure-retry-desktop.png"), fullPage: true });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("source-failure-retry-narrow.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("source-failure-retry-narrow.png"), fullPage: true });
   await page.locator("[data-retry-stage-id='current-chunk']").click();
   await expect(page.locator("[data-source-command-status]")).toContainText("retry queued");
   expect(attempts).toBe(2);
@@ -350,8 +361,10 @@ test("a paused source capability still resumes and saves fact review while synth
   await page.getByRole("button", { name: "Generate world draft" }).click();
   await expect(page.locator("[data-source-command-status]")).toContainText("Story-source execution is paused");
   await expect(page.locator("[data-fact-disposition='harbor']")).toBeEnabled();
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.screenshot({ path: testInfo.outputPath("source-paused-resume-review-desktop.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await captureEvidence(page, { path: testInfo.outputPath("source-paused-resume-review-desktop.png"), fullPage: true });
+  }
 });
 
 test("a source-review 409 preserves focused local work until explicit compare and reconciliation", async ({ page }, testInfo) => {
@@ -398,11 +411,13 @@ test("a source-review 409 preserves focused local work until explicit compare an
   await expect(page.locator("[data-source-review-comparison]")).toContainText("Tower — stands: south · Local: accepted · Server: rejected");
   await page.locator("[data-source-review-difference='gate']").getByRole("button", { name: "Show paragraph:0" }).click();
   await expect(page.locator("[data-source-review-difference='gate']")).toContainText("gate stands north");
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.screenshot({ path: testInfo.outputPath("source-review-conflict-desktop.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await captureEvidence(page, { path: testInfo.outputPath("source-review-conflict-desktop.png"), fullPage: true });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("source-review-conflict-narrow.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("source-review-conflict-narrow.png"), fullPage: true });
   await page.getByRole("button", { name: "Keep local decisions on revision 2" }).click();
   await page.getByRole("button", { name: "Save fact selections" }).click();
   await expect.poll(() => saves).toBe(2);
@@ -475,8 +490,10 @@ test("source synthesis requires explicit adoption, preserves edits through polls
   expect(reviewBodies.at(-1)?.content).toMatchObject({ world: { title: "Reviewed Harbor", genre: "Coastal fantasy" } });
   expect(reviewBodies.at(-1)?.selectedStageIds).toEqual(["source-character", "source-world"]);
   expect(legacyWorldWrites).toBe(0); expect(applyBodies).toHaveLength(0);
-  await page.setViewportSize({ width: 1280, height: 720 }); await page.screenshot({ path: testInfo.outputPath("source-final-draft-desktop.png"), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 }); await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true); await page.screenshot({ path: testInfo.outputPath("source-final-draft-narrow.png"), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 720 }); await captureEvidence(page, { path: testInfo.outputPath("source-final-draft-desktop.png"), fullPage: true });
+  }
+  await page.setViewportSize({ width: 390, height: 844 }); await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true); await captureEvidence(page, { path: testInfo.outputPath("source-final-draft-narrow.png"), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 720 });
   for (let index = 0; index < 5; index += 1) await page.locator('[data-action="continue-stage"]').click();
   await page.getByRole("button", { name: "Create world", exact: true }).click();

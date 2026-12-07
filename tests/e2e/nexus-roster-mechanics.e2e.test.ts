@@ -1,5 +1,6 @@
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import { expect, test } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 test("invalid retained mechanics remain reachable after switching to Supporting", async ({ page }, info) => {
   const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
   await page.route("**/api/v1/**", route => route.fulfill({ json: new URL(route.request().url()).pathname.endsWith("/worlds") ? { worlds: [] } : { campaigns: [], providers: [] } }));
@@ -24,7 +25,7 @@ test("invalid retained mechanics remain reachable after switching to Supporting"
   await expect(value).toBeFocused();
   await expect(value).toBeVisible();
   await expect(value).toHaveValue("100");
-  await page.screenshot({ path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/final-fix-supporting-mechanics-error.png` : info.outputPath("supporting-mechanics-error.png") });
+  await captureEvidence(page, { path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/final-fix-supporting-mechanics-error.png` : info.outputPath("supporting-mechanics-error.png") });
   await value.fill("5");
   await expect(value).toBeFocused();
   await expect(value).toBeVisible();
@@ -56,19 +57,19 @@ for (const width of [1440, 390]) test(`roster and mechanics controls expose usab
   await page.getByRole("button", { name: "Remove Resolve statistic" }).click();
   await expect(page.locator(".character-workspace")).toContainText("0 statistics, 0 trackers");
   await page.getByRole("button", { name: "Undo removal" }).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: `${process.env.CAST_SCREENSHOT_ROOT || info.outputDir}/task5-removal-${width}.png` });
+  await captureEvidence(page, { path: `${process.env.CAST_SCREENSHOT_ROOT || info.outputDir}/task5-removal-${width}.png` });
   await page.getByRole("button", { name: "Undo removal" }).click();
   await expect(page.locator('#characterStats [data-character-field=name]')).toHaveValue("Resolve");
   await expect(page.locator('#characterStats textarea[data-character-field=note]')).toHaveValue("First line\nSecond line");
-  await page.screenshot({ path: `${process.env.CAST_SCREENSHOT_ROOT || info.outputDir}/task5-mechanics-undo-${width}.png` });
+  await captureEvidence(page, { path: `${process.env.CAST_SCREENSHOT_ROOT || info.outputDir}/task5-mechanics-undo-${width}.png` });
   await page.locator("#saveCharacter").click();
   await expect(page.getByRole("button", { name: "Edit Mira", exact: true })).toContainText("Guide");
   await page.locator(".character-roster-controls").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: `${process.env.CAST_SCREENSHOT_ROOT || info.outputDir}/task5-roster-${width}.png` });
+  await captureEvidence(page, { path: `${process.env.CAST_SCREENSHOT_ROOT || info.outputDir}/task5-roster-${width}.png` });
   await page.getByRole("searchbox", { name: "Search characters" }).fill("missing");
   await expect(page.locator("#playableCharacterRoster")).toContainText("No characters match");
   await page.locator(".character-roster-controls").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: `${process.env.CAST_SCREENSHOT_ROOT || info.outputDir}/task5-empty-${width}.png` });
+  await captureEvidence(page, { path: `${process.env.CAST_SCREENSHOT_ROOT || info.outputDir}/task5-empty-${width}.png` });
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await expect(page.getByRole("searchbox", { name: "Search characters" })).toBeFocused();
   await expect(page.getByRole("combobox", { name: "Filter character use" })).toHaveCount(0);

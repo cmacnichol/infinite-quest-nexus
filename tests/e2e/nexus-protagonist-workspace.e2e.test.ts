@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 /** The Nexus Overview's Characters button opens the Starting Character's page (Cast editing is off in this fixture). */
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}`;
@@ -31,7 +32,7 @@ for (const width of [1440, 390]) test(`Starting Character page keeps section edi
   await expect(keep).toBeFocused();
   await keep.click();
   await expect(eyes).toHaveValue("Silver eyes");
-  await page.screenshot({ path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/protagonist-workspace-${width}.png` : info.outputPath(`protagonist-workspace-${width}.png`) });
+  await captureEvidence(page, { path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/protagonist-workspace-${width}.png` : info.outputPath(`protagonist-workspace-${width}.png`) });
   // Opening another section with unsaved edits asks first; staying keeps them.
   await section("Identity").getByRole("button", { name: "Edit", exact: true }).click();
   await appearance.getByRole("button", { name: "Keep editing", exact: true }).click();

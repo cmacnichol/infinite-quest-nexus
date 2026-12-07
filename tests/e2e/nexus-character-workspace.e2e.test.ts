@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { captureEvidence } from "./helpers/evidence.js";
 const screenshots = process.env.CAST_SCREENSHOT_ROOT ?? join(tmpdir(), "nexus-character-workspace-evidence");
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 test("browser Back keeps the parent world open while deciding a dirty child, then Apply and Save persist", async ({ page }, info) => {
@@ -25,7 +26,7 @@ test("browser Back keeps the parent world open while deciding a dirty child, the
   await expect(page.locator("#worldAuthorDialog")).toBeVisible();
   await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   await expect(page.locator("#characterName")).toHaveValue("History survivor");
-  await page.screenshot({ path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/final-fix-history-kept.png` : info.outputPath("history-kept.png") });
+  await captureEvidence(page, { path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/final-fix-history-kept.png` : info.outputPath("history-kept.png") });
   await page.locator("#saveCharacter").click();
   await expect(page.locator("#worldAuthorDialog")).toBeVisible();
   await page.locator("#saveWorldDraft").click();
@@ -53,7 +54,7 @@ for (const filtered of [false, true]) test(`world Apply returns focus to ${filte
     await page.locator("#saveCharacter").click();
     await expect(page.getByRole("button", { name: "Edit Renamed traveler", exact: true })).toBeFocused();
   }
-  await page.screenshot({ path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/final-fix-focus-${filtered}.png` : info.outputPath(`focus-${filtered}.png`) });
+  await captureEvidence(page, { path: process.env.CAST_SCREENSHOT_ROOT ? `${process.env.CAST_SCREENSHOT_ROOT}/final-fix-focus-${filtered}.png` : info.outputPath(`focus-${filtered}.png`) });
 });
 async function mount(page: import("@playwright/test").Page) {
   await page.goto(`${base}/nexus/index.html`);
@@ -90,7 +91,7 @@ test("workspace keeps controls, guards exits, reveals errors and safely previews
   await expect(page.locator("dialog")).toBeVisible();
   await page.evaluate(() => (window as any).fixture.workspace.reveal("overview", document.querySelector("#fixture-name")));
   await expect(page.locator("#fixture-name")).toBeFocused();
-  await page.screenshot({ path: `${screenshots}/workspace-error-focus.png` });
+  await captureEvidence(page, { path: `${screenshots}/workspace-error-focus.png` });
   await page.evaluate(() => { (window as any).fixture.workspace.dispose(); (window as any).fixture.dialog.close(); });
   await expect(page.getByRole("button", { name: "Open character" })).toBeFocused();
   await expect(page.locator("dialog > div #fixture-name")).toHaveValue("Mira Vale");
@@ -99,7 +100,7 @@ test("workspace keeps controls, guards exits, reveals errors and safely previews
 for (const width of [1280, 390, 320, 640]) test(`workspace fits ${width}px and locks retain values`, async ({ page }) => {
   await page.setViewportSize({ width, height: 800 }); await mount(page);
   await expect(page.getByRole("button", { name: "Apply to world draft" })).toBeInViewport();
-  await page.screenshot({ path: `${screenshots}/workspace-${width}.png` });
+  await captureEvidence(page, { path: `${screenshots}/workspace-${width}.png` });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.evaluate(() => { (window as any).fixture.state.locked = true; (window as any).fixture.workspace.refresh(); });
   await expect(page.locator("#fixture-name")).toBeDisabled();
@@ -119,7 +120,7 @@ test("short CSS viewport remains usable", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 500 }); await mount(page);
   await expect(page.getByRole("button", { name: "Apply to world draft" })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: `${screenshots}/workspace-zoom-200.png` });
+  await captureEvidence(page, { path: `${screenshots}/workspace-zoom-200.png` });
 });
 
 for (const validation of ["aria", "native"]) test(`blocked commit focuses ${validation} invalid control`, async ({ page }) => {
@@ -132,7 +133,7 @@ for (const validation of ["aria", "native"]) test(`blocked commit focuses ${vali
   await page.getByRole("button", { name: "Apply to world draft" }).click();
   await expect(page.locator("#fixture-aliases")).toBeEnabled();
   await expect(page.locator("#fixture-aliases")).toBeFocused();
-  await page.screenshot({ path: `${screenshots}/workspace-blocked-${validation}-focus.png` });
+  await captureEvidence(page, { path: `${screenshots}/workspace-blocked-${validation}-focus.png` });
 });
 
 test("narrow selector and adjacent navigation retain values and keyboard order", async ({ page }) => {
@@ -191,17 +192,17 @@ for (const width of [1280, 390]) test(`world Apply stays local and failed parent
   await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Supporting traveler");
   await page.locator("#worldCharacterStoryStarts").check(); await page.locator("#worldCharacterCanStartAs").uncheck();
-  await page.screenshot({ path: `${screenshots}/world-quick-${width}.png` });
+  await captureEvidence(page, { path: `${screenshots}/world-quick-${width}.png` });
   await page.locator("#saveCharacter").click();
   await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   expect(posts).toHaveLength(0);
   await expect(page.locator("#worldAuthorDialog")).toContainText("Save the world form to persist this change");
-  await page.screenshot({ path: `${screenshots}/world-applied-unsaved-${width}.png` });
+  await captureEvidence(page, { path: `${screenshots}/world-applied-unsaved-${width}.png` });
   await page.locator("#saveWorldDraft").click();
   await expect.poll(() => posts.length).toBe(1);
   await expect(page.locator("#worldAuthorDialog")).toBeVisible();
   await expect(page.locator("#worldAuthorDialog")).toContainText("Your entries are still here");
-  await page.screenshot({ path: `${screenshots}/world-save-error-${width}.png` });
+  await captureEvidence(page, { path: `${screenshots}/world-save-error-${width}.png` });
   await page.locator("#saveWorldDraft").click();
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1].content.playableCharacters).toEqual(posts[0].content.playableCharacters);
@@ -332,7 +333,7 @@ for (const width of [1280, 390]) test(`world appearance refinement preserves uns
   expect(sent).toMatchObject({ name: "Unsaved traveler", profile: { story: { role: "Guide" }, appearance: { hair: "Unsaved braid" } } });
   expect(sent.rpgStats).toMatchObject([{ name: "Resolve", value: 42 }]);
   await page.getByRole("button", { name: "Apply", exact: true }).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: info.outputPath(`refine-${width}.png`) });
+  await captureEvidence(page, { path: info.outputPath(`refine-${width}.png`) });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(page.locator("#characterHair")).toHaveValue('<img src=x onerror="alert(1)">');

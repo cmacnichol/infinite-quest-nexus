@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { campaignId, ids, openCard, routeCharactersApi, section, vanes, type CharactersApiOptions } from "./campaign-characters-fixture.js";
 import { tabTo } from "./keyboard.js";
 import { captureViewport, setZoom, zoomContext } from "./native-zoom.js";
+import { captureEvidence } from "./evidence.js";
 
 /** Where a person uses the Characters panel, and where that person finds the campaign's character settings. */
 export type MatchingHost = {
@@ -288,7 +289,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
     expect(errors).toEqual([]);
   });
 
-  for (const theme of host.themes) for (const width of [1366, 390]) test(`${host.name}: screenshots at ${width}px${theme ? ` in the ${theme} theme` : ""}`, async ({ page }) => {
+  for (const theme of host.themes) for (const width of [1366, 390]) test(`${host.name}: add, matches and review fit with full-size controls at ${width}px${theme ? ` in the ${theme} theme` : ""}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     if (theme) await page.emulateMedia({ colorScheme: theme });
     const { dialog, campaign, errors } = await start(page);
@@ -297,7 +298,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
       for (const control of await shown.locator("button:visible, select:visible, input:not([type=radio]):visible, .cast-choice, .character-settings-choice").all())
         expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await mkdir(screenshotRoot, { recursive: true });
-      await page.screenshot({ path: resolve(screenshotRoot, `${host.name}-${name}-${width}${theme ? `-${theme}` : ""}.png`) });
+      await captureEvidence(page, { path: resolve(screenshotRoot, `${host.name}-${name}-${width}${theme ? `-${theme}` : ""}.png`) });
     };
     await button(dialog, "Add character").click();
     await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();

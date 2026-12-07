@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 const legacy = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
@@ -53,21 +54,21 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     await expect(page.getByRole("button",{name:"New provider profile"})).toBeVisible();
     expect(requests.some(path=>/models|presets|preview|settings\/instance/.test(path))).toBe(false);
     await expect(page.locator(".settings-content").getByText("On this device")).toHaveCount(0);
-    await page.screenshot({path:`${folder}/${mode}-providers-${label}.png`,fullPage:true});
+    await captureEvidence(page, {path:`${folder}/${mode}-providers-${label}.png`,fullPage:true});
     if (mode === "web-awesome") {
       await page.getByRole("button",{name:"Profile",exact:true}).click();
       await page.getByRole("menuitem",{name:"User Profile"}).click();
     } else await page.getByRole("button",{name:"User profile and settings"}).click();
     const dialog = page.getByRole("dialog",{name:/User Profile/i});
     await expect(dialog.getByText("On this device",{exact:true})).toBeVisible();
-    await page.screenshot({path:`${folder}/${mode}-user-profile-${label}.png`});
+    await captureEvidence(page, {path:`${folder}/${mode}-user-profile-${label}.png`});
     await dialog.getByText("Reading appearance",{exact:true}).click();
     await expect(dialog.getByLabel("Reader theme",{exact:true})).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button",{name:"New provider profile"}).click();
     await page.locator("#providerType").selectOption("sogni_sdk");
     await expect(page.locator("#providerRole")).toHaveValue("image");
-    await page.screenshot({path:`${folder}/${mode}-provider-dialog-${label}.png`});
+    await captureEvidence(page, {path:`${folder}/${mode}-provider-dialog-${label}.png`});
     await page.locator("#providerAdvancedSettings > summary").click();
     for (const id of ["Network","TokenType","ContentFilter","SizePreset","Steps","Guidance","Seed","Sampler","Scheduler","PreviewCount","ImageCount","Width","Height","AspectRatio","OutputFormat","Quality","PollIntervalSeconds","MaximumPollIntervalSeconds","GenerationTimeoutSeconds","MaximumAttempts","ModelDiscoveryEnabled"]) {
       await expect(page.locator("#providerSogni"+id)).toBeVisible();
@@ -105,7 +106,7 @@ test(`${mode} authorizes campaign prompt selection, validates and previews on de
   await page.getByRole("button",{name:"Save prompt"}).click();
   await expect.poll(()=>writes.length).toBe(1);
   expect(writes[0]).toMatchObject({scope:"campaign",campaignId:fixture.campaignId});
-  await page.screenshot({path:`${folder}/${mode}-prompts-campaign.png`,fullPage:true});
+  await captureEvidence(page, {path:`${folder}/${mode}-prompts-campaign.png`,fullPage:true});
   await page.evaluate(() => window.dispatchEvent(new Event("app-identity-changed")));
   await expect(page.locator("#promptLibraryContent")).toHaveCount(0);
 });
@@ -314,7 +315,7 @@ for (const switchPrompt of [false, true]) {
     } finally { release(); }
     await expect(page.getByRole("button", {name:"Save prompt"})).toBeEnabled();
     await expect(content).toHaveValue("Keep this newer draft.");
-    if (switchPrompt) await page.screenshot({path:`${folder}/${mode}-retained-prompt-draft.png`});
+    if (switchPrompt) await captureEvidence(page, {path:`${folder}/${mode}-retained-prompt-draft.png`});
     await page.locator("#promptLibraryDiscard").click();
     await expect(content).toHaveValue(switchPrompt ? other.effectiveContent : template.effectiveContent);
     if (switchPrompt) await page.locator(`[data-prompt-key="${template.key}"]`).click();
