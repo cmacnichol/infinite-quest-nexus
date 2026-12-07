@@ -1152,9 +1152,8 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       ...rankedRows("entity", 0, "entity", "entity_expanded", [targetAction, targetNarration, currentNarration, openThreadChunk]),
       ...rankedRows("static", 0, "recency", "action", [currentNarration, openThreadChunk, targetAction, targetNarration]),
       ...rankedRows("static", 1, "chronology", "action", [targetAction, targetNarration, currentNarration, openThreadChunk]),
-      ...rankedRows("static", 2, "importance", "action", [currentNarration, openThreadChunk, targetAction, targetNarration]),
-      ...rankedRows("static", 3, "kind", "action", [openThreadChunk, currentNarration, targetAction, targetNarration]),
-      ...rankedRows("static", 4, "temporal", "action", [currentNarration, openThreadChunk, targetAction, targetNarration])
+      ...rankedRows("static", 2, "importance", "action", [openThreadChunk]),
+      ...rankedRows("static", 3, "kind", "action", [openThreadChunk])
     ]);
     expect(targetParents).toHaveLength(1);
     expect(targetParents[0]?.content).toMatch(/Player action:[\s\S]+Narration:/);

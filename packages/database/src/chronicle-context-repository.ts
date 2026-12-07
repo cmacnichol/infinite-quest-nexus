@@ -1649,8 +1649,9 @@ async function loadStaticRankFamily(
   results: Map<ChunkRankRequest, readonly ChunkCandidateRow[]>,
 ): Promise<void> {
   if (!requests.length) return;
-  const temporalAnchor = requests.find((request) => request.signal === "temporal")?.temporalAnchor ?? 0;
-  const exclusions = scope.generationExclusions ? { turnParameter: 7, factParameter: 8 } : undefined;
+  const temporalAnchor = requests.find((request) => request.signal === "temporal")?.temporalAnchor;
+  const nextParameter = temporalAnchor === undefined ? 6 : 7;
+  const exclusions = scope.generationExclusions ? { turnParameter: nextParameter, factParameter: nextParameter + 1 } : undefined;
   const result = await client.query<BatchedChunkCandidateRow>(
     `/* chronicle_rank_batch:static */
      WITH ${authorizedChunkCte(exclusions)}, ranked AS (
@@ -1674,7 +1675,7 @@ async function loadStaticRankFamily(
          SELECT authorized.*,row_number() OVER (
                   ORDER BY parent_importance DESC,parent_ordinal DESC,parent_memory_id,candidate_id
                 ) AS signal_rank
-           FROM authorized
+           FROM authorized WHERE parent_memory_kind<>'turn_fiction'
           ORDER BY parent_importance DESC,parent_ordinal DESC,parent_memory_id,candidate_id LIMIT $5
        ) candidate
        UNION ALL
@@ -1684,25 +1685,25 @@ async function loadStaticRankFamily(
                     WHEN 'canonical_fact' THEN 0 WHEN 'open_thread' THEN 1 WHEN 'campaign_summary' THEN 2
                     WHEN 'turn_fiction' THEN 3 ELSE 4 END,parent_ordinal DESC,parent_memory_id,candidate_id
                 ) AS signal_rank
-           FROM authorized
+           FROM authorized WHERE parent_memory_kind<>'turn_fiction'
           ORDER BY CASE parent_memory_kind
             WHEN 'canonical_fact' THEN 0 WHEN 'open_thread' THEN 1 WHEN 'campaign_summary' THEN 2
             WHEN 'turn_fiction' THEN 3 ELSE 4 END,parent_ordinal DESC,parent_memory_id,candidate_id LIMIT $5
        ) candidate
-       UNION ALL
+       ${temporalAnchor === undefined ? "" : `UNION ALL
        SELECT 4::integer AS request_ordinal,candidate.* FROM LATERAL (
          SELECT authorized.*,row_number() OVER (
                   ORDER BY abs(parent_ordinal-$6::integer),parent_ordinal DESC,parent_memory_id,candidate_id
                 ) AS signal_rank
            FROM authorized
           ORDER BY abs(parent_ordinal-$6::integer),parent_ordinal DESC,parent_memory_id,candidate_id LIMIT $5
-       ) candidate
+       ) candidate`}
      )
      SELECT request_ordinal,signal_rank,${CHUNK_RANK_RESULT_COLUMNS}
        FROM ranked
       ORDER BY request_ordinal,signal_rank,parent_memory_id,candidate_id`,
     [scope.ownerUserId, scope.campaignId, scope.worldVersionId, scope.request.throughTurnNumber ?? null,
-      candidateLimit, temporalAnchor,
+      candidateLimit, ...(temporalAnchor === undefined ? [] : [temporalAnchor]),
       ...(exclusions ? [[...scope.generationExclusions!.recentTurnIds], [...scope.generationExclusions!.protectedFactIds]] : [])]
   );
   storeChunkRankRows(requests, result.rows, results);
@@ -2066,11 +2067,9 @@ async function applyChunkedRankFusion(
     { signal: "chronology", variant: actionVariant },
     { signal: "importance", variant: actionVariant },
     { signal: "kind", variant: actionVariant },
-    {
-      signal: "temporal",
-      variant: temporalVariant ?? actionVariant,
-      temporalAnchor: temporalAnchor ?? scope.request.throughTurnNumber ?? campaign.active_turn_number
-    }
+    // Without a turn the player named, distance from the present only repeats the recency order.
+    ...(temporalVariant && temporalAnchor !== undefined
+      ? [{ signal: "temporal" as const, variant: temporalVariant, temporalAnchor }] : [])
   ];
   const nonsemanticRanks = await loadAuthorizedChunkRanks(client, scope, nonsemanticRequests, candidateLimit);
   nonsemanticRanks.forEach(({ request, rows }) => addRank(request.signal, request.variant, rows));
@@ -2097,10 +2096,6 @@ async function applyChunkedRankFusion(
     if (candidates.length) inputs.push({ signal, variant: variant.kind, candidates,
       ...("variantId" in variant ? { variantId: variant.variantId } : {}) });
   };
-  const newestHistoricalOrdinal = historicalCanonicalCandidates.reduce(
-    (maximum, candidate) => Math.max(maximum, candidate.parentOrdinal),
-    0
-  );
   historicalRank("full_text", [...historicalCanonicalCandidates]
     .filter((candidate) => Number(historicalCanonicalByCandidateId.get(candidate.candidateId)?.relevance) > 0)
     .sort((left, right) => Number(historicalCanonicalByCandidateId.get(right.candidateId)?.relevance)
@@ -2119,17 +2114,9 @@ async function applyChunkedRankFusion(
   historicalRank("recency", [...historicalCanonicalCandidates]
     .sort((left, right) => right.parentOrdinal - left.parentOrdinal
       || compareDeterministically(left.candidateId, right.candidateId)));
-  historicalRank("importance", [...historicalCanonicalCandidates]
-    .sort((left, right) => Number(historicalCanonicalByCandidateId.get(right.candidateId)?.importance)
-      - Number(historicalCanonicalByCandidateId.get(left.candidateId)?.importance)
-      || right.parentOrdinal - left.parentOrdinal
-      || compareDeterministically(left.candidateId, right.candidateId)));
-  historicalRank("kind", [...historicalCanonicalCandidates]
-    .sort((left, right) => right.parentOrdinal - left.parentOrdinal
-      || compareDeterministically(left.candidateId, right.candidateId)));
-  historicalRank("temporal", [...historicalCanonicalCandidates]
-    .sort((left, right) => Math.abs(left.parentOrdinal - (temporalAnchor ?? newestHistoricalOrdinal))
-      - Math.abs(right.parentOrdinal - (temporalAnchor ?? newestHistoricalOrdinal))
+  if (temporalAnchor !== undefined) historicalRank("temporal", [...historicalCanonicalCandidates]
+    .sort((left, right) => Math.abs(left.parentOrdinal - temporalAnchor)
+      - Math.abs(right.parentOrdinal - temporalAnchor)
       || right.parentOrdinal - left.parentOrdinal
       || compareDeterministically(left.candidateId, right.candidateId)));
 
