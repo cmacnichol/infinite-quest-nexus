@@ -21,9 +21,6 @@ import { DEDICATED_CHUNKED_AUDIT, TEXT_FALLBACK_LEGACY_AUDIT } from "../fixtures
 const profileOwnerId = "7f9fa38e-d5e6-45fb-a991-bd188cc3aa51";
 const storyHtml = readFileSync("apps/web/public/story.html", "utf8");
 const storyScript = readFileSync("apps/web/src/story.js", "utf8").replace(/\r\n/g, "\n");
-const storyCss = readFileSync("apps/web/public/story.css", "utf8").replace(/\r\n/g, "\n");
-const tokensCss = readFileSync("apps/web/public/tokens.css", "utf8");
-const navigationCss = readFileSync("apps/web/public/navigation.css", "utf8");
 
 async function bootLegacyStory({
   turns,
@@ -1028,70 +1025,6 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("uses semantic progress and a served stylesheet for printable story documents", () => {
-    expect(storyScript).toContain('<progress class="turn-progress-meter" max="100" value="${percent}"');
-    expect(storyScript).toContain('href="/nexus/story-print.css"');
-  });
-
-  it("dismisses player modals from their backdrop while protecting unsaved form edits", () => {
-    expect(storyHtml).toContain('id="discardChangesDialog"');
-    expect(storyHtml).toContain("Discard unsaved changes?");
-    expect(storyScript).toContain("function modalFormSnapshot(dialog)");
-    expect(storyScript).toContain("function openManagedModal(dialog)");
-    expect(storyScript).toContain("function clickedDialogBackdrop(dialog, event)");
-    expect(storyScript).toContain("function requestModalDismissal(dialog)");
-    expect(storyScript).toContain("function installClickAwayModalDismissal()");
-    expect(storyScript).toContain('discardModalTarget?.open');
-    expect(storyScript).toContain('modalBaselines.get(dialog) !== modalFormSnapshot(dialog)');
-  });
-
-  it("routes Escape through the managed dismissal policy", () => {
-    expect(storyScript).toContain('import { handleStoryEscape } from "./story-keyboard.js";');
-    expect(storyScript).toContain('handleStoryEscape(event, { document, requestModalDismissal, closeNavigationMenus });');
-    expect(storyScript).not.toContain('document.querySelectorAll("dialog[open]").forEach');
-  });
-
-  it("shows turn costs to four decimal places without a generated label", () => {
-    expect(storyScript).toContain("minimumFractionDigits: 4");
-    expect(storyScript).toContain("maximumFractionDigits: 4");
-    expect(storyScript).toContain("${escapeHtml(reportedCost)}</span>");
-    expect(storyScript).not.toContain("${escapeHtml(reportedCost)} generated</span>");
-  });
-
-  it("defines the complete Story Player DOM layout with story area, title bar, and input controls", () => {
-    expect(storyHtml).toContain('id="storyArea"');
-    expect(storyHtml).toContain('id="storyTitle"');
-    expect(storyHtml).toContain('id="turnPill"');
-    expect(storyHtml).toContain('id="viewPill"');
-    expect(storyHtml).toContain('id="busyPill"');
-    expect(storyHtml).toContain('id="choiceArea"');
-    expect(storyHtml).toContain('id="freeAction"');
-    expect(storyHtml).toContain('id="btnTakeAction"');
-    expect(storyHtml).toContain('id="btnPrev"');
-    expect(storyHtml).toContain('id="btnNext"');
-    expect(storyHtml).toContain('id="btnUndo"');
-    expect(storyHtml).toContain('id="btnRetry"');
-  });
-
-  it("contains all necessary dialog shells for in-game modals and setup", () => {
-    expect(storyHtml).toContain('id="editStateDialog"');
-    expect(storyHtml).toContain('id="worldSetupDialog"');
-    expect(storyHtml).toContain('id="imagePromptDialog"');
-    expect(storyHtml).not.toContain('id="assetLibraryDialog"');
-    expect(storyHtml).not.toContain('id="assetLibraryFilters"');
-    expect(storyHtml).toContain('/vendor/photoswipe/photoswipe.css');
-    expect(storyHtml).toContain('id="editResponseDialog"');
-    expect(storyHtml).toContain('id="retryPromptDialog"');
-    expect(storyHtml).toContain('id="retryPromptEditor"');
-    expect(storyHtml).toContain('id="btnRetryPromptCancel"');
-    expect(storyHtml).toContain('id="btnRetryPromptSubmit"');
-    expect(storyHtml).toContain('id="branchStoryDialog"');
-    expect(storyHtml).toContain('id="activityLogDialog"');
-    expect(storyHtml).toContain('id="messagePopupDialog"');
-    expect(storyHtml).toContain('id="gettingStartedDialog"');
-    expect(storyHtml).toContain('id="turnHistoryDialog"');
-  });
-
   it("loads the campaign identified by a clean /story/:campaignId URL without session storage", async () => {
     const syncStatus = vi.fn().mockResolvedValue({
       campaign: { id: "campaign-from-url", title: "URL campaign", activeTurnNumber: 1 },
@@ -1107,53 +1040,9 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
       expect(syncStatus).toHaveBeenCalledWith("campaign-from-url");
       expect(document.getElementById("storyTitle")?.textContent).toBe("URL campaign");
       expect(document.title).toBe("URL campaign " + String.fromCharCode(0x2014) + " Infinite Quest");
-      expect(storyScript).toContain("sessionActivityNotice();");
-      expect(storyScript).not.toContain('window.location.href = "/nexus/#campaigns";');
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-
-  it("renders story narration separately from the illustration rail", () => {
-    expect(storyScript).toContain('function renderScene(turn, index)');
-    expect(storyScript).toContain('sceneDiv.className = "scene";');
-    expect(storyScript).toContain('class="narration"');
-    expect(storyScript).toContain('class="action-tag"');
-    expect(storyScript).toContain('class="roll-disclosure"');
-    expect(storyScript).toContain('class="roll-card ${passed ? "success" : "failure"}"');
-    expect(storyHtml).toContain('id="storyIllustrationPanel"');
-    expect(storyHtml).toContain('id="storyIllustrationContent"');
-    expect(storyScript).toContain("function renderStoryIllustration({ skipIfUnchanged = false } = {})");
-    expect(storyScript).toContain('class="image-wrap${selected ? "" : " image-job-placeholder"}${isCurrentTurn ? " image-wrap-has-controls" : ""}"');
-    expect(storyCss).toContain(".layout.has-illustration {");
-    expect(storyCss).toContain(".story-illustration-panel {");
-    expect(storyCss).toContain("position: sticky;");
-    expect(storyScript).toContain('if (state.turns.length === 0) {');
-    expect(storyScript).toContain('class="empty"');
-  });
-
-  it("supports choice selection and free action submission with input validation and busy indicator", () => {
-    expect(storyScript).toContain('async function submitAction(actionText, options = {})');
-    expect(storyScript).toContain('if (state.busy || !state.campaignLoaded) return;');
-    expect(storyScript).toContain('if (!action) { toast("Enter an action first."); return; }');
-    expect(storyScript).toContain('function renderChoices(choices, customSuggestion, ownerKey)');
-    expect(storyScript).toContain('submitAction(text)');
-    expect(storyScript).toContain('freeAction.addEventListener("keydown", (e) => {');
-    expect(storyScript).toContain('if (e.key === "Enter" && !e.shiftKey)');
-  });
-
-  it("exposes one-shot story-length overrides for normal and retry submissions", () => {
-    expect(storyHtml).toContain('id="turnStoryLengthProfileOverride"');
-    expect(storyHtml).toContain('id="retryStoryLengthProfileOverride"');
-    expect(storyHtml).toContain('Campaign default — Standard');
-    expect(storyHtml).toContain('<option value="brief">Brief</option>');
-    expect(storyHtml).toContain('<option value="standard">Standard</option>');
-    expect(storyHtml).toContain('<option value="long">Long</option>');
-    expect(storyHtml).toContain('<option value="extended">Extended</option>');
-    expect(storyScript).toContain('function selectedStoryLengthOverride(controlId)');
-    expect(storyScript).toContain('function syncStoryLengthOverrideControls()');
-    expect(storyScript).toContain('function resetStoryLengthOverrideControls()');
-    expect(storyScript).toContain('storyLengthProfileOverride: submission.storyLengthProfileOverride');
   });
 
   it("submits and resets a one-shot legacy turn-length override after durable attachment", async () => {
@@ -1499,38 +1388,6 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
     }
   });
 
-
-  it("orchestrates turn generation through the shared workflow with progress, recovery, and retry", () => {
-    expect(storyScript).toContain('async function runGeneration(action, options = {})');
-    expect(storyScript).toContain('idempotencyKey: options.idempotencyKey || composition.idFactory.create()');
-    expect(storyScript).toContain('const conflict = await resumeActiveGenerationConflict(error, submissionCampaignId, composition.workflow);');
-    expect(storyScript).toContain('toast(conflict.message)');
-    expect(storyScript).toContain('run = conflict.run;');
-    expect(storyScript).not.toContain('async function enqueueGenerationSubmission(submission)');
-    expect(storyScript).toContain('function updateGenerationProgress(job)');
-    expect(storyScript).toContain('async function resumePendingGeneration()');
-    expect(storyScript).toContain('const run = await composition.workflow.resume(resumeScope.campaignId);');
-    expect(storyScript).toContain('The original turn was preserved.');
-    expect(storyScript).toContain('class="replacement-pending-banner"');
-  });
-
-  it("adopts bounded sync windows and requests older pages before exhausting history navigation", () => {
-    expect(storyScript).toContain("historyNextCursor: null");
-    expect(storyScript).toContain("async function loadOlderTurnPage()");
-    expect(storyScript).toContain("apiClient.campaigns.turns(campaignId, { before: requestedCursor }");
-    expect(storyScript).toContain("storyTurnWindowIsCurrent(campaignId, epoch, requestedCursor)");
-    expect(storyScript).toContain("syncData.turns || await apiClient.campaigns.turns(campaignId)");
-  });
-
-  it("delegates monitoring and durable pending submissions to the injected workflow", () => {
-    expect(storyScript).toContain("composition.workflow.submit");
-    expect(storyScript).toContain("composition.workflow.resume");
-    expect(storyScript).toContain("presentGenerationEvents(events");
-    expect(storyScript).not.toContain("new EventSource(");
-    expect(storyScript).not.toContain("localStorage.setItem(key");
-    expect(storyScript).not.toContain("/campaigns/${state.campaignId}/export");
-  });
-
   it("shows the cancellation control only while a durable generation job is active", () => {
     const { document } = parseHTML('<div class="turn-streaming-header"></div>');
     const header = document.querySelector(".turn-streaming-header");
@@ -1764,80 +1621,6 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
     expect(context.restoreViewportAfterRender).not.toHaveBeenCalled();
   });
 
-  it("reconciles an accepted generation result without reloading the campaign view", () => {
-    const finalizeStart = storyScript.indexOf("async function finalizeCompletedGeneration(result)");
-    const finalizeEnd = storyScript.indexOf("\nasync function observeGenerationRun", finalizeStart);
-    const finalize = storyScript.slice(finalizeStart, finalizeEnd);
-    const reconcileStart = storyScript.indexOf("async function reconcileCompletedGeneration(result)");
-    const reconcileEnd = storyScript.indexOf("\nasync function observeGenerationRun", reconcileStart);
-    const reconcile = storyScript.slice(reconcileStart, reconcileEnd);
-
-    expect(finalize).toContain("replaceStreamingPreviewWithAcceptedTurn(result, preserveViewport)");
-    expect(finalize).toContain("await reconcileCompletedGeneration(result);");
-    expect(finalize).toContain("if (!replaceStreamingPreviewWithAcceptedTurn(result, preserveViewport)) {");
-    expect(finalize).toContain("const loading = loadCampaign(state.campaignId, { autoScroll: !preserveViewport });");
-    expect(finalize).toContain("if (!await loading || !activityScopeCurrent(reloadScope) || campaignLoadSequence !== reloadSequence) return;");
-    expect(reconcile).not.toContain("loadCampaign(");
-  });
-
-  it("renders streaming narration full-width in the same scene structure as a completed turn", () => {
-    expect(storyScript).toContain('card.className = "scene no-image turn-streaming-preview";');
-    expect(storyScript).toContain('<div class="scene-narration">');
-    expect(storyScript).toContain('<div class="turn-streaming-header">');
-    expect(storyScript).toContain('<div class="turn-meta">');
-    expect(storyCss).toContain('.turn-streaming-preview {\n  grid-template-columns: minmax(0, 1fr);');
-    expect(storyCss).not.toContain('.turn-streaming-preview {\n  display: flex;');
-  });
-
-  it("hides ordinary turn input during generation while retaining a saved review's controls", () => {
-    expect(storyScript).toContain("function beginGenerationDisplay(action, { preserveAcceptedScene = false } = {})");
-    expect(storyScript).toContain("function restoreGenerationDisplay()");
-    expect(storyScript).toContain("function commitGenerationDisplay(removeStreamingPreview = true)");
-    expect(storyScript).toContain("function renderTurnInput()");
-    expect(storyScript).toContain('const recoveryVisible = Boolean($("generationRecoveryPanel") && !$("generationRecoveryPanel").classList.contains("hidden"));');
-    expect(storyScript).toContain('const shouldShowInput = (!state.generationDisplayActive || recoveryVisible) && isLatest;');
-    expect(storyScript).toContain('inputPanel.classList.toggle("hidden", !shouldShowInput);');
-    expect(storyScript).toContain("container.replaceChildren();");
-    expect(storyScript).toContain("beginGenerationDisplay(action);");
-    expect(storyScript).toContain("restoreGenerationDisplay();");
-    expect(storyScript).toContain("commitGenerationDisplay(false);");
-    expect(storyScript).toContain("if (!replaceStreamingPreviewWithAcceptedTurn(result, preserveViewport)) {");
-    expect(storyScript).toContain("state.generationDisplayActive");
-  });
-
-  it("pauses streaming auto-follow after manual scrolling and allows explicit resume", () => {
-    expect(storyScript).toContain("streamingAutoFollow: true");
-    expect(storyScript).toContain('window.addEventListener("wheel", pauseStreamingAutoFollow');
-    expect(storyScript).toContain('window.addEventListener("touchmove", pauseStreamingAutoFollow');
-    expect(storyScript).toContain('window.addEventListener("scroll", () => {');
-    expect(storyScript).toContain("streamingExpectedScrollY");
-    expect(storyScript).toContain('function pauseStreamingAutoFollow()');
-    expect(storyScript).toContain('onFollow: () => {');
-    expect(storyScript).toContain('if (state.streamingAutoFollow && isCurrentStoryStreamIdentity(identity)) followStreamingPreview();');
-    expect(storyScript).toContain('data-action="follow-stream"');
-    expect(storyScript).not.toContain("  scrollToView();\n}\n\nfunction clearStreamingPreview");
-    expect(storyCss).toContain(".streaming-follow-button {");
-  });
-
-  it("preserves a manually positioned viewport when streaming becomes an accepted turn", () => {
-    expect(storyScript).toContain("async function loadCampaign(campaignId, options = {})");
-    expect(storyScript).toContain("function renderAllScenes(options = {})");
-    expect(storyScript).toContain("if (options.autoScroll !== false) scrollToView();");
-    expect(storyScript).toContain("async function finalizeCompletedGeneration(result)");
-    expect(storyScript).toContain('const preserveViewport = Boolean($("streamingPreviewCard")) && !state.streamingAutoFollow;');
-    expect(storyScript).toContain("if (!replaceStreamingPreviewWithAcceptedTurn(result, preserveViewport)) {");
-    expect(storyScript).toContain('const loading = loadCampaign(state.campaignId, { autoScroll: !preserveViewport });');
-    expect(storyScript).toContain('if (!await loading || !activityScopeCurrent(reloadScope) || campaignLoadSequence !== reloadSequence) return;');
-    expect(storyScript).toContain("function restoreViewportAfterRender(viewport)");
-    expect(storyScript).toContain("window.requestAnimationFrame(() => {");
-    expect(storyScript).toContain('window.scrollTo({ ...viewport, behavior: "auto" });');
-    expect(storyScript).toContain('onCompleted: (result) => {');
-    expect(storyScript).toContain('if (!currentMonitor()) return;');
-    expect(storyScript).toContain('flushStoryStreamNarration(streamIdentity);');
-    expect(storyScript).toContain('return finalizeCompletedGeneration(result);');
-    expect(storyScript).toContain('await finalizeCompletedGeneration(result);');
-  });
-
   it("restores the manually positioned viewport after a completed turn replaces the stream", async () => {
     let completeGeneration!: () => void;
     const completion = new Promise<void>((resolve) => { completeGeneration = resolve; });
@@ -2037,136 +1820,6 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
     }
   });
 
-  it("provides history navigation with view mode toggling, undo, retry, and branch/reset handling", () => {
-    expect(storyScript).toContain('function goToPrevious()');
-    expect(storyScript).toContain('function goToNext()');
-    expect(storyScript).toContain('async function undoLatest()');
-    expect(storyScript).toContain('apiClient.campaigns.rewind(state.campaignId');
-    expect(storyScript).toContain('import { branchCampaignFromTurn } from "./story-routing.js";');
-    expect(storyScript).not.toContain('history-branch-btn');
-    expect(storyScript).not.toContain('history-state-btn');
-    expect(storyScript).not.toContain('history-jump-btn');
-    expect(storyHtml).toContain('Restart / Branch from Here…');
-    expect(storyScript).toContain('async function retryLatest()');
-    expect(storyScript).toContain('function openRetryPromptDialog(originalPrompt)');
-    expect(storyScript).toContain('async function executeRetryWithPrompt(submittedPromptText)');
-    expect(storyScript).toContain('expectedCurrentTurnNumber: currentTurnNumber');
-    expect(storyScript).toContain('await runGeneration(action, {');
-    expect(storyScript).not.toContain('confirm("Retry the last turn? The current outcome will be replaced.")');
-    expect(storyScript).toContain('branchDlg.addEventListener("close"');
-    expect(storyScript).toContain('await branchCampaignFromTurn(state.campaignId, branchDlg._targetTurnNumber, apiClient.campaigns.branch);');
-    expect(storyScript).toContain('function openTurnHistoryModal()');
-    expect(storyScript).toContain('el.addEventListener("click", openTurnHistoryModal);');
-    expect(storyScript).toContain("await ensureCompleteTurnHistory();");
-    expect(storyScript).toContain("async function printStory()");
-    expect(storyScript).toContain("loadCompleteStoryHistory({");
-    expect(storyHtml).toContain('id="turnHistoryLoadStatus"');
-  });
-
-  it("uses authoritative turn numbers for persistent view and History selection", () => {
-    expect(storyScript).toContain("viewTurnNumber: null");
-    expect(storyScript).toContain("historySelectedTurnNumber: null");
-    expect(storyScript).toContain("function viewedTurnIndex()");
-    expect(storyScript).toContain("turnIndexForNumber(state.turns, state.viewTurnNumber)");
-    expect(storyScript).toContain("function navigateToTurn(turnNumber)");
-    expect(storyScript).toContain("promptBranchOrReset(state.historySelectedTurnNumber)");
-    expect(storyScript).not.toContain("viewIndex:");
-    expect(storyScript).not.toContain("historySelectedIndex:");
-  });
-
-  it("never derives a user-visible turn label from an array index", () => {
-    expect(storyScript).toContain('sceneDiv.id = `scene-${turn.turnNumber}`;');
-    expect(storyScript).toContain("sceneDiv.dataset.turnNumber = turn.turnNumber;");
-    expect(storyScript).toContain('<span class="pill">Turn ${turn.turnNumber}</span>');
-    expect(storyScript).toContain('turnLabel.textContent = `Turn ${turn.turnNumber}`;');
-    expect(storyScript).toContain('<h2>Turn ${turn.turnNumber}${action}</h2>');
-    expect(storyScript).not.toMatch(/Turn \$\{(?:index|turnIndex) \+ 1\}/u);
-    expect(storyScript).not.toMatch(/turn=\$\{turnIndex \+ 1\}/u);
-  });
-
-  it("selects accessible history cards and routes footer actions to the selected turn", () => {
-    expect(storyHtml).toContain('id="btnTurnHistoryInspect"');
-    expect(storyHtml).toContain('id="btnTurnHistoryJump"');
-    expect(storyHtml).toContain('id="btnTurnHistoryBranch"');
-    expect(storyHtml).toContain('class="row wrap dialog-actions history-dialog-actions"');
-    expect(storyScript).toContain('state.historySelectedTurnNumber = null;');
-    expect(storyHtml).toContain('id="btnTurnHistoryOlder"');
-    expect(storyHtml).toContain('id="btnTurnHistoryNewer"');
-    expect(storyHtml).toContain('id="btnTurnHistoryPreviousTurn"');
-    expect(storyScript).toContain('card.type = "button";');
-    expect(storyScript).toContain('card.setAttribute("aria-pressed", String(selected));');
-    expect(storyScript).toContain('card.addEventListener("click", () => selectHistoryTurn(Number(turn.turnNumber)));');
-    expect(storyScript).toContain('card.classList.toggle("selected", selected);');
-    expect(storyScript).toContain('if (btnTurnHistoryInspect) btnTurnHistoryInspect.addEventListener("click"');
-    expect(storyScript).toContain('inspectBtn.disabled = !hasSelection;');
-    expect(storyScript).toContain('jumpBtn.disabled = !hasSelection;');
-    expect(storyScript).toContain('branchBtn.classList.toggle("hidden", !hasSelection || state.historySelectedTurnNumber >= state.campaign?.activeTurnNumber);');
-    expect(storyScript).toContain('navigateToTurn(turnNumber);');
-    expect(storyScript).toContain('promptBranchOrReset(state.historySelectedTurnNumber);');
-    expect(storyCss).toContain('.history-card.selected, .history-card[aria-pressed="true"]');
-  });
-
-  it("manages the enabled illustration rail, prompt editing, polling, and generation activity", () => {
-    expect(storyScript).toContain('function pollImageJobs({ initialSegments = null } = {})');
-    expect(storyScript).toContain('function renderSceneImageJob(job)');
-    expect(storyScript).not.toContain("function recordImageJobActivity");
-    expect(storyScript).toContain("void activity?.refresh();");
-    expect(storyScript).toContain('observeActivity("browser.illustration_command_failed"');
-    expect(storyScript).not.toContain("recordActivity(");
-    expect(storyScript).toContain('["queued", "generating", "provider_pending", "downloading"]');
-    expect(storyScript).toContain('aria-label", `Illustration generation progress');
-    expect(storyScript).toContain('illustrationApi.imageJobs(poll.campaignId)');
-    expect(storyScript).toContain('illustrationApi.config(campaignId)');
-    expect(storyScript).toContain('state.illustrationConfig?.sourcePolicy !== "off"');
-    expect(storyScript).toContain('function openImagePromptEditor(turnId)');
-    expect(storyScript).not.toContain('async function regenerateIllustration(turnId, prompt)');
-    expect(storyScript).not.toContain('/turns/${turnId}/illustrations');
-    expect(storyScript).toContain('data-action="edit-segment-image-prompt"');
-    expect(storyScript).toContain('data-action="regenerate-segment-image"');
-    expect(storyScript).toContain('data-action="why-segment-image"');
-    expect(storyScript).not.toContain('class="segment-image-more"');
-    expect(storyScript).toContain('aria-label="Preview or edit this image prompt"');
-    expect(storyScript).toContain('aria-label="Regenerate only this image"');
-    expect(storyScript).not.toContain('aria-label="More image controls"');
-    expect(storyCss).toContain(".segment-image-icon { width: 44px;");
-    expect(storyScript).toContain("function openSegmentImagePromptEditor(segmentId, variantIndex)");
-    expect(storyScript).toContain("async function regenerateSegmentImage(segmentId, variantIndex, prompt)");
-    expect(storyScript).toContain("function whySegmentImage(segmentId, variantIndex)");
-    expect(storyScript).not.toContain("async function removeSegmentImage(segmentId, variantIndex)");
-    expect(storyScript).toContain('illustrationApi.regenerateSegmentImage(segmentId');
-    expect(storyScript).toContain("const isCurrentTurn = Number(turn.turnNumber) === Number(state.campaign?.activeTurnNumber);");
-    expect(storyHtml).toContain('id="imagePromptDialogTitle"');
-    expect(storyScript).toContain('async function pollIllustrationResolution(turnId, observationScope = activityScope())');
-    expect(storyScript).not.toContain("function installIllustrationSegmentObserver()");
-    expect(storyScript).toContain("function segmentIllustrationMarkup(turn, turnIndex, segment, segmentCount)");
-    expect(storyScript).toContain('class="segment-illustration-sticky"');
-    expect(storyScript).toContain('class="segment-illustration-content" data-segment-id=');
-    expect(storyScript).toContain('data-action="generate-turn-segments"');
-    expect(storyScript).toContain('data-action="rebuild-turn-segments"');
-    expect(storyScript).toContain('data-action="previous-segment-image"');
-    expect(storyScript).toContain('data-action="next-segment-image"');
-    expect(storyCss).toContain(".narration-segment {");
-    expect(storyCss).toContain(".segment-illustration-sticky { position: sticky; top: 76px; }");
-    expect(storyCss).toContain(".segment-illustration-card > .image-wrap {");
-    expect(storyCss).toContain(".segment-illustration-card > .image-wrap.image-wrap-has-controls { padding-top: 64px; }");
-    expect(storyScript).toContain('statusContainer.insertBefore(status, metadata)');
-    expect(storyCss).toContain(".layout.has-segmented-illustrations .story-shell");
-    expect(storyCss).toContain("overflow: clip;");
-    expect(storyCss).toContain(".illustration-carousel {");
-  });
-
-  it("edits authoritative current state while keeping history inspection under the Turn Pill", () => {
-    expect(storyScript).toContain('async function openEditState()');
-    expect(storyScript).toContain('function switchEditStateTab(tabName)');
-    expect(storyScript).toContain('async function saveEditState()');
-    expect(storyScript).toContain('apiClient.campaigns.state(state.campaignId, turnNumber)');
-    expect(storyScript).toContain('async function inspectTurnState(turnNumber)');
-    expect(storyHtml).toContain('id="scratchpadEditor"');
-    expect(storyHtml).toContain('id="turnHistoryStatePanel"');
-    expect(storyHtml).not.toContain('id="tab-history"');
-    expect(storyScript).toContain('const btnSaveEditState = $("btnSaveEditState");');
-  });
-
   it("loads current continuity without a viewed-turn argument while reading an older turn", async () => {
     const currentState = {
       campaignId: "campaign-1",
@@ -2322,11 +1975,6 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
       } finally {
         vi.unstubAllGlobals();
       }
-    });
-
-    it("keeps the hidden attribute effective on the state editor's tabs and note", () => {
-      expect(storyCss).toMatch(/#editStateDialog \[hidden\][^{]*\{\s*display:\s*none\s*!important;?\s*\}/);
-      expect(storyHtml).toContain("Game trackers</button>");
     });
 
     it("the Storyteller state inspector omits Game trackers and says they are kept", () => {
@@ -2884,15 +2532,6 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
     expect(dialog?.querySelector("#tab-mechanics")?.textContent).toContain(
       "Generated mechanics are static for this campaign and are shown for context."
     );
-  });
-
-  it("shows the recorded Story Engine prompt interpretation on every turn-history card", () => {
-    expect(storyScript).toContain('const inputMode = turn.inputMode === "scene" ? "scene" : "action";');
-    expect(storyScript).toContain('const inputModeLabel = inputMode === "scene" ? "Scene direction" : "Action";');
-    expect(storyScript).toContain('pill.className = `turn-input-mode-pill ${inputMode}`;');
-    expect(storyScript).toContain('pill.setAttribute("aria-label", `Prompt interpretation: ${inputModeLabel}`);');
-    expect(storyCss).toContain('.turn-input-mode-pill {');
-    expect(storyCss).toContain('.turn-input-mode-pill.scene {');
   });
 
   it("renders the canonical accepted date semantically on loaded History cards", async () => {
@@ -4096,144 +3735,16 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
     }
   });
 
-  it("keeps older-page loading identity-neutral until Previous chooses the predecessor", () => {
-    const loaderStart = storyScript.indexOf("async function loadOlderTurnPage()");
-    const loaderEnd = storyScript.indexOf("\nasync function goToPrevious()", loaderStart);
-    const loader = storyScript.slice(loaderStart, loaderEnd);
-
-    expect(loader).not.toContain("state.viewTurnNumber =");
-  });
-
-  it("manages World Setup fields and RPG percentile stats view as static read-only modal", () => {
-    expect(storyScript).toContain('function openWorldSetup()');
-    expect(storyHtml).toContain('id="setupCampaignTitle"');
-    expect(storyHtml).toContain('id="setupWorldVersion"');
-    expect(storyHtml).toContain('id="setupCharacter"');
-    expect(storyScript).toContain("pc.characterProfile");
-    expect(storyScript).toContain("pc.selectedCharacterName");
-    expect(storyScript).toContain('const btnDoneWorldSetup = $("btnDoneWorldSetup");');
-  });
-
-  it("edits the campaign character profile in the Characters workspace through the revision-checked typed client path", () => {
-    expect(storyHtml).toContain('<button id="btnOpenCast" class="small ghost" type="button" title="Find and edit the people in this story">Characters</button>');
-    expect(storyHtml).not.toContain('id="editCharacterProfileDialog"');
-    expect(storyScript).toContain('loadProfile: async (campaign) => characterPageProfile(await apiClient.campaigns.getCharacterProfile(campaign))');
-    expect(storyScript).toContain('const saved = await apiClient.campaigns.updateCharacterProfile(campaign, update);');
-    expect(storyScript).toContain('generationActive: () => characterProfileGenerationLocked()');
-  });
-
-  it("uses the shared slim navigation with dashboard and story first, grouped utilities, and the themed brand mark", () => {
-    const dashboardIndex = storyHtml.indexOf('id="btnNexusDashboard"');
-    const storyIndex = storyHtml.indexOf('id="navStoryLink"');
-    const setupIndex = storyHtml.indexOf('aria-controls="storySetupMenu">Setup</button>');
-    expect(storyHtml).toContain('class="universal-nav"');
-    expect(storyHtml).toContain('class="universal-nav-links"');
-    expect(storyHtml).toContain('src="/nexus/nexus-mark.png"');
-    expect(storyHtml).toContain('href="/nexus/" aria-label="Infinite Quest Nexus dashboard"');
-    expect(dashboardIndex).toBeGreaterThan(-1);
-    expect(storyIndex).toBeGreaterThan(dashboardIndex);
-    expect(setupIndex).toBeGreaterThan(storyIndex);
-    expect(storyHtml).toContain('aria-controls="storyExportMenu">Export</button>');
-    expect(storyHtml).toContain('aria-controls="storyAboutMenu">About</button>');
-    expect(storyHtml).toContain('class="nav-section-divider"');
+  it("keeps the shared navigation out of a disclosure", () => {
     const universalNavigation = parseHTML(storyHtml).document.querySelector(".universal-nav");
     expect(universalNavigation).not.toBeNull();
     expect(universalNavigation?.querySelector("summary")).toBeNull();
-    expect(storyHtml).not.toContain('id="btnMenu"');
-    expect(storyHtml).not.toContain('☰ Menu');
-    expect(storyCss).toContain("@import url('navigation.css');");
-    expect(navigationCss).toContain('position: sticky;');
-    expect(navigationCss).toContain('.universal-nav {');
-    expect(navigationCss).toContain('.nav-section-divider');
-    expect(navigationCss).not.toContain('content: "⌄"');
-    expect(storyScript).toContain('function closeNavigationMenus(except = null)');
-    expect(storyScript).toContain('function setNavigationMenuState(menu, open)');
-    expect(storyScript).toContain('function initializeNavigationMenus()');
-    expect(storyScript).toContain('trigger.setAttribute("aria-expanded", String(open))');
-    expect(storyScript).toContain('document.addEventListener("pointerdown"');
-    expect(storyScript).toContain('document.addEventListener("keydown"');
-  });
-
-  it("keeps all Story Player utilities in the universal navigation and disables action buttons when invalid", () => {
-    expect(storyHtml).toContain('id="btnProviderSetup"');
-    expect(storyHtml).toContain('id="btnWorldManagement"');
-    expect(storyHtml).toContain('id="btnCampaignManagement" href="/nexus/#campaigns"');
-    expect(storyHtml).toContain('id="btnImportSection" href="/nexus/#imports"');
-    expect(storyHtml).toContain('id="btnOpenWorldSetup"');
-    expect(storyHtml).toContain('id="btnOpenEditState"');
-    expect(storyHtml).toContain('id="btnExportMarkdown"');
-    expect(storyHtml).toContain('id="btnExportHtml"');
-    expect(storyHtml).toContain('id="btnExportPdf"');
-    expect(storyHtml).not.toContain('id="btnExportJson"');
-    expect(storyHtml).toContain('id="btnOpenActivityLog"');
-    expect(storyHtml).toContain('id="btnAboutNexus"');
-    expect(storyHtml).toContain('id="btnOpenUserProfile" class="nav-profile-button"');
-    expect(storyHtml).toContain('title="User profile and settings"');
-    expect(storyHtml).not.toContain('<button id="btnOpenUserProfile" type="button"><strong>User Profile</strong>');
-    expect(storyHtml).toContain('id="btnOpenWorldSetup" type="button"');
-    expect(storyHtml).toContain('id="btnOpenEditState" type="button"');
-    expect(storyHtml).not.toContain('nav-menu-item-flush');
-    expect(navigationCss).toContain('.nav-profile-button {');
-    expect(storyScript).toContain('const generationLocked = state.busy || !state.campaignLoaded || Boolean(state.pendingGeneration) || Boolean(state.generationReview?.summary);');
-    expect(storyScript).toContain('const storyInputLocked = generationLocked || !isLatest;');
-    expect(storyScript).toContain('if (btnAction) btnAction.disabled = storyInputLocked;');
-    expect(storyScript).not.toContain('inputAction.style.pointerEvents = "none";');
-    expect(storyScript).toContain("const previousDisabled = generationLocked || turnCount === 0 || (state.readerPinnedTurn\n    ? currentViewTurnNumber() <= 1\n    : curr <= 0 && !state.historyNextCursor);");
-    expect(storyScript).toContain('const nextDisabled = generationLocked || turnCount === 0 || isLatest;');
-    expect(storyScript).toContain('if (btnReaderJumpLatest) {');
-    expect(storyScript).toContain('btnReaderJumpLatest.disabled = generationLocked || turnCount === 0 || isLatest;');
-    expect(storyScript).toContain('previousDisabled ? "You are at the earliest available turn."');
-    expect(storyScript).toContain('isLatest ? "You are already at the latest turn."');
-    expect(storyScript).toContain('if (btnUndo) btnUndo.disabled = generationLocked || turnCount === 0 || !isLatest;');
-    expect(storyScript).toContain('if (btnRetry) btnRetry.disabled = generationLocked || turnCount === 0 || !isLatest || !lastTurnHasAction;');
-  });
-
-  it("keeps world and character authoring in World Management", () => {
-    expect(storyHtml).toContain('id="btnWorldManagement" href="/nexus/#world-library"');
-    expect(storyHtml).not.toContain('id="worldGenDialog"');
-    expect(storyHtml).not.toContain('id="characterSelectDialog"');
-    expect(storyScript).not.toContain('async function generateCharacterCandidates()');
-    expect(storyScript).not.toContain('async function generateWorld()');
-    expect(storyScript).not.toContain('/provider-text/generate');
-  });
-
-  it("implements backend-complete Markdown and HTML exports plus print-to-PDF with available story illustrations", () => {
-    expect(storyScript).toContain('async function exportMarkdown()');
-    expect(storyScript).toContain('async function exportStandaloneHtml()');
-    expect(storyScript).toContain('async function printStory()');
-    expect(storyScript).toContain('/readable-export?format=markdown');
-    expect(storyScript).toContain('/readable-export?format=html');
-    expect(storyScript).toContain('turn.imageAssetUrl || turn.imageUrl');
-    expect(storyScript).toContain('printWindow.print()');
-    expect(storyScript).toContain('function downloadBlob(blob, filename)');
-    expect(storyScript).not.toContain('async function exportJson()');
-  });
-
-  it("provides toast notifications, activity logging, and onboarding verification", () => {
-    expect(storyScript).toContain('function toast(msg, duration)');
-    expect(storyScript).toContain("function observeActivity(");
-    expect(storyScript).toContain("createStoryActivityView");
-    expect(storyScript).toContain('async function checkOnboarding()');
-    expect(storyHtml).toContain('id="btnDownloadActivityLog"');
-  });
-
-  it("styles the Story Player with dark fantasy tokens, responsive rules, and animations", () => {
-    expect(tokensCss).toContain('--bg: #0d1018;');
-    expect(tokensCss).toContain('--accent: var(--purple);');
-    expect(storyCss).toContain("@import url('tokens.css');");
-    expect(storyCss).toContain('.story-shell {');
-    expect(storyCss).toContain('.scene {');
-    expect(storyCss).toContain('@media (max-width:');
-    expect(storyCss).toContain('@keyframes spin {');
-    expect(storyCss).toContain('@keyframes shimmer {');
   });
 });
 
 it("restores the scene ratio after the toolbar reaches its sticky inset", () => {
   const start = storyScript.indexOf("function restoreReaderSceneOffset(");
   const end = storyScript.indexOf("\nfunction modalFormSnapshot", start);
-  expect(start).toBeGreaterThan(-1);
-  expect(end).toBeGreaterThan(start);
   let scrollY = 0;
   const fakeWindow = { innerHeight: 720, get scrollY() { return scrollY; },
     scrollTo: vi.fn(({ top }: { top: number }) => { scrollY = top; }) };

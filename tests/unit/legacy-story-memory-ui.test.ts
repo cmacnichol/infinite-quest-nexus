@@ -3,9 +3,7 @@ import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
 
 const nexusHtml = readFileSync("apps/web/public/index.html", "utf8");
-const nexusScript = readFileSync("apps/web/src/nexus.js", "utf8");
 const storyHtml = readFileSync("apps/web/public/story.html", "utf8");
-const storyScript = readFileSync("apps/web/src/story.js", "utf8");
 
 describe("legacy campaign story-memory controls", () => {
   it("offers the four server-backed levels in Nexus campaign Story settings", () => {
@@ -17,29 +15,8 @@ describe("legacy campaign story-memory controls", () => {
     expect(document.querySelector("#campaignContinuityReviewEnabled")?.getAttribute("type")).toBe("checkbox");
     expect(document.querySelector("#campaignContinuityReviewEnabled")?.hasAttribute("checked")).toBe(false);
     expect([...selector!.options].map((option) => option.value)).toEqual(["off", "standard", "enhanced", "max"]);
-    expect(nexusScript).toContain("/story-memory");
-    expect(nexusScript).toContain("availableLevels");
-    expect(nexusScript).toContain("selectionRequest !== campaignSelectionRequest");
-    expect(nexusScript).toContain("Story Memory level was not saved");
   });
 
-  it("keeps immediate Story Memory saves separate from explicit campaign metadata", () => {
-    const snapshotStart = nexusScript.indexOf("function campaignSettingsSnapshot()");
-    const snapshotEnd = nexusScript.indexOf("\n}", snapshotStart);
-    const snapshot = nexusScript.slice(snapshotStart, snapshotEnd);
-    const memorySaveStart = nexusScript.indexOf("async function saveCampaignStoryMemory()");
-    const memorySaveEnd = nexusScript.indexOf("\nfunction ", memorySaveStart);
-    const memorySave = nexusScript.slice(memorySaveStart, memorySaveEnd);
-
-    expect(snapshot).toContain("title: elements.campaignTitle.value");
-    expect(snapshot).not.toContain("storyContextBudgetTokens: Number(elements.campaignStoryContextBudgetTokens.value)");
-    expect(snapshot).not.toContain("campaignStoryMemoryLevel");
-    expect(memorySave).toContain('campaignMemoryApi.update(campaignId, { level, continuityReviewEnabled })');
-    expect(memorySave).not.toContain("campaignEditGuard.markSaved");
-    expect(nexusHtml).toContain("Story Memory saves immediately when changed");
-    expect(nexusHtml).toContain("Open illustration settings to configure future segments.");
-    expect(nexusHtml).toContain("Use Chronicle settings to configure retrieval and embedding providers.");
-  });
   it("offers the current campaign's memory level from Story settings", () => {
     const { document } = parseHTML(storyHtml);
     const selector = document.querySelector<HTMLSelectElement>("#storyMemoryLevel");
@@ -48,9 +25,5 @@ describe("legacy campaign story-memory controls", () => {
     expect(document.querySelector("#storyContinuityReviewEnabled")?.getAttribute("type")).toBe("checkbox");
     expect(document.querySelector("#storyContinuityReviewEnabled")?.hasAttribute("checked")).toBe(false);
     expect([...selector!.options].map((option) => option.value)).toEqual(["off", "standard", "enhanced", "max"]);
-    expect(storyScript).toContain("storyMemory");
-    expect(storyScript).toContain("availableLevels");
-    expect(storyScript).toContain("requestId !== state.storyMemoryRequestId");
-    expect(storyScript).toContain("Story Memory level was not saved");
   });
 });

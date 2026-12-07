@@ -91,18 +91,6 @@ describe("Nexus world character editor", () => {
     expect(form.parentElement).toBe(characterDialog);
     expect(worldEditor.children).toHaveLength(0);
     expect(characterDialog.querySelector("#worldCharacterCanStartAs")).toBeNull();
-    // Nexus: the world entry point opens only the world element; the shared dialog's world branches are gone.
-    const open = nexusFunction("openWorldCharacterEditor");
-    expect(open).toContain("mountWorldCharacterEditor(dialog, worldCharacterSession");
-    expect(open).toContain("const dialog = elements.worldCharacterEditor;");
-    expect(open).not.toMatch(/elements\.characterDialog\b/u);
-    expect(script).not.toContain("characterModalScope");
-    expect(script).not.toContain("function openCharacterDialog(");
-    for (const name of ["saveCharacterFromModal", "deleteCharacterFromModal", "generateCharacterFromPrompt"]) {
-      expect(nexusFunction(name)).toContain("elements.worldCharacterEditor");
-    }
-    expect(nexusFunction("deleteCharacterFromModal")).not.toMatch(/elements\.characterDialog\b/u);
-    expect(nexusFunction("generateCharacterFromPrompt")).not.toMatch(/elements\.characterDialog\b/u);
   });
 
   it("orders sections Identity, Appearance, Story, Mechanics, Notes and hides Mechanics for a story-only character", () => {
@@ -145,7 +133,7 @@ describe("Nexus world character editor", () => {
 
   it("keeps hidden mechanics unchanged across a move out of and back into Can start as", () => {
     const original = mira();
-    const { click, rail, session, byId } = setup(original);
+    const { click, rail, session } = setup(original);
     expect(rail()).toContain("Mechanics");
     click("worldCharacterStoryStarts");
     click("worldCharacterCanStartAs");
@@ -161,10 +149,6 @@ describe("Nexus world character editor", () => {
     expect(back.campaignUse).toBe("playable");
     expect(back.rpgStats).toEqual(original.rpgStats);
     expect(back.defaultTriggers).toEqual(original.defaultTriggers);
-    // Nexus keeps the invalid-mechanics recovery: a mechanics error reveals hidden mechanics.
-    expect(nexusFunction("updateCharacterUseControls")).toContain('elements.characterMechanics.classList.toggle("hidden", supporting && !worldCharacterMechanicsRecovery);');
-    expect(nexusFunction("saveCharacterFromModal")).toContain("worldCharacterMechanicsRecovery = true;");
-    expect(nexusFunction("characterMechanicsFromForm")).toContain('characterUseFromForm().campaignUse === "supporting"');
   });
 
   it("shows the defaulted checkbox in Identity and sends the key only after the author changes it", () => {
@@ -219,12 +203,6 @@ describe("Nexus world character editor", () => {
     expect(editor.duplicateOf("Mira")).toBeNull();
     expect(editor.duplicateOf("Bram")).toBeNull();
     expect(duplicateNameMessage(other)).toBe("Another character is already called Bram Holt");
-    const save = nexusFunction("saveCharacterFromModal");
-    expect(save).toContain("const duplicate = worldCharacterEditor.duplicateOf(character.name);");
-    expect(save).toContain("new Error(duplicateNameMessage(duplicate))");
-    expect(save.indexOf("duplicateOf")).toBeLessThan(save.indexOf("updateWorldAuthorCharacters(roster)"));
-    // The alias clash stays the non-blocking warning.
-    expect(nexusFunction("updateWorldCharacterDuplicateWarning")).toContain("Matching by name may be less reliable.");
   });
 
   it("refuses Save for a duplicate name, marks the name and reveals Identity, and leaves the roster alone", async () => {

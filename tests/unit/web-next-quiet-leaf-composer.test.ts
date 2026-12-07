@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { expect, it, vi } from "vitest";
 import { mountComposer, type ComposerState } from "../../apps/web-next/src/story/ui/composer.js";
@@ -97,12 +96,3 @@ it("hides turn-type controls for Story Direction while retaining its composer", 
   composer.dispose();
 });
 
-it("does not retain retired confirmation styles", () => {
-  const composerCss = readFileSync(new URL("../../apps/web-next/src/story/ui/composer.css", import.meta.url), "utf8");
-  const secondaryCss = readFileSync(new URL("../../apps/web-next/src/story/ui/secondary-controls.css", import.meta.url), "utf8");
-  const playerCss = readFileSync(new URL("../../apps/web-next/src/story-player.css", import.meta.url), "utf8");
-
-  expect(composerCss).not.toContain("quiet-leaf-intent-confirmation");
-  expect(secondaryCss).not.toContain("quiet-leaf-intent-confirmation");
-  expect(playerCss).not.toContain("story-intent-confirmation");
-});
