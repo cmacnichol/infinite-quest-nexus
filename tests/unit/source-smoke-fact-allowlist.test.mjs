@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import * as allowlist from "./source-smoke-fact-allowlist.mjs";
+import { test } from "vitest";
+import * as allowlist from "../fixtures/authoring/source-smoke-fact-allowlist.mjs";
 
 const facts = [
   {
