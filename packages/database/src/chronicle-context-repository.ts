@@ -121,6 +121,7 @@ import {
 } from "./chronicle-query-cache-repository.js";
 import { recordRetrievalComparison } from "./chronicle-retrieval-observability-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
+import { weightedLexicalScoreCtes } from "./chronicle-lexical-score.js";
 import { HISTORICAL_FACT_POOL_SQL, historicalFactAliasPatterns } from "./chronicle-historical-fact-pool.js";
 
 type EmbeddingConfigRow = Readonly<{
@@ -569,15 +570,13 @@ async function loadContextMemories(
     .map((alias) => `"${alias.replaceAll('"', ' ')}"`) : [];
   const boundedQueries = scope.storyMemoryPolicy ? [...planBalancedChronicleQueries({ action: scope.request.query }).variants.map((variant) => variant.query), ...castAliases] : null;
   const lookupQuery = boundedQueries ? boundedQueries[0] ?? "" : query.trim();
-  const rankExpression = (document: string, parameter: number) => boundedQueries
-    ? `COALESCE((SELECT max(ts_rank_cd(${document}, websearch_to_tsquery('english', fragment))) FROM unnest($${parameter}::text[]) fragment), 0::real)`
-    : `ts_rank_cd(${document}, websearch_to_tsquery('english', $4))`;
+  const queryFragments = (parameter: number) => boundedQueries
+    ? `SELECT ordinality AS fragment_ordinal,value AS fragment FROM unnest($${parameter}::text[]) WITH ORDINALITY bounded(value,ordinality)`
+    : "SELECT 1::bigint AS fragment_ordinal,$4::text AS fragment";
   const result = await client.query<ContextMemoryRow>(
     `WITH base AS (
        SELECT id, turn_id, memory_kind, ordinal, content, token_estimate, importance, entities, entity_ids, metadata,
-              created_at,
-              CASE WHEN $4 = '' THEN 0::real
-                   ELSE ${rankExpression("search_document", 17)} END AS relevance
+              created_at, search_document AS document
          FROM chronicle_memories
         WHERE owner_user_id = $1 AND campaign_id = $2 AND world_version_id = $3
           AND ($6::integer IS NULL OR ordinal <= $6::integer)
@@ -596,6 +595,10 @@ async function loadContextMemories(
               )
             ELSE false
           END)
+     ), ${weightedLexicalScoreCtes({ source: "base", fragments: queryFragments(17) })},
+     scored AS (
+       SELECT base.*, COALESCE(lexical_best.score, 0::real) AS relevance
+         FROM base LEFT JOIN lexical_best ON lexical_best.id = base.id
      ), ranked AS (
        SELECT *,
               row_number() OVER (PARTITION BY memory_kind ORDER BY ordinal DESC, created_at DESC) AS recent_rank,
@@ -603,7 +606,7 @@ async function loadContextMemories(
               count(*) OVER (PARTITION BY memory_kind) AS kind_count,
               row_number() OVER (PARTITION BY memory_kind ORDER BY relevance DESC, ordinal DESC) AS lexical_rank,
               row_number() OVER (PARTITION BY memory_kind ORDER BY CASE WHEN entity_ids && $7::text[] THEN 1 ELSE 0 END DESC, ordinal DESC) AS entity_rank
-         FROM base
+         FROM scored
      )
      SELECT id, turn_id, memory_kind, ordinal, content, token_estimate, importance, entities, entity_ids, metadata,
             relevance
@@ -643,17 +646,20 @@ async function loadContextMemories(
       || left.memory_kind.localeCompare(right.memory_kind) || compareDeterministically(left.id, right.id));
   }
   const historical = await client.query<ContextMemoryRow>(
-    `SELECT id, source_turn_id AS turn_id, 'canonical_fact'::text AS memory_kind,
-            source_turn_number AS ordinal, '- [fact_id: ' || id || '] ' || content AS content,
+    `WITH eligible AS MATERIALIZED (
+       SELECT *, to_tsvector('english', content) AS document
+         FROM campaign_canonical_facts
+        WHERE owner_user_id = $1 AND campaign_id = $2 AND world_version_id = $3
+          AND valid_from_turn <= $5 AND (valid_until_turn IS NULL OR valid_until_turn > $5)
+          AND NOT (id::text = ANY($7::text[]))
+     ), ${weightedLexicalScoreCtes({ source: "eligible", fragments: queryFragments(8) })}
+     SELECT eligible.id, source_turn_id AS turn_id, 'canonical_fact'::text AS memory_kind,
+            source_turn_number AS ordinal, '- [fact_id: ' || eligible.id || '] ' || content AS content,
             GREATEST(1, CEIL(length(content) / 4.0))::integer AS token_estimate,
             0.85::real AS importance, entities, entity_ids,
-            jsonb_build_object('structuredFactIds', jsonb_build_array(id::text)) AS metadata,
-            CASE WHEN $4 = '' THEN 0::real
-                 ELSE ${rankExpression("to_tsvector('english', content)", 8)} END AS relevance
-       FROM campaign_canonical_facts
-      WHERE owner_user_id = $1 AND campaign_id = $2 AND world_version_id = $3
-        AND valid_from_turn <= $5 AND (valid_until_turn IS NULL OR valid_until_turn > $5)
-        AND NOT (id::text = ANY($7::text[]))
+            jsonb_build_object('structuredFactIds', jsonb_build_array(eligible.id::text)) AS metadata,
+            COALESCE(lexical_best.score, 0::real) AS relevance
+       FROM eligible LEFT JOIN lexical_best ON lexical_best.id = eligible.id
       ORDER BY source_turn_number DESC, source_fact_index
       LIMIT $6::integer`,
     [scope.ownerUserId, scope.campaignId, scope.worldVersionId, lookupQuery, scope.request.throughTurnNumber,
@@ -963,7 +969,7 @@ async function applyContextSemanticRelevance(
   const newestOrdinal = memories.reduce((maximum, memory) => Math.max(maximum, memory.ordinal), 0);
   for (const memory of memories) {
     memory.lexicalRelevance = Number(memory.relevance);
-    const lexical = Math.min(1, Math.max(0, Number(memory.lexicalRelevance || 0) * 8));
+    const lexical = Math.min(1, Math.max(0, Number(memory.lexicalRelevance || 0)));
     const entityScore = memory.entity_ids.some((id) => queryEntityIdSet.has(id))
       || memory.entities.some((entity) => normalizedQuery.includes(entity.toLowerCase())) ? 1 : 0;
     const recencyScore = newestOrdinal > 0
@@ -1138,7 +1144,7 @@ async function applyContextSemanticRelevance(
       .map((candidate) => [candidate.candidateId, candidate.score * 61]))
       : new Map(freshScores.map((row) => [row.id, Number(row.semantic_relevance)]));
     for (const memory of memories) {
-      const lexical = Math.min(1, Math.max(0, Number(memory.lexicalRelevance || 0) * 8));
+      const lexical = Math.min(1, Math.max(0, Number(memory.lexicalRelevance || 0)));
       const semanticScore = Math.max(0, semantic.get(memory.id) ?? 0);
       const entityScore = memory.entity_ids.some((id) => queryEntityIdSet.has(id))
         || memory.entities.some((entity) => normalizedQuery.includes(entity.toLowerCase())) ? 1 : 0;
@@ -1566,23 +1572,24 @@ async function loadFullTextRankFamily(
   const result = await client.query<BatchedChunkCandidateRow>(
     `/* chronicle_rank_batch:full_text */
      WITH ${authorizedChunkCte(exclusions)},
-     request_variants(request_ordinal,variant_kind,query_text) AS (VALUES ${requestValuesSql})
-     SELECT request.request_ordinal,candidate.signal_rank,${CHUNK_RANK_RESULT_COLUMNS}
-       FROM request_variants request
-       CROSS JOIN LATERAL (
-         SELECT authorized.*,
-                row_number() OVER (
-                  ORDER BY ts_rank_cd(search_document,websearch_to_tsquery('english',request.query_text)) DESC,
-                           parent_memory_id,candidate_id
-                ) AS signal_rank
-           FROM authorized
-          WHERE request.query_text <> ''
-            AND search_document @@ websearch_to_tsquery('english',request.query_text)
-          ORDER BY ts_rank_cd(search_document,websearch_to_tsquery('english',request.query_text)) DESC,
-                   parent_memory_id,candidate_id
-          LIMIT $${limitParameter}
-       ) candidate
-      ORDER BY request.request_ordinal,candidate.signal_rank,candidate.parent_memory_id,candidate.candidate_id`,
+     request_variants(request_ordinal,variant_kind,query_text) AS (VALUES ${requestValuesSql}),
+     lexical_documents AS MATERIALIZED (
+       SELECT candidate_id AS id,search_document AS document FROM authorized
+     ), ${weightedLexicalScoreCtes({ source: "lexical_documents",
+       fragments: "SELECT request_ordinal AS fragment_ordinal,query_text AS fragment FROM request_variants" })},
+     -- Choose the best rows before joining back. A plain join lets the planner repeat this ranking for every chunk.
+     best AS MATERIALIZED (
+       SELECT request.request_ordinal,candidate.id,candidate.signal_rank
+         FROM request_variants request
+         CROSS JOIN LATERAL (
+           SELECT id,row_number() OVER (ORDER BY score DESC,id) AS signal_rank
+             FROM lexical_scores WHERE fragment_ordinal=request.request_ordinal
+            ORDER BY score DESC,id LIMIT $${limitParameter}
+         ) candidate
+     )
+     SELECT best.request_ordinal,best.signal_rank,${CHUNK_RANK_RESULT_COLUMNS}
+       FROM best JOIN authorized ON authorized.candidate_id=best.id
+      ORDER BY best.request_ordinal,best.signal_rank`,
     [scope.ownerUserId, scope.campaignId, scope.worldVersionId, scope.request.throughTurnNumber ?? null,
       ...requests.flatMap((request) => [request.variant.kind, request.query?.trim() ?? ""]), candidateLimit,
       ...(exclusions ? [[...scope.generationExclusions!.recentTurnIds], [...scope.generationExclusions!.protectedFactIds]] : [])]
