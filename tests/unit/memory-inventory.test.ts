@@ -38,7 +38,7 @@ async function linkedMarkdownDocument(sourceUrl: URL, label: string): Promise<st
   return readFile(fileURLToPath(new URL(link, sourceUrl)), "utf8");
 }
 
-describe("Task 14b Chronicle inventory", () => {
+describe("Chronicle inventory", () => {
   it("assigns every direct memory persistence and callback consumer before adapter cutover", async () => {
     const inventory = await readFile(fileURLToPath(inventoryUrl), "utf8");
     for (const expected of [

@@ -6,15 +6,15 @@ import { vitestCommand } from "./node-tool-command.mjs";
 // lifecycle cannot be shared with another file, even when Vitest reuses a
 // serial worker for the normal integration command.
 const E8_MATRIX_FILES = Object.freeze([
-  "tests/integration/task-14e3e1c-normalized-publication-repository.integration.test.ts",
-  "tests/integration/task-14e3e2-normalized-publication-composition.integration.test.ts",
-  "tests/integration/task-14e3e3-illustration-publication.integration.test.ts",
-  "tests/integration/task-14e3e3-illustration-publication-matrix.integration.test.ts",
-  "tests/integration/task-14e3e4-portable-normalized-publication.integration.test.ts",
-  "tests/integration/task-14e3e5-asset-metadata-backfill.integration.test.ts",
-  "tests/integration/task-14e3e6-filesystem-recovery.integration.test.ts",
-  "tests/integration/task-14e3e7-maintenance-scheduler.integration.test.ts",
-  "tests/integration/task-14e3e8-private-parity.integration.test.ts",
+  "tests/integration/normalized-publication-repository.integration.test.ts",
+  "tests/integration/normalized-publication-composition.integration.test.ts",
+  "tests/integration/illustration-publication.integration.test.ts",
+  "tests/integration/illustration-publication-matrix.integration.test.ts",
+  "tests/integration/portable-asset-publication.integration.test.ts",
+  "tests/integration/asset-metadata-backfill.integration.test.ts",
+  "tests/integration/filesystem-recovery.integration.test.ts",
+  "tests/integration/asset-maintenance-scheduler.integration.test.ts",
+  "tests/integration/private-composition-parity.integration.test.ts",
 ]);
 
 for (const testFile of E8_MATRIX_FILES) {

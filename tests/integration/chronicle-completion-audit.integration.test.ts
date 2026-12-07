@@ -99,7 +99,7 @@ function config(assetStorageRoot: string): RuntimeConfig {
   };
 }
 
-integration("Task 14b4 Chronicle HTTP completion audit", () => {
+integration("Chronicle HTTP completion audit", () => {
   let pool: DatabasePool;
   let app: Awaited<ReturnType<typeof buildServer>>;
   let ownerUserId = "";

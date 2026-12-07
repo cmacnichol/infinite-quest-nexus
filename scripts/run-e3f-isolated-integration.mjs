@@ -14,7 +14,7 @@ const E3F_MATRIX_FILES = Object.freeze([
   "tests/integration/world-campaign-route-application.integration.test.ts",
   "tests/integration/illustration-routes.integration.test.ts",
   // e3f-owned active binding/default-worker sentinel.
-  "tests/integration/task-14e3f-production-composed-parity.integration.test.ts",
+  "tests/integration/production-import-export-routes.integration.test.ts",
 ]);
 
 function run(command, args) {
@@ -33,9 +33,9 @@ function run(command, args) {
 // production-binding matrix opens another isolated database.
 const unitCommand = vitestCommand(["run",
   "tests/unit/runtime-role-composition.test.ts",
-  "tests/unit/task-14e3e8-composition-parity-boundaries.test.ts",
-  "tests/unit/task-14e3f-production-composed-boundaries.test.ts",
-  "tests/unit/task-14e3f-export-stream-abort.test.ts",
+  "tests/unit/private-composition-parity-boundaries.test.ts",
+  "tests/unit/production-composition-boundaries.test.ts",
+  "tests/unit/campaign-export-stream-abort.test.ts",
 ]);
 await run(unitCommand.executable, unitCommand.arguments);
 await run(process.execPath, ["scripts/run-e8-isolated-integration.mjs"]);
