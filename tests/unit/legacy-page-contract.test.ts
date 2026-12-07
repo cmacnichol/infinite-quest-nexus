@@ -53,3 +53,8 @@ describe.each(pages)("$name page", ({ document, script, lookup }) => {
     expect(buttons.filter(button => button.closest("form:not([method=dialog])") && !button.getAttribute("type")).map(button => button.outerHTML)).toEqual([]);
   });
 });
+
+it("Story sends a reader who has no provider to the provider settings", () => {
+  const story = pages.find(page => page.name === "Story")!.document;
+  expect(story.querySelector("#btnGettingConfigureProviders")?.getAttribute("href")).toBe("/app/settings?section=providers");
+});

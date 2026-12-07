@@ -66,6 +66,9 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     await expect(dialog.getByLabel("Reader theme",{exact:true})).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button",{name:"New provider profile"}).click();
+    await page.locator("#providerContextTokens").evaluate((input: HTMLInputElement) => { input.value = "8192"; });
+    await page.locator("#providerType").selectOption("sogni");
+    await expect(page.locator("#providerBaseUrl")).toHaveValue("https://api.sogni.ai");
     await page.locator("#providerType").selectOption("sogni_sdk");
     await expect(page.locator("#providerRole")).toHaveValue("image");
     await captureEvidence(page, {path:`${folder}/${mode}-provider-dialog-${label}.png`});
@@ -73,12 +76,16 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     for (const id of ["Network","TokenType","ContentFilter","SizePreset","Steps","Guidance","Seed","Sampler","Scheduler","PreviewCount","ImageCount","Width","Height","AspectRatio","OutputFormat","Quality","PollIntervalSeconds","MaximumPollIntervalSeconds","GenerationTimeoutSeconds","MaximumAttempts","ModelDiscoveryEnabled"]) {
       await expect(page.locator("#providerSogni"+id)).toBeVisible();
     }
+    await expect(page.locator("#providerContextTokens")).toBeHidden();
     await page.locator("#providerApiKey").fill("local-fixture-key");
     await page.locator("#providerSogniSteps").fill("14");
     await page.locator("#providerIsDefault").check();
     await page.locator("#saveProvider").click();
     await expect.poll(()=>writes.length).toBe(1);
-    expect(writes[0]).toMatchObject({providerType:"sogni_sdk",providerRole:"image",isDefault:true,configuration:{defaultSteps:14}});
+    expect(writes[0]).toMatchObject({providerType:"sogni_sdk",providerRole:"image",isDefault:true,baseUrl:"https://api.sogni.ai",
+      configuration:{defaultSteps:14,contentFilter:"enabled",pollIntervalMs:2000,maximumPollIntervalMs:10000,generationTimeoutMs:600000}});
+    // Limits typed for a text provider do not follow the form to an image provider.
+    expect(String(writes[0]!.contextWindowTokens)).not.toBe("8192");
     await expect(page.locator("#providerDialog")).toBeHidden();
     await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
     await expect(page.locator("#providerApiKey")).toHaveValue("");

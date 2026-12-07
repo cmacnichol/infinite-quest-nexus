@@ -1555,7 +1555,7 @@ integration("independent illustration pipeline", () => {
     }
   });
 
-  secureGeneratedAssetsIt("rejects extra provider artifacts for a targeted variant replacement without persistence", async () => {
+  secureGeneratedAssetsIt("replaces only the targeted variant and rejects extra provider artifacts without persistence", async () => {
     const firstArtifact = await sharp({
       create: { width: 2, height: 2, channels: 4, background: "#2d5d93" }
     }).png().toBuffer();
@@ -1625,6 +1625,20 @@ integration("independent illustration pipeline", () => {
         "SELECT count(*)::integer AS count FROM turn_illustration_segment_assets WHERE image_job_id = $1",
         [replacement.id]
       )).resolves.toMatchObject({ rows: [{ count: 0 }] });
+
+      imageArtifactPayloads = [secondArtifact.toString("base64")];
+      const retried = await regenerateSegmentIllustration(pool, normalJob.rows[0]!.segment_id, {
+        prompt: "A lantern bearer resting in an observatory under silver rain.",
+        variantIndex: 1
+      });
+      expect(await processThroughTerminal(retried.id, "target-variant-single-worker")).toMatchObject({ status: "completed", imageCount: 1 });
+      await expect(pool.query<{ variant_index: number; image_job_id: string }>(
+        "SELECT variant_index, image_job_id FROM turn_illustration_segment_assets WHERE segment_id = $1 ORDER BY variant_index",
+        [normalJob.rows[0]!.segment_id]
+      )).resolves.toMatchObject({ rows: [
+        { variant_index: 0, image_job_id: normalJob.rows[0]!.id },
+        { variant_index: 1, image_job_id: retried.id }
+      ] });
     } finally {
       imageArtifactPayloads = [tinyPng];
     }

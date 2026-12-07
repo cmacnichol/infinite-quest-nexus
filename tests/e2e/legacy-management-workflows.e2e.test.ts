@@ -37,7 +37,8 @@ test.describe("campaign transfer", () => {
   }
 
   test("creates an independent copy from the previewed source after warnings are acknowledged", async ({ page }) => {
-    const { writes, targetVersionId } = await chooseTarget(page, {
+    const copyId = "10000000-0000-4000-8000-00000000abcd";
+    const { fixture, writes, targetVersionId } = await chooseTarget(page, {
       allowed: true, counts: { turns: 3 }, findings: [{ severity: "warning", message: "Two places are missing." }],
       expectedActiveTurnNumber: 3, expectedStateRevision: 7, sourceFingerprint: "fixture-fingerprint"
     });
@@ -49,10 +50,12 @@ test.describe("campaign transfer", () => {
     let commit: Request | undefined;
     await page.route("**/transfer-world", async route => {
       commit = route.request();
-      await route.fulfill(json({ targetCampaignId: "missing" }));
+      fixture.campaigns.push({ ...fixture.campaigns[0]!, id: copyId, title: "Transferred copy" });
+      await route.fulfill(json({ targetCampaignId: copyId }));
     });
     await page.locator("#confirmTransferCampaign").click();
     await expect(page.locator("#transferCampaignDialog")).toBeHidden();
+    await expect(page.locator("#campaignTitle")).toHaveValue("Transferred copy");
     const choices = {
       targetWorldVersionId: targetVersionId, title: "Fixture Campaign 1 — transferred",
       characterStrategy: "preserve_source", stateStrategy: "preserve", targetDefaultsPolicy: "retain_source"
@@ -327,6 +330,13 @@ test.describe("Story exports", () => {
     return fixture;
   }
 
+  test("an accepted turn shows markup in its narration as text", async ({ page }) => {
+    await openStory(page);
+    const narration = page.locator(".narration", { hasText: "The gate opens." });
+    await expect(narration).toContainText("<script>window.parent.exportScriptRan = true</script>");
+    await expect(narration.locator("script")).toHaveCount(0);
+  });
+
   test("a turn shows the cost its provider reported", async ({ page }) => {
     await openStory(page);
     await expect(page.locator(".turn-cost-pill")).toHaveText(["$0.0123"]);
@@ -366,4 +376,16 @@ test.describe("Story exports", () => {
     await expect(popup.locator("script")).toHaveCount(0);
     expect(await popup.evaluate(() => window.opener)).toBeNull();
   });
+});
+
+test("campaigns stack above their settings on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = legacyUiFixture({ turnCount: 2, worldCount: 1, campaignCount: 2 });
+  await installLegacyUiFixture(page, fixture);
+  await openCampaign(page, fixture.campaignId);
+  for (const selector of [".campaign-management-workspace", ".campaign-settings-shell"]) {
+    const columns = await page.locator(selector).evaluate(element => getComputedStyle(element).gridTemplateColumns.split(" ").length);
+    expect(columns, selector).toBe(1);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });

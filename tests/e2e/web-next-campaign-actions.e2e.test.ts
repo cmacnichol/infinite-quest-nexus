@@ -1,0 +1,152 @@
+import { expect, test, type Page } from "@playwright/test";
+import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+
+test.use({ baseURL: `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}` });
+
+const jobId = "job-1";
+
+async function open(page: Page, section: string) {
+  const fixture = legacyUiFixture({ turnCount: 2, worldCount: 2, campaignCount: 1 });
+  Object.assign(fixture.campaigns[0]!, { turnControlStyle: "action_only" });
+  const api = await installLegacyUiFixture(page, fixture);
+  const campaign = `/api/v1/campaigns/${fixture.campaignId}`;
+  const questions: string[] = [];
+  const answers: boolean[] = [];
+  page.on("dialog", async dialog => {
+    questions.push(dialog.message());
+    if (answers.shift()) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  await page.goto(`/app/campaigns/${fixture.campaignId}/${section}`);
+  await expect(page.locator("#campaign-section")).toHaveAttribute("aria-busy", "false");
+  return { fixture, api, campaign, questions, answers };
+}
+
+/** The first click is refused, so it must send nothing. The second is confirmed. */
+async function confirmed(page: Page, opened: Awaited<ReturnType<typeof open>>, name: string, question: RegExp, path: string) {
+  const button = page.getByRole("button", { name, exact: true }).first();
+  opened.answers.push(false, true);
+  const before = opened.api.writes.length;
+  await button.click();
+  await expect.poll(() => opened.questions.length).toBe(1);
+  await expect(button).toBeEnabled();
+  expect(opened.api.writes.slice(before)).toEqual([]);
+  const sent = page.waitForRequest(request => request.method() !== "GET" && new URL(request.url()).pathname === path);
+  await button.click();
+  const request = await sent;
+  expect(opened.questions).toEqual([expect.stringMatching(question), expect.stringMatching(question)]);
+  return { method: request.method(), body: request.postDataJSON() as unknown };
+}
+
+test("migrating a campaign asks first and sends the chosen version", async ({ page }) => {
+  const opened = await open(page, "world-transfer");
+  expect(await confirmed(page, opened, "Migrate version", /Migrate this campaign/u, `${opened.campaign}/migrate-world`))
+    .toEqual({ method: "POST", body: { worldVersionId: opened.fixture.worldVersionId, note: "" } });
+});
+
+test("transferring a campaign needs a preview, asks first and sends the previewed revision", async ({ page }) => {
+  const opened = await open(page, "world-transfer");
+  const target = opened.fixture.worlds[1]!;
+  const preview = { expectedActiveTurnNumber: 2, expectedStateRevision: 7, sourceFingerprint: "fingerprint" };
+  await page.route(`**${opened.campaign}/transfer-world/preview`, route => route.fulfill({ json: preview }));
+
+  const choice = page.getByLabel("Target published world version");
+  // Worlds are offered by name. The campaign's own world is not a target.
+  await expect(choice.locator("option")).toHaveText(["Choose a world", /^Fixture World 2 · Version \d+$/u]);
+  await choice.selectOption(String(target.latestVersionId));
+  await page.getByRole("button", { name: "Transfer campaign" }).click();
+  await expect(page.locator("#campaign-message")).toHaveText("Preview compatibility before transferring this campaign.");
+  expect(opened.api.writes).toEqual([]);
+
+  await page.getByRole("button", { name: "Preview transfer" }).click();
+  await expect(page.locator("#transfer-preview")).toContainText("fingerprint");
+  expect(await confirmed(page, opened, "Transfer campaign", /Transfer this campaign/u, `${opened.campaign}/transfer-world`))
+    .toMatchObject({ method: "POST", body: { ...preview, targetWorldVersionId: target.latestVersionId, characterStrategy: "preserve_source" } });
+});
+
+test("history shows only the opening sentence of each turn", async ({ page }) => {
+  await open(page, "history");
+  const turn = page.locator('article[data-turn-number="1"]');
+  await expect(turn.locator(".turn-narration")).toHaveText("The synthetic station remains quiet in scene 1.");
+  await expect(page.locator("#campaign-section")).not.toContainText("pale chalk mark");
+});
+
+for (const [name, question, path] of [["Branch", /Create a separate campaign/u, "branch"], ["Rewind", /remove every later accepted turn/u, "rewind"]] as const) {
+  test(`${name} on an earlier turn asks first and sends that turn`, async ({ page }) => {
+    const opened = await open(page, "history");
+    await page.locator('article[data-turn-number="1"]').getByText("Manage turn").click();
+    expect(await confirmed(page, opened, name, question, `${opened.campaign}/${path}`))
+      .toMatchObject({ method: "POST", body: { targetTurnNumber: 1, expectedCurrentTurnNumber: 2 } });
+  });
+}
+
+test("rebuilding a turn's illustrations asks first", async ({ page }) => {
+  const opened = await open(page, "history");
+  const turn = opened.fixture.turns[0]!;
+  await page.locator('article[data-turn-number="1"]').getByText("Manage turn").click();
+  expect(await confirmed(page, opened, "Rebuild illustrations", /Rebuild illustration segments for turn 1/u, `/api/v1/turns/${turn.id}/illustration-segments`))
+    .toEqual({ method: "POST", body: { mode: "rebuild" } });
+});
+
+test("a narration correction sends the revision it was based on", async ({ page }) => {
+  const opened = await open(page, "history");
+  const path = `${opened.campaign}/turns/${opened.fixture.turns[0]!.id}/correction`;
+  await page.route(`**${path}`, (route, request) => request.method() === "GET"
+    ? route.fulfill({ json: { correctionRevision: 3, effectiveNarration: "Accepted text." } }) : route.fallback());
+  await page.locator('article[data-turn-number="1"]').getByText("Manage turn").click();
+  await page.getByRole("button", { name: "Edit narration" }).first().click();
+  const narration = page.locator('#narration-correction-dialog [name="narration"]');
+  await expect(narration).toHaveValue("Accepted text.");
+  await narration.fill("Corrected text.");
+  await page.locator('#narration-correction-dialog button[type="submit"]').click();
+  await expect(page.locator("#narration-correction-dialog")).not.toBeVisible();
+  expect(opened.api.writes).toEqual([{ method: "PATCH", path, body: { narration: "Corrected text.", expectedCorrectionRevision: 3, expectedActiveTurnNumber: 2, source: "user_edit" } }]);
+});
+
+test("deleting a campaign asks first, then returns to the campaign list", async ({ page }) => {
+  const opened = await open(page, "data");
+  await expect(page.getByRole("link", { name: "Export Campaign Archive" })).toHaveAttribute("href", `${opened.campaign}/export`);
+  await expect(page.getByRole("link", { name: "Export readable story" })).toHaveAttribute("href", `${opened.campaign}/readable-export`);
+  expect(await confirmed(page, opened, "Delete campaign", /Permanently delete Fixture Campaign 1\?/u, opened.campaign))
+    .toEqual({ method: "DELETE", body: null });
+  await expect(page).toHaveURL(/\/app\/campaigns$/u);
+});
+
+test("malformed Game trackers are reported beside the field and nothing is saved", async ({ page }) => {
+  const opened = await open(page, "state");
+  const trackers = page.locator('#state-form textarea[name="trackers"]');
+  await trackers.evaluate(element => { element.closest("details")?.setAttribute("open", ""); });
+  await trackers.fill("[not json");
+  await page.locator('#state-form button[type="submit"]').click();
+  await expect(trackers).toHaveAttribute("aria-invalid", "true");
+  await expect(trackers).toBeFocused();
+  await expect(page.locator("label").filter({ has: page.locator('textarea[name="trackers"]') }).locator(".campaign-field-error")).toContainText("must contain valid JSON");
+  expect(opened.api.writes).toEqual([]);
+});
+
+for (const [name, path, label] of [
+  ["rebuild-memory", "memory/reindex", "Chronicle rebuild"],
+  ["reindex-embeddings", "memory/embeddings/reindex", "Semantic Retrieval reindex"]
+] as const) {
+  test(`${label} follows its job to the end and refreshes the metrics`, async ({ page }) => {
+    let polls = 0;
+    let metricReads = 0;
+    const opened = await open(page, "chronicle");
+    await page.route(`**${opened.campaign}/memory/embedding-config`, route => route.fulfill({ json: { enabled: true } }));
+    await page.reload();
+    await expect(page.locator("#campaign-section")).toHaveAttribute("aria-busy", "false");
+    await page.route(`**${opened.campaign}/${path}`, route => route.fulfill({ status: 202, json: { jobId } }));
+    await page.route(`**${opened.campaign}/memory/metrics`, route => { metricReads += 1; return route.fulfill({ json: {} }); });
+    await page.route(`**/api/v1/jobs/${jobId}`, route => {
+      polls += 1;
+      return route.fulfill({ json: { id: jobId, status: polls < 2 ? "running" : "completed", progress: { processedParents: polls, totalParents: 2 } } });
+    });
+    const button = page.locator(`button[data-action="${name}"]`);
+    await button.click();
+    await expect(page.locator("#campaign-message")).toHaveText(`${label} · Running · 1/2 memories`);
+    await expect(button).toBeDisabled();
+    await expect(page.locator("#campaign-message")).toContainText(`${label} completed.`);
+    await expect(button).toBeEnabled();
+    expect({ polls, metricReads }).toEqual({ polls: 2, metricReads: 2 });
+  });
+}
