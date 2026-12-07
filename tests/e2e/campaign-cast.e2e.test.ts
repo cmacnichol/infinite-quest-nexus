@@ -7,6 +7,7 @@ import { chromium, expect, test, type Page, type Route, type Locator } from "@pl
 
 import { resolve } from "node:path";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 
 const campaignId = "11111111-1111-4111-8111-111111111111";
 const worldId = "33333333-3333-4333-8333-333333333333";
@@ -39,7 +40,7 @@ async function recoveryWorkspace(page: Page, kind: "forward" | "scan") {
   }) }));
 }
 
-for (const width of [1280, 390]) test(`legacy previews and controls an explicit history scan at ${width}px`, async ({ page }) => {
+for (const width of [1280, 390]) test(`legacy previews and controls an explicit history scan at ${width}px`, phoneNightly(width), async ({ page }) => {
   const pageErrors: string[] = [];
   const consoleErrors: { text: string; url: string }[] = [];
   page.on("pageerror", error => pageErrors.push(error.message));
@@ -1072,7 +1073,7 @@ for (const surface of ["legacy", "next"] as const) for (const suggested of [true
   if (suggested) await expect(dialog.getByRole("button", { name: "Same as Mara", exact: true })).toBeEnabled();
   else await expect(dialog.getByRole("button", { name: "Same as…", exact: true })).toBeDisabled();
 });
-for (const width of [1440, 390]) test(`legacy needs attention routes individual items by keyboard at ${width}px`, async ({ page }) => {
+for (const width of [1440, 390]) test(`legacy needs attention routes individual items by keyboard at ${width}px`, phoneNightly(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await fixture(page, false, true);
   const boundary = { turnNumber: 1, timelineRevision: 0 };
@@ -1162,7 +1163,7 @@ test("supporting character warns on a roster alias without blocking save", async
   await expect(dialog.locator(".character-page h1")).toHaveText("the watcher");
 });
 
-for (const width of [1440, 390]) test(`Add from world refreshes a stale preview at ${width}px`, async ({ page }) => {
+for (const width of [1440, 390]) test(`Add from world refreshes a stale preview at ${width}px`, phoneNightly(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
   await fixture(page, false, false, true); await open(page);
   const dialog = page.locator("#campaignCastDialog");
@@ -1554,7 +1555,7 @@ test("rollback keeps Removed readable while lifecycle actions are unavailable", 
   expect(writes).toBe(0);
 });
 
-for (const width of [1280, 390]) test(`Nexus Add creates a named character and its page edits the rest at ${width}px`, async ({ page }, info) => {
+for (const width of [1280, 390]) test(`Nexus Add creates a named character and its page edits the rest at ${width}px`, phoneNightly(width), async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   const api = await fixture(page); await openNexusCampaignCharacters(page);
   const dialog = page.locator('#campaignCastDialog');
@@ -1734,7 +1735,7 @@ test("Nexus page Use discovered value clears the author's override in one write"
   expect(api.writes[0].clearOverrides).toEqual(['story.role']);
 });
 
-for (const surface of ["legacy", "next"] as const) for (const width of [1440, 390]) test(`recoverable review dismissal ${surface} ${width}`, async ({ page }, info) => {
+for (const surface of ["legacy", "next"] as const) for (const width of [1440, 390]) test(`recoverable review dismissal ${surface} ${width}`, phoneNightly(width), async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   const api = await fixture(page, false, false, false, false, false, false, false, true);
   api.characters.push({ id: candidateId, name: "Supporting", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 });
@@ -1964,7 +1965,7 @@ test("review controls work at native Chromium 200 percent zoom", async ({}, info
   } finally { await context.close(); }
 });
 
-for (const surface of ["legacy", "next"] as const) for (const width of [1440, 390]) test(`fact correction preview ${surface} ${width}`, async ({ page }, info) => {
+for (const surface of ["legacy", "next"] as const) for (const width of [1440, 390]) test(`fact correction preview ${surface} ${width}`, phoneNightly(width), async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   const api = await fixture(page, false, true, false, false, false, false, false, false, true);
   if (surface === "legacy") await open(page); else await openNext(page);

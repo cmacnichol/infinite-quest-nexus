@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mockAuthoringSession } from "./helpers/authoring-session.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 
 test.beforeEach(mockAuthoringSession);
 for (const width of [1280, 390]) test(`existing world character opens Review at ${width}px`, async ({ page }, info) => {
@@ -78,7 +79,7 @@ for (const width of [1280, 390]) test(`existing world character opens Review at 
   expect(errors).toEqual([]);
 });
 
-for (const width of [1280, 390]) test(`a name-only character is accepted at ${width}px`, async ({ page }) => {
+for (const width of [1280, 390]) test(`a name-only character is accepted at ${width}px`, phoneNightly(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   const draft = { schemaVersion: 5, world: { title: "Glass Atlas", genre: "", tone: "", premise: "", backgroundStory: "", firstAction: "", rules: "" }, playableCharacters: [], entities: [], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [], defaults: {} };
   const candidate = { id: "hero", name: "Ilyra", characterText: "", campaignUse: "playable", startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} };

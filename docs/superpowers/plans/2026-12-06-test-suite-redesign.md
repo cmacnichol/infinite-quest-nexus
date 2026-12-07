@@ -342,6 +342,24 @@ None of the five intermittent tests failed in 30 local repeats. With the CPU thr
 
 After the fixes, 175 throttled repeats passed.
 
+In CI, the four browser shards took 26.4 minutes in total and the slowest took 7.4, compared with 27.8 and 9.7 in Phase 1. That is one run each, so treat it as an indication only.
+
+A full local browser run without screenshots passed, apart from one test that failed because Windows ran out of sockets and passed when repeated.
+
+### Phase 3
+
+Local times for the reduced integration cases, whole file:
+
+| File | Pull request | Nightly |
+| --- | --- | --- |
+| `story-continuity-evaluator` | 83s | 158s |
+| `chronicle-chunk-retrieval` | 13s | 42s |
+| `history-coverage-context` | 17s | 24s |
+
+36 of the 928 browser tests moved to the nightly run. I kept phone width on pull requests wherever a test measures layout or branches on width, which is more than this plan expected. `campaign-cast` also keeps its sheet, review and lifecycle tests at phone width.
+
+The two `story-only-*` suites had never run in CI. Two things were stale: a helper called the API before opening a page, and a message comparison did not allow for the correlation ID that errors now include. After fixing both, all 46 tests pass.
+
 ## 8. Owner decisions (2026-12-06)
 
 1. **Nightly tier:** approved. The cases in Tasks 3.2 and 3.3 run nightly instead of on every PR.

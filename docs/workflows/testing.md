@@ -24,13 +24,14 @@ The root package scripts provide `pnpm test:unit`, `pnpm test:integration` (the 
 
 ### CI jobs
 
-`.github/workflows/ci.yml` runs these jobs in parallel:
+`.github/workflows/ci.yml` runs on pull requests and on `main`. It calls `.github/workflows/test-suite.yml`, which runs these jobs in parallel:
 
 - `static-unit`: data check, type check, and unit suite. It always runs.
 - `integration`: four shards. Each has its own PostgreSQL.
 - `browser`: four Playwright shards.
 - `package`: application build, Compose and Swarm validation, and container image.
-- `ci-passed`: passes only when every other job passed. Require this check on `main`.
+
+The `ci-passed` job passes only when every job passed. It is the required check on `main`.
 
 A pull request that changes only `docs/` and root Markdown files skips `integration`, `browser`, and `package`. A new push cancels the previous run of the same pull request.
 
@@ -43,11 +44,41 @@ pnpm test:integration --shard=2/4
 pnpm test:e2e --shard=2/4
 ```
 
-The integration runner continues after a failed file and lists every failure at the end. It sets `LOG_LEVEL=warn` unless you set another level. `tests/integration/timings.json` balances the shards. A new file needs no entry. When the slowest shard runs more than 25% longer than the fastest, download the `integration-timings-*` artifacts and pass each JSON file to `node scripts/merge-integration-timings.mjs`.
+The integration runner continues after a failed file and lists every failure at the end. It sets `LOG_LEVEL=warn` unless you set another level. `tests/integration/timings.json` balances the shards. A new file needs no entry. When the slowest shard runs more than 25% longer than the fastest, download the `integration-timings-*` artifacts of a pull request run and pass each JSON file to `node scripts/merge-integration-timings.mjs`.
 
 Browser tests run in parallel within a file, so each test must set up its own state and must not depend on test order.
 
 CI retries a failed browser test once. The job summary lists every test that needed the retry. Treat each one as a bug: find the race and wait for the state the test depends on, rather than raising a timeout. To reproduce a race that appears only in CI, repeat the test with `--repeat-each=25` while throttling the page's CPU through a CDP session (`Emulation.setCPUThrottlingRate`).
+
+### Nightly run
+
+`.github/workflows/nightly.yml` runs the same suite every night with `TEST_SCOPE=full`. The nightly run adds:
+
+| Added nightly | Pull requests run |
+| --- | --- |
+| Browser tests tagged `@nightly`: phone-width copies of tests that do not check layout, and dark-theme copies of layout tests | The desktop or light-theme copy |
+| `story-only-*` browser suites, which play both interfaces through a real runtime with a synthetic provider | Nothing from these two files |
+| `story-continuity-evaluator`: 2 repeats, 120 histories | 1 repeat, 60 histories |
+| `chronicle-chunk-retrieval` bounded retrieval: 300 and 2,000 turns | 300 turns |
+| `history-coverage-context` envelopes: 1M and 4M tokens | 1M tokens |
+
+A failed run opens an issue labelled `nightly-failure`, or comments on the open one.
+
+Before a release, open the **Nightly** workflow on the Actions tab and select **Run workflow**. The container workflow runs no tests itself.
+
+To run the same cases locally:
+
+```sh
+TEST_SCOPE=full pnpm test:integration
+TEST_SCOPE=full pnpm test:e2e
+pnpm test:e2e:story-only
+```
+
+In PowerShell, set `$env:TEST_SCOPE = "full"` first. On Linux, `test:e2e:story-only` needs built web clients. On Windows it builds its own container, and it uses the integration PostgreSQL container unless `INFINITEQUEST_TEST_DATABASE_URL` and `INFINITEQUEST_TEST_POSTGRES_CONTAINER` name another one.
+
+When you add a browser test at several widths, run phone width on pull requests only if the test checks layout, touch targets or anything that depends on width. Otherwise pass `phoneNightly(width)` from `tests/helpers/test-scope.ts`.
+
+Two kinds of test run in no tier: `tests/live`, which needs a real provider, and opt-in cases that skip unless their own variable is set, such as `settings-panel-restart`.
 
 ### Browser evidence
 

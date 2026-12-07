@@ -1,19 +1,26 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const workflow = readFileSync(".github/workflows/ci.yml", "utf8").replaceAll("\r\n", "\n");
-const jobs = new Map(
-  workflow.slice(workflow.indexOf("\njobs:\n") + "\njobs:\n".length)
-    .split(/^(?=  [a-z][a-z-]*:\n)/mu)
-    .map((block) => [/^  ([a-z-]+):\n/u.exec(block)?.[1], block] as const)
-    .filter((entry): entry is readonly [string, string] => entry[0] !== undefined)
-);
-
-function job(name: string): string {
-  const block = jobs.get(name);
-  if (!block) throw new Error(`The CI workflow has no ${name} job.`);
-  return block;
+function readWorkflow(name: string) {
+  const text = readFileSync(`.github/workflows/${name}.yml`, "utf8").replaceAll("\r\n", "\n");
+  const jobs = new Map(
+    text.slice(text.indexOf("\njobs:\n") + "\njobs:\n".length)
+      .split(/^(?=  [a-z][a-z-]*:\n)/mu)
+      .map((block) => [/^  ([a-z-]+):\n/u.exec(block)?.[1], block] as const)
+      .filter((entry): entry is readonly [string, string] => entry[0] !== undefined)
+  );
+  const job = (jobName: string): string => {
+    const block = jobs.get(jobName);
+    if (!block) throw new Error(`The ${name} workflow has no ${jobName} job.`);
+    return block;
+  };
+  return { text, jobs, job };
 }
+
+const ci = readWorkflow("ci");
+const nightly = readWorkflow("nightly");
+const suite = readWorkflow("test-suite");
+const job = suite.job;
 
 describe("GitHub CI test workflow", () => {
   it.each([
@@ -52,21 +59,33 @@ describe("GitHub CI test workflow", () => {
   });
 
   it("makes the final check depend on every other job, even after a failure", () => {
-    const block = job("ci-passed");
+    const block = ci.job("ci-passed");
     const needs = /needs: \[([^\]]+)\]/u.exec(block)?.[1]?.split(",").map((name) => name.trim()) ?? [];
 
-    expect(needs.sort()).toEqual([...jobs.keys()].filter((name) => name !== "ci-passed").sort());
+    expect(needs.sort()).toEqual([...ci.jobs.keys()].filter((name) => name !== "ci-passed").sort());
     expect(block).toContain("if: always()");
   });
 
   it("cancels outdated pull request runs but not runs on main", () => {
-    expect(workflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
-    expect(workflow).toContain("group: ci-${{ github.event.pull_request.number || github.sha }}");
+    expect(ci.text).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+    expect(ci.text).toContain("group: ci-${{ github.event.pull_request.number || github.sha }}");
+  });
+
+  it("runs the same suite nightly in full, and lets only the failure report write issues", () => {
+    expect(ci.job("tests")).toContain("uses: ./.github/workflows/test-suite.yml");
+    expect(nightly.job("tests")).toContain("uses: ./.github/workflows/test-suite.yml");
+    expect(nightly.job("tests")).toContain("scope: full");
+    expect(suite.text).toContain("TEST_SCOPE: ${{ inputs.scope }}");
+    expect(job("story-only")).toContain("run: pnpm test:e2e:story-only");
+    expect([ci, nightly, suite].flatMap(({ text }) => text.match(/[a-z-]+: write/gu) ?? [])).toEqual(["issues: write"]);
+    expect(nightly.job("report-failure")).toContain("issues: write");
   });
 
   it("provisions PostgreSQL through the test harness without fixed credentials", () => {
-    expect(workflow).not.toMatch(/services:\n\s+postgres:/u);
-    expect(workflow).not.toContain("TEST_DATABASE_URL:");
-    expect(workflow).not.toMatch(/POSTGRES_PASSWORD:\s*\S/u);
+    for (const { text } of [ci, nightly, suite]) {
+      expect(text).not.toMatch(/services:\n\s+postgres:/u);
+      expect(text).not.toContain("TEST_DATABASE_URL:");
+      expect(text).not.toMatch(/POSTGRES_PASSWORD:\s*\S/u);
+    }
   });
 });
