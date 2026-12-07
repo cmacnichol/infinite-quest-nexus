@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
   isPrivateStorageInventorySource,
@@ -184,9 +184,9 @@ function moduleEdgeRecords(file, program, candidates) {
   return records;
 }
 
-/** Reads the four capacity-contract sources whose text is part of the e8 budget. */
+/** Reads the four sources of the worker pool budget. The collector reports a missing one. */
 export function readPrivateCompositionCapacitySources(root) {
-  return Object.freeze(CAPACITY_SOURCE_FILES.map((file) => Object.freeze({
+  return Object.freeze(CAPACITY_SOURCE_FILES.filter((file) => existsSync(join(root, file))).map((file) => Object.freeze({
     file,
     text: readFileSync(join(root, file), "utf8"),
   })));
