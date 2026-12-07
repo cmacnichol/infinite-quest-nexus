@@ -364,6 +364,26 @@ The two `story-only-*` suites had never run in CI. Two things were stale: a help
 
 The first CI run failed in `campaign-cast-v2-context`. The test checks that a prompt does not contain `1d20`, and a random UUID did. That check and two like it now ignore generated ids.
 
+### Phase 4
+
+| | Before | After |
+| --- | --- | --- |
+| Unit tests that ran | 6,829 | 6,708 |
+| Browser tests on pull requests | 892 | 958 |
+| Lines of unit tests | | about 2,000 fewer |
+
+143 source-text tests are gone and 26 others kept only their behavior checks. The PR lists each one with what covers it now. The 66 new browser tests replace what had no other coverage. They make the browser jobs slightly longer; this phase trades that for coverage that fails only when something breaks.
+
+I checked the replacements by breaking 127 behaviors, one at a time. At first, more than 40 of the breakages went unnoticed, so those became new or stricter tests. Seven are still not caught on their own, because a second check in the code protects the same behavior. The PR names them.
+
+The work found three faults in the old interface:
+
+- Elements marked `hidden` stayed visible where a more specific style applied. These were the transfer acknowledgement, the import character choice and the import destination fields.
+- The Story scratchpad had no name for screen readers.
+- A script still looked for a Save button that no longer exists.
+
+`tests/unit/test-suite-policy.test.ts` lists the 33 unit tests that still read application source, each with a reason.
+
 ## 8. Owner decisions (2026-12-06)
 
 1. **Nightly tier:** approved. The cases in Tasks 3.2 and 3.3 run nightly instead of on every PR.
