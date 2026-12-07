@@ -35,6 +35,8 @@ import { extractPartialNarration, formatNarrationParagraphs, currentStoryOnlyGen
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
+import { PointOfViewError, resolveJobPointOfView } from "./point-of-view-repository.js";
+import { CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION } from "../../contracts/src/story-prompt.js";
 import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isCastV2ContextProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { continuityReviewTechnicalDiagnosticProjection, generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
 import { generationReviewTechnicalDiagnosticSchema } from "../../contracts/src/generation-review.js";
@@ -144,6 +146,8 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     /** Native v2 supplies the revision-fenced route capture so memory review
      * binds its final commit to the same frozen settings as dispatch. */
     textExecutionRouteBasis?: TextExecutionRouteBasis;
+    /** The turn involves a Point-of-View Character other than the Starting Character, now or earlier. */
+    pointOfViewSwitched?: boolean;
   }>) => Promise<StoryMemoryPolicySnapshot | null>;
   /** Whether a new job freezes the Point-of-View marker (`context_options.pointOfView`). Absent means never. */
   usesPointOfViewContext?: (client: DatabaseClient, scope: Readonly<{ ownerUserId: string; campaignId: string }>) => Promise<boolean>;
@@ -454,6 +458,28 @@ export function createPostgresGenerationCommandRepository(
   const usesPointOfViewContext = async (client: DatabaseClient, scope: Readonly<{ ownerUserId: string; campaignId: string }>) =>
     dependencies.usesPointOfViewContext !== undefined
       && await dependencies.usesPointOfViewContext(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId });
+  /** Decides the Point-of-View Character from the resolved policy, then resolves the policy again when a switch is involved. */
+  const resolvePolicyAndPointOfView = async (
+    client: DatabaseClient,
+    scope: Parameters<NonNullable<PostgresGenerationCommandRepositoryDependencies["resolveStoryMemoryPolicySnapshot"]>>[1],
+    generationPolicy: GenerationPolicySnapshot,
+    turn: Readonly<{ requestedCharacterId?: string | undefined; replacedTurnNumber?: number; baseTurnNumber: number }>
+  ): Promise<{ storyMemoryPolicy: StoryMemoryPolicySnapshot | null; pointOfViewCharacterId: string | null }> => {
+    const resolvePolicy = dependencies.resolveStoryMemoryPolicySnapshot;
+    const storyMemoryPolicy = resolvePolicy ? await resolvePolicy(client, scope) : null;
+    let pointOfViewCharacterId: string | null;
+    try {
+      pointOfViewCharacterId = await resolveJobPointOfView(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, {
+        ...turn, playMode: generationPolicy.playMode === "story_only" ? "story_only" : "game",
+        contextAvailable: storyMemoryPolicy?.castContext === true && storyMemoryPolicy.promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION
+      });
+    } catch (error) {
+      if (error instanceof PointOfViewError) throw new GenerationApplicationError("invalid_state", { reason: error.code });
+      throw error;
+    }
+    return pointOfViewCharacterId === null ? { storyMemoryPolicy, pointOfViewCharacterId }
+      : { storyMemoryPolicy: await resolvePolicy!(client, { ...scope, pointOfViewSwitched: true }), pointOfViewCharacterId };
+  };
   return {
     async enqueueAppend(scope, request) {
       const requestedModel = requestedModelFor(request);
@@ -526,9 +552,8 @@ export function createPostgresGenerationCommandRepository(
         if (legacyPreparedBasis && dependencies.verifyTextExecutionRouteBasis && !await dependencies.verifyTextExecutionRouteBasis(client, {
           ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel, routeBasis: legacyPreparedBasis
         })) throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
-        const storyMemoryPolicy = dependencies.resolveStoryMemoryPolicySnapshot
-          ? await dependencies.resolveStoryMemoryPolicySnapshot(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel, ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }), ...(preparedTextExecution?.routeBasis ? { textExecutionRouteBasis: preparedTextExecution.routeBasis } : {}) })
-          : null;
+        const { storyMemoryPolicy, pointOfViewCharacterId } = await resolvePolicyAndPointOfView(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel, ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }), ...(preparedTextExecution?.routeBasis ? { textExecutionRouteBasis: preparedTextExecution.routeBasis } : {}) }, generationPolicy,
+          { requestedCharacterId: request.pointOfViewCharacterId, baseTurnNumber: campaign.active_turn_number });
         const queuedResponsePolicy = assertQueuedResponsePolicyIdentity(readQueuedResponsePolicyVersioned(await dependencies.resolveQueuedResponsePolicy?.(client, {
           ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel,
           ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }),
@@ -544,7 +569,9 @@ export function createPostgresGenerationCommandRepository(
           operationKind: "append",
           expectedTurnNumber: campaign.active_turn_number + 1,
           ...(storyMemoryPolicy ? {
-            baseIdentityVersion: storyMemoryPolicy.castContext ? "generation-base-v4" as const : "generation-base-v3" as const,
+            baseIdentityVersion: pointOfViewCharacterId !== null ? "generation-base-v5" as const
+              : storyMemoryPolicy.castContext ? "generation-base-v4" as const : "generation-base-v3" as const,
+            ...(pointOfViewCharacterId === null ? {} : { pointOfViewCharacterId }),
             castContextVersion: isCastV2ContextProtocol(storyMemoryPolicy.contextProtocol) ? "cast-context-v2" as const : "cast-context-v1" as const,
             contextProtocol: storyMemoryPolicy.contextProtocol,
             ...(storyMemoryPolicy.castDiscoveryEnabled === undefined ? {} : { castDiscoveryEnabled: storyMemoryPolicy.castDiscoveryEnabled }),
@@ -566,7 +593,7 @@ export function createPostgresGenerationCommandRepository(
           narrationMinWords: storyLength.minWords,
           narrationMaxWords: storyLength.maxWords
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
-          , ...(await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: null } } : {})
+          , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
         };
         await client.query("SAVEPOINT enqueue_generation_insert");
         try {
@@ -702,9 +729,8 @@ export function createPostgresGenerationCommandRepository(
         if (legacyPreparedBasis && dependencies.verifyTextExecutionRouteBasis && !await dependencies.verifyTextExecutionRouteBasis(client, {
           ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel, routeBasis: legacyPreparedBasis
         })) throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
-        const storyMemoryPolicy = dependencies.resolveStoryMemoryPolicySnapshot
-          ? await dependencies.resolveStoryMemoryPolicySnapshot(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel, ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }), ...(preparedTextExecution?.routeBasis ? { textExecutionRouteBasis: preparedTextExecution.routeBasis } : {}) })
-          : null;
+        const { storyMemoryPolicy, pointOfViewCharacterId } = await resolvePolicyAndPointOfView(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel, ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }), ...(preparedTextExecution?.routeBasis ? { textExecutionRouteBasis: preparedTextExecution.routeBasis } : {}) }, generationPolicy,
+          { replacedTurnNumber: campaign.active_turn_number, baseTurnNumber: campaign.active_turn_number - 1 });
         const queuedResponsePolicy = assertQueuedResponsePolicyIdentity(readQueuedResponsePolicyVersioned(await dependencies.resolveQueuedResponsePolicy?.(client, {
           ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, providerProfileId, requestedModel,
           ...(request.context.modelContextWindowTokens === undefined ? {} : { modelContextWindowTokens: request.context.modelContextWindowTokens }),
@@ -750,7 +776,9 @@ export function createPostgresGenerationCommandRepository(
           operationKind: "replace_latest",
           expectedTurnNumber: campaign.active_turn_number,
           ...(storyMemoryPolicy ? {
-            baseIdentityVersion: storyMemoryPolicy.castContext ? "generation-base-v4" as const : "generation-base-v3" as const,
+            baseIdentityVersion: pointOfViewCharacterId !== null ? "generation-base-v5" as const
+              : storyMemoryPolicy.castContext ? "generation-base-v4" as const : "generation-base-v3" as const,
+            ...(pointOfViewCharacterId === null ? {} : { pointOfViewCharacterId }),
             castContextVersion: isCastV2ContextProtocol(storyMemoryPolicy.contextProtocol) ? "cast-context-v2" as const : "cast-context-v1" as const,
             contextProtocol: storyMemoryPolicy.contextProtocol,
             ...(storyMemoryPolicy.castDiscoveryEnabled === undefined ? {} : { castDiscoveryEnabled: storyMemoryPolicy.castDiscoveryEnabled }),
@@ -772,7 +800,7 @@ export function createPostgresGenerationCommandRepository(
           narrationMinWords: storyLength.minWords,
           narrationMaxWords: storyLength.maxWords
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
-          , ...(await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: null } } : {})
+          , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
         };
         await client.query("SAVEPOINT enqueue_replacement_insert");
         try {

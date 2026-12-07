@@ -537,11 +537,13 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
   5. Resolve the response policy, the authority and the prompt snapshot from that final policy, then insert.
 - Only provider and route preparation runs before the lock. It does not depend on the choice, so it does not change.
 
-- [ ] **Step 1: Write the failing integration tests:** `stores today's job for a campaign that never switched`, which compares the whole `context_options`, `generation_base_identity` and `prompt_snapshot` with a fixture recorded from `main`; `freezes v20, V5 and the id for a switch`; `switching back freezes v20 with the Starting Character's id`; `an omitted id uses the default`; `a replacement uses the replaced turn's id and ignores the request's`; `a replacement of a turn whose character was removed is refused`; `a repeated idempotency key returns the first job after an untick`; one test per refusal code through the HTTP route.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the file, `tests/integration/generation-repository.integration.test.ts` and `tests/integration/story-only-generation.integration.test.ts`.**
-- [ ] **Step 5: Commit.** `feat(generation): accept and freeze the chosen point-of-view character`
+- [x] **Step 1: Write the failing integration tests:** `stores today's job for a campaign that never switched`, which compares the whole `context_options`, `generation_base_identity` and `prompt_snapshot` with a fixture recorded from `main`; `freezes v20, V5 and the id for a switch`; `switching back freezes v20 with the Starting Character's id`; `an omitted id uses the default`; `a replacement uses the replaced turn's id and ignores the request's`; `a replacement of a turn whose character was removed is refused`; `a repeated idempotency key returns the first job after an untick`; one test per refusal code through the HTTP route.
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the file, `tests/integration/generation-repository.integration.test.ts` and `tests/integration/story-only-generation.integration.test.ts`.**
+- [x] **Step 5: Commit.** `feat(generation): accept and freeze the chosen point-of-view character`
+
+**As built:** both enqueue paths call `resolveJobPointOfView` in `point-of-view-repository.ts`. It returns the id to freeze, or null for the job as it was before. An unswitched campaign gets its answer without projecting the cast, and a submission never creates cast rows for it.
 
 ### Task 5: The prompt
 
