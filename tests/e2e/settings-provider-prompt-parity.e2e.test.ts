@@ -76,6 +76,7 @@ for (const [width,label] of [[1440,"desktop"],[390,"mobile"]] as const) {
     for (const id of ["Network","TokenType","ContentFilter","SizePreset","Steps","Guidance","Seed","Sampler","Scheduler","PreviewCount","ImageCount","Width","Height","AspectRatio","OutputFormat","Quality","PollIntervalSeconds","MaximumPollIntervalSeconds","GenerationTimeoutSeconds","MaximumAttempts","ModelDiscoveryEnabled"]) {
       await expect(page.locator("#providerSogni"+id)).toBeVisible();
     }
+    await expect(page.locator("#providerSogniWorkerTypeNote")).toContainText("at a higher cost");
     await expect(page.locator("#providerContextTokens")).toBeHidden();
     await page.locator("#providerApiKey").fill("local-fixture-key");
     await page.locator("#providerSogniSteps").fill("14");

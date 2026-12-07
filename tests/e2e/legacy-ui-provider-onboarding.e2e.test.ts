@@ -275,10 +275,15 @@ test("explicit model inventory retry preserves the unsaved provider draft", asyn
   await expect(page.locator("#providerContextTokens")).toHaveValue("49152");
   await expect(page.locator("#providerModelPickerStatus")).not.toContainText("synthetic-retry-secret");
   expect(api.writes).toHaveLength(0);
+  await page.locator("#providerContextTokens").evaluate((input: HTMLInputElement) => { input.value = "100000"; });
+  await page.locator("#providerOutputTokens").evaluate((input: HTMLInputElement) => { input.value = "70000"; });
 
   await page.locator("#refreshProviderModelDialog").click();
   await expect(page.locator("#providerModelPickerStatus")).toContainText("1 model entry found");
+  await expect(page.locator("#providerModelPickerList .provider-model-state")).toHaveText("Active");
   await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/discovered-story");
+  // The model's 65,536-token window has to leave room for the prompt.
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("65023");
   expect(api.getInventoryCalls()).toBe(2);
   expect(requiredItem(api.discoveries, 1)).toMatchObject({ providerRole: "text", baseUrl: "https://draft.example.test/v1", apiKey: "synthetic-retry-secret" });
   expect(api.writes).toHaveLength(0);
@@ -324,6 +329,25 @@ test("opening and saving a provider profile never probes story generation", asyn
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.getInventoryCalls()).toBe(0);
   expect(api.requests.some(({ path }) => /generations|\/turns(?:\/|$)/.test(path))).toBe(false);
+});
+
+test("a new profile gets a free name, and saving an image profile drops a text-only setting", async ({ page }) => {
+  const api = await installProviderApi(page, { providers: [
+    providerFixture({ name: "Local LM Studio" }),
+    providerFixture({ id: imageProfileId, name: "Image profile", providerRole: "image", providerType: "openai_compatible", configuration: { textResponseFormatPolicy: "auto" } })
+  ] });
+  await openNewProvider(page);
+  await expect(page.locator("#providerName")).toHaveValue("Local LM Studio 2");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#providerDialog")).toBeHidden();
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).nth(1).click();
+  await expect(page.locator("#providerName")).toHaveValue("Image profile");
+  await page.locator("#providerName").fill("Renamed image profile");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  const { body } = requiredItem(api.writes, 0);
+  expect(body.name).toBe("Renamed image profile");
+  expect(body.configuration).not.toHaveProperty("textResponseFormatPolicy");
 });
 
 test("text profile setup succeeds while illustration provider is absent", async ({ page }) => {

@@ -36,7 +36,7 @@ async function installCreationApi(page: Page, worldCount = 1) {
     return route.fallback();
   });
   await page.route("**/api/v1/session", route => route.fulfill({ json: {
-    user: { id: "10000000-0000-4000-8000-0000000003e7", displayName: "Fixture Reader", settings: { defaultTurnControlStyle: "flexible_scene" } }
+    user: { id: "10000000-0000-4000-8000-0000000003e7", displayName: "Fixture Reader", settings: { defaultTurnControlStyle: "flexible_action" } }
   } }));
   await page.route("**/api/v1/world-versions/*/playable-characters", async (route: Route) => {
     if (holdNextReadiness) {
@@ -111,7 +111,7 @@ test("dashboard and management use the same creation payload and show the pinned
     title: "Shared campaign title",
     worldVersionId: "10000000-0000-4000-8000-0000000000c8",
     selectedCharacterId: "fixture-observer",
-    turnControlStyle: "flexible_scene"
+    turnControlStyle: "flexible_action"
   });
   expect(api.creates[0]).not.toHaveProperty("startAfterCreate");
 });
@@ -121,15 +121,15 @@ test("advanced settings collapse without losing entered campaign basics", async 
   await openManagementCreation(page);
   await fillCampaignBasics(page);
   await page.locator("#createCampaignAdvanced").locator("summary").click();
-  await page.locator("#newCampaignTurnControlStyle").selectOption("flexible_action");
+  await page.locator("#newCampaignTurnControlStyle").selectOption("flexible_scene");
   await page.locator("#createCampaignAdvanced").locator("summary").click();
   await expect(page.locator("#newCampaignTitle")).toHaveValue("Shared campaign title");
   await expect(page.locator("#newCampaignCharacter")).toHaveValue("fixture-observer");
   await page.locator("#createCampaignAdvanced").locator("summary").click();
-  await expect(page.locator("#newCampaignTurnControlStyle")).toHaveValue("flexible_action");
+  await expect(page.locator("#newCampaignTurnControlStyle")).toHaveValue("flexible_scene");
   await page.getByRole("button", { name: "Create only" }).click();
   await expect(page.locator("#createCampaignDialog")).toBeHidden();
-  expect(api.creates[0]).toMatchObject({ turnControlStyle: "flexible_action" });
+  expect(api.creates[0]).toMatchObject({ turnControlStyle: "flexible_scene" });
 });
 
 test("creating a campaign defaults Character tracking to Track and use in story", async ({ page }) => {
@@ -185,7 +185,7 @@ test("Enter uses the safe Create only default and leaves the user in management"
   await expect(page.locator("#createCampaignDialog")).toBeHidden();
   await expect(page).toHaveURL(`${origin}/nexus/index.html#world-library?worldId=${String(api.fixture.worlds[0]?.id)}`);
   expect(api.creates).toHaveLength(1);
-  expect(api.creates[0]).toMatchObject({ turnControlStyle: "flexible_scene" });
+  expect(api.creates[0]).toMatchObject({ turnControlStyle: "flexible_action" });
 });
 
 test("a failed create preserves the draft for an explicit retry", async ({ page }) => {
@@ -270,7 +270,7 @@ test("late readiness from a closed dialog cannot overwrite a reopened draft", as
   await openDashboardCreation(page);
   await api.waitForReadiness();
   await page.locator("#createCampaignAdvanced").locator("summary").click();
-  await page.locator("#newCampaignTurnControlStyle").selectOption("flexible_action");
+  await page.locator("#newCampaignTurnControlStyle").selectOption("flexible_scene");
   await page.locator("#createCampaignAdvanced").locator("summary").click();
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.locator("#discardChangesDialog")).toBeVisible();

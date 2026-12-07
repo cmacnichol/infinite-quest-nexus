@@ -12,6 +12,8 @@ async function openStory(page: Page, fixture = legacyUiFixture({ turnCount: 5, w
   await page.route("**/story/*", route => route.fulfill({ contentType: "text/html", body: html }));
   await page.goto(`${origin}/story/${fixture.campaignId}`);
   await expect(page.locator("#storySyncStatus")).toHaveText("Story synced");
+  // The page ignores the keyboard and its action buttons while it is busy.
+  await expect(page.locator("#busyPill")).toHaveText("Ready");
   return { fixture, writes, submissions: () => writes.filter(write => write.path.endsWith("/generations")) };
 }
 
@@ -83,6 +85,17 @@ test.describe("segment illustrations", () => {
     ]);
   });
 
+  test("the printable copy includes each turn's image", async ({ page, context }) => {
+    await context.addInitScript(() => { window.print = () => {}; });
+    await openIllustrated(page);
+    await page.locator('[aria-controls="storyExportMenu"]').click();
+    const opening = page.waitForEvent("popup");
+    await page.locator("#btnExportPdf").click();
+    const images = (await opening).locator("section.turn img");
+    await expect(images).toHaveCount(2);
+    for (const turn of [1, 2]) await expect(images.nth(turn - 1)).toHaveAttribute("src", `/ui-test/turn-${turn}-0.png`);
+  });
+
   test("stored images stay hidden while illustrations are off", async ({ page }) => {
     await openIllustrated(page, "off");
     await expect(page.locator(".segment-illustration-card")).toHaveCount(0);
@@ -101,6 +114,25 @@ test("Shift+Enter adds a line and Enter submits the action", async ({ page }) =>
   expect(submissions()).toEqual([]);
   await action.press("Enter");
   await expect.poll(() => submissions().map(write => (write.body as { action: string }).action)).toEqual(["Open the door.\nThen wait."]);
+});
+
+test("Edit State leaves out game data in a Storyteller campaign", async ({ page }) => {
+  const fixture = legacyUiFixture({ turnCount: 2, worldCount: 1, campaignCount: 1 });
+  fixture.syncStatus.campaign = { ...(fixture.syncStatus.campaign as object), turnControlStyle: "flexible_scene" };
+  await openStory(page, fixture);
+  await page.locator("#btnOpenEditState").evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page.locator("#editStateTabOverview")).toBeVisible();
+  await expect(page.locator("#editStateGameDataNote")).toBeVisible();
+  await expect(page.locator("#editStateTabTrackers")).toBeHidden();
+});
+
+test("Current World Setup names the campaign's character", async ({ page }) => {
+  const fixture = legacyUiFixture({ turnCount: 2, worldCount: 1, campaignCount: 1 });
+  fixture.syncStatus.playerConfig = { ...(fixture.syncStatus.playerConfig as object), selectedCharacterName: "Mara Vale" };
+  await openStory(page, fixture);
+  await page.locator("#btnOpenWorldSetup").evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page.locator("#worldSetupDialog")).toBeVisible();
+  await expect(page.locator("#setupCharacter")).toContainText("Mara Vale");
 });
 
 test("Escape closes an open menu", async ({ page }) => {
