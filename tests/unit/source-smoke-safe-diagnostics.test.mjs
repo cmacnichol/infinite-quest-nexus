@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { closedCurrentSourceStage, safeClosedStage } from "./source-smoke-safe-diagnostics.mjs";
-import * as diagnostics from "./source-smoke-safe-diagnostics.mjs";
+import { test } from "vitest";
+import { closedCurrentSourceStage, safeClosedStage } from "../fixtures/authoring/source-smoke-safe-diagnostics.mjs";
+import * as diagnostics from "../fixtures/authoring/source-smoke-safe-diagnostics.mjs";
 
 test("ignores a closed historical generation while its replacement is running", () => {
   const job = {

@@ -1,8 +1,29 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { PlaywrightTestConfig } from "@playwright/test";
+import { describe, expect, it, vi } from "vitest";
 
 const testFiles = (folder: string) => readdirSync(folder, { recursive: true, encoding: "utf8" })
-  .map(file => file.replaceAll("\\", "/")).filter(file => file.endsWith(".test.ts")).sort();
+  .map(file => file.replaceAll("\\", "/")).filter(file => isTest(file)).sort();
+
+/** Every file in the repository that Git tracks or would add. */
+const repositoryFiles = () => execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })
+  .split("\n").filter(file => file && existsSync(file));
+
+/** The names that `pnpm test:unit`, `pnpm test:integration` and Playwright look for, and the folder for tests of real providers. */
+const runsSomewhere = (file: string) => /^tests\/(?:(?:unit|live)\/.+\.test\.m?[jt]s|integration\/.+\.integration\.test\.ts|e2e\/.+\.e2e\.test\.ts)$/u.test(file);
+const isTest = (file: string) => /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(file);
+
+/** Loads a configuration by path. The container build type-checks this file without the Playwright configurations. */
+const playwrightConfig = async (file: string) => (await import(/* @vite-ignore */ pathToFileURL(resolve(file)).href) as { default: PlaywrightTestConfig }).default;
+
+/** Test code that may call `.screenshot(` itself. The scripts in tests/fixtures are run by hand to make pictures. */
+const screenshotCallers = [
+  "tests/e2e/helpers/evidence.ts", // the helper that everything else uses
+  "tests/e2e/legacy-ui-accessibility.e2e.test.ts" // measures text contrast from the pixels
+];
 
 const runsLegacyCode = "Runs functions cut out of the legacy page scripts, which cannot be imported one at a time.";
 const checksPage = "Queries the parsed page for structure and accessibility.";
@@ -50,6 +71,37 @@ function readsApplicationSource(source: string): boolean {
 }
 
 describe("test suite policy", () => {
+  it("keeps every test file where a test command runs it", () => {
+    const tests = repositoryFiles().filter(isTest);
+    expect(tests.length).toBeGreaterThan(0);
+    expect(tests.filter(file => !runsSomewhere(file)), "See the layers in docs/workflows/testing.md.").toEqual([]);
+  });
+
+  it("runs every browser file in one of the two Playwright configurations", async () => {
+    vi.stubEnv("IQ_UI_RUNTIME_BASE_URL", "http://127.0.0.1:1");
+    vi.stubEnv("IQ_UI_TEST_CAMPAIGN_ID", "unused");
+    try {
+      const browserConfig = await playwrightConfig("playwright.config.ts");
+      const runtimeConfig = await playwrightConfig("playwright.story-only-runtime.config.ts");
+      expect(browserConfig.testIgnore).toEqual(runtimeConfig.testMatch);
+      expect(browserConfig.testMatch).toBeUndefined();
+      for (const file of runtimeConfig.testMatch as string[]) expect(existsSync(`tests/e2e/${file}`), file).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("names test files after what they protect", () => {
+    expect(repositoryFiles().filter(file => /^tests\/(?:.*\/)?task-[^/]*\.[cm]?[jt]sx?$/u.test(file)), "Use the feature, not the task number.").toEqual([]);
+  });
+
+  it("takes screenshots only through the evidence helper", () => {
+    const callers = repositoryFiles()
+      .filter(file => /^tests\/(?!fixtures\/).*\.[cm]?[jt]sx?$/u.test(file) && file !== "tests/unit/test-suite-policy.test.ts")
+      .filter(file => /\.screenshot\(/u.test(readFileSync(file, "utf8"))).sort();
+    expect(callers, "Use captureEvidence from tests/e2e/helpers/evidence.ts.").toEqual(screenshotCallers);
+  });
+
   it("lists every unit test that reads application source, with a reason", () => {
     const readers = testFiles("tests/unit")
       .filter(file => file !== "test-suite-policy.test.ts" && readsApplicationSource(readFileSync(`tests/unit/${file}`, "utf8")));

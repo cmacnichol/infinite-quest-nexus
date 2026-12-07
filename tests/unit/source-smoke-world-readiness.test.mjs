@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 
-import { sourceWorldReady } from "./source-smoke-world-readiness.mjs";
+import { sourceWorldReady } from "../fixtures/authoring/source-smoke-world-readiness.mjs";
 
 const selectedFactId = "source-fact:1a5fe9c7-320e-4b77-95bc-b1cbcd65002f:892b68e877972fc4f3e673713c02e1828b7f010f244e931421a5d756b56c3346";
 const synthesis = { id: "synthesis", key: "source:synthesis", generation: 1, status: "validated" };
