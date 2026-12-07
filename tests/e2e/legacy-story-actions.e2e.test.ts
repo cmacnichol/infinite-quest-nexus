@@ -135,13 +135,18 @@ test("Current World Setup names the campaign's character", async ({ page }) => {
   await expect(page.locator("#setupCharacter")).toContainText("Mara Vale");
 });
 
-test("Escape closes an open menu", async ({ page }) => {
+test("Escape or a click elsewhere closes an open menu", async ({ page }) => {
   await openStory(page);
   const trigger = page.locator('[aria-controls="storyExportMenu"]');
   await trigger.click();
   await expect(page.locator("#storyExportMenu")).toBeVisible();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("Escape");
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#storyExportMenu")).toBeHidden();
+  await trigger.click();
+  await expect(page.locator("#storyExportMenu")).toBeVisible();
+  await page.mouse.click(5, 600);
   await expect(page.locator("#storyExportMenu")).toBeHidden();
 });
 

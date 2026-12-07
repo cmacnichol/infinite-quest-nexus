@@ -402,6 +402,7 @@ test("clicking elsewhere closes the Setup menu", async ({ page }) => {
   await openImports(page);
   await page.locator("#navSetup").click();
   await expect(page.locator("#nexusSetupMenu")).toBeVisible();
+  await expect(page.locator("#navSetup")).toHaveAttribute("aria-expanded", "true");
   await page.mouse.click(5, 600);
   await expect(page.locator("#nexusSetupMenu")).toBeHidden();
   await expect(page.locator("#navSetup")).toHaveAttribute("aria-expanded", "false");
