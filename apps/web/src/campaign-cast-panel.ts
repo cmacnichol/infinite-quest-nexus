@@ -10,7 +10,7 @@ import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
 import { CHARACTER_MATCHING_UPGRADE_NOTICE, EDITING_OFF_REASON, castNarratorNotice, characterMatchingLabel, matchingSettingView, trackingSettingView, presetFields, SUPPORTING_FIELDS } from "@infinite-quest/client-core";
 import { renderCastReview } from "./cast-review-queue.js";
 import { createReviewSource } from "./character-review-source.js";
-import { isGenerationConflict, isReviewConflict, renderReviewGroups, type ReviewChoices, type ReviewOutcome } from "./character-editor/review-groups-view.js";
+import { choiceKey, isGenerationConflict, isReviewConflict, renderReviewGroups, type ReviewChoices, type ReviewOutcome } from "./character-editor/review-groups-view.js";
 import { matchUndoMessage, renderMatchFeed } from "./character-editor/match-feed-view.js";
 import { renderReviewCreateForm } from "./character-editor/review-create-form.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
@@ -399,6 +399,7 @@ export function createLegacyCastPanel(options: {
       }
       fence = result.fence; stale = result.stopped;
       if (!result.character) throw new Error(result.stopped ? GENERATION_LOCK : `${result.note} You can dismiss it, or add the character yourself.`);
+      reviewChoices.delete(choiceKey(initial));
       const { id, name: created } = result.character, notes = [result.note, result.stopped ? "Some passages are still in review." : null];
       if (name !== initial.names[0]!.trim() && name !== created) {
         try { await rename(id, name); } catch { notes.unshift(`The character was created as “${created}”. The new name was not saved.`); }

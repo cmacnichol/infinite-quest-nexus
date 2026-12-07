@@ -20,7 +20,7 @@ const QUOTES_SHOWN = 3;
 export const RULE_MAY_BE_SAVED = "A phrase may have been added to the campaign's \"Not characters\" list.";
 const sentences = (...parts: (string | null | false | undefined)[]) => parts.filter(Boolean).join(" ");
 /** A choice belongs to the suggestion and the passages it was made for. With others the key differs, and the choice is not used. */
-const choiceKey = ({ suggested, targetIds, items }: ReviewGroup) => JSON.stringify([suggested, targetIds, items.map(({ id, source }) => [id, source.turnId, source.narrationRevision, source.sourceHash])]);
+export const choiceKey = ({ suggested, targetIds, items }: ReviewGroup) => JSON.stringify([suggested, targetIds, items.map(({ id, source }) => [id, source.turnId, source.narrationRevision, source.sourceHash])]);
 const quoted = (group: ReviewGroup) => group.names.map(name => `“${name}”`).join(", ");
 export const isReviewConflict = (error: unknown) => (error as { statusCode?: number } | null)?.statusCode === 409;
 export const isGenerationConflict = (error: unknown) => (error as { domainCode?: string | null } | null)?.domainCode === "cast_generation_active";
@@ -68,6 +68,8 @@ export function renderReviewGroups(host: HTMLElement, options: ReviewGroupsOptio
     try {
       const result = await answerReviewGroup(context, group, answer, fence);
       if (result.stopped) return { message: sentences(GENERATION_LOCK_REASON, result.note, Boolean(result.undo?.rules.length) && RULE_MAY_BE_SAVED), undo: result.undo, fence: result.fence, next: here };
+      // Once saved, the choice is used up. An Undo brings the card back with its suggestion.
+      choices.delete(choiceKey(group));
       const name = answer.kind === "same_as" ? people.find(person => person.id === answer.characterId)?.name ?? "" : "";
       return { message: reviewAnswerMessage(group, answer, result, name), undo: result.undo, fence: result.fence, next: groups[groups.indexOf(group) + 1]?.items[0]!.id ?? null };
     } catch (error) {

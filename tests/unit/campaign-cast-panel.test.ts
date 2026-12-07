@@ -1298,6 +1298,29 @@ describe("needs attention", () => {
     view.panel.requestClose();
   });
 
+  it.each([["Accept", "same_as"], ["Dismiss", "same_as"], ["Accept", null], ["Dismiss", null]] as const)("after %s and Undo, a changed card shows its suggestion again (%s)", async (how, suggested) => {
+    const view = await attention(reviewServer([identity("Mara", suggested ? same(MARA) : unsure)]));
+    const checked = () => [...view.group("Mara").querySelectorAll<HTMLInputElement>('input[type="radio"]')].filter(entry => entry.checked).map(entry => entry.value);
+    view.group("Mara").querySelector('input[value="not_a_character"]')!.dispatchEvent(new view.window.Event("change")); expect(checked()).toEqual(["not_a_character"]);
+    view.answer("Mara", how); await vi.waitFor(() => expect(view.dialog.textContent).toContain("No identity questions."));
+    view.click("Undo"); await vi.waitFor(() => { expect(view.status()).toBe("Undone. It is back in review."); expect(view.cards()).toHaveLength(1); });
+    expect(checked()).toEqual(suggested ? [suggested] : []);
+    view.panel.requestClose();
+  });
+
+  it("a created character's choice is dropped, also when its passage comes back to review", async () => {
+    const orla = identity("Orla", unsure), server = reviewServer([orla]), view = await attention(server), read = server.candidates.getMockImplementation()!;
+    view.group("Orla").querySelector('input[value="new_character"]')!.dispatchEvent(new view.window.Event("change"));
+    view.answer("Orla", "Accept"); view.click("Back to review"); await vi.waitFor(() => expect(view.cards()).toHaveLength(1));
+    // Nothing was created yet, so the choice is still there.
+    expect(view.group("Orla").querySelector<HTMLInputElement>('input[value="new_character"]')!.checked).toBe(true);
+    view.answer("Orla", "Accept"); view.create(); await vi.waitFor(() => expect(view.dialog.querySelector(".character-page h1")?.textContent).toBe("Orla"));
+    server.candidates.mockImplementation(async () => ({ ...await read(), candidates: [{ ...orla, reviewRevision: 0 }] }));
+    view.click("Back to review"); await vi.waitFor(() => expect(view.cards()).toHaveLength(1));
+    expect(view.group("Orla").querySelector<HTMLInputElement>('input[value="new_character"]')!.checked).toBe(false);
+    view.panel.requestClose();
+  });
+
   it("New character opens a form with the story's details; the new page leads back to review", async () => {
     const server = reviewServer([identity("Orla", fresh, [{ field: "story.role", value: "gatekeeper", mode: "fact", quote: "Orla keeps the gate." }])]), view = await attention(server);
     view.answer("Orla", "Accept");
