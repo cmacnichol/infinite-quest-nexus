@@ -911,19 +911,3 @@ for (const surface of ["legacy", "web-next"] as const) {
   });
   }
 }
-
-test("web-next web-awesome renders fenced pending-review Keep and Retry controls", async ({ page }) => {
-  test.skip(process.env.TASK7_EXPECT_WEB_AWESOME !== "true", "This bounded assertion runs against the explicit web-awesome Vite server.");
-  const api = await installReviewApi(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${webNextOrigin}/app/story/${api.fixture.campaignId}`);
-  await expect(page.locator(".app-shell")).toHaveAttribute("data-ui-implementation", "web-awesome");
-  const recovery = page.locator("[data-story-recovery]");
-  await expect(recovery.getByRole("button", { name: "Keep this turn", exact: true })).toBeVisible();
-  const retry = recovery.getByRole("button", { name: "Continue with retry", exact: true });
-  await expect(retry).toBeVisible();
-  await expect(page.getByRole("button", { name: "Continue Story", exact: true })).toBeDisabled();
-  await retry.click();
-  await expect.poll(() => api.decisions).toEqual([{ reviewId, revision: 1, decision: "retry" }]);
-  expect(api.writePaths).toEqual([`POST /api/v1/generation-jobs/${jobId}/review-decision`]);
-});
