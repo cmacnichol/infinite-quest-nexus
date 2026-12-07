@@ -6,7 +6,7 @@ import { mockAuthoringSession } from "./helpers/authoring-session.js";
 
 test.beforeEach(mockAuthoringSession);
 
-const base = "http://127.0.0.1:43174";
+const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 type StorySourceJob = Extract<AuthoringJobView, { kind: "story_source" }>;
 type SourceJob = StorySourceJob & { source: NonNullable<StorySourceJob["source"]> };
 

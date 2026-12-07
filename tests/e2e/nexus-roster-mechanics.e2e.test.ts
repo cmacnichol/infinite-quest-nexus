@@ -39,7 +39,7 @@ test("invalid retained mechanics remain reachable after switching to Supporting"
 for (const width of [1440, 390]) test(`roster and mechanics controls expose usable Task5 presentation at ${width}`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await page.route("**/api/v1/**", route => route.fulfill({ json: new URL(route.request().url()).pathname.endsWith("/worlds") ? { worlds: [] } : { campaigns: [], providers: [] } }));
-  await page.goto("http://127.0.0.1:43173/nexus/index.html#world-library");
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click(); await page.locator("#worldTitle").fill("Roster");
   await page.locator('[data-world-author-step="character"]').click();
   await expect(page.getByRole("searchbox", { name: "Search characters" })).toBeVisible();
@@ -86,7 +86,7 @@ for (const count of [4, 1000]) test(`authored roster identities, filters and cap
   content.playableCharacters = Array.from({ length: count }, (_, index) => ({ id: `person-${index}`, name: "Same", campaignUse: ["playable", "supporting", "both"][index % 3], characterText: "", profile: { identity: { aliases: [index === 1 ? "Watcher" : "Other"] }, story: { role: "Guide", personality: summary } }, rpgStats: [], defaultTriggers: [], source: {} }));
   const api = await installLegacyUiFixture(page, fixture);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("http://127.0.0.1:43173/nexus/index.html#world-library");
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}/nexus/index.html#world-library`);
   await page.locator(`#worldManagementCarousel [data-world-id="${fixture.worldId}"]`).click();
   await page.locator("#editWorldDraft").click(); await page.locator('[data-world-author-step="character"]').click();
   const rows = page.locator(".character-roster-row");
@@ -117,7 +117,7 @@ test("mechanics Undo restores imported extension and position and next removal r
   const trackers = [{ id: "t1", label: "Oil", initialValue: "First\nSecond", updateRules: "At dusk\nAt dawn", extra: "kept" }];
   content.playableCharacters = [{ id: "mechanic-owner", name: "Mira", characterText: "Guide", campaignUse: "both", rpgStats: stats, defaultTriggers: trackers, source: { imported: true } }];
   const api = await installLegacyUiFixture(page, fixture);
-  await page.goto("http://127.0.0.1:43173/nexus/index.html#world-library");
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}/nexus/index.html#world-library`);
   await page.locator(`#worldManagementCarousel [data-world-id="${fixture.worldId}"]`).click(); await page.locator("#editWorldDraft").click();
   await page.locator('[data-world-author-step="character"]').click();
   // Mira is Both, so she has a card in Can start as and in Starts in the story.
@@ -144,7 +144,7 @@ for (const [list, trigger, preset] of [
 ] as const) test(`a blank character added from ${list} saves with that list's preset`, async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 0, worldCount: 1, campaignCount: 0 });
   const api = await installLegacyUiFixture(page, fixture);
-  await page.goto("http://127.0.0.1:43173/nexus/index.html#world-library");
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}/nexus/index.html#world-library`);
   await page.locator(`#worldManagementCarousel [data-world-id="${fixture.worldId}"]`).click(); await page.locator("#editWorldDraft").click();
   await page.locator('[data-world-author-step="character"]').click();
   if (list === "availableToStory") await page.locator('[data-roster-list="availableToStory"] > summary').click();

@@ -8,9 +8,76 @@ on:
 permissions:
   contents: read
 
+# A new push replaces the previous run of the same pull request. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Detect documentation-only pull requests
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # HEAD is the pull request's merge commit, so HEAD^1 is its base. Any doubt runs every job.
+          code=true
+          if [[ "$EVENT_NAME" == "pull_request" ]] &&
+            files="$(git diff --name-only --no-renames HEAD^1 HEAD)" &&
+            [[ -n "$files" ]] &&
+            ! grep -qvE '^docs/|^[^/]+\.md$' <<<"$files"; then
+            code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  # Unit tests read some documentation files, so this job always runs.
+  static-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Reject story exports and sensitive data
+        run: pnpm check:data
+
+      - name: Type check
+        run: pnpm check
+
+      - name: Test unit suite
+        run: pnpm test:unit
+
+  integration:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -30,21 +97,82 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Reject story exports and sensitive data
-        run: pnpm check:data
-
-      - name: Type check
-        run: pnpm check
-
-      - name: Test unit suite
-        run: pnpm test:unit
+      # The served-runtime integration test loads both built web clients.
+      - name: Build web clients
+        run: pnpm build:web:legacy && pnpm build:web:next
 
       - name: Test PostgreSQL integration suite
-        timeout-minutes: 30
-        run: pnpm test:integration
+        run: pnpm test:integration --shard=${{ matrix.shard }}/4
+
+      - name: Upload integration timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-timings-${{ matrix.shard }}
+          path: test-results/integration-timings.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  browser:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
 
       - name: Run browser tests
-        run: pnpm test:e2e
+        run: pnpm test:e2e --shard=${{ matrix.shard }}/4
+
+      - name: Upload failure traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-traces-${{ matrix.shard }}
+          path: test-results/**/trace.zip
+          if-no-files-found: ignore
+          retention-days: 7
+
+  package:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Build application
         run: pnpm build
@@ -66,3 +194,21 @@ jobs:
           docker run --rm --entrypoint sh infinitequest-nexus:ci -c
           'test -f /app/apps/web/dist/index.html &&
           test -f /app/apps/web-next/dist/index.html'
+
+  # The one check to require on main. Only a documentation-only pull request may skip jobs.
+  ci-passed:
+    needs: [changes, static-unit, integration, browser, package]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
+          jq -e --arg code "$CODE" 'to_entries | all(
+            .value.result == "success" or
+            ($code == "false" and .value.result == "skipped" and (.key | IN("integration", "browser", "package")))
+          )' <<<"$RESULTS" >/dev/null

@@ -15,7 +15,7 @@ test("world creation retains its prompt and renders a safe authoring error", asy
         issues: [{ path: "world.premise", code: "missing", message: "World premise is required." }], correlationId: "fixture-correlation" }
     })
   }));
-  await page.goto("http://127.0.0.1:43174/app/worlds/new");
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/worlds/new`);
   await page.locator('[name="creationMethod"][value="ai"]').check();
   await page.locator('[data-concept-prompt="compact"]').fill("Keep this world concept");
   await page.getByRole("button", { name: "Generate world draft" }).click();
@@ -50,7 +50,7 @@ test("character workspace retains its prompt and renders a safe provider recover
   await page.route("**/api/v1/worlds/generate-progress?*", (route) => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify({ status: "processing", phase: "generating", progressPercent: 10, message: "Generating" })
   }));
-  await page.goto("http://127.0.0.1:43174/app/characters/opaque-key");
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/characters/opaque-key`);
   await page.locator('[name="characterMethod"][value="ai"]').check();
   await page.locator('[data-character-prompt="compact"]').fill("Keep this character concept");
   await expect(page.getByRole("button", { name: "Generate character" })).toBeEnabled();

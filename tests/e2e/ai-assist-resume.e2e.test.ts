@@ -5,7 +5,7 @@ import { mockAuthoringSession } from "./helpers/authoring-session.js";
 
 test.beforeEach(mockAuthoringSession);
 
-const base = "http://127.0.0.1:43174";
+const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 const character = (id = "hero", name = "Ilyra") => ({ id, name, characterText: "A patient guide through reflected starlight.", profile: characterProfileSchema.parse({ story: { role: "Guide", personality: "Patient" } }), campaignUse: "playable" as const, startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} });
 const content = (title = "Glass Atlas") => ({ schemaVersion: 5, world: { title, genre: "Fantasy", tone: "Hopeful", premise: "Follow a migrating star.", backgroundStory: "An ancient observatory.", firstAction: "Open the observatory.", rules: "Reflections remember." }, playableCharacters: [character("companion", "Companion")], entities: [], relationships: [], rpgStats: [], defaultTriggers: [], eventTriggers: [], assets: [], defaults: {}, preservedLore: "A promise" });
 const worldJob = (): AuthoringJobView => ({ id: "world-job", revision: 1, kind: "world_concept", status: "recoverable", target: { kind: "new_world" }, request: { kind: "world_concept", idempotencyKey: "world-request", target: { kind: "new_world" }, prompt: "A city under glass" }, stages: [{ id: "outline-stage", key: "world", status: "validated", generation: 0, attemptCount: 1 }, { id: "failed-child", key: "character:hero", status: "recoverable", generation: 0, attemptCount: 1 }], expiresAt: "2026-09-13T00:00:00.000Z", incomplete: true, canApply: false, result: content() });

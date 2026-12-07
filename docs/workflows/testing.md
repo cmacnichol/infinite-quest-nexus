@@ -22,6 +22,31 @@ Review the tests associated with each changed file and update coverage when beha
 
 The root package scripts provide `pnpm test:unit`, `pnpm test:integration` (the isolated integration runner), and `pnpm test` (both). Select relevant focused tests during development; before submission, complete the applicable documented checks, including type/build checks when affected. Consult `package.json` for current script definitions and the applicable runbook for environment prerequisites.
 
+### CI jobs
+
+`.github/workflows/ci.yml` runs these jobs in parallel:
+
+- `static-unit`: data check, type check, and unit suite. It always runs.
+- `integration`: four shards. Each has its own PostgreSQL.
+- `browser`: four Playwright shards.
+- `package`: application build, Compose and Swarm validation, and container image.
+- `ci-passed`: passes only when every other job passed. Require this check on `main`.
+
+A pull request that changes only `docs/` and root Markdown files skips `integration`, `browser`, and `package`. A new push cancels the previous run of the same pull request.
+
+To reproduce one shard locally:
+
+```sh
+pnpm build:web:legacy
+pnpm build:web:next
+pnpm test:integration --shard=2/4
+pnpm test:e2e --shard=2/4
+```
+
+The integration runner continues after a failed file and lists every failure at the end. It sets `LOG_LEVEL=warn` unless you set another level. `tests/integration/timings.json` balances the shards. A new file needs no entry. When the slowest shard runs more than 25% longer than the fastest, download the `integration-timings-*` artifacts and pass each JSON file to `node scripts/merge-integration-timings.mjs`.
+
+Browser tests run in parallel within a file, so each test must set up its own state and must not depend on test order.
+
 If this checkout contains nested worktrees, the root unit script can discover their tests. Use this explicit exclusion until test discovery is constrained in code:
 
 ```sh
