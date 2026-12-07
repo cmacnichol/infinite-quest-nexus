@@ -83,7 +83,16 @@ export function selectWorldFictionReferences(input: WorldFictionSelectionInput):
     !entity.aliases.some((alias) => (byTerm.get(normalizeEntityTerm(alias))?.length ?? 0) > 1 && new RegExp(`(?<![\\p{L}\\p{N}_])${normalizeEntityTerm(alias).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{L}\\p{N}_])`, "u").test(normalizedSeed))
     && [...terms(`${entity.name} ${Object.values(entity.fiction).join(" ")}`)].some((term) => seedTerms.has(term))
   ));
-  const selectedEntities = relevantEntities.sort((left, right) => left.value.rank - right.value.rank || left.value.sourcePath.localeCompare(right.value.sourcePath)).slice(0, ENTITY_LIMIT).map((item) => item.value);
+  // Unnamed entries are ordered by the rarity of the words they share with the scene. Eligibility is unchanged.
+  const entityTerms = new Map(entities.map((entity) => [entity.identity, terms(`${entity.name} ${Object.values(entity.fiction).join(" ")}`)]));
+  const documentFrequency = new Map<string, number>();
+  for (const values of entityTerms.values()) for (const term of values) if (seedTerms.has(term)) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+  const score = new Map(relevantEntities.map(({ entity }) => [entity.identity, [...entityTerms.get(entity.identity)!]
+    .reduce((sum, term) => sum + (seedTerms.has(term) ? Math.log(entities.length / documentFrequency.get(term)!) : 0), 0)]));
+  const order = new Map(entities.map((entity, index) => [entity.identity, index]));
+  const selectedEntities = relevantEntities.sort((left, right) => left.value.rank - right.value.rank
+    || (left.value.rank === 0 ? 0 : score.get(right.entity.identity)! - score.get(left.entity.identity)!)
+    || order.get(left.entity.identity)! - order.get(right.entity.identity)!).slice(0, ENTITY_LIMIT).map((item) => item.value);
   omissions.entityCapCount = Math.max(0, relevantEntities.length - selectedEntities.length);
   const selectedRelationships = relationships.sort((left, right) => left.sourcePath.localeCompare(right.sourcePath)).slice(0, RELATIONSHIP_LIMIT);
   omissions.relationshipCapCount = Math.max(0, relationships.length - selectedRelationships.length);
