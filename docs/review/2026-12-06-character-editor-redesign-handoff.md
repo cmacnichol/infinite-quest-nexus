@@ -2,7 +2,7 @@
 
 This document lets a new agent continue the character editor redesign without the earlier conversation. The [redesign spec](../superpowers/specs/2026-12-02-character-editor-redesign-design.md) is the authority. This page says where the work stands, what to do next and what was learned that the spec does not say.
 
-Baseline: `main` at `1c17a47a`, the merge of [PR 239](https://github.com/cmacnichol/infinite-quest-nexus/pull/239).
+Baseline: `main` at `1c17a47a`, the merge of [PR 239](https://github.com/cmacnichol/infinite-quest-nexus/pull/239), plus the follow-ups in PRs 240 and 242. This version of the page was merged with PR 242.
 
 ## Status
 
@@ -19,6 +19,8 @@ Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8 is next and
 | Phase 6: Characters workspace in web-next | Merged | [237](https://github.com/cmacnichol/infinite-quest-nexus/pull/237) |
 | Phase 7a: confident matching, server | Merged | [238](https://github.com/cmacnichol/infinite-quest-nexus/pull/238) |
 | Phase 7b: matching and review screens | Merged | [239](https://github.com/cmacnichol/infinite-quest-nexus/pull/239) |
+| Player guide for the current character editor | Merged | [240](https://github.com/cmacnichol/infinite-quest-nexus/pull/240) |
+| Two misleading messages in the Characters panel | Merged with this page | [242](https://github.com/cmacnichol/infinite-quest-nexus/pull/242) |
 | Phase 8: point-of-view selector and generation | **Next, not planned** | |
 | Phase 9: Starting Character profile moves into the cast journal | Not started | |
 | Phase 10: Flesh out, photos, Auto toggles, status behaviour | Waits for tracking R2 to R4, which have no plans yet | |
@@ -33,14 +35,14 @@ Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8 is next and
 
 ## Open right now
 
-1. **CI on `main`** for `1c17a47a`, as above.
-2. **Player guide update.** [PR 240](https://github.com/cmacnichol/infinite-quest-nexus/pull/240) is open from the branch `docs/player-guide-character-editor`, and a separate session looks after it. It rewrites the paragraphs of [Characters and stats](../player-guide/characters-and-stats.md) that still describe the previous editor. Do not edit that file until the PR is merged.
+1. **CI on `main`** for `1c17a47a`, as above, and for the latest commit.
+2. **The fixes in PR 242 have not been tried in the running app.** Integration and browser tests were not run locally for them either. They cover adding a character with a removed character's name, and applying a story draft with nothing ticked.
 3. **[PR 214](https://github.com/cmacnichol/infinite-quest-nexus/pull/214), open since November.** It stops the evidence check from treating "as if" as a conditional. Phase 7b met the same check from the other side: the server permanently refuses (422) a review item whose paragraph contains the word "if" (`prospective` in `packages/domain/src/campaign-cast-discovery.ts`). *Accept all suggestions* now skips that item with a note, so it no longer blocks a run, but the item still cannot be attached. PR 214 fixes the "as if" case. It predates Phase 7a, which changed the same file, so it needs a merge with `main` and a fresh review.
 
 ## Next steps, in order
 
 1. Confirm that CI on `main` is green. Fix it before anything else if it is not.
-2. The user deploys 7a and 7b together outside production and tries the screens on a real campaign. No automated test runs the browser, server and database together, so this is the first end-to-end check. Watch for wrong automatic matches.
+2. The user deploys 7a and 7b together outside production and tries the screens on a real campaign. No automated test runs the browser, server and database together, so this is the first end-to-end check. Watch for wrong automatic matches, and try the two cases from PR 242.
 3. Decide on PR 214.
 4. Plan Phase 8 (below). Split it like Phase 7: 8a server and generation, 8b the selector in Nexus, the Story page and web-next.
 5. Then Phase 9, and the tracking R2 to R4 plans that Phase 10 waits for.
