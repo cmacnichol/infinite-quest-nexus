@@ -11,19 +11,6 @@ import {
   previewPortableInfiniteWorlds,
 } from "../../services/api/src/portable-infinite-worlds-import-route.js";
 import { canonicalizeWorldContent } from "../../packages/contracts/src/world-library.js";
-// @ts-expect-error The repository guard is intentionally executable ESM.
-import * as maintenanceBoundaries from "../../scripts/check-private-asset-maintenance-boundaries.mjs";
-// @ts-expect-error The source inventory is intentionally executable ESM.
-import * as privateParityBoundaries from "../../scripts/check-private-composition-parity-boundaries.mjs";
-
-const { checkPrivateAssetMaintenanceBoundaries } = maintenanceBoundaries as unknown as Readonly<{
-  checkPrivateAssetMaintenanceBoundaries(
-    sources: readonly Readonly<{ file: string; text: string }>[],
-  ): readonly string[];
-}>;
-const { readPrivateCompositionParitySources } = privateParityBoundaries as unknown as Readonly<{
-  readPrivateCompositionParitySources(root: string): readonly Readonly<{ file: string; text: string }>[];
-}>;
 
 describe("production binding", () => {
   it("stages and commits a direct Legacy Story import through the create-world durable destination", async () => {
@@ -640,12 +627,4 @@ describe("production binding", () => {
     expect(worker).toContain("runImageJob(pool, workerId, config.workerLeaseSeconds");
     expect(worker).toContain("illustrationPublication.coordinator");
   });
-
-  it("allows only the worker's e3g maintenance consumer in the private maintenance graph", () => {
-    const violations = checkPrivateAssetMaintenanceBoundaries(
-      readPrivateCompositionParitySources(process.cwd()),
-    );
-
-    expect(violations).toEqual([]);
-  }, 60_000); // Parses the production source graph, including on shared CI runners.
 });

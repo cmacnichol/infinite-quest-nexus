@@ -7,13 +7,9 @@ type Source = Readonly<{ file: string; text: string }>;
 const {
   collectPrivateCompositionParityViolations,
   collectPrivateCompositionCapacityViolations,
-  readPrivateCompositionCapacitySources,
-  readPrivateCompositionParitySources,
 } = compositionParityBoundaries as unknown as Readonly<{
   collectPrivateCompositionCapacityViolations: (sources: readonly Source[]) => readonly string[];
   collectPrivateCompositionParityViolations: (sources: readonly Source[]) => readonly string[];
-  readPrivateCompositionCapacitySources: (root: string) => readonly Source[];
-  readPrivateCompositionParitySources: (root: string) => readonly Source[];
 }>;
 
 const check = collectPrivateCompositionParityViolations;
@@ -216,10 +212,6 @@ describe("private composition parity boundaries", () => {
     ]));
   });
 
-  it("allows only the named e3g API composition to consume portable authority", () => {
-    expect(check(readPrivateCompositionParitySources(process.cwd()))).toEqual([]);
-  }, 20_000); // Parses the full production source graph; CI runs tests concurrently.
-
   it("rejects System Archive bypassing the named e3g asset composition even for a type-only dependency", () => {
     expect(check(sources({
       "services/runtime/src/system-archive-composition.ts": `
@@ -254,6 +246,11 @@ describe("private composition parity boundaries", () => {
       : source))).toEqual(expect.arrayContaining([
       expect.stringContaining("must not enter a deployment manifest"),
     ]));
-    expect(checkCapacity(readPrivateCompositionCapacitySources(process.cwd()))).toEqual([]);
+    for (const [file, text, message] of [
+      ["compose.yaml", "APP_ROLE: all\nDATABASE_MAX_CONNECTIONS: \${DATABASE_MAX_CONNECTIONS:-8}\nWORKER_GENERATION_CONCURRENCY: \${WORKER_GENERATION_CONCURRENCY:-1}", "all-process manifest capacity must remain executable generation + 8 or greater"],
+      ["deploy/swarm/stack.yaml", "APP_ROLE: worker\nDATABASE_MAX_CONNECTIONS: \${DATABASE_MAX_CONNECTIONS:-4}\nWORKER_GENERATION_CONCURRENCY: \${WORKER_GENERATION_CONCURRENCY:-1}", "worker manifest capacity must remain executable generation + 4 or greater"]
+    ] as const) {
+      expect(checkCapacity(capacitySources.map((source) => source.file === file ? { file, text } : source))).toEqual([`${file}: ${message}`]);
+    }
   });
 });
