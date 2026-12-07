@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyCastBoundaryChange, copyCampaignCast, copyTurnPovCharacters } from "../../packages/database/src/campaign-cast-lifecycle.js";
 import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
-import { assertPointOfViewCharacter, hasSwitchedPointOfView, readLedTurnIds, readPointOfViewHistory, resolvePointOfViewDefault,
+import { assertPointOfViewCharacter, hasSwitchedPointOfView, readLedTurnIds, readPointOfViewContext, resolvePointOfViewDefault,
   type PointOfViewCheck } from "../../packages/database/src/point-of-view-repository.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { sha256 } from "../../packages/domain/src/text.js";
@@ -73,7 +73,8 @@ integration("who a turn belongs to", () => {
       default: (throughTurn = turnIds.length, contextAvailable = true) => withTransaction(pool, (client) => resolvePointOfViewDefault(client, scope, { throughTurn, contextAvailable })),
       check: (characterId: string, check: PointOfViewCheck = "submission", options: { playMode?: "game" | "story_only"; contextAvailable?: boolean; baseTurnNumber?: number; skipEligibility?: boolean } = {}) =>
         withTransaction(pool, (client) => assertPointOfViewCharacter(client, scope, { characterId, check, playMode: "story_only", contextAvailable: true, ...options })),
-      history: (throughTurn = turnIds.length) => withTransaction(pool, (client) => readPointOfViewHistory(client, scope, throughTurn)),
+      context: (characterId: string, baseTurnNumber = turnIds.length) => withTransaction(pool, (client) => readPointOfViewContext(client, scope, { characterId, baseTurnNumber })),
+      history: async (baseTurnNumber = turnIds.length) => (await withTransaction(pool, (client) => readPointOfViewContext(client, scope, { characterId: alden, baseTurnNumber }))).history,
       switched: (throughTurn = turnIds.length) => withTransaction(pool, (client) => hasSwitchedPointOfView(client, scope, throughTurn)),
       led: (characterIds: string[], throughTurn = turnIds.length) => withTransaction(pool, (client) => readLedTurnIds(client, scope, { characterIds, throughTurn }))
     };
@@ -200,6 +201,17 @@ integration("who a turn belongs to", () => {
     expect(await f.history(0)).toEqual({ ...before, runs: [] });
   });
 
+  it("reports a switch against the base turn and the last three leaders, newest first", async () => {
+    const f = await fixture(), mara = await f.create("Mara"), marin = await f.create("Marin");
+    expect(await f.context(f.alden, 0)).toMatchObject({ switch: null, recentLeaderIds: [] });
+    expect(await f.context(mara, 0)).toMatchObject({ switch: { name: "Mara" } });
+    for (const leader of [null, mara, marin, f.alden]) await f.turn(leader);
+    expect(await f.context(f.alden)).toMatchObject({ switch: null, recentLeaderIds: [f.alden, marin, mara] });
+    expect(await f.context(mara, 3)).toMatchObject({ switch: { name: "Mara" }, recentLeaderIds: [marin, mara, f.alden] });
+    await f.merge(mara, marin);
+    expect(await f.context(marin, 2)).toMatchObject({ switch: null, recentLeaderIds: [marin, f.alden] });
+  });
+
   it("keeps the 24 latest runs and reduces older ones to names", async () => {
     const f = await fixture(), mara = await f.create("Mara");
     for (let index = 0; index < 27; index++) await f.turn(index % 2 ? mara : f.alden);
@@ -219,7 +231,7 @@ integration("who a turn belongs to", () => {
       const { characterIds } = await copyCampaignCast(client, f.scope, branch, 2, copies);
       await copyTurnPovCharacters(client, f.scope, branch, copies, characterIds);
     });
-    expect((await withTransaction(pool, (client) => readPointOfViewHistory(client, branch, 2))).runs)
+    expect((await withTransaction(pool, (client) => readPointOfViewContext(client, branch, { characterId: randomUUID(), baseTurnNumber: 2 }))).history.runs)
       .toEqual([{ name: "Alden", fromTurn: 1, toTurn: 1 }, { name: "Mara", fromTurn: 2, toTurn: 2 }]);
   });
 

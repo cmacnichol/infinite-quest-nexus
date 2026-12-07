@@ -66,6 +66,13 @@ Game trackers are inactive for this turn. Return tracker_updates as an empty arr
     expect(prompt).not.toContain("emit them explicitly");
   });
 
+  it("names the point-of-view character in the repair input only when one is given", () => {
+    const story = makeStructuredOutputStory(), system = storyOnlyPromptSnapshot().choiceRepairSystem;
+    const before = buildStoryOnlyChoiceRepairInput(story, system), named = JSON.parse(buildStoryOnlyChoiceRepairInput(story, system, "Mara"));
+    expect(buildStoryOnlyChoiceRepairInput(story, system, undefined)).toBe(before);
+    expect(named).toEqual({ point_of_view_character: "Mara", ...JSON.parse(before) });
+  });
+
   it("preserves historical choice-repair prompt composition", () => {
     const historical = "Repair only choices using the captured historical instructions.";
     const input = JSON.parse(buildStoryOnlyChoiceRepairInput(makeStructuredOutputStory(), historical));

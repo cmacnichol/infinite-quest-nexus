@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { castGenerationSnapshotSchema, castGenerationSnapshotFingerprint } from "../../packages/contracts/src/campaign-cast-context.js";
 import { selectCastContext } from "../../packages/domain/src/campaign-cast-context.js";
-import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
+import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { estimateTokens } from "../../packages/domain/src/text.js";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -302,4 +302,54 @@ it("excludes the character named by pointOfViewCharacterId and keeps the Startin
     expect(other.explanation.selected).toEqual([]);
     expect(other.explanation.omitted.map((item) => item.characterId)).not.toContain(id(1));
   }
+});
+
+describe("after the point of view was switched", () => {
+  const alden = id(2), mara = id(1), tomas = id(3), keela = id(4), baseTurn = 4;
+  type Person = { id: string; name: string; origin?: unknown; pinned?: boolean; lastObservedTurn?: number; source?: string };
+  const snapshot = (...people: Person[]) => {
+    const base = fixture(), characters = people.map(({ source: _source, ...person }) => ({ ...base.characters[0]!, aliases: [], profile: {}, origin: { kind: "manual" }, firstObservedTurn: 0, lastObservedTurn: 0, ...person }));
+    return castGenerationSnapshotSchema.parse({ ...base, version: "cast-context-v2", discoveryStatus: "off", coverageStartTurn: null, trackedThroughTurn: null, characters,
+      details: characters.map((person) => ({ characterId: person.id, observations: [], overrides: [] })),
+      fiction: people.map((person) => ({ characterId: person.id, fields: [{ field: "story.role", value: `role of ${person.name}`, evidenceId: `${person.id}:story.role`,
+        ...(person.source === "observation" ? { source: "observation", evidenceKind: "turn", effectiveTurn: 1 } : { source: "authored" }) }] })) });
+  };
+  const starting: Person = { id: alden, name: "Alden", origin: { kind: "protagonist", selectedCharacterId: null } };
+  const run = (input: ReturnType<typeof snapshot>, options: { direction?: string; contextProtocol?: string; leaders?: string[]; viewpoint?: string } = {}) => selectCastContext({
+    snapshot: input, budgetTokens: 3000, direction: options.direction ?? "Wait.", currentScene: "", openThreads: [], pointOfViewCharacterId: options.viewpoint ?? mara,
+    contextProtocol: options.contextProtocol ?? POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, recentLeaderIds: options.leaders ?? [] });
+  const selected = (result: ReturnType<typeof run>) => result.records.map((record) => record.characterId);
+
+  it("ranks the Starting Character by reference, pin and recency, and never before this protocol", () => {
+    const person = { id: mara, name: "Mara" };
+    expect(selected(run(snapshot(person, starting)))).toEqual([]);
+    for (const [people, direction] of [[starting, "Ask Alden."], [{ ...starting, pinned: true }, "Wait."], [{ ...starting, lastObservedTurn: baseTurn }, "Wait."]] as const) {
+      expect(selected(run(snapshot(person, people), { direction }))).toEqual([alden]);
+      expect(selected(run(snapshot(person, people), { direction, contextProtocol: CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, leaders: [alden] }))).toEqual([]);
+    }
+  });
+
+  it("never makes the viewpoint a cast record, also when it is named, pinned and led the last turn", () => {
+    const result = run(snapshot({ id: mara, name: "Mara", pinned: true, lastObservedTurn: baseTurn }, starting), { direction: "Mara asks Alden.", leaders: [mara] });
+    expect(selected(result)).toEqual([alden]);
+    expect(JSON.stringify(result.explanation)).not.toContain(mara);
+  });
+
+  it("the previous leader keeps a record after a switch and after a switch back, with discovery off", () => {
+    const people = snapshot({ id: mara, name: "Mara" }, starting, { id: tomas, name: "Tomas", pinned: true });
+    expect(selected(run(people, { leaders: [alden, alden, alden] }))).toEqual([alden, tomas]);
+    expect(selected(run(people, { leaders: [mara, alden, alden], viewpoint: alden }))).toEqual([mara, tomas]);
+    // The two leaders before the base turn count as recent. Anyone earlier has to be relevant for another reason.
+    expect(selected(run(people, { leaders: [mara, mara, alden] }))).toEqual([alden, tomas]);
+    expect(selected(run(people, { leaders: [mara, mara, mara] }))).toEqual([tomas]);
+  });
+
+  it("the Starting Character's and the viewpoint's authored fields do not change the order of the others", () => {
+    const others: Person[] = [{ id: tomas, name: "Tomas", pinned: true, source: "observation" }, { id: keela, name: "Keela", lastObservedTurn: baseTurn, source: "observation" }];
+    const expected = [tomas, keela];
+    expect(selected(run(snapshot({ id: mara, name: "Mara", source: "observation" }, { ...starting, source: "observation" }, ...others)))).toEqual(expected);
+    expect(selected(run(snapshot({ id: mara, name: "Mara" }, starting, ...others)))).toEqual(expected);
+    // An authored field of anybody else still puts recent activity first.
+    expect(selected(run(snapshot({ id: mara, name: "Mara" }, starting, others[0]!, { ...others[1]!, source: "authored" })))).toEqual([keela, tomas]);
+  });
 });

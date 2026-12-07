@@ -90,14 +90,28 @@ export async function assertPointOfViewCharacter(client: DatabaseClient, scope: 
   return { characterId, isStartingCharacter: false };
 }
 
-/** Contiguous runs of the recorded id through a turn, named as the cast names them now. */
-export async function readPointOfViewHistory(client: DatabaseClient, scope: CastScope, throughTurn: number): Promise<PointOfViewHistory> {
+export type PointOfViewContext = Readonly<{ history: PointOfViewHistory; switch: { name: string } | null; recentLeaderIds: string[] }>;
+
+/** Who led the turns through the base turn, and whether the chosen character is somebody else than the latest leader. */
+export async function readPointOfViewContext(client: DatabaseClient, scope: CastScope,
+  input: { characterId: string; baseTurnNumber: number }): Promise<PointOfViewContext> {
   const cast = await readCast(client, scope);
+  const leaders = (await readLeaders(client, scope, input.baseTurnNumber))
+    .map((turn) => ({ turnNumber: turn.turn_number, characterId: cast.resolve(turn.pov_character_id ?? cast.startingCharacterId) }));
+  const recentLeaderIds = leaders.slice(-3).reverse().map((turn) => turn.characterId);
+  return {
+    history: pointOfViewHistory(cast, leaders), recentLeaderIds,
+    switch: cast.resolve(input.characterId) === (recentLeaderIds[0] ?? cast.startingCharacterId) ? null : { name: cast.name(input.characterId) }
+  };
+}
+
+/** Contiguous runs of the recorded id through a turn, named as the cast names them now. */
+function pointOfViewHistory(cast: Cast, leaders: readonly { turnNumber: number; characterId: string }[]): PointOfViewHistory {
   const runs: { characterId: string; fromTurn: number; toTurn: number }[] = [];
-  for (const turn of await readLeaders(client, scope, throughTurn)) {
-    const characterId = cast.resolve(turn.pov_character_id ?? cast.startingCharacterId), last = runs.at(-1);
-    if (last?.characterId === characterId) last.toTurn = turn.turn_number;
-    else runs.push({ characterId, fromTurn: turn.turn_number, toTurn: turn.turn_number });
+  for (const { turnNumber, characterId } of leaders) {
+    const last = runs.at(-1);
+    if (last?.characterId === characterId) last.toTurn = turnNumber;
+    else runs.push({ characterId, fromTurn: turnNumber, toTurn: turnNumber });
   }
   const older = runs.slice(0, -POINT_OF_VIEW_HISTORY_MAX_RUNS);
   return pointOfViewHistorySchema.parse({

@@ -24,6 +24,8 @@ export type EntityCatalogInput = {
   characterProfile?: unknown;
   worldVersionId?: string;
   campaignCharacters?: readonly CastCharacter[];
+  /** Lists the Starting Character as a campaign character. Used when somebody else holds the point of view. */
+  includeStartingCharacter?: boolean;
 };
 
 type UnknownRecord = Record<string, unknown>;
@@ -172,7 +174,7 @@ export function buildScopedEntityCatalog(
   const campaignCharacters = isInput && Array.isArray(possibleInput?.campaignCharacters)
     ? possibleInput.campaignCharacters.flatMap((value) => {
       const parsed = castCharacterSchema.safeParse(value);
-      return parsed.success && parsed.data.origin.kind !== "protagonist" ? [parsed.data] : [];
+      return parsed.success && (parsed.data.origin.kind !== "protagonist" || possibleInput.includeStartingCharacter === true) ? [parsed.data] : [];
     }) : [];
   const worldOrigin = (person: CastCharacter) => person.origin.kind === "world" ? person.origin : person.originProfile;
   // A hidden cast occurrence also holds its pinned world identity so it cannot reappear as a second catalog entry.

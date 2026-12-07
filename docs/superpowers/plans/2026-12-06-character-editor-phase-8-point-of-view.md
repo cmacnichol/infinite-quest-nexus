@@ -569,16 +569,18 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - **Choice repair** gets the whole contract, but its input has only the narration, summary, facts and threads (`buildStoryOnlyChoiceRepairInput` in `packages/story-engine/src/story-only-prompt.ts`). Under v20, add `point_of_view_character` with the chosen name to that input, so the rule about "you" has a person to refer to. Earlier protocols keep their bytes.
 - **Other model calls need no change.** Scene and event coverage read only the direction or event and the narration. Event triggers, event extension and RPG assessment use the planned context, so they follow the authority. They run only in Game mode.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Planner: `puts the chosen character in protected authority and nobody else`; `keeps the v19 request byte-identical`, against a recorded request; `adds the switch line only when the character changed`; `sends history after a switch back, directly after the situation block`; `names the character that the latest scene and continuity address`, for a switch and for a switch back; `a shortened chronicle excerpt still carries its turn number in ordinal`; `keeps the situation and history when the cast budget is zero`; `sends no stats, triggers, trackers or mechanics for a chosen world character that has them`; `the manifest covers the new blocks`.
   - Cast context: `ranks the Starting Character by reference, pin and recency under v10`; `never ranks it under v8`; `the Starting Character's authored fields do not change the order or budget of the others`; `the viewpoint is never also a cast record`; `the previous leader keeps a cast record after a switch and after a switch back, with discovery off`.
   - Choice repair: `names the chosen character under v20 and keeps the v19 input byte-identical`.
   - Mentions: `records the Starting Character in a turn led by someone else`.
   - Integration: one full switched turn against the synthetic provider in `tests/helpers/story-only-synthetic-provider.ts`, checking the request body.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.** Gate each change on the frozen protocol, never on campaign state.
-- [ ] **Step 4: Run the files, plus `tests/unit/generation-context-history-coverage-baseline.test.ts` and `tests/integration/campaign-cast-v2-context.integration.test.ts`.**
-- [ ] **Step 5: Commit.** `feat(generation): write the story from the point-of-view character`
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.** Gate each change on the frozen protocol, never on campaign state.
+- [x] **Step 4: Run the files, plus `tests/unit/generation-context-history-coverage-baseline.test.ts` and `tests/integration/campaign-cast-v2-context.integration.test.ts`.**
+- [x] **Step 5: Commit.** `feat(generation): write the story from the point-of-view character`
+
+**As built:** `readPointOfViewContext` returns the history, the switch and the last three leaders. `storyDirection` in `generation-context-planner.ts` adds the switch line for the writer, the reviewer and the repair. The integration tests plan the request of a frozen job and compare the v19 one with a recording from `main`. The full switched turn through the executor is tested in Task 6, because the worker still holds v20 jobs here.
 
 ### Task 5a: Find the turns a character led
 

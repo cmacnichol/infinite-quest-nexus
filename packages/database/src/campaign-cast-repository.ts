@@ -545,19 +545,19 @@ async function collectDraftEvidence(client: DatabaseClient, scope: CastScope, bo
 }
 
 /**
- * Lock-free. The Starting Character's situation fields at `boundary` under "yield" precedence (D35), each dated by its
- * evidence. Null when the campaign has no Starting Character cast row. A value with no Observation or State Edit behind it
+ * Lock-free. One character's situation fields (the Starting Character's by default) at `boundary` under "yield" precedence (D35), each dated by its
+ * evidence. Null when that character has no cast row. A value with no Observation or State Edit behind it
  * (such as a profile mirror) is left out.
  */
 export async function readPointOfViewSituationWithClient(client: DatabaseClient, rawScope: CastScope,
-  options: { boundary: CastBoundary }): Promise<PointOfViewSituation | null> {
+  options: { boundary: CastBoundary; characterId?: string }): Promise<PointOfViewSituation | null> {
   const scope = castScopeSchema.parse(rawScope), boundary = castBoundarySchema.parse(options.boundary);
   const row = (await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
     FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
   if (!row) throw new CampaignCastError("cast_not_found");
   const campaign = campaignSchema.parse(row), state = await readState(client, scope);
   const projected = await snapshotProjection(client, scope, campaign, state, boundary, "yield");
-  const person = projected.snapshot.characters.find(item => item.origin.kind === "protagonist");
+  const person = projected.snapshot.characters.find(item => options.characterId === undefined ? item.origin.kind === "protagonist" : item.id === options.characterId);
   if (!person) return null;
   const detail = projected.details.find(item => item.characterId === person.id);
   const observations = detail?.observations ?? [];
@@ -592,6 +592,13 @@ export async function captureCastGenerationSnapshotWithClient(client: DatabaseCl
   const coverageStartTurn = status.coverageStartTurn !== null && status.coverageStartTurn <= boundary.turnNumber ? status.coverageStartTurn : null;
   const trackedThroughTurn = coverageStartTurn === null || status.trackedThroughTurn === null ? null : Math.min(status.trackedThroughTurn, boundary.turnNumber);
   const modern = options.version === "cast-context-v2";
+  // After a switch the Starting Character can be sent as a Supporting Character. Its authored fields live in the campaign
+  // profile and have no journal evidence, so they are captured here with the profile revision as their source.
+  const starting = options.pointOfViewCharacterId === undefined ? undefined : {
+    authority: characterFictionAuthority(campaign.character_profile, campaign.character_snapshot),
+    evidenceId: `starting-profile:${(await client.query<{ character_profile_revision: number }>("SELECT character_profile_revision FROM campaigns WHERE id=$1 AND owner_user_id=$2",
+      [scope.campaignId, scope.ownerUserId])).rows[0]!.character_profile_revision}`
+  };
   const fiction = modern ? projected.snapshot.characters.filter(person => !person.removed && !person.mergedIntoCharacterId).map(person => {
     const detail = projected.details.find(item => item.characterId === person.id)!;
     const authoredEvidence = projected.authoredEvidenceByCharacter.get(person.id);
@@ -614,19 +621,25 @@ export async function captureCastGenerationSnapshotWithClient(client: DatabaseCl
       const observation = detail.observations.filter(item => !superseded.has(item.id) && !projected.retractedObservationIds.has(item.id) && item.field === field && item.value === value && item.mode === "fact")
         .sort((a, b) => { const left = castEvidenceOrder(a.evidence), right = castEvidenceOrder(b.evidence); return left[0] - right[0] || left[1] - right[1]; }).at(-1);
       const evidence = source === "override" ? override?.evidence : source === "observation" ? observation?.evidence : undefined;
+      if (starting && person.origin.kind === "protagonist" && !person.fieldSources?.[field as keyof typeof person.fieldSources]) {
+        // The appearance summary below replaces this mirror of the same profile.
+        if (field !== "appearance.description") add(field, value, "authored", sourceId(starting.evidenceId, field));
+        continue;
+      }
       const evidenceId = sourceId(evidence?.kind === "user" ? evidence.editId : source === "observation" ? observation?.id : authoredEvidence?.get(field), field);
       add(field, value, source, evidenceId, evidence ? castEvidenceOrder(evidence)[0] : undefined, evidence?.kind);
       if (field === "story.goals" && source === "override" && value.trim().length > 600) { const sent = fields.at(-1); if (sent?.field === field) sent.truncated = true; }
     }
-    if (person.campaignProfile) {
-      const profile = person.campaignProfile;
-      const appearance = ["ancestryOrSpecies", "apparentAge", "genderPresentation", "build", "skinOrComplexion", "face", "eyes", "hair", "distinguishingFeatures", "clothing", "equipmentAndAccessories", "otherVisualDetails"].flatMap(key => { const value = profile.appearance[key]; return Array.isArray(value) ? value : [value]; }).map(value => projectCastFictionText(value, 20_000)).filter(Boolean).join(", ");
-      add("appearance.summary", appearance, authoredSource("appearance.summary"), sourceId(authoredEvidence?.get("appearance.summary"), "appearance.summary"));
-      for (const key of ["keyRelationships", "fearsAndConflicts", "narrativeHooks"] as const)
-        add(`story.${key}`, profile.story[key], authoredSource(`story.${key}`), sourceId(authoredEvidence?.get(`story.${key}`), `story.${key}`));
-      add("story.otherGuidance", profile.story.otherGuidance, authoredSource("story.otherGuidance"), sourceId(authoredEvidence?.get("story.otherGuidance"), "story.otherGuidance"));
-      add("unclassifiedNotes", profile.unclassifiedNotes, authoredSource("unclassifiedNotes"), sourceId(authoredEvidence?.get("unclassifiedNotes"), "unclassifiedNotes"));
-    }
+    const isStarting = starting !== undefined && person.origin.kind === "protagonist";
+    const profile = isStarting ? starting.authority.profile : person.campaignProfile;
+    if (profile) {
+      const addAuthored = (path: string, value: unknown) => isStarting ? add(path, value, "authored", sourceId(starting.evidenceId, path))
+        : add(path, value, authoredSource(path), sourceId(authoredEvidence?.get(path), path));
+      const appearance = ["ancestryOrSpecies", "apparentAge", "genderPresentation", "build", "skinOrComplexion", "face", "eyes", "hair", "distinguishingFeatures", "clothing", "equipmentAndAccessories", "otherVisualDetails"].flatMap(key => { const value = (profile.appearance as Record<string, unknown>)[key]; return Array.isArray(value) ? value : [value]; }).map(value => projectCastFictionText(value, 20_000)).filter(Boolean).join(", ");
+      addAuthored("appearance.summary", appearance);
+      for (const key of ["keyRelationships", "fearsAndConflicts", "narrativeHooks", "otherGuidance"] as const) addAuthored(`story.${key}`, profile.story[key]);
+      addAuthored("unclassifiedNotes", profile.unclassifiedNotes);
+    } else if (isStarting) add("legacyGuidance", starting.authority.characterText, "authored", sourceId(starting.evidenceId, "legacyGuidance"));
     return { characterId: person.id, fields };
   }) : undefined;
   const visible = projected.snapshot.characters.filter(person => !person.removed && !person.mergedIntoCharacterId)

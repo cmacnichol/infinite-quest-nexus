@@ -34,6 +34,19 @@ describe("lexical cast mentions", () => {
   });
 });
 
+describe("the character who led the turn", () => {
+  const alden: CastCharacter = { ...person(1, "Alden"), origin: { kind: "protagonist", selectedCharacterId: null } }, mara = person(2, "Mara");
+  const named = (leader: string | null, people = [alden, mara]) => findCastMentions(source("Then Mara greets Alden."), people, leader).map((item) => item.characterId);
+  it("records the Starting Character in a turn led by someone else, and never the leader", () => {
+    expect(named(mara.id)).toEqual([alden.id]);
+    expect(named(null)).toEqual([mara.id]);
+    expect(named(alden.id)).toEqual([mara.id]);
+  });
+  it("skips the target when the recorded leader was merged", () => {
+    expect(named(uuid(3), [alden, mara, { ...person(3, "Marin"), mergedIntoCharacterId: mara.id }])).toEqual([alden.id]);
+  });
+});
+
 describe("sentence start", () => {
   it.each([["", true], ["   ", true], ["“", true], ["He left. ", true], ["He left… (", true], ["He said: “", true], ["Stop! — ", true], ["He left.\n\n", true],
     ["He ", false], ["He left — ", false], ["He saw “", false], ["Stop.) ", false]])("after %j is %s", (before, expected) => expect(sentenceInitial(`${before}Hope`, before.length)).toBe(expected));

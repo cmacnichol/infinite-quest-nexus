@@ -10,7 +10,7 @@ import type { CastDiscoveryExecution } from "../../../packages/application/src/c
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
 import { assertGenerationBaseIdentityRecentWindowCompatibility, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
-import { planGenerationPromptContext, type PromptCandidate } from "./generation-context-planner.js";
+import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
   responseContractPreparedFailureRequestBodyCharacterLimit
@@ -51,6 +51,7 @@ import {
 } from "../../../packages/contracts/src/story-settings.js";
 import {
   appendStoryOutputEncodingContract,
+  isPointOfViewStoryProtocol,
   projectSafeGenerationContextDiagnostic,
   projectSafeGenerationDiagnostic,
   storyOutputEncodingContract
@@ -1066,7 +1067,8 @@ export function choiceRepairPreparedRequest(
   base: Omit<StoryTurnOutput, "choices" | "custom_action_suggestion">,
   responseFormat: "json_object" | "json_schema" | "none",
   responseContract?: ProviderRequest["responseContract"],
-  textExecutionPlan?: TextExecutionPlan
+  textExecutionPlan?: TextExecutionPlan,
+  pointOfViewName?: string
 ): Readonly<{ body: string; payloadHash: string }> {
   const request = {
     // Keep the trusted operation prompt uncomposed here. The frozen
@@ -1074,7 +1076,7 @@ export function choiceRepairPreparedRequest(
     // preset prompt exactly once; precomposing it makes the v2 plan binder
     // treat the preset prefix as operation content.
     systemPrompt,
-    input: buildStoryOnlyChoiceRepairInput(base, systemPrompt),
+    input: buildStoryOnlyChoiceRepairInput(base, systemPrompt, pointOfViewName),
     budgetOutput: { kind: "story_choice_repair" as const },
     ...(responseContract ? { responseContract } : {})
   };
@@ -2645,6 +2647,8 @@ async function executeLoadedGeneration(
       currentScene: generationContext.authority.latestTurn ?? null,
       chronicle: []
     };
+    const choiceRepairPointOfViewName = isPointOfViewStoryProtocol(frozenStoryMemoryPolicySnapshot?.promptProtocol)
+      ? generationContext.authority.characterAuthority?.name : undefined;
     const inputs = await phase("orchestration_loading", async () => job.orchestration_inputs);
     let orchestration = job.orchestration_private || {};
     const savedReviewBudgetDiagnostic = orchestration.contextDiagnostic?.operation === "story_continuity_review"
@@ -2868,7 +2872,7 @@ async function executeLoadedGeneration(
               } : provider,
               manifest, producingRequestHash: manifest.producingRequestHash,
               promptSnapshot: frozenPromptEnvelope, reviewMode: frozenStoryMemoryPolicySnapshot.policy.continuityReview as "observe" | "enforce",
-              direction: safeAction, candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
+              direction: storyDirection(generationContext.authority, safeAction), candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
               ...(reviewerSerializationRoute ? {
                 bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).request,
@@ -2916,7 +2920,7 @@ async function executeLoadedGeneration(
             } : provider,
             manifest, producingRequestHash: manifest.producingRequestHash,
             promptSnapshot: frozenPromptEnvelope, reviewMode: frozenStoryMemoryPolicySnapshot.policy.continuityReview as "observe" | "enforce",
-            direction: safeAction, candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
+            direction: storyDirection(generationContext.authority, safeAction), candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerSerializationRoute ? {
               bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).request,
@@ -3121,7 +3125,7 @@ async function executeLoadedGeneration(
             storyOnlyChoiceRepairSystemPrompt ?? "",
             savedChoiceRepair.base, savedChoiceRepair.repairResponseFormat,
             frozenContractForOperation(job, "story_choice_repair"),
-            deriveCampaignTextExecutionPlan(job, storyOnlyChoiceRepairSystemPrompt ?? "")))
+            deriveCampaignTextExecutionPlan(job, storyOnlyChoiceRepairSystemPrompt ?? ""), choiceRepairPointOfViewName))
             !== stableStringify({ body: savedChoiceRepair.repairRequestBody, payloadHash: savedChoiceRepair.repairRequestPayloadHash })
           || (job.orchestration_private?.frozenResponseContracts !== undefined
             && (savedChoiceRepair.repairResponseContract === undefined
@@ -3689,11 +3693,11 @@ async function executeLoadedGeneration(
           const choiceRepairSystemPrompt = storyOnlyChoiceRepairSystemPrompt!;
           const repairRequest = bindCampaignResponseContract(job, "story_choice_repair", {
             systemPrompt: choiceRepairSystemPrompt,
-            input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, choiceRepairSystemPrompt),
+            input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, choiceRepairSystemPrompt, choiceRepairPointOfViewName),
             budgetOutput: { kind: "story_choice_repair" as const }
           }, choiceRepairPlan);
           const initialRepairRequest = choiceRepairPreparedRequest(provider, job, choiceRepairSystemPrompt, choiceOnly.base,
-            repairRequest.responseContract?.mode ?? "json_object", repairRequest.responseContract, choiceRepairPlan);
+            repairRequest.responseContract?.mode ?? "json_object", repairRequest.responseContract, choiceRepairPlan, choiceRepairPointOfViewName);
           const repairResponseContract = choiceRepairResponseContractIdentity(job);
           const pendingCheckpoint = existing?.status === "pending" ? existing : null;
           const originalPrepared = pendingCheckpoint
@@ -4726,7 +4730,7 @@ async function executeLoadedGeneration(
             requestTimeoutMs: reviewerRoute.routeBasis.requestTimeoutMs, configuration: {}
           } as GenerationTextProvider : provider;
           const prepared = prepareContinuityReview({ provider: reviewerProvider, manifest: finalManifest, producingRequestHash: binding.producingRequestHash,
-            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction, draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy),
+            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: storyDirection(generationContext.authority, safeAction), draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy),
             effectiveContextWindowTokens: reviewerRoute?.effectiveContextWindowTokens ?? effectiveContextWindow,
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerRoute ? {
@@ -4800,7 +4804,7 @@ async function executeLoadedGeneration(
               requestTimeoutMs: fallbackRoute.routeBasis.requestTimeoutMs, configuration: {}
             } as GenerationTextProvider;
             const fallbackPrepared = prepareContinuityReview({ provider: fallbackProvider, manifest: finalManifest,
-              producingRequestHash: binding.producingRequestHash, promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction,
+              producingRequestHash: binding.producingRequestHash, promptSnapshot: frozenPromptEnvelope, reviewMode, direction: storyDirection(generationContext.authority, safeAction),
               draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy), effectiveContextWindowTokens: fallbackRoute.effectiveContextWindowTokens,
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
               bindRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).request,
@@ -4930,7 +4934,7 @@ async function executeLoadedGeneration(
             let preparedRepair;
             try {
               preparedRepair = prepareContinuityRepair({ provider, manifest: finalManifest, promptSnapshot: frozenPromptEnvelope,
-                direction: safeAction, rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, trackersInactive: storytellerTrackersInactive(generationPolicy), findings: checkpoint.result.findings,
+                direction: storyDirection(generationContext.authority, safeAction), rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, trackersInactive: storytellerTrackersInactive(generationPolicy), findings: checkpoint.result.findings,
                 effectiveContextWindowTokens: effectiveContextWindow,
                 encodingContract: storyOutputEncodingContract(frozenStorySchemaVersion(job)),
                 writerSystemPrompt: composedWriterSystemPrompt,

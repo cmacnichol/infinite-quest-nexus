@@ -2,12 +2,16 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
-import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
+import { playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
+import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow, seedCampaignCastWithClient } from "../../packages/database/src/campaign-cast-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
+import { loadPostgresChronicleGenerationAuthorityContext } from "../../packages/database/src/chronicle-generation-context.js";
 import { stableStringify } from "../../packages/domain/src/index.js";
 import { loadRuntimeConfig } from "../../packages/database/src/config.js";
 import { buildServer } from "../../services/api/src/server.js";
+import { createCastContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
+import { planGenerationPromptContext } from "../../services/runtime/src/generation-context-planner.js";
 import { createApiGenerationApplication } from "../../services/runtime/src/generation-api-composition.js";
 import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { apiProviderGraph } from "../helpers/provider-application-fixtures.js";
@@ -91,6 +95,18 @@ integration("submitting a turn with a point of view", () => {
     return row;
   }
 
+  /** The story request a frozen job sends, without Chronicle candidates. */
+  async function planned(f: Awaited<ReturnType<typeof campaign>>, job: Awaited<ReturnType<typeof frozen>>) {
+    const storyMemoryPolicy = job.context_options.storyMemoryPolicy, base = job.generation_base_identity;
+    const worldVersionId = (await pool.query("SELECT world_version_id FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0].world_version_id;
+    const context = await withTransaction(pool, (client) => loadPostgresChronicleGenerationAuthorityContext(client, { ...f.scope, worldVersionId, operationKind: base.operationKind,
+      expectedTurnNumber: base.expectedTurnNumber, query: "Open the door.", expectedBaseIdentity: base, storyMemoryPolicy, pointOfView: job.context_options.pointOfView }));
+    const provider = { id: providerProfileId, providerType: "openai_compatible", model: "pov-test", contextWindowTokens: 32_768, maxOutputTokens: 4_096, temperature: 0, requestTimeoutMs: 1_000, configuration: {} };
+    const plan = planGenerationPromptContext(context, provider as never, "System", "Open the door.", [], { profile: "brief", minWords: 100, maxWords: 120 }, "scene", 16_000, 28_672,
+      id(9), "story_memory", storyMemoryPolicy.policy, undefined, undefined, undefined, storyMemoryPolicy.contextProtocol, true);
+    return { input: plan.storyInput, sent: JSON.parse(plan.storyInput).authoritative_context, request: plan.contextPlan.serializedRequest, manifest: plan.sourceManifest };
+  }
+
   const switchedTo = (characterId: string) => ({
     context_options: { pointOfView: { characterId }, storyMemoryPolicy: { promptProtocol: "story-v20-point-of-view", contextProtocol: "current-continuity-v11" } },
     generation_base_identity: { version: "generation-base-v5", pointOfViewCharacterId: characterId }
@@ -110,6 +126,69 @@ integration("submitting a turn with a point of view", () => {
     // Recorded by running this test on the release before point-of-view switching.
     await expect(`${JSON.stringify(JSON.parse(stableStringify({ append: appended, replacement })), null, 2)}\n`)
       .toMatchFileSnapshot("../fixtures/point-of-view/unswitched-jobs.json");
+  });
+
+  it("sends the previous release's request for a campaign that never switched", async () => {
+    let next = 100;
+    const f = await campaign({ nextId: () => id(next++) });
+    await f.turn(null);
+    await f.turn(f.alden);
+    const { request: body, manifest } = await planned(f, await f.append());
+    // Recorded by running this test on the release before point-of-view switching.
+    await expect(`${JSON.stringify({ request: JSON.parse(body), manifest }, null, 2)}\n`).toMatchFileSnapshot("../fixtures/point-of-view/unswitched-request.json");
+  });
+
+  it("writes the turn from the chosen character and sends the previous one as a Supporting Character", async () => {
+    const f = await campaign(), mara = await f.create("Mara");
+    await f.turn(null); await f.turn(f.alden);
+    const { input, sent } = await planned(f, await f.append(mara));
+    expect(sent).toMatchObject({ selectedCharacterId: mara, selectedCharacterAuthority: { name: "Mara" }, pointOfViewSituation: { characterId: mara, name: "Mara" },
+      pointOfViewHistory: { latestTurnCharacter: "Alden", runs: [{ name: "Alden", fromTurn: 1, toTurn: 2 }] } });
+    expect(JSON.stringify(sent.selectedCharacterAuthority)).toContain("harbor keeper");
+    expect(JSON.stringify(sent.selectedCharacterAuthority)).not.toContain("courier");
+    expect(sent.cast.characters.map((person: any) => person.name)).toEqual(["Alden"]);
+    expect(JSON.stringify(sent.cast)).toContain("courier");
+    expect(input).toContain("Point of view changes to Mara.\\nOpen the door.");
+
+    await f.turn(mara);
+    const stayed = await planned(f, await f.append(mara));
+    expect(stayed.input).not.toContain("Point of view changes to");
+    expect(stayed.sent.pointOfViewHistory).toMatchObject({ latestTurnCharacter: "Mara", runs: [{ name: "Alden" }, { name: "Mara", fromTurn: 3, toTurn: 3 }] });
+
+    const back = await planned(f, await f.append(f.alden));
+    expect(back.input).toContain("Point of view changes to Alden.");
+    expect(back.sent).toMatchObject({ selectedCharacterId: f.alden, selectedCharacterAuthority: { name: "Alden" }, pointOfViewHistory: { latestTurnCharacter: "Mara" } });
+    expect(back.sent.cast.characters.map((person: any) => person.name)).toEqual(["Mara"]);
+  });
+
+  it("sends no stats, triggers, trackers or mechanics of a chosen world character", async () => {
+    const f = await campaign(), characterId = randomUUID();
+    const entry = { id: "tomas", name: "Tomas", campaignUse: "supporting", characterText: "A quiet smuggler.", profile: { story: { role: "smuggler" } },
+      rpgStats: [{ id: "strength", name: "MECHANIC_STRENGTH", value: 17 }], defaultTriggers: [{ id: "t", name: "MECHANIC_TRIGGER", condition: "MECHANIC_CONDITION" }],
+      trackers: [{ name: "MECHANIC_TRACKER", value: "3" }], mechanics: { note: "MECHANIC_NOTE" } };
+    const worldVersionId = (await pool.query("UPDATE world_versions SET content=$2 WHERE id=(SELECT world_version_id FROM campaigns WHERE id=$1) RETURNING id",
+      [f.scope.campaignId, JSON.stringify({ world: { title: "Point of view" }, playableCharacters: [entry] })])).rows[0].id;
+    await withTransaction(pool, (client) => seedCampaignCastWithClient(client, f.scope, { characterId, worldVersionId, index: 0, idempotencyKey: "tomas", boundary: { turnNumber: 0, timelineRevision: 0 },
+      entry: playableCharacterSchema.parse({ id: "tomas", name: "Tomas", campaignUse: "supporting", characterText: entry.characterText, profile: entry.profile }) }));
+    await f.eligible(characterId, true);
+    await f.turn(null);
+    const { sent, request: body } = await planned(f, await f.append(characterId));
+    expect(sent.selectedCharacterAuthority).toMatchObject({ name: "Tomas", profile: { story: { role: "smuggler" } } });
+    expect(body).not.toMatch(/MECHANIC_|rpgStats|eventTriggers|"trackers"/u);
+  });
+
+  it("the context preview follows the character the next turn would use, and writes nothing", async () => {
+    const f = await campaign(), mara = await f.create("Mara");
+    const preview = () => createCastContextPreview(pool, { castContextEnabled: true, castEditingEnabled: true, castDiscoveryEnabled: false, storyMemoryCapability: "r3", storyMemoryEnforceEnabled: false, historyCoverageEnabled: true })(
+      ownerUserId, f.scope.campaignId, { query: "Mara and Alden wait.", inputMode: "scene" } as never);
+    const rows = async () => (await pool.query(`SELECT (SELECT count(*) FROM generation_jobs WHERE campaign_id=$1) AS jobs, (SELECT count(*) FROM campaign_cast_events WHERE campaign_id=$1) AS events,
+      (SELECT count(*) FROM campaign_cast_characters WHERE campaign_id=$1) AS characters, (SELECT revision FROM campaign_cast_state WHERE campaign_id=$1) AS revision`, [f.scope.campaignId])).rows[0];
+    await f.turn(f.alden);
+    const before = await rows(), unswitchedPreview = await preview();
+    expect(unswitchedPreview).toMatchObject({ disabledReason: null, selected: [{ name: "Mara" }] });
+    await f.turn(mara);
+    expect((await preview()).selected.map((person) => person.characterId)).toEqual([f.alden]);
+    expect(await rows()).toEqual(before);
   });
 
   it("gives the same job when the request names the Starting Character", async () => {

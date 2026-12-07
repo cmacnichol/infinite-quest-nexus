@@ -113,8 +113,10 @@ export function composeStoryOnlyChoiceRepairSystemPrompt(
   return scopedContract ? `${choiceRepairSystem}\n\n${scopedContract}` : choiceRepairSystem;
 }
 
-export function buildStoryOnlyChoiceRepairInput(base: StoryWithoutChoices, choiceRepairSystem = CHOICE_REPAIR_SYSTEM): string {
+/** `pointOfViewName` is sent only under the point-of-view protocol, so "you" has a person to refer to. */
+export function buildStoryOnlyChoiceRepairInput(base: StoryWithoutChoices, choiceRepairSystem = CHOICE_REPAIR_SYSTEM, pointOfViewName?: string): string {
   return JSON.stringify({
+    ...(pointOfViewName === undefined ? {} : { point_of_view_character: pointOfViewName }),
     final_narration: base.narration,
     continuity_summary: base.continuity_summary,
     canonical_facts: base.canonical_facts,

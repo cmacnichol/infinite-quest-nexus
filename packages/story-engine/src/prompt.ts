@@ -41,6 +41,7 @@ export function projectHistoryCoverageContext<T extends Record<string, unknown>>
   append("selectedCharacterId");
   append("selectedCharacterAuthority");
   append("pointOfViewSituation");
+  append("pointOfViewHistory");
   append("cast");
   append("worldReferences");
   append("currentContinuity");

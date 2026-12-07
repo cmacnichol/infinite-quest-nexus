@@ -9,7 +9,7 @@ import type { StoryLengthWordRange } from "../../../packages/contracts/src/story
 import { ContextBudgetError, buildStoryMemoryUserPrompt, buildStoryUserPrompt, containsMechanicsLanguage, estimatedInputSafetyAllowanceTokens, estimateStoryTokens, planContext, projectHistoryCoverageContext, serializeProviderRequest, type TextProviderProfile } from "../../../packages/story-engine/src/index.js";
 import { selectWorldFictionReferences, sha256, stableStringify } from "../../../packages/domain/src/index.js";
 import type { RuntimeTextExecution as GenerationTextProvider } from "./provider-credential-transport-adapter.js";
-import { hasCapturedCast } from "../../../packages/application/src/memory/generation-context.js";
+import { hasCapturedCast, isGenerationBaseIdentityV5 } from "../../../packages/application/src/memory/generation-context.js";
 import { castContextTokenBudget, selectCastContext, type CastContextSelection } from "../../../packages/domain/src/campaign-cast-context.js";
 import { projectCastFictionText } from "../../../packages/domain/src/character-fiction-authority.js";
 import { CAST_POV_SITUATION_FIELDS } from "../../../packages/contracts/src/campaign-cast.js";
@@ -50,6 +50,16 @@ function fictionSafeAuthority<T>(value: T, trackersInactive = false): T {
 
 /** The protected Point-of-View situation block. It sits outside the Supporting Character budget (D10). */
 const POINT_OF_VIEW_BLOCK_ID = "point-of-view-situation";
+/** Who was "you" in which turns. Protected like the situation, and sent only under the point-of-view protocol. */
+const POINT_OF_VIEW_HISTORY_BLOCK_ID = "point-of-view-history";
+
+/**
+ * The direction as the writer and the continuity reviewer read it. The first turn after a change starts with a line that says so.
+ * That line is never stored with the player's action. Retries and repairs of the job repeat it.
+ */
+export function storyDirection(authority: MemoryGenerationAuthorityContext["authority"], action: string): string {
+  return authority.pointOfViewSwitch ? `Point of view changes to ${authority.pointOfViewSwitch.name}.\n${action}` : action;
+}
 
 /**
  * Fiction-only provider projection of the Point-of-View situation (D16): only the schema's own keys,
@@ -66,12 +76,14 @@ function fictionSafePointOfViewSituation(situation: Readonly<Omit<PointOfViewSit
     name: projectCastFictionText(situation.name, 200) || "Unnamed character", asOfTurn: situation.asOfTurn, fields };
 }
 
-/** Places the block directly after the selected character's authority (or its id when no authority is sent). */
-function withPointOfViewSituation<T extends Record<string, unknown>>(context: T, situation: PointOfViewSituation | undefined): T & { pointOfViewSituation?: PointOfViewSituation } {
-  if (!situation) return context;
+type PointOfViewBlocks = { pointOfViewSituation?: PointOfViewSituation; pointOfViewHistory?: NonNullable<MemoryGenerationAuthorityContext["authority"]["pointOfViewHistory"]> };
+/** Places the blocks directly after the selected character's authority (or its id when no authority is sent). */
+function withPointOfViewBlocks<T extends Record<string, unknown>>(context: T, blocks: PointOfViewBlocks): T & PointOfViewBlocks {
+  const sent = Object.entries(blocks);
+  if (!sent.length) return context;
   const anchor = Object.hasOwn(context, "selectedCharacterAuthority") ? "selectedCharacterAuthority" : "selectedCharacterId";
   return Object.fromEntries(Object.entries(context).flatMap(([key, value]) => key === anchor
-    ? [[key, value], ["pointOfViewSituation", situation]] : [[key, value]])) as T & { pointOfViewSituation?: PointOfViewSituation };
+    ? [[key, value], ...sent] : [[key, value]])) as T & PointOfViewBlocks;
 }
 
 /**
@@ -119,7 +131,8 @@ function generationSourceManifest(
   if (Object.hasOwn(sentAuthority, "selectedCharacterAuthority")) {
     const characterSourceId = [authority.selectedCharacterId, authority.characterAuthority?.name]
       .find((value): value is string => typeof value === "string" && Boolean(value.trim())) ?? "selected-character";
-    entries.push(completeEvidence({ source: { kind: "character", id: characterSourceId, revision: String(hasGenerationCharacterAuthority(context.baseIdentity) ? context.baseIdentity.characterProfileRevision : 0), turnNumber: null }, semanticRole: "character_authority", rank: 0, selectionGroup: "protected", sourcePath: "/selectedCharacterAuthority", normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
+    entries.push(completeEvidence({ source: { kind: "character", id: characterSourceId, revision: isGenerationBaseIdentityV5(context.baseIdentity) ? context.baseIdentity.pointOfViewProfileFingerprint
+      : String(hasGenerationCharacterAuthority(context.baseIdentity) ? context.baseIdentity.characterProfileRevision : 0), turnNumber: null }, semanticRole: "character_authority", rank: 0, selectionGroup: "protected", sourcePath: "/selectedCharacterAuthority", normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
   }
   const stateSource = { kind: "state_edit" as const, id: context.baseIdentity.baseTurnId ?? "campaign-current-state", revision: String(context.baseIdentity.campaignStateRevision), turnNumber: context.baseIdentity.baseTurnNumber };
   entries.push(completeEvidence({ source: stateSource, semanticRole: "current_continuity", rank: 0, selectionGroup: "protected", sourcePath: "/currentContinuity", normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
@@ -179,6 +192,11 @@ function generationSourceManifest(
   if (sentPointOfView) {
     entries.push(completeEvidence({ source: { kind: "cast", id: sentPointOfView.characterId, revision: sha256(stableStringify(sentPointOfView)), turnNumber: sentPointOfView.asOfTurn },
       semanticRole: "current_continuity", rank: 0, selectionGroup: "protected", sourcePath: "/pointOfViewSituation", normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
+  }
+  // Without the history, the reviewer would read an older "you" as the chosen character.
+  if (sentAuthority.pointOfViewHistory) {
+    entries.push(completeEvidence({ source: { kind: "cast", id: POINT_OF_VIEW_HISTORY_BLOCK_ID, revision: sha256(stableStringify(sentAuthority.pointOfViewHistory)), turnNumber: context.baseIdentity.baseTurnNumber },
+      semanticRole: "current_continuity", rank: 0, selectionGroup: "protected", sourcePath: "/pointOfViewHistory", normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
   }
   const historical = (sentAuthority.chronicle ?? []) as readonly PromptCandidate[];
   const sentCast = sentAuthority.cast as SentCast | undefined;
@@ -268,6 +286,8 @@ export function planGenerationPromptContext(
   const castSnapshot = hasCapturedCast(context.baseIdentity) ? authority.castSnapshot : undefined;
   // Present only for a job frozen with the Point-of-View marker; an unmarked job sends unchanged bytes.
   const pointOfViewSituation = authority.pointOfViewSituation ? fictionSafePointOfViewSituation(authority.pointOfViewSituation) : undefined;
+  const pointOfViewHistory = authority.pointOfViewHistory;
+  const direction = storyDirection(authority, action);
   let castSelection: CastContextSelection | undefined;
   let castAllocatedTokens = 0;
   const layered = hasGenerationCharacterAuthority(context.baseIdentity) && policy?.recentTurnTarget === 3;
@@ -394,6 +414,8 @@ export function planGenerationPromptContext(
     { id: "authority", revision: authorityRevision, content: stableStringify(authorityContext), protected: true, priority: 0, ordinal: 0, scope: "authority" },
     ...(pointOfViewSituation ? [{ id: POINT_OF_VIEW_BLOCK_ID, revision: sha256(stableStringify(pointOfViewSituation)),
       content: stableStringify(pointOfViewSituation), protected: true, priority: 0, ordinal: 0, scope: "point_of_view" }] : []),
+    ...(pointOfViewHistory ? [{ id: POINT_OF_VIEW_HISTORY_BLOCK_ID, revision: sha256(stableStringify(pointOfViewHistory)),
+      content: stableStringify(pointOfViewHistory), protected: true, priority: 0, ordinal: 1, scope: "point_of_view" }] : []),
     ...recentRecords.map((turn) => ({ id: `recent:${turn.sourceId}`, revision: context.recentTurns!.find((source) => source.turnId === turn.sourceId)!.sourceHash,
       content: stableStringify(turn), protected: false, priority: -turn.turnNumber, ordinal: turn.turnNumber, scope: "recent" })),
     ...ledgerRecords.map((entry) => ({ id: `ledger:${entry.turnId}`, revision: sha256(stableStringify(entry)),
@@ -449,7 +471,9 @@ export function planGenerationPromptContext(
       })() : {}),
       chronicle: candidates.filter((candidate) => selectedIds.has(candidate.id))
     };
-    const situatedContext = withPointOfViewSituation(sentContext, selectedIds.has(POINT_OF_VIEW_BLOCK_ID) ? pointOfViewSituation : undefined);
+    const situatedContext = withPointOfViewBlocks(sentContext, {
+      ...(pointOfViewSituation && selectedIds.has(POINT_OF_VIEW_BLOCK_ID) ? { pointOfViewSituation } : {}),
+      ...(pointOfViewHistory && selectedIds.has(POINT_OF_VIEW_HISTORY_BLOCK_ID) ? { pointOfViewHistory } : {}) });
     return historyCoverage ? projectHistoryCoverageContext(situatedContext) : situatedContext;
   };
   const planOptions = (planBlocks: readonly ContextBudgetBlock[]) => ({
@@ -466,16 +490,16 @@ export function planGenerationPromptContext(
       if (ledgerMeasurementActive) ledgerWriterSerializationCount++;
       if (factMeasurementActive) factWriterSerializationCount++;
       return serialize(promptRoute === "story_memory"
-        ? buildStoryMemoryUserPrompt(selected, action, false, guidance, storyLength, inputMode, historyCoverage)
-        : buildStoryUserPrompt(selected, action, false, guidance, storyLength, inputMode)
+        ? buildStoryMemoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode, historyCoverage)
+        : buildStoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode)
       );
     },
     ...(reviewEnabled ? {
       additionalRequestTokens: (selected: ReturnType<typeof promptContext>) => {
         if (ledgerMeasurementActive) ledgerWriterSerializationCount++;
         if (factMeasurementActive) factWriterSerializationCount++;
-        const body = serialize(buildStoryMemoryUserPrompt(selected, action, false, guidance, storyLength, inputMode, historyCoverage));
-        const manifest = generationSourceManifest(attemptId!, body, context, action, selected,
+        const body = serialize(buildStoryMemoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode, historyCoverage));
+        const manifest = generationSourceManifest(attemptId!, body, context, direction, selected,
           worldReferences.filter((reference) => (selected.worldReferences ?? []).some((entry) => entry.sourceId === reference.sourceId)));
         if (ledgerMeasurementActive) ledgerReviewerSerializationCount++;
         if (factMeasurementActive) factReviewerSerializationCount++;
@@ -490,7 +514,7 @@ export function planGenerationPromptContext(
     character_profile: estimateStoryTokens(stableStringify(authorityContext.selectedCharacterAuthority ?? null)),
     current_state: estimateStoryTokens(stableStringify(authorityContext.currentContinuity)),
     current_scene: estimateStoryTokens(stableStringify(authorityContext.currentScene)),
-    direction: estimateStoryTokens(action)
+    direction: estimateStoryTokens(direction)
   };
   const measure = (selected: readonly ContextBudgetBlock[]) => {
     try { return planContext(planOptions(selected)); }
@@ -535,7 +559,8 @@ export function planGenerationPromptContext(
       for (;;) {
         castSelection = selectCastContext({ snapshot: castSnapshot, direction: action,
           currentScene: authority.latestTurn?.narration ?? "", openThreads: authority.openThreads, budgetTokens, ...(frozenContextProtocol ? { contextProtocol: frozenContextProtocol } : {}),
-          ...(pointOfViewSituation ? { pointOfViewCharacterId: pointOfViewSituation.characterId } : {}) });
+          ...(pointOfViewSituation ? { pointOfViewCharacterId: pointOfViewSituation.characterId } : {}),
+          ...(authority.recentLeaderIds ? { recentLeaderIds: authority.recentLeaderIds } : {}) });
         if (!castSelection.content) break;
         const block = { id: "cast-context", revision: sha256(castSelection.content), content: castSelection.content,
           protected: false, priority: 0, ordinal: 0, scope: "cast" };
@@ -801,8 +826,8 @@ export function planGenerationPromptContext(
   }
   const selectedContext = promptContext(plan.selected);
   const storyInput = promptRoute === "story_memory"
-    ? buildStoryMemoryUserPrompt(selectedContext, action, false, guidance, storyLength, inputMode, historyCoverage)
-    : buildStoryUserPrompt(selectedContext, action, false, guidance, storyLength, inputMode);
+    ? buildStoryMemoryUserPrompt(selectedContext, direction, false, guidance, storyLength, inputMode, historyCoverage)
+    : buildStoryUserPrompt(selectedContext, direction, false, guidance, storyLength, inputMode);
   const requestBody = serialize(storyInput);
   const historyDiagnostics = historyCoverage ? historyCoverageDiagnosticsSchema.parse({
     version: "history-coverage-diagnostics-v1",
@@ -897,6 +922,6 @@ export function planGenerationPromptContext(
     storyInput,
     contextPlan: plan,
     worldReferenceOmissions: hasGenerationCharacterAuthority(context.baseIdentity) ? worldSelection?.omissions ?? { unrecognizedRecordCount: 0, missingEndpointCount: 0, ambiguousAliasCount: 0, oversizedRecordCount: 0, entityCapCount: 0, relationshipCapCount: 0 } : null,
-    ...(attemptId ? { sourceManifest: generationSourceManifest(attemptId, requestBody, context, action, selectedContext, worldReferences.filter((reference) => (selectedContext.worldReferences ?? []).some((selected) => selected.sourceId === reference.sourceId))) } : {})
+    ...(attemptId ? { sourceManifest: generationSourceManifest(attemptId, requestBody, context, direction, selectedContext, worldReferences.filter((reference) => (selectedContext.worldReferences ?? []).some((selected) => selected.sourceId === reference.sourceId))) } : {})
   };
 }

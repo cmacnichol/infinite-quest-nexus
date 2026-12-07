@@ -1,4 +1,4 @@
-import { castStoryMemoryProtocolVersion } from "../../../packages/contracts/src/story-prompt.js";
+import { CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, castStoryMemoryProtocolVersion } from "../../../packages/contracts/src/story-prompt.js";
 import { resolveCharacterTracking } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { randomUUID } from "node:crypto";
 import { estimateContinuityReviewPlanningTokens } from "./story-continuity-review-adapter.js";
@@ -15,7 +15,8 @@ import { resolveStoryMemoryPolicySnapshot } from "../../../packages/database/src
 import { resolveGenerationAuthoritySnapshot } from "../../../packages/database/src/generation-authority.js";
 import { loadPostgresChronicleGenerationAuthorityContext } from "../../../packages/database/src/chronicle-generation-context.js";
 import { resolveStoryMemoryPromptSnapshot } from "../../../packages/database/src/prompt-repository.js";
-import { planGenerationPromptContext } from "./generation-context-planner.js";
+import { resolveJobPointOfView } from "../../../packages/database/src/point-of-view-repository.js";
+import { planGenerationPromptContext, storyDirection } from "./generation-context-planner.js";
 import { storyLengthProfileFromUnknown, storyLengthWordRange } from "../../../packages/contracts/src/story-settings.js";
 import { appendStoryOutputEncodingContract, storyOutputEncodingContract, STORY_PARAGRAPH_WIRE_SCHEMA_VERSION } from "../../../packages/contracts/src/story-prompt.js";
 import { composeEffectiveStorySystemPrompt, currentStoryOnlyGenerationPolicy } from "../../../packages/story-engine/src/index.js";
@@ -83,26 +84,35 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
     const provider: RuntimeTextExecution = route ? { ...baseProvider, model: route.candidates[0]!.modelId,
       contextWindowTokens: Math.min(baseProvider.contextWindowTokens, route.candidates[0]!.contextWindowTokens),
       maxOutputTokens: route.candidates[0]!.maxOutputTokens, temperature: route.parameters.temperature ?? 0, requestTimeoutMs: route.requestTimeoutMs } : baseProvider;
-    const policy = await resolveStoryMemoryPolicySnapshot(client, { ownerUserId, campaignId, providerProfileId: provider.id, requestedModel: provider.model, ...(route ? { textExecutionRouteBasis: route } : {}) }, {
-      installedCapability: config.storyMemoryCapability, enforceEnabled: config.storyMemoryEnforceEnabled === true,
+    const installedCapability = config.storyMemoryCapability;
+    const resolvePolicy = (pointOfViewSwitched: boolean) => resolveStoryMemoryPolicySnapshot(client, { ownerUserId, campaignId, providerProfileId: provider.id, requestedModel: provider.model,
+      ...(route ? { textExecutionRouteBasis: route } : {}), ...(pointOfViewSwitched ? { pointOfViewSwitched } : {}) }, {
+      installedCapability, enforceEnabled: config.storyMemoryEnforceEnabled === true,
       castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true, castDiscoveryEnabled: config.castDiscoveryEnabled === true, historyCoverageEnabled: config.historyCoverageEnabled !== false });
+    const { storyOnlyPolicy, trackersInactive } = castPreviewPolicy(campaign.turn_control_style);
+    const unswitchedPolicy = await resolvePolicy(false);
+    // The character the next turn would use by default, as a submission without a choice decides it.
+    const pointOfViewCharacterId = await resolveJobPointOfView(client, { ownerUserId, campaignId }, { baseTurnNumber: campaign.active_turn_number,
+      playMode: storyOnlyPolicy ? "story_only" : "game",
+      contextAvailable: unswitchedPolicy?.castContext === true && unswitchedPolicy.promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION });
+    const policy = pointOfViewCharacterId === null ? unswitchedPolicy : await resolvePolicy(true);
     if (!policy?.castContext) return disabled("Character context is unavailable for the current Story Memory settings.");
     if (policy.policy.continuityReview !== "off" && providerRow.configuration.continuityReviewExecutionPolicy && !reviewer) {
       return disabled("Preview needs locally saved settings for the configured continuity reviewer.");
     }
     const history = config.historyCoverageEnabled !== false;
     const scope = { ownerUserId, campaignId, operationKind: "append" as const, expectedTurnNumber: campaign.active_turn_number + 1 };
-    const captured = await resolveGenerationAuthoritySnapshot(client, { ...scope, baseIdentityVersion: "generation-base-v4", castContextVersion: "cast-context-v2", contextProtocol: policy.contextProtocol, castDiscoveryEnabled: policy.castDiscoveryEnabled === true,
+    const captured = await resolveGenerationAuthoritySnapshot(client, { ...scope, ...(pointOfViewCharacterId === null ? { baseIdentityVersion: "generation-base-v4" as const } : { baseIdentityVersion: "generation-base-v5" as const, pointOfViewCharacterId }), castContextVersion: "cast-context-v2", contextProtocol: policy.contextProtocol, castDiscoveryEnabled: policy.castDiscoveryEnabled === true,
       captureRecentWindow: history ? policy.policy.capability !== "r1" : policy.policy.recentTurnTarget > 1, ...(history && policy.policy.capability !== "r1" ? { recentWindowTurns: 11 as const } : {}), captureStoryLedger: history, captureProtectedFacts: history });
     const authority = await loadPostgresChronicleGenerationAuthorityContext(client, { ...scope, worldVersionId: campaign.world_version_id,
-      query: request.query, expectedBaseIdentity: captured.baseIdentity, storyMemoryPolicy: policy });
+      query: request.query, expectedBaseIdentity: captured.baseIdentity, storyMemoryPolicy: policy,
+      ...(pointOfViewCharacterId === null ? {} : { pointOfView: { characterId: pointOfViewCharacterId } }) });
     const prompts = await resolveStoryMemoryPromptSnapshot(client, { scope: "campaign", ownerUserId, campaignId }, policy.policy.continuityReview, true, castStoryMemoryProtocolVersion(policy.promptProtocol));
     const frozenContracts = frozenJob?.orchestration_private?.frozenResponseContracts;
     const streaming = provider.providerType === "lmstudio" || provider.providerType === "openai_compatible"
       || provider.providerType === "openrouter" && (provider.configuration.streaming === true || provider.configuration.streamingSupport === true);
     const storyContract = frozenContracts?.version === 2 ? frozenContracts.contracts[streaming ? "story:stream" : "story:nonstream"] : undefined;
     if (frozenJob && !storyContract) return disabled("Saved route settings do not support the current delivery mode.");
-    const { storyOnlyPolicy, trackersInactive } = castPreviewPolicy(campaign.turn_control_style);
     const systemPrompt = appendStoryOutputEncodingContract(composeEffectiveStorySystemPrompt({ writerPrompt: prompts.templates.story_system.content,
       storyOnlyPolicy, storyMemoryPromptProtocol: policy.promptProtocol, encodingContract: "" }), storyOutputEncodingContract(storyContract?.schemaVersion ?? STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
     const inputMode = campaign.turn_control_style === "flexible_scene" ? "scene" : request.inputMode;
@@ -120,7 +130,7 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
             contextWindowTokens: reviewer.effectiveContextWindowTokens, maxOutputTokens: reviewer.effectiveOutputTokens,
             temperature: reviewer.routeBasis.parameters.temperature ?? 0, requestTimeoutMs: reviewer.routeBasis.requestTimeoutMs } : provider,
           manifest, producingRequestHash: manifest.producingRequestHash, promptSnapshot: prompts, reviewMode: policy.policy.continuityReview as "observe" | "enforce",
-          direction: request.query, candidateOutputTokens: provider.maxOutputTokens,
+          direction: storyDirection(authority.authority, request.query), candidateOutputTokens: provider.maxOutputTokens,
           ...(reviewer ? { bindRequest: request => prepareFrozenContinuityReviewRequest({ ...reviewer, effectiveContextWindowTokens: Number.MAX_SAFE_INTEGER }, request).request,
             serializeRequest: request => prepareFrozenContinuityReviewRequest({ ...reviewer, effectiveContextWindowTokens: Number.MAX_SAFE_INTEGER }, request).preparedRequest }
             : frozenJob ? { prepareSystemPrompt: operationPrompt => { const plan = deriveCampaignTextExecutionPlan(frozenJob, operationPrompt); return { systemPrompt: operationPrompt, ...(plan ? { textExecutionPlan: plan } : {}) }; },
