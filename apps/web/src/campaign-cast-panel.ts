@@ -209,8 +209,7 @@ export function createLegacyCastPanel(options: {
     const p = node("p", message); p.setAttribute("role", "status"); dialog.append(p); return p;
   }
   const current = (token: number) => token === epoch && campaign === options.campaignId();
-  /** Resolves true when it drew the list, or the Starting Character's page while Cast editing is off. */
-  async function loadRoster(cursor?: string, notice?: string, keepControls = false, passing = false): Promise<boolean> {
+  async function loadRoster(cursor?: string, notice?: string, keepControls = false, passing = false) {
     const token = ++epoch; list = cursor ? list : null; rosterVisible = true;
     if (!keepControls) { shell("Characters"); status("Loading characters…"); }
     try {
@@ -218,7 +217,7 @@ export function createLegacyCastPanel(options: {
         options.api.list(campaign, { query, filter, ...(cursor ? { cursor } : {}) }), options.api.discoveryStatus(campaign),
         options.api.scans?.latest(campaign) ?? Promise.resolve(null), options.api.workspaceStatus(campaign)
       ]);
-      if (!current(token)) return false;
+      if (!current(token)) return;
       if (rosterResult.status === "rejected") throw rosterResult.reason;
       const response = rosterResult.value;
       discovery = discoveryResult.status === "fulfilled" ? discoveryResult.value : null;
@@ -231,16 +230,14 @@ export function createLegacyCastPanel(options: {
       list = cursor && list ? { ...response, characters: [...list.characters, ...response.characters] } : response;
       enabled = response.capabilities.castEditing;
       // The server turns Cast editing off: only the Starting Character's page opens.
-      if (!enabled) return await openStartingOnly();
+      if (!enabled) { await openStartingOnly(); return; }
       renderRoster();
       if (notice) dialog.querySelector(".cast-heading")!.after(status(notice));
       if (!passing) options.onShown?.();
-      return true;
     } catch (error) {
-      if (!current(token)) return false;
+      if (!current(token)) return;
       shell("Characters"); if (notice) status(notice); status(`Could not load characters: ${message(error)}`);
       dialog.append(button("Retry loading", () => { void loadRoster(); }));
-      return false;
     }
   }
   async function loadScan(scanId?: string) {
@@ -264,9 +261,9 @@ export function createLegacyCastPanel(options: {
   /** What the review answers write through: nothing is sent while a generation is active or after the view is gone. */
   const reviewContext = (live: () => boolean): ReviewAnswerContext => ({ api: options.api as ReviewAnswerApi, campaign, key: operationKey,
     canWrite: async () => live() && await syncLock() && live() });
-  /** Needs attention. `outcome` is the write that led here: its message, its Undo and what to focus. */
+  /** Needs attention. `outcome` is the write that led here: its message, its Undo and what to focus. Without one, the title is focused. */
   async function loadAttention(outcome?: ReviewOutcome) {
-    rosterVisible = false; const token = ++epoch, live = () => current(token) && dialog.open; shell("Needs attention");
+    rosterVisible = false; const token = ++epoch, live = () => current(token) && dialog.open; shell("Needs attention"); if (!outcome) focusTitle();
     dialog.append(button("Back to characters", () => { void loadRoster(); }),
       node("p", "Names you confirm can be matched automatically next time. You can remove them on the character's page."));
     const result = node("div"), message = node("p", outcome?.message ?? ""); result.className = "review-result"; message.setAttribute("role", "status"); result.append(message); dialog.append(result);
@@ -357,7 +354,7 @@ export function createLegacyCastPanel(options: {
       api: { matches: options.api.matches, async detachAttachment(...input) { writes++; try { return await options.api.detachAttachment(...input); } finally { writes--; } } },
       openCharacter: id => { void openDetail(id, { label: "Back to Matched automatically", action: loadMatches }); },
       openTurn: turn => requestNavigation(() => { closePanel(); void options.navigateToTurn(turn); }),
-      openReview: () => { void loadAttention(); focusTitle(); } });
+      openReview: () => { void loadAttention(); } });
     focusTitle();
   }
   async function openConflict(id: string, field: string) {
@@ -406,7 +403,7 @@ export function createLegacyCastPanel(options: {
       if (name !== initial.names[0]!.trim() && name !== created) {
         try { await rename(id, name); } catch { notes.unshift(`The character was created as “${created}”. The new name was not saved.`); }
       }
-      return () => { form = null; void openDetail(id, { label: "Back to review", action: () => { void loadAttention(); focusTitle(); } }, notes.filter(Boolean).join(" ")); };
+      return () => { form = null; void openDetail(id, { label: "Back to review", action: () => { void loadAttention(); } }, notes.filter(Boolean).join(" ")); };
     }
     async function rename(id: string, name: string) {
       const detail = await options.api.detail(campaign, id);
@@ -636,38 +633,34 @@ export function createLegacyCastPanel(options: {
       dialog.append(button(back.label, back.action)); focusTitle();
     }
   }
-  /** Cast editing off: the Starting Character's own page, its profile fields editable through the profile authority. True once it is shown. */
-  async function openStartingOnly(): Promise<boolean> {
+  /** Cast editing off: the Starting Character's own page, its profile fields editable through the profile authority. */
+  async function openStartingOnly() {
     startingOnlyMode = true; workspace.close(); rosterVisible = false; const token = ++epoch; shell("Characters"); status("Loading character…");
     try {
       const [loaded] = await Promise.all([options.loadProfile(campaign), readLock()]);
-      if (!current(token)) return false;
+      if (!current(token)) return;
       renderPage(startingSubject(startingProfileOf(loaded)), loaded.stats, true);
       options.onShown?.();
-      return true;
     } catch (error) {
-      if (!current(token)) return false;
+      if (!current(token)) return;
       shell("Characters"); status(`Could not load this character: ${message(error)}`);
       dialog.append(button("Retry loading", () => { void openStartingOnly(); }));
-      return false;
     }
   }
-  /** Opens the Starting Character's page from the roster entry; one missing from the loaded list opens from its profile. True once it is shown. */
-  async function openStarting(): Promise<boolean> {
+  /** Opens the Starting Character's page from the roster entry; one missing from the loaded list opens from its profile. */
+  async function openStarting() {
     const entry = list?.characters.find(person => person.origin.kind === "protagonist");
-    if (entry) return await openDetail(entry.id) !== undefined;
+    if (entry) { await openDetail(entry.id); return; }
     rosterVisible = false; const token = ++epoch; shell("Character"); status("Loading character…");
     try {
       const [loaded] = await Promise.all([options.loadProfile(campaign), readLock()]);
-      if (!current(token)) return false;
+      if (!current(token)) return;
       renderPage(startingSubject(startingProfileOf(loaded)), loaded.stats, false);
       options.onShown?.();
-      return true;
     } catch (error) {
-      if (!current(token)) return false;
+      if (!current(token)) return;
       shell("Character"); status(`Could not load this character: ${message(error)}`);
       dialog.append(button("Back to characters", () => { void loadRoster(); }));
-      return false;
     }
   }
   async function sendSheetRequest(characterId: string | null, request: SheetRequest) {
@@ -1028,10 +1021,9 @@ export function createLegacyCastPanel(options: {
     if (dialog.open) dialog.close();
     window.removeEventListener("beforeunload", guardUnload); dialog.remove();
   }
-  /** `"starting"` opens the Starting Character's page; any other string opens that character. Resolves true once the list or a
-   * character page is shown, and false when loading failed, nothing opened, or the panel was closed or opened again first. */
-  return { requestClose, dispose, async open(target?: string | "starting" | HTMLElement | null, opener?: HTMLElement | null): Promise<boolean> {
-    const id = options.campaignId(); if (!id || dialog.open) return false;
+  /** `"starting"` opens the Starting Character's page; any other string opens that character. `onShown` reports what is shown. */
+  return { requestClose, dispose, async open(target?: string | "starting" | HTMLElement | null, opener?: HTMLElement | null): Promise<void> {
+    const id = options.campaignId(); if (!id || dialog.open) return;
     const opening = ++openings;
     const characterId = typeof target === "string" ? target : null;
     const focusTarget = typeof target === "string" ? opener : target;
@@ -1039,11 +1031,10 @@ export function createLegacyCastPanel(options: {
     const answer = matchingAnswers.get(id); if (answer && !answer.saving) answer.problem = "";
     shell("Characters"); dialog.showModal();
     clearInterval(lockPoll); if (!options.campaignPage && options.checkLock) lockPoll = setInterval(() => { void pollLock(); }, 2000);
-    if (!options.castEditing()) return await openStartingOnly();
-    workspace.open(campaign); const listed = await loadRoster(undefined, undefined, false, characterId !== null);
-    if (!dialog.open || opening !== openings) return false;
-    if (startingOnlyMode || !characterId) return listed;
-    return characterId === "starting" ? await openStarting() : await openDetail(characterId) !== undefined;
+    if (!options.castEditing()) { await openStartingOnly(); return; }
+    workspace.open(campaign); await loadRoster(undefined, undefined, false, characterId !== null);
+    if (!dialog.open || opening !== openings || startingOnlyMode || !characterId) return;
+    if (characterId === "starting") await openStarting(); else await openDetail(characterId);
   } };
   /** Story and web-next poll the lock while a character page is open, so a generation that starts shows on it. The poll compares
    * with what the page shows, not with the lock before the read: the host's own `generationActive` can turn on between polls.

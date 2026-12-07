@@ -372,7 +372,7 @@ export function mountStoryPlayerPage(
   const openPendingCharacters = (): void => {
     const target = pendingCharactersTarget;
     if (disposed || target === null || !projection.campaign) return;
-    void openCharacters(target === "starting" ? "starting" : null, charactersButton);
+    openCharacters(target === "starting" ? "starting" : null, charactersButton);
   };
   const consumePendingCharacters = (): void => {
     if (pendingCharactersTarget === null) return;
@@ -1327,8 +1327,8 @@ export function mountStoryPlayerPage(
   const charactersButton = root.querySelector<HTMLButtonElement>("[data-story-characters]");
   /** The shared Characters panel, created on first open so a page that never opens it adds no dialog, listener or poll. */
   let characters: ReturnType<typeof createCampaignCharacters> | null = null;
-  const openCharacters = (target: "starting" | null, opener: HTMLElement | null): Promise<boolean> => {
-    if (disposed || !projection.campaign) return Promise.resolve(false);
+  const openCharacters = (target: "starting" | null, opener: HTMLElement | null): void => {
+    if (disposed || !projection.campaign) return;
     characters ??= createCampaignCharacters({
       api: composition.api,
       ...(options.cast ? { cast: options.cast } : {}),
@@ -1338,7 +1338,7 @@ export function mountStoryPlayerPage(
       navigateToTurn: async (turn) => { await history.loadTurn(turn); },
       onShown: consumePendingCharacters
     });
-    return characters.open(target, opener);
+    void characters.open(target, opener);
   };
   const runCampaignCommand = (action: string): void => {
     if (disposed) return;
@@ -1357,7 +1357,7 @@ export function mountStoryPlayerPage(
       // The panel owns its own focus return; leaving toolDialogOpener set would let another dialog steal it later.
       const opener = toolDialogOpener;
       toolDialogOpener = null;
-      void openCharacters(null, opener);
+      openCharacters(null, opener);
       return;
     }
     if (action === "edit-campaign-state" && !canEditCurrentState()) return;
@@ -1452,7 +1452,7 @@ export function mountStoryPlayerPage(
       });
     }
   };
-  const onCharactersClick = () => { void openCharacters(null, charactersButton); };
+  const onCharactersClick = () => { openCharacters(null, charactersButton); };
   const onToolsClick = (event: Event) => {
     const target = event.target;
     if (!target || typeof (target as Element).closest !== "function") return;

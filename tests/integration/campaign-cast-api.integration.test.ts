@@ -658,6 +658,7 @@ integration("campaign cast editing API", () => {
       try {
         const { page, sent } = await spiedFeed(f, { limit: 20 });
         // The projection reads the cast's own turns elsewhere; the feed's slices are the ones that cite a page of matches.
+        expect(sent.length).toBeGreaterThan(0);
         expect(Math.max(...sent.map(ids => ids.length))).toBeLessThanOrEqual(50);
         expect(page.matches).toHaveLength(20);
         expect(turnsOf(page as Page)).toEqual(Array.from({ length: 20 }, (_, index) => 120 - index));

@@ -36,15 +36,17 @@ const ringCoversLabel = (field: Locator) => field.evaluate(node => {
 const fits = (element: Locator) => element.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
 
 export function characterMatchingJourneys(host: MatchingHost) {
-  async function start(page: Page, options: CharactersApiOptions = {}) {
+  /** Loads the page without opening the panel. */
+  async function load(page: Page, options: CharactersApiOptions = {}) {
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
     const api = await routeCharactersApi(page, "flexible_action", { review: true, ...options });
     /** Every write so far as its method, its path in the campaign and what it decides. */
     const sent = () => api.writes.map(({ method, path, body }) => [method, path.split(`/campaigns/${campaignId}`)[1]!.replace(/[0-9a-f-]{36}/gu, "*"),
       body.action ?? body.phrase ?? body.alias ?? body.name ?? body.characterMatching].filter(Boolean).join(" "));
     await host.load(page);
-    return { ...api, sent, errors, dialog: await openPanel(page) };
+    return { ...api, sent, errors };
   }
+  async function start(page: Page, options: CharactersApiOptions = {}) { return { ...await load(page, options), dialog: await openPanel(page) }; }
   async function openPanel(page: Page): Promise<Locator> {
     await host.characters(page).click();
     const dialog = page.locator("#campaignCastDialog");
@@ -265,8 +267,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
   });
 
   test(`${host.name}: the review is answered with the keyboard only`, async ({ page }) => {
-    const { writes } = await routeCharactersApi(page, "flexible_action", { review: true });
-    await host.load(page);
+    const { writes, errors } = await load(page);
     const dialog = page.locator("#campaignCastDialog"), press = async (target: Locator) => { await tabTo(page, target); await page.keyboard.press("Enter"); };
     await press(host.characters(page));
     await press(button(dialog, "Needs attention (5)"));
@@ -284,6 +285,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
     await expect(status(dialog, "Saved “Vane” as Aldous Vane.")).toBeVisible();
     await expect(questions(dialog, 0)).toBeFocused();
     expect(writes.at(-1)!.body).toMatchObject({ action: "attach", characterId: vanes.aldous });
+    expect(errors).toEqual([]);
   });
 
   for (const theme of host.themes) for (const width of [1366, 390]) test(`${host.name}: screenshots at ${width}px${theme ? ` in the ${theme} theme` : ""}`, async ({ page }) => {
@@ -330,8 +332,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
     const context = await zoomContext(info, "matching-native-zoom-");
     try {
       const page = context.pages()[0] ?? await context.newPage();
-      await routeCharactersApi(page, "flexible_action", { review: true });
-      await host.load(page);
+      const { errors } = await load(page);
       await setZoom(context, page, host.origin);
       const dialog = await openPanel(page);
       await openReview(dialog, 5);
@@ -351,6 +352,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
       await captureViewport(context, page, screenshotRoot, `${host.name}-feed-native-zoom-200`);
       await page.keyboard.press("Enter");
       await expect(status(dialog, "Undone. The passage is back in Needs attention.")).toBeVisible();
+      expect(errors).toEqual([]);
     } finally { await context.close(); }
   });
 }

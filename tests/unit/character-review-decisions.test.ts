@@ -185,7 +185,7 @@ it("a failed Not a character whose re-read also fails offers only Retry", async 
   candidates.mockRejectedValueOnce(new Error("Offline.")); button("Not a character")!.click();
   await vi.waitFor(() => expect(button("Retry")).toBeDefined());
   expect([...document.querySelectorAll("button")].map(entry => entry.textContent)).toEqual(["Retry", "Back to characters"]);
-  expect(document.body.textContent).toContain(RULE_HINT);
+  expect(document.querySelector('[role="status"]')?.textContent).toContain(RULE_HINT);
   button("Retry")!.click(); await vi.waitFor(() => expect(button("Not a character")).toBeDefined());
   expect(document.querySelector('[role="status"]')!.textContent).toContain(RULE_HINT);
 });

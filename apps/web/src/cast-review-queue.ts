@@ -275,7 +275,7 @@ export function renderCastReview(options: { document: Document; container: HTMLE
         }
       }
       section.append(node("p", "Skip for now leaves this item pending for a later review."), button("Skip for now", skip), feedback); container.append(section); const cardHeading = section.querySelector<HTMLElement>("h3"); if (cardHeading) focus(cardHeading);
-    } catch (error) { if (!options.current() || token !== epoch) return; container.replaceChildren(node("h2", "Character review"), ...(announcement ? [node("p", announcement)] : []), node("p", error instanceof Error ? error.message : "Could not load review."), button("Retry", () => { void load(); }), button("Back to characters", options.back)); }
+    } catch (error) { if (!options.current() || token !== epoch) return; const kept = node("p", announcement); kept.setAttribute("role", "status"); container.replaceChildren(node("h2", "Character review"), ...(announcement ? [kept] : []), node("p", error instanceof Error ? error.message : "Could not load review."), button("Retry", () => { void load(); }), button("Back to characters", options.back)); }
   }
   void load();
 }

@@ -33,7 +33,7 @@ function nexusApi(status: Record<string, unknown> = {}) {
   } };
 }
 
-function setup(options: { cast?: unknown; api?: ReturnType<typeof nexusApi>["api"]; turnControlStyle?: unknown; generationActive?: () => boolean } = {}) {
+function setup(options: { cast?: unknown; api?: ReturnType<typeof nexusApi>["api"]; turnControlStyle?: unknown; generationActive?: () => boolean; onShown?: () => void } = {}) {
   const { document, window } = parseHTML("<html><body></body></html>");
   vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
   const dialogPrototype = Object.getPrototypeOf(document.createElement("dialog")) as { showModal?: () => void; close?: () => void };
@@ -42,7 +42,7 @@ function setup(options: { cast?: unknown; api?: ReturnType<typeof nexusApi>["api
   const api = options.api ?? nexusApi().api;
   const characters = createCampaignCharacters({ api: api as never, cast: (options.cast ?? castApi([starting(), person(MARA, "Mara")])) as never,
     campaignId: () => "campaign", turnControlStyle: () => options.turnControlStyle ?? "action_only",
-    generationActive: options.generationActive ?? (() => false), navigateToTurn: async () => {} });
+    generationActive: options.generationActive ?? (() => false), navigateToTurn: async () => {}, ...(options.onShown ? { onShown: options.onShown } : {}) });
   const dialog = document.querySelector<HTMLDialogElement>("#campaignCastDialog")!;
   Object.defineProperty(dialog, "open", { get: () => dialog.hasAttribute("open") });
   dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
@@ -73,18 +73,17 @@ describe("web-next campaign Characters", () => {
     characters.dispose();
   });
 
-  it("open resolves true when something is shown and false when loading failed", async () => {
+  it("reports once what open shows, and nothing when loading failed", async () => {
     for (const target of [undefined, "starting", MARA]) {
-      const { characters } = setup();
-      await expect(characters.open(target)).resolves.toBe(true);
+      const onShown = vi.fn(), { characters } = setup({ onShown });
+      await characters.open(target); expect(onShown).toHaveBeenCalledTimes(1);
       characters.dispose();
     }
     const cast = castApi([starting()]);
     cast.list.mockRejectedValueOnce(new Error("offline")); cast.detail.mockRejectedValueOnce(new Error("offline"));
-    const { characters, click } = setup({ cast });
-    await expect(characters.open()).resolves.toBe(false);
-    click("Close");
-    await expect(characters.open("starting")).resolves.toBe(false);
+    const onShown = vi.fn(), { characters, click } = setup({ cast, onShown });
+    await characters.open(); click("Close"); await characters.open("starting");
+    expect(cast.detail).toHaveBeenCalledTimes(1); expect(onShown).not.toHaveBeenCalled();
     characters.dispose();
   });
 

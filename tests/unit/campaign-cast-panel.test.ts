@@ -632,7 +632,7 @@ describe("legacy cast panel", () => {
     unlisted.panel.requestClose();
   });
 
-  it("open resolves true once the list or a character page is shown", async () => {
+  it("open reports once what it shows; a list on the way to a page does not count", async () => {
     const people = [person(MARA, "Mara"), starting()];
     for (const [castApi, options, target, shown] of [
       [api(people), {}, undefined, ".cast-roster-card"], [api(people), {}, MARA, ".character-page"], [api(people), {}, "starting", ".character-page"],
@@ -641,49 +641,49 @@ describe("legacy cast panel", () => {
       // The list failed, but the page that was asked for is shown.
       [api(people, { list: async () => { throw new Error("offline"); } }), {}, MARA, ".character-page"]
     ] as const) {
-      const { panel, dialog } = setup(castApi, options);
-      await expect(panel.open(target)).resolves.toBe(true);
+      const onShown = vi.fn(), { panel, dialog } = setup(castApi, { ...options, onShown });
+      await panel.open(target); expect(onShown).toHaveBeenCalledTimes(1);
       expect(dialog.querySelector(shown)).not.toBeNull();
       // Already open: nothing opened.
-      await expect(panel.open()).resolves.toBe(false);
+      await panel.open(); expect(onShown).toHaveBeenCalledTimes(1);
       panel.dispose();
     }
   });
 
-  it("open resolves false when loading failed or there is no campaign", async () => {
+  it("open reports nothing when loading failed or there is no campaign", async () => {
     const fails = async () => { throw new Error("offline"); }, people = [person(MARA, "Mara"), starting()];
     for (const [castApi, options, target] of [
       [api(people, { list: fails }), {}, undefined], [api(people, { detail: fails }), {}, MARA], [api(people, { detail: fails }), {}, "starting"],
       [api([person(MARA, "Mara")]), { loadProfile: fails }, "starting"], [api(people), { castEditing: () => false, loadProfile: fails }, undefined],
       [api(people, {}, { castEditing: false }), { loadProfile: fails }, "starting"]
     ] as const) {
-      const { panel, dialog } = setup(castApi, options);
-      await expect(panel.open(target)).resolves.toBe(false);
+      const onShown = vi.fn(), { panel, dialog } = setup(castApi, { ...options, onShown });
+      await panel.open(target); expect(onShown).not.toHaveBeenCalled();
       expect(dialog.textContent).toContain("offline");
       panel.dispose();
     }
-    const none = setup(api(people), { campaignId: () => null });
-    await expect(none.panel.open()).resolves.toBe(false);
+    const onShown = vi.fn(), none = setup(api(people), { campaignId: () => null, onShown });
+    await none.panel.open(); expect(onShown).not.toHaveBeenCalled();
     expect(none.dialog.open).toBe(false);
   });
 
-  it("open resolves false when the panel was closed, opened again or disposed before its load ended", async () => {
+  it("an open that was closed, replaced or disposed before its load ended reports nothing", async () => {
     const roster = { revision: 1, boundary, capabilities: { castEditing: true }, characters: [person(MARA, "Mara"), starting()], nextCursor: null };
     const answers: Array<() => void> = [];
     const castApi = api(roster.characters, { list: () => new Promise(resolve => { answers.push(() => resolve(roster)); }) });
-    const { panel, dialog } = setup(castApi);
+    const onShown = vi.fn(), { panel, dialog } = setup(castApi, { onShown });
     const closed = panel.open(MARA); panel.requestClose(); answers[0]!();
-    await expect(closed).resolves.toBe(false);
+    await closed; expect(onShown).not.toHaveBeenCalled();
     // The first open does not take its character into the panel that was opened after it.
     const first = panel.open(MARA); panel.requestClose();
     const second = panel.open();
-    answers[1]!(); await expect(first).resolves.toBe(false);
-    answers[2]!(); await expect(second).resolves.toBe(true);
+    answers[1]!(); await first; expect(onShown).not.toHaveBeenCalled();
+    answers[2]!(); await second; expect(onShown).toHaveBeenCalledTimes(1);
     expect(castApi.detail).not.toHaveBeenCalled();
     expect(dialog.querySelectorAll(".cast-roster-card")).toHaveLength(2);
     panel.requestClose();
     const disposed = panel.open("starting"); panel.dispose(); answers[3]!();
-    await expect(disposed).resolves.toBe(false);
+    await disposed; expect(onShown).toHaveBeenCalledTimes(1);
   });
 
   it("dispose removes the dialog, the beforeunload listener and the lock poll", async () => {
@@ -1262,6 +1262,16 @@ describe("needs attention", () => {
     expect([...view.dialog.querySelectorAll("p")].filter(entry => entry.textContent === note)).toHaveLength(1);
     expect(view.cards().map(entry => entry.querySelector("h4")?.textContent)).toEqual(["Sera", "Someone"]);
     expect(view.find("Mara Vell · Role · turn 2")).toBeDefined();
+    view.panel.requestClose();
+  });
+
+  it("opens on the screen's title, from the list and back from the review of one item at a time", async () => {
+    const view = await attention(reviewServer([])), onTitle = () => view.title() === "Needs attention" && view.focused.at(-1) === view.dialog.querySelector("#cast-title");
+    expect(onTitle()).toBe(true);
+    view.click("Review identity questions and details"); await vi.waitFor(() => expect(view.focused.at(-1)?.textContent).toBe("Nothing needs review."));
+    view.click("Back to characters"); expect(onTitle()).toBe(true);
+    // Reading the list does not move the focus again.
+    await vi.waitFor(() => expect(view.dialog.textContent).not.toContain("Loading")); expect(onTitle()).toBe(true);
     view.panel.requestClose();
   });
 
