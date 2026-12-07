@@ -95,4 +95,3 @@ it("hides turn-type controls for Story Direction while retaining its composer", 
   expect(composer.element.hasAttribute("data-story-composer")).toBe(true);
   composer.dispose();
 });
-
