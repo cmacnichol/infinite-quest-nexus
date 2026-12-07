@@ -43,7 +43,7 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 
 ## Next steps, in order
 
-1. Confirm that CI on `main` is green. Fix it before anything else if it is not. It was green on `59ffec93` on 2026-12-06. **Test redesign phases 3 to 6 are not on `main`.** PRs 245 to 248 show as merged, but each went into the branch below it in the stack. `origin/test-redesign-phase-5` holds all of them. The plans work with or without them.
+1. Confirm that CI on `main` is green. Fix it before anything else if it is not. It was green on `59ffec93` on 2026-12-06. All six phases of the test redesign are on `main` since PR 249 (2026-12-07).
 2. The user deploys 7a and 7b together outside production and tries the screens on a real campaign. No automated test runs the browser, server and database together, so this is the first end-to-end check. Watch for wrong automatic matches, and try the two cases from PR 242.
 3. Part 8.0 is implemented and waits for its pull request. Once it has merged, continue with the [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md): 8a server and generation, then 8b the selector in Nexus, the Story page and web-next.
 4. Then the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md) (releases 9a to 9c) and the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md) (releases 10a to 10d). Each plan gives its release order, rollback boundaries and how its tests fit the split CI jobs. Check each plan against the code again before starting it, because the earlier phases change the same files.

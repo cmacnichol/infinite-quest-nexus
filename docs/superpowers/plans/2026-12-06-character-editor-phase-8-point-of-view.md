@@ -70,15 +70,10 @@ The user accepted all ten on 2026-12-07. Rulings 8 to 10 came from the story mem
 
 ### Tests and CI
 
-The test redesign has six phases. **On 2026-12-07 only phases 1 and 2 are on `main`** (PRs 243 and 244). PRs 245 to 248 show as merged, but each went into the branch below it in the stack. `origin/test-redesign-phase-5` holds all of them. Check before you start:
+All six phases of the test redesign are on `main` since PR 249 (2026-12-07).
 
-```bash
-git fetch origin && git cat-file -e origin/main:tests/helpers/test-scope.ts && echo "phases 3 to 6 are on main"
-```
-
-- **On `main` now:** CI runs unit tests and types in one job, integration tests in four shards, browser tests in four shards, and packaging in its own job. `ci-passed` is the required check. A browser test that needed its one retry is listed in the job summary. Screenshots are taken only with `E2E_EVIDENCE=1`, through `captureEvidence` in `tests/e2e/helpers/evidence.ts`.
-- **When phases 3 to 6 are on `main`:** the jobs move to `.github/workflows/test-suite.yml`. A nightly run with `TEST_SCOPE=full` adds the `@nightly` cases and the `story-only-*` browser suites. `tests/unit/test-suite-policy.test.ts` fails a test outside the known folders, a `task-` file name, a direct `.screenshot(` call, and a unit test that reads application source without a listed reason. Follow these rules now, so nothing has to change later.
-- **If they are not on `main`:** leave out `phoneNightly` and `TEST_SCOPE`, because neither exists. Do not merge the test branches as part of this phase. Tell the user instead.
+- **CI** runs unit tests and types in one job, integration tests in four shards, browser tests in four shards, and packaging in its own job. `ci-passed` is the required check. A browser test that needed its one retry is listed in the job summary. Screenshots are taken only with `E2E_EVIDENCE=1`, through `captureEvidence` in `tests/e2e/helpers/evidence.ts`.
+- **The jobs are in** `.github/workflows/test-suite.yml`. A nightly run with `TEST_SCOPE=full` adds the `@nightly` cases and the `story-only-*` browser suites. `tests/unit/test-suite-policy.test.ts` fails a test outside the known folders, a `task-` file name, a direct `.screenshot(` call, and a unit test that reads application source without a listed reason.
 
 - **Playwright runs in CI, but `pnpm test` leaves it out.** Run the named browser files locally before each push.
 - **Test each rule at the lowest layer that can prove it.** Most of this phase is domain, planner and repository behaviour. The browser tests prove only that the control sends the right id and shows the right state.
@@ -92,7 +87,7 @@ git fetch origin && git cat-file -e origin/main:tests/helpers/test-scope.ts && e
   - Unit: `pnpm vitest run <files>`.
   - Integration: `env -u INFINITEQUEST_TEST_DATABASE_URL pnpm vitest run --config vitest.integration.config.ts <files>`.
   - Browser: `pnpm exec playwright test <names>`. Playwright starts its own Vite servers, so no build is needed. Build both clients with `pnpm build:web:legacy` and `pnpm build:web:next` before integration tests that serve them.
-  - `story-only-campaigns` and `story-only-new-ui` are ignored by the normal Playwright config and do not run in CI. They need `playwright.story-only-runtime.config.ts` with `IQ_UI_RUNTIME_BASE_URL` and `IQ_UI_TEST_CAMPAIGN_ID` from a disposable server. When phase 3 of the test redesign is on `main`, `pnpm test:e2e:story-only` starts that server for you. Those suites play both Story pages for real, so run them before the 8a and 8b pull requests if the command exists. Otherwise this phase's own browser files cover the Storyteller cases.
+  - `story-only-campaigns` and `story-only-new-ui` are ignored by the normal Playwright config and run only in the nightly CI run. They need `playwright.story-only-runtime.config.ts` with `IQ_UI_RUNTIME_BASE_URL` and `IQ_UI_TEST_CAMPAIGN_ID` from a disposable server. `pnpm test:e2e:story-only` starts that server for you. Those suites play both Story pages for real, so run them before the 8a and 8b pull requests.
   - To repeat a failing CI shard: `pnpm test:integration --shard=2/4` or `pnpm test:e2e --shard=2/4`.
   - Types: `pnpm check`. Docs: `pnpm --dir docs build`.
 
