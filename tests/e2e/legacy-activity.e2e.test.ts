@@ -79,6 +79,12 @@ async function open(page: Page) {
   await expect(page.locator("#activityLogList")).toContainText("Generation");
 }
 async function refresh(page: Page) { await page.locator("#btnActivityRefresh").click(); }
+/** A restored page reads the feed when it opens and again after its illustration check. The regular read follows 5 seconds later. */
+async function settledReads(page: Page, api: { activityReads(): number }, previous: number) {
+  await expect.poll(() => api.activityReads()).toBeGreaterThan(previous);
+  for (let reads = -1; reads !== api.activityReads();) { reads = api.activityReads(); await page.waitForTimeout(1_000); }
+  return api.activityReads();
+}
 for (const width of [1440, 390]) {
   test(`legacy activity ${width} renders specific failure, safe selected diagnostics and preserves focus/scroll`, async ({ page }) => {
     const api = await install(page); await page.setViewportSize({ width, height: 844 }); await open(page);
@@ -301,15 +307,10 @@ test("persisted lifecycle revalidates before cache display across cycles and per
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
     await expect.poll(() => api.sessions()).toBeGreaterThan(sessions);
     await expect(page.locator("#activityLogList .activity-log-entry")).toHaveCount(0);
-    // The cached list appears before the restored feed refreshes, so wait for that refresh before counting reads.
     const restoredReads = api.activityReads();
     api.releaseSession(); await expect(page.locator("#activityLogList")).toContainText("Generation");
-    await expect.poll(() => api.activityReads()).toBeGreaterThan(restoredReads);
-    await expect.poll(() => page.evaluate(() => (window as any).__activity.getState().syncing)).toBe(false);
-    const before = api.activityReads(); await refresh(page);
-    await expect.poll(() => api.activityReads()).toBeGreaterThan(before);
-    await expect.poll(() => page.evaluate(() => (window as any).__activity.getState().syncing)).toBe(false);
-    expect(api.activityReads()).toBe(before + 1);
+    const before = await settledReads(page, api, restoredReads); await refresh(page);
+    expect(await settledReads(page, api, before)).toBe(before + 1);
   }
   api.deny();
   await page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
