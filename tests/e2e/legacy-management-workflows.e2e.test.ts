@@ -398,6 +398,15 @@ test.describe("Story exports", () => {
   });
 });
 
+test("clicking elsewhere closes the Setup menu", async ({ page }) => {
+  await openImports(page);
+  await page.locator("#navSetup").click();
+  await expect(page.locator("#nexusSetupMenu")).toBeVisible();
+  await page.mouse.click(5, 600);
+  await expect(page.locator("#nexusSetupMenu")).toBeHidden();
+  await expect(page.locator("#navSetup")).toHaveAttribute("aria-expanded", "false");
+});
+
 test("Load story opens the selected campaign", async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 2, worldCount: 1, campaignCount: 2 });
   await installLegacyUiFixture(page, fixture);
@@ -472,7 +481,7 @@ test.describe("world editing", () => {
   });
 });
 
-test("campaigns stack above their settings on a phone", async ({ page }) => {
+test("campaigns stack above their settings on narrow screens", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const fixture = legacyUiFixture({ turnCount: 2, worldCount: 1, campaignCount: 2 });
   await installLegacyUiFixture(page, fixture);
@@ -482,4 +491,11 @@ test("campaigns stack above their settings on a phone", async ({ page }) => {
     expect(columns, selector).toBe(1);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  // The campaign list moves above the settings earlier, before the two columns become too narrow.
+  await page.setViewportSize({ width: 1100, height: 844 });
+  await expect.poll(async () => {
+    const list = await page.locator("#campaignList").boundingBox();
+    const settings = await page.locator(".campaign-settings-shell").boundingBox();
+    return list!.y + list!.height <= settings!.y;
+  }).toBe(true);
 });
