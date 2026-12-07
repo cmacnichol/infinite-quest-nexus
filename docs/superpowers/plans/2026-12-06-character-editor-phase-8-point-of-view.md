@@ -472,11 +472,13 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - `readLedTurnIds` filters by owner and campaign, and never returns a turn after `throughTurn`.
 - Names go through `projectCastFictionText`. An empty result becomes `Unnamed character`.
 
-- [ ] **Step 1: Write the failing integration tests** with a small campaign fixture in the same file: `defaults to the latest accepted turn's character`; `a null id is the Starting Character`; `follows a merge when the target is eligible, otherwise the Starting Character`; `an unticked character falls back and reports the name`; `refuses another campaign's character id and another owner's`; `refuses removed, merged, unticked, Game mode and missing context with their codes`; `the Starting Character passes every check, in Game mode and without context`; `a dead or departed candidate is accepted`; `a replacement after a merge made at turn N uses the target's profile at N-1`; `a replacement whose merge target first appeared in turn N is refused`; `history runs survive a merge and Undo merge and end at the rewound turn`; `a branch keeps its runs`; `led turns follow a merge, read null as the Starting Character, and stop at the cutoff`; `led turns of another campaign or owner are never returned`.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.** One ordered query over `turns(turn_number, pov_character_id)`, folded in memory. One cast snapshot per call.
-- [ ] **Step 4: Run the file, then `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(database): decide and check the point-of-view character in one place`
+- [x] **Step 1: Write the failing integration tests** with a small campaign fixture in the same file: `defaults to the latest accepted turn's character`; `a null id is the Starting Character`; `follows a merge when the target is eligible, otherwise the Starting Character`; `an unticked character falls back and reports the name`; `refuses another campaign's character id and another owner's`; `refuses removed, merged, unticked, Game mode and missing context with their codes`; `the Starting Character passes every check, in Game mode and without context`; `a dead or departed candidate is accepted`; `a replacement after a merge made at turn N uses the target's profile at N-1`; `a replacement whose merge target first appeared in turn N is refused`; `history runs survive a merge and Undo merge and end at the rewound turn`; `a branch keeps its runs`; `led turns follow a merge, read null as the Starting Character, and stop at the cutoff`; `led turns of another campaign or owner are never returned`.
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.** One ordered query over `turns(turn_number, pov_character_id)`, folded in memory. One cast snapshot per call.
+- [x] **Step 4: Run the file, then `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(database): decide and check the point-of-view character in one place`
+
+**As built:** `assertPointOfViewCharacter` takes two more inputs than planned. `baseTurnNumber` is for a replacement, where the character must exist at the turn before the one replaced. `skipEligibility` is for a replacement's check at commit.
 
 ### Task 3: Freeze the new identities
 

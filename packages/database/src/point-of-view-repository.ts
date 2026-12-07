@@ -1,0 +1,127 @@
+import { castPointOfViewEligible, type CastCharacter, type CastScope } from "../../contracts/src/campaign-cast.js";
+import { POINT_OF_VIEW_HISTORY_MAX_EARLIER_NAMES, POINT_OF_VIEW_HISTORY_MAX_RUNS, POINT_OF_VIEW_HISTORY_VERSION, pointOfViewHistorySchema,
+  type PointOfViewErrorCode, type PointOfViewHistory } from "../../contracts/src/point-of-view.js";
+import { projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
+import { ensureStartingCharacterCastRow, readCastSnapshotWithClient } from "./campaign-cast-repository.js";
+import type { DatabaseClient } from "./pool.js";
+
+/**
+ * Decides who a turn belongs to. The selector read, submission, claim and commit all use these rules.
+ * `turns.pov_character_id` is never rewritten: a null id is the Starting Character, and readers follow merges.
+ */
+export class PointOfViewError extends Error {
+  constructor(readonly code: PointOfViewErrorCode) {
+    super(code);
+    this.name = "PointOfViewError";
+  }
+}
+
+export type PointOfViewCheck = "submission" | "replacement" | "commit";
+export type PointOfViewFallbackReason = "merged" | "unavailable" | "not_eligible" | "context_off";
+export type PointOfViewDefault = Readonly<{
+  characterId: string;
+  startingCharacterId: string;
+  recordedCharacterId: string | null;
+  fallback: null | Readonly<{ reason: PointOfViewFallbackReason; previousName: string }>;
+}>;
+
+type Cast = Readonly<{ startingCharacterId: string; find(id: string): CastCharacter | undefined; resolve(id: string): string; name(id: string): string }>;
+
+/** The cast as it is now. The projection has already followed merge chains, so one step reaches the target. */
+async function readCast(client: DatabaseClient, scope: CastScope): Promise<Cast> {
+  const startingCharacterId = await ensureStartingCharacterCastRow(client, scope);
+  const people = new Map((await readCastSnapshotWithClient(client, scope)).characters.map((person) => [person.id, person]));
+  const find = (id: string) => people.get(id);
+  return {
+    startingCharacterId, find,
+    resolve: (id) => find(id)?.mergedIntoCharacterId ?? id,
+    name: (id) => projectCastFictionText(find(id)?.name, 200) || "Unnamed character"
+  };
+}
+
+async function readLeaders(client: DatabaseClient, scope: CastScope, throughTurn: number) {
+  return (await client.query<{ id: string; turn_number: number; pov_character_id: string | null }>(
+    `SELECT id,turn_number,pov_character_id FROM turns
+      WHERE campaign_id=$1 AND owner_user_id=$2 AND turn_number<=$3 ORDER BY turn_number`,
+    [scope.campaignId, scope.ownerUserId, throughTurn])).rows;
+}
+
+/** Caller holds the campaign lock. `throughTurn` is the base turn. Game mode passes `contextAvailable: false`. */
+export async function resolvePointOfViewDefault(client: DatabaseClient, scope: CastScope,
+  input: { throughTurn: number; contextAvailable: boolean }): Promise<PointOfViewDefault> {
+  const cast = await readCast(client, scope), startingCharacterId = cast.startingCharacterId;
+  const recordedCharacterId = (await client.query<{ pov_character_id: string | null }>(
+    "SELECT pov_character_id FROM turns WHERE campaign_id=$1 AND owner_user_id=$2 AND turn_number=$3",
+    [scope.campaignId, scope.ownerUserId, input.throughTurn])).rows[0]?.pov_character_id ?? null;
+  const use = (characterId: string, reason: PointOfViewFallbackReason | null): PointOfViewDefault => ({ characterId, startingCharacterId, recordedCharacterId,
+    fallback: reason === null ? null : { reason, previousName: cast.name(recordedCharacterId!) } });
+  if (recordedCharacterId === null || recordedCharacterId === startingCharacterId) return use(startingCharacterId, null);
+  const characterId = cast.resolve(recordedCharacterId), person = cast.find(characterId);
+  const merged = characterId !== recordedCharacterId;
+  if (!person || person.removed) return use(startingCharacterId, "unavailable");
+  if (characterId === startingCharacterId) return use(startingCharacterId, "merged");
+  if (!castPointOfViewEligible(person)) return use(startingCharacterId, "not_eligible");
+  if (!input.contextAvailable) return use(startingCharacterId, "context_off");
+  return use(characterId, merged ? "merged" : null);
+}
+
+/**
+ * Returns the usable id, or throws PointOfViewError. Order: in cast, available, eligible, Play Mode, context.
+ * - `submission` follows no merge, because the selector would not have offered a merged character.
+ * - `replacement` repeats a past choice: it follows a merge and skips the tick. With `baseTurnNumber`, the character must also exist there.
+ * - `commit` skips the context, which the job froze. A replacement job passes `skipEligibility`.
+ */
+export async function assertPointOfViewCharacter(client: DatabaseClient, scope: CastScope, input: {
+  characterId: string; check: PointOfViewCheck; playMode: "game" | "story_only"; contextAvailable: boolean; baseTurnNumber?: number; skipEligibility?: boolean;
+}): Promise<{ characterId: string; isStartingCharacter: boolean }> {
+  const cast = await readCast(client, scope);
+  if (!cast.find(input.characterId)) throw new PointOfViewError("pov_not_in_cast");
+  const characterId = input.check === "replacement" ? cast.resolve(input.characterId) : input.characterId;
+  if (characterId === cast.startingCharacterId) return { characterId, isStartingCharacter: true };
+  const person = cast.find(characterId);
+  if (!person || person.removed || person.mergedIntoCharacterId) throw new PointOfViewError("pov_character_unavailable");
+  if (input.baseTurnNumber !== undefined) {
+    const base = (await readCastSnapshotWithClient(client, scope, input.baseTurnNumber)).characters.find((item) => item.id === characterId);
+    if (!base || base.removed || base.mergedIntoCharacterId) throw new PointOfViewError("pov_character_unavailable");
+  }
+  if (input.check !== "replacement" && !input.skipEligibility && !castPointOfViewEligible(person)) throw new PointOfViewError("pov_not_eligible");
+  if (input.playMode === "game") throw new PointOfViewError("pov_game_mode");
+  if (input.check !== "commit" && !input.contextAvailable) throw new PointOfViewError("pov_context_unavailable");
+  return { characterId, isStartingCharacter: false };
+}
+
+/** Contiguous runs of the recorded id through a turn, named as the cast names them now. */
+export async function readPointOfViewHistory(client: DatabaseClient, scope: CastScope, throughTurn: number): Promise<PointOfViewHistory> {
+  const cast = await readCast(client, scope);
+  const runs: { characterId: string; fromTurn: number; toTurn: number }[] = [];
+  for (const turn of await readLeaders(client, scope, throughTurn)) {
+    const characterId = cast.resolve(turn.pov_character_id ?? cast.startingCharacterId), last = runs.at(-1);
+    if (last?.characterId === characterId) last.toTurn = turn.turn_number;
+    else runs.push({ characterId, fromTurn: turn.turn_number, toTurn: turn.turn_number });
+  }
+  const older = runs.slice(0, -POINT_OF_VIEW_HISTORY_MAX_RUNS);
+  return pointOfViewHistorySchema.parse({
+    version: POINT_OF_VIEW_HISTORY_VERSION,
+    latestTurnCharacter: cast.name(runs.at(-1)?.characterId ?? cast.startingCharacterId),
+    runs: runs.slice(-POINT_OF_VIEW_HISTORY_MAX_RUNS).map(({ characterId, fromTurn, toTurn }) => ({ name: cast.name(characterId), fromTurn, toTurn })),
+    earlier: older.length ? { toTurn: older.at(-1)!.toTurn,
+      names: [...new Set(older.map((run) => cast.name(run.characterId)))].slice(0, POINT_OF_VIEW_HISTORY_MAX_EARLIER_NAMES) } : null
+  });
+}
+
+/** An accepted turn through `throughTurn` records a character other than the Starting Character. */
+export async function hasSwitchedPointOfView(client: DatabaseClient, scope: CastScope, throughTurn: number): Promise<boolean> {
+  const startingCharacterId = await ensureStartingCharacterCastRow(client, scope);
+  return (await client.query<{ switched: boolean }>(
+    `SELECT EXISTS(SELECT 1 FROM turns WHERE campaign_id=$1 AND owner_user_id=$2 AND turn_number<=$3 AND pov_character_id<>$4) AS switched`,
+    [scope.campaignId, scope.ownerUserId, throughTurn, startingCharacterId])).rows[0]!.switched;
+}
+
+/** Accepted turns through `throughTurn` led by these Cast members, with merged ids followed and null read as the Starting Character. */
+export async function readLedTurnIds(client: DatabaseClient, scope: CastScope,
+  input: { characterIds: readonly string[]; throughTurn: number }): Promise<string[]> {
+  if (!input.characterIds.length) return [];
+  const cast = await readCast(client, scope), wanted = new Set(input.characterIds.map(cast.resolve));
+  return (await readLeaders(client, scope, input.throughTurn))
+    .filter((turn) => wanted.has(cast.resolve(turn.pov_character_id ?? cast.startingCharacterId))).map((turn) => turn.id);
+}

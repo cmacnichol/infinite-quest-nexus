@@ -1,0 +1,244 @@
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { applyCastBoundaryChange, copyCampaignCast, copyTurnPovCharacters } from "../../packages/database/src/campaign-cast-lifecycle.js";
+import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
+import { migrateDatabase } from "../../packages/database/src/migrate.js";
+import { assertPointOfViewCharacter, hasSwitchedPointOfView, readLedTurnIds, readPointOfViewHistory, resolvePointOfViewDefault,
+  type PointOfViewCheck } from "../../packages/database/src/point-of-view-repository.js";
+import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
+import { sha256 } from "../../packages/domain/src/text.js";
+
+const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
+integration("who a turn belongs to", () => {
+  let pool: DatabasePool, ownerUserId: string;
+  beforeAll(async () => {
+    pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 8);
+    await migrateDatabase(pool, resolve("database/migrations"));
+    ownerUserId = await initialOwnerId(pool);
+  }, 60_000);
+  afterAll(async () => { await pool?.end(); });
+
+  async function emptyCampaign(activeTurnNumber = 0) {
+    const worldId = randomUUID(), worldVersionId = randomUUID(), campaignId = randomUUID();
+    await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Point of view')", [worldId, ownerUserId]);
+    await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
+      [worldVersionId, worldId, ownerUserId, JSON.stringify({ world: { title: "Point of view" } })]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Point of view',$4,$5)",
+      [campaignId, ownerUserId, worldVersionId, activeTurnNumber, JSON.stringify({ name: "Alden", profile: { story: { role: "courier" } } })]);
+    return { ownerUserId, campaignId };
+  }
+
+  async function fixture() {
+    const scope = await emptyCampaign();
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
+    const alden = await withTransaction(pool, (client) => ensureStartingCharacterCastRow(client, scope));
+    const turnIds: string[] = [];
+    const fences = async () => { const current = await repo.current(scope); return { current, base: { expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: randomUUID() } }; };
+    const revision = async (id: string) => (await repo.detail(scope, id)).character.revision;
+    const edit = async (id: string, change: Record<string, unknown>) => repo.edit(scope, id, { ...(await fences()).base, expectedCharacterRevision: await revision(id), ...change } as never);
+    return {
+      scope, repo, alden, turnIds, edit,
+      async create(name: string, eligible = true) {
+        const id = (await repo.create(scope, { ...(await fences()).base, name, aliases: [], profile: {} })).character.id;
+        if (eligible) await edit(id, { pointOfViewEligible: true });
+        return id;
+      },
+      /** Adds the next accepted turn, led by this Cast id. Null is a turn from before the id was recorded. */
+      async turn(leader: string | null) {
+        const id = randomUUID(), number = turnIds.length + 1, narration = `You act in turn ${number}.`;
+        await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration,pov_character_id) VALUES($1,$2,$3,$4,$5,$6)",
+          [id, ownerUserId, scope.campaignId, number, narration, leader]);
+        await pool.query("UPDATE campaigns SET active_turn_number=$2 WHERE id=$1", [scope.campaignId, number]);
+        turnIds.push(id);
+        return id;
+      },
+      async observe(characterId: string, field: "story.role", value: string, turnNumber: number) {
+        const narration = `You act in turn ${turnNumber}.`;
+        await repo.applyBatch(scope, { boundary: { turnNumber, timelineRevision: (await repo.current(scope)).boundary.timelineRevision }, idempotencyKey: randomUUID(),
+          commands: [{ kind: "observe", characterId, field, value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
+            evidence: { kind: "turn", turnId: turnIds[turnNumber - 1]!, turnNumber, narrationRevision: 0, sourceHash: sha256(narration), paragraphId: "p1", quote: narration } }] });
+      },
+      async merge(sourceCharacterId: string, targetId: string) {
+        const merged = await repo.merge!(scope, targetId, { ...(await fences()).base, expectedCharacterRevision: await revision(targetId),
+          expectedSourceCharacterRevision: await revision(sourceCharacterId), sourceCharacterId, reviewedAliases: [], choices: {} });
+        return merged.character.activeMerges!.at(-1)!.mergeEventId;
+      },
+      async undoMerge(sourceCharacterId: string, targetId: string, mergeEventId: string) {
+        const { current, base } = await fences();
+        await repo.unmerge!(scope, targetId, { ...base, mergeEventId, expectedCharacterRevision: await revision(targetId),
+          expectedSourceCharacterRevision: current.characters.find((person) => person.id === sourceCharacterId)!.revision });
+      },
+      async remove(id: string) { await repo.changeRemoval!(scope, id, "remove", { ...(await fences()).base, expectedCharacterRevision: await revision(id) }); },
+      default: (throughTurn = turnIds.length, contextAvailable = true) => withTransaction(pool, (client) => resolvePointOfViewDefault(client, scope, { throughTurn, contextAvailable })),
+      check: (characterId: string, check: PointOfViewCheck = "submission", options: { playMode?: "game" | "story_only"; contextAvailable?: boolean; baseTurnNumber?: number; skipEligibility?: boolean } = {}) =>
+        withTransaction(pool, (client) => assertPointOfViewCharacter(client, scope, { characterId, check, playMode: "story_only", contextAvailable: true, ...options })),
+      history: (throughTurn = turnIds.length) => withTransaction(pool, (client) => readPointOfViewHistory(client, scope, throughTurn)),
+      switched: (throughTurn = turnIds.length) => withTransaction(pool, (client) => hasSwitchedPointOfView(client, scope, throughTurn)),
+      led: (characterIds: string[], throughTurn = turnIds.length) => withTransaction(pool, (client) => readLedTurnIds(client, scope, { characterIds, throughTurn }))
+    };
+  }
+
+  it("defaults to the latest accepted turn's character, and a null id is the Starting Character", async () => {
+    const f = await fixture(), mara = await f.create("Mara");
+    expect(await f.default()).toEqual({ characterId: f.alden, startingCharacterId: f.alden, recordedCharacterId: null, fallback: null });
+    await f.turn(null);
+    expect(await f.default()).toMatchObject({ characterId: f.alden, recordedCharacterId: null, fallback: null });
+    expect(await f.switched()).toBe(false);
+    await f.turn(mara);
+    expect(await f.default()).toEqual({ characterId: mara, startingCharacterId: f.alden, recordedCharacterId: mara, fallback: null });
+    expect(await f.default(1)).toMatchObject({ characterId: f.alden });
+    expect(await f.switched()).toBe(true);
+    expect(await f.switched(1)).toBe(false);
+    await f.turn(f.alden);
+    expect(await f.default()).toMatchObject({ characterId: f.alden, fallback: null });
+    expect(await f.switched()).toBe(true);
+  });
+
+  it("follows a merge when the target is eligible, otherwise uses the Starting Character", async () => {
+    const f = await fixture(), mara = await f.create("Mara"), marin = await f.create("Marin"), plain = await f.create("Plain", false);
+    await f.turn(mara);
+    const event = await f.merge(mara, marin);
+    expect(await f.default()).toMatchObject({ characterId: marin, recordedCharacterId: mara, fallback: { reason: "merged", previousName: "Mara" } });
+    await f.undoMerge(mara, marin, event);
+    expect(await f.default()).toMatchObject({ characterId: mara, fallback: null });
+    await f.merge(mara, plain);
+    // A merge does not pass the tick on to its target.
+    expect(await f.default()).toMatchObject({ characterId: f.alden, fallback: { reason: "not_eligible", previousName: "Mara" } });
+  });
+
+  it("falls back to the Starting Character and names the previous one", async () => {
+    const f = await fixture(), mara = await f.create("Mara");
+    await f.turn(mara);
+    expect(await f.default(1, false)).toMatchObject({ characterId: f.alden, fallback: { reason: "context_off", previousName: "Mara" } });
+    await f.edit(mara, { pointOfViewEligible: false });
+    expect(await f.default()).toMatchObject({ characterId: f.alden, fallback: { reason: "not_eligible", previousName: "Mara" } });
+    await f.remove(mara);
+    expect(await f.default()).toMatchObject({ characterId: f.alden, fallback: { reason: "unavailable", previousName: "Mara" } });
+  });
+
+  it("refuses another campaign's character id and another owner's", async () => {
+    const f = await fixture(), other = await fixture(), stranger = await other.create("Stranger");
+    await expect(f.check(stranger)).rejects.toMatchObject({ code: "pov_not_in_cast" });
+    await expect(f.check(other.alden)).rejects.toMatchObject({ code: "pov_not_in_cast" });
+    await expect(f.check(randomUUID())).rejects.toMatchObject({ code: "pov_not_in_cast" });
+    const foreign = { ...f.scope, ownerUserId: randomUUID() };
+    await expect(withTransaction(pool, (client) => assertPointOfViewCharacter(client, foreign,
+      { characterId: f.alden, check: "submission", playMode: "story_only", contextAvailable: true }))).rejects.toThrow();
+  });
+
+  it("refuses removed, merged, unticked, Game mode and missing context with their codes, in that order", async () => {
+    const f = await fixture(), mara = await f.create("Mara"), marin = await f.create("Marin"), plain = await f.create("Plain", false), gone = await f.create("Gone");
+    expect(await f.check(mara)).toEqual({ characterId: mara, isStartingCharacter: false });
+    await expect(f.check(mara, "submission", { contextAvailable: false })).rejects.toMatchObject({ code: "pov_context_unavailable" });
+    await expect(f.check(mara, "submission", { playMode: "game", contextAvailable: false })).rejects.toMatchObject({ code: "pov_game_mode" });
+    await expect(f.check(plain, "submission", { playMode: "game" })).rejects.toMatchObject({ code: "pov_not_eligible" });
+    await f.remove(gone);
+    await expect(f.check(gone, "submission", { playMode: "game" })).rejects.toMatchObject({ code: "pov_character_unavailable" });
+    await f.merge(mara, marin);
+    await expect(f.check(mara)).rejects.toMatchObject({ code: "pov_character_unavailable" });
+  });
+
+  it("checks less for a replacement and at commit", async () => {
+    const f = await fixture(), mara = await f.create("Mara"), plain = await f.create("Plain", false);
+    expect(await f.check(plain, "replacement")).toMatchObject({ characterId: plain });
+    await expect(f.check(plain, "commit")).rejects.toMatchObject({ code: "pov_not_eligible" });
+    expect(await f.check(plain, "commit", { skipEligibility: true })).toMatchObject({ characterId: plain });
+    expect(await f.check(mara, "commit", { contextAvailable: false })).toMatchObject({ characterId: mara });
+    await expect(f.check(mara, "commit", { playMode: "game" })).rejects.toMatchObject({ code: "pov_game_mode" });
+    await expect(f.check(mara, "replacement", { contextAvailable: false })).rejects.toMatchObject({ code: "pov_context_unavailable" });
+  });
+
+  it("the Starting Character passes every check, in Game mode and without context", async () => {
+    const f = await fixture();
+    for (const check of ["submission", "replacement", "commit"] as const) {
+      expect(await f.check(f.alden, check, { playMode: "game", contextAvailable: false })).toEqual({ characterId: f.alden, isStartingCharacter: true });
+    }
+  });
+
+  it("accepts a dead or departed candidate", async () => {
+    const f = await fixture(), mara = await f.create("Mara");
+    await f.turn(null);
+    for (const status of ["dead", "departed"]) {
+      await f.edit(mara, { setOverrides: { "state.status": status } });
+      expect(await f.check(mara)).toMatchObject({ characterId: mara });
+    }
+  });
+
+  it("a replacement follows a merge made at the replaced turn when the target existed at the base turn", async () => {
+    const f = await fixture(), mara = await f.create("Mara"), marin = await f.create("Marin");
+    await f.turn(null); await f.turn(mara);
+    await f.merge(mara, marin);
+    expect(await f.check(mara, "replacement", { baseTurnNumber: 1 })).toEqual({ characterId: marin, isStartingCharacter: false });
+  });
+
+  it("refuses a replacement whose merge target first appeared in the replaced turn", async () => {
+    const f = await fixture(), mara = await f.create("Mara");
+    await f.turn(null); await f.turn(mara);
+    const late = await f.create("Late arrival");
+    await f.merge(mara, late);
+    await expect(f.check(mara, "replacement", { baseTurnNumber: 1 })).rejects.toMatchObject({ code: "pov_character_unavailable" });
+  });
+
+  it("lists runs, and they survive a merge and Undo merge and end at the rewound turn", async () => {
+    const f = await fixture(), mara = await f.create("Mara"), marin = await f.create("Marin");
+    for (const leader of [null, f.alden, mara, marin, f.alden]) await f.turn(leader);
+    const alden = (fromTurn: number, toTurn: number) => ({ name: "Alden", fromTurn, toTurn });
+    const before = { version: "point-of-view-history-v1", latestTurnCharacter: "Alden", earlier: null,
+      runs: [alden(1, 2), { name: "Mara", fromTurn: 3, toTurn: 3 }, { name: "Marin", fromTurn: 4, toTurn: 4 }, alden(5, 5)] };
+    expect(await f.history()).toEqual(before);
+    const event = await f.merge(mara, marin);
+    expect(await f.history()).toEqual({ ...before, runs: [alden(1, 2), { name: "Marin", fromTurn: 3, toTurn: 4 }, alden(5, 5)] });
+    await f.undoMerge(mara, marin, event);
+    expect(await f.history()).toEqual(before);
+    await withTransaction(pool, async (client) => {
+      await client.query("DELETE FROM turns WHERE campaign_id=$1 AND turn_number>3", [f.scope.campaignId]);
+      await client.query("UPDATE campaigns SET active_turn_number=3 WHERE id=$1", [f.scope.campaignId]);
+      await applyCastBoundaryChange(client, f.scope, { turnNumber: 3, changeKey: randomUUID() });
+    });
+    expect(await f.history(3)).toEqual({ ...before, latestTurnCharacter: "Mara", runs: before.runs.slice(0, 2) });
+    expect(await f.history(0)).toEqual({ ...before, runs: [] });
+  });
+
+  it("keeps the 24 latest runs and reduces older ones to names", async () => {
+    const f = await fixture(), mara = await f.create("Mara");
+    for (let index = 0; index < 27; index++) await f.turn(index % 2 ? mara : f.alden);
+    const history = await f.history();
+    expect(history.runs).toHaveLength(24);
+    expect(history.runs[0]).toEqual({ name: "Mara", fromTurn: 4, toTurn: 4 });
+    expect(history.earlier).toEqual({ toTurn: 3, names: ["Alden", "Mara"] });
+  });
+
+  it("a branch keeps its runs", async () => {
+    const f = await fixture(), mara = await f.create("Mara");
+    for (const leader of [null, mara, f.alden]) await f.turn(leader);
+    const branch = await emptyCampaign(2), copies = new Map([[f.turnIds[0]!, randomUUID()], [f.turnIds[1]!, randomUUID()]]);
+    await withTransaction(pool, async (client) => {
+      for (const [index, id] of [...copies.values()].entries()) await client.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,$4,$5)",
+        [id, ownerUserId, branch.campaignId, index + 1, `You act in turn ${index + 1}.`]);
+      const { characterIds } = await copyCampaignCast(client, f.scope, branch, 2, copies);
+      await copyTurnPovCharacters(client, f.scope, branch, copies, characterIds);
+    });
+    expect((await withTransaction(pool, (client) => readPointOfViewHistory(client, branch, 2))).runs)
+      .toEqual([{ name: "Alden", fromTurn: 1, toTurn: 1 }, { name: "Mara", fromTurn: 2, toTurn: 2 }]);
+  });
+
+  it("finds led turns through a merge, reads null as the Starting Character and stops at the cutoff", async () => {
+    const f = await fixture(), mara = await f.create("Mara"), marin = await f.create("Marin");
+    const [first, second, third, fourth] = [await f.turn(null), await f.turn(mara), await f.turn(marin), await f.turn(f.alden)];
+    expect(await f.led([f.alden])).toEqual([first, fourth]);
+    expect(await f.led([f.alden], 3)).toEqual([first]);
+    expect(await f.led([marin])).toEqual([third]);
+    await f.merge(mara, marin);
+    expect(await f.led([marin])).toEqual([second, third]);
+    expect(await f.led([mara])).toEqual([second, third]);
+    expect(await f.led([])).toEqual([]);
+  });
+
+  it("never returns led turns of another campaign or owner", async () => {
+    const f = await fixture(), other = await fixture();
+    await f.turn(null); await other.turn(null);
+    expect(await f.led([other.alden])).toEqual([]);
+    await expect(withTransaction(pool, (client) => readLedTurnIds(client, { ...f.scope, ownerUserId: randomUUID() }, { characterIds: [f.alden], throughTurn: 1 }))).rejects.toThrow();
+  });
+});

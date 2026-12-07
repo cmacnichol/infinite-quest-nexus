@@ -662,18 +662,18 @@ async function cacheSnapshot(client: DatabaseClient, scope: CastScope, value: Ca
   }
 }
 
-/** Project current cast without taking locks or initializing state, for read-only review views. */
-export async function readCastSnapshotWithClient(client: DatabaseClient, scope: CastScope): Promise<CastSnapshot> {
-  return (await readCastProjection(client, scope)).snapshot;
+/** Project the cast, now or at an earlier turn, without taking locks or initializing state. */
+export async function readCastSnapshotWithClient(client: DatabaseClient, scope: CastScope, turnNumber?: number): Promise<CastSnapshot> {
+  return (await readCastProjection(client, scope, turnNumber)).snapshot;
 }
 
 /** The current cast and its journal, without a lock or a write. */
-async function readCastProjection(client: DatabaseClient, scope: CastScope) {
+async function readCastProjection(client: DatabaseClient, scope: CastScope, turnNumber?: number) {
   const row = (await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
     FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
   if (!row) throw new CampaignCastError("cast_not_found");
   const campaign = campaignSchema.parse(row), state = await readState(client, scope);
-  return snapshotProjection(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 });
+  return snapshotProjection(client, scope, campaign, state, { turnNumber: turnNumber ?? campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 });
 }
 
 /** Lifecycle callers already own a transaction; never open a nested pool transaction. */
