@@ -184,6 +184,19 @@ integration("Available as point of view: PATCH writer and Starting Cast seeding"
     expect((await f.repo.detail(f.scope, sela)).character.pointOfViewEligible).toBe(true);
   });
 
+  it("Add from world keeps a stored untick, and still checks a character with no stored value", async () => {
+    for (const stored of [false, undefined]) {
+      const f = await campaign(true, "Brannoc waits at the harbor.");
+      const target = (await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: randomUUID(), commands: [{ kind: "create", name: "Brannoc", aliases: [], origin: { kind: "manual" } }] })).characterIds[0]!;
+      if (stored !== undefined) await f.patch(target, { pointOfViewEligible: stored });
+      const preview = await f.repo.fromWorldPreview!(f.scope, { characterId: "both-entry", targetCastCharacterId: target });
+      const person = (await f.latest()).characters.find(item => item.id === target)!;
+      await f.repo.fromWorld!(f.scope, { characterId: "both-entry", targetCastCharacterId: target, expectedCharacterRevision: person.revision, expectedWorldVersionId: f.worldVersionId,
+        previewFingerprint: preview.previewFingerprint, expectedCastRevision: preview.castRevision, expectedBoundary: preview.boundary, idempotencyKey: randomUUID() });
+      expect([stored, (await f.repo.detail(f.scope, target)).character.pointOfViewEligible]).toEqual([stored, stored === false ? false : true]);
+    }
+  });
+
   it("a Discovered character published from a playable or both world entry reads pointOfViewEligible false", async () => {
     for (const [entryId, name] of [["both-entry", "Brannoc"], ["playable-entry", "Perrin"]] as const) {
       const quote = `${name} waits at the harbor.`, f = await campaign(true, quote), providerProfileId = randomUUID();

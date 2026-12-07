@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { NON_STARTING_ACTIONS, ROLE_EDITS, campaignId, expectMoreActions, ids, openCard, routeCharactersApi, section } from "./helpers/campaign-characters-fixture.js";
+import { NON_STARTING_ACTIONS, ROLE_EDITS, campaignId, expectMoreActions, ids, openCard, openStoryPage, routeCharactersApi, section } from "./helpers/campaign-characters-fixture.js";
 import { captureViewport, setZoom, zoomContext } from "./helpers/native-zoom.js";
 
 /**
@@ -14,10 +14,7 @@ const screenshotRoot = process.env.CAST_SCREENSHOT_ROOT ?? "test-results/campaig
 
 async function fixture(page: Page, turnControlStyle: "flexible_action" | "flexible_scene" = "flexible_action") {
   const api = await routeCharactersApi(page, turnControlStyle);
-  const html = (await readFile("apps/web/public/story.html", "utf8")).replace("/nexus/legacy-client.js", "/nexus/src/legacy-client-entry.ts");
-  await page.route(`http://127.0.0.1:${legacyPort}/story/${campaignId}*`, route => route.fulfill({ contentType: "text/html", body: html }));
-  await page.goto(`http://127.0.0.1:${legacyPort}/story/${campaignId}`);
-  await expect(page.locator("#storyTitle")).toHaveText("Characters fixture");
+  await openStoryPage(page);
   return api;
 }
 

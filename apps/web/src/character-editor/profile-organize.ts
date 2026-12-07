@@ -31,23 +31,30 @@ function withProposals(current: CharacterProfile, candidate: CharacterProfile, p
 /**
  * "Organize with AI" for the Starting Character: asks for evidence-backed field assignments, shows them in `host`,
  * and applies only the ticked ones through `apply`. Nothing changes until Apply; `checkLock` resolves true while a generation is active.
+ * `setLocked` shows a generation on the action. An open proposal stays, and Apply reads the lock again.
  */
 export function organizeProfileAction(options: {
   organize(): Promise<OrganizeResult>;
   apply(profile: CharacterProfile, revision: number, result: OrganizeResult): Promise<void>;
   checkLock(): Promise<boolean>;
   host: HTMLElement;
-}): HTMLButtonElement {
+}): { action: HTMLButtonElement; setLocked(locked: boolean): void } {
   const { host } = options, doc = host.ownerDocument;
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "") => { const node = doc.createElement(tag); node.textContent = text; return node; };
   const action = el("button", "Organize with AI");
   action.type = "button";
   const status = el("p"); status.setAttribute("role", "status");
   const review = el("section"); review.className = "profile-organize-review"; review.hidden = true;
-  host.replaceChildren(status, review);
-  let busy = false;
-  const report = (message: string) => { status.textContent = message; };
-  const busyState = (value: boolean) => { busy = value; action.disabled = value; };
+  const reason = el("p");
+  host.replaceChildren(status, reason, review);
+  let busy = false, locked = false;
+  function showState() {
+    action.disabled = busy || locked; action.title = locked ? lockMessage() : "";
+    // The status may already give the reason, after a refused Organize or Apply.
+    reason.textContent = locked && !status.textContent!.includes(lockMessage()) ? lockMessage() : "";
+  }
+  const report = (message: string) => { status.textContent = message; showState(); };
+  const busyState = (value: boolean) => { busy = value; showState(); };
   const close = () => { review.replaceChildren(); review.hidden = true; };
 
   function show(result: OrganizeResult): boolean {
@@ -103,5 +110,9 @@ export function organizeProfileAction(options: {
     } catch (error) { report(error instanceof Error ? error.message : "Could not organize this character."); }
     finally { busyState(false); }
   });
-  return action;
+  return { action, setLocked(value) {
+    locked = value;
+    if (!locked && status.textContent!.includes(lockMessage())) status.textContent = "";
+    showState();
+  } };
 }

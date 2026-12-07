@@ -633,6 +633,54 @@ integration("campaign cast editing API", () => {
         expect(turnsOf(await f.feed())).toEqual([4, 3, 2, 1]);
       } finally { client.release(); await f.app.close(); }
     });
+
+    /** A story of `count` turns, each holding one Automatic match for a single character. */
+    async function longStory(count: number) {
+      const f = await story(Array.from({ length: count }, (_, index) => `Aldous Vane nods on turn ${index + 1}.`));
+      const aldous = await f.create("Aldous Vane");
+      for (let turn = 1; turn <= count; turn++) await f.automatic(aldous.id, turn, [`Aldous Vane nods on turn ${turn}.`]);
+      return f;
+    }
+    /** Reads one page through a client that records the turn ids sent to the turn narration view. */
+    async function spiedFeed(f: Awaited<ReturnType<typeof story>>, query: { limit: number; cursor?: string }) {
+      const client = await pool.connect(), sent: string[][] = [];
+      try {
+        const spy = { connect: async () => ({ query: async (...args: any[]) => {
+          if (String(args[0]).includes("effective_turn_narrations") && Array.isArray(args[1]?.[2])) sent.push(args[1][2]);
+          return (client.query as any)(...args);
+        }, release() {} }) } as unknown as DatabasePool;
+        return { page: await createPostgresCampaignCastRepository(spy, { editingEnabled: true }).matches(f.scope, query), sent };
+      } finally { client.release(); }
+    }
+
+    it("the feed reads only the turns its page needs", async () => {
+      const f = await longStory(120);
+      try {
+        const { page, sent } = await spiedFeed(f, { limit: 20 });
+        // The projection reads the cast's own turns elsewhere; the feed's slices are the ones that cite a page of matches.
+        expect(sent.length).toBeGreaterThan(0);
+        expect(Math.max(...sent.map(ids => ids.length))).toBeLessThanOrEqual(50);
+        expect(page.matches).toHaveLength(20);
+        expect(turnsOf(page as Page)).toEqual(Array.from({ length: 20 }, (_, index) => 120 - index));
+        expect(page.nextCursor).toBe(page.matches.at(-1)!.eventId);
+        const unbatched = await f.feed("?limit=20");
+        expect(page.matches).toEqual(unbatched.matches);
+      } finally { await f.app.close(); }
+    });
+
+    it("a page fills past corrected turns", async () => {
+      const f = await longStory(120);
+      try {
+        await pool.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id)
+          SELECT $1,$2,t.id,1,'Nobody is here.',encode(sha256(convert_to(t.narration,'UTF8')),'hex'),'user_edit',$1 FROM turns t WHERE t.campaign_id=$2 AND t.turn_number>60`, [ownerUserId, f.campaignId]);
+        await withTransaction(pool, client => applyCastBoundaryChange(client, f.scope, { turnNumber: 120, changeKey: randomUUID() }));
+        const page = await f.feed("?limit=20");
+        expect(turnsOf(page)).toEqual(Array.from({ length: 20 }, (_, index) => 60 - index));
+        expect(page.nextCursor).toBe(page.matches.at(-1)!.eventId);
+        const next = await f.feed(`?limit=20&cursor=${page.nextCursor}`);
+        expect(turnsOf(next)).toEqual(Array.from({ length: 20 }, (_, index) => 40 - index));
+      } finally { await f.app.close(); }
+    });
   });
   it("maps corrected draft evidence to 409 without applying edits", async () => {
     const { app, base, campaignId, write } = await fixture();

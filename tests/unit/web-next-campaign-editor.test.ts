@@ -996,9 +996,9 @@ describe("web-next campaign settings Play Mode", () => {
       option.textContent = label; option.setAttribute("value", value);
       return option;
     });
-    mountCampaignSettings(host, [campaign] as never, campaign.id, reload as never);
+    const settings = mountCampaignSettings(host, [campaign] as never, campaign.id, reload as never);
     await vi.waitFor(() => expect(host.querySelector("select[name=turnControlStyle]"), host.textContent ?? "").toBeTruthy());
-    return { host, win, patches };
+    return { host, win, patches, fetchMock, settings };
   }
 
   it("renders the Play Mode field with the locked note when the campaign has turns", async () => {
@@ -1030,6 +1030,44 @@ describe("web-next campaign settings Play Mode", () => {
     form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(patches).toHaveLength(1));
     expect(patches[0]).toMatchObject({ turnControlStyle: "flexible_action", expectedTurnControlStyle: "action_only", expectedActiveTurnNumber: 1, expectedStateRevision: 4 });
+  });
+
+  it("keeps Character tracking out of the Story behavior form and its payload, in a section of its own that saves at once", async () => {
+    const { host, win, patches } = await mountStory({ ...base, characterTracking: "track", characterMatching: null } as typeof base);
+    const section = host.querySelector<HTMLElement>("section#characters")!, tracking = section.querySelector("select")!;
+    expect(section.querySelector("h3")?.textContent).toBe("Character tracking and matching");
+    expect(section.querySelector("form")).toBeNull();
+    expect(tracking.closest("label")?.textContent).toContain("Character tracking");
+    const form = host.querySelector<HTMLFormElement>("#story form")!;
+    expect(form.textContent).not.toContain("Character tracking");
+    expect(form.querySelector("[name=characterTracking]")).toBeNull();
+    tracking.value = "off";
+    tracking.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(patches).toEqual([{ characterTracking: "off" }]));
+    const length = form.querySelector<HTMLSelectElement>("[name=storyLengthProfile]")!;
+    length.value = "brief";
+    length.dispatchEvent(new win.Event("change", { bubbles: true }));
+    form.reportValidity = () => true;
+    form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]).toEqual({ storyLengthProfile: "brief" });
+  });
+
+  it("reads the character settings again when Back restores the page, and keeps unsaved Story behavior edits", async () => {
+    const { host, win, fetchMock, settings } = await mountStory(base);
+    const reads = () => fetchMock.mock.calls.filter(([url]) => url.endsWith("/cast/non-character-rules")).length;
+    const restore = () => win.dispatchEvent(Object.assign(new win.Event("pageshow"), { persisted: true }));
+    const length = host.querySelector<HTMLSelectElement>("[name=storyLengthProfile]")!;
+    length.value = "brief";
+    await vi.waitFor(() => expect(reads()).toBe(1));
+    restore();
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    expect(host.querySelector<HTMLSelectElement>("[name=storyLengthProfile]")).toBe(length);
+    expect(length.value).toBe("brief");
+    settings.dispose();
+    restore();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reads()).toBe(2);
   });
 
   async function submitStoryteller(host: HTMLElement, win: Window & typeof globalThis) {

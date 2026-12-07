@@ -33,7 +33,7 @@ function nexusApi(status: Record<string, unknown> = {}) {
   } };
 }
 
-function setup(options: { cast?: unknown; api?: ReturnType<typeof nexusApi>["api"]; turnControlStyle?: unknown; generationActive?: () => boolean } = {}) {
+function setup(options: { cast?: unknown; api?: ReturnType<typeof nexusApi>["api"]; turnControlStyle?: unknown; generationActive?: () => boolean; onShown?: () => void } = {}) {
   const { document, window } = parseHTML("<html><body></body></html>");
   vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
   const dialogPrototype = Object.getPrototypeOf(document.createElement("dialog")) as { showModal?: () => void; close?: () => void };
@@ -42,7 +42,7 @@ function setup(options: { cast?: unknown; api?: ReturnType<typeof nexusApi>["api
   const api = options.api ?? nexusApi().api;
   const characters = createCampaignCharacters({ api: api as never, cast: (options.cast ?? castApi([starting(), person(MARA, "Mara")])) as never,
     campaignId: () => "campaign", turnControlStyle: () => options.turnControlStyle ?? "action_only",
-    generationActive: options.generationActive ?? (() => false), navigateToTurn: async () => {} });
+    generationActive: options.generationActive ?? (() => false), navigateToTurn: async () => {}, ...(options.onShown ? { onShown: options.onShown } : {}) });
   const dialog = document.querySelector<HTMLDialogElement>("#campaignCastDialog")!;
   Object.defineProperty(dialog, "open", { get: () => dialog.hasAttribute("open") });
   dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
@@ -70,6 +70,20 @@ describe("web-next campaign Characters", () => {
     await vi.waitFor(() => expect(api.campaigns.organizeCharacter).toHaveBeenCalledTimes(1));
     expect(api.campaigns.organizeCharacter.mock.calls[0]![1]).toMatchObject({ character: { id: "world-iven", characterText: "A courier who never opens the letters." } });
     expect(dialog.textContent).not.toMatch(/main character/iu);
+    characters.dispose();
+  });
+
+  it("reports once what open shows, and nothing when loading failed", async () => {
+    for (const target of [undefined, "starting", MARA]) {
+      const onShown = vi.fn(), { characters } = setup({ onShown });
+      await characters.open(target); expect(onShown).toHaveBeenCalledTimes(1);
+      characters.dispose();
+    }
+    const cast = castApi([starting()]);
+    cast.list.mockRejectedValueOnce(new Error("offline")); cast.detail.mockRejectedValueOnce(new Error("offline"));
+    const onShown = vi.fn(), { characters, click } = setup({ cast, onShown });
+    await characters.open(); click("Close"); await characters.open("starting");
+    expect(cast.detail).toHaveBeenCalledTimes(1); expect(onShown).not.toHaveBeenCalled();
     characters.dispose();
   });
 
@@ -174,6 +188,20 @@ describe("web-next campaign Characters", () => {
     expect(dialog.textContent).not.toContain(GENERATION_LOCK);
     expect(find(dialog, "Save")?.disabled).toBe(false);
     expect(api.campaigns.updateCharacterProfile).not.toHaveBeenCalled();
+    characters.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("with cast editing off, a generation that starts shows on the open page and on Organize with AI", async () => {
+    vi.useFakeTimers();
+    const { api, sync } = nexusApi();
+    const { characters, dialog, pageTitle } = setup({ api, cast: castApi([starting()], { castEditing: false }) });
+    await characters.open("starting"); await vi.advanceTimersByTimeAsync(0);
+    expect(pageTitle()).toBe("Iven Ash"); expect(find(dialog, "Organize with AI")?.disabled).toBe(false);
+    sync.value = { pendingGeneration: { generationId: "g" } }; await vi.advanceTimersByTimeAsync(2000);
+    expect(dialog.querySelector(".character-page-lock")).not.toBeNull(); expect(find(dialog, "Organize with AI")?.disabled).toBe(true);
+    sync.value = {}; await vi.advanceTimersByTimeAsync(2000);
+    expect(dialog.textContent).not.toContain(GENERATION_LOCK); expect(find(dialog, "Organize with AI")?.disabled).toBe(false);
     characters.dispose();
     expect(vi.getTimerCount()).toBe(0);
   });

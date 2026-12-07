@@ -34,6 +34,11 @@ describe("cast roster view", () => {
     expect(onQuery).toHaveBeenLastCalledWith("mar", "recent"); host.querySelector("form")!.dispatchEvent(event("submit")); expect(onQuery).toHaveBeenCalledTimes(3);
     input.dispatchEvent(event("input")); view.dispose(); flush(); expect(onQuery).toHaveBeenCalledTimes(3);
   });
+  it("reports the typed text at once, before the search delay ends", () => {
+    const onInput = vi.fn(), { host, onQuery, event } = setup({ onInput }); const input = host.querySelector("input") as HTMLInputElement;
+    input.value = "dan"; input.dispatchEvent(event("input"));
+    expect(onInput).toHaveBeenCalledExactlyOnceWith("dan"); expect(onQuery).not.toHaveBeenCalled();
+  });
   it("shows tracking alerts beside the headline, outside the collapsed tools", () => {
     const { document } = parseHTML("<html><body></body></html>");
     const retry = document.createElement("button"); retry.textContent = "Retry character tracking";

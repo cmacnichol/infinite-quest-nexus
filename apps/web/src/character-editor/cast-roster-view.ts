@@ -8,7 +8,8 @@ export type CastRosterViewOptions = {
   canAdd: boolean; addDisabledReason?: string; secondaryActions: HTMLElement[]; tools: HTMLElement[];
   /** Tracking actions that need attention, shown beside the headline rather than inside the collapsed tools. */
   alerts?: HTMLElement[];
-  onInput?(): void; onQuery(query: string, filter: CharacterFilter): void; onOpen(id: string): void; onAdd(): void; onAttention(): void;
+  /** The text as typed, before the search delay; `onQuery` follows it. */
+  onInput?(query: string): void; onQuery(query: string, filter: CharacterFilter): void; onOpen(id: string): void; onAdd(): void; onAttention(): void;
   debounceMs?: number; schedule?: (fn: () => void, ms: number) => () => void;
   /** Cards and filter chips (§7.3) instead of rows and the Filter select; the context decides the card badges. */
   cards?: { context: CharacterPolicyContext };
@@ -92,7 +93,7 @@ export function renderCastRoster(host: HTMLElement, options: CastRosterViewOptio
   const schedule = options.schedule ?? ((fn: () => void, ms: number) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); });
   let cancel: (() => void) | undefined; let disposed = false;
   function run() { cancel?.(); cancel = undefined; if (!disposed) options.onQuery(search.value, currentFilter()); }
-  search.addEventListener("input", () => { options.onInput?.(); if (options.cards) narrow(); cancel?.(); cancel = schedule(() => { cancel = undefined; if (!disposed) options.onQuery(search.value, currentFilter()); }, options.debounceMs ?? 250); });
+  search.addEventListener("input", () => { options.onInput?.(search.value); if (options.cards) narrow(); cancel?.(); cancel = schedule(() => { cancel = undefined; if (!disposed) options.onQuery(search.value, currentFilter()); }, options.debounceMs ?? 250); });
   filter.addEventListener("change", run); form.addEventListener("submit", event => { event.preventDefault(); run(); });
   return { focusSearch: () => search.focus(), dispose: () => { disposed = true; cancel?.(); cancel = undefined; } };
 }

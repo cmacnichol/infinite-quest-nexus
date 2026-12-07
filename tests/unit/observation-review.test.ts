@@ -33,6 +33,25 @@ it("retries the same receipt and disables a stale confirmation", async () => {
   expect([...document.querySelectorAll("button")].some(b => b.textContent === "Reload character")).toBe(true);
 });
 
+it("follows the generation lock, also with a confirmation open", async () => {
+  const { document } = parseHTML("<html><body></body></html>");
+  const detail = { character: { revision: 2 }, revision: 3, boundary: { turnNumber: 1, timelineRevision: 0 }, observations: [{ id: "one", mode: "fact", field: "story.role", value: "captain", evidence: { kind: "turn", turnNumber: 1, quote: "captain" } }], observationDecisionStatus: [{ observationId: "one", state: "eligible", retractionEventId: null, reason: null }] };
+  const preview = vi.fn(async () => ({ currentValue: "captain", projectedValue: "captain", currentConflict: false, projectedConflict: false } as never)), apply = vi.fn().mockRejectedValue({ statusCode: 409 });
+  let editable = false;
+  const setEditable = (value: boolean) => { editable = value; refresh(value); };
+  const refresh = renderObservationReview({ document, container: document.body, detail: detail as never, supported: true, editing: () => editable, current: () => true, lock: async () => editable, preview, apply, refresh: async () => {}, navigate() {} });
+  const find = (text: string) => [...document.querySelectorAll("button")].find(b => b.textContent === text) as HTMLButtonElement;
+  expect(find("Retract fact").disabled).toBe(true); setEditable(true); expect(find("Retract fact").disabled).toBe(false);
+  find("Retract fact").click(); await vi.waitFor(() => expect(find("Confirm retraction")).toBeDefined());
+  setEditable(false); expect(find("Confirm retraction").disabled).toBe(true);
+  // The open confirmation keeps its trigger off.
+  setEditable(true); expect(find("Confirm retraction").disabled).toBe(false); expect(find("Retract fact").disabled).toBe(true);
+  // A request the server refused as stale stays off.
+  find("Confirm retraction").click(); await vi.waitFor(() => expect(find("Reload character")).toBeDefined());
+  setEditable(false); setEditable(true); expect(find("Confirm retraction").disabled).toBe(true);
+  find("Cancel").click(); expect(find("Retract fact").disabled).toBe(false);
+});
+
 it("retains invalidated retraction history without offering restore", () => {
   const { document } = parseHTML("<html><body></body></html>");
   const observation = { id: "one", mode: "fact", field: "story.role", value: "captain", evidence: { kind: "turn", turnNumber: 1, quote: "captain", invalidated: true } };

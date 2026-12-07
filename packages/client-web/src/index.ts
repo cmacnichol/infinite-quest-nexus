@@ -130,7 +130,9 @@ export { createActivityApi, type ActivityApi } from "./activity-api.js";
 export { createIndexedDbActivityCache, type IndexedDbActivityCacheOptions } from "./activity/indexeddb-cache.js";
 export { canonicalActivityApiBase, createActivityVisibilitySource, createActivityConnectivitySource, createActivityTabNotifications } from "./activity/platform.js";
 export * from "./characters-workspace-session.js";
-export { buildReviewQueue, reviewPassProgress, type ReviewItem } from "./cast-review-queue.js";
+export { buildReviewQueue, loadCastReview, reviewPassProgress, type CastReview, type ReviewItem } from "./cast-review-queue.js";
+export * from "./cast-review-groups.js";
+export * from "./cast-review-answers.js";
 export * from "./instance-settings-api.js";
 
 export * from "./device-storage.js";

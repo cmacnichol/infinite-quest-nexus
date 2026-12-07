@@ -1,5 +1,5 @@
 import type { CampaignTurnControlStyle, StoryMemorySettings } from "@infinite-quest/contracts";
-import { CHARACTER_TRACKING_DEFAULT_LABEL, CHARACTER_TRACKING_FIELD_LABEL, PLAY_MODE_FIELD_LABEL, PLAY_MODE_LOCKED_NOTE, PLAY_MODE_NOTE, playModeOptions, trackingSettingView, type CharacterTrackingStatus } from "@infinite-quest/client-core";
+import { PLAY_MODE_FIELD_LABEL, PLAY_MODE_LOCKED_NOTE, PLAY_MODE_NOTE, playModeOptions } from "@infinite-quest/client-core";
 import type { CampaignSummary } from "../campaign-editor-api";
 import { escapeCampaignText } from "../campaign-editor-model";
 export type JsonRecord = Record<string, unknown>;
@@ -86,28 +86,13 @@ export function storyMemorySettingsMarkup(settings: StoryMemorySettings | null, 
 }
 
 
-/** The Character tracking select. A legacy campaign (null) shows Installation default until a level is chosen; it cannot return to null. */
-export function characterTrackingField(c: CampaignSummary, status?: CharacterTrackingStatus): string {
-  const view = trackingSettingView(status, c.characterTracking ?? null);
-  const placeholder = view.value === null ? `<option value="" selected disabled>${escapeCampaignText(CHARACTER_TRACKING_DEFAULT_LABEL)}</option>` : "";
-  const options = view.options.map((choice) => `<option value="${choice.value}"${choice.value === view.value ? " selected" : ""}${choice.disabledReason ? " disabled" : ""}>${escapeCampaignText(choice.label)}</option>`).join("");
-  return `${field(CHARACTER_TRACKING_FIELD_LABEL, `<select name="characterTracking" aria-describedby="character-tracking-note">${placeholder}${options}</select>`)}<p id="character-tracking-note" class="campaign-field-hint" data-character-tracking-note>${characterTrackingNote(c, status)}</p>`;
-}
-
-/** Help copy, then the reason the options are disabled or else the campaign's status line. */
-export function characterTrackingNote(c: CampaignSummary, status?: CharacterTrackingStatus): string {
-  const view = trackingSettingView(status, c.characterTracking ?? null);
-  const reason = view.options.find((choice) => choice.disabledReason)?.disabledReason;
-  return [view.help, reason ?? view.statusLine].filter(Boolean).map((line) => `<span>${escapeCampaignText(line)}</span>`).join(" ");
-}
-
-export function storyBehaviorFields(c: CampaignSummary, providers: ProviderSummary[], includeProvider = true, tracking?: CharacterTrackingStatus): string {
+export function storyBehaviorFields(c: CampaignSummary, providers: ProviderSummary[], includeProvider = true): string {
   const current: CampaignTurnControlStyle = c.turnControlStyle === "flexible_scene" || c.turnControlStyle === "action_only" ? c.turnControlStyle : "flexible_action";
   const playModes = playModeOptions({ current, activeTurnNumber: c.activeTurnNumber, includeActionOnly: true });
   const locked = playModes.some((mode) => mode.disabled);
   const playModeControl = `<select name="turnControlStyle" aria-describedby="play-mode-note">${playModes.map((mode) => `<option value="${mode.value}"${mode.value === current ? " selected" : ""}${mode.disabled ? " disabled" : ""}>${escapeCampaignText(mode.label)}</option>`).join("")}</select>`;
   const playModeNote = `<p id="play-mode-note" class="campaign-field-hint" data-play-mode-note>${escapeCampaignText(PLAY_MODE_NOTE)}${locked ? ` <span data-play-mode-locked>${escapeCampaignText(PLAY_MODE_LOCKED_NOTE)}</span>` : ""}</p>`;
-  return `${includeProvider ? field("Text provider profile", `<select name="textProviderProfileId">${providerOptions(providers, "text", c.textProviderProfileId, "Select a text provider")}</select>`) : ""}${field(PLAY_MODE_FIELD_LABEL, playModeControl)}${playModeNote}${characterTrackingField(c, tracking)}${field("Response length", `<select name="storyLengthProfile">${["brief", "standard", "long", "extended"].map((v) => option(v, v[0].toUpperCase() + v.slice(1), c.storyLengthProfile)).join("")}</select>`)}${field("Story context", `<select name="storyContextBudgetTokens" title="Target context for future Story generation. Provider limits still apply.">${[[32000, "32k"], [64000, "64k"], [128000, "128k"], [256000, "256k"], [1000000, "1m"], [2000000, "2m"], [4000000, "4m"]].map(([value, label]) => option(String(value), String(label), String(c.storyContextBudgetTokens))).join("")}</select>`)}`;
+  return `${includeProvider ? field("Text provider profile", `<select name="textProviderProfileId">${providerOptions(providers, "text", c.textProviderProfileId, "Select a text provider")}</select>`) : ""}${field(PLAY_MODE_FIELD_LABEL, playModeControl)}${playModeNote}${field("Response length", `<select name="storyLengthProfile">${["brief", "standard", "long", "extended"].map((v) => option(v, v[0].toUpperCase() + v.slice(1), c.storyLengthProfile)).join("")}</select>`)}${field("Story context", `<select name="storyContextBudgetTokens" title="Target context for future Story generation. Provider limits still apply.">${[[32000, "32k"], [64000, "64k"], [128000, "128k"], [256000, "256k"], [1000000, "1m"], [2000000, "2m"], [4000000, "4m"]].map(([value, label]) => option(String(value), String(label), String(c.storyContextBudgetTokens))).join("")}</select>`)}`;
 }
 
 export function semanticRetrievalHealthView(health: JsonRecord): Record<string, string> {

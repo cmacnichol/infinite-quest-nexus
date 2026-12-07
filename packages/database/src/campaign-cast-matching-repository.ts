@@ -37,6 +37,8 @@ export async function readCastMatchSources(client: DatabaseClient, scope: CastSc
   };
 }
 
+const MATCH_SOURCE_SLICE = 50;
+
 /**
  * One page of the matches an undo accepts, newest event first. A confirmed match is listed only while the alias it taught is
  * held; a match of a removed character is not listed. `events` is the journal in order, and the cursor is a place in it.
@@ -54,14 +56,18 @@ export async function readCastMatchPage(client: DatabaseClient, scope: CastScope
     const confirmation = castMatchConfirmation(event.payload), learnedAlias = heldLearnedAlias(confirmation, matched) ?? null;
     return confirmation && learnedAlias === null ? [] : [{ event, attachment, matched, person, learnedAlias, kind: confirmation ? "confirmed" as const : "automatic" as const }];
   });
-  const cite = await readCastMatchSources(client, scope, snapshot.boundary.timelineRevision, eligible.map(item => item.attachment));
   const matches: CastMatchPage["matches"] = [];
-  for (const { event, attachment, matched, person, learnedAlias, kind } of eligible) {
-    const cited = cite(attachment);
-    if (!cited) continue;
-    if (matches.length === query.limit) return { revision: snapshot.revision, boundary: snapshot.boundary, nextCursor: matches.at(-1)!.eventId, matches };
-    matches.push({ eventId: event.id, characterId: person.id, characterName: person.name, characterRevision: person.revision, kind, ...cited,
-      matchedName: castMatchedName(cited.quote, event.payload, person === matched ? [person] : [person, matched]), learnedAlias });
+  // Read the cited turns a slice at a time, so a page does not load the turns of every match in the journal.
+  for (let from = 0; from < eligible.length; from += MATCH_SOURCE_SLICE) {
+    const slice = eligible.slice(from, from + MATCH_SOURCE_SLICE);
+    const cite = await readCastMatchSources(client, scope, snapshot.boundary.timelineRevision, slice.map(item => item.attachment));
+    for (const { event, attachment, matched, person, learnedAlias, kind } of slice) {
+      const cited = cite(attachment);
+      if (!cited) continue;
+      if (matches.length === query.limit) return { revision: snapshot.revision, boundary: snapshot.boundary, nextCursor: matches.at(-1)!.eventId, matches };
+      matches.push({ eventId: event.id, characterId: person.id, characterName: person.name, characterRevision: person.revision, kind, ...cited,
+        matchedName: castMatchedName(cited.quote, event.payload, person === matched ? [person] : [person, matched]), learnedAlias });
+    }
   }
   return { revision: snapshot.revision, boundary: snapshot.boundary, nextCursor: null, matches };
 }

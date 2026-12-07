@@ -1,3 +1,4 @@
+import { keepFocus } from "./keep-focus.js";
 import { castPointOfViewEligible, type CastCharacter } from "@infinite-quest/contracts";
 import { actionPolicy, type CHARACTER_ACTIONS, type CharacterAction } from "../../../../packages/client-core/src/characters/action-policy.js";
 import { characterCard } from "../../../../packages/client-core/src/characters/character-cards.js";
@@ -24,8 +25,10 @@ export type CharacterPageOptions = {
   reload?(): Promise<{ subject: CampaignSubject }>;
   /** *This is wrong* on a displayed or conflicting story fact. */
   retraction?: { preview(observationId: string): Promise<RetractionPreview>; apply(observationId: string): Promise<{ subject: CampaignSubject }> };
+  /** *Remove* on a Learned alias. After a failed write the host reads the character before it sends this one; an alias that is gone by then counts as removed. */
+  learnedAliases?: { forget(alias: string): Promise<{ subject: CampaignSubject }> };
 };
-export type CharacterPageHandle = { dirty(): boolean; confirmLeave(): Promise<boolean>; update(subject: CampaignSubject, context: CharacterPolicyContext): void; dispose(): void };
+export type CharacterPageHandle = { dirty(): boolean; /** Whether the page shows the generation lock. */ locked(): boolean; confirmLeave(): Promise<boolean>; update(subject: CampaignSubject, context: CharacterPolicyContext): void; dispose(): void };
 
 type SectionName = "Appearance" | "Story" | "Identity" | "Campaign stats" | "Notes";
 type Group = { name: SectionName; fields: PageField[] };
@@ -36,6 +39,11 @@ const ORDER: readonly SectionName[] = ["Appearance", "Story", "Identity", "Campa
 const OVERFLOW: readonly CharacterAction[] = ["merge", "remove", "restore", "addToWorldDraft", "undoMerge", "ignore"];
 const ACTION_LABELS: Partial<Record<CharacterAction, string>> = { merge: "Merge", remove: "Remove", restore: "Restore", addToWorldDraft: "Add to world draft", undoMerge: "Undo merge" };
 const GENERATION_CODES = new Set(["generation_in_progress", "invalid_transition", "cast_generation_active"]);
+/** The server refused a write because a generation is active. */
+export function isGenerationRefusal(error: unknown): boolean {
+  const problem = error as { statusCode?: number; domainCode?: string | null } | null;
+  return problem?.statusCode === 409 && Boolean(problem.domainCode && GENERATION_CODES.has(problem.domainCode));
+}
 const CONFLICT_MESSAGE = "This character changed. Your edit is kept; compare the latest before saving.";
 const UNDO_WINDOW_MS = 30_000;
 const POINT_OF_VIEW_LABEL = "Available as point of view";
@@ -148,8 +156,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
 
   /** A failed write's reason; a generation refusal also locks the page. */
   function failureOf(error: unknown): { message: string; conflict: boolean } {
-    const problem = error as { statusCode?: number; domainCode?: string | null; message?: string } | null;
-    if (problem?.statusCode === 409 && problem.domainCode && GENERATION_CODES.has(problem.domainCode)) { generationLocked = true; return { message: lockReason(), conflict: false }; }
+    const problem = error as { statusCode?: number; message?: string } | null;
+    if (isGenerationRefusal(error)) { generationLocked = true; return { message: lockReason(), conflict: false }; }
     if (problem?.statusCode === 409) return { message: CONFLICT_MESSAGE, conflict: true };
     return { message: problem?.message || "Could not save. Please try again.", conflict: false };
   }
@@ -258,9 +266,10 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
 
   async function checkAgain() {
     if (pending) return;
+    const restoreFocus = keepFocus(root);
     syncDraft(); pending = true; render();
     const allowed = await lockAllows(); if (!current()) return;
-    finish(allowed && notice?.message === lockReason() ? null : notice);
+    finish(allowed && notice?.message === lockReason() ? null : notice); restoreFocus();
   }
 
   function askDiscard(): Promise<boolean> {
@@ -305,6 +314,32 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     if (!await lockAllows()) { if (current()) { pending = false; render(); } return; }
     try { const result = await options.retraction.apply(chosen.id); if (!current()) return; subject = result.subject; retraction = null; finish(null); }
     catch (error) { if (current()) finish({ section: sectionFor(chosen.path), message: failureOf(error).message }); }
+  }
+  /** Remove on a Learned alias is off while anything on the page is unsaved. */
+  const aliasesLocked = () => { const character = subject.detail?.character; return pending || generationLocked || !context.editing || Boolean(character?.removed || character?.mergedIntoCharacterId) || dirty(); };
+  const aliasButtons = () => root.querySelectorAll<HTMLButtonElement>("[data-learned-alias] button");
+  function syncAliasButtons() { const buttons = aliasButtons(); if (!buttons.length) return; const locked = aliasesLocked(); for (const remove of buttons) remove.disabled = locked; }
+  async function forgetAlias(alias: string, index: number) {
+    if (!options.learnedAliases || aliasesLocked()) return;
+    const done = (message: string | null) => {
+      finish(message === null ? null : { section: "Identity", message });
+      // The same place in the list, or the section's heading; a lock leaves only Check again to use.
+      const left = aliasButtons(), heading = root.querySelector<HTMLElement>('[data-section="Identity"] h2')!; heading.tabIndex = -1;
+      (generationLocked ? root.querySelector<HTMLElement>(".character-page-lock button")! : left[Math.min(index, left.length - 1)] ?? heading).focus();
+    };
+    const removed = `“${alias}” was removed. It affects future turns only.`;
+    pending = true; notice = null; render();
+    if (!await lockAllows()) { if (current()) done(null); return; }
+    try { const result = await options.learnedAliases.forget(alias); if (!current()) return; subject = result.subject; done(removed); }
+    catch (error) {
+      if (!current()) return;
+      const { conflict } = failureOf(error);
+      try { const result = await options.reload?.(); if (result && current()) { subject = result.subject; if (open) open.latest = true; } } catch { /* The host reads again before the next Remove. */ }
+      if (!current()) return;
+      // The removal may have been saved although its answer was lost.
+      if (!subject.detail?.character.learnedAliases?.some(entry => entry.alias === alias)) return done(removed);
+      done(generationLocked ? null : conflict ? `The story or characters changed, so “${alias}” was not removed. Check the name and try again.` : `“${alias}” could not be removed. Try again.`);
+    }
   }
   const sectionFor = (path: string): SectionName => groups().find(group => group.fields.some(field => field.path === path))?.name ?? "Story";
 
@@ -413,7 +448,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const row = el("div"); row.className = "character-page-field"; row.dataset.path = field.path;
     const edited = open!.edited.get(field.path), text = edited ?? fieldInputText(field.value);
     const { label, input } = createFieldInput(doc, field, `${idPrefix}-${field.path.replace(/[^a-zA-Z0-9_-]/g, "-")}`, sheetFieldLimit(target(), field.path), text);
-    input.addEventListener("input", () => { open?.edited.set(field.path, input.value); });
+    input.addEventListener("input", () => { open?.edited.set(field.path, input.value); syncAliasButtons(); });
     open!.shown.set(field.path, text); inputs.set(field.path, input); row.append(label, input);
     const { badge, notes } = provenanceNotes(field);
     if (badge) row.append(el("span", badge));
@@ -424,7 +459,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     if (restoring) row.append(button(restoring.label, () => { void restore(restoring); }, pending || generationLocked));
     if (field.origin === "conflicted") for (const choice of conflictChoices(field)) {
       const item = el("div"); item.className = "character-page-choice"; item.append(el("span", conflictChoiceText(choice)));
-      item.append(button("Use this", () => { setFieldInputValue(input, choice.value); open?.edited.set(field.path, choice.value); input.focus(); }));
+      item.append(button("Use this", () => { setFieldInputValue(input, choice.value); open?.edited.set(field.path, choice.value); syncAliasButtons(); input.focus(); }));
       row.append(item);
     }
     if (open!.latest && edited !== undefined && !sameValue(field.path, edited, field.value)) row.append(el("p", `Latest: ${fieldDisplayValue(field) ?? "Unknown"}`));
@@ -442,11 +477,24 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const label = el("label"), input = el("input"); input.type = "checkbox"; input.id = `${idPrefix}-point-of-view`;
     input.checked = drafted === undefined ? saved : drafted === "true";
     input.disabled = !editing || pending || generationLocked;
-    if (editing) input.addEventListener("change", () => { open?.edited.set(POINT_OF_VIEW_PATH, String(input.checked)); });
+    if (editing) input.addEventListener("change", () => { open?.edited.set(POINT_OF_VIEW_PATH, String(input.checked)); syncAliasButtons(); });
     label.append(input, ` ${POINT_OF_VIEW_LABEL}`); row.append(label);
     if (subject.origin === "starting" && policy.lockedReason === STARTING_POINT_OF_VIEW_REASON) row.append(el("p", policy.lockedReason));
     if (editing && open!.latest && drafted !== undefined && (drafted === "true") !== saved) row.append(el("p", `Latest: ${saved ? "checked" : "not checked"}`));
     return row;
+  }
+
+  /** The names that confirmed matches taught; nothing without any. */
+  function renderLearnedAliases(): HTMLElement | null {
+    const learned = subject.detail?.character.learnedAliases ?? [];
+    if (!learned.length) return null;
+    const region = el("div"), items = el("ul"); region.className = "character-page-field character-page-learned"; region.append(el("strong", "Learned aliases"), items);
+    learned.forEach(({ alias, learnedFromTurn }, index) => {
+      const item = el("li"); item.dataset.learnedAlias = ""; item.append(el("span", alias), el("span", `Learned from turn ${learnedFromTurn}`));
+      if (options.learnedAliases) { const remove = button("Remove", () => { void forgetAlias(alias, index); }, aliasesLocked()); remove.setAttribute("aria-label", `Remove “${alias}”`); item.append(remove); }
+      items.append(item);
+    });
+    return region;
   }
 
   function renderSection(group: Group): HTMLElement {
@@ -477,8 +525,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
       const rows = group.fields.map(renderReadField).filter((row): row is HTMLElement => row !== null);
       section.append(...(rows.length ? rows : [el("p", "Nothing recorded yet.")]));
     }
-    const pointOfView = group.name === "Identity" ? renderPointOfView() : null;
-    if (pointOfView) section.append(pointOfView);
+    if (group.name === "Identity") section.append(...[renderLearnedAliases(), renderPointOfView()].filter(item => item !== null));
     if (group.name === "Identity" && options.extraIdentity) section.append(options.extraIdentity);
     return section;
   }
@@ -501,11 +548,13 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   render();
   return {
     dirty,
+    locked: () => generationLocked,
     confirmLeave: askDiscard,
     update(next, nextContext) {
       if (!current()) return;
       syncDraft();
       subject = next; context = nextContext; generationLocked = nextContext.generationActive;
+      if (!generationLocked && notice?.message === lockReason()) notice = null;
       if (notice?.undo && stampOf(next) !== notice.undo.stamp) delete notice.undo;
       render();
     },

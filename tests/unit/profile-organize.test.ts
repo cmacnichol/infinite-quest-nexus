@@ -29,7 +29,7 @@ describe("organize the Starting Character's profile", () => {
   it("Organize shows the proposed changes and applies them through the profile authority", async () => {
     const { host, button } = mount();
     const apply = vi.fn(async () => {});
-    const action = organizeProfileAction({ organize: async () => proposal(), apply, checkLock: async () => false, host });
+    const { action } = organizeProfileAction({ organize: async () => proposal(), apply, checkLock: async () => false, host });
     expect(action.textContent).toBe("Organize with AI");
     action.click();
     await vi.waitFor(() => expect(host.textContent).toContain("Proposed: Find the lost ferry"));
@@ -56,7 +56,7 @@ describe("organize the Starting Character's profile", () => {
     const { host, settle } = mount();
     const organize = vi.fn(async () => proposal());
     let active = true;
-    const action = organizeProfileAction({ organize, apply: vi.fn(), checkLock: async () => active, host });
+    const { action } = organizeProfileAction({ organize, apply: vi.fn(), checkLock: async () => active, host });
     action.click(); await settle();
     expect(organize).not.toHaveBeenCalled();
     expect(host.textContent).toContain(LOCK);
@@ -68,7 +68,7 @@ describe("organize the Starting Character's profile", () => {
     const { host, button, settle } = mount();
     const apply = vi.fn(async () => {});
     let active = false;
-    organizeProfileAction({ organize: async () => proposal(), apply, checkLock: async () => active, host }).click();
+    organizeProfileAction({ organize: async () => proposal(), apply, checkLock: async () => active, host }).action.click();
     await vi.waitFor(() => expect(button("Apply selected")).toBeDefined());
     active = true;
     button("Apply selected")!.click(); await settle();
@@ -79,11 +79,11 @@ describe("organize the Starting Character's profile", () => {
 
   it("shows why Organize or Apply failed and keeps the proposal", async () => {
     const { host, button } = mount();
-    organizeProfileAction({ organize: async () => { throw new Error("Provider unavailable"); }, apply: vi.fn(), checkLock: async () => false, host }).click();
+    organizeProfileAction({ organize: async () => { throw new Error("Provider unavailable"); }, apply: vi.fn(), checkLock: async () => false, host }).action.click();
     await vi.waitFor(() => expect(host.textContent).toContain("Provider unavailable"));
     const second = mount();
     const apply = vi.fn(async () => { throw new Error("This character changed."); });
-    organizeProfileAction({ organize: async () => proposal(), apply, checkLock: async () => false, host: second.host }).click();
+    organizeProfileAction({ organize: async () => proposal(), apply, checkLock: async () => false, host: second.host }).action.click();
     await vi.waitFor(() => expect(second.button("Apply selected")).toBeDefined());
     second.button("Apply selected")!.click();
     await vi.waitFor(() => expect(second.host.textContent).toContain("This character changed."));
@@ -92,10 +92,49 @@ describe("organize the Starting Character's profile", () => {
   });
 });
 
+describe("Organize under the generation lock", () => {
+  it("is disabled with the reason beside it, and enabled again when the lock clears", () => {
+    const { host } = mount();
+    const { action, setLocked } = organizeProfileAction({ organize: async () => proposal(), apply: vi.fn(), checkLock: async () => false, host });
+    expect(action.disabled).toBe(false); expect(host.textContent).not.toContain(LOCK);
+    setLocked(true);
+    expect(action.disabled).toBe(true); expect(host.textContent).toContain(LOCK);
+    setLocked(false);
+    expect(action.disabled).toBe(false); expect(host.textContent).not.toContain(LOCK);
+  });
+
+  it("keeps an open proposal and its ticks, says the reason once, and drops it when the lock clears", async () => {
+    const { host, button, settle } = mount();
+    let active = false;
+    const apply = vi.fn(async () => {});
+    const { action, setLocked } = organizeProfileAction({ organize: async () => proposal(), apply, checkLock: async () => { setLocked(active); return active; }, host });
+    action.click(); await vi.waitFor(() => expect(button("Apply selected")).toBeDefined());
+    const role = host.querySelector<HTMLInputElement>('input[data-profile-path="story.role"]')!; role.checked = false;
+    setLocked(true);
+    expect(host.textContent).toContain("Review the evidence-backed proposals before applying them.");
+    active = true; button("Apply selected")!.click(); await settle();
+    expect(host.textContent!.split(LOCK)).toHaveLength(2); expect(host.textContent).toContain("Proposals are kept."); expect(action.disabled).toBe(true);
+    active = false; setLocked(false);
+    expect(host.textContent).not.toContain(LOCK); expect(host.querySelector('input[data-profile-path="story.role"]')).toBe(role); expect(role.checked).toBe(false);
+    button("Apply selected")!.click(); await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+  });
+
+  it("stays disabled when the lock starts while the organizer is working", async () => {
+    const { host } = mount();
+    let answer!: (result: OrganizeResult) => void;
+    const { action, setLocked } = organizeProfileAction({ organize: () => new Promise(resolve => { answer = resolve; }), apply: vi.fn(), checkLock: async () => false, host });
+    action.click(); await vi.waitFor(() => expect(answer).toBeDefined());
+    setLocked(true); answer(proposal());
+    await vi.waitFor(() => expect(host.textContent).toContain("Proposed: Find the lost ferry"));
+    expect(action.disabled).toBe(true);
+    setLocked(false); expect(action.disabled).toBe(false);
+  });
+});
+
 describe("Organize review edge cases", () => {
   it("disables Apply selected when no field is ticked", async () => {
     const { host, button } = mount();
-    organizeProfileAction({ organize: async () => proposal(), apply: vi.fn(), checkLock: async () => false, host }).click();
+    organizeProfileAction({ organize: async () => proposal(), apply: vi.fn(), checkLock: async () => false, host }).action.click();
     await vi.waitFor(() => expect(button("Apply selected")).toBeDefined());
     expect(button("Apply selected")!.disabled).toBe(false);
     for (const box of host.querySelectorAll<HTMLInputElement>("input[data-profile-path]")) { box.checked = false; box.dispatchEvent(new window.Event("change")); }
@@ -105,7 +144,7 @@ describe("Organize review edge cases", () => {
   it("shows a message instead of an empty review when there is nothing to assign", async () => {
     const { host, button } = mount();
     const empty = { ...proposal(), current: characterProfileSchema.parse({}), candidate: characterProfileSchema.parse({}) };
-    organizeProfileAction({ organize: async () => empty, apply: vi.fn(), checkLock: async () => false, host }).click();
+    organizeProfileAction({ organize: async () => empty, apply: vi.fn(), checkLock: async () => false, host }).action.click();
     await vi.waitFor(() => expect(host.textContent).toContain("Nothing to organize"));
     expect(button("Apply selected")).toBeUndefined();
   });

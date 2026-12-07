@@ -322,7 +322,7 @@ export function mountStoryPlayerPage(
         turns: projection.turns.map((turn) => ({ id: turn.id, turnNumber: turn.turnNumber, action: turn.action }))
       };
     },
-    reload: async () => load(),
+    reload: () => load().then(openPendingCharacters),
     navigate: (campaignId) => {
       const view = root.ownerDocument.defaultView;
       if (view) view.location.href = `/app/story/${encodeURIComponent(campaignId)}`;
@@ -365,16 +365,20 @@ export function mountStoryPlayerPage(
 
   /**
    * The `#characters` deep link, read before the first load so a failed load and a Retry still honour it.
-   * It is consumed (the hash removed) once the panel opens, so a reload does not reopen it.
+   * It is consumed (the hash removed) once the panel shows the list or a page by any route, so a later reload does not reopen it.
+   * Until then every load tries again.
    */
   let pendingCharactersTarget = charactersHashTarget(scrollWindow?.location?.hash ?? "");
   const openPendingCharacters = (): void => {
     const target = pendingCharactersTarget;
     if (disposed || target === null || !projection.campaign) return;
+    openCharacters(target === "starting" ? "starting" : null, charactersButton);
+  };
+  const consumePendingCharacters = (): void => {
+    if (pendingCharactersTarget === null) return;
     pendingCharactersTarget = null;
     const location = scrollWindow?.location;
     if (location) scrollWindow?.history?.replaceState(null, "", location.pathname + location.search);
-    void openCharacters(target === "starting" ? "starting" : null, charactersButton);
   };
   const onRetry = () => { void load().then(openPendingCharacters); };
   const historyOpener = (element: HTMLElement | null): Readonly<{ element: HTMLElement; selector: string }> | null => {
@@ -1323,17 +1327,18 @@ export function mountStoryPlayerPage(
   const charactersButton = root.querySelector<HTMLButtonElement>("[data-story-characters]");
   /** The shared Characters panel, created on first open so a page that never opens it adds no dialog, listener or poll. */
   let characters: ReturnType<typeof createCampaignCharacters> | null = null;
-  const openCharacters = (target: "starting" | null, opener: HTMLElement | null): Promise<void> => {
-    if (disposed || !projection.campaign) return Promise.resolve();
+  const openCharacters = (target: "starting" | null, opener: HTMLElement | null): void => {
+    if (disposed || !projection.campaign) return;
     characters ??= createCampaignCharacters({
       api: composition.api,
       ...(options.cast ? { cast: options.cast } : {}),
       campaignId: () => projection.campaign?.id ?? null,
       turnControlStyle: () => composerCampaign()?.turnControlStyle,
       generationActive: () => projection.generation !== null,
-      navigateToTurn: async (turn) => { await history.loadTurn(turn); }
+      navigateToTurn: async (turn) => { await history.loadTurn(turn); },
+      onShown: consumePendingCharacters
     });
-    return characters.open(target, opener);
+    void characters.open(target, opener);
   };
   const runCampaignCommand = (action: string): void => {
     if (disposed) return;
@@ -1352,7 +1357,7 @@ export function mountStoryPlayerPage(
       // The panel owns its own focus return; leaving toolDialogOpener set would let another dialog steal it later.
       const opener = toolDialogOpener;
       toolDialogOpener = null;
-      void openCharacters(null, opener);
+      openCharacters(null, opener);
       return;
     }
     if (action === "edit-campaign-state" && !canEditCurrentState()) return;
@@ -1447,7 +1452,7 @@ export function mountStoryPlayerPage(
       });
     }
   };
-  const onCharactersClick = () => { void openCharacters(null, charactersButton); };
+  const onCharactersClick = () => { openCharacters(null, charactersButton); };
   const onToolsClick = (event: Event) => {
     const target = event.target;
     if (!target || typeof (target as Element).closest !== "function") return;

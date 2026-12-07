@@ -64,27 +64,43 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
     await page.screenshot({path:`test-results/review-assets/settings-panel/${mode}-campaign-${size}.png`,fullPage:true});
   });
 }
-test("Settings › Campaign shows and saves Character tracking", async ({page}) => {
-  const {writes} = await setup(page);
-  let tracking: Record<string, unknown> = {setting:null,effective:"track_and_use",limitedBy:null};
-  await page.route("**/campaigns/"+a+"/cast/workspace-status", route => route.fulfill({json:{revision:0,boundary:{turnNumber:0,timelineRevision:0},
-    capabilities:{editing:true,discovery:true,autoMatch:true,backfill:false,context:false},contextDisabledReason:null,
-    counts:{identities:0,details:0,conflicts:0},tracking:null,characterTracking:tracking}}));
-  await page.goto(url(a));
-  const select = page.getByRole("combobox",{name:"Character tracking",exact:true});
-  await expect(select.locator("option:checked")).toHaveText("Installation default");
-  await expect(select.locator("option:not([disabled])")).toHaveText(["Off","Track characters","Track and use in story"]);
-  const note = page.locator("[data-character-tracking-note]");
-  await expect(note).toContainText("Track and use in story sends supporting characters to the story only when Story Memory is on. The point-of-view character's situation is always sent.");
-  await expect(note).toContainText("Character tracking: Installation default (Track and use in story).");
-  tracking = {setting:"track_and_use",effective:"track_and_use",limitedBy:"context_disabled"};
-  await select.selectOption("track_and_use");
-  await page.getByRole("button",{name:"Save story behavior"}).click();
-  await expect.poll(()=>writes.length).toBe(1);
-  expect(writes[0]).toEqual({path:"/campaigns/"+a,body:{characterTracking:"track_and_use"}});
-  await expect(note).toContainText("Character tracking: Track and use in story. Character context is turned off for this installation.");
-  await expect(page.getByRole("button",{name:"Save story behavior"})).toBeDisabled();
-});
+for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
+  test(`Settings › Campaign saves Character tracking and matching at once at ${size}`, async ({page}) => {
+    await page.setViewportSize({width,height:900});
+    const {writes} = await setup(page);
+    let tracking: Record<string, unknown> = {setting:null,effective:"track_and_use",limitedBy:null};
+    let matching: Record<string, unknown> = {setting:null,effective:"confident_v3",limitedBy:null};
+    await page.route("**/campaigns/"+a+"/cast/workspace-status", route => route.fulfill({json:{revision:0,boundary:{turnNumber:0,timelineRevision:0},
+      capabilities:{editing:true,discovery:true,autoMatch:true,backfill:false,context:false},contextDisabledReason:null,
+      counts:{identities:0,details:0,conflicts:0},tracking:null,characterTracking:tracking,characterMatching:matching}}));
+    await page.route("**/campaigns/"+a+"/cast/non-character-rules", route => route.fulfill({json:{rules:["the crowd"]}}));
+    await page.goto(url(a)+"#characters");
+    const section = page.locator("section#characters");
+    await expect(section.getByRole("heading",{name:"Character tracking and matching",exact:true})).toBeInViewport();
+    const select = section.getByRole("combobox",{name:"Character tracking",exact:true});
+    await expect(select.locator("option:checked")).toHaveText("Installation default");
+    await expect(select.locator("option:not([disabled])")).toHaveText(["Off","Track characters","Track and use in story"]);
+    await expect(section).toContainText("Track and use in story sends supporting characters to the story only when Story Memory is on. The point-of-view character's situation is always sent.");
+    await expect(section).toContainText("Character tracking: Installation default (Track and use in story).");
+    await expect(page.locator("#story form")).toBeVisible();
+    await expect(page.locator("#story form")).not.toContainText("Character tracking");
+    await expect(section.getByRole("listitem")).toContainText("the crowd");
+    for (const control of [select,section.locator("label",{hasText:"Always ask"}),section.getByRole("button",{name:"Remove “the crowd”",exact:true})]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await section.screenshot({path:`test-results/review-assets/settings-panel/${mode}-characters-${size}.png`});
+    tracking = {setting:"track_and_use",effective:"track_and_use",limitedBy:"context_disabled"};
+    await select.selectOption("track_and_use");
+    await expect.poll(()=>writes.length).toBe(1);
+    expect(writes[0]).toEqual({path:"/campaigns/"+a,body:{characterTracking:"track_and_use"}});
+    await expect(section).toContainText("Character tracking: Track and use in story. Character context is turned off for this installation.");
+    matching = {setting:"strict",effective:"strict",limitedBy:null};
+    await section.getByRole("radio",{name:"Always ask",exact:true}).check();
+    await expect.poll(()=>writes.length).toBe(2);
+    expect(writes[1]).toEqual({path:"/campaigns/"+a,body:{characterMatching:"strict"}});
+    await expect(section).toContainText("Character matching: Always ask.");
+    await expect(page.getByRole("button",{name:"Save story behavior"})).toBeDisabled();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
 
 test("switching during a load or save ignores delayed old responses and preserves the new campaign", async ({page}) => {
   const {writes} = await setup(page);

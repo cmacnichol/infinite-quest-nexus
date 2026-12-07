@@ -1206,7 +1206,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       if (request.alwaysInContext) commands.push({ kind: "pin", characterId: id, value: true });
       // Add from world copies the entry's Available as point of view, as Starting Cast seeding does (Ruling 13): the stored
       // value, else defaulted from Character use, written only when true. A supporting entry leaves the character's value as it is.
-      if (worldPointOfViewEligible(entry)) commands.push({ kind: "set_point_of_view_eligible", characterId: id, value: true });
+      // A stored untick on an existing character stays.
+      if (worldPointOfViewEligible(entry) && target?.pointOfViewEligible !== false) commands.push({ kind: "set_point_of_view_eligible", characterId: id, value: true });
       return (await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey, commands }, hash, id, false, undefined, true, eventId)).result!;
     });
   }

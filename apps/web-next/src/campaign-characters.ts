@@ -11,6 +11,8 @@ export type CampaignCharactersOptions = {
   turnControlStyle(): unknown;
   generationActive(): boolean;
   navigateToTurn(turn: number): Promise<void>;
+  /** The list or a character page is shown, by any route. */
+  onShown?(): void;
 };
 
 /** As story's `campaignTurnControlStyle()`: an unknown or missing style is Flexible action. */
@@ -20,7 +22,7 @@ function turnControlStyle(value: unknown): CampaignTurnControlStyle {
 
 /**
  * Web-next's host for the shared Characters panel. Like story, it passes `checkLock` and no `campaignPage`,
- * so the panel polls the generation lock while a section is open. The cast list's capability decides cast editing.
+ * so the panel polls the generation lock while a character page is open. The cast list's capability decides cast editing.
  */
 export function createCampaignCharacters(options: CampaignCharactersOptions) {
   const { api } = options;
@@ -37,7 +39,8 @@ export function createCampaignCharacters(options: CampaignCharactersOptions) {
     castEditing: () => true,
     saveProfile: (campaign, update) => api.campaigns.updateCharacterProfile(campaign, update),
     organizeCharacter: (campaign, request) => api.campaigns.organizeCharacter(campaign, request),
-    navigateToTurn: options.navigateToTurn
+    navigateToTurn: options.navigateToTurn,
+    onShown: () => options.onShown?.()
   });
   return {
     /** `"starting"` opens the Starting Character's page; a character id opens that character; nothing opens the cast list. */
