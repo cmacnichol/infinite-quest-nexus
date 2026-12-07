@@ -27,6 +27,12 @@ const group = (dialog: Locator, name: string) => dialog.getByRole("region", { na
 const status = (scope: Locator, text: string) => scope.getByRole("status").filter({ hasText: text });
 const questions = (dialog: Locator, count: number) => dialog.getByRole("heading", { name: `Identity questions (${count})`, exact: true });
 const settingsSection = (page: Page) => page.getByRole("region", { name: "Character tracking and matching", exact: true });
+/** Whether a focused field's ring covers the text of the label around it. */
+const ringCoversLabel = (field: Locator) => field.evaluate(node => {
+  const text = document.createRange(); text.selectNode(node.closest("label")!.firstChild!);
+  const label = text.getBoundingClientRect(), box = node.getBoundingClientRect(), style = getComputedStyle(node), ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+  return label.bottom > box.top - ring && label.top < box.bottom + ring && label.right > box.left - ring && label.left < box.right + ring;
+});
 const fits = (element: Locator) => element.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
 
 export function characterMatchingJourneys(host: MatchingHost) {
@@ -247,6 +253,11 @@ export function characterMatchingJourneys(host: MatchingHost) {
       await mkdir(screenshotRoot, { recursive: true });
       await page.screenshot({ path: resolve(screenshotRoot, `${host.name}-${name}-${width}${theme ? `-${theme}` : ""}.png`) });
     };
+    await button(dialog, "Add character").click();
+    await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
+    expect(await ringCoversLabel(dialog.getByLabel("Name", { exact: true }))).toBe(false);
+    await shoot("add", dialog);
+    await button(dialog, "Back to characters").click();
     await button(dialog, "Matched automatically").click();
     await expect(dialog.locator(".match-row")).toHaveCount(2);
     await shoot("feed", dialog);
@@ -258,6 +269,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
     await page.setViewportSize({ width, height: 900 });
     await answer(dialog, "Captain Holt", "New character");
     await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
+    expect(await ringCoversLabel(dialog.getByLabel("Name", { exact: true }))).toBe(false);
     await shoot("create", dialog);
     if (host.ownSettings) {
       campaign.nonCharacterRules = ["the crowd", "some guards"];

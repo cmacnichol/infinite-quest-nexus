@@ -68,6 +68,11 @@
 }
 .story-draft-review blockquote { margin: .65rem 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--accent, #d8b4fe); }
 
+/* Add character and New character. The gap keeps the focus ring of the name off its label. */
+.cast-dialog .cast-add { margin-top: .85rem; }
+.cast-dialog .cast-add label { display: grid; gap: .65rem; }
+.cast-dialog .cast-add input { width: 100%; min-height: 44px; box-sizing: border-box; }
+
 /* Needs attention: one card per review group. */
 .review-result, .review-accept-all, .review-group-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
 .review-accept-all { margin-block: .75rem; }
@@ -79,7 +84,6 @@
 .review-preview p { margin-block: .3rem; }
 .review-passage blockquote, .review-create blockquote { margin: .65rem 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--accent, #d8b4fe); }
 .review-create ul { padding: 0; list-style: none; }
-.review-create input { width: 100%; min-height: 44px; box-sizing: border-box; }
 
 /* Matched automatically: one card per match. */
 .match-row { margin-block: .85rem; padding: .8rem 1rem; border: 1px solid var(--border, #536075); border-radius: .75rem; }
