@@ -5875,7 +5875,7 @@ async function saveEditState() {
   const continuitySummaryEl = $("editStateContinuitySummary");
   const openThreads = $("editStateOpenThreads");
   const canonicalFacts = $("editStateCanonicalFacts");
-  const saveButton = $("btnSaveEditState") || $("btnSaveScratch");
+  const saveButton = $("btnSaveEditState");
   editSession.saving = true;
   if (saveButton) saveButton.disabled = true;
   try {
@@ -6362,7 +6362,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (storyMemoryLevel) storyMemoryLevel.addEventListener("change", () => { void saveStoryMemorySettings(); });
 
   // Edit State dialog
-  const btnSaveEditState = $("btnSaveEditState") || $("btnSaveScratch");
+  const btnSaveEditState = $("btnSaveEditState");
   if (btnSaveEditState) btnSaveEditState.addEventListener("click", saveEditState);
   const btnCancelEditState = $("btnCancelEditState");
   if (btnCancelEditState) btnCancelEditState.addEventListener("click", () => {

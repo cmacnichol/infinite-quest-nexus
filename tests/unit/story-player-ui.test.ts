@@ -2164,7 +2164,7 @@ describe("story-player: new Story Player UI contracts & gameplay logic", () => {
     expect(storyHtml).toContain('id="scratchpadEditor"');
     expect(storyHtml).toContain('id="turnHistoryStatePanel"');
     expect(storyHtml).not.toContain('id="tab-history"');
-    expect(storyScript).toContain('const btnSaveEditState = $("btnSaveEditState") || $("btnSaveScratch");');
+    expect(storyScript).toContain('const btnSaveEditState = $("btnSaveEditState");');
   });
 
   it("loads current continuity without a viewed-turn argument while reading an older turn", async () => {
