@@ -1,5 +1,5 @@
 import { defaultStoryMemoryPolicy, effectiveProviderConfigurationFingerprint, resolveStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySchema, type StoryMemoryCapability, type StoryMemoryLevel, type StoryMemoryPolicySnapshot, type StoryMemorySettings } from "../../contracts/src/story-memory-policy.js";
-import { STORY_MEMORY_CONTEXT_POLICY_VERSION, STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../contracts/src/story-prompt.js";
+import { POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, STORY_MEMORY_CONTEXT_POLICY_VERSION, STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../contracts/src/story-prompt.js";
 import { sha256 } from "../../domain/src/index.js";
 import { resolveEffectiveContextWindowTokens } from "../../story-engine/src/context-budget.js";
 import { GenerationApplicationError } from "../../application/src/generation/errors.js";
@@ -102,6 +102,8 @@ export async function saveStoryMemorySettings(pool: DatabasePool, scope: Readonl
 export async function resolveStoryMemoryPolicySnapshot(client: DatabaseClient, scope: Readonly<{
   ownerUserId: string; campaignId: string; providerProfileId: string; requestedModel: string; modelContextWindowTokens?: number;
   textExecutionRouteBasis?: TextExecutionRouteBasis;
+  /** The turn involves a Point-of-View Character other than the Starting Character, now or earlier. */
+  pointOfViewSwitched?: boolean;
 }>, config: StoryMemoryOperatorConfig): Promise<StoryMemoryPolicySnapshot | null> {
   const result = await client.query<{
     capability: StoryMemoryCapability; review_mode: "off" | "observe" | "enforce"; model: string;
@@ -144,9 +146,11 @@ export async function resolveStoryMemoryPolicySnapshot(client: DatabaseClient, s
     policy, policyHash: storyMemoryPolicyHash(policy),
     ...(castContext ? { castContext: true as const, castDiscoveryEnabled: config.castDiscoveryEnabled === true,
       contextProtocol: config.castEditingEnabled === true
-        ? config.historyCoverageEnabled === false ? CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION : HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION
+        ? scope.pointOfViewSwitched === true
+          ? config.historyCoverageEnabled === false ? POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION : HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION
+          : config.historyCoverageEnabled === false ? CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION : HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION
         : config.historyCoverageEnabled === false ? CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION : HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION,
-      promptProtocol: config.castEditingEnabled === true ? CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION : CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION }
+      promptProtocol: config.castEditingEnabled === true ? scope.pointOfViewSwitched === true ? POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION : CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION : CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION }
       : { contextProtocol: STORY_MEMORY_CONTEXT_POLICY_VERSION, promptProtocol: STORY_MEMORY_PROMPT_PROTOCOL_VERSION }),
     providerConfigurationFingerprint: effectiveProviderConfigurationFingerprint({
       providerId: scope.providerProfileId, providerType: row.provider_type,

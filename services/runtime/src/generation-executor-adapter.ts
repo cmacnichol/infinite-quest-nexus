@@ -9,7 +9,7 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasGenerationCharacterAuthority, isGenerationBaseIdentityV4, isGenerationBaseIdentityV5, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
 import { planGenerationPromptContext, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
@@ -2181,7 +2181,7 @@ async function executeLoadedGeneration(
   }
   const frozenPromptEnvelope = job.prompt_snapshot;
   if ((frozenStoryMemoryPolicySnapshot?.castContext === true)
-    !== (isGenerationBaseIdentityV4(job.generation_base_identity) || isGenerationBaseIdentityV5(job.generation_base_identity))) {
+    !== hasCapturedCast(job.generation_base_identity)) {
     assertActiveGenerationUpdate(await repository.markRecoverable({
       jobId: job.id, ownerUserId: job.owner_user_id, workerId, providerResponseId: null, providerFinishReason: null,
       errorCode: "story_memory_cast_base_mismatch", errorMessage: "Saved cast capability does not match the captured generation base.",

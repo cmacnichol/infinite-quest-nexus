@@ -9,7 +9,7 @@ import type { StoryLengthWordRange } from "../../../packages/contracts/src/story
 import { ContextBudgetError, buildStoryMemoryUserPrompt, buildStoryUserPrompt, containsMechanicsLanguage, estimatedInputSafetyAllowanceTokens, estimateStoryTokens, planContext, projectHistoryCoverageContext, serializeProviderRequest, type TextProviderProfile } from "../../../packages/story-engine/src/index.js";
 import { selectWorldFictionReferences, sha256, stableStringify } from "../../../packages/domain/src/index.js";
 import type { RuntimeTextExecution as GenerationTextProvider } from "./provider-credential-transport-adapter.js";
-import { isGenerationBaseIdentityV4 } from "../../../packages/application/src/memory/generation-context.js";
+import { hasCapturedCast } from "../../../packages/application/src/memory/generation-context.js";
 import { castContextTokenBudget, selectCastContext, type CastContextSelection } from "../../../packages/domain/src/campaign-cast-context.js";
 import { projectCastFictionText } from "../../../packages/domain/src/character-fiction-authority.js";
 import { CAST_POV_SITUATION_FIELDS } from "../../../packages/contracts/src/campaign-cast.js";
@@ -184,7 +184,7 @@ function generationSourceManifest(
   const sentCast = sentAuthority.cast as SentCast | undefined;
   if (sentCast) for (const field of ["coverage", "notice"] as const) {
     entries.push(completeEvidence({ source: { kind: "cast", id: `cast-${field}`,
-      revision: isGenerationBaseIdentityV4(context.baseIdentity) ? context.baseIdentity.castFingerprint : "unavailable", turnNumber: context.baseIdentity.baseTurnNumber },
+      revision: hasCapturedCast(context.baseIdentity) ? context.baseIdentity.castFingerprint : "unavailable", turnNumber: context.baseIdentity.baseTurnNumber },
     semanticRole: "current_continuity", rank: 0, selectionGroup: "cast", sourcePath: `/cast/${field}`, normalizationVersion: "fiction-safe-json-v1" }, sentAuthority, sentAuthorityEvidenceOptions));
   }
   for (const [index, character] of (sentCast?.characters ?? []).entries()) {
@@ -265,7 +265,7 @@ export function planGenerationPromptContext(
       && fact.content.length > 0 && !containsMechanicsLanguage(fact.content) ? [{ id: fact.id, turnNumber: fact.turnNumber, content: fact.content }] : [])
     : [];
   const withheldProtectedFactCount = historyCoverage ? (authority.protectedFacts?.length ?? 0) - protectedFactRecords.length : 0;
-  const castSnapshot = isGenerationBaseIdentityV4(context.baseIdentity) ? authority.castSnapshot : undefined;
+  const castSnapshot = hasCapturedCast(context.baseIdentity) ? authority.castSnapshot : undefined;
   // Present only for a job frozen with the Point-of-View marker; an unmarked job sends unchanged bytes.
   const pointOfViewSituation = authority.pointOfViewSituation ? fictionSafePointOfViewSituation(authority.pointOfViewSituation) : undefined;
   let castSelection: CastContextSelection | undefined;

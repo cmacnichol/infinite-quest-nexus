@@ -582,7 +582,7 @@ export async function readPointOfViewSituationWithClient(client: DatabaseClient,
 
 /** Caller owns the transaction. Lock and read retained authority without initializing cast rows. */
 export async function captureCastGenerationSnapshotWithClient(client: DatabaseClient, rawScope: CastScope,
-  options: { discoveryEnabled: boolean; boundary?: CastBoundary; turnNumber?: number; version?: "cast-context-v1" | "cast-context-v2"; contextProtocol?: StoryMemoryPolicySnapshot["contextProtocol"] }): Promise<{ snapshot: CastGenerationSnapshot; fingerprint: string }> {
+  options: { discoveryEnabled: boolean; boundary?: CastBoundary; turnNumber?: number; version?: "cast-context-v1" | "cast-context-v2"; contextProtocol?: StoryMemoryPolicySnapshot["contextProtocol"]; pointOfViewCharacterId?: string }): Promise<{ snapshot: CastGenerationSnapshot; fingerprint: string; pointOfViewCharacter?: CastCharacter }> {
   const scope = castScopeSchema.parse(rawScope);
   const campaign = await lockCampaign(client, scope), state = await readState(client, scope);
   const boundary = options.boundary ?? { turnNumber: options.turnNumber ?? campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 };
@@ -649,7 +649,9 @@ export async function captureCastGenerationSnapshotWithClient(client: DatabaseCl
       evidence: observation.evidence.kind === "world" && observation.evidence.worldVersionId !== campaign.world_version_id
         ? { kind: "historical_world", sourceWorldVersionId: observation.evidence.worldVersionId, sourcePath: observation.evidence.sourcePath }
         : observation.evidence })) })) });
-  return { snapshot: value, fingerprint: castGenerationSnapshotFingerprint(value) };
+  // The captured snapshot drops campaign profiles, so the chosen character's complete row is returned beside it.
+  const pointOfViewCharacter = options.pointOfViewCharacterId === undefined ? undefined : visible.find(person => person.id === options.pointOfViewCharacterId);
+  return { snapshot: value, fingerprint: castGenerationSnapshotFingerprint(value), ...(pointOfViewCharacter ? { pointOfViewCharacter } : {}) };
 }
 
 async function cacheSnapshot(client: DatabaseClient, scope: CastScope, value: CastSnapshot): Promise<void> {

@@ -40,7 +40,7 @@ export const generationBaseIdentityV4Schema = generationBaseIdentityV3ShapeSchem
   castFingerprint: hashSchema, castCoverageStartTurn: ordinalSchema.min(1).nullable(), castTrackedThroughTurn: ordinalSchema.nullable()
 }).strict().superRefine(requireRecentWindowFingerprint);
 export type GenerationBaseIdentityV4 = DeepReadonly<z.infer<typeof generationBaseIdentityV4Schema>>;
-/** Reader only: a newer binary writes V5; this binary parks such jobs and never captures one. */
+/** V4 plus the chosen Point-of-View Character. Written only with the point-of-view protocol. */
 export const generationBaseIdentityV5Schema = generationBaseIdentityV3ShapeSchema.extend({
   version: z.literal("generation-base-v5"), castRevision: ordinalSchema, castTimelineRevision: ordinalSchema,
   castFingerprint: hashSchema, castCoverageStartTurn: ordinalSchema.min(1).nullable(), castTrackedThroughTurn: ordinalSchema.nullable(),
@@ -61,6 +61,10 @@ export function isGenerationBaseIdentityV4(value: GenerationBaseIdentity): value
 }
 export function isGenerationBaseIdentityV5(value: GenerationBaseIdentity): value is GenerationBaseIdentityV5 {
   return "version" in value && value.version === "generation-base-v5";
+}
+/** The job froze the campaign cast (V4 or V5). */
+export function hasCapturedCast(value: GenerationBaseIdentity): value is GenerationBaseIdentityV4 | GenerationBaseIdentityV5 {
+  return isGenerationBaseIdentityV4(value) || isGenerationBaseIdentityV5(value);
 }
 export function hasGenerationCharacterAuthority(value: GenerationBaseIdentity): value is GenerationBaseIdentityV3 | GenerationBaseIdentityV4 | GenerationBaseIdentityV5 {
   return isGenerationBaseIdentityV3(value) || isGenerationBaseIdentityV4(value) || isGenerationBaseIdentityV5(value);
@@ -98,7 +102,7 @@ export function assertGenerationBaseIdentityRecentWindowCompatibility(
     if (recentWindowTurns !== undefined) throw new Error("Historical context protocols cannot acquire an explicit recent window.");
     return;
   }
-  if (!isGenerationBaseIdentityV4(identity)) throw new Error("History coverage requires captured cast authority.");
+  if (!hasCapturedCast(identity)) throw new Error("History coverage requires captured cast authority.");
   if (storyMemoryPolicy.policy.capability === "r1") {
     if (recentWindowTurns !== undefined || recentWindowFingerprint !== undefined) {
       throw new Error("R1 history coverage cannot acquire a recent-turn window.");
@@ -112,7 +116,7 @@ export function assertGenerationBaseIdentityRecentWindowCompatibility(
 
 /** T04 resolves the complete profile at capture; absent authority is explicit, never synthesized. */
 export const generationCharacterAuthoritySchema = z.object({
-  source: z.enum(["campaign_profile", "origin_snapshot", "legacy_guidance", "none"]),
+  source: z.enum(["campaign_profile", "origin_snapshot", "legacy_guidance", "none", "cast_profile"]),
   name: z.string(), characterText: z.string(), profile: characterProfileSchema.nullable(),
   omittedExtensionFieldCount: z.number().int().nonnegative().optional()
 }).strict();
@@ -260,7 +264,7 @@ export const memoryGenerationAuthorityContextSchema = z.object({
     context.addIssue({ code: "custom", path: ["recentTurns"], message: "Recent turns exceed the frozen recent-window identity." });
   }
   const cast = value.authority.castSnapshot;
-  if (!isGenerationBaseIdentityV4(value.baseIdentity)) {
+  if (!hasCapturedCast(value.baseIdentity)) {
     if (cast) context.addIssue({ code: "custom", message: "Historical generation bases cannot acquire cast authority." });
     return;
   }

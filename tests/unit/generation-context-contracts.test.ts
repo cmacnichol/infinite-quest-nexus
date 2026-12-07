@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import * as context from "../../packages/application/src/memory/generation-context.js";
-import { campaignRuntimeStateContentSchema, characterProfileSchema, sha256Hex } from "../../packages/contracts/src/index.js";
+import { campaignRuntimeStateContentSchema, characterProfileSchema, defaultStoryMemoryPolicy, sha256Hex, storyMemoryPolicyHash, storyMemoryPolicySnapshotSchema } from "../../packages/contracts/src/index.js";
 
 const uuid = "11111111-1111-4111-8111-111111111111";
 const hash = "a".repeat(64);
@@ -64,6 +64,18 @@ describe("canonical private generation context", () => {
     }
     expect(context.isGenerationBaseIdentityV5(context.readGenerationBaseIdentity(v4))).toBe(false);
   });
+  it("V5 counts as captured cast and is accepted with an eleven-turn window", () => {
+    const policy = defaultStoryMemoryPolicy("r2");
+    const historyPolicy = storyMemoryPolicySnapshotSchema.parse({ policy, policyHash: storyMemoryPolicyHash(policy), providerConfigurationFingerprint: hash,
+      castContext: true, castDiscoveryEnabled: true, promptProtocol: "story-v20-point-of-view", contextProtocol: "current-continuity-v11" });
+    const v3 = { ...baseIdentity, version: "generation-base-v3", characterProfileRevision: 0, characterProfileFingerprint: hash, recentWindowTurns: 11, recentWindowFingerprint: hash };
+    const v4 = { ...v3, version: "generation-base-v4", castRevision: 4, castTimelineRevision: 2, castFingerprint: hash, castCoverageStartTurn: 1, castTrackedThroughTurn: 1 };
+    const v5 = context.readGenerationBaseIdentity({ ...v4, version: "generation-base-v5", pointOfViewCharacterId: uuid, pointOfViewProfileFingerprint: hash });
+    expect([v3, v4].map((value) => context.hasCapturedCast(context.readGenerationBaseIdentity(value)))).toEqual([false, true]);
+    expect(context.hasCapturedCast(v5)).toBe(true);
+    expect(() => context.assertGenerationBaseIdentityRecentWindowCompatibility(v5, historyPolicy)).not.toThrow();
+    expect(() => context.assertGenerationBaseIdentityRecentWindowCompatibility(context.readGenerationBaseIdentity(v3), historyPolicy)).toThrow("captured cast");
+  });
   it("requires the captured cast to match the v4 base and rejects adding cast authority to old jobs", () => {
     const castSnapshot = { version: "cast-context-v1", scope: { ownerUserId: uuid, campaignId: uuid }, worldVersionId: uuid,
       revision: 2, boundary: { turnNumber: 1, timelineRevision: 0 }, characters: [], details: [],
@@ -72,6 +84,9 @@ describe("canonical private generation context", () => {
       castRevision: 2, castTimelineRevision: 0, castFingerprint: sha256Hex(context.canonicalEvidenceJson(castSnapshot)),
       castCoverageStartTurn: 1, castTrackedThroughTurn: 1 };
     const value = { baseIdentity: v4, authority: { ...authority, characterAuthority, castSnapshot }, candidates: [] };
+    const v5 = { ...v4, version: "generation-base-v5", pointOfViewCharacterId: uuid, pointOfViewProfileFingerprint: hash };
+    expect(context.memoryGenerationAuthorityContextSchema.safeParse({ ...value, baseIdentity: v5 }).success).toBe(true);
+    expect(context.memoryGenerationAuthorityContextSchema.safeParse({ ...value, baseIdentity: { ...v5, castRevision: 3 } }).success).toBe(false);
     expect(context.memoryGenerationAuthorityContextSchema.parse(value)).toEqual(value);
     expect(context.memoryGenerationAuthorityContextSchema.safeParse({ ...value, authority }).success).toBe(false);
     expect(context.memoryGenerationAuthorityContextSchema.safeParse({ ...value, authority: { ...value.authority,

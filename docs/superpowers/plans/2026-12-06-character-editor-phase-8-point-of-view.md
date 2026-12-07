@@ -501,14 +501,16 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - With `pointOfViewSwitched`, a policy that would be v8 or v9 with v19 becomes v10 or v11 with v20. Any other policy stays as it is. The submission check has already refused a switch in that case.
 - V5 is V4 plus the two point-of-view fields. Cast capture, the recent window and `characterProfileRevision` work as in V4. Add `hasCapturedCast(identity)` for "V4 or V5", and use it for every V4-only check: `assertGenerationBaseIdentityRecentWindowCompatibility`, the second check in the same file, and both planner sites.
 - The projection starts from `campaignProfile` when the character has one, otherwise from the folded `profile`. Accepted State Edits and Observations on stable fields win over the authored value, as the character page shows. Situation fields are left out, because the situation block carries them. Mechanics are never copied, because they live outside `characterProfileSchema`.
+- **Changed while building:** an authored goal stays in the projection. The situation block carries only goals with story evidence or a user edit, so an authored goal would otherwise be lost. The planner already drops it when the block has a newer goal.
+- **Done before Task 2,** because its tests need no database. The V5 capture itself has no test yet: Task 4's `freezes v20, V5 and the id for a switch` covers it.
 - The fingerprint hashes the projected authority, not the cast revision.
 - When the Point-of-View Character is the Starting Character (switching back), the authority comes from today's campaign profile path and `source` keeps its value.
 
-- [ ] **Step 1: Write the failing tests:** `a campaign that never switched resolves the v19 policy byte for byte`; `a switch resolves v10 with v20, or v11 with history coverage`; `pointOfViewProfileFingerprint changes with the chosen character's profile and not with another character's` (the whole identity also changes, because `castFingerprint` covers the full cast); `V5 is accepted with an eleven-turn window`; `V4 and V3 parse and match as before`; `projects an unseeded character from its folded profile`; `drops mechanics language and situation fields from the projection`; `a thin character yields a name and an empty profile`.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the three files plus `tests/unit/campaign-cast-context.test.ts`, then `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(generation): freeze the point-of-view character in the job identity`
+- [x] **Step 1: Write the failing tests:** `a campaign that never switched resolves the v19 policy byte for byte`; `a switch resolves v10 with v20, or v11 with history coverage`; `pointOfViewProfileFingerprint changes with the chosen character's profile and not with another character's` (the whole identity also changes, because `castFingerprint` covers the full cast); `V5 is accepted with an eleven-turn window`; `V4 and V3 parse and match as before`; `projects an unseeded character from its folded profile`; `drops mechanics language and situation fields from the projection`; `a thin character yields a name and an empty profile`.
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the three files plus `tests/unit/campaign-cast-context.test.ts`, then `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(generation): freeze the point-of-view character in the job identity`
 
 ### Task 4: Submission and replacement
 
