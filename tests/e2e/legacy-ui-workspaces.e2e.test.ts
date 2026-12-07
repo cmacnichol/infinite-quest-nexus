@@ -303,6 +303,8 @@ test("rapid_history_intent_keeps_latest_route_after_stay_and_another_navigation"
   await expect(page).toHaveURL(/#campaigns$/u);
   await page.locator('#discardChangesDialog button[value="keep"]').click();
   await expect(page.locator("#campaignTitle")).toHaveValue("Preserve selection across navigation race");
+  // The dialog restores its default title on its close event. A Back before that event joins the prompt just answered.
+  await expect(page.locator("#discardChangesTitle")).toHaveText("Discard unsaved changes?");
   await page.goBack();
   await expect(page.locator("#discardChangesDialog")).toBeVisible();
   await page.locator('#discardChangesDialog button[value="keep"]').click();

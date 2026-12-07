@@ -300,9 +300,13 @@ test("persisted lifecycle revalidates before cache display across cycles and per
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
     await expect.poll(() => api.sessions()).toBeGreaterThan(sessions);
     await expect(page.locator("#activityLogList .activity-log-entry")).toHaveCount(0);
+    // The cached list appears before the restored feed refreshes, so wait for that refresh before counting reads.
+    const restoredReads = api.activityReads();
     api.releaseSession(); await expect(page.locator("#activityLogList")).toContainText("Generation");
+    await expect.poll(() => api.activityReads()).toBeGreaterThan(restoredReads);
     await expect.poll(() => page.evaluate(() => (window as any).__activity.getState().syncing)).toBe(false);
     const before = api.activityReads(); await refresh(page);
+    await expect.poll(() => api.activityReads()).toBeGreaterThan(before);
     await expect.poll(() => page.evaluate(() => (window as any).__activity.getState().syncing)).toBe(false);
     expect(api.activityReads()).toBe(before + 1);
   }

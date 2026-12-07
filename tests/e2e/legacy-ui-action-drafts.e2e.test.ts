@@ -40,6 +40,7 @@ interface Harness {
   readonly resultSnapshots: unknown[];
   readonly errors: string[];
   readonly releaseCompletion: () => void;
+  readonly heldJobReads: () => number;
 }
 
 declare global {
@@ -93,6 +94,7 @@ async function installHarness(page: Page, options: HarnessOptions = {}): Promise
   let appendFailed = false;
   let ordinaryAppend: { action: string; campaignId: string; expectedTurnNumber: number; idempotencyKey: string } | null = null;
   let acceptedGeneration: { id: string; expectedTurnNumber: number; resultTurnId: string; action: string; operationKind: "append" | "replace_latest" } | null = null;
+  let heldJobReads = 0;
   let releaseCompletion!: () => void;
   const completionReleased = new Promise<void>(resolve => { releaseCompletion = resolve; });
   if (options.holdDraftTransactions) {
@@ -261,7 +263,7 @@ async function installHarness(page: Page, options: HarnessOptions = {}): Promise
       return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
     }
     if (request.method() === "GET" && path === `/api/v1/generation-jobs/${currentJob}`) {
-      if (options.holdCompletion) await completionReleased;
+      if (options.holdCompletion) { heldJobReads += 1; await completionReleased; }
       if (!(options.appendOutcome === "failed" && !replacementJobStarted)) {
         acceptedGeneration = {
           id: currentJob,
@@ -302,7 +304,7 @@ async function installHarness(page: Page, options: HarnessOptions = {}): Promise
   });
   const html = (await readFile("apps/web/public/story.html", "utf8")).replace("/nexus/legacy-client.js", "/nexus/src/legacy-client-entry.ts");
   await page.route(`**/story/${options.campaign ?? campaignId}`, route => route.fulfill({ contentType: "text/html", body: html }));
-  return { payloads, writes, syncSnapshots, jobSnapshots, resultSnapshots, errors, releaseCompletion };
+  return { payloads, writes, syncSnapshots, jobSnapshots, resultSnapshots, errors, releaseCompletion, heldJobReads: () => heldJobReads };
 }
 
 function expectOrdinaryAppendIdentity(harness: Harness, action: string, status: "completed" | "failed") {
@@ -505,8 +507,11 @@ test("same_text_ordinary_revision_survives_pending_opening_reload", async ({ pag
     draftRevision: "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
   });
   const ordinary = await readDraft(otherTab) as { text: string; draftRevision: string };
+  // Release only after the reloaded page watches the job. Otherwise the first page's request completes it unseen.
+  await expect.poll(() => harness.heldJobReads()).toBe(1);
   await page.reload();
   await expect(page.locator("#freeAction")).toBeVisible();
+  await expect.poll(() => harness.heldJobReads()).toBe(2);
   harness.releaseCompletion();
   await expect(page.getByText("Accepted synthetic narration.", { exact: true })).toBeVisible();
   expectGenerationIdentity(harness, {

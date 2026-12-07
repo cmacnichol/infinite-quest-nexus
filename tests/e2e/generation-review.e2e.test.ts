@@ -322,6 +322,45 @@ async function installStagedReviewStream(page: Page, snapshots: { readonly gener
   }, snapshots);
 }
 
+/** Holds the saved review detail, presses Keep, then lets the detail update the panel during the press. */
+async function pressKeepDuringPanelUpdate(page: Page) {
+  const api = await installReviewApi(page, true, false, true);
+  let heldRequests = 0;
+  let releaseDetail!: () => void;
+  const detailReleased = new Promise<void>(resolve => { releaseDetail = resolve; });
+  await page.route("**/generation-jobs/*/review", async route => { heldRequests += 1; await detailReleased; await route.fallback(); });
+  await openReview(page, "web-next", api.fixture.campaignId);
+  const recovery = recoveryFor(page, "web-next");
+  const keep = recovery.getByRole("button", { name: "Keep this turn", exact: true });
+  // The page reads the detail on attach and again for the first streamed status. The panel is stable after both.
+  await expect.poll(() => heldRequests).toBe(2);
+  await expect(async () => {
+    await keep.hover({ timeout: 1000 });
+    expect(await keep.evaluate(button => button.matches(":hover"))).toBe(true);
+  }).toPass();
+  const detailLoaded = page.waitForResponse(response => response.url().endsWith("/review"));
+  await page.mouse.down();
+  expect(await keep.evaluate(button => button.matches(":active"))).toBe(true);
+  releaseDetail();
+  await (await detailLoaded).finished();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  return { api, recovery };
+}
+
+test("web-next sends the decision when the panel updates while the button is pressed", async ({ page }) => {
+  const { api } = await pressKeepDuringPanelUpdate(page);
+  await page.mouse.up();
+  await expect.poll(() => api.decisions).toEqual([{ reviewId, revision: 1, decision: "keep" }]);
+});
+
+test("web-next shows a panel update that arrived during a press released elsewhere", async ({ page }) => {
+  const { api, recovery } = await pressKeepDuringPanelUpdate(page);
+  await page.mouse.move(2, 2);
+  await page.mouse.up();
+  await expect(recovery).toContainText("Saved turn preview");
+  expect(api.decisions).toEqual([]);
+});
+
 for (const surface of ["legacy", "web-next"] as const) {
   for (const width of [1440, 390]) {
     test(`${surface} ${width} continues retry after duplicate review updates without reloading`, async ({ page }, testInfo) => {

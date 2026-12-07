@@ -349,6 +349,21 @@ async function emitSnapshot(page: Page, snapshot: GenerationStreamSnapshot): Pro
   await page.evaluate(frame => window.__storyStreamFixture?.emit(frame), snapshot);
 }
 
+/** Waits until the page has not scrolled for ten frames. */
+async function settledScrollY(page: Page): Promise<number> {
+  return page.evaluate(() => new Promise<number>(resolve => {
+    let last = window.scrollY;
+    let stillFrames = 0;
+    const check = () => {
+      stillFrames = window.scrollY === last ? stillFrames + 1 : 0;
+      last = window.scrollY;
+      if (stillFrames >= 10) resolve(last);
+      else requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  }));
+}
+
 async function waitTwoFrames(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
@@ -457,18 +472,12 @@ test("manual wheel scrolling pauses auto-follow until the reader resumes it", as
   await emitSnapshot(page, streamSnapshot(harness, longPassage));
   const followButton = page.getByRole("button", { name: "Resume following live narration", exact: true });
   await expect(followButton).toBeHidden();
-  const beforeManualWheel = await page.evaluate(() => window.scrollY);
-  await page.evaluate(() => {
-    (window as Window & { __manualWheelSettled?: boolean }).__manualWheelSettled = false;
-    window.addEventListener("scrollend", () => {
-      (window as Window & { __manualWheelSettled?: boolean }).__manualWheelSettled = true;
-    }, { once: true });
-  });
+  const beforeManualWheel = await settledScrollY(page);
   await page.mouse.wheel(0, 700);
   await expect(followButton).toBeVisible();
-  await page.waitForFunction(() => (window as Window & { __manualWheelSettled?: boolean }).__manualWheelSettled);
-  const pausedScrollY = await page.evaluate(() => window.scrollY);
-  expect(pausedScrollY).toBeGreaterThan(beforeManualWheel);
+  // A scrollend event can belong to the earlier auto-follow scroll, so check the position itself.
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(beforeManualWheel);
+  const pausedScrollY = await settledScrollY(page);
 
   const pausedUpdate = `${longPassage}\nA later update arrives while manual reading is paused.`;
   await emitSnapshot(page, streamSnapshot(harness, pausedUpdate));
