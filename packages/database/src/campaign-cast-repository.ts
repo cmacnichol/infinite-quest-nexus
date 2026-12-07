@@ -1,4 +1,4 @@
-import { CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../contracts/src/story-prompt.js";
+import { usesYieldingStateEdits } from "../../contracts/src/story-prompt.js";
 import type { StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { observationFieldConflicts } from "./campaign-cast-observation-decision-repository.js";
 import { activeRetractionEvents, activeRetractedObservationIds } from "../../domain/src/campaign-cast-observation-decisions.js";
@@ -586,7 +586,7 @@ export async function captureCastGenerationSnapshotWithClient(client: DatabaseCl
   const scope = castScopeSchema.parse(rawScope);
   const campaign = await lockCampaign(client, scope), state = await readState(client, scope);
   const boundary = options.boundary ?? { turnNumber: options.turnNumber ?? campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 };
-  const precedence: StateEditPrecedence = options.contextProtocol === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION || options.contextProtocol === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION ? "yield" : "locked";
+  const precedence: StateEditPrecedence = usesYieldingStateEdits(options.contextProtocol) ? "yield" : "locked";
   const projected = await snapshotProjection(client, scope, campaign, state, boundary, precedence);
   const status = await readCastDiscoveryStatus(client, scope, options.discoveryEnabled, projected.snapshot);
   const coverageStartTurn = status.coverageStartTurn !== null && status.coverageStartTurn <= boundary.turnNumber ? status.coverageStartTurn : null;

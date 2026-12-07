@@ -3,6 +3,8 @@ import { defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySnaps
 import { CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION, castStoryMemoryPromptCompatibilityIdentity,
   CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, castV2StoryMemoryPromptCompatibilityIdentity, composeStoryMemorySystemPrompt, STORY_MEMORY_MANDATORY_CONTRACT, STORY_MEMORY_PROMPT_PROTOCOL_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { readPromptSnapshot, legacyPromptTemplateKeys } from "../../packages/contracts/src/prompt-library.js";
+import * as prompts from "../../packages/contracts/src/story-prompt.js";
+import { castContextNotice } from "../../packages/domain/src/campaign-cast-context.js";
 import { sha256Hex } from "../../packages/contracts/src/hash.js";
 
 describe("frozen cast generation protocol", () => {
@@ -45,5 +47,49 @@ describe("frozen cast generation protocol", () => {
     } });
     expect(snapshot.template("story_system").content).toBe("story_system");
     expect(snapshot.storyMemoryCompatibility!.protocolIdentity).toBe("story-v17-campaign-cast|story-output-v2|current-continuity-v4");
+  });
+
+  it("keeps every earlier mandatory contract byte for byte", () => {
+    expect(Object.fromEntries(["story-v16-fact-wire-distinction", "story-v17-campaign-cast", "story-v18-fiction-cast", "story-v19-state-edit-precedence"]
+      .map((protocol) => [protocol, sha256Hex(prompts.storyMemoryMandatoryContract(protocol))]))).toEqual({
+      "story-v16-fact-wire-distinction": "a196de7a3cc8a65cb466d406bb119fa4341e2d4e49e0aaedfdea84cbd62751a9",
+      "story-v17-campaign-cast": "af38033b966d69bd758752f28adc496887111f8a46449f38e50c5daf55820389",
+      "story-v18-fiction-cast": "aaea22aa0b15b761bd4931aee86cac09800b975b3ebbd3052e81a5aa5c9de687",
+      "story-v19-state-edit-precedence": "eab53b71f1504ab4bd246d5dde0361541f624c558b4a0ed9060a3d7915cc8cf9"
+    });
+  });
+  it("the v20 contract adds the point-of-view rules after the v19 contract", () => {
+    const v19 = prompts.storyMemoryMandatoryContract(prompts.CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION);
+    const v20 = prompts.storyMemoryMandatoryContract(prompts.POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION);
+    expect(v20.startsWith(`${v19}\n`)).toBe(true);
+    const rules = v20.slice(v19.length);
+    expect(rules).toContain('Second person ("you") addresses only them');
+    expect(rules).toContain('"I", "me" or "my" in that turn\'s player direction, mean the character who led that turn');
+    expect(rules).toContain("`turnNumber` in recent turns, facts and the ledger, and `ordinal` in `chronicle` records");
+    expect(rules).toContain('`currentScene` and `currentContinuity` have no turn number: in them, "you" means `latestTurnCharacter`');
+    expect(rules).toContain("The exception is `canonicalFacts` inside `currentContinuity`");
+  });
+  it("every context protocol newer than v7 uses yielding state edits", () => {
+    const protocols = Object.entries(prompts).filter(([name, value]) => name.endsWith("CONTEXT_POLICY_VERSION") && typeof value === "string").map(([, value]) => value as string);
+    expect(protocols).toHaveLength(new Set(protocols).size);
+    expect(protocols.map((value) => Number(value.replace("current-continuity-v", ""))).sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    for (const protocol of protocols) {
+      const version = Number(protocol.replace("current-continuity-v", ""));
+      expect(prompts.usesYieldingStateEdits(protocol), protocol).toBe(version > 7);
+      expect(prompts.isPointOfViewContextProtocol(protocol), protocol).toBe(version > 9);
+    }
+    expect(prompts.usesYieldingStateEdits(undefined)).toBe(false);
+    for (const status of ["current", "off", "pending"] as const) {
+      expect(castContextNotice("current-continuity-v10", status)).toBe(castContextNotice("current-continuity-v8", status));
+      expect(castContextNotice("current-continuity-v11", status)).toBe(castContextNotice("current-continuity-v9", status));
+      expect(castContextNotice("current-continuity-v10", status)).not.toBe(castContextNotice("current-continuity-v7", status));
+    }
+  });
+  it("names the cast protocol version of each prompt protocol", () => {
+    expect(["story-v17-campaign-cast", "story-v18-fiction-cast", "story-v19-state-edit-precedence", "story-v20-point-of-view"].map(prompts.castStoryMemoryProtocolVersion))
+      .toEqual(["v1", "v2", "v3", "v4"]);
+    expect(prompts.isPointOfViewStoryProtocol("story-v20-point-of-view")).toBe(true);
+    expect(prompts.isPointOfViewStoryProtocol("story-v19-state-edit-precedence")).toBe(false);
+    expect(prompts.isPointOfViewStoryProtocol(undefined)).toBe(false);
   });
 });

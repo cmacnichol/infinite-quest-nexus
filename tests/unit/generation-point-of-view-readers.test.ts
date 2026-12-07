@@ -11,7 +11,10 @@ import {
   pointOfViewStoryMemoryPromptCompatibilityIdentity
 } from "../../packages/contracts/src/story-prompt.js";
 import { defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../packages/contracts/src/story-memory-policy.js";
-import { generationPointOfViewInputSchema, generationRequestSchema } from "../../packages/contracts/src/generation.js";
+import { generationPointOfViewInputSchema, generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
+import { pointOfViewHistorySchema } from "../../packages/contracts/src/point-of-view.js";
+import { sha256Hex } from "../../packages/contracts/src/hash.js";
+import { stableStringify } from "../../packages/domain/src/text.js";
 import { readPromptSnapshot } from "../../packages/contracts/src/prompt-library.js";
 import { generationJobNeedsNewerBinary, readGenerationBaseIdentity, type GenerationBaseIdentity } from "../../packages/application/src/memory/generation-context.js";
 
@@ -81,11 +84,26 @@ describe("point-of-view generation readers", () => {
     expect(generationPointOfViewInputSchema.safeParse({ characterId: uuid, extra: true }).success).toBe(false);
     expect(generationPointOfViewInputSchema.safeParse({ characterId: "not-a-uuid" }).success).toBe(false);
     expect(generationPointOfViewInputSchema.safeParse({}).success).toBe(false);
-    // The public request is unchanged: the API keeps dropping the field.
-    const parsed = generationRequestSchema.parse({ action: "Look around.", idempotencyKey: "pov-reader-1",
-      pointOfViewCharacterId: uuid, pointOfView: { characterId: uuid } });
-    expect(parsed).not.toHaveProperty("pointOfViewCharacterId");
-    expect(parsed).not.toHaveProperty("pointOfView");
+  });
+
+  it("accepts an optional point of view id and keeps the request hash without one", () => {
+    const body = { action: "Look around.", idempotencyKey: "pov-reader-1" };
+    // Recorded before the field existed. A stored job compares this fingerprint when the same request is sent again.
+    expect(sha256Hex(stableStringify(generationRequestSchema.parse(body)))).toBe("174a0c44afd819673089ab14aaa638549b640ce38617b557758fe93e9f0d7995");
+    expect(sha256Hex(stableStringify(generationRetryLatestRequestSchema.parse({ ...body, expectedCurrentTurnNumber: 3 }))))
+      .toBe("ef796f0eccc7e347b3041f3d03febd811c6566eab02bf2da45305459d1cf6925");
+    expect(generationRequestSchema.parse({ ...body, pointOfViewCharacterId: uuid }).pointOfViewCharacterId).toBe(uuid);
+    expect(generationRequestSchema.safeParse({ ...body, pointOfViewCharacterId: "not-a-uuid" }).success).toBe(false);
+    // The frozen job input is still not part of the public request.
+    expect(generationRequestSchema.parse({ ...body, pointOfView: { characterId: uuid } })).not.toHaveProperty("pointOfView");
+  });
+
+  it("parses a bounded point-of-view history", () => {
+    const history = { version: "point-of-view-history-v1", latestTurnCharacter: "Mara",
+      runs: [{ name: "Alden", fromTurn: 1, toTurn: 4 }, { name: "Mara", fromTurn: 5, toTurn: 5 }], earlier: null };
+    expect(pointOfViewHistorySchema.parse(history)).toEqual(history);
+    expect(pointOfViewHistorySchema.safeParse({ ...history, extra: true }).success).toBe(false);
+    expect(pointOfViewHistorySchema.safeParse({ ...history, runs: Array.from({ length: 25 }, () => history.runs[0]) }).success).toBe(false);
   });
 
   it("generationJobNeedsNewerBinary is false for every policy and identity this binary writes", () => {

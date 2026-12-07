@@ -1,4 +1,4 @@
-import { CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../contracts/src/story-prompt.js";
+import { usesYieldingStateEdits } from "../../contracts/src/story-prompt.js";
 import { castContextFictionFieldSchema, castGenerationSnapshotSchema, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
 import { castFieldSchema, stateEditReplacement, type CastEvidence, type CastField } from "../../contracts/src/campaign-cast.js";
 import { castEvidenceOrder, projectCastProfile, validateCastFiction } from "./campaign-cast.js";
@@ -13,7 +13,7 @@ export type CastContextRecord = { characterId: string; revision: number; content
 export type CastContextReason = "direct_reference" | "open_thread" | "pinned" | "recent_observation" | "recent_mention";
 export type CastContextExplanation = { selected: { characterId: string; name: string; reason: CastContextReason }[]; omitted: { characterId: string; reason: "budget" | "ignored" | "ambiguous" | "not_relevant" }[]; omittedFields?: { characterId: string; field: string; reason: "budget" }[] };
 export function castContextNotice(contextVersion: string, status: CastGenerationSnapshot["discoveryStatus"]): string {
-  if (contextVersion === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION || contextVersion === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION) {
+  if (usesYieldingStateEdits(contextVersion)) {
     return status === "current" ? "User corrections are portrayal authority from their effective turn. User state edits are authority until later story evidence. Older conflicting facts remain historical evidence."
       : status === "off" ? "Character discovery is off. User corrections guide portrayal; state edits yield to later recorded story evidence. Observations are dated last-known state; use accepted history for later events."
         : "Tracking is incomplete. User corrections remain portrayal authority; user state edits are authority until later recorded story evidence. Other observations are dated, lower-authority last-known state; use accepted history for intervening events.";
@@ -87,7 +87,7 @@ export function selectCastContext(input: {
     || Math.max(b.person.lastObservedTurn, b.person.lastMentionedTurn ?? 0) - Math.max(a.person.lastObservedTurn, a.person.lastMentionedTurn ?? 0) || a.person.id.localeCompare(b.person.id, "en"));
   const records: CastContextRecord[] = [];
   let omittedFieldCount = 0;
-  const notice = input.contextProtocol === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION || input.contextProtocol === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION ? castContextNotice(input.contextProtocol, current ? "current" : snapshot.discoveryStatus === "off" ? "off" : "pending") : current
+  const notice = input.contextProtocol !== undefined && usesYieldingStateEdits(input.contextProtocol) ? castContextNotice(input.contextProtocol, current ? "current" : snapshot.discoveryStatus === "off" ? "off" : "pending") : current
     ? "User field overrides are current portrayal authority from their effective turn. Older conflicting facts remain historical evidence."
     : "Tracking is incomplete. User field overrides remain portrayal authority; stable observations are dated historical evidence. Dynamic observations are omitted. Use accepted history for intervening events.";
   const envelope = () => JSON.stringify({ coverage, notice, characters: records.map((record) => JSON.parse(record.content) as unknown) });
@@ -105,7 +105,7 @@ export function selectCastContext(input: {
     }
     const supported = observations.filter((entry) => ids.has(entry.id));
     const superseded = new Set(supported.flatMap((entry) => entry.supersedesObservationId ? [entry.supersedesObservationId] : []));
-    const v3 = input.contextProtocol === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION || input.contextProtocol === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION;
+    const v3 = usesYieldingStateEdits(input.contextProtocol);
     const profile = projectCastProfile({ observations: supported, overrides, stateEditPrecedence: v3 ? "yield" : "locked", ...(retractedObservationIds ? { retractedObservationIds } : {}) });
     // New captures retain the already-resolved seeded appearance policy; older v1 captures replay unchanged.
     if (snapshot.retractedObservationIds && person.campaignProfile && person.fieldSources?.["appearance.description"] === "observation") {

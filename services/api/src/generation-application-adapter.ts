@@ -103,6 +103,16 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       return generationHttpError("Only active generation jobs can be cancelled.", 409);
     case "discard_source_state":
       return generationHttpError("Only recoverable or failed generation jobs can be discarded.", 409);
+    case "pov_not_in_cast":
+      return generationHttpError("That character is not part of this campaign. Choose another point of view.", 422, { code: details.reason });
+    case "pov_not_eligible":
+      return generationHttpError("That character is not available as point of view. Turn it on in their profile, or choose someone else.", 422, { code: details.reason });
+    case "pov_character_unavailable":
+      return generationHttpError("The point-of-view character was removed or merged. Choose another point of view. To replace this turn, rewind first.", 422, { code: details.reason });
+    case "pov_game_mode":
+      return generationHttpError("The point of view can be changed only in Storyteller campaigns.", 422, { code: details.reason });
+    case "pov_context_unavailable":
+      return generationHttpError("Changing the point of view needs Story Memory and character tracking. Turn them on, or continue as the Starting Character.", 422, { code: details.reason });
     default:
       if (error.kind === "not_found") {
         return generationHttpError(details.campaignId ? "Campaign not found." : "Generation job not found.", 404);

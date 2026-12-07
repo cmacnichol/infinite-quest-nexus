@@ -427,16 +427,16 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 
 > The Point-of-View Character is the person in `selectedCharacterAuthority`. Second person ("you") addresses only them. Write every other character in the third person, including the character the campaign started with. `pointOfViewHistory` lists who led which turns. When it is present, "you" in a turn's narration, and "I", "me" or "my" in that turn's player direction, mean the character who led that turn. Words inside quoted dialogue belong to the speaker. The turn number is `turnNumber` in recent turns, facts and the ledger, and `ordinal` in `chronicle` records. `currentScene` and `currentContinuity` have no turn number: in them, "you" means `latestTurnCharacter`. The exception is `canonicalFacts` inside `currentContinuity`: a "you" there may be any earlier leader, so do not assume who it is. Never carry one character's memories, knowledge, injuries or possessions over to another. Write `continuity_summary`, `canonical_facts`, `open_threads` and `scratchpad` with character names, never "you". When a line says the point of view changes, move the scene to that character, starting from their last known situation, and do not explain the change.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `accepts an optional point of view id and keeps the request hash without one`: parse the same body with and without the field. The hash of the body without it equals a literal hash recorded from `main`.
   - `v10 and v11 use yielding state edits; v6 and v7 do not`.
   - `the v20 contract contains the v19 contract, the second-person rule, the first-person rule, the turn-number fields, the undated blocks and the exception for undated facts`.
   - `every context protocol newer than v7 goes through usesYieldingStateEdits`: a table over all exported protocol constants. `castContextNotice` for v10 equals the v8 text, and for v11 the v9 text.
   - `maps each point of view code to 422 with that code`.
-- [ ] **Step 2: Run them.** `pnpm vitest run tests/unit/generation-point-of-view-readers.test.ts tests/unit/campaign-cast-generation-protocol.test.ts tests/unit/generation-application-adapter.test.ts`. Expect failures for the missing exports.
-- [ ] **Step 3: Implement.** Search for `CAST_V3_STORY_MEMORY`, `HISTORY_V3_STORY_MEMORY` and `CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION`. Replace every comparison with a helper. Leave constants used as values alone.
-- [ ] **Step 4: Run the tests and `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(contracts): add point-of-view request field, codes and v20 contract`
+- [x] **Step 2: Run them.** `pnpm vitest run tests/unit/generation-point-of-view-readers.test.ts tests/unit/campaign-cast-generation-protocol.test.ts tests/unit/generation-application-adapter.test.ts`. Expect failures for the missing exports.
+- [x] **Step 3: Implement.** Search for `CAST_V3_STORY_MEMORY`, `HISTORY_V3_STORY_MEMORY` and `CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION`. Replace every comparison with a helper. Leave constants used as values alone.
+- [x] **Step 4: Run the tests and `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(contracts): add point-of-view request field, codes and v20 contract`
 
 ### Task 2: Who a turn belongs to
 
