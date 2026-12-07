@@ -267,6 +267,36 @@ for `chunked_hybrid`. Calibration does not update campaign configuration, so
 existing and newly defaulted campaigns remain on `legacy_hybrid` until an
 operator or future explicit product action opts them in.
 
+## Ranking repair (2026-12-07)
+
+Sentence-length directions often missed old events. The ranking changed for
+every campaign at once, with no new protocol, setting, or migration:
+
+- **Keywords are weighted by rarity.** A query word weighs `ln(1 + N / n)`, where
+  `N` is the number of records the request may read and `n` is the number that
+  contain the word. A record's score is the share of the query's total weight
+  that it contains. Previously every word had to match. The weights come only
+  from records inside the owner, campaign, world-version, and turn scope. The
+  chunked search, the legacy lookup, and the fact queries share
+  `weightedLexicalScoreCtes`.
+- **Quotation marks, `or`, and a leading minus are plain text.** A direction is
+  prose, not search syntax.
+- **A named character's aliases extend the direction.** Sent alone, a one-word
+  alias gave a perfect score to every record that contained it.
+- **Recency counts once.** Turn passages and historical facts no longer get
+  importance or kind ranks, because those repeated the recency order.
+  Summaries and open threads keep them.
+- **The temporal signal needs a turn that the player names.** Without one, it was
+  measured from the present and repeated recency.
+
+The calibrated profile above is unchanged. After the repair, its staleness check
+passes with the recorded metrics.
+
+The benchmark cannot see these defects. It uses the preview path, queries of one
+to four words, and no overflow facts, and it scored the same before and after.
+`tests/integration/chronicle-generation-recall.integration.test.ts` covers them on
+the path that generation uses.
+
 ## Long-campaign behaviour
 
 A scaling review of 100-plus-turn campaigns measured retrieval against a real

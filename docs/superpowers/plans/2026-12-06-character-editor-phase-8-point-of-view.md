@@ -151,6 +151,11 @@ This part holds everything from the standalone [repair plan](2026-12-06-chronicl
 
 **The code is already written and tested.** Each code task has a patch in `docs/superpowers/plans/2026-12-06-chronicle-retrieval-repair/`. The patches were made against `59ffec93`, in a scratch copy of the repository. Nothing has been applied here. On 2026-12-07 all four also applied cleanly, in order, to `main` at `20944ce6` and to the unmerged test stack (see [Tests and CI](#tests-and-ci)). Only the application was checked there. The tests were not run again. Step 6 of Task C2 is new and has no patch.
 
+**Carried out on 2026-12-07** on the branch `fix/chronicle-retrieval-repair`, from `main` at `20944ce6`. Differences from the text below:
+
+- After Task C2 alone, `still follows a turn number the player names: standard` failed in one run out of seven, because equal scores are ordered by random ids. With Task C3 it passed every time.
+- Task C2 Step 6 was committed after Task C3. Each alias extends the part of the direction that names the character, because a long direction is sent in parts. Its test uses 120 turns. With 20 aliases and a long direction at 2,000 turns, a lookup takes about 240 ms, against 130 ms before that step and 420 ms on `main`.
+
 **Get the patches into the worktree.** The plans and patches were not committed when this was written. Commit them first, as the first commit of this branch, or give `git apply` their absolute path in the main checkout.
 
 ### Repair rulings
@@ -239,15 +244,15 @@ If `main` has moved and a patch conflicts, make the change by hand from the patc
 - Six cases combine a strong, weak or absent semantic match with 0 or 60 overflow facts. Each runs under history coverage (64 places) and the standard protocol (16 places).
 - Two cases check that the newer of two equal matches wins. Two check that naming a turn still works.
 
-- [ ] **Step 1: Apply the patch.**
-- [ ] **Step 2: Run it and see 7 of 10 cases fail.**
+- [x] **Step 1: Apply the patch.**
+- [x] **Step 2: Run it and see 7 of 10 cases fail.**
 
   ```bash
   env -u INFINITEQUEST_TEST_DATABASE_URL pnpm vitest run --config vitest.integration.config.ts tests/integration/chronicle-generation-recall.integration.test.ts
   ```
 
   These three pass: `strong semantic match, 0 overflow facts`, and both `still follows a turn number the player names` cases. If a different set passes, find out why before you go on.
-- [ ] **Step 3: Commit together with Task C2,** so that no commit on the branch has a failing suite without its first fix. Task C3 clears the last three failures.
+- [x] **Step 3: Commit together with Task C2,** so that no commit on the branch has a failing suite without its first fix. Task C3 clears the last three failures.
 
 ### Task C2: Score keywords by rarity
 
@@ -278,18 +283,18 @@ export function weightedLexicalScoreCtes(input: Readonly<{
 | Passage search, `loadFullTextRankFamily` (1566 to 1585) | The `best` CTE picks the top rows, and then joins back for the columns |
 | Legacy formulas, `applyContextSemanticRelevance` (966 and 1141) | Remove `* 8` in both |
 
-- [ ] **Step 1: Apply the patch,** and check each row of the table against it.
-- [ ] **Step 2: Run the recall test.** Three cases should still fail: `strong … 60 overflow facts`, `weak … 0 overflow facts` and `weak … 60 overflow facts`. Both `off` cases should now pass.
-- [ ] **Step 3: Run the tests that must not change.**
+- [x] **Step 1: Apply the patch,** and check each row of the table against it.
+- [x] **Step 2: Run the recall test.** Three cases should still fail: `strong … 60 overflow facts`, `weak … 0 overflow facts` and `weak … 60 overflow facts`. Both `off` cases should now pass.
+- [x] **Step 3: Run the tests that must not change.**
 
   ```bash
   env -u INFINITEQUEST_TEST_DATABASE_URL pnpm vitest run --config vitest.integration.config.ts tests/integration/chronicle-chunk-retrieval tests/integration/chronicle-historical-fact-pool tests/integration/history-protected-facts tests/integration/history-coverage-context
   ```
 
   All should pass. The only edits to existing tests in this patch are three pinned `full_text` row lists and one `ANALYZE`.
-- [ ] **Step 4: Know why the `ANALYZE` is there.** `measures bounded v5 PostgreSQL retrieval over 2000 embedded turns` inserts its rows in bulk and then measures. Without fresh statistics, the planner expects one row. The test then took more than its 90-second limit in some runs, **on the old code as well**. This is an existing unreliable test, not an effect of the repair.
-- [ ] **Step 5: Run `pnpm check`, then commit** Tasks C1 and C2: `fix(chronicle): score keyword matches by word rarity`
-- [ ] **Step 6: Stop names from outranking everything.** The second review found this, and no patch covers it.
+- [x] **Step 4: Know why the `ANALYZE` is there.** `measures bounded v5 PostgreSQL retrieval over 2000 embedded turns` inserts its rows in bulk and then measures. Without fresh statistics, the planner expects one row. The test then took more than its 90-second limit in some runs, **on the old code as well**. This is an existing unreliable test, not an effect of the repair.
+- [x] **Step 5: Run `pnpm check`, then commit** Tasks C1 and C2: `fix(chronicle): score keyword matches by word rarity`
+- [x] **Step 6: Stop names from outranking everything.** The second review found this, and no patch covers it.
   - **Problem:** `loadContextMemories` sends each alias of a named character as its own fragment, and a memory's score is its best fragment. A one-word alias therefore gives every memory that contains "Alden" a score of 1. The turn that matches "silver" and "key" scores lower. The recall test has no cast snapshot, so it never reaches this code.
   - **Failing test first:** add a recall case with a cast snapshot, 150 turns that name Alden, and the direction "I ask Alden where he hid the silver key." The right turn says "You slide the silver key under the stone." Run it on the legacy path, because passage search does not use these fragments.
   - **Fix:** make each alias fragment the direction followed by the alias, in place of the alias alone. A memory with only the name then gets only part of the score. Keep the limit of 24 aliases.
@@ -311,10 +316,10 @@ export function weightedLexicalScoreCtes(input: Readonly<{
 
 The kind filter is in the SQL, before `LIMIT`. If it ran afterwards, passages could fill the list and push out the summaries and threads.
 
-- [ ] **Step 1: Apply the patch.**
-- [ ] **Step 2: Run the recall test.** All 10 cases should pass.
-- [ ] **Step 3: Run the chunk retrieval file again.** All should pass. This patch changes the pinned `importance` and `kind` lists, and removes the `temporal` list, because that test names no turn.
-- [ ] **Step 4: Commit:** `fix(chronicle): count recency once when ranking memories`
+- [x] **Step 1: Apply the patch.**
+- [x] **Step 2: Run the recall test.** All 10 cases should pass.
+- [x] **Step 3: Run the chunk retrieval file again.** All should pass. This patch changes the pinned `importance` and `kind` lists, and removes the `temporal` list, because that test names no turn.
+- [x] **Step 4: Commit:** `fix(chronicle): count recency once when ranking memories`
 
 ### Task C4: Order unnamed lore by rarity
 
@@ -325,39 +330,39 @@ The kind filter is in the SQL, before `LIMIT`. If it ran afterwards, passages co
 - Other entries are ordered by the sum of `ln(N / n)` over the words they share with the scene. A word that appears in every entry adds nothing, so no list of common words is needed.
 - Ties use the author's order as a number. Today `/entities/10` comes before `/entities/2`, because the paths are compared as text.
 
-- [ ] **Step 1: Apply only the test part of the patch,** with `--include='tests/*'` added to the `git apply` command.
-- [ ] **Step 2: Run it.** Two of the three new cases should fail. The small-world case passes, because eligibility does not change.
+- [x] **Step 1: Apply only the test part of the patch,** with `--include='tests/*'` added to the `git apply` command.
+- [x] **Step 2: Run it.** Two of the three new cases should fail. The small-world case passes, because eligibility does not change.
 
   ```bash
   pnpm vitest run tests/unit/world-fiction-reference.test.ts
   ```
 
-- [ ] **Step 3: Apply the rest,** with `--include='packages/*'`, and run the covering tests.
+- [x] **Step 3: Apply the rest,** with `--include='packages/*'`, and run the covering tests.
 
   ```bash
   pnpm vitest run tests/unit/world-fiction-reference.test.ts tests/unit/generation-context-planner.test.ts tests/unit/generation-context-history-coverage-baseline.test.ts
   ```
 
-- [ ] **Step 4: Commit:** `fix(world): rank unnamed lore by the words it shares with the scene`
+- [x] **Step 4: Commit:** `fix(world): rank unnamed lore by the words it shares with the scene`
 
 ### Task C5: Verify, document and hand over
 
 **Files:** modify the three documentation pages in the file table.
 
-- [ ] **Step 1: Run the benchmark for both implementations.** The expected results are below. The `chunked_hybrid` command must exit with 0. On `main` it exits with an error about a stale profile.
+- [x] **Step 1: Run the benchmark for both implementations.** The expected results are below. The `chunked_hybrid` command must exit with 0. On `main` it exits with an error about a stale profile.
 
   | Implementation | Recall at 5, 10 and 20 | MRR | NDCG | Leakage counts |
   | --- | --- | --- | --- | --- |
   | `legacy_hybrid` | 0.643, 0.643, 0.643 | 0.637 | 0.630 | All 0 |
   | `chunked_hybrid` | 0.714, 0.714, 1.000 | 0.654 | 0.762 | All 0 |
 
-- [ ] **Step 2: Compare speed with `main`** on a quiet machine. Run `-t "measures bounded"` on the chunk retrieval file, and read the `TASK4_DB_MEASURE` lines. Set `TEST_SCOPE=full` if `tests/helpers/test-scope.ts` exists, or the 2,000-turn case does not run. Add the `ANALYZE` from Task C2 to the `main` copy first, or the comparison is unfair. At 2,000 turns and 32,000 tokens, both took about 100 ms. Stop and look at the query plan if the new code takes more than twice as long as `main`.
-- [ ] **Step 3: Run the wider suites.** `pnpm vitest run tests/unit`, `pnpm check`, and the integration files for Chronicle, generation, cast, history and Story Context.
-- [ ] **Step 4: Update the documentation.**
+- [x] **Step 2: Compare speed with `main`** on a quiet machine. Run `-t "measures bounded"` on the chunk retrieval file, and read the `TASK4_DB_MEASURE` lines. Set `TEST_SCOPE=full` if `tests/helpers/test-scope.ts` exists, or the 2,000-turn case does not run. Add the `ANALYZE` from Task C2 to the `main` copy first, or the comparison is unfair. At 2,000 turns and 32,000 tokens, both took about 100 ms. Stop and look at the query plan if the new code takes more than twice as long as `main`.
+- [x] **Step 3: Run the wider suites.** `pnpm vitest run tests/unit`, `pnpm check`, and the integration files for Chronicle, generation, cast, history and Story Context.
+- [x] **Step 4: Update the documentation.**
   - **ADR 0028:** add a dated section after "Calibrated production profile". Cover the rarity score, recency counted once, the named-turn rule, why the profile was kept, and that the benchmark cannot see these defects. Point to the recall test.
   - **`chronicle-memory.md`, line 31:** say that keyword matches are weighted by how rare the words are in the campaign.
   - **`story-context-integrity.md`, lines 285 and 286:** correct the list of fusion signals.
-- [ ] **Step 5: Run `pnpm --dir docs build`, then commit:** `docs: record the Chronicle ranking repair`
+- [x] **Step 5: Run `pnpm --dir docs build`, then commit:** `docs: record the Chronicle ranking repair`
 - [ ] **Step 6: Ask the user before you push, open the pull request or merge.** In the description, say that all campaigns change at once, and that turns queued during the upgrade may get different memories.
 - [ ] **Step 7: After it merges, start 8a from that `main`.** Tasks 1, 4 and 5 record their fixtures from it.
 
