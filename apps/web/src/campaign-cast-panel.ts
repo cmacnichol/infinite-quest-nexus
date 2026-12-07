@@ -603,8 +603,11 @@ export function createLegacyCastPanel(options: {
         operationKeys.clear(); created = result.character.id;
       } catch (error) {
         if (!current(token)) return;
-        const code = (error as { statusCode?: number }).statusCode;
-        problem.textContent = code === 409 ? "The cast changed, or generation is active. Your name is kept; save again to add the character." : message(error);
+        const { statusCode: code, domainCode } = error as { statusCode?: number; domainCode?: string | null };
+        // A removed character keeps its name, so saving the same name again can never work.
+        problem.textContent = domainCode === "cast_character_removed"
+          ? `A removed character already has this name. Use another name${options.api.lifecycle && list?.capabilities.castLifecycle ? ", or restore that character from the Removed filter" : ""}.`
+          : code === 409 ? "The cast changed, or generation is active. Your name is kept; save again to add the character." : message(error);
         if (code === 409) { try { const latest = await options.api.list(campaign); if (current(token)) list = latest; } catch { /* The next save reports it. */ } }
         problem.focus({ preventScroll: true });
       } finally { busy = false; writes--; show(); }

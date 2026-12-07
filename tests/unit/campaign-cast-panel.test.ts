@@ -561,6 +561,47 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
+  it.each([
+    ["offers the Removed filter", { lifecycle: { changeRemoval: vi.fn() } }, { castEditing: true, castLifecycle: true }, "A removed character already has this name. Use another name, or restore that character from the Removed filter."],
+    ["asks for another name when characters cannot be restored", {}, { castEditing: true, castLifecycle: false }, "A removed character already has this name. Use another name."]
+  ])("Add character with a removed character's name %s", async (_case, overrides, capabilities, expected) => {
+    const create = vi.fn(async () => { throw Object.assign(new Error("cast_character_removed"), { statusCode: 409, domainCode: "cast_character_removed" }); });
+    const { panel, dialog, window, click, settle } = setup(api([person(MARA, "Mara")], { create, ...overrides }, capabilities));
+    await panel.open(); click("Add character"); await settle();
+    const name = dialog.querySelector<HTMLInputElement>("#cast-name")!;
+    name.value = "Sera"; name.dispatchEvent(new window.Event("input"));
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-add [role=alert]")?.textContent).toBe(expected));
+    expect(name.value).toBe("Sera");
+    panel.requestClose();
+  });
+
+  it("Draft from story applies nothing while no suggestion is ticked", async () => {
+    const mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
+    const evidence = { evidenceId: "e1", characterId: MARA, turnId: SERA, turnNumber: 2, narrationRevision: 1, sourceHash: "h", paragraphId: "p1", start: 0, end: 10, quote: "Mara rows the ferry." };
+    const draftPreview = vi.fn(async () => ({ boundary, characterRevision: 1, proposals: [{ path: "story.role", value: "Ferryman", evidenceIds: ["e1"], draftEvidenceFence: { path: "story.role", value: "Ferryman", evidence: [evidence] } }], evidence: [evidence], omitted: [] }));
+    const edit = vi.fn();
+    const castApi = api([mara], { draftPreview, edit });
+    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }));
+    const { panel, dialog, window, click, find, settle } = setup(castApi);
+    await panel.open(); click("Mara"); await settle();
+    await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
+    dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-story-draft']")!.click();
+    dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Suggestion: Ferryman"));
+    const apply = find("Apply selected suggestions") as HTMLButtonElement, check = dialog.querySelector<HTMLInputElement>(".cast-story-draft input[type=checkbox]")!;
+    expect(apply.disabled).toBe(false);
+    check.checked = false; check.dispatchEvent(new window.Event("change"));
+    expect(apply.disabled).toBe(true);
+    apply.click(); await settle();
+    expect(edit).not.toHaveBeenCalled();
+    expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Suggestion: Ferryman");
+    expect(dialog.querySelector(".cast-story-draft")?.textContent).not.toContain("Save character");
+    check.checked = true; check.dispatchEvent(new window.Event("change"));
+    expect(apply.disabled).toBe(false);
+    panel.requestClose();
+  });
+
   it("Draft from story refuses under the generation lock without reading the story", async () => {
     let active = false;
     const draftPreview = vi.fn();
