@@ -552,6 +552,8 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       SELECT $1,$2,$3,m.id,m.content_hash,'chronicle-chunk-v1',0,'turn_narration',m.content,0,length(m.content),8,
        '[1,0]'::vector,'embedded',$4,'chunk-embed-v1',2,'chronicle-embedding-v1','chunk-fingerprint',encode(digest(m.content,'sha256'),'hex'),now()
       FROM chronicle_memories m WHERE m.campaign_id=$2`, [fixture.ownerUserId, fixture.campaignId, fixture.worldVersionId, providerId]);
+    // Without fresh statistics the planner expects one row and this fixture can exceed its time limit.
+    await pool.query("ANALYZE turns, chronicle_memories, chronicle_memory_chunks");
     await pool.query("UPDATE campaigns SET active_turn_number=$2 WHERE id=$1", [fixture.campaignId, turnCount]);
     const policy = storyMemoryPolicySchema.parse({ ...defaultStoryMemoryPolicy("r2"), excerptPolicy: "verified_spans_v1" });
     const storyMemoryPolicy = { policy, policyHash: storyMemoryPolicyHash(policy), contextProtocol: HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION,
@@ -1145,15 +1147,14 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       ...rankedRows("semantic", 2, "semantic", "scene", [targetAction, targetNarration, openThreadChunk, currentNarration]),
       ...rankedRows("semantic", 3, "semantic", "open_thread", [targetAction, targetNarration, openThreadChunk, currentNarration]),
       ...rankedRows("full_text", 0, "full_text", "action", [targetAction, targetNarration, currentNarration, openThreadChunk]),
-      ...rankedRows("full_text", 1, "full_text", "entity_expanded", [targetNarration, openThreadChunk, currentNarration]),
-      ...rankedRows("full_text", 2, "full_text", "scene", [currentNarration]),
-      ...rankedRows("full_text", 3, "full_text", "open_thread", [openThreadChunk]),
+      ...rankedRows("full_text", 1, "full_text", "entity_expanded", [targetNarration, currentNarration, openThreadChunk, targetAction]),
+      ...rankedRows("full_text", 2, "full_text", "scene", [currentNarration, openThreadChunk, targetNarration, targetAction]),
+      ...rankedRows("full_text", 3, "full_text", "open_thread", [openThreadChunk, currentNarration, targetNarration, targetAction]),
       ...rankedRows("entity", 0, "entity", "entity_expanded", [targetAction, targetNarration, currentNarration, openThreadChunk]),
       ...rankedRows("static", 0, "recency", "action", [currentNarration, openThreadChunk, targetAction, targetNarration]),
       ...rankedRows("static", 1, "chronology", "action", [targetAction, targetNarration, currentNarration, openThreadChunk]),
-      ...rankedRows("static", 2, "importance", "action", [currentNarration, openThreadChunk, targetAction, targetNarration]),
-      ...rankedRows("static", 3, "kind", "action", [openThreadChunk, currentNarration, targetAction, targetNarration]),
-      ...rankedRows("static", 4, "temporal", "action", [currentNarration, openThreadChunk, targetAction, targetNarration])
+      ...rankedRows("static", 2, "importance", "action", [openThreadChunk]),
+      ...rankedRows("static", 3, "kind", "action", [openThreadChunk])
     ]);
     expect(targetParents).toHaveLength(1);
     expect(targetParents[0]?.content).toMatch(/Player action:[\s\S]+Narration:/);
