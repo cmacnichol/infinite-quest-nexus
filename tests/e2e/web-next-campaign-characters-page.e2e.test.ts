@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { NON_STARTING_ACTIONS, ROLE_EDITS, campaignId, expectMoreActions, ids, openCard, routeCharactersApi, section, type Origin } from "./helpers/campaign-characters-fixture.js";
 import { captureViewport, setZoom, zoomContext } from "./helpers/native-zoom.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { nightlyWhen } from "../helpers/test-scope.js";
 
 /**
  * Phase 5's Characters journeys, run in web-next's story view (/app/story/{id}). The header's Characters button
@@ -269,7 +270,7 @@ for (const [theme, shadow] of [["light", "rgba(16, 20, 24, 0.18) 0px 12px 32px 0
   await expect(await openCharacters(page)).toHaveCSS("box-shadow", shadow);
 });
 
-for (const theme of ["light", "dark"] as const) for (const width of [1366, 390]) test(`cards, every origin's page and the lock notice fit at ${width}px in ${theme} theme`, async ({ page }) => {
+for (const theme of ["light", "dark"] as const) for (const width of [1366, 390]) test(`cards, every origin's page and the lock notice fit at ${width}px in ${theme} theme`, nightlyWhen(theme === "dark"), async ({ page }) => {
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   await page.setViewportSize({ width, height: 900 });
   const api = await fixture(page, { theme, turnControlStyle: "flexible_scene" });

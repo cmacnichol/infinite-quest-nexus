@@ -26,6 +26,7 @@ import { sha256 } from "../../packages/domain/src/text.js";
 import { CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { selectCastContext } from "../../packages/domain/src/campaign-cast-context.js";
 import type { StreamingIllustrationConfig } from "../../packages/application/src/illustration/types.js";
+import { withoutGeneratedIds } from "../helpers/generated-ids.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 const secret = "cast-generation-test-secret";
@@ -346,7 +347,7 @@ integration("campaign cast composed generation", () => {
       ]));
       expect(outgoing.input).toContain("A safe keeper");
       expect(outgoing.input).toContain("silver");
-      expect(outgoing.input).not.toMatch(/PRIVATE_REASONING_CANARY|PRIVATE_CREDENTIAL_CANARY|PRIVATE_EXTENSION_CANARY|PRIVATE_VISUAL_CANARY|1d20/);
+      expect(withoutGeneratedIds(outgoing.input)).not.toMatch(/PRIVATE_REASONING_CANARY|PRIVATE_CREDENTIAL_CANARY|PRIVATE_EXTENSION_CANARY|PRIVATE_VISUAL_CANARY|1d20/);
     }
     expect(outgoing.input).not.toContain("FOREIGN_CAST_SECRET");
     expect(outgoing.input).not.toContain("FOREIGN_CAST_PROFILE");

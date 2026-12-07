@@ -48,7 +48,7 @@ describe("deployment security configuration", () => {
     expect(dockerfile).not.toContain("corepack enable");
   });
 
-  it.each([".github/workflows/ci.yml", ".github/workflows/docs.yml"])("lets %s resolve pnpm from the package manifest", (path) => {
+  it.each([".github/workflows/test-suite.yml", ".github/workflows/docs.yml"])("lets %s resolve pnpm from the package manifest", (path) => {
     const workflow = readFileSync(path, "utf8");
     const installStep = workflow.match(/- name: Install pnpm\r?\n[\s\S]*?(?=\r?\n      - name:|$)/)?.[0];
     expect(installStep).toContain("uses: pnpm/action-setup@");

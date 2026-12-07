@@ -3,6 +3,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { generationJobSnapshotSchema, campaignSyncStatusSchema, activityEventSchema, activityPageSchema, ACTIVITY_DIAGNOSTIC_MESSAGES, providerListResponseSchema, type ActivityEvent } from "../../packages/contracts/src/index.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const nextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 const fixture = quietLeafApiPayloads();
@@ -105,7 +106,7 @@ for (const width of [1440, 390]) {
     await captureEvidence(page, { path: `test-results/review-assets/legacy-activity/error-details-${width}.png`, fullPage: false });
     await page.keyboard.press("Escape"); await expect(page.locator("#activityLogDialog")).not.toBeVisible(); expect(api.errors).toEqual([]); expect(api.writes).toEqual([]);
   });
-  test(`legacy activity ${width} cached delayed reconnect and image failure preserve accepted story`, async ({ page }) => {
+  test(`legacy activity ${width} cached delayed reconnect and image failure preserve accepted story`, phoneNightly(width), async ({ page }) => {
     const api = await install(page); await page.setViewportSize({ width, height: 844 }); await open(page);
     api.events([event(4, { kind: "generation.completed", status: "completed", severity: "success", diagnostic: null }), event(5, { source: "image", kind: "image.failed", jobId: campaignB, status: "failed", diagnostic: { code: "image_failed", message: ACTIVITY_DIAGNOSTIC_MESSAGES.image_failed } })]);
     await page.evaluate(async () => { await (window as any).__activity.returnToLatest(); });

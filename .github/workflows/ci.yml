@@ -40,175 +40,22 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  # Unit tests read some documentation files, so this job always runs.
-  static-unit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Reject story exports and sensitive data
-        run: pnpm check:data
-
-      - name: Type check
-        run: pnpm check
-
-      - name: Test unit suite
-        run: pnpm test:unit
-
-  integration:
+  tests:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
+    uses: ./.github/workflows/test-suite.yml
+    with:
+      code: ${{ needs.changes.outputs.code == 'true' }}
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
-
-      # The served-runtime integration test loads both built web clients.
-      - name: Build web clients
-        run: pnpm build:web:legacy && pnpm build:web:next
-
-      - name: Test PostgreSQL integration suite
-        run: pnpm test:integration --shard=${{ matrix.shard }}/4
-
-      - name: Upload integration timings
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: integration-timings-${{ matrix.shard }}
-          path: test-results/integration-timings.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  browser:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: Run browser tests
-        run: pnpm test:e2e --shard=${{ matrix.shard }}/4
-
-      - name: Upload failure traces
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: browser-traces-${{ matrix.shard }}
-          path: test-results/**/trace.zip
-          if-no-files-found: ignore
-          retention-days: 7
-
-  package:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build application
-        run: pnpm build
-
-      - name: Report web bundle budgets
-        run: pnpm check:web-bundle-budget
-
-      - name: Validate Compose configuration
-        run: POSTGRES_PASSWORD="$(openssl rand -hex 32)" docker compose config --quiet
-
-      - name: Validate Swarm configuration
-        run: docker stack config -c deploy/swarm/stack.yaml >/dev/null
-
-      - name: Build container image
-        run: docker build --tag infinitequest-nexus:ci .
-
-      - name: Verify container web artifacts
-        run: >-
-          docker run --rm --entrypoint sh infinitequest-nexus:ci -c
-          'test -f /app/apps/web/dist/index.html &&
-          test -f /app/apps/web-next/dist/index.html'
-
-  # The one check to require on main. Only a documentation-only pull request may skip jobs.
+  # The one check to require on main. A documentation-only pull request skips jobs inside the test suite.
   ci-passed:
-    needs: [changes, static-unit, integration, browser, package]
+    needs: [changes, tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require every job to pass
         env:
-          CODE: ${{ needs.changes.outputs.code }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
-          jq -e --arg code "$CODE" 'to_entries | all(
-            .value.result == "success" or
-            ($code == "false" and .value.result == "skipped" and (.key | IN("integration", "browser", "package")))
-          )' <<<"$RESULTS" >/dev/null
+          jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" >/dev/null
