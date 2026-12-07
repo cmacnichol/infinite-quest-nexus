@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}`;
 const screenshots = process.env.CAST_SCREENSHOT_ROOT;
@@ -198,7 +199,7 @@ for (const width of [1440, 390]) test(`AI character creation goes from concept t
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-for (const width of [1440, 390]) test(`Nexus reviews, stops and retries cast suggestions locally at ${width}px`, async ({ page }) => {
+for (const width of [1440, 390]) test(`Nexus reviews, stops and retries cast suggestions locally at ${width}px`, phoneNightly(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   let hasProvider = false, seedRequests = 0, release!: () => void;
   const expansions: string[] = [], writes: string[] = [];

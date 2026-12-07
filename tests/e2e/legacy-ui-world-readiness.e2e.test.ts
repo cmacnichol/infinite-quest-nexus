@@ -303,6 +303,7 @@ test("failed server readiness stays unknown rather than presenting success", asy
   await expect(page.locator("#worldAuthorPublishedReadiness")).toContainText("could not be checked");
   await expect(page.locator("#worldAuthorPublishedReadiness")).toContainText("not campaign-ready");
   await expect(page.locator("#worldAuthorPublishedReadiness")).not.toContainText("Campaign-ready");
+  await expect(page.locator("#createCampaignModalBtn")).toBeDisabled();
   await captureEvidence(page, { path: resolve(evidenceDirectory, "readiness-server-failure-not-ready.png") });
 });
 

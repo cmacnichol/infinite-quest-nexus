@@ -3,6 +3,7 @@ import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fix
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureEvidence } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 const screenshots = process.env.CAST_SCREENSHOT_ROOT ?? join(tmpdir(), "nexus-character-workspace-evidence");
 const base = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 test("browser Back keeps the parent world open while deciding a dirty child, then Apply and Save persist", async ({ page }, info) => {
@@ -174,7 +175,7 @@ test("world creation starts quick and continues incomplete without writes", asyn
   await expect(page.locator("#playableCharacterRoster")).not.toContainText("Incomplete traveler");
 });
 
-for (const width of [1280, 390]) test(`world Apply stays local and failed parent Save retains retry values at ${width}px`, async ({ page }) => {
+for (const width of [1280, 390]) test(`world Apply stays local and failed parent Save retains retry values at ${width}px`, phoneNightly(width), async ({ page }) => {
   const posts: any[] = [];
   await page.setViewportSize({ width, height: 900 });
   await page.route("**/api/v1/**", async route => {

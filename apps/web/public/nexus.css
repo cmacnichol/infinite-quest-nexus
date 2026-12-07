@@ -386,7 +386,7 @@ textarea { resize: vertical; }
 .asset-library-item img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; background: #090c13; }
 .asset-library-item span { font-size: .76rem; color: var(--muted); }
 .inline-action { margin-left: 12px; padding: 6px 10px; }
-.hidden { display: none; }
+.hidden { display: none !important; }
 .muted { color: var(--muted); }
 code { color: var(--gold); }
 

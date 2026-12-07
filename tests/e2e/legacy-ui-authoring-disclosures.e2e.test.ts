@@ -293,12 +293,18 @@ test("character organization busy state freezes disclosure navigation and restor
   await worldSection(page, "Notes");
   await page.locator("#organizeCharacterProfile").click();
   await requestStarted;
+  await expect(page.locator("#organizeCharacterProfileProgress")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(2, 2);
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
+  await expect(page.locator("#discardChangesDialog")).toBeHidden();
   await expect(mechanicsSummary).toHaveAttribute("aria-disabled", "true");
   await expect(mechanicsSummary).toHaveAttribute("tabindex", "-1");
   await mechanicsSummary.evaluate((element: HTMLElement) => element.click());
   await expect(page.locator("#characterMechanics")).toHaveJSProperty("open", true);
   release();
   await expect(page.locator("#characterStatus")).toContainText("Synthetic organization failure.");
+  await expect(page.locator("#organizeCharacterProfileProgress")).toBeHidden();
   await expect(page.locator("#characterRole")).toHaveValue("Synthetic guide");
   await expect(mechanicsSummary).toHaveAttribute("aria-disabled", "false");
   await expect(mechanicsSummary).toHaveAttribute("tabindex", "0");
@@ -403,7 +409,7 @@ test("campaign Organize review survives generation lock and profile conflict", a
 
 for (const operation of ["Generate", "Organize"] as const) for (const succeeds of [true, false]) test(`detailed ${operation} ${succeeds ? "success" : "failure"} retains editing and retry`, async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 0, worldCount: 1, campaignCount: 0 });
-  await installLegacyUiFixture(page, fixture);
+  const { writes } = await installLegacyUiFixture(page, fixture);
   let requests = 0;
   const path = operation === "Generate" ? "**/api/v1/worlds/playable-characters/generate-preview" : "**/api/v1/worlds/*/draft/playable-characters/organize";
   await page.route(path, route => {
@@ -437,6 +443,9 @@ for (const operation of ["Generate", "Organize"] as const) for (const succeeds o
   };
   await invoke(); await finishReview();
   await worldSection(page, "Identity");
+  await expect(page.locator("#characterRole")).toHaveValue(operation === "Generate" && succeeds ? "Generated guide" : "Supplied guide facts");
+  // AI results stay in the form until the author applies them.
+  expect(writes).toEqual([]);
   await expect(page.locator("#characterName")).toBeEnabled();
   await page.locator("#characterName").fill("Authored after AI");
   await expect(page.locator("#characterRole")).toBeEnabled();

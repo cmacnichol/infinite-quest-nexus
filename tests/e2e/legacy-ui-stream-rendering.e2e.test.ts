@@ -386,6 +386,7 @@ test("rapid cumulative snapshots batch narration DOM writes to one scheduled ren
   const initialNarration = "Synthetic opening.";
   await emitSnapshot(page, streamSnapshot(harness, initialNarration));
   await expect(page.locator(".streaming-narration")).toContainText(initialNarration);
+  await expect(page.locator("#generationProgress .turn-progress-head strong")).toHaveText("Writing scene");
   const snapshots = Array.from({ length: 100 }, (_, index) => streamSnapshot(
     harness,
     [initialNarration, ...Array.from({ length: index + 1 }, (_, sentence) => `Synthetic sentence ${sentence + 1}.`)].join(" ")

@@ -7,6 +7,7 @@ import {
 } from "../../packages/contracts/src/index.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const webNextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -364,7 +365,7 @@ test("web-next shows a panel update that arrived during a press released elsewhe
 
 for (const surface of ["legacy", "web-next"] as const) {
   for (const width of [1440, 390]) {
-    test(`${surface} ${width} continues retry after duplicate review updates without reloading`, async ({ page }, testInfo) => {
+    test(`${surface} ${width} continues retry after duplicate review updates without reloading`, phoneNightly(width), async ({ page }, testInfo) => {
       const api = await installReviewApi(page, true, false, false, { liveStream: true });
       await installStagedReviewStream(page, api);
       await page.setViewportSize({ width, height: 900 });
@@ -847,7 +848,7 @@ for (const surface of ["legacy", "web-next"] as const) {
 
 for (const surface of ["legacy", "web-next"] as const) {
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
-  test(`${surface} ${viewport.width}x${viewport.height} repairs malformed fact formatting from a freshly fetched review without replacing narration`, async ({ page }) => {
+  test(`${surface} ${viewport.width}x${viewport.height} repairs malformed fact formatting from a freshly fetched review without replacing narration`, phoneNightly(viewport.width), async ({ page }) => {
     const api = await installReviewApi(page, false, false, true, { formatRepair: true, decisionDelayMs: 400 });
     await page.setViewportSize(viewport);
     await openReview(page, surface, api.fixture.campaignId);
@@ -872,7 +873,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(api.writePaths).toEqual([`POST /api/v1/generation-jobs/${jobId}/review-decision`]);
   });
 
-  test(`${surface} ${viewport.width}x${viewport.height} refreshes a stale repair revision without resubmitting it`, async ({ page }) => {
+  test(`${surface} ${viewport.width}x${viewport.height} refreshes a stale repair revision without resubmitting it`, phoneNightly(viewport.width), async ({ page }) => {
     const api = await installReviewApi(page, false, false, false, { formatRepair: true, decisionConflict: true });
     await page.setViewportSize(viewport);
     await openReview(page, surface, api.fixture.campaignId);
@@ -884,7 +885,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(api.decisions).toEqual([{ reviewId, revision: 1, decision: "repair_format", repairPlanHash: "a".repeat(64) }]);
   });
 
-  test(`${surface} ${viewport.width}x${viewport.height} reconciles a lost repair decision response on reload without a second post`, async ({ page }) => {
+  test(`${surface} ${viewport.width}x${viewport.height} reconciles a lost repair decision response on reload without a second post`, phoneNightly(viewport.width), async ({ page }) => {
     const api = await installReviewApi(page, false, false, false, { formatRepair: true, decisionNetworkLost: true });
     await page.setViewportSize(viewport);
     await openReview(page, surface, api.fixture.campaignId);
@@ -897,7 +898,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(api.decisions).toHaveLength(1);
   });
 
-  test(`${surface} ${viewport.width}x${viewport.height} makes a future review version inert`, async ({ page }) => {
+  test(`${surface} ${viewport.width}x${viewport.height} makes a future review version inert`, phoneNightly(viewport.width), async ({ page }) => {
     const api = await installReviewApi(page, false, false, false, { futureReview: true });
     await page.setViewportSize(viewport);
     await openReview(page, surface, api.fixture.campaignId);
@@ -912,7 +913,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(api.writePaths).toEqual([]);
   });
 
-  test(`${surface} ${viewport.width}x${viewport.height} hides repair and Keep for an ineligible format review`, async ({ page }) => {
+  test(`${surface} ${viewport.width}x${viewport.height} hides repair and Keep for an ineligible format review`, phoneNightly(viewport.width), async ({ page }) => {
     const api = await installReviewApi(page, false, false, false, { ineligibleFormatRepair: true });
     await page.setViewportSize(viewport);
     await openReview(page, surface, api.fixture.campaignId);
@@ -923,7 +924,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(api.decisions).toEqual([]);
   });
 
-  test(`${surface} ${viewport.width}x${viewport.height} keeps full Retry as a distinct replacement decision`, async ({ page }) => {
+  test(`${surface} ${viewport.width}x${viewport.height} keeps full Retry as a distinct replacement decision`, phoneNightly(viewport.width), async ({ page }) => {
     const api = await installReviewApi(page, false, false, false, { formatRepair: true });
     await page.setViewportSize(viewport);
     await openReview(page, surface, api.fixture.campaignId);
@@ -934,7 +935,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     await captureRepairScenario(page, surface, "full-retry", viewport.width);
   });
 
-  test(`${surface} ${viewport.width}x${viewport.height} preserves narration through a repair before the ordinary continuity follow-up`, async ({ page }) => {
+  test(`${surface} ${viewport.width}x${viewport.height} preserves narration through a repair before the ordinary continuity follow-up`, phoneNightly(viewport.width), async ({ page }) => {
     const api = await installReviewApi(page, false, false, false, { formatRepair: true, afterRepairContinuity: true });
     await page.setViewportSize(viewport);
     await openReview(page, surface, api.fixture.campaignId);
@@ -949,7 +950,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     await captureRepairScenario(page, surface, "continuity-rejection", viewport.width);
   });
 
-  test(`${surface} ${viewport.width}x${viewport.height} never turns a revoked Keep capability into a replacement Retry`, async ({ page }) => {
+  test(`${surface} ${viewport.width}x${viewport.height} never turns a revoked Keep capability into a replacement Retry`, phoneNightly(viewport.width), async ({ page }) => {
     const api = await installReviewApi(page, true, false, false, { revokeKeepInCurrentDetail: true });
     await page.setViewportSize(viewport);
     await openReview(page, surface, api.fixture.campaignId);

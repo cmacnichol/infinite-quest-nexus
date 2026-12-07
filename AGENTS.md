@@ -84,6 +84,8 @@ Favor pure domain functions for state transitions, prompt assembly, retrieval ra
 
 Every code change must include a review of the tests associated with each changed file. Update or add those tests whenever behavior, contracts, fixtures, or expectations change; do not consider the change complete until the related tests reflect it.
 
+Extend or replace a related test before adding a test file. Add a phone-width copy of a browser test only when the layout could break at that width.
+
 Select tests for the affected behavior using the [test matrix](docs/workflows/testing.md): generation and retrieval changes require integrity and isolation coverage; illustration changes require independent-failure and retry coverage; ownership changes require identity and authorization coverage. Add OIDC linking tests when implementing that feature.
 
 For visible UI changes, verify affected interactions in a rendered browser and include screenshots. Report checks as passed, failed, or skipped, with reasons for skips; distinguish unit evidence from real PostgreSQL, browser, and live-provider verification. For documentation-only changes, check links and the diff; application tests are needed only if executable behavior changes.

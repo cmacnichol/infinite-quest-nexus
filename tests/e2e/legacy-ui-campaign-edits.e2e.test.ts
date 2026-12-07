@@ -238,6 +238,22 @@ test("automatic Story Memory saves remain separate from dirty campaign metadata"
   expect(apiLog.some((entry) => entry.method === "PATCH")).toBe(false);
 });
 
+test("browser Back keeps the campaign page and its edits when Stay is chosen", async ({ page }) => {
+  await openWorkspace(page);
+  await page.locator("#navDashboard").click();
+  await expect(page).toHaveURL(/#dashboard$/u);
+  await page.locator("#navSetup").click();
+  await page.locator("#navCampaigns").click();
+  const campaignLoad = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/campaigns/campaign-a/state");
+  await page.locator('#campaignList [data-campaign-id="campaign-a"]').click();
+  await campaignLoad;
+  await page.locator("#campaignTitle").fill("Keep Alpha title");
+  await page.evaluate(() => window.history.back());
+  await page.locator('#discardChangesDialog button[value="keep"]').click();
+  await expect(page).toHaveURL(/#campaigns/u);
+  await expect(page.locator("#campaignTitle")).toHaveValue("Keep Alpha title");
+});
+
 test("link navigation offers Save, Discard, and Stay before leaving the campaign workspace", async ({ page }) => {
   await openWorkspace(page);
   await page.locator("#campaignTitle").fill("Keep Alpha title");

@@ -19,6 +19,7 @@ import { getCampaignCharacterProfile, getCampaignRuntimeState, importLegacyStory
 import { runGenerationJob } from "../helpers/generation-worker-harness.js";
 import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
 import { deriveStoryContinuityRunFromExecutorCapture, evaluateStoryContinuity, parseContinuityCorpus, type StoryContinuityEvidence } from "../../scripts/lib/story-continuity-evaluator.js";
+import { fullScope } from "../helpers/test-scope.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -274,7 +275,10 @@ integration("executor-backed continuity evidence", () => {
     const runs = [] as ReturnType<typeof deriveStoryContinuityRunFromExecutorCapture>[];
     const scenarios = [] as { id: string; corpusScenarioId: string; trajectory: "teacher_forced" | "rollout"; sourceEvidence: StoryContinuityEvidence[] }[];
     const privateCaptures: unknown[] = [];
-    for (const seed of corpus.preregistration.seeds) for (const outputMode of ["baseline", "observe", "repaired"] as const) {
+    // A seed only labels its runs, so one is enough for pull requests. The evaluation command and nightly run use all of them.
+    const seeds = fullScope ? corpus.preregistration.seeds : corpus.preregistration.seeds.slice(0, 1);
+    const expectedRuns = seeds.length * 3 * corpus.scenarios.length;
+    for (const seed of seeds) for (const outputMode of ["baseline", "observe", "repaired"] as const) {
       for (const [index, scenario] of corpus.scenarios.entries()) {
         const paired = { ...scenario, id: `${scenario.id}:${seed}:${outputMode}` };
         const candidate = corpus.candidates.find((item) => item.scenarioId === scenario.id)!;
@@ -282,15 +286,15 @@ integration("executor-backed continuity evidence", () => {
         runs.push(result.run); scenarios.push({ id: paired.id, corpusScenarioId: scenario.id, trajectory: scenario.trajectory, sourceEvidence: [result.evidence] }); privateCaptures.push(result.privateCapture);
       }
     }
-    const report = evaluateStoryContinuity({ corpusVersion: corpus.version, scenarios, runs, preregistration: corpus.preregistration });
+    const report = evaluateStoryContinuity({ corpusVersion: corpus.version, scenarios, runs, preregistration: { ...corpus.preregistration, seeds } });
     expect(report).not.toHaveProperty("layers");
     expect(report.strata).toEqual(expect.arrayContaining([
       expect.objectContaining({ trajectory: "teacher_forced", outputMode: "baseline" }),
       expect.objectContaining({ trajectory: "rollout", outputMode: "baseline" })
     ]));
-    expect(report.preregistration.sampleCount).toBe(120);
+    expect(report.preregistration.sampleCount).toBe(expectedRuns);
     expect(report.preregistration.scenarioCount).toBe(20);
-    expect(report.strata.reduce((total, stratum) => total + stratum.layers.sourceAvailable.denominator, 0)).toBe(120);
+    expect(report.strata.reduce((total, stratum) => total + stratum.layers.sourceAvailable.denominator, 0)).toBe(expectedRuns);
     expect(report.strata).toHaveLength(6);
     for (const trajectory of ["teacher_forced", "rollout"]) {
       const pair = report.strata.filter((stratum) => stratum.trajectory === trajectory && stratum.outputMode !== "repaired");
@@ -312,5 +316,5 @@ integration("executor-backed continuity evidence", () => {
       await mkdir(dirname(artifactPath), { recursive: true });
       await writeFile(artifactPath, `${JSON.stringify({ version: "story-continuity-private-artifact-v1", report, captures: privateCaptures })}\n`, { encoding: "utf8", flag: "wx" });
     }
-  }, 360_000); // 120 sequential histories each execute an accepted turn and a replay.
+  }, 360_000); // Up to 120 sequential histories each execute an accepted turn and a replay.
 });
