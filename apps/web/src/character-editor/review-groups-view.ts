@@ -4,8 +4,10 @@ import type { CastCharacter } from "@infinite-quest/contracts";
 
 /** What a write left behind. `next` is the review item to focus once the list is read again; null is the list heading. */
 export type ReviewOutcome = { message: string; undo: ReviewUndo | null; fence: ReviewFence; next: string | null };
+/** What the user chose on the cards and has not saved. The caller keeps it, so a list that is read again shows it. */
+export type ReviewChoices = Map<string, { kind: ReviewAnswer["kind"] | null; targetId: string }>;
 export type ReviewGroupsOptions = {
-  groups: ReviewGroup[]; people: CastCharacter[]; editing: boolean; context: ReviewAnswerContext; fence: ReviewFence;
+  groups: ReviewGroup[]; people: CastCharacter[]; editing: boolean; context: ReviewAnswerContext; fence: ReviewFence; choices: ReviewChoices;
   source(candidate: ReviewCandidate, quote: string): HTMLElement;
   /** Opens the create form; nothing has been written. */
   onCreate(group: ReviewGroup): void;
@@ -17,6 +19,8 @@ export type ReviewGroupsOptions = {
 const QUOTES_SHOWN = 3;
 export const RULE_MAY_BE_SAVED = "A phrase may have been added to the campaign's \"Not characters\" list.";
 const sentences = (...parts: (string | null | false | undefined)[]) => parts.filter(Boolean).join(" ");
+/** A choice belongs to the suggestion and the passages it was made for. With others the key differs, and the choice is not used. */
+const choiceKey = ({ suggested, targetIds, items }: ReviewGroup) => JSON.stringify([suggested, targetIds, items.map(({ id, source }) => [id, source.turnId, source.narrationRevision, source.sourceHash])]);
 const quoted = (group: ReviewGroup) => group.names.map(name => `“${name}”`).join(", ");
 export const isReviewConflict = (error: unknown) => (error as { statusCode?: number } | null)?.statusCode === 409;
 export const isGenerationConflict = (error: unknown) => (error as { domainCode?: string | null } | null)?.domainCode === "cast_generation_active";
@@ -38,9 +42,9 @@ export function reviewAnswerMessage(group: ReviewGroup, answer: ReviewAnswer, re
   return sentences(!result.refused ? `Saved ${quoted(group)} as ${characterName}.` : saved > 0 && `Saved ${saved} of ${total} passages as ${characterName}.`, result.note);
 }
 
-/** Needs attention: one card per group, each settled by one answer, and one button that accepts every suggestion. */
+/** Needs attention: one card per group, each settled by one answer, and one button that accepts every suggestion its card still shows. */
 export function renderReviewGroups(host: HTMLElement, options: ReviewGroupsOptions): { focus(candidateId: string): boolean; dispose(): void } {
-  const doc = host.ownerDocument, { groups, people, fence } = options;
+  const doc = host.ownerDocument, { groups, people, fence, choices } = options;
   const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") => { const result = doc.createElement(tag); result.textContent = text; if (className) result.className = className; return result; };
   const button = (text: string, action: () => void, disabled = false) => { const result = node("button", text); result.type = "button"; result.disabled = disabled; result.addEventListener("click", action); return result; };
   const labels = characterChoiceLabels(people), byName = [...people].sort((a, b) => a.name.localeCompare(b.name));
@@ -48,6 +52,9 @@ export function renderReviewGroups(host: HTMLElement, options: ReviewGroupsOptio
   const context: ReviewAnswerContext = { ...options.context, canWrite: async () => !disposed && await options.context.canWrite() && !disposed };
   const status = node("p"); status.setAttribute("role", "status");
   const root = node("div", "", "review-groups"), headings: HTMLElement[] = [];
+  /** Groups whose card shows something else than its suggestion. Accept all leaves them. */
+  const changed = new Set<ReviewGroup>();
+  const unchanged = () => groups.filter(group => group.suggested && !changed.has(group));
 
   async function run(progress: string, work: () => Promise<ReviewOutcome>) {
     if (busy || disposed || !options.editing) return;
@@ -70,13 +77,17 @@ export function renderReviewGroups(host: HTMLElement, options: ReviewGroupsOptio
     }
   }
   async function saveAll(): Promise<ReviewOutcome> {
+    const accepting = unchanged();
     let finished = 0;
-    const result = await acceptAllSuggestions(context, groups, fence, (done, total) => { finished = done; if (!disposed) status.textContent = `Saving ${Math.min(done + 1, total)} of ${total}…`; });
+    const result = await acceptAllSuggestions(context, accepting, fence, (done, total) => { finished = done; if (!disposed) status.textContent = `Saving ${Math.min(done + 1, total)} of ${total}…`; });
     const { accepted, total, error, stopped, notes } = result, unfinished = stopped || error !== null;
     const reason = !unfinished ? null : stopped || isGenerationConflict(error) ? GENERATION_LOCK_REASON
       : isReviewConflict(error) ? "The story or characters changed, so the rest are still here." : "The rest could not be saved and are still here.";
-    const ruleMayBeSaved = unfinished && groups.filter(group => group.suggested)[finished]?.suggested?.kind === "not_a_character";
-    return { message: sentences(accepted < total ? `Saved ${accepted} of ${total} groups.` : total === 1 ? "Saved 1 group." : `Saved all ${total} groups.`, reason, ruleMayBeSaved && RULE_MAY_BE_SAVED, ...notes),
+    const ruleMayBeSaved = unfinished && accepting[finished]?.suggested?.kind === "not_a_character";
+    // Only a finished run knows what is left.
+    const left = changed.size && !unfinished ? groups.length - accepted : 0;
+    return { message: sentences(accepted < total ? `Saved ${accepted} of ${total} groups.` : total === 1 ? "Saved 1 group." : changed.size ? `Saved ${total} groups.` : `Saved all ${total} groups.`,
+      reason, ruleMayBeSaved && RULE_MAY_BE_SAVED, ...notes, left > 0 && (left === 1 ? "1 group is left to answer." : `${left} groups are left to answer.`)),
       undo: null, fence: result.fence, next: null };
   }
 
@@ -99,12 +110,14 @@ export function renderReviewGroups(host: HTMLElement, options: ReviewGroupsOptio
     const dismissable = options.editing && group.items.every(candidate => candidate.source.sourceHash);
     const likely = group.targetIds.flatMap(id => people.find(person => person.id === id) ?? []);
     let kind = group.suggested?.kind ?? null, targetId = group.suggested?.kind === "same_as" ? group.suggested.characterId : likely[0]?.id ?? "";
+    const initial = kind, key = choiceKey(group), kept = choices.get(key);
+    if (kept && (!kept.targetId || people.some(person => person.id === kept.targetId))) ({ kind, targetId } = kept);
     const answers = node("fieldset"); answers.append(node("legend", "Who is this?"));
     const radios = new Map<ReviewAnswer["kind"], HTMLInputElement>();
     function choice(value: ReviewAnswer["kind"], text: string, enabled: boolean) {
       const label = node("label", "", "cast-choice"), input = node("input"), caption = node("span", text);
       input.type = "radio"; input.name = `review-answer-${index}`; input.value = value; input.disabled = !enabled;
-      input.addEventListener("change", () => { kind = value; show(); });
+      input.addEventListener("change", () => { kind = value; choose(); });
       radios.set(value, input); label.append(input, caption); answers.append(label); return caption;
     }
     const sameAs = choice("same_as", "", options.editing && people.length > 0);
@@ -112,7 +125,7 @@ export function renderReviewGroups(host: HTMLElement, options: ReviewGroupsOptio
     const option = (value: string, text: string) => { const entry = node("option", text); entry.value = value; entry.selected = value === targetId; select.append(entry); };
     if (!targetId) option("", "Choose a character");
     for (const person of [...likely, ...byName.filter(person => !likely.includes(person))]) option(person.id, labels.get(person.id)!);
-    select.addEventListener("change", () => { targetId = select.value; if (targetId) kind = "same_as"; show(); });
+    select.addEventListener("change", () => { targetId = select.value; if (targetId) kind = "same_as"; choose(); });
     answers.append(select, preview);
     choice("new_character", "New character", options.editing); choice("not_a_character", "Not a character", dismissable);
     const accept = button("Accept", () => {
@@ -121,12 +134,14 @@ export function renderReviewGroups(host: HTMLElement, options: ReviewGroupsOptio
       if (answer) void run("Saving…", () => save(group, answer));
     });
     accept.className = "primary";
+    function choose() { choices.set(key, { kind, targetId }); show(); showAcceptAll(); }
     function show() {
       const target = people.find(person => person.id === targetId), role = target?.profile["story.role"];
       sameAs.textContent = target ? `Same as ${target.name}` : "Same as…";
       preview.replaceChildren(...(target ? [...(role ? [node("p", `Role: ${role}`)] : []), node("p", `Last observed turn ${target.lastObservedTurn}`)] : []));
       for (const [value, input] of radios) input.checked = value === kind;
       accept.disabled = !options.editing || !kind || radios.get(kind)!.disabled || kind === "same_as" && !target;
+      if (kind !== initial || group.suggested?.kind === "same_as" && targetId !== group.suggested.characterId) changed.add(group); else changed.delete(group);
     }
     show();
     const actions = node("div", "", "review-group-actions");
@@ -135,14 +150,15 @@ export function renderReviewGroups(host: HTMLElement, options: ReviewGroupsOptio
     return card;
   }
 
-  const suggested = groups.filter(group => group.suggested);
-  if (suggested.length) {
-    const count = (kind: ReviewAnswer["kind"], text: string) => { const total = suggested.filter(group => group.suggested!.kind === kind).length; return total ? [`${total} ${text}`] : []; };
-    const all = node("div", "", "review-accept-all"), accept = button(`Accept all suggestions (${suggested.length})`, () => { void run("Saving…", saveAll); }, !options.editing);
-    accept.className = "primary";
-    all.append(accept, node("span", [...count("same_as", "same as"), ...count("new_character", "new"), ...count("not_a_character", "not a character")].join(" · "))); root.append(all);
+  const acceptAll = button("", () => { void run("Saving…", saveAll); }), summary = node("span"); acceptAll.className = "primary";
+  function showAcceptAll() {
+    const accepting = unchanged();
+    const count = (kind: ReviewAnswer["kind"], text: string) => { const total = accepting.filter(group => group.suggested!.kind === kind).length; return total ? [`${total} ${text}`] : []; };
+    acceptAll.textContent = `Accept all suggestions (${accepting.length})`; acceptAll.disabled = !options.editing || !accepting.length;
+    summary.textContent = [...count("same_as", "same as"), ...count("new_character", "new"), ...count("not_a_character", "not a character")].join(" · ");
   }
-  root.append(status, ...groups.map(renderGroup)); host.replaceChildren(root);
+  if (groups.some(group => group.suggested)) { const all = node("div", "", "review-accept-all"); all.append(acceptAll, summary); root.append(all); }
+  root.append(status, ...groups.map(renderGroup)); showAcceptAll(); host.replaceChildren(root);
   return {
     /** Focuses the group that holds this item; false when it is gone. */
     focus(candidateId) {

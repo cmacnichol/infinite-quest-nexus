@@ -1274,6 +1274,20 @@ describe("needs attention", () => {
     view.panel.requestClose();
   });
 
+  it("Accept all keeps a changed card as the user left it, until the panel is closed", async () => {
+    const server = reviewServer([identity("Sera", same(SERA)), identity("Mara", same(MARA))]), view = await attention(server);
+    const choice = (kind: string) => view.group("Mara").querySelector<HTMLInputElement>(`input[value="${kind}"]`)!;
+    choice("not_a_character").dispatchEvent(new view.window.Event("change"));
+    view.click("Accept all suggestions (1)"); await vi.waitFor(() => expect(view.status()).toBe("Saved 1 group. 1 group is left to answer."));
+    await vi.waitFor(() => expect(view.cards()).toHaveLength(1));
+    expect(choice("not_a_character").checked).toBe(true); expect(view.find("Accept all suggestions (0)")?.disabled).toBe(true);
+    expect(server.resolveCandidate).toHaveBeenCalledTimes(1); expect(server.reviewDecision).not.toHaveBeenCalled(); expect(server.rules).toEqual([]);
+    view.panel.requestClose(); await view.panel.open();
+    view.buttons().find(entry => entry.textContent?.startsWith("Needs attention"))!.click(); await vi.waitFor(() => expect(view.cards()).toHaveLength(1));
+    expect(choice("same_as").checked).toBe(true); expect(view.find("Accept all suggestions (1)")?.disabled).toBe(false);
+    view.panel.requestClose();
+  });
+
   it("New character opens a form with the story's details; the new page leads back to review", async () => {
     const server = reviewServer([identity("Orla", fresh, [{ field: "story.role", value: "gatekeeper", mode: "fact", quote: "Orla keeps the gate." }])]), view = await attention(server);
     view.answer("Orla", "Accept");

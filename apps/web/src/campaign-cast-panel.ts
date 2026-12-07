@@ -10,7 +10,7 @@ import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
 import { CHARACTER_MATCHING_UPGRADE_NOTICE, EDITING_OFF_REASON, castNarratorNotice, characterMatchingLabel, matchingSettingView, trackingSettingView, presetFields, SUPPORTING_FIELDS } from "@infinite-quest/client-core";
 import { renderCastReview } from "./cast-review-queue.js";
 import { createReviewSource } from "./character-review-source.js";
-import { isGenerationConflict, isReviewConflict, renderReviewGroups, type ReviewOutcome } from "./character-editor/review-groups-view.js";
+import { isGenerationConflict, isReviewConflict, renderReviewGroups, type ReviewChoices, type ReviewOutcome } from "./character-editor/review-groups-view.js";
 import { matchUndoMessage, renderMatchFeed } from "./character-editor/match-feed-view.js";
 import { renderReviewCreateForm } from "./character-editor/review-create-form.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
@@ -90,6 +90,8 @@ export function createLegacyCastPanel(options: {
   let rosterView: ReturnType<typeof renderCastRoster> | null = null;
   let page: CharacterPageHandle | null = null;
   let reviewGroups: ReturnType<typeof renderReviewGroups> | null = null;
+  /** Unsaved choices in Needs attention, kept until the panel opens again. */
+  let reviewChoices: ReviewChoices = new Map();
   /** The open form, when leaving it can lose what the user typed. */
   let form: UnsavedView & { dispose(): void } | null = null;
   /** The one place that knows what is unsaved; leaving asks it first. */
@@ -302,7 +304,7 @@ export function createLegacyCastPanel(options: {
         questions.textContent = `Identity questions (${matches.counts?.identities ?? matches.candidates.length})`;
         withheld.textContent = `Withheld details (${matches.counts?.details ?? pending.candidates.reduce((sum, candidate) => sum + (candidate.details?.length ?? 0), 0)})`;
         identities.replaceChildren(); details.replaceChildren();
-        if (groups.length) reviewGroups = renderReviewGroups(identities, { groups, people, editing: enabled && !locked(), context: answers, fence,
+        if (groups.length) reviewGroups = renderReviewGroups(identities, { groups, people, editing: enabled && !locked(), context: answers, fence, choices: reviewChoices,
           source: (candidate, quote) => createReviewSource(document, campaign, candidate.source, quote, options.api.sourceTurn, live, turn => requestNavigation(() => { closePanel(); void options.navigateToTurn(turn); })),
           onCreate: group => openCreateForm(group, fence), onOneAtATime: group => loadReview(`identity:${group.items[0]!.id}`),
           onChanged: next => { void loadAttention(next); } });
@@ -1033,7 +1035,7 @@ export function createLegacyCastPanel(options: {
     const opening = ++openings;
     const characterId = typeof target === "string" ? target : null;
     const focusTarget = typeof target === "string" ? opener : target;
-    campaign = id; query = ""; filter = "all"; startingOnlyMode = false; returnFocus = focusTarget ?? document.activeElement as HTMLElement | null;
+    campaign = id; query = ""; filter = "all"; startingOnlyMode = false; reviewChoices = new Map(); returnFocus = focusTarget ?? document.activeElement as HTMLElement | null;
     const answer = matchingAnswers.get(id); if (answer && !answer.saving) answer.problem = "";
     shell("Characters"); dialog.showModal();
     clearInterval(lockPoll); if (!options.campaignPage && options.checkLock) lockPoll = setInterval(() => { void pollLock(); }, 2000);

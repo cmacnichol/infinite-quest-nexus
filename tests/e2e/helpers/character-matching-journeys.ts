@@ -134,6 +134,26 @@ export function characterMatchingJourneys(host: MatchingHost) {
     expect(errors).toEqual([]);
   });
 
+  test(`${host.name}: Accept all suggestions leaves a card whose answer was changed`, async ({ page }) => {
+    const { dialog, sent, campaign, errors } = await start(page);
+    await openReview(dialog, 5);
+    const mara = group(dialog, "Mara"), other = mara.getByRole("radio", { name: "Not a character", exact: true });
+    await other.check();
+    await expect(dialog.locator(".review-accept-all")).toContainText("1 new · 1 not a character");
+    await button(dialog, "Accept all suggestions (2)").click();
+    await expect(status(dialog, "Saved 2 groups. 2 groups are left to answer.")).toBeVisible();
+    await expect(questions(dialog, 3)).toBeVisible();
+    await expect(dialog.locator(".review-group h4")).toHaveText(["Mara", "Vane"]);
+    // Nothing was written for Mara, and the card still shows what was chosen.
+    expect(sent()).toEqual(["POST /cast/candidates/*/resolve create", "POST /cast/non-character-rules the crowd", "POST /cast/candidates/*/review-decisions dismiss_identity"]);
+    expect(campaign.nonCharacterRules).toEqual(["the crowd"]);
+    await expect(other).toBeChecked();
+    await expect(button(dialog, "Accept all suggestions (0)")).toBeDisabled();
+    await mara.getByRole("radio", { name: "Same as Mara", exact: true }).check();
+    await expect(button(dialog, "Accept all suggestions (1)")).toBeEnabled();
+    expect(errors).toEqual([]);
+  });
+
   test(`${host.name}: New character with a changed name opens its page and goes back to the review`, async ({ page }) => {
     const { dialog, sent, errors } = await start(page);
     await openReview(dialog, 5);

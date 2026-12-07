@@ -4,7 +4,7 @@ import type { CastCharacter } from "../../packages/contracts/src/campaign-cast.j
 import { NexusApiError } from "../../packages/client-core/src/errors.js";
 import { groupReviewIdentities, type ReviewCandidate } from "../../packages/client-web/src/cast-review-groups.js";
 import type { ReviewAnswerApi, ReviewFence } from "../../packages/client-web/src/cast-review-answers.js";
-import { renderReviewGroups, type ReviewOutcome } from "../../apps/web/src/character-editor/review-groups-view.js";
+import { renderReviewGroups, type ReviewChoices, type ReviewOutcome } from "../../apps/web/src/character-editor/review-groups-view.js";
 import { renderReviewCreateForm } from "../../apps/web/src/character-editor/review-create-form.js";
 
 const LOCK = "Finish or resolve the current generation before editing characters.";
@@ -25,7 +25,7 @@ function item(name: string, answer: Answer = null, extra: { turn?: number; targe
     source: { turnId: uuid(10_000 + turn), turnNumber: turn, narrationRevision: 0, sourceHash: "a".repeat(64) } } as ReviewCandidate;
 }
 
-function mount(candidates: ReviewCandidate[], options: { editing?: boolean; canWrite?: () => Promise<boolean>; api?: Partial<ReviewAnswerApi>; people?: CastCharacter[] } = {}) {
+function mount(candidates: ReviewCandidate[], options: { editing?: boolean; canWrite?: () => Promise<boolean>; api?: Partial<ReviewAnswerApi>; people?: CastCharacter[]; choices?: ReviewChoices } = {}) {
   const { document, window } = parseHTML("<html><body><div></div></body></html>"), host = document.querySelector("div")!;
   const focused: Element[] = [];
   window.HTMLElement.prototype.focus = function () { focused.push(this); };
@@ -38,7 +38,7 @@ function mount(candidates: ReviewCandidate[], options: { editing?: boolean; canW
   };
   const cast = options.people ?? people, groups = groupReviewIdentities(candidates, new Set(cast.map(entry => entry.id)));
   const changed: ReviewOutcome[] = [], onCreate = vi.fn(), onOneAtATime = vi.fn();
-  const handle = renderReviewGroups(host, { groups, people: cast, editing: options.editing ?? true, fence, onCreate, onOneAtATime,
+  const handle = renderReviewGroups(host, { groups, people: cast, editing: options.editing ?? true, fence, choices: options.choices ?? new Map(), onCreate, onOneAtATime,
     context: { api: api as unknown as ReviewAnswerApi, campaign: "campaign", key: (operation, payload) => JSON.stringify([operation, payload]), canWrite: options.canWrite ?? (async () => true) },
     source(candidate, quote) { const line = document.createElement("p"); line.className = "source"; line.textContent = `Source turn ${candidate.source.turnNumber}: ${quote}`; return line; },
     onChanged: outcome => { changed.push(outcome); } });
@@ -46,7 +46,7 @@ function mount(candidates: ReviewCandidate[], options: { editing?: boolean; canW
   const radio = (card: HTMLElement, kind: string) => card.querySelector<HTMLInputElement>(`input[value="${kind}"]`)!;
   const button = (root: HTMLElement, text: string) => [...root.querySelectorAll("button")].find(entry => entry.textContent === text)!;
   const choose = (card: HTMLElement, kind: string) => { radio(card, kind).checked = true; radio(card, kind).dispatchEvent(new window.Event("change")); };
-  const select = (card: HTMLElement, id: string) => { const list = card.querySelector("select")!; for (const option of list.querySelectorAll("option")) option.selected = option.value === id; list.dispatchEvent(new window.Event("change")); };
+  const select = (card: HTMLElement, id: string) => { const list = card.querySelector("select")!; [...list.querySelectorAll("option")].find(option => option.value === id)!.selected = true; list.dispatchEvent(new window.Event("change")); };
   return { document, window, host, api, groups, handle, changed, onCreate, onOneAtATime, focused, cards, radio, button, choose, select };
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -110,6 +110,68 @@ describe("review groups", () => {
     expect(view.button(view.host, "Accept all suggestions (4)")).toBeDefined();
     expect(view.host.textContent).toContain("2 same as · 1 new · 1 not a character");
     expect(mount([item("Someone")]).host.textContent).not.toContain("Accept all suggestions");
+  });
+
+  const acceptAll = (view: ReturnType<typeof mount>) => view.host.querySelector<HTMLButtonElement>(".review-accept-all button")!;
+  const summary = (view: ReturnType<typeof mount>) => view.host.querySelector(".review-accept-all span")!.textContent;
+  it("Accept all leaves a card whose answer was changed, and its count follows the cards", async () => {
+    const [dana, mara, guard] = [item("Dana", "same_as"), item("Mara", "new_character"), item("The guard", "not_a_character")], view = mount([dana, mara, guard]);
+    view.choose(view.cards()[0]!, "not_a_character");
+    expect(acceptAll(view).textContent).toBe("Accept all suggestions (2)"); expect(summary(view)).toBe("1 new · 1 not a character");
+    acceptAll(view).click(); await settle();
+    expect(vi.mocked(view.api.resolveCandidate).mock.calls.map(call => call[1])).toEqual([mara.id]); expect(vi.mocked(view.api.reviewDecision).mock.calls.map(call => call[1])).toEqual([guard.id]);
+    expect(vi.mocked(view.api.nonCharacterRules.add).mock.calls.map(call => call[1])).toEqual(["The guard"]);
+    expect(view.changed.map(outcome => outcome.message)).toEqual(["Saved 2 groups. 1 group is left to answer."]);
+  });
+
+  it("Accept all leaves a card whose character was changed, and an unsure card that was answered", async () => {
+    const dana = item("Dana", "same_as"), view = mount([dana, item("Borin", "same_as", { targets: [BORIN] }), item("Someone")]);
+    view.select(view.cards()[1]!, DANA); view.choose(view.cards()[2]!, "new_character");
+    expect(acceptAll(view).textContent).toBe("Accept all suggestions (1)"); expect(summary(view)).toBe("1 same as");
+    acceptAll(view).click(); await settle();
+    expect(vi.mocked(view.api.resolveCandidate).mock.calls.map(call => call[1])).toEqual([dana.id]);
+    expect(view.changed[0]?.message).toBe("Saved 1 group. 2 groups are left to answer.");
+  });
+
+  it("a card changed back to its suggestion is included again", async () => {
+    const view = mount([item("Dana", "same_as"), item("Mara", "new_character")]), [dana, mara] = view.cards();
+    view.choose(dana!, "not_a_character"); view.select(dana!, BORIN); view.select(mara!, BORIN);
+    expect(acceptAll(view).textContent).toBe("Accept all suggestions (0)");
+    view.select(dana!, DANA); expect(summary(view)).toBe("1 same as");
+    // The character left in the list does not matter to an answer that names none.
+    view.choose(mara!, "new_character");
+    expect(acceptAll(view).textContent).toBe("Accept all suggestions (2)"); expect(summary(view)).toBe("1 same as · 1 new");
+    acceptAll(view).click(); await settle();
+    expect(view.changed[0]?.message).toBe("Saved all 2 groups.");
+  });
+
+  it("with every suggestion changed, Accept all cannot be used", async () => {
+    const view = mount([item("Dana", "same_as"), item("Someone")]), card = view.cards()[0]!;
+    view.choose(card, "new_character");
+    expect(acceptAll(view).textContent).toBe("Accept all suggestions (0)"); expect(acceptAll(view).disabled).toBe(true); expect(summary(view)).toBe("");
+    view.choose(card, "same_as"); expect(acceptAll(view).disabled).toBe(false);
+    expect(view.api.resolveCandidate).not.toHaveBeenCalled();
+  });
+
+  it("a changed card before the one that failed does not hide that a phrase may have been added", async () => {
+    const view = mount([item("Dana", "same_as"), item("The guard", "not_a_character")], { api: { reviewDecision: vi.fn(async () => { throw conflict(); }) } as never });
+    view.choose(view.cards()[0]!, "new_character"); acceptAll(view).click(); await settle();
+    expect(view.changed[0]?.message).toBe(`Saved 0 of 1 groups. The story or characters changed, so the rest are still here. ${RULE_HINT}`);
+  });
+
+  it("shows a kept choice again, unless the group's suggestion, passages or the chosen character changed", () => {
+    const choices: ReviewChoices = new Map(), dana = item("Dana", "same_as"), first = mount([dana], { choices });
+    first.select(first.cards()[0]!, BORIN);
+    const shown = (candidates: ReviewCandidate[], cast = people) => {
+      const view = mount(candidates, { choices, people: cast });
+      return [view.cards()[0]!.querySelector("label")!.textContent, acceptAll(view)?.textContent];
+    };
+    expect(shown([dana])).toEqual(["Same as Borin", "Accept all suggestions (0)"]);
+    const suggestion = ["Same as Dana Reyes", "Accept all suggestions (1)"];
+    expect(shown([dana, item("Dana", "same_as")])).toEqual(suggestion);
+    expect(shown([{ ...dana, source: { ...dana.source, sourceHash: "b".repeat(64) } }])).toEqual(suggestion);
+    expect(shown([{ ...dana, suggestion: { answer: null, targets: dana.suggestion!.targets } }])).toEqual(["Same as Dana Reyes", undefined]);
+    expect(shown([dana], [people[1]!])).toEqual(suggestion);
   });
 
   it("saves one answer and names the next group", async () => {
