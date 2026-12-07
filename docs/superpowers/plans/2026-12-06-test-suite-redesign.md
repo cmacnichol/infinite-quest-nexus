@@ -384,6 +384,21 @@ The work found three faults in the old interface:
 
 `tests/unit/test-suite-policy.test.ts` lists the 33 unit tests that still read application source, each with a reason.
 
+### Phase 5
+
+| | Before | After |
+| --- | --- | --- |
+| Files named `task-14…` | 52 tests and 1 helper | 0 |
+| Unit test files | 495 | 484 |
+| Unit test names | 6,708 | 6,687 |
+| Integration test names | 2,284 | 2,284 |
+
+The renames changed no test. Afterwards, 14 unit files became three, and each boundary checker has one test file. `check:repository` is now the only place that scans the real source for private storage, portable imports, private composition, capacity, asset maintenance and retired modules.
+
+One part differs from the plan. The plan was to add the `14e3f` checker to `check:repository`. That checker describes the code from before production switched to the new storage. It reports ten violations on today's code, and its test expected exactly those ten. So I removed it.
+
+`test:e8:integration` and `test:e3f:integration` are gone. The normal runner already runs every file they listed.
+
 ## 8. Owner decisions (2026-12-06)
 
 1. **Nightly tier:** approved. The cases in Tasks 3.2 and 3.3 run nightly instead of on every PR.

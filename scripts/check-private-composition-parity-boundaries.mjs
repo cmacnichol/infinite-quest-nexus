@@ -1,11 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
   isPrivateStorageInventorySource,
   parseProductionSourceAst,
 } from "./check-private-storage-boundaries.mjs";
 
-const SOURCE_EXTENSION = /\.(?:cjs|cts|js|jsx|mjs|mts|ts|tsx)$/u;
 const STORAGE = "services/runtime/src/asset-import-composition.ts";
 const NORMALIZED = "services/runtime/src/normalized-asset-publication-composition.ts";
 const ILLUSTRATION = "services/runtime/src/illustration-asset-publication-composition.ts";
@@ -185,26 +184,9 @@ function moduleEdgeRecords(file, program, candidates) {
   return records;
 }
 
-/** Reads only production TypeScript/JavaScript sources for the executable e8 inventory. */
-export function readPrivateCompositionParitySources(root) {
-  const source = [];
-  const visit = (relative) => {
-    const absolute = join(root, relative);
-    for (const entry of readdirSync(absolute, { withFileTypes: true })) {
-      const child = posix.join(relative.replaceAll("\\", "/"), entry.name);
-      if (entry.isDirectory()) visit(child);
-      else if (entry.isFile() && SOURCE_EXTENSION.test(entry.name) && isPrivateStorageInventorySource(child)) {
-        source.push(Object.freeze({ file: child, text: readFileSync(join(root, child), "utf8") }));
-      }
-    }
-  };
-  for (const rootDirectory of ["apps", "packages", "services"]) visit(rootDirectory);
-  return Object.freeze(source);
-}
-
-/** Reads the four capacity-contract sources whose text is part of the e8 budget. */
+/** Reads the four sources of the worker pool budget. The collector reports a missing one. */
 export function readPrivateCompositionCapacitySources(root) {
-  return Object.freeze(CAPACITY_SOURCE_FILES.map((file) => Object.freeze({
+  return Object.freeze(CAPACITY_SOURCE_FILES.filter((file) => existsSync(join(root, file))).map((file) => Object.freeze({
     file,
     text: readFileSync(join(root, file), "utf8"),
   })));
