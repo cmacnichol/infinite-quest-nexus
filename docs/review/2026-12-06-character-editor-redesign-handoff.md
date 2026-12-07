@@ -34,7 +34,7 @@ Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8 is next and
 ## Open right now
 
 1. **CI on `main`** for `1c17a47a`, as above.
-2. **Player guide update.** A separate session is working on it on the local branch `docs/player-guide-character-editor`. It rewrites the paragraphs of [Characters and stats](../player-guide/characters-and-stats.md) that still describe the previous editor. It asks the user before it pushes. Do not edit that file until it is done.
+2. **Player guide update.** [PR 240](https://github.com/cmacnichol/infinite-quest-nexus/pull/240) is open from the branch `docs/player-guide-character-editor`, and a separate session looks after it. It rewrites the paragraphs of [Characters and stats](../player-guide/characters-and-stats.md) that still describe the previous editor. Do not edit that file until the PR is merged.
 3. **[PR 214](https://github.com/cmacnichol/infinite-quest-nexus/pull/214), open since November.** It stops the evidence check from treating "as if" as a conditional. Phase 7b met the same check from the other side: the server permanently refuses (422) a review item whose paragraph contains the word "if" (`prospective` in `packages/domain/src/campaign-cast-discovery.ts`). *Accept all suggestions* now skips that item with a note, so it no longer blocks a run, but the item still cannot be attached. PR 214 fixes the "as if" case. It predates Phase 7a, which changed the same file, so it needs a merge with `main` and a fresh review.
 
 ## Next steps, in order
