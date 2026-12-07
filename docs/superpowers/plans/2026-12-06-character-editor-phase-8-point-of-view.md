@@ -155,6 +155,7 @@ This part holds everything from the standalone [repair plan](2026-12-06-chronicl
 
 - After Task C2 alone, `still follows a turn number the player names: standard` failed in one run out of seven, because equal scores are ordered by random ids. With Task C3 it passed every time.
 - Task C2 Step 6 was committed after Task C3. Each alias extends the part of the direction that names the character, because a long direction is sent in parts. Its test uses 120 turns. With 20 aliases and a long direction at 2,000 turns, a lookup takes about 240 ms, against 130 ms before that step and 420 ms on `main`.
+- One more existing test changed: `story-continuity-remediation` expected 1 selected memory and now gets 3. The other two are the turn that recorded the fact and the summary, which share words with the direction.
 
 **Get the patches into the worktree.** The plans and patches were not committed when this was written. Commit them first, as the first commit of this branch, or give `git apply` their absolute path in the main checkout.
 
