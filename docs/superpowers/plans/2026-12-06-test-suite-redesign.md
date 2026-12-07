@@ -324,6 +324,8 @@ The number of tests will fall modestly. That is intended: most of the cost came 
 
 ## 7. Results
 
+The checklists above are the original plan and are not ticked off. This section records what was done and what differs.
+
 ### Phase 1
 
 [PR 243](https://github.com/cmacnichol/infinite-quest-nexus/pull/243) finished in 10 minutes with no retries. The slowest jobs were browser shard 1 (9.7 minutes) and integration shard 4 (7.9 minutes). `ci-passed` is a required check on `main`.
@@ -398,6 +400,25 @@ The renames changed no test. Afterwards, 14 unit files became three, and each bo
 One part differs from the plan. The plan was to add the `14e3f` checker to `check:repository`. That checker describes the code from before production switched to the new storage. It reports ten violations on today's code, and its test expected exactly those ten. So I removed it.
 
 `test:e8:integration` and `test:e3f:integration` are gone. The normal runner already runs every file they listed.
+
+### Phase 6
+
+`tests/unit/test-suite-policy.test.ts` now also fails when:
+
+- a test file is where no test command would run it;
+- a browser file is missing from both Playwright configurations;
+- a file name starts with `task-`;
+- a test takes a screenshot without the evidence helper.
+
+The first rule found three files with 17 tests in `tests/fixtures/authoring` that no command ran. They pass, and are now in the unit suite.
+
+[The testing guide](../../workflows/testing.md) now covers layers, tiers, how to choose, how to run, CI and checks for specific areas, in that order. The measured benchmark results are in [a separate record](../../review/2026-12-07-benchmark-reference-results.md).
+
+Still open:
+
+- **Three passing nights.** The schedule starts only once Phase 3 is on `main`.
+- **`system-archive-e2e` fails now and then.** It failed on `main` before this work and once on the Phase 2 PR. The replacement worker reports `archive-export-inconsistent`, and the log does not say which check failed.
+- **Monthly upkeep.** The guide describes it.
 
 ## 8. Owner decisions (2026-12-06)
 
