@@ -13,7 +13,7 @@ import type {
 
 export type ResponseFormatSelection = "legacy" | "json_object" | "json_schema" | "unavailable";
 export type ResponseFormatEligibilityInput = Readonly<{
-  advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible";
+  advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible" | "lmstudio";
   endpointIdentity: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1";
   operation: ResponseSchemaOperation; schemaHash: string; streaming: boolean; now: string; verifications: readonly SchemaVerification[];
   nativeOpenTrackerObjects?: boolean;
@@ -21,9 +21,9 @@ export type ResponseFormatEligibilityInput = Readonly<{
 
 export function resolveResponseFormatEligibility(input: ResponseFormatEligibilityInput): ResponseFormatEligibility {
   if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
-  if (!input.advertisement || input.advertisement.supportedParameters === null) return { status: "unknown", reason: "missing_metadata", verification: null };
-  if (!input.advertisement.supportedParameters.includes("response_format")) return { status: "unsupported", reason: "not_advertised", verification: null };
-  if (input.providerType === "openrouter" && !input.advertisement.supportedParameters.includes("structured_outputs")) return { status: "unsupported", reason: "not_advertised", verification: null };
+  if (input.providerType !== "lmstudio" && !input.advertisement?.supportedParameters) return { status: "unknown", reason: "missing_metadata", verification: null };
+  if (input.advertisement?.supportedParameters && !input.advertisement.supportedParameters.includes("response_format")) return { status: "unsupported", reason: "not_advertised", verification: null };
+  if (input.providerType === "openrouter" && !input.advertisement?.supportedParameters?.includes("structured_outputs")) return { status: "unsupported", reason: "not_advertised", verification: null };
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verification.providerType === input.providerType
     && verification.endpointIdentity === input.endpointIdentity && verification.model === input.model
@@ -32,7 +32,7 @@ export function resolveResponseFormatEligibility(input: ResponseFormatEligibilit
     && verification.streaming === input.streaming && (input.operation !== "story" || verification.nativeOpenTrackerObjects));
   const matching = matches.find((verification) => Date.parse(verification.verifiedAt) <= Date.parse(input.now)
     && Date.parse(verification.expiresAt) > Date.parse(input.now));
-  if (!matching) return { status: "advertised", reason: matches.length ? "expired" : "missing_verification", verification: null };
+  if (!matching) return { status: input.advertisement?.supportedParameters ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
   return { status: "verified", reason: "verified", verification: matching };
 }
 
@@ -57,7 +57,7 @@ export function presetResponseAdmission(selection: TextModelSelection): Response
 }
 
 export type ResponseFormatEligibilityV2Input = Readonly<{
-  advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible";
+  advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible" | "lmstudio";
   endpointIdentity: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v2";
   operation: ResponseSchemaOperationV2; schemaHash: string; streaming: boolean; now: string; verifications: readonly SchemaVerificationV2[];
   nativeOpenTrackerObjects?: boolean;
@@ -66,9 +66,9 @@ export type ResponseFormatEligibilityV2Input = Readonly<{
 /** Same exact tuple gate as v1, widened only through an explicit v2 record. */
 export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibilityV2Input): ResponseFormatEligibilityV2 {
   if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
-  if (!input.advertisement || input.advertisement.supportedParameters === null) return { status: "unknown", reason: "missing_metadata", verification: null };
-  if (!input.advertisement.supportedParameters.includes("response_format")) return { status: "unsupported", reason: "not_advertised", verification: null };
-  if (input.providerType === "openrouter" && !input.advertisement.supportedParameters.includes("structured_outputs")) return { status: "unsupported", reason: "not_advertised", verification: null };
+  if (input.providerType !== "lmstudio" && !input.advertisement?.supportedParameters) return { status: "unknown", reason: "missing_metadata", verification: null };
+  if (input.advertisement?.supportedParameters && !input.advertisement.supportedParameters.includes("response_format")) return { status: "unsupported", reason: "not_advertised", verification: null };
+  if (input.providerType === "openrouter" && !input.advertisement?.supportedParameters?.includes("structured_outputs")) return { status: "unsupported", reason: "not_advertised", verification: null };
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verification.providerType === input.providerType
     && verification.endpointIdentity === input.endpointIdentity && verification.model === input.model
@@ -77,7 +77,7 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
     && verification.streaming === input.streaming && (input.operation !== "story" || verification.nativeOpenTrackerObjects));
   const matching = matches.find((verification) => Date.parse(verification.verifiedAt) <= Date.parse(input.now)
     && Date.parse(verification.expiresAt) > Date.parse(input.now));
-  if (!matching) return { status: "advertised", reason: matches.length ? "expired" : "missing_verification", verification: null };
+  if (!matching) return { status: input.advertisement?.supportedParameters ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
   return { status: "verified", reason: "verified", verification: matching };
 }
 

@@ -10,7 +10,7 @@ import {
   type SystemRecordEnvelope,
 } from "../../../packages/contracts/src/index.js";
 import { ArchiveError } from "../../api/src/archive-io.js";
-import { portableCastReferences } from "../../../packages/contracts/src/campaign-cast.js";
+import { portableCastReferences, portableCastReceiptAssetIds } from "../../../packages/contracts/src/campaign-cast.js";
 
 type WorldContent = Extract<
   SystemRecordEnvelope,
@@ -128,6 +128,9 @@ export class SystemArchivePreviewIndex {
         asset_id TEXT NOT NULL,
         PRIMARY KEY (world_id,world_version_id,asset_id)
       ) WITHOUT ROWID;
+      CREATE TABLE world_character_photo_assets (world_version_id TEXT NOT NULL, asset_id TEXT NOT NULL);
+      CREATE INDEX world_character_photo_assets_lookup ON world_character_photo_assets (asset_id,world_version_id);
+      CREATE TABLE campaign_character_photos (world_version_id TEXT NOT NULL, world_id TEXT, asset_id TEXT NOT NULL);
       CREATE TABLE campaign_profiles (
         campaign_id TEXT PRIMARY KEY,
         revision INTEGER NOT NULL,
@@ -315,6 +318,9 @@ export class SystemArchivePreviewIndex {
           String(envelope.record.versionNumber),
         );
         for (const binding of envelope.record.content.assets) {
+          if (binding.role === "world_version_asset") {
+            this.#insertRetainedValues("INSERT INTO world_character_photo_assets (world_version_id,asset_id) VALUES (?,?)", [envelope.sourceId, binding.assetId], relationshipFailure);
+          }
           this.#reserveRelationship();
           this.#insertRetainedValues(
             `
@@ -343,7 +349,14 @@ export class SystemArchivePreviewIndex {
         }
         break;
       case "campaigns":
+        if (envelope.record.characterSnapshot?.photoAssetId) {
+          this.#reserveRelationship();
+          this.#insertRetainedValues("INSERT INTO campaign_character_photos (world_version_id,world_id,asset_id) VALUES (?,?,?)",
+            [envelope.record.worldVersionId, "selectedCharacterWorldId" in envelope.record ? envelope.record.selectedCharacterWorldId : null,
+              envelope.record.characterSnapshot.photoAssetId], relationshipFailure);
+        }
         if (envelope.record.cast) {
+          if (portableCastReceiptAssetIds(envelope.record.cast).some(id => !assetIds.has(id))) throw relationshipFailure();
           const references = portableCastReferences(envelope.record.cast);
           for (const id of references.turns) this.#require("turns", id, envelope.sourceId);
           for (const id of references.worlds) this.#require("world-versions", id);
@@ -643,6 +656,11 @@ export class SystemArchivePreviewIndex {
   }
 
   validate(assets: readonly ArchiveAssetRecord[]): void {
+    if (this.#database.prepare(`SELECT 1 FROM campaign_character_photos photo
+      JOIN records pinned ON pinned.domain='world-versions' AND pinned.source_id=photo.world_version_id
+      WHERE NOT EXISTS (SELECT 1 FROM world_character_photo_assets asset
+        JOIN records origin ON origin.domain='world-versions' AND origin.source_id=asset.world_version_id
+        WHERE origin.parent_id=COALESCE(photo.world_id,pinned.parent_id) AND asset.asset_id=photo.asset_id) LIMIT 1`).get() !== undefined) throw relationshipFailure();
     const brokenReference = this.#database.prepare(`
       SELECT 1 AS broken
         FROM required_references reference

@@ -109,7 +109,7 @@
                 <option value="auto">Use schema when verified</option>
                 <option value="required">Require verified schema</option>
               </select>
-              <span id="providerResponseFormatPolicyNote" class="field-note">Required blocks a new job before dispatch when server verification is unavailable. Changes apply to future jobs; pending jobs retain their frozen configuration and may require a compatible profile to resume.</span>
+              <span id="providerResponseFormatPolicyNote" class="field-note">Require verified schema blocks new jobs when verification is unavailable. For LM Studio, verify the model against Nexus schemas through its Chat Completions endpoint. Legacy JSON uses native LM Studio chat.</span>
             </label>
             <div id="providerResponseFormatCapability" class="text-model-setting field-note" aria-live="polite">Schema compatibility is unknown until the server returns a capability summary.</div>
             <section id="providerPresetDetail" class="provider-preset-detail text-model-setting hidden" aria-live="polite">

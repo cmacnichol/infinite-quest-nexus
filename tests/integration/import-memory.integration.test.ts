@@ -39,6 +39,7 @@ import { inertStorageServerOptions as serverOptions } from "../helpers/build-ser
 import type { MemoryGenerationTransactionPort } from "../../packages/application/src/memory/index.js";
 import { createPostgresProviderRepositories } from "../../packages/database/src/provider-repository.js";
 import { supportsSecureGeneratedArchiveStaging } from "../../services/api/src/archive-io.js";
+import { withoutGeneratedIds } from "../helpers/generated-ids.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -893,7 +894,7 @@ integration("legacy import and Chronicle integration", () => {
     expect(context.scopes.worldCanon).not.toHaveProperty("rules");
     expect(serialized).toContain("Location Beta");
     expect(serialized).toContain("Object Gamma");
-    expect(serialized).not.toContain("d100");
+    expect(withoutGeneratedIds(serialized)).not.toContain("d100");
     expect(serialized).not.toContain("target was 65");
     expect(serialized).not.toContain("Private synthetic state");
   });

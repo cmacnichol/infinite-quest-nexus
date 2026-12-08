@@ -9,6 +9,7 @@ import {
 } from "../../packages/contracts/src/index.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import type { LegacyUiFixture } from "./helpers/legacy-ui-fixtures.types.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const timestamp = "2026-10-03T12:00:00.000Z";
@@ -754,8 +755,7 @@ test("image_failure_does_not_block_acceptance", async ({ page }, testInfo) => {
     await expect(page.locator("#readerTurnCount")).toHaveText("Turn 2 of 2");
     await expect(page.locator("#freeAction")).toHaveValue("");
     const screenshot = testInfo.outputPath("t29-accepted-story-with-image-failure.png");
-    await page.screenshot({ path: screenshot, fullPage: true });
-    await testInfo.attach("accepted-story-remains-readable-while-image-status-fails", { path: screenshot, contentType: "image/png" });
+    if (await captureEvidence(page, { path: screenshot, fullPage: true })) await testInfo.attach("accepted-story-remains-readable-while-image-status-fails", { path: screenshot, contentType: "image/png" });
   } finally {
     syncGate.resolve(undefined);
   }

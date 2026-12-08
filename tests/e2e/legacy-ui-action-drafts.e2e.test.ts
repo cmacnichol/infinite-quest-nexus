@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { campaignSyncStatusSchema, generationJobSnapshotSchema, generationResultSchema } from "../../packages/contracts/src/index.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const campaignId = "11111111-1111-4111-8111-111111111111";
@@ -40,6 +41,7 @@ interface Harness {
   readonly resultSnapshots: unknown[];
   readonly errors: string[];
   readonly releaseCompletion: () => void;
+  readonly heldJobReads: () => number;
 }
 
 declare global {
@@ -93,6 +95,7 @@ async function installHarness(page: Page, options: HarnessOptions = {}): Promise
   let appendFailed = false;
   let ordinaryAppend: { action: string; campaignId: string; expectedTurnNumber: number; idempotencyKey: string } | null = null;
   let acceptedGeneration: { id: string; expectedTurnNumber: number; resultTurnId: string; action: string; operationKind: "append" | "replace_latest" } | null = null;
+  let heldJobReads = 0;
   let releaseCompletion!: () => void;
   const completionReleased = new Promise<void>(resolve => { releaseCompletion = resolve; });
   if (options.holdDraftTransactions) {
@@ -261,7 +264,7 @@ async function installHarness(page: Page, options: HarnessOptions = {}): Promise
       return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
     }
     if (request.method() === "GET" && path === `/api/v1/generation-jobs/${currentJob}`) {
-      if (options.holdCompletion) await completionReleased;
+      if (options.holdCompletion) { heldJobReads += 1; await completionReleased; }
       if (!(options.appendOutcome === "failed" && !replacementJobStarted)) {
         acceptedGeneration = {
           id: currentJob,
@@ -302,7 +305,7 @@ async function installHarness(page: Page, options: HarnessOptions = {}): Promise
   });
   const html = (await readFile("apps/web/public/story.html", "utf8")).replace("/nexus/legacy-client.js", "/nexus/src/legacy-client-entry.ts");
   await page.route(`**/story/${options.campaign ?? campaignId}`, route => route.fulfill({ contentType: "text/html", body: html }));
-  return { payloads, writes, syncSnapshots, jobSnapshots, resultSnapshots, errors, releaseCompletion };
+  return { payloads, writes, syncSnapshots, jobSnapshots, resultSnapshots, errors, releaseCompletion, heldJobReads: () => heldJobReads };
 }
 
 function expectOrdinaryAppendIdentity(harness: Harness, action: string, status: "completed" | "failed") {
@@ -395,9 +398,11 @@ test("reload_restores_unsent_text_without_submit", async ({ page }) => {
   await expect(page.locator("[data-turn-input-mode='scene']")).toBeChecked();
   await expect(page.locator("#storySyncStatus")).toHaveText("Story synced");
   await mkdir(screenshotDirectory, { recursive: true });
-  await page.screenshot({ path: `${screenshotDirectory}/action-draft-1440x900.png`, fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: `${screenshotDirectory}/action-draft-390x844.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshotDirectory}/action-draft-1440x900.png`, fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: `${screenshotDirectory}/action-draft-390x844.png`, fullPage: true });
+  }
   expect(harness.writes).toEqual([]);
   expect(harness.errors).toEqual([]);
 });
@@ -487,7 +492,7 @@ test("active_job_completion_preserves_unowned_local_draft", async ({ page }) => 
   });
   await expect(page.locator("#actionDraftConflict")).toBeVisible();
   await mkdir(fix1EvidenceDirectory, { recursive: true });
-  await page.screenshot({ path: `${fix1EvidenceDirectory}/active-conflict-preserves-local-draft.png`, fullPage: true });
+  await captureEvidence(page, { path: `${fix1EvidenceDirectory}/active-conflict-preserves-local-draft.png`, fullPage: true });
   await expect.poll(() => readDraft(page)).toMatchObject(submitted);
   await expect(page.locator("#freeAction")).toHaveValue("My ordinary action.");
   expect(harness.writes[0]?.body.action).toBe("My ordinary action.");
@@ -505,8 +510,11 @@ test("same_text_ordinary_revision_survives_pending_opening_reload", async ({ pag
     draftRevision: "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
   });
   const ordinary = await readDraft(otherTab) as { text: string; draftRevision: string };
+  // Release only after the reloaded page watches the job. Otherwise the first page's request completes it unseen.
+  await expect.poll(() => harness.heldJobReads()).toBe(1);
   await page.reload();
   await expect(page.locator("#freeAction")).toBeVisible();
+  await expect.poll(() => harness.heldJobReads()).toBe(2);
   harness.releaseCompletion();
   await expect(page.getByText("Accepted synthetic narration.", { exact: true })).toBeVisible();
   expectGenerationIdentity(harness, {
@@ -516,7 +524,7 @@ test("same_text_ordinary_revision_survives_pending_opening_reload", async ({ pag
   await expect(page.locator("#actionDraftConflict")).toBeVisible();
   await expect(page.locator("#restoreActionDraft")).toBeVisible();
   await mkdir(fix1EvidenceDirectory, { recursive: true });
-  await page.screenshot({ path: `${fix1EvidenceDirectory}/opening-preserves-same-text-draft-after-acceptance.png`, fullPage: true });
+  await captureEvidence(page, { path: `${fix1EvidenceDirectory}/opening-preserves-same-text-draft-after-acceptance.png`, fullPage: true });
   await page.locator("#restoreActionDraft").click();
   await expect(page.locator("#freeAction")).toHaveValue(ordinary.text);
   await expect.poll(() => readDraft(otherTab)).toMatchObject(ordinary);
@@ -615,7 +623,7 @@ test("delayed_restore_does_not_replace_typing", async ({ page }) => {
   await page.locator("#freeAction").fill("Typed while restore waited.");
   await releaseDraftTransactionGate(page);
   await mkdir(fix1EvidenceDirectory, { recursive: true });
-  await page.screenshot({ path: `${fix1EvidenceDirectory}/delayed-restore-preserves-typing.png`, fullPage: true });
+  await captureEvidence(page, { path: `${fix1EvidenceDirectory}/delayed-restore-preserves-typing.png`, fullPage: true });
   await expect(page.locator("#freeAction")).toHaveValue("Typed while restore waited.");
   await expect(page.locator("#actionDraftConflict")).toBeVisible();
 });
@@ -716,7 +724,7 @@ test("newer_draft_survives_recovery_reconciliation", async ({ page }) => {
   await page.locator("#restoreActionDraft").click();
   await expect(page.locator("#freeAction")).toHaveValue("Fresh local action.");
   await mkdir(fix1EvidenceDirectory, { recursive: true });
-  await page.screenshot({ path: `${fix1EvidenceDirectory}/recovery-restores-newer-local-draft.png`, fullPage: true });
+  await captureEvidence(page, { path: `${fix1EvidenceDirectory}/recovery-restores-newer-local-draft.png`, fullPage: true });
   await expect.poll(() => readDraft(laterTab)).toMatchObject({ text: "Fresh local action.", draftRevision: expect.any(String) });
   expect(harness.writes).toEqual([]);
 });

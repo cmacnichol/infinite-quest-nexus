@@ -55,6 +55,21 @@ describe("scoped entity references", () => {
     expect(findEntityReferences("Ada returns.", catalog).map((entry) => entry.id)).toEqual(["character:hero"]);
     expect(catalog.some((entry) => entry.id === `campaign:${hero.id}`)).toBe(false);
   });
+  it("joins the Starting Character, their snapshot and a linked world entry into one entry that keeps every id", () => {
+    const mara = supporting("88888888-8888-4888-8888-888888888888", "Mara");
+    const hero = { ...supporting("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "Ada Vane"), origin: { kind: "protagonist" as const, selectedCharacterId: "roster-ada" } };
+    const worldContent = { playableCharacters: [{ id: "roster-ada", name: "Ada" }], entities: [{ id: "npc-ada", kind: "npc", name: "Ada", linkedCharacterId: "roster-ada" }, { id: "inn", kind: "place", name: "The Inn" }] };
+    const input = { worldContent, characterSnapshot: { id: "roster-ada", name: "Ada" }, campaignCharacters: [mara, hero], includeStartingCharacter: true };
+    const joined = buildScopedEntityCatalog({ ...input, snapshotIsStartingCharacter: true });
+    expect(joined.map((entry) => entry.id)).toEqual(["world:inn", `campaign:${mara.id}`, `campaign:${hero.id}`]);
+    expect(findEntityReferences("Ada waits.", joined)).toEqual([expect.objectContaining({ id: `campaign:${hero.id}`, equivalentIds: ["world:npc-ada", "world:roster-ada", "character:roster-ada"] })]);
+    expect(findEntityReferences("Ada Vane waits.", joined)).toHaveLength(1);
+    // A snapshot without an id is stored under a fallback id, and that is the one kept.
+    expect(buildScopedEntityCatalog({ characterSnapshot: { name: "Ada" }, campaignCharacters: [hero], includeStartingCharacter: true, snapshotIsStartingCharacter: true })[0]!.equivalentIds)
+      .toEqual(["character:character:ada"]);
+    // Without the join the snapshot may be somebody else, such as the chosen character.
+    expect(findEntityReferences("Ada waits.", buildScopedEntityCatalog(input))).toEqual([]);
+  });
   it("deduplicates an established pinned-world occurrence while retaining historical retrieval IDs", () => {
     const person = { ...supporting("88888888-8888-4888-8888-888888888888", "Mara", ["The Watcher"]),
       origin: { kind: "world" as const, worldVersionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", entityId: "mara" } };

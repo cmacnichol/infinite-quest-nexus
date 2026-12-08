@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const screenshots = "test-results/review-assets/settings-panel";
 
@@ -110,10 +111,10 @@ test("Nexus defaults absent policy to Required while saving explicit compatibili
   await expect(page.locator("#providerResponseFormatCapability")).toContainText("Verified schema coverage");
   await page.locator("#closeProviderModelDialog").click();
   await expect(page.locator("#providerModelDialog")).not.toBeVisible();
-  await page.screenshot({ path: `${screenshots}/settings-desktop-verified.png`, fullPage: false });
+  await captureEvidence(page, { path: `${screenshots}/settings-desktop-verified.png`, fullPage: false });
   await page.locator("#providerResponseFormatPolicy").selectOption("required");
   await expect(page.locator("#providerResponseFormatCapability")).toContainText("unknown");
-  await page.screenshot({ path: `${screenshots}/settings-desktop-required.png`, fullPage: false });
+  await captureEvidence(page, { path: `${screenshots}/settings-desktop-required.png`, fullPage: false });
   await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await expect.poll(() => api.writes.length).toBe(3);
   expect((requiredAt(api.writes, 2, "required provider save").configuration as Record<string, unknown>).textResponseFormatPolicy).toBe("required");
@@ -157,7 +158,7 @@ test("Nexus displays only server capability state and hides policy controls for 
   await expect(page.locator("#providerResponseFormatCapability")).not.toContainText("bounded-digest");
   await page.locator("#providerType").evaluate((control: HTMLSelectElement) => { control.value = "sogni"; control.dispatchEvent(new Event("change", { bubbles: true })); });
   await expect(page.locator("#providerResponseFormatPolicy")).toBeHidden();
-  await page.screenshot({ path: `${screenshots}/settings-mobile-illustration.png`, fullPage: false });
+  await captureEvidence(page, { path: `${screenshots}/settings-mobile-illustration.png`, fullPage: false });
   expect(requiredAt(api.providers, 0, "fixture provider").responseFormatCapability).toBeUndefined();
   expect(relevantRuntimeErrors(api.runtimeErrors)).toEqual([]);
 });

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 
@@ -35,7 +36,7 @@ test("management controls wait for the canonical controller before accepting nat
     await expect(page).toHaveURL(`${origin}/nexus/index.html#world-library`);
     await page.keyboard.press("Tab");
     expect(await page.locator("#managementInteractiveRoot").evaluate((root) => root.contains(document.activeElement))).toBe(false);
-    await page.screenshot({ path: testInfo.outputPath("management-controller-loading.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("management-controller-loading.png"), fullPage: false });
 
     releaseController();
     await expect(page.locator("#managementInteractiveRoot")).not.toHaveAttribute("inert", "");
@@ -47,7 +48,7 @@ test("management controls wait for the canonical controller before accepting nat
     await page.getByRole("button", { name: "New provider profile" }).click();
     await expect(page.locator("#providerDialog")).toBeVisible();
     expect(requestedModules.filter((url) => /image-library-browser\.js(?:[?#]|$)/u.test(url))).toHaveLength(0);
-    await page.screenshot({ path: testInfo.outputPath("management-controller-ready-provider.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("management-controller-ready-provider.png"), fullPage: false });
   } finally {
     releaseController();
     await page.unrouteAll({ behavior: "wait" });
@@ -78,7 +79,7 @@ test("failed controller import leaves a safe reachable reload action", async ({ 
       if (await reload.evaluate((button) => button === document.activeElement)) break;
     }
     await expect(reload).toBeFocused();
-    await page.screenshot({ path: testInfo.outputPath("management-controller-safe-failure.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("management-controller-safe-failure.png"), fullPage: false });
 
     rejectController = false;
     await reload.press("Enter");

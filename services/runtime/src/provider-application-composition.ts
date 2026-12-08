@@ -48,8 +48,10 @@ import type { DirectAuthoringTextPlanOptions, PreparedAuthoringTextExecutor } fr
 import { prepareCastDiscoveryExecution } from "./campaign-cast-discovery-adapter.js";
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { createPreparedTextExecutor } from "./prepared-text-executor.js";
+import { readCampaignMatchingSettings } from "../../../packages/database/src/campaign-cast-matching-repository.js";
 import { createTextProviderCapacityRepository } from "../../../packages/database/src/text-provider-capacity-repository.js";
 import { createSharedTextProviderCapacity } from "./text-provider-capacity.js";
+import { resolveCharacterMatching, type CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 
 type ProviderCompositionOptions = Readonly<{
   credentialSecret: string;
@@ -66,6 +68,11 @@ type ProviderCompositionOptions = Readonly<{
   castEditingEnabled?: boolean;
   textProviderConcurrency?: number;
 }>;
+
+function characterTrackingInstallation(options: ProviderCompositionOptions): CharacterTrackingInstallation {
+  return Object.freeze({ castEditingEnabled: options.castEditingEnabled === true, castDiscoveryEnabled: options.castDiscoveryEnabled === true,
+    castAutoMatchEnabled: options.castAutoMatchEnabled === true, castContextEnabled: options.castContextEnabled === true });
+}
 
 export type ProviderApplicationTransaction = Readonly<{
   application: ProviderApplication;
@@ -90,9 +97,11 @@ export type ProviderConsumerRuntime = Readonly<{
 
 export type ApiGenerationProviderCollaborators = ProviderConsumerRuntime & Readonly<{
   authoringTextPlans?: DirectAuthoringTextPlanOptions;
-  prepareCastDiscoveryExecution?(input: { ownerUserId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
-  /** Provider-free lexical mention tracking; effective only with auto-match (and therefore discovery and editing) enabled. */
+  prepareCastDiscoveryExecution?(input: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
+  /** Provider-free lexical mention tracking is available while editing is enabled; the campaign's level decides at commit. */
   castLexicalMentionsEnabled?: boolean;
+  /** Installation flags each campaign's Character tracking level resolves against. */
+  characterTracking?: CharacterTrackingInstallation;
   prompts: GenerationPromptPort;
   costs: GenerationCostPort;
   reads: Pick<ProviderCostPort, "getTurnCosts">;
@@ -161,7 +170,7 @@ export type ApiProviderApplicationComposition = Readonly<{
   role: "api";
   application: ProviderApplication;
   runtime: RuntimeProviderAdapter;
-  responseFormatCapabilities: ProviderResponseFormatCapabilities;
+  responseFormatCapabilities: ProviderResponseFormatCapabilities & Readonly<{ nativeTextExecutionPlanAdmission?: boolean }>;
   generation: ApiGenerationProviderCollaborators;
   illustration: IllustrationProviderCollaborators;
   chronicle: ChronicleProviderCollaborators;
@@ -371,6 +380,13 @@ function createInternals(
     recordInfiniteWorldsCost: (database, command) => costs.recordCost(database, command)
   };
 
+  /** The campaign's matching setting, read now, is frozen into the admission as its identity policy. */
+  const prepareCampaignCastDiscoveryExecution = async ({ ownerUserId, campaignId, execution }: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }) => {
+    const { characterMatching } = await readCampaignMatchingSettings(pool, { ownerUserId, campaignId });
+    return prepareCastDiscoveryExecution({ ownerUserId, execution, identityPolicy: resolveCharacterMatching(options.castAutoMatchEnabled === true, characterMatching).effective,
+      castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities });
+  };
+
   const worldGeneration = Object.freeze({ ...runtime, prompts: worldPrompts, costs: worldCosts, authoringTextPlans });
   const infiniteWorlds = Object.freeze({
     ...runtime,
@@ -405,15 +421,13 @@ function createInternals(
       for (const providerProfileId of invalidatedProfileIds) responseFormatCapabilities.invalidate(providerProfileId);
       return result;
     },
-    generation: Object.freeze({ ...runtime, authoringTextPlans, castLexicalMentionsEnabled: options.castAutoMatchEnabled === true && options.castDiscoveryEnabled === true, prompts: generationPrompts, costs: generationCosts, reads: costs, responseFormatCapabilities, responseFormatInventory: base.runtime.inventory,
-      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: (input: { ownerUserId: string; execution: RuntimeTextExecution }) =>
-        prepareCastDiscoveryExecution({ ...input, identityPolicy: options.castAutoMatchEnabled === true ? "unique_name" : "strict", castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities }) } : {}),
+    generation: Object.freeze({ ...runtime, authoringTextPlans, castLexicalMentionsEnabled: options.castEditingEnabled === true, characterTracking: characterTrackingInstallation(options), prompts: generationPrompts, costs: generationCosts, reads: costs, responseFormatCapabilities, responseFormatInventory: base.runtime.inventory,
+      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: prepareCampaignCastDiscoveryExecution } : {}),
       loadQueuedTextProfile: (client: DatabaseClient, ownerUserId: string, providerProfileId: string, model?: string) =>
         bind(client).runtime.execution.text({ ownerUserId }, providerProfileId, "text", model) }),
     workerGeneration: Object.freeze({
-      castLexicalMentionsEnabled: options.castAutoMatchEnabled === true && options.castDiscoveryEnabled === true,
-      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: (input: { ownerUserId: string; execution: RuntimeTextExecution }) =>
-        prepareCastDiscoveryExecution({ ...input, identityPolicy: options.castAutoMatchEnabled === true ? "unique_name" : "strict", castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities }) } : {}),
+      castLexicalMentionsEnabled: options.castEditingEnabled === true, characterTracking: characterTrackingInstallation(options),
+      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: prepareCampaignCastDiscoveryExecution } : {}),
       ...runtime,
       prompts: generationPrompts,
       costs: generationCosts,
@@ -442,7 +456,8 @@ export function createApiProviderApplicationComposition(
     role: "api",
     application: graph.application,
     runtime: graph.runtimeAdapter,
-    responseFormatCapabilities: graph.responseFormatCapabilities,
+    responseFormatCapabilities: Object.freeze({ ...graph.responseFormatCapabilities,
+      nativeTextExecutionPlanAdmission: options.nativeTextExecutionPlanAdmission === true }),
     generation: graph.generation,
     illustration: graph.illustration,
     chronicle: graph.chronicle,

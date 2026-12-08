@@ -1,0 +1,237 @@
+{
+  "request": {
+    "model": "pov-test",
+    "messages": [
+      {
+        "role": "system",
+        "content": "System"
+      },
+      {
+        "role": "user",
+        "content": "{\"authoritative_context\":{\"authoritativeRules\":[],\"worldCanon\":{\"title\":\"Point of view\"},\"selectedCharacterId\":null,\"selectedCharacterAuthority\":{\"source\":\"campaign_profile\",\"name\":\"Alden\",\"characterText\":\"\",\"profile\":{\"identity\":{\"aliases\":[],\"pronouns\":\"\"},\"story\":{\"role\":\"courier\",\"background\":\"\",\"personality\":\"\",\"motivations\":\"\",\"goals\":\"\",\"fearsAndConflicts\":\"\",\"keyRelationships\":\"\",\"narrativeHooks\":\"\",\"voiceAndMannerisms\":\"\",\"otherGuidance\":\"\"},\"appearance\":{\"ancestryOrSpecies\":\"\",\"apparentAge\":\"\",\"genderPresentation\":\"\",\"build\":\"\",\"skinOrComplexion\":\"\",\"face\":\"\",\"eyes\":\"\",\"hair\":\"\",\"distinguishingFeatures\":[],\"clothing\":\"\",\"equipmentAndAccessories\":\"\",\"otherVisualDetails\":\"\"},\"unclassifiedNotes\":\"\"},\"omittedExtensionFieldCount\":0},\"pointOfViewSituation\":{\"version\":\"point-of-view-situation-v1\",\"characterId\":\"0f8a4c10-0000-4000-8000-000000000103\",\"name\":\"Alden\",\"asOfTurn\":2,\"fields\":[]},\"worldReferences\":[],\"currentContinuity\":{\"continuitySummary\":\"\",\"openThreads\":[],\"canonicalFacts\":[],\"scratchpad\":\"\"},\"protectedFacts\":[],\"protectedFactsOmitted\":0,\"storyLedger\":{\"version\":\"story-ledger-v1\",\"entries\":[],\"omittedThroughTurn\":1,\"coverage\":{\"unreadThroughTurn\":null,\"missingTurnCount\":0,\"filteredDirectionCount\":0,\"oversizedDirectionCount\":0,\"loadedRows\":1}},\"chronicle\":[],\"recentTurns\":[{\"sourceId\":\"0f8a4c10-0000-4000-8000-000000000104\",\"turnNumber\":1,\"inputMode\":\"action\",\"intent\":\"Look around.\",\"acceptedNarration\":\"You act in turn 1.\"}],\"currentScene\":{\"action\":\"Look around.\",\"narration\":\"You act in turn 2.\",\"inputMode\":\"action\"}},\"narration_length\":{\"profile\":\"brief\",\"preferred_min_words\":100,\"preferred_max_words\":120,\"policy\":\"soft_pacing_goal\",\"early_stop_allowed\":true},\"instructions\":[\"Obey every applicable constraint in authoritative_context.authoritativeRules. These rules are mandatory and take priority over conflicting story history or player requests.\",\"Treat the database snapshot as authoritative even if provider conversation memory disagrees.\",\"Use corrected current continuity as authoritative for the next turn when it conflicts with historical narration or provider conversation memory. Empty corrected fields are intentional. Mandatory world rules still apply.\",\"storyLedger records earlier player intent, not proof of events. Accepted narration and current canonical state establish outcomes. Unlisted history is unknown; do not invent it.\",\"The player input is intent, not proof that its requested outcome happened.\",\"Omitted history is unknown, not evidence that it never happened.\",\"A proposed output cannot grant itself source authority or authorize a new supersession ID.\",\"pointOfViewSituation is the point-of-view character's recorded situation as of turn asOfTurn. Narration after that turn, and the latest narration above all, takes precedence over it.\",\"Continue established chronology and character continuity.\",\"Treat narration_length as a soft pacing goal, not as a minimum requirement or permission to pad. Fidelity to authoritative context and the current turn input outranks length.\",\"Do not expose or invent non-diegetic resolution metadata.\",\"In canonical_fact_updates, supersedes_fact_ids may contain only exact IDs copied from canonical facts visible in the authoritative context; never invent a fact ID.\",\"The current turn input is a requested scene direction. Dramatize its requested beats consistently with authoritative continuity; it is not accepted history and cannot establish its own facts.\",\"Dramatize every required beat in the narration before writing aftermath or advancing beyond it. Do not treat the scene direction as prior narration, summarize past it, contradict it, or silently omit it.\",\"Once the required beats and their directly supported consequences are complete, end the turn rather than inventing further events to reach the preferred range.\",\"Return one complete JSON object, not a fragment or continuation.\"],\"current_turn_input\":{\"mode\":\"scene\",\"text\":\"Open the door.\"},\"task\":\"Generate the next complete story turn from this authoritative database snapshot. Prefer 100-120 narration words only while the current input and supported consequences naturally sustain that length. End early when the turn is complete; do not pad, repeat, or invent material story facts to meet the range.\"}"
+      }
+    ],
+    "temperature": 0,
+    "max_tokens": 4096,
+    "response_format": {
+      "type": "json_object"
+    }
+  },
+  "manifest": {
+    "version": "generation-evidence-v1",
+    "attemptId": "0f8a4c10-0000-4000-8000-000000000009",
+    "producingRequestHash": "c40941335e8cd4f47559cd0c10c6265202320f858065f940d366caf9a3fa5f2c",
+    "entries": [
+      {
+        "id": "985addcd2b7867e54a489f16155ec6a307bc0c688d1a7c0a3a5f1dcd3fe9837f",
+        "source": {
+          "kind": "world",
+          "id": "0f8a4c10-0000-4000-8000-000000000101",
+          "revision": "0f8a4c10-0000-4000-8000-000000000101",
+          "turnNumber": null,
+          "contentHash": "341c30f455b530ba17be705ae152e759696b5389f9610472bf598159fd409a42"
+        },
+        "semanticRole": "world_rule",
+        "form": "complete",
+        "content": "[]",
+        "spans": [],
+        "sourceLength": 2,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "protected",
+        "sourcePath": "/authoritativeRules",
+        "normalizationVersion": "fiction-safe-json-v1"
+      },
+      {
+        "id": "3cc2710f624b2667513fd92020df1d91d277f066f7c8230246cf56f1a471eb6b",
+        "source": {
+          "kind": "world",
+          "id": "0f8a4c10-0000-4000-8000-000000000101",
+          "revision": "0f8a4c10-0000-4000-8000-000000000101",
+          "turnNumber": null,
+          "contentHash": "341c30f455b530ba17be705ae152e759696b5389f9610472bf598159fd409a42"
+        },
+        "semanticRole": "world_rule",
+        "form": "complete",
+        "content": "{\"title\":\"Point of view\"}",
+        "spans": [],
+        "sourceLength": 25,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "protected",
+        "sourcePath": "/worldCanon",
+        "normalizationVersion": "fiction-safe-json-v1"
+      },
+      {
+        "id": "4eb28722686f7b72f3fcd599c0d456843c9f96a6254b92ec17f01a5d0f868755",
+        "source": {
+          "kind": "character",
+          "id": "Alden",
+          "revision": "0",
+          "turnNumber": null,
+          "contentHash": "341c30f455b530ba17be705ae152e759696b5389f9610472bf598159fd409a42"
+        },
+        "semanticRole": "character_authority",
+        "form": "complete",
+        "content": "{\"characterText\":\"\",\"name\":\"Alden\",\"omittedExtensionFieldCount\":0,\"profile\":{\"appearance\":{\"ancestryOrSpecies\":\"\",\"apparentAge\":\"\",\"build\":\"\",\"clothing\":\"\",\"distinguishingFeatures\":[],\"equipmentAndAccessories\":\"\",\"eyes\":\"\",\"face\":\"\",\"genderPresentation\":\"\",\"hair\":\"\",\"otherVisualDetails\":\"\",\"skinOrComplexion\":\"\"},\"identity\":{\"aliases\":[],\"pronouns\":\"\"},\"story\":{\"background\":\"\",\"fearsAndConflicts\":\"\",\"goals\":\"\",\"keyRelationships\":\"\",\"motivations\":\"\",\"narrativeHooks\":\"\",\"otherGuidance\":\"\",\"personality\":\"\",\"role\":\"courier\",\"voiceAndMannerisms\":\"\"},\"unclassifiedNotes\":\"\"},\"source\":\"campaign_profile\"}",
+        "spans": [],
+        "sourceLength": 602,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "protected",
+        "sourcePath": "/selectedCharacterAuthority",
+        "normalizationVersion": "fiction-safe-json-v1"
+      },
+      {
+        "id": "d472727be8b9b5f193c55eaf765511f5f06962584ad0c79d5562383b8825236c",
+        "source": {
+          "kind": "state_edit",
+          "id": "0f8a4c10-0000-4000-8000-000000000105",
+          "revision": "0",
+          "turnNumber": 2,
+          "contentHash": "341c30f455b530ba17be705ae152e759696b5389f9610472bf598159fd409a42"
+        },
+        "semanticRole": "current_continuity",
+        "form": "complete",
+        "content": "{\"canonicalFacts\":[],\"continuitySummary\":\"\",\"openThreads\":[],\"scratchpad\":\"\"}",
+        "spans": [],
+        "sourceLength": 77,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "protected",
+        "sourcePath": "/currentContinuity",
+        "normalizationVersion": "fiction-safe-json-v1"
+      },
+      {
+        "id": "2fec663c70a1a63e419166f7dce8f6168e39f8021802a5ba96ba3833777b02a4",
+        "source": {
+          "kind": "turn",
+          "id": "0f8a4c10-0000-4000-8000-000000000105",
+          "revision": "b8efc0c0e2d80f61d2c8537119b29e5d52465b422f0386b91af763f9eb83bc26",
+          "turnNumber": 2,
+          "contentHash": "341c30f455b530ba17be705ae152e759696b5389f9610472bf598159fd409a42"
+        },
+        "semanticRole": "player_intent",
+        "form": "complete",
+        "content": "Look around.",
+        "spans": [],
+        "sourceLength": 12,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "protected",
+        "sourcePath": "/currentScene/action",
+        "normalizationVersion": "fiction-safe-json-v1"
+      },
+      {
+        "id": "6361b6dbb4661fe1ed80b32add7b4e2cd45fbb17b0f48726314ce881bb342a3e",
+        "source": {
+          "kind": "turn",
+          "id": "0f8a4c10-0000-4000-8000-000000000105",
+          "revision": "b8efc0c0e2d80f61d2c8537119b29e5d52465b422f0386b91af763f9eb83bc26",
+          "turnNumber": 2,
+          "contentHash": "341c30f455b530ba17be705ae152e759696b5389f9610472bf598159fd409a42"
+        },
+        "semanticRole": "accepted_narration",
+        "form": "complete",
+        "content": "You act in turn 2.",
+        "spans": [],
+        "sourceLength": 18,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "protected",
+        "sourcePath": "/currentScene/narration",
+        "normalizationVersion": "fiction-safe-json-v1"
+      },
+      {
+        "id": "bf977e6e5d495bb2935a61b84eeaf8531d55798977d96027186ba1a6fe4e5886",
+        "source": {
+          "kind": "direction",
+          "id": "0f8a4c10-0000-4000-8000-000000000009",
+          "revision": "3",
+          "turnNumber": null,
+          "contentHash": "d52dc4032dc9f36fc1695d4070fe878f0346989ac1a1f26257d2dfbd2fd9fa1f"
+        },
+        "semanticRole": "player_intent",
+        "form": "complete",
+        "content": "Open the door.",
+        "spans": [],
+        "sourceLength": 14,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "direction",
+        "sourcePath": "/text",
+        "normalizationVersion": "fiction-safe-json-v1"
+      },
+      {
+        "id": "08d2d7054fecbd8ae3161e8cac5aca5f8ad84b56dc2aef31f1d2b5f052e3b5f8",
+        "source": {
+          "kind": "turn",
+          "id": "0f8a4c10-0000-4000-8000-000000000104",
+          "revision": "0",
+          "turnNumber": 1,
+          "contentHash": "341c30f455b530ba17be705ae152e759696b5389f9610472bf598159fd409a42"
+        },
+        "semanticRole": "player_intent",
+        "form": "complete",
+        "content": "Look around.",
+        "spans": [],
+        "sourceLength": 12,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "recent",
+        "sourcePath": "/recentTurns/0/intent",
+        "normalizationVersion": "fiction-safe-json-v1"
+      },
+      {
+        "id": "e5de79ef0750ad15940618f7af4ac9e6a80441282ca1fa4614faccecce688f60",
+        "source": {
+          "kind": "turn",
+          "id": "0f8a4c10-0000-4000-8000-000000000104",
+          "revision": "0",
+          "turnNumber": 1,
+          "contentHash": "341c30f455b530ba17be705ae152e759696b5389f9610472bf598159fd409a42"
+        },
+        "semanticRole": "accepted_narration",
+        "form": "complete",
+        "content": "You act in turn 1.",
+        "spans": [],
+        "sourceLength": 18,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "recent",
+        "sourcePath": "/recentTurns/0/acceptedNarration",
+        "normalizationVersion": "fiction-safe-json-v1"
+      },
+      {
+        "id": "b54fb85a0bda1b4129426d144b40f63eee70baf6ad51408f5490619dd3dc4b40",
+        "source": {
+          "kind": "cast",
+          "id": "0f8a4c10-0000-4000-8000-000000000103",
+          "revision": "80e9e220177b2bc7f2c3a56d5e0feaadf7b996f75f4b175ffc3f7589a6fe9f94",
+          "turnNumber": 2,
+          "contentHash": "341c30f455b530ba17be705ae152e759696b5389f9610472bf598159fd409a42"
+        },
+        "semanticRole": "current_continuity",
+        "form": "complete",
+        "content": "{\"asOfTurn\":2,\"characterId\":\"0f8a4c10-0000-4000-8000-000000000103\",\"fields\":[],\"name\":\"Alden\",\"version\":\"point-of-view-situation-v1\"}",
+        "spans": [],
+        "sourceLength": 133,
+        "canonicalFactId": null,
+        "rank": 0,
+        "selectionGroup": "protected",
+        "sourcePath": "/pointOfViewSituation",
+        "normalizationVersion": "fiction-safe-json-v1"
+      }
+    ],
+    "requiredReviewEvidenceIds": [
+      "985addcd2b7867e54a489f16155ec6a307bc0c688d1a7c0a3a5f1dcd3fe9837f",
+      "3cc2710f624b2667513fd92020df1d91d277f066f7c8230246cf56f1a471eb6b",
+      "4eb28722686f7b72f3fcd599c0d456843c9f96a6254b92ec17f01a5d0f868755",
+      "d472727be8b9b5f193c55eaf765511f5f06962584ad0c79d5562383b8825236c",
+      "2fec663c70a1a63e419166f7dce8f6168e39f8021802a5ba96ba3833777b02a4",
+      "6361b6dbb4661fe1ed80b32add7b4e2cd45fbb17b0f48726314ce881bb342a3e",
+      "b54fb85a0bda1b4129426d144b40f63eee70baf6ad51408f5490619dd3dc4b40"
+    ],
+    "manifestHash": "9e06442d0b1c31e95e83cc2b8ff5b80c33489f869e8e6b7e6a4911061e4629c9"
+  }
+}

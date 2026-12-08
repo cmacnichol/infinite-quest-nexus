@@ -249,10 +249,10 @@ export function loadRuntimeConfig(): RuntimeConfig {
     );
   }
   const systemArchiveAllowLimitIncrease = booleanSetting("SYSTEM_ARCHIVE_ALLOW_LIMIT_INCREASE", false);
-  const castEditingEnabled = booleanSetting("CAST_EDITING_ENABLED", false);
-  const castPresetsEnabled = booleanSetting("CAST_PRESETS_ENABLED", false) && castEditingEnabled;
+  const castEditingEnabled = booleanSetting("CAST_EDITING_ENABLED", true);
+  const castPresetsEnabled = booleanSetting("CAST_PRESETS_ENABLED", true) && castEditingEnabled;
   const castContextWithoutDiscoveryEnabled = booleanSetting("CAST_CONTEXT_WITHOUT_DISCOVERY_ENABLED", false) && castEditingEnabled;
-  const castDiscoveryEnabled = booleanSetting("CAST_DISCOVERY_ENABLED", false) && castEditingEnabled;
+  const castDiscoveryEnabled = booleanSetting("CAST_DISCOVERY_ENABLED", true) && castEditingEnabled;
 
   return {
     logLevel: (process.env.LOG_LEVEL || "info") as NonNullable<RuntimeConfig["logLevel"]>,
@@ -308,8 +308,8 @@ export function loadRuntimeConfig(): RuntimeConfig {
     castLifecycleEnabled: booleanSetting("CAST_LIFECYCLE_ENABLED", false),
     castPresetsEnabled,
     castContextWithoutDiscoveryEnabled,
-    castAutoMatchEnabled: booleanSetting("CAST_AUTO_MATCH_ENABLED", false) && castDiscoveryEnabled,
-    castContextEnabled: booleanSetting("CAST_CONTEXT_ENABLED", false) && castEditingEnabled && (castDiscoveryEnabled || castContextWithoutDiscoveryEnabled),
+    castAutoMatchEnabled: booleanSetting("CAST_AUTO_MATCH_ENABLED", true) && castDiscoveryEnabled,
+    castContextEnabled: booleanSetting("CAST_CONTEXT_ENABLED", true) && castEditingEnabled && (castDiscoveryEnabled || castContextWithoutDiscoveryEnabled),
     historyCoverageEnabled: booleanSetting("HISTORY_COVERAGE_ENABLED", true),
     castBackfillEnabled: booleanSetting("CAST_BACKFILL_ENABLED", false) && castDiscoveryEnabled,
     textProviderConcurrency: requiredIntegerSetting("TEXT_PROVIDER_CONCURRENCY", 2, 1, 1000),

@@ -1,4 +1,5 @@
 import { projectProviderFailureEvidence } from "../../../packages/contracts/src/provider-failure.js";
+import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { nextContinuityReviewAction } from "../../../packages/application/src/memory/continuity-review-attempt-policy.js";
 import { estimateContinuityReviewPlanningTokens, prepareContinuityRepair, prepareContinuityReview, validatePreparedContinuityReviewResult, continuityReviewUnavailableReason, ContinuityReviewAttemptError } from "./story-continuity-review-adapter.js";
@@ -8,8 +9,8 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, canonicalEvidenceJson, hasGenerationCharacterAuthority, isGenerationBaseIdentityV4 } from "../../../packages/application/src/memory/generation-context.js";
-import { planGenerationPromptContext, type PromptCandidate } from "./generation-context-planner.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
+import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
   responseContractPreparedFailureRequestBodyCharacterLimit
@@ -40,7 +41,7 @@ import {
   PromptSnapshot,
   PromptTemplateKey
 } from "../../../packages/contracts/src/prompt-library.js";
-import { generationPolicySnapshotSchema } from "../../../packages/contracts/src/campaign-generation-policy.js";
+import { generationPolicyRequiresProtocolUpgrade, generationPolicySnapshotSchema, storytellerTrackersInactive } from "../../../packages/contracts/src/campaign-generation-policy.js";
 import { effectiveProviderConfigurationFingerprint, isHistoryCoverageContextProtocol, storyMemoryPolicySnapshotSchema } from "../../../packages/contracts/src/story-memory-policy.js";
 import { renderPromptTemplate } from "../../../packages/contracts/src/prompt-library.js";
 import {
@@ -50,10 +51,10 @@ import {
 } from "../../../packages/contracts/src/story-settings.js";
 import {
   appendStoryOutputEncodingContract,
+  isPointOfViewStoryProtocol,
   projectSafeGenerationContextDiagnostic,
   projectSafeGenerationDiagnostic,
-  storyOutputEncodingContract,
-  STORY_PARAGRAPH_WIRE_SCHEMA_VERSION
+  storyOutputEncodingContract
 } from "../../../packages/contracts/src/story-prompt.js";
 import type { GenerationFailureDiagnostic } from "../../../packages/contracts/src/generation-review.js";
 import type {
@@ -65,7 +66,10 @@ import type {
   GenerationStreamingState,
   FactFormatRepairApplication
 } from "../../../packages/database/src/generation-execution-repository.js";
+import { POINT_OF_VIEW_UNAVAILABLE_MESSAGE, pointOfViewRecoveryMetadata } from "../../../packages/database/src/point-of-view-repository.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
+import { withTransaction } from "../../../packages/database/src/pool.js";
+import { readTurnVisualReference } from "../../../packages/database/src/turn-visual-reference.js";
 import type { IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
 import {
   activatedEventsFromResponse,
@@ -177,16 +181,23 @@ export function castAdmissionFailureReason(error: unknown): CastAdmissionFailure
   return "unexpected_error";
 }
 
+/** Direct-model legacy jobs can retain a basis for budgeting and identity. */
+function nativeStoryRouteBasis(job: Pick<GenerationExecutionPayload, "orchestration_private">) {
+  const state = job.orchestration_private;
+  const routeBasis = state?.textExecutionRouteBasis;
+  return routeBasis?.selection.kind === "openrouter_preset" || state?.queuedResponsePolicy?.version === 2
+    ? routeBasis : undefined;
+}
+
 /**
  * Creates one invocation-specific prompt from private frozen route evidence.
- * The plan deliberately remains executor-local; provider requests carry only
- * their public transport fields and cannot serialize private route metadata.
+ * The plan remains executor-local and never becomes public transport metadata.
  */
 export function deriveCampaignTextExecutionPlan(
   job: Pick<GenerationExecutionPayload, "orchestration_private">,
   operationPrompt: string
 ): TextExecutionPlan | undefined {
-  const routeBasis = job.orchestration_private?.textExecutionRouteBasis;
+  const routeBasis = nativeStoryRouteBasis(job);
   return routeBasis ? deriveTextExecutionPlan(routeBasis, operationPrompt) : undefined;
 }
 
@@ -205,7 +216,7 @@ function frozenStorySchemaVersion(job: GenerationExecutionPayload): string | nul
  * story wire is already the new story-native-v3 identity.
  */
 function eventCoveragePromptOptions(job: GenerationExecutionPayload): { framing: "story-native-v3" | null } {
-  return { framing: frozenStorySchemaVersion(job) === STORY_PARAGRAPH_WIRE_SCHEMA_VERSION ? "story-native-v3" : null };
+  return { framing: storyOutputEncodingContract(frozenStorySchemaVersion(job)) ? "story-native-v3" : null };
 }
 
 function prepareCampaignSystemPrompt(job: GenerationExecutionPayload, operationPrompt: string) {
@@ -220,7 +231,7 @@ export function bindCampaignTextExecutionPlan(
   request: ProviderRequest,
   preboundPlan?: TextExecutionPlan
 ): ProviderRequest {
-  const routeBasis = job.orchestration_private?.textExecutionRouteBasis;
+  const routeBasis = nativeStoryRouteBasis(job);
   if (!routeBasis) {
     if (preboundPlan) throw new Error("A Story text execution plan cannot be bound without its frozen route basis.");
     return request;
@@ -278,9 +289,11 @@ type GenerationCostAttribution = Readonly<{
 }>;
 
 export type GenerationExecutionCollaborators = Readonly<{
-  prepareCastDiscoveryExecution?(input: { ownerUserId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
-  /** Records provider-free lexical cast mentions with the accepted turn. Default off. */
+  prepareCastDiscoveryExecution?(input: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
+  /** Records provider-free lexical cast mentions with the accepted turn when the campaign's level grants them. Default off. */
   castLexicalMentionsEnabled?: boolean;
+  /** Installation flags the commit resolves each campaign's Character tracking level against. */
+  characterTracking?: CharacterTrackingInstallation;
   memory: MemoryGenerationTransactionPort;
   illustration: IllustrationGenerationTransactionPort;
   /** Resolves optional illustration route metadata before the accepted-turn transaction begins. */
@@ -334,11 +347,39 @@ export type GenerationExecutorDependencies = Readonly<{
   collaborators: GenerationExecutionCollaborators;
   /** Present only while one leased executor invocation is active. */
   responseContractScope?: GenerationLeaseScope;
+  observeProviderPhaseFailure?(error: unknown, trace: ProviderPhaseFailure): void;
 }>;
 
 type StoryCostOperation = "rpg_assessment" | "event_trigger_before" | "story_generation"
   | "story_recovery" | "story_choice_repair" | "event_trigger_after" | "event_extension"
   | "scene_coverage_validation" | "event_coverage_validation" | "scene_coverage_rewrite" | "story_continuity_review" | "story_continuity_repair";
+
+type PostResponsePhase = "provider_returned_identity" | "provider_attempt_finalization"
+  | "provider_response_binding" | "provider_response_contract" | "provider_accounting";
+
+type ProviderPhaseFailure = Readonly<{
+  phase: PostResponsePhase;
+  storyOperation: StoryCostOperation;
+  providerResponseId: string | null;
+  invocationId: string | null;
+  physicalAttemptId: string | null;
+  errorCode: string;
+}>;
+
+function providerPhaseFailureFor(traces: ReadonlyMap<unknown, ProviderPhaseFailure>, error: unknown): ProviderPhaseFailure | undefined {
+  try {
+    let current = error;
+    for (let depth = 0; depth < 8; depth += 1) {
+      const trace = traces.get(current);
+      if (trace) return trace;
+      if (typeof current !== "object" || current === null || !("cause" in current)) return undefined;
+      current = current.cause;
+    }
+  } catch {
+    // Exception accessors are outside the diagnostics trust boundary.
+  }
+  return undefined;
+}
 
 type TurnGenerationPhase =
   | "provider_loading"
@@ -350,7 +391,11 @@ type TurnGenerationPhase =
   | "prompt_preparation"
   | "streaming_illustration_setup"
   | "story_generation"
+  | "primary_result_checkpoint"
+  | "primary_preview_flush"
   | "story_validation"
+  | "generation_validation_record"
+  | "generation_review_checkpoint"
   | "story_recovery"
   | "story_choice_repair"
   | "scene_coverage_validation"
@@ -359,6 +404,7 @@ type TurnGenerationPhase =
   | "event_extension"
   | "story_continuity_review"
   | "story_continuity_repair"
+  | "turn_commit_entry"
   | "turn_commit";
 
 type StoryResponseContractIdentity = Readonly<{ key: ResponseInvocationKeyV2; schemaOperation: string }>;
@@ -485,6 +531,10 @@ type TurnGenerationDiagnosticContext = {
 };
 
 const SAFE_DIAGNOSTIC_ERROR_CODES = new Set([
+  "40001",
+  "40p01",
+  "55p03",
+  "57014",
   "active_generation_exists",
   "authoritative_context_invalid",
   "continuity_review_unavailable",
@@ -503,6 +553,8 @@ const SAFE_DIAGNOSTIC_ERROR_CODES = new Set([
   "lease_lost",
   "mechanics_leak",
   "output_limit",
+  "prepared_route_identity_mismatch",
+  "prepared_route_lease_lost",
   "provider_request_timeout",
   "provider_transport_error",
   "replacement_work_active",
@@ -666,7 +718,8 @@ const RECOVERABLE_INTEGRITY_ERROR_CODES = new Set([
   "response_contract_unsupported_adapter",
   "response_contract_identity_mismatch",
   "response_contract_request_evidence_too_large",
-  "generation_checkpoint_incompatible"
+  "generation_checkpoint_incompatible",
+  "pov_character_unavailable"
 ]);
 
 function isRecoverableIntegrityError(error: unknown): error is ContextBudgetError {
@@ -703,6 +756,10 @@ function recoverableIntegrityDiagnostic(error: unknown): Readonly<{
   recoveryMetadata: Record<string, unknown>;
 }> {
   const errorCode = errorCodeFrom(error);
+  if (errorCode === "pov_character_unavailable") {
+    return { errorCode, errorMessage: POINT_OF_VIEW_UNAVAILABLE_MESSAGE,
+      recoveryMetadata: pointOfViewRecoveryMetadata((error as { pointOfViewCode?: unknown }).pointOfViewCode) };
+  }
   const scope = diagnosticBudgetScope(error);
   const diagnostic = error instanceof ContextBudgetError
     ? projectSafeGenerationDiagnostic({
@@ -766,6 +823,18 @@ function safeLogErrorCode(value: unknown, fallback = "unclassified_error"): stri
 
 function safeLogProviderIdentity(value: unknown): string | null {
   return typeof value === "string" && /^[a-zA-Z0-9_-]{1,256}$/.test(value) ? value : null;
+}
+
+function openRouterFailureLogFields(error: unknown) {
+  const routeError = preparedRouteTerminalError(error);
+  const responseError = routeError ? null : preparedResponseContractError(error);
+  const errorType = routeError?.openRouterErrorType ?? responseError?.openRouterErrorType;
+  if (!errorType) return {};
+  return {
+    providerFailureOpenRouterErrorType: errorType,
+    physicalAttemptId: safeLogProviderIdentity(routeError?.attemptId),
+    providerResponseId: safeLogProviderIdentity(routeError?.providerResponseId ?? responseError?.responseId)
+  };
 }
 
 function failureDiagnosticFor(error: unknown, attemptNumber: number, phase: string, responseContractDiagnostic: string | null = null): GenerationFailureDiagnostic {
@@ -999,14 +1068,15 @@ function preparedRequestForResult(
   return { body, payloadHash: sha256(body) };
 }
 
-function choiceRepairPreparedRequest(
+export function choiceRepairPreparedRequest(
   provider: GenerationTextProvider,
   job: GenerationExecutionPayload,
   systemPrompt: string,
   base: Omit<StoryTurnOutput, "choices" | "custom_action_suggestion">,
   responseFormat: "json_object" | "json_schema" | "none",
   responseContract?: ProviderRequest["responseContract"],
-  textExecutionPlan?: TextExecutionPlan
+  textExecutionPlan?: TextExecutionPlan,
+  pointOfViewName?: string
 ): Readonly<{ body: string; payloadHash: string }> {
   const request = {
     // Keep the trusted operation prompt uncomposed here. The frozen
@@ -1014,7 +1084,7 @@ function choiceRepairPreparedRequest(
     // preset prompt exactly once; precomposing it makes the v2 plan binder
     // treat the preset prefix as operation content.
     systemPrompt,
-    input: buildStoryOnlyChoiceRepairInput(base, systemPrompt),
+    input: buildStoryOnlyChoiceRepairInput(base, systemPrompt, pointOfViewName),
     budgetOutput: { kind: "story_choice_repair" as const },
     ...(responseContract ? { responseContract } : {})
   };
@@ -1623,6 +1693,52 @@ export async function callCampaignTextProvider(
     job, operation, typeof preparedRequest.onChunk === "function", prepared.payloadHash, provider,
     request.systemPrompt, executionPlan
   ) : undefined;
+  const logResultReceived = (providerResponseId: unknown, invocationId?: string, physicalAttemptId?: string) => {
+    emitDiagnostic(() => logger.info({
+      event: "turn_generation_provider_result_received",
+      ...generationLogContext(job, scope?.workerId),
+      storyOperation: operation,
+      providerResponseId: safeLogProviderIdentity(providerResponseId),
+      invocationId: safeLogProviderIdentity(invocationId),
+      physicalAttemptId: safeLogProviderIdentity(physicalAttemptId)
+    }));
+  };
+  const preparedFinalizationFailures = new Map<unknown, ProviderPhaseFailure>();
+  const reportPostResponseFailure = (
+    phase: PostResponsePhase,
+    error: unknown,
+    providerResponseId: unknown,
+    invocationId?: string,
+    physicalAttemptId?: string
+  ): ProviderPhaseFailure => {
+    const trace = {
+      phase, storyOperation: operation, errorCode: diagnosticErrorCode(error),
+      providerResponseId: safeLogProviderIdentity(providerResponseId),
+      invocationId: safeLogProviderIdentity(invocationId),
+      physicalAttemptId: safeLogProviderIdentity(physicalAttemptId)
+    };
+    emitDiagnostic(() => dependencies.observeProviderPhaseFailure?.(error, trace));
+    emitDiagnostic(() => logger.error({
+      event: "turn_generation_post_response_failed",
+      ...generationLogContext(job, scope?.workerId),
+      ...trace,
+      errorType: diagnosticErrorName(error)
+    }));
+    return trace;
+  };
+  const runPostResponsePhase = async <T>(
+    phase: PostResponsePhase,
+    result: ProviderResult,
+    invocationId: string | undefined,
+    run: () => T | Promise<T>
+  ): Promise<T> => {
+    try {
+      return await run();
+    } catch (error) {
+      reportPostResponseFailure(phase, error, result.responseId, invocationId, result.physicalAttemptId);
+      throw error;
+    }
+  };
   const logV2ProviderFailure = (error: unknown, startedAt: number) => {
     logProviderTransportError(error, {
       generationJobId: job.id,
@@ -1646,22 +1762,22 @@ export async function callCampaignTextProvider(
       ...(errorCode ? { errorCode } : {}),
       ...(budgetScope ? { budgetScope } : {}),
       ...(transportError ? { providerCategory: transportError.causeCategory } : {}),
+      ...openRouterFailureLogFields(error),
       transportTimedOut: Boolean(transportError?.timedOut),
       durationMs: Date.now() - startedAt
     });
   };
   const logAccountingFailure = (error: unknown, startedAt: number) => {
-    const rawErrorCode = errorCodeFrom(error);
-    logger.warn({
+    emitDiagnostic(() => logger.warn({
       event: "turn_generation_accounting_failed",
       ...generationLogContext(job),
       storyOperation: operation,
       streaming: typeof request.onChunk === "function",
       recovery: Boolean(request.recoveryInput),
       errorName: diagnosticErrorName(error),
-      ...(rawErrorCode ? { errorCode: safeLogErrorCode(rawErrorCode) } : {}),
+      errorCode: diagnosticErrorCode(error),
       durationMs: Date.now() - startedAt
-    });
+    }));
   };
   if (invocation) {
     const checkedPrepared = prepared!;
@@ -1710,6 +1826,11 @@ export async function callCampaignTextProvider(
             kind: "story", ownerUserId: job.owner_user_id, generationJobId: job.id,
             invocationId: reserved.id, workerId: scope.workerId
           },
+          observeResult: ({ providerResponseId, physicalAttemptId }) =>
+            logResultReceived(providerResponseId, reserved.id, physicalAttemptId),
+          observeFinalizationFailure: ({ phase, providerResponseId, physicalAttemptId }, error) => {
+            preparedFinalizationFailures.set(error, reportPostResponseFailure(phase, error, providerResponseId, reserved.id, physicalAttemptId));
+          },
           ...(options?.bypassResponseCache ? { bypassResponseCache: true } : {}),
           ...(presetBinding ? {
             frozenResponseContracts: presetBinding.frozen,
@@ -1719,8 +1840,9 @@ export async function callCampaignTextProvider(
           } : {})
         })
         : await provider.execute(transportRequest);
+      if (!executionPlan) logResultReceived(result.responseId, reserved.id);
     } catch (error) {
-      logV2ProviderFailure(error, startedAt);
+      if (!providerPhaseFailureFor(preparedFinalizationFailures, error)) logV2ProviderFailure(error, startedAt);
       const preparedError = preparedResponseContractError(error) ?? undefined;
       let nextPreparedResponseFailures: NonNullable<GenerationOrchestrationState["preparedResponseFailures"]> | null = null;
       if (preparedError) {
@@ -1764,38 +1886,45 @@ export async function callCampaignTextProvider(
       }
       throw error;
     }
-    const returnedPrepared = result.preparedRequest;
-    if (!returnedPrepared || returnedPrepared.payloadHash !== sha256(returnedPrepared.body)
-      || (!result.physicalAttemptId && (returnedPrepared.body !== checkedPrepared.body
-        || returnedPrepared.payloadHash !== checkedPrepared.payloadHash))) {
-      throw Object.assign(new Error("The provider result does not match the reserved response-contract request."), {
-        code: "response_contract_identity_mismatch"
-      });
-    }
-    const completed = await dependencies.repository.completeResponseContractInvocation(scope, reserved.id, {
-      returnedModel: result.returnedModel ?? null,
-      returnedProviderRoute: result.returnedProviderRoute ?? null,
-      diagnosticCode: null,
-      ...(result.physicalAttemptId ? {
-        physicalAttemptId: result.physicalAttemptId,
-        physicalRequestPayloadHash: returnedPrepared.payloadHash
-      } : {}),
-      resultHash: operation === "scene_coverage_validation"
-        ? sceneCoverageReplayResultHash({
-          content: result.content,
-          outputLimited: result.outputLimited,
-          returnedModel: result.returnedModel ?? null,
-          returnedProviderRoute: result.returnedProviderRoute ?? null
-        })
-        : null
+    const returnedPrepared = await runPostResponsePhase("provider_response_binding", result, reserved.id, () => {
+      const returned = result.preparedRequest;
+      if (!returned || returned.payloadHash !== sha256(returned.body)
+        || (!result.physicalAttemptId && (returned.body !== checkedPrepared.body
+          || returned.payloadHash !== checkedPrepared.payloadHash))) {
+        throw Object.assign(new Error("The provider result does not match the reserved response-contract request."), {
+          code: "response_contract_identity_mismatch"
+        });
+      }
+      return returned;
     });
-    if (!completed || completed.status !== "completed") throw Object.assign(new Error("The response-contract completion lost its lease."), { code: "lease_lost" });
+    await runPostResponsePhase("provider_response_contract", result, reserved.id, async () => {
+      const completed = await dependencies.repository.completeResponseContractInvocation!(scope, reserved.id, {
+        returnedModel: result.returnedModel ?? null,
+        returnedProviderRoute: result.returnedProviderRoute ?? null,
+        diagnosticCode: null,
+        ...(result.physicalAttemptId ? {
+          physicalAttemptId: result.physicalAttemptId,
+          physicalRequestPayloadHash: returnedPrepared.payloadHash
+        } : {}),
+        resultHash: operation === "scene_coverage_validation"
+          ? sceneCoverageReplayResultHash({
+            content: result.content,
+            outputLimited: result.outputLimited,
+            returnedModel: result.returnedModel ?? null,
+            returnedProviderRoute: result.returnedProviderRoute ?? null
+          })
+          : null
+      });
+      if (!completed || completed.status !== "completed") {
+        throw Object.assign(new Error("The response-contract completion lost its lease."), { code: "lease_lost" });
+      }
+    });
     try {
-      await dependencies.collaborators.recordProfileCost(
+      await runPostResponsePhase("provider_accounting", result, reserved.id, () => dependencies.collaborators.recordProfileCost(
         dependencies.pool, provider, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id,
         generationJobId: job.id, category: "story", operation,
         ...(result.physicalAttemptId ? { localCallId: result.physicalAttemptId } : {}) }, result
-      );
+      ));
     } catch (error) {
       logAccountingFailure(error, startedAt);
       throw error;
@@ -1830,15 +1959,26 @@ export async function callCampaignTextProvider(
       canonicalBudgeting: true,
       effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job)
     };
+    const legacyBasis = executionPlan ? undefined : job.orchestration_private?.textExecutionRouteBasis;
     const result = executionPlan
       ? await requirePreparedTextExecutor(dependencies.collaborators).execute({
         plan: executionPlan, operation, ownerUserId: job.owner_user_id,
         providerProfileId: job.orchestration_private?.textExecutionRouteBasis?.credentialReference ?? job.provider_profile_id,
-        request: transportRequest
+        request: transportRequest,
+        observeResult: ({ providerResponseId, physicalAttemptId }) =>
+          logResultReceived(providerResponseId, undefined, physicalAttemptId),
+        observeFinalizationFailure: ({ phase, providerResponseId, physicalAttemptId }, error) => {
+          preparedFinalizationFailures.set(error, reportPostResponseFailure(phase, error, providerResponseId, undefined, physicalAttemptId));
+        }
       })
-      : await provider.execute(transportRequest);
+      : legacyBasis ? await provider.execute(transportRequest, {
+        maxOutputTokens: effectiveMaxOutputTokens(provider, job),
+        requestTimeoutMs: legacyBasis.requestTimeoutMs,
+        ...(legacyBasis.parameters.temperature === undefined ? {} : { temperature: legacyBasis.parameters.temperature })
+      }) : await provider.execute(transportRequest);
     providerReturned = true;
-    await dependencies.collaborators.recordProfileCost(
+    if (!executionPlan) logResultReceived(result.responseId);
+    await runPostResponsePhase("provider_accounting", result, undefined, () => dependencies.collaborators.recordProfileCost(
       dependencies.pool,
       provider,
       {
@@ -1849,7 +1989,7 @@ export async function callCampaignTextProvider(
         operation
       },
       result
-    );
+    ));
     logger.info({
       event: "turn_generation_provider_completed",
       ...generationLogContext(job),
@@ -1873,6 +2013,7 @@ export async function callCampaignTextProvider(
       logAccountingFailure(error, startedAt);
       throw error;
     }
+    if (providerPhaseFailureFor(preparedFinalizationFailures, error)) throw error;
     logProviderTransportError(error, {
       generationJobId: job.id,
       campaignId: job.campaign_id,
@@ -1895,6 +2036,7 @@ export async function callCampaignTextProvider(
       ...(errorCode ? { errorCode } : {}),
       ...(budgetScope ? { budgetScope } : {}),
       ...(transportError ? { providerCategory: transportError.causeCategory } : {}),
+      ...openRouterFailureLogFields(error),
       transportTimedOut: Boolean(transportError?.timedOut),
       durationMs: Date.now() - startedAt
     });
@@ -1975,9 +2117,16 @@ async function executeLoadedGeneration(
 ): Promise<boolean> {
   const { repository, collaborators, pool } = dependencies;
   const scope = { jobId: job.id, ownerUserId: job.owner_user_id, workerId };
+  const providerPhaseFailures = new Map<unknown, ProviderPhaseFailure>();
   // Keep the lease scope invocation-local: a shared executor can process more
   // than one job concurrently, while an audit must never borrow another job's lease.
-  const ledgerDependencies: GenerationExecutorDependencies = { ...dependencies, responseContractScope: scope };
+  const ledgerDependencies: GenerationExecutorDependencies = {
+    ...dependencies,
+    responseContractScope: scope,
+    observeProviderPhaseFailure(error, trace) {
+      providerPhaseFailures.set(error, trace);
+    }
+  };
   const generationStartedAt = Date.now();
   const diagnosticContext: TurnGenerationDiagnosticContext = {
     generationJobId: job.id,
@@ -1993,18 +2142,42 @@ async function executeLoadedGeneration(
     activePhase = phaseName;
     return runTurnGenerationPhase(diagnosticContext, phaseName, generationStartedAt, operation);
   };
+  const enterCommit = (action: string) => phase("turn_commit_entry", async () => {
+    assertActiveGenerationUpdate(await repository.markCommitting(scope), action);
+  });
+  const saveReviewCheckpoint = (gate: Parameters<GenerationExecutionRepository["pauseForReview"]>[1], action: string) =>
+    phase("generation_review_checkpoint", async () => {
+      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), action);
+    });
   const frozenStoryMemoryPolicy = job.context_options && typeof job.context_options === "object" && "storyMemoryPolicy" in job.context_options
     ? storyMemoryPolicySnapshotSchema.safeParse((job.context_options as Record<string, unknown>).storyMemoryPolicy)
     : null;
   const frozenStoryMemoryPolicySnapshot = frozenStoryMemoryPolicy?.success
     ? frozenStoryMemoryPolicy.data
     : null;
+  let needsNewerBinary: boolean;
+  let frozenPointOfView: { characterId: string | null } | null = null;
   try {
-    assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
+    frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
+    // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
+    const markers = { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot, baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView };
+    needsNewerBinary = generationJobNeedsNewerBinary(markers);
+    if (!needsNewerBinary) assertGenerationPointOfViewMarkers(markers);
+    if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
   } catch {
-    throw Object.assign(new Error("The frozen recent-window identity is incompatible with its policy."), {
+    throw Object.assign(new Error("The frozen generation identity is incompatible with its policy."), {
       code: "generation_checkpoint_incompatible"
     });
+  }
+  if (needsNewerBinary) {
+    assertActiveGenerationUpdate(await repository.markRecoverable({
+      jobId: job.id, ownerUserId: job.owner_user_id, workerId, providerResponseId: null, providerFinishReason: null,
+      errorCode: "story_memory_policy_worker_incompatible", errorMessage: "Saved generation requires a newer worker.",
+      recoveryMetadata: { reason: "story_memory_policy_worker_incompatible", diagnostic: {
+        code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue"
+      } }
+    }), "saving newer-binary generation recovery state");
+    return false;
   }
   if (frozenStoryMemoryPolicy && !frozenStoryMemoryPolicy.success) {
     assertActiveGenerationUpdate(await repository.markRecoverable({
@@ -2018,7 +2191,8 @@ async function executeLoadedGeneration(
     return false;
   }
   const frozenPromptEnvelope = job.prompt_snapshot;
-  if ((frozenStoryMemoryPolicySnapshot?.castContext === true) !== isGenerationBaseIdentityV4(job.generation_base_identity)) {
+  if ((frozenStoryMemoryPolicySnapshot?.castContext === true)
+    !== hasCapturedCast(job.generation_base_identity)) {
     assertActiveGenerationUpdate(await repository.markRecoverable({
       jobId: job.id, ownerUserId: job.owner_user_id, workerId, providerResponseId: null, providerFinishReason: null,
       errorCode: "story_memory_cast_base_mismatch", errorMessage: "Saved cast capability does not match the captured generation base.",
@@ -2095,7 +2269,24 @@ async function executeLoadedGeneration(
     }), "saving invalid generation policy recovery state");
     return false;
   }
+  if (parsedGenerationPolicy !== null && generationPolicyRequiresProtocolUpgrade(parsedGenerationPolicy.data)) {
+    // A newer Story Direction protocol is readable here but its commit rules are not; never run it with v1 behaviour.
+    assertActiveGenerationUpdate(await repository.markRecoverable({
+      jobId: job.id,
+      ownerUserId: job.owner_user_id,
+      workerId,
+      providerResponseId: null,
+      providerFinishReason: null,
+      errorCode: "generation_policy_invalid",
+      errorMessage: "Saved generation policy requires a newer protocol.",
+      recoveryMetadata: { reason: "generation_policy_invalid", diagnostic: {
+        code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue"
+      } }
+    }), "saving newer generation policy protocol recovery state");
+    return false;
+  }
   const generationPolicy = parsedGenerationPolicy === null ? null : parsedGenerationPolicy.data;
+  const storyOutputOptions = { trackersInactive: storytellerTrackersInactive(generationPolicy) } as const;
   const hasFrozenStoryMemoryPolicy = frozenStoryMemoryPolicySnapshot !== null;
   const frozenStoryPromptContractProtocol = hasFrozenStoryMemoryPolicy
     ? undefined
@@ -2187,7 +2378,7 @@ async function executeLoadedGeneration(
           || candidate.protocol.promptHash !== (promptSnapshot.continuityReview?.review.hash ?? sha256(""))
           || candidate.policyHash !== frozenStoryMemoryPolicySnapshot?.policyHash
           || candidate.storyHash !== sha256(canonicalEvidenceJson(story))
-          || mechanicsLeakFields(story).length
+          || mechanicsLeakFields(story, storyOutputOptions).length
           || !providerDescriptor || typeof providerDescriptor !== "object" || typeof (providerDescriptor as { id?: unknown }).id !== "string"
           || typeof (providerDescriptor as { providerType?: unknown }).providerType !== "string" || typeof (providerDescriptor as { model?: unknown }).model !== "string"
           || !response || typeof response !== "object" || typeof (response as { content?: unknown }).content !== "string"
@@ -2200,7 +2391,7 @@ async function executeLoadedGeneration(
       const chronicleRetrieval = chronicleRetrievalAuditSchema.parse(generation.chronicleRetrieval);
       assertActiveGenerationUpdate(await repository.markGenerating(scope), "resuming final Keep generation state");
       assertActiveGenerationUpdate(await repository.markValidating(scope), "resuming final Keep validation");
-      assertActiveGenerationUpdate(await repository.markCommitting(scope), "resuming final Keep commit");
+      await enterCommit("resuming final Keep commit");
       let illustrationTextExecutionSnapshot = job.streaming_segments_state?.illustrationTextExecutionSnapshot as IllustrationTextExecutionSnapshot | undefined;
       if (!illustrationTextExecutionSnapshot) {
         try {
@@ -2237,7 +2428,8 @@ async function executeLoadedGeneration(
         providerResponseId: (response as ProviderResult).responseId || null, finishReason: (response as ProviderResult).finishReason || null });
       return true;
     }
-    const routeBasis = job.orchestration_private?.textExecutionRouteBasis;
+    const storedRouteBasis = job.orchestration_private?.textExecutionRouteBasis;
+    const routeBasis = nativeStoryRouteBasis(job);
     if (routeBasis) {
       if (!collaborators.verifyTextExecutionRouteAuthority
         || !await collaborators.verifyTextExecutionRouteAuthority(job.owner_user_id, routeBasis)) {
@@ -2247,7 +2439,8 @@ async function executeLoadedGeneration(
       }
     }
     const provider = await phase("provider_loading", async () => {
-      if (!routeBasis) return collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id, job.requested_model);
+      if (!routeBasis) return collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id,
+        storedRouteBasis?.candidates[0]?.modelId ?? job.requested_model);
       requirePreparedTextExecutor(collaborators);
       const limits = frozenRouteLimits(job)!;
       const queued = job.orchestration_private?.queuedResponsePolicy as QueuedResponsePolicyVersioned | undefined;
@@ -2277,7 +2470,11 @@ async function executeLoadedGeneration(
     // established profile-fingerprint reclaim guard. Native v2 instead uses
     // the frozen route plan and current credential/endpoint authority above.
     const isV2FrozenDelivery = job.orchestration_private?.frozenResponseContracts?.version === 2;
-    if (!isV2FrozenDelivery && frozenStoryMemoryPolicySnapshot && effectiveProviderConfigurationHash(provider, job) !== frozenStoryMemoryPolicySnapshot.providerConfigurationFingerprint) {
+    const legacyRouteChanged = !routeBasis && storedRouteBasis
+      && (provider.executionRevision !== storedRouteBasis.profileRevision
+        || provider.authorityRevision !== storedRouteBasis.authorityRevision);
+    if (!isV2FrozenDelivery && (legacyRouteChanged || (frozenStoryMemoryPolicySnapshot
+      && effectiveProviderConfigurationHash(provider, job) !== frozenStoryMemoryPolicySnapshot.providerConfigurationFingerprint))) {
       assertActiveGenerationUpdate(await repository.markRecoverable({ ...scope, providerResponseId: null, providerFinishReason: null,
         errorCode: "generation_checkpoint_incompatible", errorMessage: "The provider configuration changed after this job was queued.",
         recoveryMetadata: { reason: "provider_configuration_changed", diagnostic: {
@@ -2441,7 +2638,8 @@ async function executeLoadedGeneration(
         query: safeAction,
         retrievalBudgetTokens: safeContextBudget,
         expectedBaseIdentity: job.generation_base_identity,
-        ...(hasFrozenStoryMemoryPolicy ? { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot } : {})
+        ...(hasFrozenStoryMemoryPolicy ? { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot } : {}),
+        ...(frozenPointOfView ? { pointOfView: frozenPointOfView } : {})
       };
     const deferredHistoryCandidates = isHistoryCoverageContextProtocol(frozenStoryMemoryPolicySnapshot?.contextProtocol);
     let generationContext = await phase("context_retrieval", () => deferredHistoryCandidates
@@ -2458,6 +2656,8 @@ async function executeLoadedGeneration(
       currentScene: generationContext.authority.latestTurn ?? null,
       chronicle: []
     };
+    const choiceRepairPointOfViewName = isPointOfViewStoryProtocol(frozenStoryMemoryPolicySnapshot?.promptProtocol)
+      ? generationContext.authority.characterAuthority?.name : undefined;
     const inputs = await phase("orchestration_loading", async () => job.orchestration_inputs);
     let orchestration = job.orchestration_private || {};
     const savedReviewBudgetDiagnostic = orchestration.contextDiagnostic?.operation === "story_continuity_review"
@@ -2540,7 +2740,7 @@ async function executeLoadedGeneration(
         ...carriedAppliedFactFormatRepair(),
         retryFailure
       });
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "re-offering the original candidate after an authorized repair failed");
+      await saveReviewCheckpoint(gate, "re-offering the original candidate after an authorized repair failed");
       return true;
     };
     if (structureRetryReceipt) {
@@ -2681,7 +2881,7 @@ async function executeLoadedGeneration(
               } : provider,
               manifest, producingRequestHash: manifest.producingRequestHash,
               promptSnapshot: frozenPromptEnvelope, reviewMode: frozenStoryMemoryPolicySnapshot.policy.continuityReview as "observe" | "enforce",
-              direction: safeAction, candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
+              direction: storyDirection(generationContext.authority, safeAction), candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
               ...(reviewerSerializationRoute ? {
                 bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).request,
@@ -2693,7 +2893,8 @@ async function executeLoadedGeneration(
           planningReviewerRoute
             ? planningReviewerRoute.effectiveContextWindowTokens - planningReviewerRoute.effectiveOutputTokens
             : undefined,
-          frozenStoryMemoryPolicySnapshot?.contextProtocol
+          frozenStoryMemoryPolicySnapshot?.contextProtocol,
+          storytellerTrackersInactive(generationPolicy)
         );
         const reservation = {
           recentTurnIds: reservationPlan.promptContext.recentTurns?.map((turn) => turn.sourceId) ?? [],
@@ -2728,7 +2929,7 @@ async function executeLoadedGeneration(
             } : provider,
             manifest, producingRequestHash: manifest.producingRequestHash,
             promptSnapshot: frozenPromptEnvelope, reviewMode: frozenStoryMemoryPolicySnapshot.policy.continuityReview as "observe" | "enforce",
-            direction: safeAction, candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
+            direction: storyDirection(generationContext.authority, safeAction), candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerSerializationRoute ? {
               bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).request,
@@ -2740,7 +2941,8 @@ async function executeLoadedGeneration(
         planningReviewerRoute
           ? planningReviewerRoute.effectiveContextWindowTokens - planningReviewerRoute.effectiveOutputTokens
           : undefined,
-        frozenStoryMemoryPolicySnapshot?.contextProtocol
+        frozenStoryMemoryPolicySnapshot?.contextProtocol,
+        storytellerTrackersInactive(generationPolicy)
       );
       promptContext = planned.promptContext;
       const { storyInput, contextPlan } = planned;
@@ -2832,10 +3034,10 @@ async function executeLoadedGeneration(
       const plan = applyAuthorizedFactFormatRepair({
         checkpoint: savedReview.data, rawOutput: primary.response.content, requestBody: primary.requestBody, sentFactIds: primary.sentFactIds
       });
-      const repaired = plan ? parseStoryOutput(JSON.stringify(plan.story), storyMemoryDefaults) : null;
+      const repaired = plan ? parseStoryOutput(JSON.stringify(plan.story), storyMemoryDefaults, storyOutputOptions) : null;
       const storyOnlyRepair = generationPolicy?.playMode === "story_only" && plan
-        ? parseStoryOnlyOutput(JSON.stringify(plan.story)) : null;
-      if (!plan || plan.resultHash !== repair.plan.resultHash || !repaired?.ok || mechanicsLeakFields(repaired.story).length
+        ? parseStoryOnlyOutput(JSON.stringify(plan.story), storyOutputOptions) : null;
+      if (!plan || plan.resultHash !== repair.plan.resultHash || !repaired?.ok || mechanicsLeakFields(repaired.story, storyOutputOptions).length
         || (generationPolicy?.playMode === "story_only" && !storyOnlyRepair?.ok)) {
         await incompatible(); return true;
       }
@@ -2932,7 +3134,7 @@ async function executeLoadedGeneration(
             storyOnlyChoiceRepairSystemPrompt ?? "",
             savedChoiceRepair.base, savedChoiceRepair.repairResponseFormat,
             frozenContractForOperation(job, "story_choice_repair"),
-            deriveCampaignTextExecutionPlan(job, storyOnlyChoiceRepairSystemPrompt ?? "")))
+            deriveCampaignTextExecutionPlan(job, storyOnlyChoiceRepairSystemPrompt ?? ""), choiceRepairPointOfViewName))
             !== stableStringify({ body: savedChoiceRepair.repairRequestBody, payloadHash: savedChoiceRepair.repairRequestPayloadHash })
           || (job.orchestration_private?.frozenResponseContracts !== undefined
             && (savedChoiceRepair.repairResponseContract === undefined
@@ -2945,12 +3147,12 @@ async function executeLoadedGeneration(
           || !sameFactIds(savedChoiceRepair.originalSentFactIds, sentCanonicalFactIds(savedChoiceRepair.originalRequestBody))) {
           throw new Error("Choice repair checkpoint provenance is incompatible.");
         }
-        const original = parseStoryOnlyOutput(savedChoiceRepair.originalResponse.content, { validateOriginalChoices: true });
+        const original = parseStoryOnlyOutput(savedChoiceRepair.originalResponse.content, { ...storyOutputOptions, validateOriginalChoices: true });
         if (original.ok || original.kind !== "choices" || stableStringify(original.base) !== stableStringify(savedChoiceRepair.base)) {
           throw new Error("Choice repair checkpoint does not match the original rejected draft.");
         }
         if (savedChoiceRepair.status === "validated") {
-          resumedChoiceStory = mergeChoiceRepair(savedChoiceRepair.base, savedChoiceRepair.fields!);
+          resumedChoiceStory = mergeChoiceRepair(savedChoiceRepair.base, savedChoiceRepair.fields!, storyOutputOptions);
         }
       } catch {
         assertActiveGenerationUpdate(await repository.markRecoverable({
@@ -2996,6 +3198,12 @@ async function executeLoadedGeneration(
       }
       return streamingIllustrationTextExecutionSnapshot;
     };
+    let visualReference: Promise<string> | undefined;
+    /** Streamed pictures show the character this job froze, because no turn exists yet. */
+    const streamingVisualReference = () => visualReference ??= frozenPointOfView?.characterId
+      ? withTransaction(pool, (client) => readTurnVisualReference(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id },
+        { characterId: frozenPointOfView.characterId, throughTurn: job.expected_turn_number - 1 }))
+      : Promise.resolve(characterVisualReference(inputs.characterProfile, inputs.characterSnapshot));
     let singleSectionDetected = false;
     let lastPartialUpdate = 0;
     let lastPartialContent = "";
@@ -3059,7 +3267,7 @@ async function executeLoadedGeneration(
             provisionalSetId = await collaborators.illustration.createProvisionalSet(
               pool,
               { ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id },
-              { visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot) }
+              { visualReference: await streamingVisualReference() }
             );
             if (!provisionalSetId) {
               throw Object.assign(new Error(
@@ -3088,7 +3296,7 @@ async function executeLoadedGeneration(
             {
               segment,
               config: illustrationConfig,
-              visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot),
+              visualReference: await streamingVisualReference(),
               ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
             }
           );
@@ -3106,7 +3314,7 @@ async function executeLoadedGeneration(
             provisionalSetId = await collaborators.illustration.createProvisionalSet(
               pool,
               { ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id },
-              { visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot) }
+              { visualReference: await streamingVisualReference() }
             );
             if (!provisionalSetId) {
               throw Object.assign(new Error(
@@ -3143,7 +3351,7 @@ async function executeLoadedGeneration(
                 text: narration
               },
               config: illustrationConfig,
-              visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot),
+              visualReference: await streamingVisualReference(),
               ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
             }
           );
@@ -3239,12 +3447,12 @@ async function executeLoadedGeneration(
       const gate = prepareGenerationReview({ candidate, stage: "structure", reasons: ["output_incomplete"],
         operationKind: job.operation_kind, replacementTurnId: job.replacement_turn_id,
         eligibility: { complete: false, structurallyValid: false, mechanicsClean: false, authorityValid: true, stageComplete: false, retryAvailable: true } });
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing interrupted primary request for review");
+      await saveReviewCheckpoint(gate, "pausing interrupted primary request for review");
       return true;
     }
     const dispatchedPrimary = !validatedDraft && !savedChoiceRepair?.originalResponse && !capturedPrimary;
     let interruptedOutput = capturedPrimary?.interruptedOutput;
-    let result = validatedDraft?.response || savedChoiceRepair?.originalResponse || capturedPrimary?.response || await phase("story_generation", async () => {
+    let result: ProviderResult = validatedDraft?.response || savedChoiceRepair?.originalResponse || capturedPrimary?.response || await phase("story_generation", async () => {
       try {
         return await callCampaignTextProvider(ledgerDependencies, provider, job, "story_generation", primaryRequest, storyTextExecutionPlan,
           { bypassResponseCache: Boolean(primaryRetryReceipt) });
@@ -3273,27 +3481,47 @@ async function executeLoadedGeneration(
         } satisfies ProviderResult;
       }
     });
-    if (dispatchedPrimary) {
-      const preparedPrimary = preparedRequestForResult(result, provider, primaryRequest);
-      orchestration = await persistOrchestration(repository, scope, job, {
-        primaryResult: {
-          version: 1, requestBody: preparedPrimary.body, requestPayloadHash: preparedPrimary.payloadHash,
-          response: result, sentFactIds: sentCanonicalFactIds(preparedPrimary.body),
-          rawOutputReference: `generation-primary:${job.id}:${job.attempts}`,
-          ...(interruptedOutput ? { interruptedOutput } : {}),
-          providerConfigurationHash: effectiveProviderConfigurationHash(provider, job),
-          contextFingerprint, contextDiagnostics, chronicleRetrieval
-        }
+    if (!dispatchedPrimary) {
+      const checkpoint = validatedDraft?.response ? "validated_draft"
+        : savedChoiceRepair?.originalResponse ? "choice_repair" : "primary_result";
+      const primaryReferencePrefix = `generation-primary:${job.id}:`;
+      const primaryReference = capturedPrimary?.rawOutputReference;
+      const attemptText = checkpoint === "primary_result" && primaryReference?.startsWith(primaryReferencePrefix)
+        ? primaryReference.slice(primaryReferencePrefix.length) : "";
+      const producingAttempt = /^[1-9]\d*$/u.test(attemptText) ? Number(attemptText) : null;
+      emitDiagnostic(() => logger.info({
+        event: "turn_generation_checkpoint_reused",
+        ...generationLogContext(job, workerId),
+        storyOperation: "story_generation",
+        checkpoint,
+        producingJobAttempt: producingAttempt !== null && Number.isSafeInteger(producingAttempt) && producingAttempt <= job.attempts
+          ? producingAttempt : null,
+        providerResponseId: safeLogProviderIdentity(result.responseId),
+        physicalAttemptId: safeLogProviderIdentity(result.physicalAttemptId)
+      }));
+    } else {
+      orchestration = await phase("primary_result_checkpoint", () => {
+        const preparedPrimary = preparedRequestForResult(result, provider, primaryRequest);
+        return persistOrchestration(repository, scope, job, {
+          primaryResult: {
+            version: 1, requestBody: preparedPrimary.body, requestPayloadHash: preparedPrimary.payloadHash,
+            response: result, sentFactIds: sentCanonicalFactIds(preparedPrimary.body),
+            rawOutputReference: `generation-primary:${job.id}:${job.attempts}`,
+            ...(interruptedOutput ? { interruptedOutput } : {}),
+            providerConfigurationHash: effectiveProviderConfigurationHash(provider, job),
+            contextFingerprint, contextDiagnostics, chronicleRetrieval
+          }
+        });
       });
       const finalPartialNarration = extractPartialNarration(result.content);
       // The public preview belongs to the initial primary response. A
       // structure retry is an authorized private replacement attempt; it can
       // become visible only by passing validation and being accepted.
       if (finalPartialNarration && !structureRetryReceipt) {
-        assertActiveGenerationUpdate(
-          await repository.savePartialNarration(scope, finalPartialNarration),
-          "flushing complete primary narration"
-        );
+        await phase("primary_preview_flush", async () => {
+          assertActiveGenerationUpdate(await repository.savePartialNarration(scope, finalPartialNarration),
+            "flushing complete primary narration");
+        });
       }
     }
     let validation = validatedDraft || resumedChoiceStory
@@ -3304,7 +3532,7 @@ async function executeLoadedGeneration(
           initialAttemptNumber: job.attempts * 2 - 1
         }
       : await phase("story_validation", async () => {
-      const parsed = parseStoryOutput(result.content, storyMemoryDefaults);
+      const parsed = parseStoryOutput(result.content, storyMemoryDefaults, storyOutputOptions);
       if (parsed.ok && parsed.formatSignals && (parsed.formatSignals.suspectedUnquotedSpeech || parsed.formatSignals.paragraphsSynthesized)) {
         logger.warn({
           event: "story_narration_format_signal",
@@ -3330,7 +3558,7 @@ async function executeLoadedGeneration(
         validationErrorCount: initialValidationErrors.length,
         attemptNumber: initialAttemptNumber
       });
-      await repository.recordAttempt({
+      await phase("generation_validation_record", () => repository.recordAttempt({
         ...scope,
         attemptNumber: initialAttemptNumber,
         recoveryKind: "initial",
@@ -3350,7 +3578,7 @@ async function executeLoadedGeneration(
         rawOutput: interruptedOutput?.rawOutput ?? (result.content || null),
         validationErrors: initialValidationErrors,
         overwrite: true
-      });
+      }));
       return { parsed, firstReason, initialValidationErrors, initialAttemptNumber };
     });
     let { parsed, firstReason, initialValidationErrors, initialAttemptNumber } = validation;
@@ -3366,7 +3594,7 @@ async function executeLoadedGeneration(
       const proposedRepair = stage === "structure" && primary?.rawOutputReference
         ? prepareFactFormatRepair(result.content, primary.requestBody, primary.sentFactIds) : null;
       const offeredRepair = proposedRepair && (generationPolicy?.playMode !== "story_only"
-        || parseStoryOnlyOutput(JSON.stringify(proposedRepair.plan.story)).ok) ? proposedRepair : null;
+        || parseStoryOnlyOutput(JSON.stringify(proposedRepair.plan.story), storyOutputOptions).ok) ? proposedRepair : null;
       if (!offeredRepair && await reofferFailedAuthorizedRetry(
         stage, "The authorized retry did not produce a usable complete turn."
       )) return true;
@@ -3430,12 +3658,14 @@ async function executeLoadedGeneration(
           lastFailureDiagnostic: diagnostic
         });
       }
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing rejected primary candidate for review");
+      await saveReviewCheckpoint(gate, "pausing rejected primary candidate for review");
       return true;
     };
-    if (interruptedOutput && !interruptedOutput.recovered) return pauseRejectedMain("structure", "output_incomplete");
+    // Await review writes inside this try so their failures reach the job
+    // failure handler and the lease heartbeat stays active until they settle.
+    if (interruptedOutput && !interruptedOutput.recovered) return await pauseRejectedMain("structure", "output_incomplete");
     if (generationPolicy?.playMode === "story_only" && validatedDraft && parsed.ok) {
-      const checkpointChoices = parseStoryOnlyOutput(JSON.stringify(parsed.story));
+      const checkpointChoices = parseStoryOnlyOutput(JSON.stringify(parsed.story), storyOutputOptions);
       if (!checkpointChoices.ok) {
         assertActiveGenerationUpdate(await repository.markRecoverable({
           ...scope, providerResponseId: null, providerFinishReason: null,
@@ -3447,19 +3677,19 @@ async function executeLoadedGeneration(
       }
     }
     if (generationPolicy?.playMode === "story_only" && !validatedDraft) {
-      const choiceOnly = parseStoryOnlyOutput(result.content, { validateOriginalChoices: resumingPendingChoiceRepair });
+      const choiceOnly = parseStoryOnlyOutput(result.content, { ...storyOutputOptions, validateOriginalChoices: resumingPendingChoiceRepair });
       if (!choiceOnly.ok && choiceOnly.kind === "choices") {
-        if (!choiceRetryReceipt) return pauseRejectedMain("choices", "invalid_choices");
+        if (!choiceRetryReceipt) return await pauseRejectedMain("choices", "invalid_choices");
       }
     }
     if (generationPolicy?.playMode === "story_only" && !validatedDraft
         && (!result.outputLimited || resumingPendingChoiceRepair)) {
-      const choiceOnly = parseStoryOnlyOutput(result.content, { validateOriginalChoices: resumingPendingChoiceRepair });
+      const choiceOnly = parseStoryOnlyOutput(result.content, { ...storyOutputOptions, validateOriginalChoices: resumingPendingChoiceRepair });
       if (!choiceOnly.ok && choiceOnly.kind === "choices") {
         const existing = orchestration.choiceRepair;
         if (existing?.status === "validated") {
           try {
-            parsed = { ok: true, story: mergeChoiceRepair(existing.base, existing.fields!) };
+            parsed = { ok: true, story: mergeChoiceRepair(existing.base, existing.fields!, storyOutputOptions) };
             result = existing.originalResponse;
             firstReason = null;
           } catch {
@@ -3478,11 +3708,11 @@ async function executeLoadedGeneration(
           const choiceRepairSystemPrompt = storyOnlyChoiceRepairSystemPrompt!;
           const repairRequest = bindCampaignResponseContract(job, "story_choice_repair", {
             systemPrompt: choiceRepairSystemPrompt,
-            input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, choiceRepairSystemPrompt),
+            input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, choiceRepairSystemPrompt, choiceRepairPointOfViewName),
             budgetOutput: { kind: "story_choice_repair" as const }
           }, choiceRepairPlan);
           const initialRepairRequest = choiceRepairPreparedRequest(provider, job, choiceRepairSystemPrompt, choiceOnly.base,
-            repairRequest.responseContract?.mode ?? "json_object", repairRequest.responseContract, choiceRepairPlan);
+            repairRequest.responseContract?.mode ?? "json_object", repairRequest.responseContract, choiceRepairPlan, choiceRepairPointOfViewName);
           const repairResponseContract = choiceRepairResponseContractIdentity(job);
           const pendingCheckpoint = existing?.status === "pending" ? existing : null;
           const originalPrepared = pendingCheckpoint
@@ -3514,7 +3744,7 @@ async function executeLoadedGeneration(
             ));
             if (repairResponse.outputLimited) throw new Error("Choice repair reached its output limit.");
             const fields = parseChoiceRepair(repairResponse.content);
-            const story = mergeChoiceRepair(choiceOnly.base, fields);
+            const story = mergeChoiceRepair(choiceOnly.base, fields, storyOutputOptions);
             const actualRepairRequest = preparedRequestForResult(repairResponse, provider, repairRequest);
             orchestration = await persistOrchestration(repository, scope, job, {
               choiceRepair: {
@@ -3548,7 +3778,7 @@ async function executeLoadedGeneration(
         : firstReason === "mechanics_leak"
           ? "mechanics_contamination" as const
           : "invalid_structure" as const;
-      return pauseRejectedMain("structure", reason);
+      return await pauseRejectedMain("structure", reason);
     }
     const validationFailure = "code" in parsed ? parsed : null;
     if (validationFailure) {
@@ -3574,7 +3804,7 @@ async function executeLoadedGeneration(
       return true;
     }
     if (!parsed.ok) throw new Error("Story validation invariant failed.");
-    if (mechanicsLeakFields(parsed.story).length) {
+    if (mechanicsLeakFields(parsed.story, storyOutputOptions).length) {
       throw new Error("Mechanics validation invariant failed.");
     }
     const sceneStory = parsed.story;
@@ -3637,7 +3867,7 @@ async function executeLoadedGeneration(
           ...(priorRetry ? { retryFailure: "The authorized scene rewrite did not produce a usable complete turn." } : {})
         } : {})
       });
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing incomplete scene candidate for review");
+      await saveReviewCheckpoint(gate, "pausing incomplete scene candidate for review");
       return true;
     };
 
@@ -3700,7 +3930,7 @@ async function executeLoadedGeneration(
         contradictionCount: coverage?.contradictions.length || 0
       });
       if (!coverage?.covered) {
-        if (!authorizedSceneRetry) return pauseSceneCoverage();
+        if (!authorizedSceneRetry) return await pauseSceneCoverage();
         const rejectedResponse = result.content;
         logger.warn({
           event: "turn_generation_recovery_started",
@@ -3773,7 +4003,7 @@ async function executeLoadedGeneration(
           }
         });
         result = sceneRewriteResponse;
-        parsed = parseStoryOutput(result.content, storyMemoryDefaults);
+        parsed = parseStoryOutput(result.content, storyMemoryDefaults, storyOutputOptions);
         let repairedCoverage = null;
         let repairedCoverageOutputLimited = true;
         if (parsed.ok && !result.outputLimited) {
@@ -3973,7 +4203,7 @@ async function executeLoadedGeneration(
               ...carriedAppliedFactFormatRepair()
             } : {})
           });
-          assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing rejected before-event candidate for review");
+          await saveReviewCheckpoint(gate, "pausing rejected before-event candidate for review");
           return true;
         }
         if (orchestration.eventCoverageRepair?.mainRepairConsumed
@@ -4022,7 +4252,7 @@ async function executeLoadedGeneration(
           ));
           repairedMain = (repairResult.outputLimited
             ? { ok: false as const, code: "output_limit", errors: ["The event-coverage rewrite reached its output limit."] }
-            : parseStoryOutput(repairResult.content, storyMemoryDefaults)) as ReturnType<typeof parseStoryOutput>;
+            : parseStoryOutput(repairResult.content, storyMemoryDefaults, storyOutputOptions)) as ReturnType<typeof parseStoryOutput>;
         } catch (error) {
           if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
           repairedMain = { ok: false as const, code: "invalid_schema", errors: ["The event-coverage rewrite could not be validated."] };
@@ -4213,7 +4443,7 @@ async function executeLoadedGeneration(
     }
     let committedStory: StoryTurnOutput = orchestration.extension?.story || parsed.story;
     let finalSentFactIds = orchestration.extension?.sentFactIds || sentFactIds;
-    if (mechanicsLeakFields(committedStory).length) {
+    if (mechanicsLeakFields(committedStory, storyOutputOptions).length) {
       throw new Error("Mechanics validation invariant failed after event extension.");
     }
     if (immediateEvents.length) {
@@ -4291,7 +4521,7 @@ async function executeLoadedGeneration(
               revision: savedReview.data.revision + 1,
               ...carriedAppliedFactFormatRepair()
             } : {}) });
-          assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing rejected event candidate for review");
+          await saveReviewCheckpoint(gate, "pausing rejected event candidate for review");
           return true;
         }
         const existingRepair = orchestration.eventCoverageRepair;
@@ -4372,7 +4602,7 @@ async function executeLoadedGeneration(
               repairResponse.content,
               validatedMainStory.narration
             );
-            if (!mechanicsLeakFields(repaired).length) repairedStory = repaired;
+            if (!mechanicsLeakFields(repaired, storyOutputOptions).length) repairedStory = repaired;
           }
         } catch (error) {
           if (isRecoverableIntegrityError(error) || isV2PreparedContractFailure(error, job)) throw error;
@@ -4515,7 +4745,7 @@ async function executeLoadedGeneration(
             requestTimeoutMs: reviewerRoute.routeBasis.requestTimeoutMs, configuration: {}
           } as GenerationTextProvider : provider;
           const prepared = prepareContinuityReview({ provider: reviewerProvider, manifest: finalManifest, producingRequestHash: binding.producingRequestHash,
-            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction, draft: committedStory,
+            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: storyDirection(generationContext.authority, safeAction), draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy),
             effectiveContextWindowTokens: reviewerRoute?.effectiveContextWindowTokens ?? effectiveContextWindow,
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerRoute ? {
@@ -4589,8 +4819,8 @@ async function executeLoadedGeneration(
               requestTimeoutMs: fallbackRoute.routeBasis.requestTimeoutMs, configuration: {}
             } as GenerationTextProvider;
             const fallbackPrepared = prepareContinuityReview({ provider: fallbackProvider, manifest: finalManifest,
-              producingRequestHash: binding.producingRequestHash, promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction,
-              draft: committedStory, effectiveContextWindowTokens: fallbackRoute.effectiveContextWindowTokens,
+              producingRequestHash: binding.producingRequestHash, promptSnapshot: frozenPromptEnvelope, reviewMode, direction: storyDirection(generationContext.authority, safeAction),
+              draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy), effectiveContextWindowTokens: fallbackRoute.effectiveContextWindowTokens,
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
               bindRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).request,
               serializeRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).preparedRequest });
@@ -4649,7 +4879,8 @@ async function executeLoadedGeneration(
         ...(reviewBudgetDiagnostic ?? {}),
         review: { status: checkpoint.verdict === "pass" ? "passed" : checkpoint.verdict, automaticRepair: "not_consumed" }
       })!;
-      orchestration = await persistOrchestration(repository, scope, job, { continuityReview: checkpoint, ...(finalManifest ? { sourceEvidenceManifest: finalManifest } : {}), contextDiagnostic: reviewDiagnostic });
+      orchestration = await phase("generation_review_checkpoint", () =>
+        persistOrchestration(repository, scope, job, { continuityReview: checkpoint, ...(finalManifest ? { sourceEvidenceManifest: finalManifest } : {}), contextDiagnostic: reviewDiagnostic }));
       if (reviewMode === "enforce" && checkpoint.verdict !== "pass") {
         if (!job.world_id || !producingBody || !orchestration.validatedMainDraft) {
           throw Object.assign(new Error("The rejected final candidate is missing its frozen review binding."), {
@@ -4696,7 +4927,7 @@ async function executeLoadedGeneration(
         const retryAuthorizedRepair = Boolean(continuityRetryReceipt && savedReview.success
           && savedReview.data.reasons.includes("narrative_conflict"));
         if (!retryAuthorizedRepair) {
-          assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "pausing rejected final candidate for review");
+          await saveReviewCheckpoint(gate, "pausing rejected final candidate for review");
           return true;
         }
         if (checkpoint.verdict === "conflict" && checkpoint.result && finalManifest && producingBody) {
@@ -4718,7 +4949,7 @@ async function executeLoadedGeneration(
             let preparedRepair;
             try {
               preparedRepair = prepareContinuityRepair({ provider, manifest: finalManifest, promptSnapshot: frozenPromptEnvelope,
-                direction: safeAction, rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, findings: checkpoint.result.findings,
+                direction: storyDirection(generationContext.authority, safeAction), rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, trackersInactive: storytellerTrackersInactive(generationPolicy), findings: checkpoint.result.findings,
                 effectiveContextWindowTokens: effectiveContextWindow,
                 encodingContract: storyOutputEncodingContract(frozenStorySchemaVersion(job)),
                 writerSystemPrompt: composedWriterSystemPrompt,
@@ -4765,7 +4996,7 @@ async function executeLoadedGeneration(
                   orchestration.validatedMainDraft?.story.narration ?? parsed.story.narration
                 );
                 else {
-                  const parsedRepair = parseStoryOutput(repairResponse.content, storyMemoryDefaults);
+                  const parsedRepair = parseStoryOutput(repairResponse.content, storyMemoryDefaults, storyOutputOptions);
                   repairedStory = parsedRepair.ok ? parsedRepair.story : null;
                   const originalMain = orchestration.validatedMainDraft?.story.narration ?? parsed.story.narration;
                   const oldAppend = committedStory.narration.startsWith(originalMain) ? committedStory.narration.slice(originalMain.length).trim() : "";
@@ -4837,7 +5068,7 @@ async function executeLoadedGeneration(
       let admission: NonNullable<GenerationOrchestrationState["castDiscoveryAdmission"]>;
       try {
         const discoveryExecution = await castDiscoveryAdmissionExecution(job, provider, collaborators.loadTextExecution);
-        admission = { status: "ready", execution: await collaborators.prepareCastDiscoveryExecution({ ownerUserId: job.owner_user_id, execution: discoveryExecution }) };
+        admission = { status: "ready", execution: await collaborators.prepareCastDiscoveryExecution({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id, execution: discoveryExecution }) };
       } catch (error) {
         admission = { status: "unavailable" };
         logger.warn({ event: "cast_discovery_admission_unavailable", generationJobId: job.id,
@@ -4875,10 +5106,10 @@ async function executeLoadedGeneration(
       const gate = prepareGenerationReview({ candidate, stage: "continuity", reasons: ["provider_interrupted"],
         operationKind: job.operation_kind, replacementTurnId: job.replacement_turn_id,
         eligibility: { complete: true, structurallyValid: true, mechanicsClean: true, authorityValid: true, stageComplete: true, retryAvailable: false } });
-      assertActiveGenerationUpdate(await repository.pauseForReview(scope, gate), "preserving interrupted candidate for explicit Keep");
+      await saveReviewCheckpoint(gate, "preserving interrupted candidate for explicit Keep");
       return true;
     }
-    assertActiveGenerationUpdate(await repository.markCommitting(scope), "entering commit");
+    await enterCommit("entering commit");
     const acceptedCommitCollaborators: AcceptedGenerationCommitCollaborators = {
       memory: collaborators.memory,
       illustration: collaborators.illustration,
@@ -4915,6 +5146,7 @@ async function executeLoadedGeneration(
       ...(castAdmission?.status === "ready" ? { castDiscoveryExecution: castAdmission.execution }
         : castAdmission?.status === "unavailable" ? { castDiscoveryUnavailable: true } : {}),
       ...(collaborators.castLexicalMentionsEnabled === true ? { castLexicalMentions: true } : {}),
+      ...(collaborators.characterTracking ? { characterTracking: collaborators.characterTracking } : {}),
       collaborators: acceptedCommitCollaborators,
       onIllustrationEnqueueError(error, acceptedTurnId) {
         logger.warn({
@@ -4992,45 +5224,71 @@ async function executeLoadedGeneration(
     }
     const responseContractDiagnostic = v2PreparedContractDiagnostic(error, job);
     const transportError = responseContractDiagnostic ? null : providerTransportErrorDetails(error);
-    const rawCode = responseContractDiagnostic ?? (transportError
-      ? (transportError.timedOut ? "provider_request_timeout" : "provider_transport_error")
-      : errorCodeFrom(error) || "generation_failed");
-    const code = safeLogErrorCode(rawCode, "generation_failed");
-    const failureDiagnostic = failureDiagnosticFor(error, job.attempts, activePhase, responseContractDiagnostic);
-    const failed = await repository.markFailed({
-      ...scope,
-      // V2 prepared-contract diagnostics are finite, user-actionable contract
-      // failures. Keep their durable code visible rather than flattening it
-      // behind the historical generic public failure projection.
-      errorCode: responseContractDiagnostic ?? PUBLIC_GENERATION_FAILURE_CODE,
-      errorMessage: PUBLIC_GENERATION_FAILURE_MESSAGE,
-      recoveryMetadata: transportError ? { transportError } : {},
-      lastFailureDiagnostic: failureDiagnostic
-    });
-    if (failed) {
-      logger.error({
-        event: "turn_generation_failed",
-        ...generationLogContext(job, workerId),
-        errorCode: code,
-        failureReason: failureDiagnostic.code,
-        errorType: diagnosticErrorName(error),
-        durationMs: Date.now() - generationStartedAt,
-        transportTimedOut: Boolean(transportError?.timedOut),
-        ...(failureDiagnostic.providerFailure ? {
+    const providerTrace = providerPhaseFailureFor(providerPhaseFailures, error);
+    const failureDiagnostic = failureDiagnosticFor(error, job.attempts, providerTrace?.phase ?? activePhase, responseContractDiagnostic);
+    const safeCode = providerTrace?.errorCode ?? diagnosticErrorCode(error);
+    const failureLog = {
+      ...generationLogContext(job, workerId),
+      phase: failureDiagnostic.phase,
+      ...(providerTrace ? {
+        storyOperation: providerTrace.storyOperation,
+        invocationId: providerTrace.invocationId,
+        physicalAttemptId: providerTrace.physicalAttemptId,
+        providerResponseId: providerTrace.providerResponseId
+      } : {}),
+      errorCode: responseContractDiagnostic ?? (transportError
+        ? (transportError.timedOut ? "provider_request_timeout" : "provider_transport_error")
+        : safeCode === "unclassified_error" ? failureDiagnostic.code : safeCode),
+      failureReason: failureDiagnostic.code,
+      errorType: diagnosticErrorName(error),
+      durationMs: Date.now() - generationStartedAt,
+      transportTimedOut: Boolean(transportError?.timedOut),
+      ...(failureDiagnostic.providerFailure ? {
+        ...(!providerTrace ? {
           physicalAttemptId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.attemptId),
-          providerResponseId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.providerResponseId ?? preparedResponseContractError(error)?.responseId),
-          providerFailureSource: failureDiagnostic.providerFailure.source,
-          providerFailureHttpStatus: failureDiagnostic.providerFailure.httpStatus,
-          providerFailureUpstreamStatus: failureDiagnostic.providerFailure.upstreamStatus,
-          providerFailureReason: failureDiagnostic.providerFailure.reason,
-          providerFailureLimitSource: failureDiagnostic.providerFailure.limitSource,
-          providerFailureUpstreamCode: failureDiagnostic.providerFailure.upstreamCode,
-          providerFailureRetryAfterMs: failureDiagnostic.providerFailure.retryAfterMs,
-          providerFailureSuccessfulResponseStarted: failureDiagnostic.providerFailure.successfulResponseStarted,
-          providerFailureEmittedOutput: failureDiagnostic.providerFailure.emittedOutput,
-          providerFailureMetadataStatus: failureDiagnostic.providerFailure.metadataStatus
-        } : {})
+          providerResponseId: safeLogProviderIdentity(preparedRouteTerminalError(error)?.providerResponseId ?? preparedResponseContractError(error)?.responseId)
+        } : {}),
+        providerFailureSource: failureDiagnostic.providerFailure.source,
+        providerFailureHttpStatus: failureDiagnostic.providerFailure.httpStatus,
+        providerFailureUpstreamStatus: failureDiagnostic.providerFailure.upstreamStatus,
+        providerFailureReason: failureDiagnostic.providerFailure.reason,
+        providerFailureLimitSource: failureDiagnostic.providerFailure.limitSource,
+        providerFailureUpstreamCode: failureDiagnostic.providerFailure.upstreamCode,
+        providerFailureRetryAfterMs: failureDiagnostic.providerFailure.retryAfterMs,
+        providerFailureSuccessfulResponseStarted: failureDiagnostic.providerFailure.successfulResponseStarted,
+        providerFailureEmittedOutput: failureDiagnostic.providerFailure.emittedOutput,
+        providerFailureMetadataStatus: failureDiagnostic.providerFailure.metadataStatus
+      } : {}),
+      ...openRouterFailureLogFields(error)
+    };
+    emitDiagnostic(() => logger.error({ event: "turn_generation_failure_observed", ...failureLog }));
+    let failed: boolean;
+    try {
+      failed = await repository.markFailed({
+        ...scope,
+        errorCode: responseContractDiagnostic ?? PUBLIC_GENERATION_FAILURE_CODE,
+        errorMessage: PUBLIC_GENERATION_FAILURE_MESSAGE,
+        recoveryMetadata: transportError ? { transportError } : {},
+        lastFailureDiagnostic: failureDiagnostic
       });
+    } catch (recordingError) {
+      emitDiagnostic(() => logger.error({
+        event: "turn_generation_failure_recording_failed",
+        ...failureLog,
+        outcome: "exception",
+        recordingErrorCode: diagnosticErrorCode(recordingError),
+        recordingErrorType: diagnosticErrorName(recordingError)
+      }));
+      throw recordingError;
+    }
+    if (failed) {
+      emitDiagnostic(() => logger.error({ event: "turn_generation_failed", ...failureLog }));
+    } else {
+      emitDiagnostic(() => logger.error({
+        event: "turn_generation_failure_recording_failed",
+        ...failureLog,
+        outcome: "not_applied"
+      }));
     }
     if (job.streaming_segments_state?.provisionalSetId) {
       try {

@@ -5,12 +5,14 @@ import {
   directAuthoringTextOperationV2Schema,
   deriveTextExecutionPlan,
   getProviderOutputSchemaV2,
+  providerOutputSchemaVersionsV2,
   type AuthoringTextOperation,
   type AuthoringTextOperationV2,
   type DirectAuthoringTextOperationV2,
   type FrozenResponseContractsV2,
   type ModelParameterAdvertisement,
   type ProviderOutputSchemaOperationV2,
+  type ProviderOutputSchemaV2,
   type ResponseContractOperationV2,
   type ResponseFormatEligibilityV2,
   type ResponseInvocationKeyV2,
@@ -40,7 +42,7 @@ import {
   type PreparedProviderRequest
 } from "../../../packages/story-engine/src/provider-request.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../../packages/story-engine/src/providers.js";
-import type { LogicalReservation, PhysicalAttemptAccountingScope, PhysicalAttemptAccountingSummary } from "../../../packages/story-engine/src/preset-route-execution.js";
+import type { LogicalReservation, PhysicalAttemptAccountingScope, PhysicalAttemptAccountingSummary, PhysicalAttemptFinalizationFailure, PhysicalAttemptResultEvidence } from "../../../packages/story-engine/src/preset-route-execution.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
 import type { ProviderResponseFormatCapabilities } from "./provider-response-format-capabilities.js";
@@ -69,6 +71,8 @@ export type PreparedAuthoringTextExecutor = Readonly<{
     trustedOperationPrompt?: string;
     /** Required by the production prepared executor; Task 5C binds non-Story callers. */
     logicalReservation?: LogicalReservation;
+    observeResult?(evidence: PhysicalAttemptResultEvidence): void;
+    observeFinalizationFailure?(evidence: PhysicalAttemptFinalizationFailure, error: unknown): void;
     /** Header-only: sends X-OpenRouter-Cache: false; never alters the hashed body. */
     bypassResponseCache?: boolean;
   }>): Promise<ProviderResult>;
@@ -162,7 +166,7 @@ export function prepareTextResponseContractAdmission(input: Readonly<{
   capabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"];
 }>): Readonly<{
   queuedPolicy: QueuedResponsePolicyV2;
-  eligible?: (operation: ProviderOutputSchemaOperationV2, streaming: boolean) => ResponseFormatEligibilityV2;
+  eligible?: (operation: ProviderOutputSchemaOperationV2, streaming: boolean, schema: ProviderOutputSchemaV2) => ResponseFormatEligibilityV2;
   capabilityEvidenceHash: string;
 }> {
   const { execution, selection, routeBasis } = input;
@@ -188,11 +192,11 @@ export function prepareTextResponseContractAdmission(input: Readonly<{
   const capabilities = input.capabilities;
   if (!capabilities) throw new Error("Direct-model authoring requires response-contract capability verification.");
   const providerType = execution.providerType;
-  if (providerType !== "openrouter" && providerType !== "openai_compatible") {
+  if (providerType !== "openrouter" && providerType !== "openai_compatible" && providerType !== "lmstudio") {
     throw new Error("Direct-model authoring requires a response-contract capable provider.");
   }
   const routeConfigHash = capabilityRouteConfigHash(execution.configuration);
-  const eligible = (operation: ProviderOutputSchemaOperationV2, streaming: boolean) => capabilities.eligibilityV2({
+  const eligible = (operation: ProviderOutputSchemaOperationV2, streaming: boolean, schema = getProviderOutputSchemaV2(operation)) => capabilities.eligibilityV2({
     advertisement: input.modelAdvertisements[selection.modelId] ?? null,
     providerType,
     endpointIdentity: execution.endpointIdentity ?? "",
@@ -200,7 +204,7 @@ export function prepareTextResponseContractAdmission(input: Readonly<{
     routeConfigHash,
     adapterProtocol: "text-schema-adapter-v2",
     operation,
-    schemaHash: getProviderOutputSchemaV2(operation).schemaHash,
+    schemaHash: schema.schemaHash,
     streaming,
     now: capabilities.now(),
     expectedRegistryDigest: capabilities.registryDigest
@@ -208,7 +212,13 @@ export function prepareTextResponseContractAdmission(input: Readonly<{
   const firstKey = input.invocationKeys[0];
   if (!firstKey) throw new Error("Direct authoring requires a response-contract invocation.");
   const [firstOperation] = firstKey.split(":") as [ProviderOutputSchemaOperationV2];
-  const admission = resolveResponseContractAdmission({ selection, directEligibility: () => eligible(firstOperation, false) });
+  const admission = resolveResponseContractAdmission({ selection, directEligibility: () => {
+    for (const schema of providerOutputSchemaVersionsV2(firstOperation)) {
+      const result = eligible(firstOperation, false, schema);
+      if (result.status === "verified") return result;
+    }
+    return eligible(firstOperation, false);
+  } });
   const candidate = routeBasis.candidates[0];
   if (!candidate || candidate.modelId !== selection.modelId) throw new Error("Direct authoring route does not match its selected Model.");
   return {

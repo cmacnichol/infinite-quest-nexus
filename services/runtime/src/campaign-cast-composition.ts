@@ -1,7 +1,8 @@
 import { createCampaignCastApplication, CampaignCastError } from "../../../packages/application/src/campaign-cast/index.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
 import { createPostgresCampaignCastRepository } from "../../../packages/database/src/campaign-cast-repository.js";
-import type { DatabasePool } from "../../../packages/database/src/pool.js";
+import { readPointOfViewSelection } from "../../../packages/database/src/point-of-view-repository.js";
+import { withTransaction, type DatabasePool } from "../../../packages/database/src/pool.js";
 import type { RuntimeConfig } from "../../../packages/database/src/config.js";
 import { runCastDiscoveryOnce, type CastDiscoveryWorkerApplication } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { createCastDiscoveryJobRepository } from "../../../packages/database/src/campaign-cast-job-repository.js";
@@ -17,7 +18,13 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
   const jobs = createCastDiscoveryJobRepository(pool, () => config.castEditingEnabled === true && config.castDiscoveryEnabled === true);
   const repository = createPostgresCampaignCastRepository(pool, {
     lifecycleEnabled: config.castLifecycleEnabled === true, castPresetsEnabled: config.castPresetsEnabled === true, editingEnabled: config.castEditingEnabled === true, discoveryEnabled: config.castDiscoveryEnabled === true, backfillEnabled: config.castBackfillEnabled === true, castAutoMatchEnabled: config.castAutoMatchEnabled === true, castContextEnabled: config.castContextEnabled === true, storyMemoryCapability: config.storyMemoryCapability ?? null });
-  return createCampaignCastApplication(repository, {
+  return createCampaignCastApplication({ ...repository,
+    pointOfViewSelection: (scope) => withTransaction(pool, async (client) => {
+      await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      return readPointOfViewSelection(client, scope, { castEditingEnabled: config.castEditingEnabled === true, castContextEnabled: config.castContextEnabled === true,
+        storyMemoryCapability: config.storyMemoryCapability ?? null });
+    })
+  }, {
     async retryFailed(scope, id, request) {
       try { return await jobs.retryFailed(scope, id, request); }
       catch (error) {
@@ -33,7 +40,7 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
           ...(campaign?.text_provider_profile_id ? { selectedProviderProfileId: campaign.text_provider_profile_id } : {}) });
         if (resolution.status !== "resolved") throw new CampaignCastError("cast_discovery_unavailable");
         const provider = await providers.execution.text({ ownerUserId: scope.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
-        execution = await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, execution: provider });
+        execution = await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution: provider });
       } catch { throw new CampaignCastError("cast_discovery_unavailable"); }
       // Recheck all guards after metadata I/O, including races with corrections and other retries.
       return jobs.retryFailed(scope, id, request, execution);

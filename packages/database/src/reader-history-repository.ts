@@ -13,6 +13,7 @@ import { sha256 } from "../../domain/src/text.js";
 import { formatNarrationParagraphs } from "../../story-engine/src/narration-formatting.js";
 import type { CampaignTurnReportedCostReader } from "./campaign-state-repository.js";
 import { createProviderCostRepository } from "./cost-repository.js";
+import { readPointOfViewMerges } from "./point-of-view-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 
 export type ReaderHistoryRepositoryCollaborators = Readonly<{
@@ -32,6 +33,7 @@ type EffectiveTurnRow = Readonly<{
   imageUrl: string | null;
   acceptedAt: Date | string;
   storedChronicleRetrieval: unknown;
+  pointOfViewCharacterId: string | null;
 }>;
 
 type ReaderHistorySummaryRow = Readonly<{
@@ -218,6 +220,7 @@ export function createPostgresReaderHistoryRepository(
                 turn_row.custom_action_suggestion AS "customActionSuggestion",
                 turn_row.image_prompt AS "imagePrompt", turn_row.image_url AS "imageUrl",
                 turn_row.accepted_at AS "acceptedAt",
+                turn_row.pov_character_id AS "pointOfViewCharacterId",
                 turn_row.model_metadata -> 'chronicleRetrieval' AS "storedChronicleRetrieval"
            FROM effective_turn_narrations effective
            JOIN turns turn_row
@@ -241,8 +244,10 @@ export function createPostgresReaderHistoryRepository(
         [row.id]
       );
       const { storedChronicleRetrieval, ...turn } = row;
+      const resolved = await readPointOfViewMerges(pool, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, [turn.pointOfViewCharacterId]);
       return turnSummarySchema.parse({
         ...turn,
+        pointOfViewCharacterId: resolved(turn.pointOfViewCharacterId),
         narration: formatNarrationParagraphs(turn.narration),
         chronicleRetrieval: parseStoredChronicleRetrievalAudit(storedChronicleRetrieval),
         reportedCost: costs.get(turn.id) ?? null
@@ -280,6 +285,7 @@ export function createPostgresReaderHistoryRepository(
                   turn_row.custom_action_suggestion AS "customActionSuggestion",
                   turn_row.image_prompt AS "imagePrompt", turn_row.image_url AS "imageUrl",
                   turn_row.accepted_at AS "acceptedAt",
+                  turn_row.pov_character_id AS "pointOfViewCharacterId",
                   turn_row.model_metadata -> 'chronicleRetrieval' AS "storedChronicleRetrieval"
              FROM effective_turn_narrations effective
              JOIN turns turn_row
@@ -305,10 +311,12 @@ export function createPostgresReaderHistoryRepository(
           campaignId: scope.campaignId,
           turnIds
         });
+        const resolved = await readPointOfViewMerges(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, orderedRows.map((row) => row.pointOfViewCharacterId));
         const turns = orderedRows.map((row) => {
           const { storedChronicleRetrieval, ...turn } = row;
           return turnSummarySchema.parse({
             ...turn,
+            pointOfViewCharacterId: resolved(turn.pointOfViewCharacterId),
             narration: formatNarrationParagraphs(turn.narration),
             chronicleRetrieval: parseStoredChronicleRetrievalAudit(storedChronicleRetrieval),
             reportedCost: costs.get(turn.id) ?? null

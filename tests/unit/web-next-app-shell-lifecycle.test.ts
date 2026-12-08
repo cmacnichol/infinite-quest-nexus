@@ -34,3 +34,14 @@ it("marks the mounted Core shell without changing the native shell marker", () =
   expect(root.querySelector<HTMLElement>(".app-shell")?.dataset.uiImplementation).toBe("web-awesome");
   shell.dispose();
 });
+
+it.each([
+  ["world-library", "World Library"], ["world-editor", "World Editor"], ["campaigns", "Campaigns"], ["story", "Story"],
+  ["data-transfer", "Data Transfer"], ["setup", "Setup"], ["settings", "Settings"]
+] as const)("names the browser tab after the %s section", (navigation, title) => {
+  const { document } = parseHTML("<html><head><title>World Library · Infinite Quest Nexus</title></head><body><div id=app></div></body></html>");
+  const root = document.querySelector<HTMLElement>("#app")!;
+  const shell = mountAppShell(root, "<main>Page body</main>", navigation, { uiImplementation: "native", displayPreferences: createDisplayPreferences(null) });
+  expect(document.title).toBe(`${title} · Infinite Quest Nexus`);
+  shell.dispose();
+});

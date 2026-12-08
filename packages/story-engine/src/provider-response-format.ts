@@ -1,4 +1,4 @@
-import type { ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { openRouterErrorTypeSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 import {
   preparedResponseContractSchema,
   preparedResponseContractV2Schema,
@@ -16,6 +16,7 @@ export { type PreparedResponseContract, type PreparedResponseContractV2, type Re
 /** Private transport evidence for durable recovery; the message never contains provider text. */
 export class PreparedResponseContractError extends Error {
   readonly providerFailure?: ProviderFailureEvidenceV1;
+  readonly openRouterErrorType: OpenRouterErrorType | null;
   readonly preparedRequest: Readonly<{ body: string; payloadHash: string }>;
   readonly responseId: string | null;
   readonly returnedModel: string | null;
@@ -29,6 +30,7 @@ export class PreparedResponseContractError extends Error {
     responseId?: string | null; returnedModel?: string | null; returnedProviderRoute?: string | null;
     partialContent?: string; diagnosticCode?: ResponseFormatDiagnosticCode | null;
     providerFailure?: ProviderFailureEvidenceV1;
+    openRouterErrorType?: OpenRouterErrorType | null;
     observedUsage?: Readonly<{ inputTokens?: number; outputTokens?: number; totalTokens?: number }> | null;
     observedReportedCost?: Readonly<{ amount: string; currency: string }> | null;
   } = {}) {
@@ -36,6 +38,7 @@ export class PreparedResponseContractError extends Error {
     this.name = "PreparedResponseContractError";
     const providerFailure = details.providerFailure ?? (error as { providerFailure?: ProviderFailureEvidenceV1 } | null)?.providerFailure;
     if (providerFailure) this.providerFailure = providerFailure;
+    this.openRouterErrorType = openRouterErrorTypeSchema.safeParse(details.openRouterErrorType).data ?? null;
     Object.assign(this, error && typeof error === "object" ? {
       code: (error as any).code, statusCode: (error as any).statusCode, retryAfterMs: (error as any).retryAfterMs,
       transport: (error as any).transport, cause: error

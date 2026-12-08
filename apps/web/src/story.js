@@ -2,6 +2,7 @@
    Infinite Quest — Story Player
    ═══════════════════════════════════════════════════════════════ */
 import { browserDeviceStorage } from "@infinite-quest/client-web";
+import { renderPlayModeSelect } from "./play-mode-select.js";
 import { mountLegacyDeviceProfile } from "../../shared-ui/profile/legacy-device-profile.js";
 import { createStoryActivityView, safeActivityDiagnostic } from "./story-activity.js";
 import { branchCampaignFromTurn } from "./story-routing.js";
@@ -36,8 +37,8 @@ import {
 } from "./story-generation-monitor.js";
 import { handleStoryEscape } from "./story-keyboard.js";
 import { bindLegacyTabGroup } from "./legacy-tabs.js";
-import { createCharacterProfileForm, createCampaignMainController } from "./character-editor/campaign-main-form.js";
-import { createLegacyCastPanel } from "./campaign-cast-panel.js";
+import { characterPageProfile, createLegacyCastPanel } from "./campaign-cast-panel.js";
+import { mountPointOfViewSelector } from "./point-of-view-selector.js";
 import { createStoryStreamRenderer } from "./story-stream-renderer.js";
 import {
   createChoiceDraftSelection,
@@ -47,6 +48,7 @@ import {
 } from "./story-choice-selection.js";
 import {
   createCampaignContinuityDraft,
+  createPointOfViewSession,
   formatChronicleRetrievalAudit,
   STORY_HISTORY_PAGE_LIMIT,
   createStoryHistoryWindow,
@@ -74,7 +76,9 @@ import {
   settleStoryContinuousReaderAnchorRefreshFailure,
   reconcileStoryAcceptedSceneReplacement,
   DEFAULT_READER_PREFERENCES,
-  normalizeReaderPreferences
+  normalizeReaderPreferences,
+  campaignHidesGameData,
+  playModeForTurnControl
 } from "@infinite-quest/client-core";
 
 "use strict";
@@ -149,17 +153,37 @@ const apiClient = composition.api;
 const illustrationApi = composition.illustrations;
 const readerHistoryApi = composition.readerHistory;
 const readerPositionStore = composition.readerPositions;
+// Unknown until the server metadata arrives; until then the roster opens as before.
+let castEditingAvailable = true;
 const castPanel = composition.cast ? createLegacyCastPanel({ api: composition.cast,
   campaignId: () => state.campaignId, generationActive: () => characterProfileGenerationLocked(),
   checkLock: async campaign => {
     const status = await apiClient.generation.syncStatus(campaign);
     return Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable");
   },
-  getProfile: (campaign) => apiClient.campaigns.getCharacterProfile(campaign),
-  saveProfile: (campaign, update) => apiClient.campaigns.updateCharacterProfile(campaign, update),
-  openProtagonist: (onClose) => { void openEditCharacterProfile(onClose); },
-  navigateToTurn: async (turn) => { await ensureCompleteTurnHistory(); navigateToTurn(turn); }
+  playMode: () => playModeForTurnControl(campaignTurnControlStyle()),
+  loadProfile: async (campaign) => characterPageProfile(await apiClient.campaigns.getCharacterProfile(campaign)),
+  castEditing: () => castEditingAvailable,
+  saveProfile: async (campaign, update) => {
+    const saved = await apiClient.campaigns.updateCharacterProfile(campaign, update);
+    if (state.campaignId === campaign) state.playerConfig = { ...(state.playerConfig || {}), selectedCharacterName: saved.name,
+      characterProfile: { name: saved.name, profile: saved.profile }, characterProfileRevision: saved.revision };
+    return saved;
+  },
+  organizeCharacter: (campaign, request) => apiClient.campaigns.organizeCharacter(campaign, request),
+  navigateToTurn: async (turn) => { await ensureCompleteTurnHistory(); navigateToTurn(turn); },
+  pointOfView: async () => {
+    if (!pointOfView || campaignTurnControlStyle() !== "flexible_scene") return null;
+    await pointOfView.refresh();
+    return pointOfView.current();
+  },
+  onClosed: () => { void refreshPointOfView(); }
 }) : null;
+const pointOfView = composition.cast?.pointOfView ? createPointOfViewSession({
+  load: (campaign) => composition.cast.pointOfView(campaign),
+  onChange: () => renderPointOfView()
+}) : null;
+let pointOfViewSelector = null;
 // ── DOM Helpers ────────────────────────────────────────────────
 const $ = (id) => document.getElementById(id);
 const escapeHtml = (text) => {
@@ -463,7 +487,6 @@ const state = {
   storyMemoryRequestId: 0,
   runtimeState: null,
   editStateSession: null,
-  characterProfileEditSession: null,
   responseEditSession: null,
   turns: [],
   historyNextCursor: null,
@@ -542,8 +565,6 @@ let historySearchJumpSearchIdentity = null;
 let storyTurnWindowEpoch = 0;
 let activityActivationEpoch = 0;
 let nextEditStateSessionId = 0;
-let nextCharacterProfileEditSessionId = 0;
-let characterProfileEditRequestToken = 0;
 let editStateTabBinding = null;
 let nextResponseEditSessionId = 0;
 let userProfileSaving = false;
@@ -929,7 +950,6 @@ function clickedDialogBackdrop(dialog, event) {
 
 function requestModalDismissal(dialog) {
   if (dialog.id === "campaignCastDialog") { castPanel?.requestClose(); return; }
-  if (dialog.id === "editCharacterProfileDialog" && state.characterProfileEditSession?.controller) { state.characterProfileEditSession.controller.requestClose(); return; }
   if (dialog.id === "userProfileDialog") {
     if (!userProfileSaving) dialog.close();
     return;
@@ -1093,9 +1113,6 @@ function syncInputState() {
   const editStateLocked = generationLocked || recoveryVisible || Boolean(state.editStateSession?.saving);
   const editStateButton = $("btnOpenEditState");
   if (editStateButton) editStateButton.disabled = editStateLocked;
-  const editCharacterProfileLocked = characterProfileGenerationLocked();
-  const editCharacterProfileButton = $("btnOpenEditCharacterProfile");
-  if (editCharacterProfileButton) editCharacterProfileButton.disabled = editCharacterProfileLocked;
   const editResponseButton = $("btnOpenEditResponse");
   if (editResponseButton) {
     editResponseButton.disabled = !canEditCurrentResponse()
@@ -1107,9 +1124,6 @@ function syncInputState() {
       control.disabled = editStateLocked;
     });
   }
-  if (state.characterProfileEditSession) {
-    state.characterProfileEditSession.controller?.setLocked(editCharacterProfileLocked);
-  }
   const turnCount = state.turns ? state.turns.length : 0;
   const curr = viewedTurnIndex();
   const isLatest = isViewingLatestTurn();
@@ -1118,6 +1132,7 @@ function syncInputState() {
   if (freeAction) freeAction.disabled = storyInputLocked;
   const storyLengthOverride = $("turnStoryLengthProfileOverride");
   if (storyLengthOverride) storyLengthOverride.disabled = storyInputLocked;
+  pointOfViewSelector?.update(pointOfViewView(storyInputLocked));
   const canChooseTurnMode = campaignTurnControlStyle() === "flexible_action" && !storyInputLocked;
   document.querySelectorAll("[data-turn-input-mode]").forEach((input) => { input.disabled = !canChooseTurnMode; });
   document.querySelectorAll("#choiceArea .choice").forEach(b => { b.disabled = storyInputLocked; });
@@ -1355,6 +1370,7 @@ async function loadCampaign(campaignId, options = {}) {
     syncTurnInputModeFromCampaign();
 
     publishStoryTurnWindow(turnData.turns || [], turnData.nextCursor || null);
+    openPointOfView(campaignId);
     void loadStoryMemorySettings(campaignId, storyTurnWindowEpoch);
     const coreWindowEpoch = storyTurnWindowEpoch;
     const current = () => campaignLoadSequence === loadSequence && state.campaignId === campaignId
@@ -1650,8 +1666,7 @@ function latestCompletedResponseTurn() {
 
 function characterProfileGenerationLocked() {
   return state.busy || !state.campaignLoaded || Boolean(state.pendingGeneration)
-    || state.generationDisplayActive || state.generationRecovery?.status === "recoverable"
-    || Boolean(state.characterProfileEditSession?.externalLock);
+    || state.generationDisplayActive || state.generationRecovery?.status === "recoverable";
 }
 
 function responseGenerationIsActive() {
@@ -2718,13 +2733,47 @@ function defaultTurnInputMode() {
   return turnInputModeForControlStyle(campaignTurnControlStyle());
 }
 
+/** Only Storyteller campaigns have a selector, so a Game campaign does not ask for the list. */
+function pointOfViewView(generating = false) {
+  return pointOfView && campaignTurnControlStyle() === "flexible_scene" ? pointOfView.view({
+    hasAcceptedTurn: state.turns.length > 0, generating, latestTurnCharacterId: state.turns.at(-1)?.pointOfViewCharacterId ?? null
+  }) : null;
+}
+
+function openPointOfView(campaignId) {
+  if (!pointOfView || campaignTurnControlStyle() !== "flexible_scene") return;
+  let submitted;
+  if (state.pendingGeneration?.operationKind === "append") {
+    try { submitted = composition.pendingSubmissions.load?.(campaignId)?.request.pointOfViewCharacterId; } catch (_) { /* The server's default is used. */ }
+  }
+  void pointOfView.open(campaignId, submitted);
+}
+
+async function refreshPointOfView() {
+  if (pointOfView && campaignTurnControlStyle() === "flexible_scene") await pointOfView.refresh();
+}
+
+function renderPointOfView() {
+  const host = $("pointOfViewSelector");
+  if (host && !pointOfViewSelector) {
+    pointOfViewSelector = mountPointOfViewSelector(host, {
+      onChoose: (characterId) => pointOfView.choose(characterId),
+      onOpenCharacter: (characterId, opener) => { void castPanel?.open(characterId, opener); }
+    });
+  }
+  setTurnInputMode(state.turnInputMode, { refreshPlaceholder: true });
+  renderTurnInput();
+  syncInputState();
+}
+
 function turnInputCopy(mode) {
   if (mode === "scene") {
+    const view = pointOfViewView();
     return {
       label: "Describe what happens next",
       help: "Continue the story with dialogue, events, or a direction for the next scene.",
       button: "➜ Continue story",
-      placeholder: "Describe the events, dialogue, atmosphere, and details that must appear in the next scene..."
+      placeholder: view?.visible ? view.placeholder : "Describe the events, dialogue, atmosphere, and details that must appear in the next scene..."
     };
   }
   if (mode === "action") {
@@ -2777,7 +2826,14 @@ function setTurnInputMode(mode, options = {}) {
   if (options.persistDraft) setActionDraftValue(freeAction?.value || "", { inputMode: state.turnInputMode });
 }
 
+/** Storyteller campaigns do not use Game trackers, so the empty-story copy drops that clause. */
+function applyEmptyStoryGameDataCopy() {
+  const clause = $("storyEmptyTrackerCopy");
+  if (clause) clause.hidden = campaignHidesGameData(state.campaign?.turnControlStyle);
+}
+
 function syncTurnInputModeFromCampaign() {
+  applyEmptyStoryGameDataCopy();
   setTurnInputMode(defaultTurnInputMode(), { refreshPlaceholder: true });
   updateTurnInputCharacterCount();
 }
@@ -2886,6 +2942,18 @@ function renderTurnInput() {
   }
   const latestTurn = state.turns[state.turns.length - 1];
   if (latestTurn) {
+    if (pointOfViewView()?.choicesVisible === false) {
+      // The choices were written for the character who led that turn. What the player typed stays.
+      if (state.choiceDraftSelection.selectedIndexes.length) {
+        const typed = state.choiceDraftSelection.baseText, freeAction = $("freeAction");
+        if (freeAction) freeAction.value = typed;
+        setActionDraftValue(typed, { inputMode: state.turnInputMode });
+        resetChoiceSelectionFromDraft(typed);
+        updateTurnInputCharacterCount();
+      }
+      renderChoices([], "", `${state.campaignId}:${latestTurn.id || latestTurn.turnNumber}:other-point-of-view`);
+      return;
+    }
     const choices = latestTurn.choices || [];
     renderChoices(choices, latestTurn.customActionSuggestion || "", `${state.campaignId}:${latestTurn.id || latestTurn.turnNumber}:${JSON.stringify(choices)}`);
   } else {
@@ -3035,6 +3103,9 @@ async function runGeneration(action, options = {}) {
 
     void activity?.refresh();
     beginGenerationDisplay(action);
+    // The opening turn and a replacement send none: the server decides.
+    const pointOfViewCharacterId = operationKind === "append" && campaignTurnControlStyle() === "flexible_scene"
+      ? pointOfView?.submissionId(state.turns.length > 0) : undefined;
     const request = {
       action: submission.action,
       requestedInputMode: submission.requestedInputMode,
@@ -3042,6 +3113,7 @@ async function runGeneration(action, options = {}) {
       inputModeSource: submission.inputModeSource,
       ...(submission.storyLengthProfileOverride ? { storyLengthProfileOverride: submission.storyLengthProfileOverride } : {}),
       idempotencyKey: submission.idempotencyKey,
+      ...(pointOfViewCharacterId ? { pointOfViewCharacterId } : {}),
       context: submission.context,
       ...(operationKind === "replace_latest" ? { expectedCurrentTurnNumber: expectedTurnNumber } : {})
     };
@@ -3116,6 +3188,7 @@ async function runGeneration(action, options = {}) {
     } else {
       const preserved = options.operationKind === "replace_latest" ? " The original turn was preserved." : "";
       toast(`Generation failed: ${err.message}${preserved}`);
+      if (!submissionAccepted) void refreshPointOfView();
       if (!submissionAccepted) observeActivity("browser.submission_failed", err, { route: "/api/v1/campaigns/:campaignId/generations" }, submissionScope);
     }
   } finally {
@@ -3304,6 +3377,7 @@ function commitGenerationDisplay(removeStreamingPreview = true) {
   state.generationDisplayAction = "";
   state.generationJobId = null;
   invalidateStoryStreamRenderer();
+  if (campaignTurnControlStyle() === "flexible_scene") void pointOfView?.accepted();
   if (removeStreamingPreview) $("streamingPreviewCard")?.remove();
 }
 
@@ -3370,12 +3444,15 @@ function showGenerationRecovery(jobId, message, kind = "generation", guidance = 
       responseFormatDetails.append(item);
     }
   }
-  if (continueButton) continueButton.classList.toggle("hidden", reviewView !== null || kind === "result");
+  if (continueButton) continueButton.classList.toggle("hidden", reviewView !== null || kind === "result" || Boolean(guidance?.discardLabel));
   if (retryButton) {
     retryButton.classList.toggle("hidden", reviewView !== null || (kind !== "result" && guidance?.retryable === false));
     retryButton.textContent = kind === "result" ? "Retry loading result" : "Retry generation job";
   }
-  if (discardButton) discardButton.classList.toggle("hidden", kind === "result");
+  if (discardButton) {
+    discardButton.classList.toggle("hidden", kind === "result");
+    discardButton.textContent = guidance?.discardLabel || "Discard generation job";
+  }
   if (reviewPanel) {
     reviewPanel.classList.toggle("hidden", !reviewView);
     if (reviewView) {
@@ -3534,9 +3611,6 @@ function resetGenerationStateForCampaignLoad() {
   state.generationDisplayAction = "";
   state.generationJobId = null;
   state.cancellationConfirmed = false;
-  if (state.characterProfileEditSession?.lockTimer) window.clearInterval(state.characterProfileEditSession.lockTimer);
-  state.characterProfileEditSession = null;
-  characterProfileEditRequestToken += 1;
   $("generationProgress")?.classList.add("hidden");
   clearStreamingPreview();
   hideGenerationRecovery();
@@ -3590,6 +3664,7 @@ async function discardRecoveryJob() {
     hideGenerationRecovery();
     restoreGenerationDisplay();
     restoreRetainedAppendDraft();
+    void refreshPointOfView();
     toast("Generation job discarded. The accepted turn was preserved.");
   } catch (error) {
     if (!activityScopeCurrent(observationScope)) return;
@@ -4652,12 +4727,14 @@ async function openEditState() {
       id: `edit-state:${++nextEditStateSessionId}`,
       campaignId,
       base,
+      turnControlStyle: state.campaign?.turnControlStyle ?? null,
       draft: createCampaignContinuityDraft(base),
       trackers: (base.trackers || []).map(tracker => ({ ...tracker })),
       stale: false,
       saving: false
     };
     renderCurrentRuntimeState();
+    applyEditStateGameDataVisibility(state.editStateSession);
     switchEditStateTab("overview");
     openManagedModal(dlg);
     syncInputState();
@@ -4666,6 +4743,17 @@ async function openEditState() {
   } finally {
     hideBusy();
   }
+}
+
+/** Storyteller campaigns keep stats, triggers and Game trackers stored but do not show them. */
+function applyEditStateGameDataVisibility(session) {
+  const hidden = campaignHidesGameData(session?.turnControlStyle);
+  for (const id of ["editStateTabTrackers", "editStateTabMechanics"]) {
+    const tab = $(id);
+    if (tab) tab.hidden = hidden;
+  }
+  const note = $("editStateGameDataNote");
+  if (note) note.hidden = !hidden;
 }
 
 function switchEditStateTab(tabName) {
@@ -4871,6 +4959,7 @@ async function saveStoryMemorySettings() {
     if (state.campaignId !== campaignId || requestId !== state.storyMemoryRequestId) return;
     state.storyMemorySettings = saved;
     renderStoryMemorySettings(saved);
+    void refreshPointOfView();
     toast("Story Memory level saved for future turns. Existing and in-flight turns keep their frozen policy.", 3500);
   } catch (error) {
     if (state.campaignId !== campaignId || requestId !== state.storyMemoryRequestId) return;
@@ -4911,7 +5000,7 @@ function openUserProfile() {
   if (nameInput) nameInput.value = state.user?.displayName || "Initial Owner";
   if (cbSubmit) cbSubmit.checked = state.user?.settings?.autoSubmitTurnChoices !== false;
   if (cbContinuous) cbContinuous.checked = Boolean(state.user?.settings?.continuousReading);
-  if (defaultTurnStyle) defaultTurnStyle.value = state.user?.settings?.defaultTurnControlStyle === "flexible_scene" ? "flexible_scene" : "flexible_action";
+  if (defaultTurnStyle) renderPlayModeSelect(defaultTurnStyle, { current: null, includeActionOnly: false, value: state.user?.settings?.defaultTurnControlStyle === "flexible_scene" ? "flexible_scene" : "flexible_action" });
   const readerPreferences = normalizeReaderPreferences(state.user?.settings?.readerPreferences);
   setReaderPreferenceControls(readerPreferences);
   applyReaderPreferences(readerPreferences);
@@ -5840,7 +5929,7 @@ async function inspectTurnState(turnNumber) {
   try {
     const runtime = await apiClient.campaigns.state(state.campaignId, turnNumber);
     if (requestId !== state.historyInspectionRequestId) return;
-    renderCampaignStateInspector(panel, runtime);
+    renderCampaignStateInspector(panel, runtime, { turnControlStyle: state.campaign?.turnControlStyle });
   } catch (err) {
     if (requestId !== state.historyInspectionRequestId) return;
     panel.innerHTML = `<p class="mini">State could not be loaded: ${escapeHtml(err.message)}</p>`;
@@ -5858,7 +5947,7 @@ async function saveEditState() {
   const continuitySummaryEl = $("editStateContinuitySummary");
   const openThreads = $("editStateOpenThreads");
   const canonicalFacts = $("editStateCanonicalFacts");
-  const saveButton = $("btnSaveEditState") || $("btnSaveScratch");
+  const saveButton = $("btnSaveEditState");
   editSession.saving = true;
   if (saveButton) saveButton.disabled = true;
   try {
@@ -5869,7 +5958,8 @@ async function saveEditState() {
       threads: openThreads,
       facts: canonicalFacts,
       scratchpad: scratchpadEl,
-      trackers: collectTrackerEditorValues()
+      trackers: collectTrackerEditorValues(),
+      turnControlStyle: editSession.turnControlStyle
     }, savedState => {
       if (state.campaignId !== editSession.campaignId || state.editStateSession?.id !== editSession.id) return;
       accepted = true;
@@ -5893,107 +5983,6 @@ async function saveEditState() {
     }
     hideBusy();
   }
-}
-
-// ── Character Profile Dialog ───────────────────────────────────
-async function refreshStoryCharacterLock(session) {
-  if (state.characterProfileEditSession !== session || state.campaignId !== session.campaignId || session.controller?.saving || session.lockCheckPending) return;
-  session.lockCheckPending = true;
-  try {
-    const status = await apiClient.generation.syncStatus(session.campaignId);
-    if (state.characterProfileEditSession !== session || state.campaignId !== session.campaignId || session.controller?.saving) return;
-    session.externalLock = Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable");
-    const message = $("editCharacterProfileStatus");
-    if (message) message.textContent = session.externalLock
-      ? "Finish or resolve generation before saving the character profile."
-      : `Editing character profile revision ${session.form.draft.loaded.revision}.`;
-  } catch (error) {
-    if (state.characterProfileEditSession !== session || state.campaignId !== session.campaignId) return;
-    session.externalLock = true;
-    const message = $("editCharacterProfileStatus");
-    if (message) message.textContent = `Generation status could not be checked: ${error.message}`;
-  } finally {
-    session.lockCheckPending = false;
-    if (state.characterProfileEditSession === session) syncInputState();
-  }
-}
-
-async function openEditCharacterProfile(onClose = null) {
-  const dialog = $("editCharacterProfileDialog");
-  if (!dialog || !state.campaignId) return;
-  if (characterProfileGenerationLocked()) {
-    toast("Finish or resolve the active generation before editing the character profile.");
-    return;
-  }
-
-  const campaignId = state.campaignId;
-  const opener = document.activeElement;
-  const requestToken = ++characterProfileEditRequestToken;
-  try {
-    showBusy("Loading campaign character profile…");
-    const profile = await apiClient.campaigns.getCharacterProfile(campaignId);
-    if (requestToken !== characterProfileEditRequestToken || state.campaignId !== campaignId || dialog.open) return;
-    const fields = $("editCharacterProfileFields");
-    const status = $("editCharacterProfileStatus");
-    if (!fields) return;
-    const restoreFocus = (saved = false) => {
-      if (onClose) { onClose(saved); return; }
-      if (opener instanceof HTMLElement && opener.isConnected && opener.getClientRects().length) opener.focus();
-      else document.querySelector('[aria-controls="storySetupMenu"]')?.focus();
-    };
-    const session = { id: `edit-character-profile:${++nextCharacterProfileEditSessionId}`, campaignId, saving: false };
-    state.characterProfileEditSession = session;
-    const form = createCharacterProfileForm(fields, profile);
-    session.form = form;
-    const current = () => state.campaignId === campaignId && state.characterProfileEditSession?.id === session.id;
-    session.controller = createCampaignMainController(form, {
-      host: fields,
-      saveButton: $("btnSaveEditCharacterProfile"),
-      load: () => apiClient.campaigns.getCharacterProfile(campaignId),
-      save: async (payload) => {
-        let latestStatus;
-        try { latestStatus = await apiClient.generation.syncStatus(campaignId); }
-        catch (error) {
-          if (current()) { session.externalLock = true; syncInputState(); }
-          throw error;
-        }
-        if (!current()) throw new Error("The editor is no longer current.");
-        if (latestStatus.pendingGeneration || latestStatus.generationRecovery?.status === "recoverable") {
-          session.externalLock = true;
-          syncInputState();
-          throw new Error("Finish or resolve generation before saving the character profile.");
-        }
-        return apiClient.campaigns.updateCharacterProfile(campaignId, payload);
-      },
-      isCurrent: current,
-      isLocked: characterProfileGenerationLocked,
-      onDiscard: () => { dialog.close(); restoreFocus(); },
-      onSaved: (saved) => {
-        state.playerConfig = { ...(state.playerConfig || {}), selectedCharacterName: saved.name,
-          characterProfile: { name: saved.name, profile: saved.profile }, characterProfileRevision: saved.revision };
-        dialog.close();
-        restoreFocus(true);
-        toast("Campaign character profile saved. The next story turn will use these changes.");
-      }
-    });
-    if (status) status.textContent = `Editing character profile revision ${profile.revision}.`;
-    openManagedModal(dialog);
-    session.lockTimer = window.setInterval(() => { void refreshStoryCharacterLock(session); }, 2000);
-    syncInputState();
-  } catch (error) {
-    if (requestToken === characterProfileEditRequestToken && state.campaignId === campaignId && !dialog.open) {
-      toast(`Character profile could not be loaded: ${error.message}`);
-    }
-  } finally {
-    if (requestToken === characterProfileEditRequestToken && state.campaignId === campaignId) {
-      hideBusy();
-      if (dialog.open) state.characterProfileEditSession?.form?.focus();
-    }
-  }
-}
-
-async function saveEditCharacterProfile() {
-  await state.characterProfileEditSession?.controller?.save();
 }
 
 // ── World Setup Dialog ────────────────────────────────────────
@@ -6035,6 +6024,11 @@ function openWorldSetup() {
   if ($("setupBackgroundStory")) $("setupBackgroundStory").textContent = world.backgroundStory || "No background story provided.";
   if ($("setupRules")) $("setupRules").textContent = world.rules || "No story rules specified.";
 
+  const gameDataHidden = campaignHidesGameData(state.campaign?.turnControlStyle);
+  const gameDataSection = $("setupGameDataSection");
+  if (gameDataSection) gameDataSection.hidden = gameDataHidden;
+  const gameDataNote = $("setupGameDataNote");
+  if (gameDataNote) gameDataNote.hidden = !gameDataHidden;
   const statsContainer = $("setupRpgStats");
   if (statsContainer) {
     const stats = pc.rpgStats || [];
@@ -6384,8 +6378,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initializeNavigationMenus();
   const castButton = $("btnOpenCast");
+  if (castButton) castButton.hidden = !castPanel;
   if (castButton && castPanel) castButton.addEventListener("click", () => {
-    closeNavigationMenus(); void castPanel.open(document.querySelector('[aria-controls="storySetupMenu"]'));
+    void castPanel.open(castButton);
   });
 
   // Navigation menu items
@@ -6399,8 +6394,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnExportPdf) btnExportPdf.addEventListener("click", () => { closeNavigationMenus(); printStory(); });
   const btnOpenEditState = $("btnOpenEditState");
   if (btnOpenEditState) btnOpenEditState.addEventListener("click", () => { closeNavigationMenus(); openEditState(); });
-  const btnOpenEditCharacterProfile = $("btnOpenEditCharacterProfile");
-  if (btnOpenEditCharacterProfile) btnOpenEditCharacterProfile.addEventListener("click", () => { closeNavigationMenus(); void openEditCharacterProfile(); });
   const btnOpenEditResponse = $("btnOpenEditResponse");
   if (btnOpenEditResponse) btnOpenEditResponse.addEventListener("click", () => {
     closeNavigationMenus();
@@ -6441,7 +6434,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (storyMemoryLevel) storyMemoryLevel.addEventListener("change", () => { void saveStoryMemorySettings(); });
 
   // Edit State dialog
-  const btnSaveEditState = $("btnSaveEditState") || $("btnSaveScratch");
+  const btnSaveEditState = $("btnSaveEditState");
   if (btnSaveEditState) btnSaveEditState.addEventListener("click", saveEditState);
   const btnCancelEditState = $("btnCancelEditState");
   if (btnCancelEditState) btnCancelEditState.addEventListener("click", () => {
@@ -6491,27 +6484,6 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.querySelectorAll("#editStateDialog .tab").forEach(tab => {
     tab.addEventListener("click", () => switchEditStateTab(tab.dataset.tab));
-  });
-
-  // Character profile dialog
-  const btnSaveEditCharacterProfile = $("btnSaveEditCharacterProfile");
-  if (btnSaveEditCharacterProfile) btnSaveEditCharacterProfile.addEventListener("click", () => { void saveEditCharacterProfile(); });
-  ["btnCloseEditCharacterProfile", "btnCancelEditCharacterProfile"].forEach((id) => {
-    const button = $(id);
-    if (button) button.addEventListener("click", () => {
-      const dialog = $("editCharacterProfileDialog");
-      if (dialog) requestModalDismissal(dialog);
-    });
-  });
-  const editCharacterProfileDialog = $("editCharacterProfileDialog");
-  if (editCharacterProfileDialog) editCharacterProfileDialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    requestModalDismissal(editCharacterProfileDialog);
-  });
-  if (editCharacterProfileDialog) editCharacterProfileDialog.addEventListener("close", () => {
-    characterProfileEditRequestToken += 1;
-    if (state.characterProfileEditSession?.lockTimer) window.clearInterval(state.characterProfileEditSession.lockTimer);
-    state.characterProfileEditSession = null;
   });
 
   // Turn History / Navigation dialog and pills
@@ -6758,6 +6730,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Start
   apiClient.meta.get()
     .then(metadata => {
+      castEditingAvailable = metadata?.capabilities?.castEditing === true;
       const application = metadata?.application;
       if (!application?.version) return;
       const versionLabel = `Nexus v${application.version}`;

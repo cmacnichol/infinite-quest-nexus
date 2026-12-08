@@ -27,6 +27,8 @@ export const GENERIC_UNAVAILABLE_MESSAGE = "Accepted result is temporarily unava
 export type GenerationRecoveryGuidance = Readonly<{
   message: string;
   retryable: boolean;
+  /** Replaces the discard button's own label. */
+  discardLabel?: string;
 }>;
 
 export type GenerationDiagnosticPresentation = GenerationRecoveryGuidance & Readonly<{
@@ -76,10 +78,16 @@ const recoveryGuidanceByAction: Readonly<Record<SafeGenerationDiagnostic["action
   shorten_or_replace_turn: { message: "Shorten or replace the current turn context, then retry the generation.", retryable: true }
 };
 
+function recoveryGuidanceFor(diagnostic: SafeGenerationDiagnostic): GenerationRecoveryGuidance {
+  return diagnostic.code === "pov_character_unavailable"
+    ? { message: "The chosen point-of-view character can no longer lead this turn. Discard it, then choose again.", retryable: false, discardLabel: "Discard and choose again" }
+    : recoveryGuidanceByAction[diagnostic.action];
+}
+
 /** Converts only a validated public diagnostic into a legacy-player recovery instruction. */
 export function generationRecoveryGuidance(value: unknown): GenerationRecoveryGuidance | null {
   const diagnostic = projectSafeGenerationDiagnostic(value);
-  return diagnostic ? recoveryGuidanceByAction[diagnostic.action] : null;
+  return diagnostic ? recoveryGuidanceFor(diagnostic) : null;
 }
 
 /**
@@ -159,7 +167,7 @@ export function generationDiagnosticPresentation(value: unknown): GenerationDiag
     retryable: false,
     details: []
   };
-  const guidance = recoveryGuidanceByAction[diagnostic.action];
+  const guidance = recoveryGuidanceFor(diagnostic);
   const details: string[] = [];
   if (diagnostic.code === "context_evidence_omitted") {
     details.push("Some optional story evidence was omitted to fit the current context.");
@@ -212,6 +220,7 @@ export function generationDiagnosticPresentation(value: unknown): GenerationDiag
       ? "Some optional story evidence was omitted to fit the current context."
       : guidance.message,
     retryable: guidance.retryable,
+    ...(guidance.discardLabel ? { discardLabel: guidance.discardLabel } : {}),
     details
   };
 }
@@ -376,7 +385,8 @@ export function turnFromGenerationResult(result: GenerationResult): TurnSummary 
     imageUrl: null,
     acceptedAt: result.acceptedAt,
     chronicleRetrieval: copyValue(result.chronicleRetrieval),
-    reportedCost: copyValue(result.reportedCost)
+    reportedCost: copyValue(result.reportedCost),
+    ...(result.pointOfViewCharacterId === undefined ? {} : { pointOfViewCharacterId: result.pointOfViewCharacterId })
   };
 }
 

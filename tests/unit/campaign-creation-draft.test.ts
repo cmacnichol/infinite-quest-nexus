@@ -22,6 +22,7 @@ function draft(overrides: Partial<CampaignCreationDraft> = {}): CampaignCreation
     title: "My Campaign",
     selectedCharacterId: "00000000-0000-4000-8000-000000000003",
     turnControlStyle: "flexible_action",
+    characterTracking: "track_and_use",
     startAfterCreate: true,
     ...overrides
   };
@@ -79,6 +80,14 @@ describe("campaign creation draft policy", () => {
     expect(() => buildCampaignCreateRequest(draft({ selectedCharacterId: "x".repeat(201) }))).toThrow();
   });
 
+  it("the draft builds characterTracking track_and_use by default", () => {
+    const value = { ...createCampaignCreationDraft({ world, userSettings: {} }), title: "A campaign" };
+
+    expect(value.characterTracking).toBe("track_and_use");
+    expect(buildCampaignCreateRequest(value).characterTracking).toBe("track_and_use");
+    expect(buildCampaignCreateRequest({ ...value, characterTracking: "off" }).characterTracking).toBe("off");
+  });
+
   it("pins the immutable world version supplied by the server", () => {
     const value = { ...createCampaignCreationDraft({ world, userSettings: {} }), title: "A campaign" };
 
@@ -108,7 +117,8 @@ describe("campaign creation draft policy", () => {
       selectedCharacterId: "00000000-0000-4000-8000-000000000003",
       storyLengthProfile: "standard",
       storyContextBudgetTokens: 32_000,
-      turnControlStyle: "flexible_action"
+      turnControlStyle: "flexible_action",
+      characterTracking: "track_and_use"
     });
     expect(request).not.toHaveProperty("worldId");
     expect(request).not.toHaveProperty("startAfterCreate");

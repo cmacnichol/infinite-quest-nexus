@@ -1,4 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import sharp from "sharp";
+import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -63,8 +65,21 @@ integration("source campaign portability", () => {
       );
       const campaignId = campaign.rows[0]!.id;
       await pool.query("INSERT INTO campaign_state (campaign_id,owner_user_id) VALUES ($1,$2)", [campaignId, sourceOwner]);
+      const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+      const scope = { ownerUserId: sourceOwner, campaignId };
+      const initial = await cast.current(scope);
+      const createdCharacter = await cast.create(scope, { expectedCastRevision: initial.revision, expectedBoundary: initial.boundary,
+        idempotencyKey: randomUUID(), name: "Receipt photo", aliases: [], profile: {} });
+      const photoId = randomUUID();
+      const photoBytes = await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).png().toBuffer();
+      const hash = createHash("sha256").update(photoBytes).digest("hex");
+      await pool.query(`INSERT INTO assets(id,owner_user_id,content_hash,storage_driver,storage_path,mime_type,byte_length,pixel_width,pixel_height)
+        VALUES($1,$2,$3,'filesystem',$4,'image/png',$5,1,1)`, [photoId, sourceOwner, hash, `synthetic/${photoId}.png`, photoBytes.length]);
+      await pool.query(`UPDATE campaign_cast_events SET receipt=jsonb_set(receipt, '{result,character,photo}', $1::jsonb)
+        WHERE campaign_id=$2 AND receipt->'result'->'character'->>'id'=$3`,
+      [JSON.stringify({ assetId: photoId, source: "uploaded" }), campaignId, createdCharacter.character.id]);
       const artifact = await buildCampaignArchiveArtifact(pool, {
-        async readOriginal() { throw new Error("No image assets expected"); }
+        async readOriginal() { return photoBytes; }
       }, {
         ownerUserId: sourceOwner, campaignId, archiveRoot: root,
         limits: { maxCompressedBytes: 10000000, maxUncompressedBytes: 50000000, maxEntries: 1000,
@@ -102,6 +117,11 @@ integration("source campaign portability", () => {
       expect(imported.result.worldId).not.toBe(created.value.id);
       expect(imported.result.worldVersionId).not.toBe(published.value.worldVersionId);
       expect(imported.result.campaignId).not.toBe(campaignId);
+      const restoredReceipt = await pool.query<{ asset_id: string }>(`SELECT receipt->'result'->'character'->'photo'->>'assetId' AS asset_id
+        FROM campaign_cast_events WHERE campaign_id=$1 AND receipt->'result'->'character'->'photo' IS NOT NULL`, [imported.result.campaignId]);
+      expect(restoredReceipt.rows).toHaveLength(1);
+      expect(restoredReceipt.rows[0]!.asset_id).not.toBe(photoId);
+      expect((await pool.query("SELECT id FROM assets WHERE id=$1 AND owner_user_id=$2", [restoredReceipt.rows[0]!.asset_id, destinationOwner])).rowCount).toBe(1);
       const saved = await pool.query<{ owner_user_id: string; content: unknown }>(
         "SELECT owner_user_id,content FROM world_versions WHERE id=$1", [imported.result.worldVersionId]
       );

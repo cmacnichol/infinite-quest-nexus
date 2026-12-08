@@ -1,6 +1,6 @@
 import { INSTANCE_SETTING_FIELDS } from "../../domain/src/instance-settings.js";
 import { z } from "zod";
-import { compatibleInstanceSettingsSchema, instanceSettingsSchema, settingsRevisionSchema } from "../../contracts/src/instance-settings.js";
+import { compatibleInstanceSettingsSchema, instanceSettingsSchema, settingsRevisionSchema, type InstanceSettings } from "../../contracts/src/instance-settings.js";
 import { SettingsConflictError, type SettingsActor, type SettingsState, type SettingsRepositoryPort } from "../../application/src/settings/index.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -16,15 +16,29 @@ async function checkActor(client: DatabaseClient, actor: SettingsActor): Promise
     if (!result.rowCount) throw new Error("settings_operator_session_invalid");
   }
 }
-export async function readSettingsState(client: DatabaseClient | DatabasePool, legacyLifecycleEnabled = false): Promise<SettingsState> {
-  const { rows: [row] } = await client.query(`SELECT s.*,a.snapshot AS active,r.snapshot AS requested,r.policy_digest
+/** Whether a settings change to automatic matching was saved at or before this revision. */
+const autoMatchSaved = (revision: string) => `EXISTS (SELECT 1 FROM instance_settings_events e WHERE e.revision<=${revision} AND 'castAutoMatchEnabled'=ANY(e.changed_keys))`;
+/** Fill what older releases could not store. `upgradeAutoMatch` replaces an automatic matching value that was only
+ * seeded, never saved: true reads it as on, false (the environment turns it off) as off, undefined keeps it. */
+function upgradeSnapshot(snapshot: object, legacyLifecycleEnabled: boolean, upgradeAutoMatch: boolean | undefined, saved: boolean): InstanceSettings {
+  const settings = compatibleInstanceSettingsSchema.parse({ castLifecycleEnabled: legacyLifecycleEnabled, ...snapshot });
+  return upgradeAutoMatch === undefined || saved ? settings : { ...settings, castAutoMatchEnabled: upgradeAutoMatch };
+}
+export async function readSettingsState(client: DatabaseClient | DatabasePool, legacyLifecycleEnabled = false, upgradeAutoMatch?: boolean): Promise<SettingsState> {
+  const { rows: [row] } = await client.query(`SELECT s.*,a.snapshot AS active,r.snapshot AS requested,r.policy_digest,
+    ${autoMatchSaved("s.active_revision")} AS active_auto_match_saved,${autoMatchSaved("s.requested_revision")} AS requested_auto_match_saved
     FROM instance_settings_state s LEFT JOIN instance_settings_revisions a ON a.revision=s.active_revision
     LEFT JOIN instance_settings_revisions r ON r.revision=s.requested_revision`);
   if (!row) throw new Error("settings_state_missing");
   return { installationId: row.installation_id, mode: row.mode, schemaVersion: row.schema_version,
     activeRevision: row.active_revision, requestedRevision: row.requested_revision, activationEpoch: row.activation_epoch,
-    active: row.active === null ? null : compatibleInstanceSettingsSchema.parse({ castLifecycleEnabled: legacyLifecycleEnabled, ...row.active }),
-    requested: row.requested === null ? null : compatibleInstanceSettingsSchema.parse({ castLifecycleEnabled: legacyLifecycleEnabled, ...row.requested }), policyDigest: row.policy_digest ?? null };
+    active: row.active === null ? null : upgradeSnapshot(row.active, legacyLifecycleEnabled, upgradeAutoMatch, row.active_auto_match_saved),
+    requested: row.requested === null ? null : upgradeSnapshot(row.requested, legacyLifecycleEnabled, upgradeAutoMatch, row.requested_auto_match_saved), policyDigest: row.policy_digest ?? null };
+}
+/** One historical revision, read the same way as the active and requested ones. */
+export async function readSettingsRevision(client: DatabaseClient | DatabasePool, revision: string, legacyLifecycleEnabled = false, upgradeAutoMatch?: boolean): Promise<InstanceSettings> {
+  const { rows: [row] } = await client.query(`SELECT snapshot,${autoMatchSaved("r.revision")} AS auto_match_saved FROM instance_settings_revisions r WHERE r.revision=$1`, [settingsRevisionSchema.parse(revision)]);
+  return upgradeSnapshot(row?.snapshot, legacyLifecycleEnabled, upgradeAutoMatch, row?.auto_match_saved);
 }
 export async function lockSettingsState(client: DatabaseClient): Promise<void> {
   await client.query("SELECT pg_advisory_xact_lock(1936942451)");
@@ -36,8 +50,8 @@ async function event(client: DatabaseClient, kind: string, revision: string, act
 }
 /** A deployment adapter must verify all drained lanes/protocol/policy inside this transaction. */
 export type SettingsActivationGuard = (client: DatabaseClient, state: SettingsState, request: import("../../application/src/settings/types.js").ActivationRequest) => Promise<void>;
-export function createInstanceSettingsRepository(pool: DatabasePool, options: { activationGuard?: SettingsActivationGuard; legacyLifecycleEnabled?: boolean | undefined } = {}): SettingsRepositoryPort {
-  const read = (client: DatabaseClient | DatabasePool) => readSettingsState(client, options.legacyLifecycleEnabled);
+export function createInstanceSettingsRepository(pool: DatabasePool, options: { activationGuard?: SettingsActivationGuard; legacyLifecycleEnabled?: boolean | undefined; upgradeAutoMatch?: boolean | undefined } = {}): SettingsRepositoryPort {
+  const read = (client: DatabaseClient | DatabasePool) => readSettingsState(client, options.legacyLifecycleEnabled, options.upgradeAutoMatch);
   return {
     read: () => read(pool),
     async seed(input) {
@@ -84,7 +98,7 @@ export function createInstanceSettingsRepository(pool: DatabasePool, options: { 
     },
     async activate(input) {
       if (!options.activationGuard) throw new Error("settings_activation_guard_required");
-          return withTransaction(pool, client => activateSettingsInTransaction(client, input, options.activationGuard!, options.legacyLifecycleEnabled));
+          return withTransaction(pool, client => activateSettingsInTransaction(client, input, options.activationGuard!, options.legacyLifecycleEnabled, options.upgradeAutoMatch));
     }
   };
 }
@@ -94,7 +108,8 @@ export async function activateSettingsInTransaction(
   client: DatabaseClient,
   input: import("../../application/src/settings/types.js").ActivationRequest,
   guard: SettingsActivationGuard,
-  legacyLifecycleEnabled = false
+  legacyLifecycleEnabled = false,
+  upgradeAutoMatch?: boolean
 ): Promise<SettingsState> {
   settingsRevisionSchema.parse(input.expectedRequestedRevision);
   if (input.expectedActiveRevision !== null) settingsRevisionSchema.parse(input.expectedActiveRevision);
@@ -102,7 +117,7 @@ export async function activateSettingsInTransaction(
   z.string().trim().min(1).max(200).parse(input.maintenanceReference);
 
   await lockSettingsState(client); await checkActor(client, input.actor);
-  const state = await readSettingsState(client, legacyLifecycleEnabled);
+  const state = await readSettingsState(client, legacyLifecycleEnabled, upgradeAutoMatch);
   if (state.activeRevision !== input.expectedActiveRevision || state.requestedRevision !== input.expectedRequestedRevision) throw new SettingsConflictError(state.requestedRevision);
   if ((input.expectedEpoch !== undefined || (state.mode === "environment" && state.activationEpoch !== "0")) &&
       input.expectedEpoch !== state.activationEpoch) throw new Error("settings_activation_epoch_mismatch");
@@ -112,5 +127,5 @@ export async function activateSettingsInTransaction(
   await guard(client, state, input);
   await client.query("UPDATE instance_settings_state SET active_revision=requested_revision,mode='database',activation_epoch=activation_epoch+1,updated_at=clock_timestamp()");
   await event(client, "activation", input.expectedRequestedRevision, input.actor, "maintenance_activation", input.maintenanceReference);
-  return readSettingsState(client, legacyLifecycleEnabled);
+  return readSettingsState(client, legacyLifecycleEnabled, upgradeAutoMatch);
 }

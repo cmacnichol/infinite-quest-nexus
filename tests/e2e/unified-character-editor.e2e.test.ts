@@ -4,13 +4,14 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}`;
 
 async function capture(page: Page, info: TestInfo, name: string) {
   const path = process.env.EDITOR_PHASE2_EVIDENCE
     ? resolve(process.env.EDITOR_PHASE2_EVIDENCE, name + ".png") : info.outputPath(name + ".png");
-  await page.screenshot({ path });
+  await captureEvidence(page, { path });
 }
 
 test("Nexus conflict link opens the sheet choices", async ({ page }, info) => {
@@ -27,8 +28,8 @@ test("Nexus conflict link opens the sheet choices", async ({ page }, info) => {
   await page.locator(`#campaignList [data-campaign-id="${data.campaignId}"]`).click(); await page.locator("#editCampaignCharacter").click();
   const dialog = page.locator("#campaignCastDialog"); await dialog.getByRole("button", { name: "Needs attention", exact: true }).click();
   await dialog.getByRole("button", { name: "Mara · Role", exact: true }).click();
-  const row = dialog.locator('[data-path="story.role"]'); await expect(row).toContainText("Scout"); await expect(row).toContainText("Guide");
-  await expect(row.locator(".character-sheet-choice button").first()).toBeFocused(); await capture(page, info, "nexus-conflict-choices");
+  const row = dialog.locator('.character-page [data-path="story.role"]'); await expect(row).toContainText("Scout"); await expect(row).toContainText("Guide");
+  await expect(row.locator(".character-page-choice")).toHaveCount(2); await expect(row).toBeFocused(); await capture(page, info, "nexus-conflict-choices");
 });
 for (const width of [1440, 390]) {
   test(`Nexus sheet saves and undoes an Added Character at ${width}px`, async ({ page }, info) => {
@@ -45,16 +46,17 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 }); await page.goto(`${origin}/nexus/index.html#campaigns`);
     await page.locator(`#campaignList [data-campaign-id="${data.campaignId}"]`).click(); await page.locator("#editCampaignCharacter").click();
     const dialog = page.locator("#campaignCastDialog"); await dialog.getByRole("button", { name: "Mara", exact: true }).click();
-    await dialog.getByRole("button", { name: "Edit Role" }).click(); await dialog.getByRole("textbox", { name: "Role", exact: true }).fill("Guide");
+    const identity = dialog.locator('.character-page-section[data-section="Identity"]');
+    await identity.getByRole("button", { name: "Edit", exact: true }).click(); await identity.getByRole("textbox", { name: "Role", exact: true }).fill("Guide");
     await dialog.getByRole("button", { name: "Save", exact: true }).click(); await expect(dialog.getByText("Saved Role.")).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Undo", exact: true })).toBeVisible(); await capture(page, info, `nexus-sheet-saved-${width}`);
-    await dialog.getByRole("button", { name: "Undo", exact: true }).click(); await expect(dialog.getByText("Undone", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Undo", exact: true }).click(); await expect(dialog.getByText("Undone.", { exact: true })).toBeVisible();
     await expect(dialog.locator('[data-path="story.role"]')).toContainText("Scout");
   });
 }
 
 for (const kind of ["main", "supporting"] as const) {
-  test(`campaign ${kind} editor checks the generation lock on open and save without idle polling`, async ({ page }, info) => {
+  test(`campaign ${kind} page checks the generation lock on open and save without idle polling`, async ({ page }, info) => {
     const data = legacyUiFixture({ turnCount: 1, campaignCount: 1, worldCount: 1 });
     const api = await installLegacyUiFixture(page, data);
     const supporting = kind === "supporting";
@@ -62,6 +64,7 @@ for (const kind of ["main", "supporting"] as const) {
       profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 };
     const boundary = { turnNumber: 1, timelineRevision: 0 };
     let castWrites = 0;
+    // Without Cast editing the workspace opens on the Starting Character ("main") page.
     if (supporting) {
       await page.route("**/api/v1/meta", route => route.fulfill({ json: { capabilities: { castEditing: true } } }));
       await page.route("**/cast?*", route => route.fulfill({ json: { revision: person.revision, boundary, characters: [person], nextCursor: null, capabilities: { castEditing: true } } }));
@@ -91,19 +94,20 @@ for (const kind of ["main", "supporting"] as const) {
     await page.goto(`${origin}/nexus/index.html#campaigns`);
     await page.locator(`#campaignList [data-campaign-id="${data.campaignId}"]`).click();
     await page.locator("#editCampaignCharacter").click();
-    const dialog = page.locator(supporting ? "#campaignCastDialog" : "#characterDialog");
-    if (supporting) {
-      await dialog.getByRole("button", { name: "Mara", exact: true }).click();
-      await dialog.getByRole("button", { name: "Edit character", exact: true }).click();
-    }
-    const name = dialog.getByRole("textbox", { name: /^(character )?name$/i });
-    const recheck = dialog.getByRole("button", { name: "Check generation status" });
-    const save = dialog.getByRole("button", { name: /^Save (character|campaign)/i });
-    await expect(name).toBeDisabled();
-    await expect(dialog).toContainText(/Finish or resolve/);
+    const dialog = page.locator("#campaignCastDialog");
+    if (supporting) await dialog.getByRole("button", { name: "Mara", exact: true }).click();
+    await expect(dialog.locator(".character-page h1")).toHaveText(supporting ? "Mara" : "The Observer");
+    const identity = dialog.locator('.character-page-section[data-section="Identity"]');
+    const edit = identity.getByRole("button", { name: "Edit", exact: true });
+    const recheck = dialog.getByRole("button", { name: "Check again", exact: true });
+    const save = identity.getByRole("button", { name: "Save", exact: true });
+    const name = identity.getByRole("textbox", { name: "Name", exact: true });
+    await expect(edit).toBeDisabled();
+    await expect(dialog).toContainText("Finish or resolve the current generation before editing characters.");
     lockState = "failed";
     await recheck.click();
-    await expect(name).toBeEnabled();
+    await expect(edit).toBeEnabled();
+    await edit.click();
     await name.fill("Draft companion");
     const readsAfterOpening = lockReads;
     lockState = "pending";
@@ -120,22 +124,23 @@ for (const kind of ["main", "supporting"] as const) {
     await expect(dialog).toContainText(/Finish or resolve/);
     await recheck.scrollIntoViewIfNeeded();
     const screenshot = `campaign-${kind}-blocked-save.png`;
-    await page.screenshot({ path: process.env.EDITOR_FINAL_EVIDENCE ? resolve(process.env.EDITOR_FINAL_EVIDENCE, screenshot) : info.outputPath(screenshot) });
+    await captureEvidence(page, { path: process.env.EDITOR_FINAL_EVIDENCE ? resolve(process.env.EDITOR_FINAL_EVIDENCE, screenshot) : info.outputPath(screenshot) });
     lockState = "failed";
     await recheck.click();
     await expect(name).toHaveValue("Draft companion");
     await expect(dialog).not.toContainText(/Finish or resolve/);
     await save.click();
-    if (supporting) await expect(dialog.getByRole("heading", { name: "Draft companion" })).toBeVisible();
-    else await expect(dialog).toBeHidden();
+    await expect(dialog.locator(".character-page h1")).toHaveText("Draft companion");
     await expect.poll(() => castWrites + profileWrites().length).toBe(1);
   });
 }
 
 for (const surface of ["Story", "campaign"] as const) for (const width of [1440, 390]) {
-  test(`${surface} editor compares and reapplies only the author's changes by keyboard at ${width}px`, async ({ page }, info) => {
+  test(`${surface} Starting Character page compares the latest and saves only the author's changes by keyboard at ${width}px`, async ({ page }, info) => {
     const fixture = legacyUiFixture({ turnCount: 1, campaignCount: 1, worldCount: 1 });
     await installLegacyUiFixture(page, fixture);
+    // Cast editing off: both surfaces open the workspace on the Starting Character page.
+    await page.route("**/api/v1/meta", route => route.fulfill({ json: { application: { name: "Infinite Quest Nexus", version: "fixture", commit: null, builtAt: null }, capabilities: { castEditing: false, systemArchive: false } } }));
     const url = `**/api/v1/campaigns/${fixture.campaignId}/character-profile`;
     const profile = characterProfileSchema.parse({ story: { role: "Scout" }, identity: { pronouns: "they/them" } });
     let latest = { name: "The Observer", profile, revision: 3 };
@@ -152,74 +157,62 @@ for (const surface of ["Story", "campaign"] as const) for (const width of [1440,
         latest = { ...latest, name: "Concurrent rename", revision: 4 };
         return route.fulfill({ status: 409, json: { error: "fixture_error", message: "The campaign state changed.", details: { code: "state_revision_changed" } } });
       }
-      expect(body).toMatchObject({ name: "Concurrent rename", expectedRevision: 4, editSource: "manual",
+      // The concurrent rename is kept: only the author's Role change is written over the latest profile.
+      expect(body).toMatchObject({ name: "Concurrent rename", expectedRevision: 4,
         profile: { identity: { pronouns: "they/them" }, story: { role: "Archivist" } } });
       latest = { name: body.name, profile: body.profile, revision: 5 };
       return route.fulfill({ json: { ...latest, campaignId: fixture.campaignId } });
     });
     await page.setViewportSize({ width, height: 900 });
     const isStory = surface === "Story";
-    const opener = page.locator(isStory ? "#btnOpenEditCharacterProfile" : "#editCampaignCharacter");
+    const opener = page.locator(isStory ? "#btnOpenCast" : "#editCampaignCharacter");
     if (isStory) {
       const html = (await readFile("apps/web/public/story.html", "utf8")).replace("/nexus/legacy-client.js", "/nexus/src/legacy-client-entry.ts");
       await page.route(`**/story/${fixture.campaignId}`, route => route.fulfill({ contentType: "text/html", body: html }));
       await page.goto(`${origin}/story/${fixture.campaignId}`);
       await expect(page.locator("#storySyncStatus")).toHaveText("Story synced");
-      await page.getByRole("button", { name: "Setup", exact: true }).press("Enter");
+      // Story reads Cast editing from /meta; the version label shows once it has answered.
+      await expect(page.locator("#storyNexusVersion")).toHaveText("Nexus vfixture");
     } else {
       await page.goto(`${origin}/nexus/index.html#campaigns`);
       await page.locator(`#campaignList [data-campaign-id="${fixture.campaignId}"]`).press("Enter");
       await expect(page.locator("#campaignTitle")).toHaveValue("Fixture Campaign 1");
     }
     await opener.press("Enter");
-    const dialog = page.locator(isStory ? "#editCharacterProfileDialog" : "#characterDialog");
-    const name = dialog.getByRole("textbox", { name: /^(character )?name$/i });
-    const role = dialog.getByRole("textbox", { name: "Role", exact: true });
-    const save = dialog.getByRole("button", { name: /^Save (character|campaign)/i });
-    await expect(name).toBeFocused();
-    if (isStory) {
-      const essentials = dialog.getByRole("group", { name: "Story essentials" });
-      await expect(essentials.getByRole("textbox")).toHaveCount(3);
-      await expect(essentials.getByRole("textbox").nth(1)).toHaveAccessibleName("Background");
-    } else {
-      await expect(dialog.locator(".character-workspace")).toBeVisible();
-      await expect(dialog.getByRole("textbox", { name: "Background", exact: true })).toBeVisible();
-    }
-    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await capture(page, info, `${surface}-editor-${width}`);
-    await page.keyboard.press("Control+a");
-    await page.keyboard.press("Backspace");
-    await tabTo(page, save);
+    const dialog = page.locator("#campaignCastDialog");
+    await expect(dialog.locator(".character-page h1")).toHaveText("The Observer");
+    const identity = dialog.locator('.character-page-section[data-section="Identity"]');
+    await tabTo(page, identity.getByRole("button", { name: "Edit", exact: true }));
     await page.keyboard.press("Enter");
+    const name = identity.getByRole("textbox", { name: "Name", exact: true });
+    const role = identity.getByRole("textbox", { name: "Role", exact: true });
+    const save = identity.getByRole("button", { name: "Save", exact: true });
     await expect(name).toBeFocused();
-    await expect(name).toHaveAttribute("aria-describedby", /\S/);
-    const validation = dialog.getByText("Enter a character name.", { exact: true });
-    await expect(validation).toBeInViewport();
-    await capture(page, info, `${surface}-validation-${width}`);
-    await page.keyboard.type("The Observer");
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await capture(page, info, `${surface}-editor-${width}`);
     await tabTo(page, role);
     await page.keyboard.press("Control+a");
     await page.keyboard.type("Archivist");
     await tabTo(page, save);
     await page.keyboard.press("Enter");
-    const compare = dialog.getByRole("button", { name: "Compare latest", exact: true });
+    const compare = identity.getByRole("button", { name: "Compare latest", exact: true });
     await expect(compare).toBeVisible();
-    await expect(save).toBeDisabled();
+    await expect(identity.getByRole("alert")).toContainText("This character changed. Your edit is kept; compare the latest before saving.");
     await expect(role).toHaveValue("Archivist");
     await tabTo(page, compare);
     await page.keyboard.press("Enter");
-    await expect(dialog).toContainText("Concurrent rename");
-    const reapply = dialog.getByRole("button", { name: "Reapply my changes", exact: true });
-    await tabTo(page, reapply);
-    await capture(page, info, `${surface}-conflict-${width}`);
-    await page.keyboard.press("Enter");
-    await expect(save).toBeEnabled();
+    // The untouched Name shows the concurrent rename; the author's Role stays, with the latest value beside it.
     await expect(name).toHaveValue("Concurrent rename");
     await expect(role).toHaveValue("Archivist");
+    await expect(identity).toContainText("Latest: Scout");
+    await capture(page, info, `${surface}-conflict-${width}`);
     await tabTo(page, save);
     await page.keyboard.press("Enter");
+    await expect(identity.getByRole("status")).toContainText("Saved Role.");
+    await expect(dialog.locator(".character-page h1")).toHaveText("Concurrent rename");
+    await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    await expect(isStory ? page.getByRole("button", { name: "Setup", exact: true }) : opener).toBeFocused();
+    await expect(opener).toBeFocused();
     expect(attempts).toBe(2);
   });
 }

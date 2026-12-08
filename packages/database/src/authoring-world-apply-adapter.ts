@@ -12,16 +12,21 @@ function failureCode(value: { ok: false; failure: { reason: string } }): never {
   throw new AuthoringRepositoryError("invalid_state");
 }
 
-function mergeCharacter(content: WorldContent, candidate: PlayableCharacter, characterId?: string): WorldContent {
+export function mergeCharacter(content: WorldContent, candidate: PlayableCharacter, characterId?: string): WorldContent {
   const roster = [...content.playableCharacters];
   const selected = characterId ?? candidate.id;
   const index = roster.findIndex((entry) => entry.id === selected);
   if (characterId !== undefined && (index < 0 || candidate.id !== characterId)) throw new AuthoringRepositoryError("invalid_state");
+  // pointOfViewEligible is stored only when the candidate carries it; otherwise an existing entry keeps its stored value
+  // and a new entry has none (the defaulted reader applies).
+  const { pointOfViewEligible: candidateEligible, ...reviewed } = candidate;
   if (index >= 0) {
     const original = roster[index]!;
-    roster[index] = { ...candidate, id: original.id, source: original.source, campaignUse: original.campaignUse, startingCastDefault: original.startingCastDefault, alwaysInContext: original.alwaysInContext };
+    const eligible = candidateEligible ?? original.pointOfViewEligible;
+    roster[index] = { ...reviewed, id: original.id, source: original.source, campaignUse: original.campaignUse, startingCastDefault: original.startingCastDefault, alwaysInContext: original.alwaysInContext,
+      ...(eligible !== undefined ? { pointOfViewEligible: eligible } : {}) };
   }
-  else roster.push(candidate);
+  else roster.push(candidateEligible === undefined ? reviewed : { ...reviewed, pointOfViewEligible: candidateEligible });
   return worldContentSchema.parse({ ...content, playableCharacters: roster });
 }
 

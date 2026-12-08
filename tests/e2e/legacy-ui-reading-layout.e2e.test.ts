@@ -3,6 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { illustrationSegmentSchema } from "../../packages/contracts/src/index.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const paragraphs = [
@@ -63,7 +64,7 @@ async function loadReader(page: Page, illustrated = false) {
 async function capture(page: Page, name: string) {
   if (!process.env.READER_EVIDENCE_DIR) return;
   await mkdir(process.env.READER_EVIDENCE_DIR, { recursive: true });
-  await page.screenshot({ path: resolve(process.env.READER_EVIDENCE_DIR, `${name}.png`), fullPage: !name.includes("profile-appearance") });
+  await captureEvidence(page, { path: resolve(process.env.READER_EVIDENCE_DIR, `${name}.png`), fullPage: !name.includes("profile-appearance") });
 }
 
 async function openAppearance(page: Page) {

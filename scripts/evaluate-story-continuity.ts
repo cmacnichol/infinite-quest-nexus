@@ -46,7 +46,7 @@ async function executeDeterministicHarness(environment: Record<string, string | 
   const executable = process.platform === "win32" ? "cmd.exe" : command[0]!;
   const args = process.platform === "win32" ? ["/d", "/s", "/c", command.join(" ")] : command.slice(1);
   const result = await new Promise<number>((done, reject) => {
-    const child = spawn(executable, args, { cwd: root, stdio: "inherit", env: { ...process.env, ...environment } });
+    const child = spawn(executable, args, { cwd: root, stdio: "inherit", env: { ...process.env, ...environment, TEST_SCOPE: "full" } });
     child.once("error", reject); child.once("close", (code) => done(code ?? 1));
   });
   if (result !== 0) throw new Error("Deterministic T15 harness did not complete; no evaluation report was emitted.");

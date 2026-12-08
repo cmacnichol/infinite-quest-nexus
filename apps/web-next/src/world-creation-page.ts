@@ -1796,10 +1796,12 @@ export function mountWorldCreationPage(
         nextState = pending.session.mode === "edit" && pending.session.candidate
           ? replaceCreationCharacter(nextState, pending.session.candidate.id, pending.result.candidate)
           : appendCreationCharacter(nextState, pending.result.candidate);
-      } catch {
+      } catch (error) {
         state = { ...state, stage: "characters" };
         characterHandoffResultInvalid = false;
-        characterHandoffError = pending.session.mode === "edit"
+        characterHandoffError = error instanceof Error && error.message.startsWith("Another character is already called")
+          ? `${error.message}. The result is preserved; rename the character in the workspace and retry.`
+          : pending.session.mode === "edit"
           ? "This character could not be updated because the roster changed. The result is preserved; retry it or return to the character workspace."
           : "This character could not be added because it is invalid, duplicated, or the roster is full. The result is preserved; adjust the roster and retry it, or return to the character workspace.";
         renderStage();
@@ -1872,7 +1874,13 @@ export function mountWorldCreationPage(
       const restore = document.createElement("button"); restore.type = "button"; restore.dataset.action = "restore-reviewed-parent"; restore.textContent = "Restore reviewed parent draft";
       authoringResume.append(restore); authoringResumeStatus.textContent = "Your local draft differs from the character's saved parent. Restore the reviewed parent draft before creating the world.";
     } else if (authoringJobId) beginAuthoringSession(await authoringJobs.loadAuthoringJob(authoringJobId, authoringController.signal));
-  }).catch(() => { if (!disposed) { authoringResume.hidden = false; authoringResumeStatus.textContent = "Saved AI Assist proposal is unavailable, expired, or could not be loaded. Try again."; } });
+  }).catch((error) => {
+    if (disposed) return;
+    authoringResume.hidden = false;
+    authoringResumeStatus.textContent = error instanceof Error && error.message.startsWith("Another character is already called")
+      ? `${error.message}. The current draft was not changed.`
+      : "Saved AI Assist proposal is unavailable, expired, or could not be loaded. Try again.";
+  });
   renderStage();
 
   return {

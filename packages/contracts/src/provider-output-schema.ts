@@ -178,7 +178,17 @@ const extractionCitation = closed({ evidenceId: string(9, 33, sourceEvidenceId) 
 const extractionFact = closed({ category: { enum: ["character", "location", "faction", "relationship", "rule", "event", "tone"] }, subject: text(4_000), predicate: text(4_000), value: text(4_000), provenance: { enum: ["stated", "inferred"] }, citations: { type: "array", minItems: 1, maxItems: 200, items: extractionCitation } });
 const extraction = closed({ facts: { type: "array", maxItems: 200, items: extractionFact } });
 const sourceField = closed({ path: text(500), value: text(20_000), supportingFactIds: { type: "array", minItems: 1, maxItems: 200, items: text(200) } });
-const sourceSynthesis = closed({ fields: { type: "array", maxItems: 2_000, items: sourceField }, characterFields: { type: "array", maxItems: 20, items: closed({ selectedCharacterFactId: text(200), fields: { type: "array", maxItems: 2_000, items: sourceField } }) }, expansionCandidates: { type: "array", maxItems: 2_000, items: closed({ target: text(200), path: text(500), value: text(20_000), supportingFactIds: { type: "array", minItems: 1, maxItems: 200, items: text(200) } }) } });
+const sourceExpansion = closed({ target: text(200), path: text(500), value: text(20_000), supportingFactIds: { type: "array", minItems: 1, maxItems: 200, items: text(200) } });
+const sourceSynthesis = closed({ fields: { type: "array", maxItems: 2_000, items: sourceField }, characterFields: { type: "array", maxItems: 20, items: closed({ selectedCharacterFactId: text(200), fields: { type: "array", maxItems: 2_000, items: sourceField } }) }, expansionCandidates: { type: "array", maxItems: 2_000, items: sourceExpansion } });
+// Some grammar engines reject several nested 2,000-item repetition bounds.
+// The source proposal parser enforces these limits for either wire version.
+const sourceSynthesisLocal = closed({
+  fields: { type: "array", items: sourceField },
+  characterFields: { type: "array", maxItems: 20, items: closed({
+    selectedCharacterFactId: text(200), fields: { type: "array", items: sourceField }
+  }) },
+  expansionCandidates: { type: "array", items: sourceExpansion }
+});
 const illustrationPrompt = closed({ image_prompt: text(20_000) });
 
 function canonicalJson(value: unknown): string {
@@ -235,10 +245,70 @@ const preferredRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, Provid
 
 /** Every addressable wire version per operation, preferred first. Never remove
  * a version that a frozen job may still reference. */
-const versionedRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, readonly ProviderOutputSchemaV2[]>> = deepFreeze({
+const baseVersionedRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, readonly ProviderOutputSchemaV2[]>> = {
   ...(Object.fromEntries(Object.entries(preferredRegistry).map(([operation, schema]) => [operation, [schema]])) as Record<ProviderOutputSchemaOperationV2, ProviderOutputSchemaV2[]>),
-  story: [entry("story", "story-native-v3", "infinite_quest_story_paragraphs_v3", storyParagraphs, true), preferredRegistry.story]
-});
+  story: [entry("story", "story-native-v3", "infinite_quest_story_paragraphs_v3", storyParagraphs, true), preferredRegistry.story],
+  source_synthesis: [preferredRegistry.source_synthesis, entry("source_synthesis", "source-synthesis-grammar-v2", "infinite_quest_source_synthesis_grammar_v2", sourceSynthesisLocal)],
+  source_character: [preferredRegistry.source_character, entry("source_character", "source-character-grammar-v2", "infinite_quest_source_character_grammar_v2", sourceSynthesisLocal)]
+};
+
+const lmStudioGrammarSuffix = "-lmstudio-grammar";
+
+/** The LM Studio grammar converter cannot compile the catalog's nonblank regex. */
+function replaceNonblankPattern(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(replaceNonblankPattern);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key, child]) => key !== "pattern" || child !== nonBlank)
+    .map(([key, child]) => [key, replaceNonblankPattern(child)]));
+}
+
+function buildVersionedRegistry() {
+  const registry = { ...baseVersionedRegistry };
+  for (const operation of providerOutputSchemaOperationV2Schema.options) {
+    const versions = baseVersionedRegistry[operation];
+    const compatible = versions.flatMap(schema => {
+      const grammar = replaceNonblankPattern(schema.schema) as JsonSchema;
+      if (stableJsonHash(grammar) === schema.schemaHash) return [];
+      return [entry(schema.operation, schema.version + lmStudioGrammarSuffix, schema.name + "_lmstudio", grammar, schema.requiresOpenTrackerObjects)];
+    });
+    registry[operation] = [...versions, ...compatible];
+  }
+  return deepFreeze(registry);
+}
+
+const versionedRegistry = buildVersionedRegistry();
+
+export function lmStudioOutputSchemaVersions(operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
+  const versions = baseVersionedRegistry[operation];
+  const preferred = operation === "source_synthesis" || operation === "source_character" ? [...versions].reverse() : versions;
+  return preferred.map(schema =>
+    findProviderOutputSchemaV2(operation, schema.version + lmStudioGrammarSuffix) ?? schema);
+}
+
+export function originalProviderSchemaVersion(version: string): string {
+  return version.endsWith(lmStudioGrammarSuffix) ? version.slice(0, -lmStudioGrammarSuffix.length) : version;
+}
+
+/** Apply exactly the nonblank constraint omitted from LM Studio's generated grammar. */
+export function validLmStudioOutputStrings(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): boolean {
+  const originalVersion = originalProviderSchemaVersion(version);
+  if (originalVersion === version) return true;
+  const original = getProviderOutputSchemaV2(operation, originalVersion);
+  const pattern = new RegExp(nonBlank);
+  function valid(schema: JsonSchema, candidate: unknown): boolean {
+    if (schema.pattern === nonBlank && typeof candidate === "string") return pattern.test(candidate);
+    if (Array.isArray(candidate) && schema.items && typeof schema.items === "object") {
+      return candidate.every(item => valid(schema.items as JsonSchema, item));
+    }
+    if (candidate && typeof candidate === "object" && schema.properties && typeof schema.properties === "object") {
+      return Object.entries(schema.properties).every(([key, child]) =>
+        valid(child as JsonSchema, (candidate as Record<string, unknown>)[key]));
+    }
+    return true;
+  }
+  return valid(original.schema, value);
+}
 
 /** Picks one version for an operation: the first, in preference order, that the caller accepts. */
 export function selectProviderOutputSchemaV2(

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { safeProviderConfigurationSchema, safeProviderProfileViewSchema, type SafeProviderProfileView } from "../../packages/contracts/src/provider-profile-view.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const now = "2026-10-03T12:00:00.000Z";
@@ -274,10 +275,15 @@ test("explicit model inventory retry preserves the unsaved provider draft", asyn
   await expect(page.locator("#providerContextTokens")).toHaveValue("49152");
   await expect(page.locator("#providerModelPickerStatus")).not.toContainText("synthetic-retry-secret");
   expect(api.writes).toHaveLength(0);
+  await page.locator("#providerContextTokens").evaluate((input: HTMLInputElement) => { input.value = "100000"; });
+  await page.locator("#providerOutputTokens").evaluate((input: HTMLInputElement) => { input.value = "70000"; });
 
   await page.locator("#refreshProviderModelDialog").click();
   await expect(page.locator("#providerModelPickerStatus")).toContainText("1 model entry found");
+  await expect(page.locator("#providerModelPickerList .provider-model-state")).toHaveText("Active");
   await expect(page.locator("#providerDefaultModel")).toHaveValue("vendor/discovered-story");
+  // The model's 65,536-token window has to leave room for the prompt.
+  await expect(page.locator("#providerOutputTokens")).toHaveValue("65023");
   expect(api.getInventoryCalls()).toBe(2);
   expect(requiredItem(api.discoveries, 1)).toMatchObject({ providerRole: "text", baseUrl: "https://draft.example.test/v1", apiKey: "synthetic-retry-secret" });
   expect(api.writes).toHaveLength(0);
@@ -305,7 +311,7 @@ test("role readiness uses explicit inventory checks and preserves independent pr
   await expect(text.locator("[data-readiness-inventory]")).toHaveText("available");
   await expect(text.locator("[data-readiness-capability]")).toHaveText("Verified for current schema");
   expect(api.getInventoryCalls()).toBe(2);
-  await page.screenshot({ path: "test-results/sdd-evidence/legacy-ui-2026-10-03/T23-provider-readiness.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/sdd-evidence/legacy-ui-2026-10-03/T23-provider-readiness.png", fullPage: true });
   expect(api.requests.filter(({ path, method }) => method === "GET" && path === `/api/v1/providers/${textProfileId}/models`)).toHaveLength(2);
   expect(api.requests.some(({ path }) => /generations|\/turns(?:\/|$)/.test(path))).toBe(false);
 });
@@ -323,6 +329,25 @@ test("opening and saving a provider profile never probes story generation", asyn
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.getInventoryCalls()).toBe(0);
   expect(api.requests.some(({ path }) => /generations|\/turns(?:\/|$)/.test(path))).toBe(false);
+});
+
+test("a new profile gets a free name, and saving an image profile drops a text-only setting", async ({ page }) => {
+  const api = await installProviderApi(page, { providers: [
+    providerFixture({ name: "Local LM Studio" }),
+    providerFixture({ id: imageProfileId, name: "Image profile", providerRole: "image", providerType: "openai_compatible", configuration: { textResponseFormatPolicy: "auto" } })
+  ] });
+  await openNewProvider(page);
+  await expect(page.locator("#providerName")).toHaveValue("Local LM Studio 2");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#providerDialog")).toBeHidden();
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).nth(1).click();
+  await expect(page.locator("#providerName")).toHaveValue("Image profile");
+  await page.locator("#providerName").fill("Renamed image profile");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.writes.length).toBe(1);
+  const { body } = requiredItem(api.writes, 0);
+  expect(body.name).toBe("Renamed image profile");
+  expect(body.configuration).not.toHaveProperty("textResponseFormatPolicy");
 });
 
 test("text profile setup succeeds while illustration provider is absent", async ({ page }) => {
@@ -346,7 +371,7 @@ test("Model-mode Advanced structured settings are visible by keyboard and round-
   await page.goto(`${origin}/nexus/index.html#providers`);
   await expect(page.locator("#newProviderButton")).toBeVisible();
   await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).first().click();
-  await page.screenshot({ path: "test-results/sdd-evidence/legacy-ui-2026-10-03/T23-provider-basic.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/sdd-evidence/legacy-ui-2026-10-03/T23-provider-basic.png", fullPage: true });
   const advanced = page.locator("#providerAdvancedSettings");
   await expect(advanced).not.toHaveAttribute("open", "");
   const summary = advanced.locator("summary");
@@ -355,7 +380,7 @@ test("Model-mode Advanced structured settings are visible by keyboard and round-
   await expect(advanced).toHaveAttribute("open", "");
   await expect(advanced.locator("#providerResponseFormatPolicy")).toBeVisible();
   await expect(advanced.locator("#providerTextOverrideMode")).toBeVisible();
-  await page.screenshot({ path: "test-results/sdd-evidence/legacy-ui-2026-10-03/T23-provider-advanced.png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/sdd-evidence/legacy-ui-2026-10-03/T23-provider-advanced.png", fullPage: true });
   await page.locator("#providerContextTokens").fill("57344");
   await page.locator("#providerOutputTokens").fill("6144");
   await page.locator("#providerTemperature").fill("0.55");

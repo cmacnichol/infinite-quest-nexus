@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
-import type { CastDiscoveryCandidate, CastDiscoverySource } from "../../contracts/src/campaign-cast-discovery.js";
+import type { CastPersistedCandidate, CastDiscoverySource } from "../../contracts/src/campaign-cast-discovery.js";
 
-export type ReviewTarget = { kind: "identity"; proposal: CastDiscoveryCandidate }
-  | { kind: "detail"; proposal: CastDiscoveryCandidate; observation: CastDiscoveryCandidate["observations"][number] };
+export type ReviewTarget = { kind: "identity"; proposal: CastPersistedCandidate }
+  | { kind: "detail"; proposal: CastPersistedCandidate; observation: CastPersistedCandidate["observations"][number] };
 
 /** Canonical source and target used for collision-safe comparison, independently of their hash. */
 export function canonicalReviewTarget(source: CastDiscoverySource, target: ReviewTarget): string {

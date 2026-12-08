@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { deploymentSettingsPolicySchema, instanceSettingsSchema, settingsFeatureGatesSchema, type DeploymentSettingsPolicy, type InstanceSettings } from "../../../packages/contracts/src/instance-settings.js";
-import { deriveSettingsPolicyForLocalMode, LOCAL_PANEL_GATES, resolveInstanceSettings, resolveRequestPolicy } from "../../../packages/domain/src/instance-settings.js";
+import { deriveSettingsPolicyForLocalMode, isLocalPanelGate, localAutoMatchDefault, resolveInstanceSettings, resolveRequestPolicy } from "../../../packages/domain/src/instance-settings.js";
 import { validateSettingsPolicy, type SettingsState } from "../../../packages/application/src/settings/index.js";
 import { createInstanceSettingsRepository } from "../../../packages/database/src/instance-settings-repository.js";
 import { withTransaction } from "../../../packages/database/src/pool.js";
@@ -42,7 +42,7 @@ export function resolveRuntimeSettingsState(state:SettingsState, bootstrap:Runti
   const effectivePolicy = deriveSettingsPolicyForLocalMode(policy, bootstrap.instanceSettingsAccessMode === "local-single-user" && !bootstrap.instanceSettingsPolicyFile, bootstrap.castLifecycleEnabled);
   validateSettingsPolicy(state.active,effectivePolicy,resolveInstanceSettings);
   const gates=Object.fromEntries(Object.keys(settingsFeatureGatesSchema.shape).map(key => [key, effectivePolicy.featureGates[key as keyof typeof effectivePolicy.featureGates]])) as typeof policy.featureGates;
-  for(const key of Object.keys(settingsFeatureGatesSchema.shape) as (keyof typeof gates)[]) gates[key] = gates[key] === true && (bootstrap.instanceSettingsAccessMode === "local-single-user" && LOCAL_PANEL_GATES.has(key) || bootstrap[key]===true);
+  for(const key of Object.keys(settingsFeatureGatesSchema.shape) as (keyof typeof gates)[]) gates[key] = gates[key] === true && (isLocalPanelGate(key, bootstrap) || bootstrap[key]===true);
   const resolved=resolveInstanceSettings(state.active,{...effectivePolicy,featureGates:gates},{role:bootstrap.role,databaseMaxConnections:bootstrap.databaseMaxConnections});
   if(!resolved.ok) throw new Error('settings_policy_rejected');
   // Emergency deployment disables are honored but divergence cannot become healthy.
@@ -53,7 +53,7 @@ export function resolveRuntimeSettingsState(state:SettingsState, bootstrap:Runti
   return {config,mode:'database',activeRevision:state.activeRevision,policyDigest:settingsDigest(policy),activationEpoch:state.activationEpoch,effectiveDigest:settingsDigest(resolved.effective)};
 }
 export async function loadActiveRuntimeSettings(pool:DatabasePool,bootstrap:RuntimeConfig,policy?:DeploymentSettingsPolicy):Promise<ResolvedRuntimeSettings> {
-  const state=await createInstanceSettingsRepository(pool, { legacyLifecycleEnabled: bootstrap.castLifecycleEnabled }).read();
+  const state=await createInstanceSettingsRepository(pool, { legacyLifecycleEnabled: bootstrap.castLifecycleEnabled, upgradeAutoMatch: localAutoMatchDefault(bootstrap) }).read();
   // The requested revision can carry a new policy while the old revision remains active.
   if(state.activeRevision) {
     const {rows:[active]}=await pool.query('SELECT policy_digest FROM instance_settings_revisions WHERE revision=$1',[state.activeRevision]);

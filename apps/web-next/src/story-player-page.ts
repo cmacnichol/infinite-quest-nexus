@@ -1,5 +1,5 @@
-import { browserDeviceStorage } from "@infinite-quest/client-web";
-import { createCharactersWorkspace } from "./characters-workspace";
+import { browserDeviceStorage, createCampaignCastApi, type CampaignCastApi } from "@infinite-quest/client-web";
+import { createCampaignCharacters } from "./campaign-characters";
 import {
   buildCurrentStateUpdate,
   createCampaignContinuityDraft,
@@ -12,7 +12,6 @@ import {
 import { createStoryMemoryApi, type RetainedAppendPrompt } from "@infinite-quest/client-web";
 import type {
   AcceptedTurnCorrectionView,
-  CampaignCharacterProfileUpdate,
   CampaignRuntimeStateResponse,
   CampaignSummary,
   MetaResponse,
@@ -24,6 +23,7 @@ import type {
 import { mountAppShell } from "./app-shell-lifecycle";
 import { createStoryPlayerComposition, type StoryPlayerComposition } from "./story-player-composition";
 import { createStoryGenerationController } from "./story-player-generation";
+import { createStoryPointOfView } from "./story-point-of-view";
 import { createStoryUiModel, type StoryUiPhase } from "./story-player-model";
 import { createStoryHistoryController } from "./story-player-history";
 import { renderStoryDialogs, renderStoryPlayerView, type StoryPlayerViewState } from "./story-player-view";
@@ -35,7 +35,7 @@ import { uiImplementation, type UiImplementation } from "./ui/feature-policy";
 import { mountQuietLeafPresenter, type QuietLeafPresenter } from "./story/quiet-leaf-presenter";
 import type { ComposerActions } from "./story/ui/composer";
 import { createCampaignContinuityEditor, type CampaignContinuityEditor } from "./campaign-continuity-editor";
-import type { StoryRoute } from "./story-route";
+import { charactersHashTarget, type StoryRoute } from "./story-route";
 import type { MountedPage } from "./world-library-page";
 import "./story-player.css";
 import storyPrintCss from "./story-print.css?inline";
@@ -91,6 +91,8 @@ export interface StoryPlayerPageOptions {
   readonly displayPreferences?: DisplayPreferencesStore;
   /** Browser navigation preference, kept separate from campaign state. */
   readonly storyResumeStore?: StoryResumeStore;
+  /** Test seam: the Characters panel's cast API. Production uses the panel's default client. */
+  readonly cast?: CampaignCastApi;
 }
 
 export type TurnSubmissionPreparation = Readonly<{ kind: "ready"; submission: PreparedStoryTurnSubmission }>;
@@ -173,11 +175,6 @@ export function mountStoryPlayerPage(
   let continuityFocus: HTMLElement | null = null;
   let correction: AcceptedTurnCorrectionView | null = null;
   let about: MetaResponse | null = null;
-  let characterProfile: Readonly<{ revision: number; name: string; profile: CampaignCharacterProfileUpdate["profile"] }> | null = null;
-  let characterProfileDraft: Readonly<{ name: string; profileJson: string }> | null = null;
-  let characterProfileError: string | null = null;
-  let characterProfileRequestToken = 0;
-  let characterProfileSaveInFlight = false;
   const storyMemoryApi = createStoryMemoryApi();
   let storyMemorySettings: StoryMemorySettings | null = null;
   let storyMemoryDraft: StoryMemorySettings["level"] | null = null;
@@ -214,6 +211,30 @@ export function mountStoryPlayerPage(
     // Illustration refresh is deliberately independent: failures never alter accepted narration.
     illustrationRequestKey = null;
   };
+  const castApi = options.cast ?? createCampaignCastApi();
+  const pointOfView = createStoryPointOfView(root.ownerDocument, {
+    load: (campaignId) => castApi.pointOfView(campaignId),
+    scope: () => {
+      const campaign = projection.campaign;
+      const latest = projection.turns.find((turn) => turn.turnNumber === campaign?.activeTurnNumber);
+      return campaign === null ? null : {
+        campaignId: campaign.id,
+        storyteller: composerCampaign()?.turnControlStyle === "flexible_scene",
+        hasAcceptedTurn: campaign.activeTurnNumber > 0,
+        generating: projection.generation !== null,
+        replacing: projection.generation?.operation.operationKind === "replace_latest" || (latest !== undefined && latest.id === replacementTurnId),
+        latestTurnCharacterId: latest?.pointOfViewCharacterId ?? null
+      };
+    },
+    onChange() {
+      if (disposed) return;
+      const { choiceSelection, choiceBaseText } = ui.get();
+      // A choice selected for the turn's own character is not sent for another. What the player typed stays.
+      if (choiceSelection.length && pointOfView.control()?.view.choicesVisible === false) ui.setChoiceDraft({ baseText: choiceBaseText, selectedIndexes: [] }, choiceBaseText);
+      else render();
+    },
+    onOpenCharacter: (characterId, opener) => openCharacters(characterId, opener)
+  });
   const generation = createStoryGenerationController({
     workflow: composition.workflow,
     campaignStore: composition.campaignStore,
@@ -226,6 +247,7 @@ export function mountStoryPlayerPage(
       retainedAppendDraft = null;
       composition.failedTurnPrompts?.clear(result.campaignId);
       refreshCompletionResources(result.campaignId, result.turnNumber);
+      void pointOfView.accepted();
     },
     onSubmitted(run, submission) {
       const campaign = projection.campaign;
@@ -234,7 +256,9 @@ export function mountStoryPlayerPage(
       }
     },
     onError() {
-      if (!disposed) ui.setMessage("Story generation could not be completed. Your accepted turns are unchanged.");
+      if (disposed) return;
+      ui.setMessage("Story generation could not be completed. Your accepted turns are unchanged.");
+      void pointOfView.refresh();
     }
   });
   const tools = createStoryToolsController({
@@ -326,7 +350,7 @@ export function mountStoryPlayerPage(
         turns: projection.turns.map((turn) => ({ id: turn.id, turnNumber: turn.turnNumber, action: turn.action }))
       };
     },
-    reload: async () => load(),
+    reload: () => load().then(openPendingCharacters),
     navigate: (campaignId) => {
       const view = root.ownerDocument.defaultView;
       if (view) view.location.href = `/app/story/${encodeURIComponent(campaignId)}`;
@@ -367,7 +391,24 @@ export function mountStoryPlayerPage(
   });
   const unsubscribeIllustrations = illustrations.subscribe(() => render());
 
-  const onRetry = () => { void load(); };
+  /**
+   * The `#characters` deep link, read before the first load so a failed load and a Retry still honour it.
+   * It is consumed (the hash removed) once the panel shows the list or a page by any route, so a later reload does not reopen it.
+   * Until then every load tries again.
+   */
+  let pendingCharactersTarget = charactersHashTarget(scrollWindow?.location?.hash ?? "");
+  const openPendingCharacters = (): void => {
+    const target = pendingCharactersTarget;
+    if (disposed || target === null || !projection.campaign) return;
+    openCharacters(target === "starting" ? "starting" : null, charactersButton);
+  };
+  const consumePendingCharacters = (): void => {
+    if (pendingCharactersTarget === null) return;
+    pendingCharactersTarget = null;
+    const location = scrollWindow?.location;
+    if (location) scrollWindow?.history?.replaceState(null, "", location.pathname + location.search);
+  };
+  const onRetry = () => { void load().then(openPendingCharacters); };
   const historyOpener = (element: HTMLElement | null): Readonly<{ element: HTMLElement; selector: string }> | null => {
     if (element === null) return null;
     const selector = element.matches("[data-action='open-complete-history']")
@@ -454,7 +495,6 @@ export function mountStoryPlayerPage(
         continuityEditor = null;
         continuityDirty = false;
       }
-      if (ui.get().activeDialog === "character-profile") characterProfileRequestToken += 1;
       if (ui.get().activeDialog === "story-memory") storyMemoryRequestToken += 1;
       tools.closeActiveDialog();
       toolsDisclosure?.querySelector<HTMLElement>("summary")?.focus();
@@ -534,6 +574,14 @@ export function mountStoryPlayerPage(
       retainAppendDraft(sync.campaign.id, generation.expectedTurnNumber, stored.jobId, stored.request.action, stored.request.resolvedInputMode);
     }
   };
+  const submittedPointOfView = (sync: import("@infinite-quest/contracts").CampaignSyncStatus): string | undefined => {
+    if (sync.pendingGeneration?.operationKind !== "append") return undefined;
+    try {
+      return composition.pendingSubmissions.load(sync.campaign.id)?.request.pointOfViewCharacterId;
+    } catch {
+      return undefined;
+    }
+  };
   const isUnrecoverableAppendFailure = (): boolean => {
     const generation = projection.generation;
     if (generation?.operation.operationKind !== "append" || generation.result.state !== "failed") return false;
@@ -543,8 +591,9 @@ export function mountStoryPlayerPage(
   const submitPreparedTurn = async (submission: PreparedStoryTurnSubmission) => {
     submittedDraft = submission.action;
     const pinnedReplacementTurnId = replacementTurnId;
+    const pointOfViewCharacterId = pointOfView.submissionId();
     const accepted = pinnedReplacementTurnId === null
-      ? await generation.submitAppend(submission)
+      ? await generation.submitAppend({ ...submission, ...(pointOfViewCharacterId ? { pointOfViewCharacterId } : {}) })
       : await tools.retryLatest(pinnedReplacementTurnId, submission);
     if (!accepted) {
       if (!disposed) ui.setMessage("Story generation could not be started. Your accepted turns are unchanged.");
@@ -617,6 +666,7 @@ export function mountStoryPlayerPage(
     const campaign = projection.campaign;
     const latest = campaign === null ? null : projection.turns.find((turn) => turn.turnNumber === campaign.activeTurnNumber) ?? null;
     if (!latest) return;
+    pointOfView.followLatestTurn();
     replacementTurnId = latest.id;
     composerDraftEditRevision += 1;
     ui.restoreComposerDraft(latest.action);
@@ -652,7 +702,26 @@ export function mountStoryPlayerPage(
       if (quietLeaf) render();
     });
   }
+  // Rendering replaces the controls. A button replaced between press and release never receives its click.
+  let buttonPressed = false;
+  let renderDeferred = false;
+  const onButtonPress = (event: Event) => {
+    const target = event.target as Element | null;
+    if (typeof target?.closest === "function" && target.closest("button")) buttonPressed = true;
+  };
+  // Runs before the control's own click handler, so that handler renders normally.
+  const onPressedClick = () => { buttonPressed = false; };
+  const onButtonRelease = () => {
+    if (!buttonPressed) return;
+    // The click follows pointerup in the same task.
+    setTimeout(() => {
+      buttonPressed = false;
+      if (renderDeferred && !disposed) render();
+    }, 0);
+  };
   function render(): void {
+    if (buttonPressed) { renderDeferred = true; return; }
+    renderDeferred = false;
     const activeElement = root.ownerDocument.activeElement as HTMLElement | null;
     continuityFocus = continuityEditor?.element.contains(activeElement) ? activeElement : null;
     const recoveryFocusAction = activeElement?.closest("[data-story-recovery]") ? activeElement.dataset.action : undefined;
@@ -678,11 +747,6 @@ export function mountStoryPlayerPage(
       currentStateError,
       correction,
       about,
-      characterProfile,
-      characterProfileDraft,
-      characterProfileError,
-      characterProfileLocked: projection.generation !== null || characterProfileSaveInFlight,
-      characterProfileSaveInFlight,
       storyMemorySettings,
       storyMemoryDraft,
       storyMemoryError,
@@ -691,7 +755,8 @@ export function mountStoryPlayerPage(
       activityRecords: tools.activity(),
       illustrations: illustrations.get(),
       reviewDecisionInFlight,
-      reviewDecisionError
+      reviewDecisionError,
+      pointOfView: pointOfView.control()
     };
     const activeCampaign = projection.campaign;
     const canWriteCampaign = canWriteCurrentCampaign();
@@ -726,8 +791,8 @@ export function mountStoryPlayerPage(
     }
     const editState = toolsDisclosure?.querySelector<HTMLButtonElement>("[data-tool-action='edit-campaign-state']");
     if (editState) editState.disabled = !canEditCurrentState();
-    const editProfile = toolsDisclosure?.querySelector<HTMLButtonElement>("[data-tool-action='edit-character-profile']");
-    if (editProfile) editProfile.disabled = activeCampaign === null || projection.generation !== null;
+    const charactersControl = root.querySelector<HTMLButtonElement>("[data-story-characters]");
+    if (charactersControl) charactersControl.disabled = activeCampaign === null;
     const editMemory = toolsDisclosure?.querySelector<HTMLButtonElement>("[data-tool-action='edit-story-memory']");
     if (editMemory) editMemory.disabled = activeCampaign === null;
     const selectedTurnNumber = ui.get().viewTurnNumber ?? projection.campaign?.activeTurnNumber ?? null;
@@ -736,7 +801,7 @@ export function mountStoryPlayerPage(
       shell.setCampaignCommands([
         { id: "open-world-setup", label: "Current World Setup", disabled: activeCampaign === null },
         { id: "edit-campaign-state", label: "Edit Campaign State", disabled: !canEditCurrentState() },
-        { id: "edit-character-profile", label: "Edit Character Profile", disabled: activeCampaign === null || projection.generation !== null },
+        { id: "open-characters", label: "Characters", disabled: activeCampaign === null },
         { id: "edit-story-memory", label: "Campaign Memory", disabled: activeCampaign === null },
         { id: "open-campaign-history", label: "Turn History & State", disabled: activeCampaign === null },
         { id: "open-activity", label: "Activity Log", disabled: activeCampaign === null },
@@ -917,52 +982,6 @@ export function mountStoryPlayerPage(
         }
       });
     }
-    for (const control of root.querySelectorAll<HTMLButtonElement>("[data-action='save-character-profile']")) {
-      control.addEventListener("click", () => {
-        const campaign = projection.campaign;
-        const profile = characterProfile;
-        if (control.disabled || campaign === null || profile === null || projection.generation !== null || characterProfileSaveInFlight) return;
-        const name = characterProfileDraft?.name ?? profile.name;
-        const nextProfile = JSON.parse(characterProfileDraft?.profileJson ?? JSON.stringify(profile.profile)) as CampaignCharacterProfileUpdate["profile"];
-        const requestToken = ++characterProfileRequestToken;
-        characterProfileSaveInFlight = true;
-        characterProfileError = null;
-        render();
-        void composition.api.campaigns.updateCharacterProfile(campaign.id, {
-          expectedRevision: profile.revision,
-          name,
-          profile: nextProfile,
-          editSource: "manual"
-        }).then(async (result) => {
-          if (disposed || requestToken !== characterProfileRequestToken || projection.campaign?.id !== campaign.id
-            || result.campaignId !== campaign.id || ui.get().activeDialog !== "character-profile") return;
-          const preservedDraft = ui.get().draft;
-          const preservedDraftRevision = composerDraftEditRevision;
-          characterProfile = { revision: result.revision, name: result.name, profile: result.profile };
-          characterProfileDraft = null;
-          characterProfileError = null;
-          ui.setActiveDialog(null);
-          await load();
-          if (!disposed && requestToken === characterProfileRequestToken && projection.campaign?.id === campaign.id
-            && composerDraftEditRevision === preservedDraftRevision) {
-            ui.restoreComposerDraft(preservedDraft);
-            ui.setMessage("Character profile saved. Your story draft is ready to submit.");
-          }
-        }).catch((error: unknown) => {
-          if (!disposed && requestToken === characterProfileRequestToken && projection.campaign?.id === campaign.id
-            && ui.get().activeDialog === "character-profile") {
-            characterProfileError = error instanceof NexusApiError && error.statusCode === 409
-              ? "Character profile changed elsewhere. Reload it before saving again; your story draft is preserved."
-              : "Character profile could not be saved. Your story draft is preserved.";
-          }
-        }).finally(() => {
-          if (!disposed && requestToken === characterProfileRequestToken) {
-            characterProfileSaveInFlight = false;
-            render();
-          }
-        });
-      });
-    }
     for (const input of root.querySelectorAll<HTMLSelectElement>("[data-story-tool-dialog] [data-story-memory-level]")) {
       input.addEventListener("change", () => {
         if (input.value === "off" || input.value === "standard" || input.value === "enhanced" || input.value === "max") storyMemoryDraft = input.value;
@@ -983,6 +1002,7 @@ export function mountStoryPlayerPage(
           storyMemorySettings = saved;
           storyMemoryDraft = saved.level;
           storyMemoryError = null;
+          void pointOfView.refresh();
           ui.setActiveDialog(null);
           ui.setMessage("Campaign memory saved for newly queued turns. Existing jobs keep their saved memory policy.");
         }).catch(() => {
@@ -1032,19 +1052,6 @@ export function mountStoryPlayerPage(
         });
       });
     }
-    for (const input of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-story-tool-dialog] [data-character-profile-field]")) {
-      input.addEventListener("input", () => {
-        const current = characterProfileDraft; if (!current) return;
-        const path = input.dataset.characterProfileField!;
-        if (path === "name") { characterProfileDraft = { ...current, name: input.value }; return; }
-        const profile = JSON.parse(current.profileJson) as Record<string, unknown>;
-        const [part, key] = path.split(".");
-        const value = input.dataset.profileList === "true" ? input.value.split("\n").map(item => item.trim()).filter(Boolean) : input.value;
-        if (key) { const group = (profile[part!] ?? {}) as Record<string, unknown>; group[key] = value; profile[part!] = group; }
-        else profile[part!] = value;
-        characterProfileDraft = { ...current, profileJson: JSON.stringify(profile) };
-      });
-    }
     for (const control of root.querySelectorAll<HTMLButtonElement>("[data-action='save-narration-correction']")) {
       control.addEventListener("click", () => {
         if (control.disabled) return;
@@ -1084,7 +1091,6 @@ export function mountStoryPlayerPage(
           continuityEditor = null;
           continuityDirty = false;
         }
-        if (ui.get().activeDialog === "character-profile") characterProfileRequestToken += 1;
         if (ui.get().activeDialog === "story-memory") storyMemoryRequestToken += 1;
         tools.closeActiveDialog();
         toolsDisclosure?.querySelector<HTMLElement>("summary")?.focus();
@@ -1178,7 +1184,9 @@ export function mountStoryPlayerPage(
     for (const control of root.querySelectorAll<HTMLButtonElement>("[data-action='discard-generation']")) {
       control.addEventListener("click", () => {
         void generation.discard().then((discarded) => {
-          if (discarded) restoreRetainedAppendDraft();
+          if (!discarded) return;
+          restoreRetainedAppendDraft();
+          void pointOfView.refresh();
         });
       });
     }
@@ -1278,11 +1286,6 @@ export function mountStoryPlayerPage(
   }
   const unsubscribeStore = composition.campaignStore.store.subscribe((next) => {
     if (projection.campaign?.id !== next.campaign?.id) {
-      characterProfileRequestToken += 1;
-      characterProfile = null;
-      characterProfileDraft = null;
-      characterProfileError = null;
-      characterProfileSaveInFlight = false;
       storyMemoryRequestToken += 1;
       storyMemorySettings = null;
       storyMemoryDraft = null;
@@ -1331,6 +1334,7 @@ export function mountStoryPlayerPage(
       captureHydratedAppendDraft(sync);
       if (sync.generationRecovery?.status === "failed") restoreRetainedAppendDraft();
       syncComposer();
+      void pointOfView.open(submittedPointOfView(sync));
       if (route.turnNumber === null) ui.setViewTurnNumber(sync.campaign.activeTurnNumber);
       else if (!await history.loadTurn(route.turnNumber)) {
         if (disposed || nextController.signal.aborted) return;
@@ -1382,6 +1386,24 @@ export function mountStoryPlayerPage(
     const turnNumber = Number(actionTarget.closest<HTMLElement>("[data-turn-number]")?.dataset.turnNumber);
     if (Number.isSafeInteger(turnNumber) && turnNumber > 0) history.jump(turnNumber);
   };
+  const charactersButton = root.querySelector<HTMLButtonElement>("[data-story-characters]");
+  /** The shared Characters panel, created on first open so a page that never opens it adds no dialog, listener or poll. */
+  let characters: ReturnType<typeof createCampaignCharacters> | null = null;
+  const openCharacters = (target: "starting" | string | null, opener: HTMLElement | null): void => {
+    if (disposed || !projection.campaign) return;
+    characters ??= createCampaignCharacters({
+      api: composition.api,
+      cast: castApi,
+      campaignId: () => projection.campaign?.id ?? null,
+      turnControlStyle: () => composerCampaign()?.turnControlStyle,
+      generationActive: () => projection.generation !== null,
+      navigateToTurn: async (turn) => { await history.loadTurn(turn); },
+      pointOfView: () => pointOfView.current(),
+      onShown: consumePendingCharacters,
+      onClosed: () => { void pointOfView.refresh(); }
+    });
+    void characters.open(target, opener);
+  };
   const runCampaignCommand = (action: string): void => {
     if (disposed) return;
     const campaign = projection.campaign;
@@ -1395,8 +1417,14 @@ export function mountStoryPlayerPage(
       displayPreferences.setTurnArtwork(campaign.id, turn.id, action === "show-turn-artwork" ? true : action === "hide-turn-artwork" ? false : null);
       return;
     }
+    if (action === "open-characters") {
+      // The panel owns its own focus return; leaving toolDialogOpener set would let another dialog steal it later.
+      const opener = toolDialogOpener;
+      toolDialogOpener = null;
+      openCharacters(null, opener);
+      return;
+    }
     if (action === "edit-campaign-state" && !canEditCurrentState()) return;
-    if (action === "edit-character-profile" && (!campaign || projection.generation !== null)) return;
     if (action === "open-world-setup") {
       tools.openWorldSetup();
       return;
@@ -1422,29 +1450,6 @@ export function mountStoryPlayerPage(
           render();
         }
       }).catch(() => undefined);
-      return;
-    }
-    if (action === "edit-character-profile") {
-      if (!campaign) return;
-      const requestToken = ++characterProfileRequestToken;
-      characterProfile = null;
-      characterProfileDraft = null;
-      characterProfileError = null;
-      ui.setActiveDialog("character-profile");
-      void composition.api.campaigns.getCharacterProfile(campaign!.id).then((result) => {
-        if (!disposed && requestToken === characterProfileRequestToken && projection.campaign?.id === campaign.id
-          && result.campaignId === campaign.id && ui.get().activeDialog === "character-profile") {
-          characterProfile = { revision: result.revision, name: result.name, profile: result.profile };
-          characterProfileDraft = { name: result.name, profileJson: JSON.stringify(result.profile, null, 2) };
-          render();
-        }
-      }).catch(() => {
-        if (!disposed && requestToken === characterProfileRequestToken && projection.campaign?.id === campaign.id
-          && ui.get().activeDialog === "character-profile") {
-          characterProfileError = "Character profile could not be loaded. Your story draft is preserved.";
-          render();
-        }
-      });
       return;
     }
     if (action === "edit-story-memory") {
@@ -1511,7 +1516,7 @@ export function mountStoryPlayerPage(
       });
     }
   };
-  const charactersWorkspace = createCharactersWorkspace(root.ownerDocument, () => projection.generation !== null, (campaign, update) => composition.api.campaigns.updateCharacterProfile(campaign, update), (turn) => { void history.loadTurn(turn); }, (campaign) => composition.api.campaigns.getCharacterProfile(campaign), (campaign) => { if (projection.campaign?.id === campaign) { characterProfile = null; characterProfileDraft = null; } });
+  const onCharactersClick = () => { openCharacters(null, charactersButton); };
   const onToolsClick = (event: Event) => {
     const target = event.target;
     if (!target || typeof (target as Element).closest !== "function") return;
@@ -1522,29 +1527,34 @@ export function mountStoryPlayerPage(
     if (action === "export-markdown" || action === "export-html" || action === "export-pdf") {
       toolsDisclosure!.querySelector<HTMLElement>("summary")?.focus();
     }
-    if (action === "open-characters") { if (projection.campaign) charactersWorkspace.open(projection.campaign.id, toolsDisclosure?.querySelector<HTMLElement>("summary")); return; }
     runCampaignCommand(action);
   };
+  root.addEventListener("pointerdown", onButtonPress, true);
+  root.addEventListener("click", onPressedClick, true);
+  root.ownerDocument.addEventListener("pointerup", onButtonRelease);
+  root.ownerDocument.addEventListener("pointercancel", onButtonRelease);
   root.addEventListener("click", onClick);
   toolsDisclosure?.addEventListener("click", onToolsClick);
+  charactersButton?.addEventListener("click", onCharactersClick);
   render();
-  void load().then(() => {
-    if (!disposed && root.ownerDocument.defaultView?.location?.hash === "#characters" && projection.campaign) {
-      charactersWorkspace.open(projection.campaign.id, toolsDisclosure?.querySelector<HTMLElement>("summary"));
-    }
-  });
+  void load().then(openPendingCharacters);
 
   return {
     dispose() {
       if (disposed) return;
       disposed = true;
       controller?.abort();
-      charactersWorkspace.dispose();
+      characters?.dispose();
       generation.dispose();
       scrollWindow?.removeEventListener("scroll", onDocumentScroll);
       programmaticFollowTarget = null;
+      root.removeEventListener("pointerdown", onButtonPress, true);
+      root.removeEventListener("click", onPressedClick, true);
+      root.ownerDocument.removeEventListener("pointerup", onButtonRelease);
+      root.ownerDocument.removeEventListener("pointercancel", onButtonRelease);
       root.removeEventListener("click", onClick);
       toolsDisclosure?.removeEventListener("click", onToolsClick);
+      charactersButton?.removeEventListener("click", onCharactersClick);
       retryControl?.removeEventListener("click", onRetry);
       unsubscribeStore();
       unsubscribeUi();

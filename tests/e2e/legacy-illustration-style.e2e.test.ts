@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const screenshots = "test-results";
 const worldId = "33333333-3333-4333-8333-333333333333";
@@ -11,7 +12,7 @@ const campaign = {
   updatedAt: "2026-10-13T12:00:00.000Z", worldId, worldTitle: "Fixture world", worldVersionId, worldVersionNumber: 1,
   latestWorldVersionNumber: 1, worldUpdateAvailable: false, selectedCharacterId: null, selectedCharacterName: "",
   characterSnapshot: null, characterProfile: null, characterProfileRevision: 0, storyLengthProfile: "standard",
-  storyContextBudgetTokens: 32000, turnControlStyle: "flexible_action", textProviderProfileId: null,
+  storyContextBudgetTokens: 32000, characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false, turnControlStyle: "flexible_action", textProviderProfileId: null,
   imageProviderProfileId: imageProviderId, costInformation: []
 };
 
@@ -70,6 +71,38 @@ async function openIllustrationSettings(page: Page) {
   await expect(page.getByLabel("Art style",{exact:true})).toHaveValue("Ink and watercolor storybook, muted palette");
 }
 
+test("illustrating earlier turns shows the number of paid requests and queues nothing until confirmed", async ({ page }) => {
+  await installApi(page);
+  const queued: Record<string, unknown>[] = [];
+  await page.route("**/illustration-backfill/preview", route => route.fulfill({ json: {
+    turnCount: 4, totalCampaignTurns: 6, segmentCount: 8, imageCount: 16, providerRequestCount: 9, refinementCallCount: 7, configUpdatedAt: "2026-10-13T12:00:00.000Z"
+  } }));
+  await page.route("**/illustration-backfill", route => {
+    queued.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill({ json: { queuedSets: 4 } });
+  });
+  const questions: string[] = [];
+  let accept = false;
+  page.on("dialog", dialog => { questions.push(dialog.message()); void (accept ? dialog.accept() : dialog.dismiss()); });
+  await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}/nexus/index.html#campaigns`);
+  await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
+  await expect(page.locator("#campaignTabIllustrations")).toBeEnabled();
+  await page.locator("#campaignTabIllustrations").click();
+  const generate = page.locator("#previewIllustrationBackfill");
+  await generate.click();
+  await expect(page.locator("#illustrationStatus")).toContainText("not queued");
+  expect(questions[0]).toContain("16 images");
+  expect(questions[0]).toContain("9 image-provider requests");
+  expect(questions[0]).toContain("7 text prompt-refinement calls");
+  expect(queued).toHaveLength(0);
+
+  accept = true;
+  await expect(generate).toBeEnabled();
+  await generate.click();
+  await expect(page.locator("#illustrationStatus")).toContainText("Queued 4");
+  expect(queued).toEqual([{ mode: "missing", idempotencyKey: expect.any(String), expectedConfigUpdatedAt: "2026-10-13T12:00:00.000Z", expectedTurnCount: 6 }]);
+});
+
 test("legacy illustration settings edit the art style and exclusions and send both on save", async ({ page }) => {
   const api = await installApi(page);
   await page.setViewportSize({ width: 1440, height: 1100 });
@@ -78,7 +111,7 @@ test("legacy illustration settings edit the art style and exclusions and send bo
   await expect(page.getByLabel("Exclude from images")).toHaveValue("text, captions, watermark");
 
   await page.getByLabel("Exclude from images").fill("text, captions, watermark, picture frame");
-  await page.locator("#illustrations").screenshot({ path: `${screenshots}/legacy-illustration-style-desktop.png` });
+  await captureEvidence(page.locator("#illustrations"), { path: `${screenshots}/legacy-illustration-style-desktop.png` });
   await page.getByRole("button",{name:"Save illustration settings"}).click();
 
   await expect.poll(() => api.writes.length).toBe(1);
@@ -99,5 +132,5 @@ test("legacy illustration style settings fit a phone-width panel", async ({ page
   await group.scrollIntoViewIfNeeded();
   const box = await group.boundingBox();
   expect(box!.width).toBeLessThanOrEqual(390);
-  await group.screenshot({ path: `${screenshots}/legacy-illustration-style-mobile.png` });
+  await captureEvidence(group, { path: `${screenshots}/legacy-illustration-style-mobile.png` });
 });

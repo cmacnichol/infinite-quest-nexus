@@ -90,6 +90,8 @@ export function createPreparedTextExecutor(input: Readonly<{
         planProvenance: { planHash: plan.planHash, preset: plan.preset },
         logicalReservation: execution.logicalReservation,
         attempts: input.attempts,
+        ...(execution.observeResult ? { observeResult: execution.observeResult } : {}),
+        ...(execution.observeFinalizationFailure ? { observeFinalizationFailure: execution.observeFinalizationFailure } : {}),
         totalDeadlineMs: requestTimeoutMs,
         ...(execution.request.abortSignal ? { signal: execution.request.abortSignal } : {}),
         prepareCandidate(candidate, candidateOrdinal) {

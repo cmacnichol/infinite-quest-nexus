@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import type { LegacyUiFixture, LegacyUiRouteInstrumentation } from "./helpers/legacy-ui-fixtures.types.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const t26EvidenceDirectory = "test-results/sdd-evidence/legacy-ui-2026-10-03/evidence";
@@ -140,7 +141,7 @@ function illustrationConfigResponse(segmentWordCount: number) {
 
 async function captureT26Screenshot(page: Page, filename: string) {
   mkdirSync(t26EvidenceDirectory, { recursive: true });
-  await page.screenshot({ path: join(t26EvidenceDirectory, filename), fullPage: false });
+  await captureEvidence(page, { path: join(t26EvidenceDirectory, filename), fullPage: false });
 }
 
 async function campaignSectionRoute(page: Page, id: string, suffix: string, handler: (route: Route) => Promise<void>) {
@@ -292,16 +293,14 @@ test("story_memory_reload_failure_after_save_keeps_private_details_hidden_and_re
   expect(visibleText).not.toContain("PRIVATE_STORY_MEMORY_BODY_CANARY");
   expect(storyReads).toBe(2);
   const safeErrorScreenshot = testInfo.outputPath("story-memory-safe-error.png");
-  await page.screenshot({ path: safeErrorScreenshot, fullPage: true });
-  await testInfo.attach("story-memory-safe-error", { path: safeErrorScreenshot, contentType: "image/png" });
+  if (await captureEvidence(page, { path: safeErrorScreenshot, fullPage: true })) await testInfo.attach("story-memory-safe-error", { path: safeErrorScreenshot, contentType: "image/png" });
 
   await page.locator('#campaignPanelStory [data-action="retry-campaign-section"]').click();
   await expect(status).toContainText("Saved level: standard");
   await expect(page.locator("#campaignStoryMemoryLevel")).toBeEnabled();
   expect(storyReads).toBe(3);
   const recoveredScreenshot = testInfo.outputPath("story-memory-recovered.png");
-  await page.screenshot({ path: recoveredScreenshot, fullPage: true });
-  await testInfo.attach("story-memory-recovered", { path: recoveredScreenshot, contentType: "image/png" });
+  if (await captureEvidence(page, { path: recoveredScreenshot, fullPage: true })) await testInfo.attach("story-memory-recovered", { path: recoveredScreenshot, contentType: "image/png" });
 });
 
 test("overview_remains_usable_while_opened_chronicle_reads_and_preview_are_blocked", async ({ page }) => {

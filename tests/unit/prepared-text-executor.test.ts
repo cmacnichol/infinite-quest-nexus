@@ -5,6 +5,7 @@ import { deriveTextExecutionPlan, textExecutionPlanHash, textExecutionRouteBasis
 import { frozenResponseContractsV2SelectionHash } from "../../packages/contracts/src/generation-response-contract.js";
 import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { serializeCheckedBoundFrozenPresetProviderRequest } from "../../packages/story-engine/src/provider-request.js";
+import { PreparedResponseContractError } from "../../packages/story-engine/src/provider-response-format.js";
 import type {
   PhysicalAttemptRecord,
   PhysicalAttemptRepository
@@ -200,6 +201,25 @@ describe("prepared text executor stream durability", () => {
     expect(start).not.toHaveBeenCalled(); expect(execute).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a typed stream failure when reading physical accounting fails", async () => {
+    const attempts = repository(vi.fn(), vi.fn(async () => { throw new Error("Accounting is unavailable"); }));
+    const complete = vi.spyOn(attempts, "complete");
+    const execute = vi.fn(async (request: ProviderRequest) => {
+      await request.onResponseHeaders?.({ statusCode: 200, providerResponseId: "gen-stream" });
+      throw new PreparedResponseContractError(new Error("Provider SSE error"), request.preparedRequest!, {
+        responseId: "gen-stream", openRouterErrorType: "context_length_exceeded"
+      });
+    });
+    const executor = createPreparedTextExecutor({ attempts, loadAuthority: async () => authority(execute) });
+    await expect(executor.execute(executionInput(vi.fn()))).rejects.toMatchObject({
+      code: "prepared_route_terminal", attemptId: "attempt-0", providerResponseId: "gen-stream",
+      openRouterErrorType: "context_length_exceeded", physicalAccounting: null
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(complete.mock.calls[0]?.[2]).toMatchObject({ outcome: "failed", openRouterErrorType: "context_length_exceeded" });
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
   it("waits for capacity before reserving or charging a physical attempt", async () => {
     const attempts = repository(vi.fn());
     const reserve = vi.spyOn(attempts, "reserve");
@@ -392,12 +412,35 @@ describe("prepared text executor stream durability", () => {
   it("keeps successful content when a post-completion accounting read fails and never resends on replay", async () => {
     const execute = vi.fn(async () => result());
     const attempts = repository(vi.fn(), vi.fn(async () => { throw new Error("accounting read unavailable"); }));
+    const complete = vi.spyOn(attempts, "complete");
     const executor = createPreparedTextExecutor({ attempts, loadAuthority: async () => authority(execute) });
-    const input = executionInput(vi.fn());
+    const observeResult = vi.fn();
+    const input = { ...executionInput(vi.fn()), observeResult };
 
     await expect(executor.execute(input)).resolves.toMatchObject({ content: "accepted", physicalAttemptId: "attempt-0" });
     expect(execute).toHaveBeenCalledOnce();
     await expect(executor.execute(input)).rejects.toMatchObject({ code: "prepared_route_unknown_outcome" });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(observeResult).toHaveBeenCalledExactlyOnceWith({
+      physicalAttemptId: "attempt-0", providerResponseId: "response-a"
+    });
+    expect(observeResult.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
+  });
+
+  it("forwards physical finalization evidence for the returned provider invocation", async () => {
+    const execute = vi.fn(async () => result());
+    const attempts = repository(vi.fn());
+    const failure = Object.assign(new Error("test checkpoint write rejected"), { code: "40001" });
+    vi.spyOn(attempts, "complete").mockRejectedValueOnce(failure);
+    const observeFinalizationFailure = vi.fn();
+    const executor = createPreparedTextExecutor({ attempts, loadAuthority: async () => authority(execute) });
+
+    await expect(executor.execute({ ...executionInput(vi.fn()), observeFinalizationFailure })).rejects.toMatchObject({
+      code: "prepared_route_terminal", attemptId: "attempt-0"
+    });
+    expect(observeFinalizationFailure).toHaveBeenCalledExactlyOnceWith({
+      phase: "provider_attempt_finalization", physicalAttemptId: "attempt-0", providerResponseId: "response-a"
+    }, failure);
     expect(execute).toHaveBeenCalledOnce();
   });
 

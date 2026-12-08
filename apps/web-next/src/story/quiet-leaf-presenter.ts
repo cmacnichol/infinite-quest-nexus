@@ -101,7 +101,8 @@ export function mountQuietLeafPresenter(
       draft: {
         ownerKey: state.ui.draftOwnerKey ?? "story-empty",
         value: state.ui.draft,
-        disabled: composerDisabled
+        disabled: composerDisabled,
+        ...(state.pointOfView ? { placeholder: state.pointOfView.view.placeholder } : {})
       },
       input: {
         style: state.selectedCampaign?.turnControlStyle ?? "action_only",
@@ -109,7 +110,8 @@ export function mountQuietLeafPresenter(
         disabled: composerDisabled
       },
       choices: {
-        choices: selectableTurn?.choices ?? [],
+        // The choices were written for the character who led that turn.
+        choices: state.pointOfView?.view.choicesVisible === false ? [] : selectableTurn?.choices ?? [],
         selected: state.ui.choiceSelection,
         disabled: composerDisabled
       },
@@ -118,6 +120,7 @@ export function mountQuietLeafPresenter(
         override: state.ui.storyLengthProfileOverride,
         disabled: composerDisabled
       },
+      pointOfView: state.pointOfView?.element ?? null,
       canContinue: availability.canContinue,
       canRetry: availability.canRetry,
       status: state.ui.message

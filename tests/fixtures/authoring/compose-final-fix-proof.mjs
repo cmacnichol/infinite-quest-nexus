@@ -95,7 +95,11 @@ try {
       world = await json("/api/v1/worlds", { title: `${label} proof`, content: parent });
       await page.goto(`${base}/app/worlds/${world.id}`);
       await page.locator('[data-section-target="characters"]').click();
-      await page.locator(edit ? '[data-action="edit-character"]' : '[data-action="add-item"]').first().click();
+      if (edit) await page.locator('[data-action="edit-character"]').first().click();
+      else {
+        await page.locator('[data-action="roster-add"][data-roster-list="canStartAs"]').click();
+        await page.locator('[data-action="roster-add-option"][data-add-option="concept"]').click();
+      }
     } else {
       await page.goto(`${base}/app/worlds/new`);
       await page.evaluate(({ parent, selected, label }) => {

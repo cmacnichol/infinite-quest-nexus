@@ -3,9 +3,13 @@ import {
   archiveAssetRecordSchema,
   archiveManifestSchema,
   archivePathSchema,
+  assertCampaignPayloadCharacterTrackingVersion,
   campaignArchivePreviewResponseSchema,
+  campaignPayloadCarriesMatchingSettings,
+  CURRENT_CAMPAIGN_PAYLOAD_VERSIONS,
   canonicalArchiveJson,
-  sanitizePortableMetadata
+  sanitizePortableMetadata,
+  validateCampaignArchiveCast
 } from "../../packages/contracts/src/archives.js";
 import { calculateContentFingerprint } from "../../packages/contracts/src/archives-node.js";
 
@@ -357,5 +361,55 @@ describe("portable archive contracts", () => {
       destination: { kind: "embedded", operation: "reuse_world_version", worldId: worldId, worldVersionId: null }
     }).success).toBe(false);
     expect(campaignArchivePreviewResponseSchema.safeParse({ ...validPreview, providerDataIncluded: true }).success).toBe(false);
+  });
+
+  describe("cast archive versions", () => {
+    const characterId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const ids = ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"];
+    const turnId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const evidence = { kind: "turn", turnId, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: "Mara arrived." };
+    const origin = { kind: "manual" };
+    const cast = (formatVersion: number) => ({
+      formatVersion, revision: 3, characters: [{ id: characterId, origin, firstObservedTurn: 0 }],
+      events: [
+        { id: ids[0], effectiveTurnNumber: 0, revision: 1, commands: [{ characterId, command: { kind: "create", name: "Mara", aliases: [], origin } }] },
+        { id: ids[1], effectiveTurnNumber: 1, revision: 2, commands: [{ observationId: ids[3], command: { kind: "observe", characterId, field: "story.role", value: "guide", mode: "fact", speakerCharacterId: null, evidence, supersedesObservationId: null } }] },
+        { id: ids[2], effectiveTurnNumber: 1, revision: 3, commands: [{ command: { kind: "retract_observation", characterId, observationId: ids[3] } }] }
+      ]
+    });
+
+    it("validateCampaignArchiveCast accepts a v5 cast containing a retraction", () => {
+      expect(() => validateCampaignArchiveCast(cast(5), new Set([turnId]))).not.toThrow();
+    });
+
+    it("rejects formatVersion 8", () => {
+      expect(() => validateCampaignArchiveCast(cast(8), new Set([turnId]))).toThrow("cast_archive_version_unsupported");
+    });
+
+    it("accepts a v7 cast and requires v7 for a Learned alias", () => {
+      const learned = (formatVersion: number) => ({ ...cast(formatVersion), events: [...cast(formatVersion).events,
+        { id: "abababab-abab-4bab-8bab-abababababab", effectiveTurnNumber: 1, revision: 4,
+          commands: [{ command: { kind: "learn_alias", characterId, alias: "the Guide", turnNumber: 1 } }] }] });
+      expect(() => validateCampaignArchiveCast(cast(7), new Set([turnId]))).not.toThrow();
+      expect(() => validateCampaignArchiveCast(learned(7), new Set([turnId]))).not.toThrow();
+      expect(() => validateCampaignArchiveCast(learned(6), new Set([turnId]))).toThrow();
+    });
+  });
+
+  it("requires campaign payload 7 for matching settings", () => {
+    const payload = (formatVersion: number, settings: Record<string, unknown>) => ({ formatVersion, turns: [], settings, archiveRecords: {} });
+    for (const settings of [{ characterMatching: "strict" }, { characterMatching: null }, { nonCharacterRules: ["the crowd"] }, { nonCharacterRules: [] }]) {
+      expect(campaignPayloadCarriesMatchingSettings(payload(6, settings))).toBe(true);
+      for (const older of [4, 5, 6]) {
+        expect(() => assertCampaignPayloadCharacterTrackingVersion(payload(older, settings))).toThrow("campaign_archive_character_tracking_version_invalid");
+      }
+      expect(() => assertCampaignPayloadCharacterTrackingVersion(payload(7, settings))).not.toThrow();
+    }
+    // Version 7 also carries the version-6 character tracking data.
+    expect(() => assertCampaignPayloadCharacterTrackingVersion(payload(7, { characterTracking: "track", characterMatching: "strict" }))).not.toThrow();
+    expect(campaignPayloadCarriesMatchingSettings(payload(6, { characterTracking: "track" }))).toBe(false);
+    expect(CURRENT_CAMPAIGN_PAYLOAD_VERSIONS).toEqual([4, 5, 6, 7]);
+    // A v8 payload is refused as unsupported (manifest declaration: story-only-portability-contracts).
+    expect(CURRENT_CAMPAIGN_PAYLOAD_VERSIONS.includes(8)).toBe(false);
   });
 });
