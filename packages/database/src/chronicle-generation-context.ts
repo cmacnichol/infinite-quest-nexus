@@ -6,6 +6,7 @@ import type {
 } from "../../application/src/memory/types.js";
 import {
   hasGenerationCharacterAuthority,
+  isGenerationBaseIdentityV5,
   assertGenerationBaseIdentityRecentWindowCompatibility,
   memoryGenerationAuthorityContextSchema,
   type GenerationContextCandidate
@@ -14,6 +15,7 @@ import type { DatabaseClient } from "./pool.js";
 import { castGenerationSnapshotSchema } from "../../contracts/src/campaign-cast-context.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
 import { readPointOfViewSituationWithClient } from "./campaign-cast-repository.js";
+import { readPointOfViewContext } from "./point-of-view-repository.js";
 import { characterFictionAuthority, stableStringify, stripMechanicsLeakage } from "../../domain/src/index.js";
 import { isHistoryCoverageContextProtocol, isCastV2ContextProtocol } from "../../contracts/src/story-memory-policy.js";
 import { loadPostgresChronicleGenerationCandidates } from "./chronicle-context-repository.js";
@@ -71,10 +73,12 @@ export async function loadPostgresChronicleGenerationAuthorityContext(
       });
     }
   }
+  const chosenCharacterId = scope.expectedBaseIdentity && isGenerationBaseIdentityV5(scope.expectedBaseIdentity)
+    ? scope.expectedBaseIdentity.pointOfViewCharacterId : null;
   const resolved = await resolveGenerationAuthoritySnapshot(client, {
     ...scope,
     ...(scope.expectedBaseIdentity && hasGenerationCharacterAuthority(scope.expectedBaseIdentity)
-      ? { baseIdentityVersion: scope.expectedBaseIdentity.version, castContextVersion: isCastV2ContextProtocol(scope.storyMemoryPolicy?.contextProtocol) ? "cast-context-v2" as const : "cast-context-v1" as const, ...(scope.storyMemoryPolicy?.contextProtocol ? { contextProtocol: scope.storyMemoryPolicy.contextProtocol } : {}), ...(scope.storyMemoryPolicy?.castDiscoveryEnabled === undefined ? {} : { castDiscoveryEnabled: scope.storyMemoryPolicy.castDiscoveryEnabled }), captureRecentWindow: scope.expectedBaseIdentity.recentWindowFingerprint !== undefined,
+      ? { baseIdentityVersion: scope.expectedBaseIdentity.version, ...(chosenCharacterId ? { pointOfViewCharacterId: chosenCharacterId } : {}), castContextVersion: isCastV2ContextProtocol(scope.storyMemoryPolicy?.contextProtocol) ? "cast-context-v2" as const : "cast-context-v1" as const, ...(scope.storyMemoryPolicy?.contextProtocol ? { contextProtocol: scope.storyMemoryPolicy.contextProtocol } : {}), ...(scope.storyMemoryPolicy?.castDiscoveryEnabled === undefined ? {} : { castDiscoveryEnabled: scope.storyMemoryPolicy.castDiscoveryEnabled }), captureRecentWindow: scope.expectedBaseIdentity.recentWindowFingerprint !== undefined,
         ...(scope.expectedBaseIdentity.recentWindowTurns === undefined ? {} : { recentWindowTurns: scope.expectedBaseIdentity.recentWindowTurns }),
         captureStoryLedger: isHistoryCoverageContextProtocol(scope.storyMemoryPolicy?.contextProtocol),
         captureProtectedFacts: isHistoryCoverageContextProtocol(scope.storyMemoryPolicy?.contextProtocol) }
@@ -174,18 +178,24 @@ export async function loadPostgresChronicleGenerationAuthorityContext(
   // reads the current timeline the same way, and castFingerprint is what fences a changed cast on that path.
   const pointOfViewSituation = scope.pointOfView
     ? await readPointOfViewSituationWithClient(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, {
-      boundary: { turnNumber: baseTurnNumber, timelineRevision: await castTimelineRevision(client, scope) }
+      boundary: { turnNumber: baseTurnNumber, timelineRevision: await castTimelineRevision(client, scope) },
+      ...(chosenCharacterId ? { characterId: chosenCharacterId } : {})
     })
+    : null;
+  const pointOfView = chosenCharacterId
+    ? await readPointOfViewContext(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, { characterId: chosenCharacterId, baseTurnNumber })
     : null;
   return memoryGenerationAuthorityContextSchema.parse({
     authority: {
       rules: completeRules(worldCanon.rules ?? worldCanon.story_rules ?? ""),
       worldCanon,
-      selectedCharacterId: campaignRow.selected_character_id,
+      selectedCharacterId: chosenCharacterId ?? campaignRow.selected_character_id,
       ...(resolved.castSnapshot ? { castSnapshot: resolved.castSnapshot } : {}),
       ...(pointOfViewSituation ? { pointOfViewSituation } : {}),
+      ...(pointOfView ? { pointOfViewHistory: pointOfView.history, recentLeaderIds: pointOfView.recentLeaderIds,
+        ...(pointOfView.switch ? { pointOfViewSwitch: pointOfView.switch } : {}) } : {}),
       ...(hasGenerationCharacterAuthority(resolved.baseIdentity)
-        ? { characterAuthority: characterFictionAuthority(campaignRow.character_profile, campaignRow.character_snapshot),
+        ? { characterAuthority: resolved.pointOfViewAuthority ?? characterFictionAuthority(campaignRow.character_profile, campaignRow.character_snapshot),
           worldReferenceSource: { worldVersionId: scope.worldVersionId, worldContent: campaignRow.world_content } }
         : {}),
       currentContinuity: continuity,
@@ -237,6 +247,8 @@ export async function loadPostgresChronicleGenerationCandidatesContext(
     worldVersionId: scope.worldVersionId,
     query: scope.query,
     throughTurnNumber: baseTurnNumber,
+    ...(isGenerationBaseIdentityV5(authorityContext.baseIdentity) && authorityContext.baseIdentity.pointOfViewCharacterId
+      ? { pointOfViewCharacterId: authorityContext.baseIdentity.pointOfViewCharacterId } : {}),
     ...(authorityContext.authority.castSnapshot ? { castSnapshot: castGenerationSnapshotSchema.parse(authorityContext.authority.castSnapshot) } : {}),
     ...(scope.retrievalBudgetTokens === undefined ? {} : { retrievalBudgetTokens: scope.retrievalBudgetTokens }),
     ...(scope.storyMemoryPolicy === undefined ? {} : { storyMemoryPolicy: scope.storyMemoryPolicy }),

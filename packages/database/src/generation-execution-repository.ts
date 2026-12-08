@@ -5,6 +5,7 @@ import { captureGenerationActivity } from "./generation-activity.js";
 import { STORY_CONTEXT_BUDGET_TOKEN_VALUES } from "../../contracts/src/story-settings.js";
 import { applyCastBoundaryChange } from "./campaign-cast-lifecycle.js";
 import { ensureStartingCharacterCastRow } from "./campaign-cast-repository.js";
+import { assertPointOfViewCharacter, POINT_OF_VIEW_UNAVAILABLE_MESSAGE, PointOfViewError, pointOfViewRecoveryMetadata } from "./point-of-view-repository.js";
 import { enqueueCastDiscoveryWithClient, type CastDiscoveryExecution } from "./campaign-cast-job-repository.js";
 import { assertContinuityReviewCommit, assertGenerationReviewAcceptance, bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, type ContinuityReviewCheckpoint } from "../../application/src/memory/continuity-review-checkpoint.js";
 import { generationReviewCheckpointSchema, generationReviewFindingsHash, type GenerationReviewCheckpoint } from "../../application/src/generation/review-checkpoint.js";
@@ -98,7 +99,9 @@ import {
 } from "../../domain/src/index.js";
 import {
   assertGenerationBaseIdentityRecentWindowCompatibility,
+  assertGenerationPointOfViewMarkers,
   generationJobNeedsNewerBinary,
+  isGenerationBaseIdentityV5,
   hasGenerationCharacterAuthority,
   readFrozenGenerationPointOfView,
   readGenerationBaseIdentity
@@ -1409,6 +1412,31 @@ function assertAppliedFactFormatRepair(
     || (orchestration.extension === undefined && canonicalEvidenceJson(finalStory) !== canonicalEvidenceJson(draft.story))) unavailable();
 }
 
+/** The frozen id of a switched job. The marker check has already refused a V5 base without one. */
+function frozenPointOfViewCharacterId(identity: GenerationBaseIdentity): string | null {
+  return isGenerationBaseIdentityV5(identity) ? identity.pointOfViewCharacterId : null;
+}
+
+/**
+ * Names the reason when the chosen character can no longer lead the turn. The authority re-resolve would only report a
+ * changed campaign. Caller holds the job lock; the campaign lock comes second, as everywhere else.
+ */
+async function assertFrozenPointOfView(client: DatabaseClient, job: {
+  owner_user_id: string; campaign_id: string; operation_kind: "append" | "replace_latest"; generation_policy: unknown;
+}, characterId: string | null): Promise<void> {
+  if (characterId === null) return;
+  const scope = { ownerUserId: job.owner_user_id, campaignId: job.campaign_id };
+  await client.query("SELECT id FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId]);
+  try {
+    await assertPointOfViewCharacter(client, scope, { characterId, check: "commit", contextAvailable: true,
+      playMode: generationPolicySnapshotSchema.parse(job.generation_policy).playMode === "story_only" ? "story_only" : "game",
+      skipEligibility: job.operation_kind === "replace_latest" });
+  } catch (error) {
+    if (!(error instanceof PointOfViewError)) throw error;
+    throw Object.assign(new Error(POINT_OF_VIEW_UNAVAILABLE_MESSAGE), { code: "pov_character_unavailable", pointOfViewCode: error.code });
+  }
+}
+
 async function commitAcceptedTurn(
   client: DatabaseClient,
   input: AcceptedGenerationCommit
@@ -1552,12 +1580,17 @@ async function commitAcceptedTurn(
     ? storyMemoryPolicySnapshotSchema.parse(storedJob.context_options.storyMemoryPolicy) : null;
   try {
     assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
+    assertGenerationPointOfViewMarkers({ storyMemoryPolicy: frozenStoryMemoryPolicy, baseIdentity: storedBaseIdentity,
+      pointOfView: readFrozenGenerationPointOfView(storedJob.context_options) });
   } catch {
-    throw Object.assign(new Error("The frozen recent-window identity is incompatible with its policy."), {
+    throw Object.assign(new Error("The frozen generation identity is incompatible with its policy."), {
       code: "generation_checkpoint_incompatible"
     });
   }
+  const frozenPointOfViewId = frozenPointOfViewCharacterId(storedBaseIdentity);
+  await assertFrozenPointOfView(client, job, frozenPointOfViewId);
   const authority = await resolveGenerationAuthoritySnapshot(client, {
+    ...(frozenPointOfViewId === null ? {} : { pointOfViewCharacterId: frozenPointOfViewId }),
     ownerUserId: job.owner_user_id,
     campaignId: job.campaign_id,
     operationKind: job.operation_kind,
@@ -1708,9 +1741,9 @@ async function commitAcceptedTurn(
       [job.replacement_turn_id, job.campaign_id, job.owner_user_id]
     );
   }
-  // R1b: the Point-of-View Character is always the Starting Character. Creating its cast row here covers
-  // campaigns imported without one and keeps the commit self-sufficient.
-  const povCharacterId = await ensureStartingCharacterCastRow(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id });
+  // A null point of view is the Starting Character. Creating its cast row here covers campaigns imported without one
+  // and keeps the commit self-sufficient.
+  const startingCharacterId = await ensureStartingCharacterCastRow(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id });
   const turnResult = await client.query<{ id: string }>(
     `INSERT INTO turns (owner_user_id, campaign_id, turn_number, action, input_mode, input_mode_source, narration, choices,
        custom_action_suggestion, image_prompt, mechanics_private, state_snapshot_private, model_metadata, generation_policy,
@@ -1750,14 +1783,14 @@ async function commitAcceptedTurn(
         contextDiagnostics: input.contextDiagnostics,
         chronicleRetrieval,
         ...(reviewAcceptanceAudit ? { reviewAcceptance: reviewAcceptanceAudit } : {})
-      }), job.generation_policy === null ? null : json(job.generation_policy), povCharacterId]
+      }), job.generation_policy === null ? null : json(job.generation_policy), frozenPointOfViewId ?? startingCharacterId]
   );
   const turnId = turnResult.rows[0]?.id;
   if (!turnId) throw new Error("Story turn insert did not return an ID.");
   // ADR 0046: an R0 node may have accepted turns after a binary rollback, so fill every earlier null.
   await client.query(
     "UPDATE turns SET pov_character_id=$1 WHERE campaign_id=$2 AND owner_user_id=$3 AND pov_character_id IS NULL",
-    [povCharacterId, job.campaign_id, job.owner_user_id]
+    [startingCharacterId, job.campaign_id, job.owner_user_id]
   );
   await collaborators.attributeGenerationCostsToTurn(
     client,
@@ -2069,9 +2102,13 @@ export function createPostgresGenerationExecutionRepository(
         frozenStoryMemoryPolicy = frozenContextOptions.storyMemoryPolicy
           ? storyMemoryPolicySnapshotSchema.parse(frozenContextOptions.storyMemoryPolicy) : null;
         // A newer binary's job is held before any re-resolve; its input stays exactly as frozen.
-        needsNewerBinary = generationJobNeedsNewerBinary({ storyMemoryPolicy: frozenStoryMemoryPolicy, baseIdentity: storedBaseIdentity,
-          pointOfView: readFrozenGenerationPointOfView(frozenContextOptions) });
-        if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
+        const markers = { storyMemoryPolicy: frozenStoryMemoryPolicy, baseIdentity: storedBaseIdentity,
+          pointOfView: readFrozenGenerationPointOfView(frozenContextOptions) };
+        needsNewerBinary = generationJobNeedsNewerBinary(markers);
+        if (!needsNewerBinary) {
+          assertGenerationPointOfViewMarkers(markers);
+          assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
+        }
       } catch {
         const transition = await client.query<{ id: string }>(
           `UPDATE generation_jobs
@@ -2101,9 +2138,12 @@ export function createPostgresGenerationExecutionRepository(
         if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
         return null;
       }
+      const frozenPointOfViewId = frozenPointOfViewCharacterId(storedBaseIdentity);
       let authority: Awaited<ReturnType<typeof resolveGenerationAuthoritySnapshot>>;
       try {
+        await assertFrozenPointOfView(client, row, frozenPointOfViewId);
         authority = await resolveGenerationAuthoritySnapshot(client, {
+          ...(frozenPointOfViewId === null ? {} : { pointOfViewCharacterId: frozenPointOfViewId }),
           ownerUserId: row.owner_user_id,
           campaignId: row.campaign_id,
           operationKind: row.operation_kind,
@@ -2112,7 +2152,20 @@ export function createPostgresGenerationExecutionRepository(
             ...(storedBaseIdentity.recentWindowTurns === undefined ? {} : { recentWindowTurns: storedBaseIdentity.recentWindowTurns }) } : {})
         });
       } catch (error) {
-        const detail = error as { code?: unknown; field?: unknown };
+        const detail = error as { code?: unknown; field?: unknown; pointOfViewCode?: unknown };
+        if (detail.code === "pov_character_unavailable") {
+          const transition = await client.query<{ id: string }>(
+            `UPDATE generation_jobs
+                SET status = 'recoverable', error_code = 'pov_character_unavailable', error_message = $5,
+                    recovery_metadata = recovery_metadata || $4::jsonb,
+                    lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+              WHERE id = $1 AND owner_user_id = $2 AND lease_owner = $3
+                AND status = 'assessing' AND lease_expires_at > now() RETURNING id`,
+            [row.id, row.owner_user_id, request.workerId, json(pointOfViewRecoveryMetadata(detail.pointOfViewCode)), POINT_OF_VIEW_UNAVAILABLE_MESSAGE]
+          );
+          if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
+          return null;
+        }
         if (detail.code !== "authoritative_context_invalid") throw error;
         const transition = await client.query<{ id: string }>(
           `UPDATE generation_jobs

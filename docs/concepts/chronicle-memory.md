@@ -22,6 +22,8 @@ Stable entity IDs are derived only from the campaign's pinned world version, sel
 
 Chronicle uses exact scoped-ID overlap to supplement lexical and semantic candidate selection. Owner, campaign, and historical turn cutoffs remain mandatory. Internal IDs are retrieval metadata only: prompt scopes contain human-readable fiction and names, never `entity_ids`.
 
+In a campaign that has changed its point of view, Chronicle also finds turns by the character who led them. Such a turn calls its character "you" and may never name them. When the direction names a character, the turns they led count as matches if they share a keyword with it.
+
 **Semantic Retrieval** is an optional derived index. New campaigns created from a world select `chunked_hybrid` with shadow comparison enabled; existing campaign settings are preserved. Chunked selection uses the complete legacy fallback until its index is ready. An operator may stage an existing legacy campaign through shadow comparison before selecting chunked retrieval; neither migrations nor calibration changes that campaign selection.
 
 Shadow comparison controls explicit Chronicle context-preview diagnostics: previews honor the saved setting and record only safe comparison metadata without changing production selection. Ordinary turn generation runs only the configured production retrieval path, including its readiness checks and complete legacy fallback, even when shadow comparison is enabled. The saved setting, new-campaign defaults, and indexing jobs are unchanged.

@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import type { ChronicleContextPreview, MemoryGenerationTransactionPort } from "../../application/src/memory/index.js";
 import type { GenerationHistoryReservation, GenerationOptionalFactFrontier } from "../../application/src/memory/types.js";
 import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
+import { isPointOfViewContextProtocol } from "../../contracts/src/story-prompt.js";
 import { castGenerationSnapshotSchema, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
 type ChronicleRetrievalScope = Parameters<MemoryGenerationTransactionPort["buildContextPreview"]>[1]
-  & Readonly<{ storyMemoryPolicy?: StoryMemoryPolicySnapshot; castSnapshot?: CastGenerationSnapshot; generationExclusions?: GenerationHistoryReservation; optionalFactFrontier?: GenerationOptionalFactFrontier; capturedSceneNarration?: string }>;
+  & Readonly<{ storyMemoryPolicy?: StoryMemoryPolicySnapshot; castSnapshot?: CastGenerationSnapshot; pointOfViewCharacterId?: string; generationExclusions?: GenerationHistoryReservation; optionalFactFrontier?: GenerationOptionalFactFrontier; capturedSceneNarration?: string }>;
 import { requireCampaignWorldVersionScope } from "../../application/src/memory/helpers.js";
 import { verifyCapturedOptionalGenerationFacts } from "./campaign-continuity-repository.js";
 import { toSafeProviderConfiguration } from "../../application/src/providers/index.js";
@@ -122,6 +123,7 @@ import {
 import { recordRetrievalComparison } from "./chronicle-retrieval-observability-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { weightedLexicalScoreCtes } from "./chronicle-lexical-score.js";
+import { readTurnLeaders } from "./point-of-view-repository.js";
 import { HISTORICAL_FACT_POOL_SQL, historicalFactAliasPatterns } from "./chronicle-historical-fact-pool.js";
 
 type EmbeddingConfigRow = Readonly<{
@@ -563,6 +565,7 @@ async function loadContextMemories(
   query: string,
   queryEntityIds: string[],
   entityCatalog: readonly EntityReference[] = [],
+  ledTurnIds: readonly string[] = [],
 ): Promise<ContextMemoryRow[]> {
   const actionQueries = scope.storyMemoryPolicy
     ? planBalancedChronicleQueries({ action: scope.request.query }).variants.map((variant) => variant.query) : null;
@@ -580,6 +583,20 @@ async function loadContextMemories(
   const queryFragments = (parameter: number) => boundedQueries
     ? `SELECT ordinality AS fragment_ordinal,value AS fragment FROM unnest($${parameter}::text[]) WITH ORDINALITY bounded(value,ordinality)`
     : "SELECT 1::bigint AS fragment_ordinal,$4::text AS fragment";
+  // A led turn has its own limit and comes first, so turns that only name the character cannot push it out.
+  const ledParameter = boundedQueries ? 18 : 17;
+  const led = ledTurnIds.length ? {
+    column: `,
+              CASE WHEN memory_kind = 'turn_fiction' AND relevance > 0 AND turn_id = ANY($${ledParameter}::uuid[]) THEN row_number() OVER (
+                PARTITION BY memory_kind = 'turn_fiction' AND relevance > 0 AND COALESCE(turn_id = ANY($${ledParameter}::uuid[]), false)
+                ORDER BY relevance DESC, ordinal DESC) END AS led_rank`,
+    filter: `
+         OR led_rank <= $${ledParameter + 1}::integer`,
+    order: `
+        CASE WHEN led_rank <= $${ledParameter + 1}::integer THEN 0 ELSE 1 END,`,
+    limit: ` + $${ledParameter + 1}::integer`,
+    values: [[...ledTurnIds], limits.perSignal]
+  } : { column: "", filter: "", order: "", limit: "", values: [] };
   const result = await client.query<ContextMemoryRow>(
     `WITH base AS (
        SELECT id, turn_id, memory_kind, ordinal, content, token_estimate, importance, entities, entity_ids, metadata,
@@ -612,7 +629,7 @@ async function loadContextMemories(
               row_number() OVER (PARTITION BY memory_kind ORDER BY ordinal ASC, created_at ASC) AS sequence_rank,
               count(*) OVER (PARTITION BY memory_kind) AS kind_count,
               row_number() OVER (PARTITION BY memory_kind ORDER BY relevance DESC, ordinal DESC) AS lexical_rank,
-              row_number() OVER (PARTITION BY memory_kind ORDER BY CASE WHEN entity_ids && $7::text[] THEN 1 ELSE 0 END DESC, ordinal DESC) AS entity_rank
+              row_number() OVER (PARTITION BY memory_kind ORDER BY CASE WHEN entity_ids && $7::text[] THEN 1 ELSE 0 END DESC, ordinal DESC) AS entity_rank${led.column}
          FROM scored
      )
      SELECT id, turn_id, memory_kind, ordinal, content, token_estimate, importance, entities, entity_ids, metadata,
@@ -624,19 +641,19 @@ async function loadContextMemories(
          OR (memory_kind = 'turn_fiction' AND (
               recent_rank <= GREATEST($9::integer, $5::integer * 2) OR sequence_rank <= $10::integer
               OR mod(sequence_rank - 1, GREATEST(1, CEIL(kind_count / $11::real)::integer)) = 0
-              OR ($4 <> '' AND lexical_rank <= $12::integer) OR (entity_ids && $7::text[] AND entity_rank <= $13::integer)))
-      ORDER BY
+              OR ($4 <> '' AND lexical_rank <= $12::integer) OR (entity_ids && $7::text[] AND entity_rank <= $13::integer)))${led.filter}
+      ORDER BY${led.order}
         CASE WHEN memory_kind = 'turn_fiction' AND recent_rank <= GREATEST($9::integer, $5::integer * 2) THEN 0 ELSE 1 END,
         CASE WHEN memory_kind = 'turn_fiction' THEN recent_rank ELSE 2147483647 END,
         CASE WHEN $4 <> '' THEN lexical_rank ELSE 2147483647 END,
         ordinal DESC, memory_kind, id
-      LIMIT $14::integer`,
+      LIMIT $14::integer${led.limit}`,
     [scope.ownerUserId, scope.campaignId, scope.worldVersionId, lookupQuery, scope.request.recentTurns,
       scope.request.throughTurnNumber ?? null, queryEntityIds, limits.canonicalCandidates,
       limits.canonicalCandidates / 2, limits.turnSequenceCoverage, limits.canonicalCandidates / 2,
       limits.turnLexicalCandidates, limits.entityCandidates, limits.candidatePool,
       [...(scope.generationExclusions?.recentTurnIds ?? [])], [...(scope.generationExclusions?.protectedFactIds ?? [])],
-      ...(boundedQueries ? [boundedQueries] : [])]
+      ...(boundedQueries ? [boundedQueries] : []), ...led.values]
   );
   if (scope.request.throughTurnNumber === undefined) return [...result.rows];
   if (scope.storyMemoryPolicy && boundedQueries) {
@@ -696,6 +713,8 @@ export async function loadPostgresChronicleGenerationCandidates(
     generationExclusions?: GenerationHistoryReservation;
     optionalFactFrontier?: GenerationOptionalFactFrontier;
     capturedSceneNarration?: string;
+    /** The character chosen for a job under a point-of-view context protocol. */
+    pointOfViewCharacterId?: string;
   }>,
   dependencies: ChronicleGenerationTransactionDependencies,
   options: Readonly<{ useSavepoints?: boolean }> = {},
@@ -709,6 +728,7 @@ export async function loadPostgresChronicleGenerationCandidates(
     ...(scope.optionalFactFrontier === undefined ? {} : { optionalFactFrontier: scope.optionalFactFrontier }),
     ...(scope.capturedSceneNarration === undefined ? {} : { capturedSceneNarration: scope.capturedSceneNarration }),
     ...(scope.castSnapshot ? { castSnapshot: scope.castSnapshot } : {}),
+    ...(scope.pointOfViewCharacterId === undefined ? {} : { pointOfViewCharacterId: scope.pointOfViewCharacterId }),
     request: {
       // This request initializes retrieval only. It is never rendered or used
       // as a generation budget; selected parents retain their full content.
@@ -970,15 +990,19 @@ async function applyContextSemanticRelevance(
   expectedDimensionsOverride: number | null = null,
   useSavepoints = true,
   balancedVariants?: readonly ChronicleQueryVariant[],
+  ledTurnIds: readonly string[] = [],
 ): Promise<LegacyRetrievalResult> {
   const normalizedQuery = (balancedVariants ? balancedVariants.map((variant) => variant.query).join("\n") : query).toLowerCase();
   const queryEntityIdSet = new Set(queryEntityIds);
+  const ledTurnIdSet = new Set(ledTurnIds);
+  const ledMatch = (memory: ContextMemoryRow) => memory.memory_kind === "turn_fiction" && memory.turn_id !== null
+    && ledTurnIdSet.has(memory.turn_id) && Number(memory.lexicalRelevance) > 0;
   const newestOrdinal = memories.reduce((maximum, memory) => Math.max(maximum, memory.ordinal), 0);
   for (const memory of memories) {
     memory.lexicalRelevance = Number(memory.relevance);
     const lexical = Math.min(1, Math.max(0, Number(memory.lexicalRelevance || 0)));
     const entityScore = memory.entity_ids.some((id) => queryEntityIdSet.has(id))
-      || memory.entities.some((entity) => normalizedQuery.includes(entity.toLowerCase())) ? 1 : 0;
+      || memory.entities.some((entity) => normalizedQuery.includes(entity.toLowerCase())) || ledMatch(memory) ? 1 : 0;
     const recencyScore = newestOrdinal > 0
       ? Math.max(0, 1 - (newestOrdinal - memory.ordinal) / Math.max(20, newestOrdinal))
       : 0;
@@ -1154,7 +1178,7 @@ async function applyContextSemanticRelevance(
       const lexical = Math.min(1, Math.max(0, Number(memory.lexicalRelevance || 0)));
       const semanticScore = Math.max(0, semantic.get(memory.id) ?? 0);
       const entityScore = memory.entity_ids.some((id) => queryEntityIdSet.has(id))
-        || memory.entities.some((entity) => normalizedQuery.includes(entity.toLowerCase())) ? 1 : 0;
+        || memory.entities.some((entity) => normalizedQuery.includes(entity.toLowerCase())) || ledMatch(memory) ? 1 : 0;
       const recencyScore = newestOrdinal > 0
         ? Math.max(0, 1 - (newestOrdinal - memory.ordinal) / Math.max(20, newestOrdinal))
         : 0;
@@ -1459,6 +1483,9 @@ type ChunkRankRequest = Readonly<{
   variant: ChronicleQueryVariant;
   query?: string;
   entityIds?: readonly string[];
+  /** The direction's parts, for `ledTurnIds`. */
+  queries?: readonly string[];
+  ledTurnIds?: readonly string[];
   vector?: readonly number[];
   providerProfileId?: string;
   model?: string;
@@ -1648,6 +1675,43 @@ async function loadEntityRankFamily(
   storeChunkRankRows(requests, result.rows, results);
 }
 
+/**
+ * Passages of the turns a named character led, best keyword match for the direction first. Such a turn calls them "you", so it
+ * does not carry their entity id. The list has its own limit: passages that only name the character cannot push these out.
+ */
+async function loadLedRankFamily(
+  client: DatabaseClient,
+  scope: ChronicleRetrievalScope,
+  request: ChunkRankRequest | undefined,
+  candidateLimit: number,
+  results: Map<ChunkRankRequest, readonly ChunkCandidateRow[]>,
+): Promise<void> {
+  if (!request) return;
+  const exclusions = scope.generationExclusions ? { turnParameter: 8, factParameter: 9 } : undefined;
+  const result = await client.query<BatchedChunkCandidateRow>(
+    `/* chronicle_rank_batch:led */
+     WITH ${authorizedChunkCte(exclusions)},
+     lexical_documents AS MATERIALIZED (
+       SELECT candidate_id AS id,search_document AS document FROM authorized
+     ), ${weightedLexicalScoreCtes({ source: "lexical_documents",
+       fragments: "SELECT ordinality AS fragment_ordinal,value AS fragment FROM unnest($5::text[]) WITH ORDINALITY bounded(value,ordinality)" })},
+     led AS MATERIALIZED (
+       SELECT candidate_id AS id FROM authorized WHERE parent_memory_kind='turn_fiction' AND parent_turn_id=ANY($6::uuid[])
+     ), best AS MATERIALIZED (
+       SELECT id,row_number() OVER (ORDER BY score DESC,id) AS signal_rank
+         FROM lexical_best JOIN led USING (id) WHERE score>0
+        ORDER BY score DESC,id LIMIT $7
+     )
+     SELECT 0 AS request_ordinal,best.signal_rank,${CHUNK_RANK_RESULT_COLUMNS}
+       FROM best JOIN authorized ON authorized.candidate_id=best.id
+      ORDER BY best.signal_rank`,
+    [scope.ownerUserId, scope.campaignId, scope.worldVersionId, scope.request.throughTurnNumber ?? null,
+      [...(request.queries ?? [])], [...request.ledTurnIds!], candidateLimit,
+      ...(exclusions ? [[...scope.generationExclusions!.recentTurnIds], [...scope.generationExclusions!.protectedFactIds]] : [])]
+  );
+  storeChunkRankRows([request], result.rows, results);
+}
+
 async function loadStaticRankFamily(
   client: DatabaseClient,
   scope: ChronicleRetrievalScope,
@@ -1730,8 +1794,9 @@ async function loadAuthorizedChunkRanks(
     client, scope, requests.filter((value) => value.signal === "full_text"), candidateLimit, results
   );
   await loadEntityRankFamily(
-    client, scope, requests.filter((value) => value.signal === "entity"), candidateLimit, results
+    client, scope, requests.filter((value) => value.signal === "entity" && !value.ledTurnIds), candidateLimit, results
   );
+  await loadLedRankFamily(client, scope, requests.find((value) => value.ledTurnIds), candidateLimit, results);
   await loadStaticRankFamily(
     client,
     scope,
@@ -1776,9 +1841,11 @@ function chunkQueryPlanInput(
   scope: ChronicleRetrievalScope,
   memories: readonly ContextMemoryRow[],
   entityCatalog: readonly EntityReference[],
+  matchEquivalentIds: boolean,
 ) {
   const entityHints = matchEntityReferences(scope.request.query, entityCatalog).flatMap(({ entity, matchedAlias }) => {
-    const authorizedMemories = memories.filter((memory) => memory.entity_ids.includes(entity.id));
+    const authorizedMemories = memories.filter((memory) => memory.entity_ids.includes(entity.id)
+      || (matchEquivalentIds && entity.equivalentIds?.some((id) => memory.entity_ids.includes(id))));
     if (!authorizedMemories.length) return [];
     const historicallyAttested = scope.request.throughTurnNumber === undefined
       || entity.source === "world" || entity.source === "campaign"
@@ -1818,8 +1885,9 @@ function chunkQueryPlanInput(
     ? { temporalHint: { throughTurnNumber: turnNumber, label: turnMention![0] } } : {}) };
 }
 
-function plannedChunkQueries(scope: ChronicleRetrievalScope, memories: readonly ContextMemoryRow[], entityCatalog: readonly EntityReference[]): readonly ChronicleQueryVariant[] {
-  const input = chunkQueryPlanInput(scope, memories, entityCatalog);
+function plannedChunkQueries(scope: ChronicleRetrievalScope, memories: readonly ContextMemoryRow[], entityCatalog: readonly EntityReference[],
+  matchEquivalentIds: boolean): readonly ChronicleQueryVariant[] {
+  const input = chunkQueryPlanInput(scope, memories, entityCatalog, matchEquivalentIds);
   return scope.storyMemoryPolicy ? planBalancedChronicleQueries(input).variants : planChronicleQueries(input);
 }
 
@@ -1853,6 +1921,8 @@ async function applyChunkedRankFusion(
   diagnosticMode: RetrievalDiagnosticMode = "production",
   embeddingIdentity?: ChunkEmbeddingIdentity,
   useSavepoints = true,
+  /** Present when several characters led the campaign's turns. The list holds the turns of the leaders that the direction names. */
+  ledTurnIds?: readonly string[],
 ): Promise<ChunkedRankFusionResult> {
   const rankFusionProfile = scope.request.retrievalBudgetTokens === undefined
     ? dependencies.rankFusionProfile ?? CHRONICLE_RETRIEVAL_PROFILE_V2
@@ -1861,7 +1931,7 @@ async function applyChunkedRankFusion(
       limits
     );
   const candidateLimit = Math.max(1, Math.floor(rankFusionProfile.candidateLimits.perSignal));
-  const variants = plannedChunkQueries(scope, memories, entityCatalog);
+  const variants = plannedChunkQueries(scope, memories, entityCatalog, ledTurnIds !== undefined);
   const actionVariant: ChronicleQueryVariant = variants[0] ?? { kind: "action", query: "", entityIds: [] };
   const inputs: ChronicleRankInput[] = [];
   const candidateRows = new Map<string, ChunkCandidateRow>();
@@ -2066,10 +2136,16 @@ async function applyChunkedRankFusion(
   const temporalVariant = variants.find((variant) => variant.kind === "temporal_hint");
   const temporalAnchor = temporalVariant && "temporalHint" in temporalVariant
     ? temporalVariant.temporalHint?.throughTurnNumber : undefined;
+  // Stored passages carry the id an entity had when they were written. Only this request needs the others.
+  const equivalentIds = new Map(entityCatalog.map((entity) => [entity.id, entity.equivalentIds ?? []]));
+  const storedEntityIds = (ids: readonly string[]) => ledTurnIds === undefined ? ids
+    : [...new Set(ids.flatMap((id) => [id, ...equivalentIds.get(id) ?? []]))];
   const nonsemanticRequests: ChunkRankRequest[] = [
     ...variants.map((variant) => ({ signal: "full_text" as const, variant, query: variant.query })),
     ...variants.filter((variant) => variant.entityIds.length > 0)
-      .map((variant) => ({ signal: "entity" as const, variant, entityIds: variant.entityIds })),
+      .map((variant) => ({ signal: "entity" as const, variant, entityIds: storedEntityIds(variant.entityIds) })),
+    ...(ledTurnIds?.length && actionVariant.query ? [{ signal: "entity" as const, variant: actionVariant, ledTurnIds,
+      queries: variants.filter((variant) => variant.kind === "action").map((variant) => variant.query) }] : []),
     { signal: "recency", variant: actionVariant },
     { signal: "chronology", variant: actionVariant },
     { signal: "importance", variant: actionVariant },
@@ -2389,13 +2465,25 @@ export async function loadChronicleRetrievalStage(
   if (cast && (!scope.storyMemoryPolicy?.castContext || cast.scope.ownerUserId !== scope.ownerUserId
     || cast.scope.campaignId !== scope.campaignId || cast.worldVersionId !== scope.worldVersionId
     || cast.boundary.turnNumber !== scope.request.throughTurnNumber)) throw new Error("Captured cast does not match retrieval scope.");
+  // Narration calls the leader of a turn "you". When several characters have led, a named character is also found in the turns they
+  // led. With one leader this stays off, and every query is the same as without a chosen character.
+  const readLeaders = async () => {
+    if (!cast || !scope.pointOfViewCharacterId || !isPointOfViewContextProtocol(scope.storyMemoryPolicy?.contextProtocol)) return undefined;
+    const turns = await readTurnLeaders(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, cast.boundary.turnNumber);
+    return turns.othersLed(scope.pointOfViewCharacterId) ? turns : undefined;
+  };
+  const leaders = await readLeaders();
   const completeEntityCatalog = buildChronicleEntityCatalog({
     worldContent: campaign.world_content,
     characterSnapshot: campaign.character_snapshot,
     characterProfile: campaign.character_profile,
     // Ignored cards still participate in ambiguity; ignoring is not identity deletion.
-    ...(cast ? { campaignCharacters: cast.characters, worldVersionId: cast.worldVersionId } : {})
+    ...(cast ? { campaignCharacters: cast.characters, worldVersionId: cast.worldVersionId } : {}),
+    ...(leaders ? { includeStartingCharacter: true, snapshotIsStartingCharacter: true } : {})
   });
+  const ledTurnIds = leaders ? leaders.ledTurnIds(matchEntityReferences(scope.request.query, completeEntityCatalog)
+    .flatMap(({ entity }) => [entity.id, ...entity.equivalentIds ?? []])
+    .flatMap((id) => id.startsWith("campaign:") ? [id.slice("campaign:".length)] : [])) : [];
   let entityCatalog: readonly EntityReference[] = completeEntityCatalog;
   let entityExpandedQuery: string;
   let queryEntityIds: string[];
@@ -2414,11 +2502,11 @@ export async function loadChronicleRetrievalStage(
     );
     entityExpandedQuery = expandEntityQuery(scope.request.query, entityCatalog);
     queryEntityIds = matchEntityReferences(scope.request.query, entityCatalog).flatMap(({ entity }) => [entity.id, ...(entity.equivalentIds ?? [])]);
-    memories = await loadContextMemories(client, scope, limits, entityExpandedQuery, queryEntityIds, entityCatalog);
+    memories = await loadContextMemories(client, scope, limits, entityExpandedQuery, queryEntityIds, entityCatalog, ledTurnIds);
   } else {
     entityExpandedQuery = expandEntityQuery(scope.request.query, entityCatalog);
     queryEntityIds = matchEntityReferences(scope.request.query, entityCatalog).flatMap(({ entity }) => [entity.id, ...(entity.equivalentIds ?? [])]);
-    memories = await loadContextMemories(client, scope, limits, entityExpandedQuery, queryEntityIds, entityCatalog);
+    memories = await loadContextMemories(client, scope, limits, entityExpandedQuery, queryEntityIds, entityCatalog, ledTurnIds);
   }
   if (cast) {
     // Rebuild only this private retrieval projection when persisted metadata is behind.
@@ -2443,7 +2531,7 @@ export async function loadChronicleRetrievalStage(
   // This safe aggregate lets callers verify scope eligibility without exposing
   // candidate IDs, content, entity names, or provider diagnostics.
   const scopeEligibleCandidates = memories.length;
-  const queryPlan = scope.storyMemoryPolicy ? planBalancedChronicleQueries(chunkQueryPlanInput(scope, memories, entityCatalog)) : null;
+  const queryPlan = scope.storyMemoryPolicy ? planBalancedChronicleQueries(chunkQueryPlanInput(scope, memories, entityCatalog, leaders !== undefined)) : null;
   const latestHint = memories.filter((memory) => memory.memory_kind === "turn_fiction").at(-1)?.content ?? "";
   const expandedQuery = queryPlan ? queryPlan.variants.map((variant) => variant.query).join("\n")
     : [entityExpandedQuery, truncateAtBoundary(latestHint, 1200)].filter(Boolean).join("\n");
@@ -2470,7 +2558,8 @@ export async function loadChronicleRetrievalStage(
       implementation,
       expectedDimensionsOverride,
       useSavepoints,
-      queryPlan?.variants
+      queryPlan?.variants,
+      ledTurnIds
     );
     const selection = historyCoverage ? selectHistoryCoverageLegacyParents(
       executionMemories,
@@ -2593,7 +2682,8 @@ export async function loadChronicleRetrievalStage(
             dependencies,
             diagnosticMode,
             identity,
-            useSavepoints
+            useSavepoints,
+            leaders && ledTurnIds
           );
           if (result.legacyFallbackReason) {
             attempt = {

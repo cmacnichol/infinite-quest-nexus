@@ -11,9 +11,12 @@ import {
   pointOfViewStoryMemoryPromptCompatibilityIdentity
 } from "../../packages/contracts/src/story-prompt.js";
 import { defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../packages/contracts/src/story-memory-policy.js";
-import { generationPointOfViewInputSchema, generationRequestSchema } from "../../packages/contracts/src/generation.js";
+import { generationPointOfViewInputSchema, generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
+import { pointOfViewHistorySchema } from "../../packages/contracts/src/point-of-view.js";
+import { sha256Hex } from "../../packages/contracts/src/hash.js";
+import { stableStringify } from "../../packages/domain/src/text.js";
 import { readPromptSnapshot } from "../../packages/contracts/src/prompt-library.js";
-import { generationJobNeedsNewerBinary, readGenerationBaseIdentity, type GenerationBaseIdentity } from "../../packages/application/src/memory/generation-context.js";
+import { assertGenerationPointOfViewMarkers, generationJobNeedsNewerBinary, readGenerationBaseIdentity, type GenerationBaseIdentity } from "../../packages/application/src/memory/generation-context.js";
 
 const uuid = "11111111-1111-4111-8111-111111111111";
 const hash = "a".repeat(64);
@@ -81,29 +84,40 @@ describe("point-of-view generation readers", () => {
     expect(generationPointOfViewInputSchema.safeParse({ characterId: uuid, extra: true }).success).toBe(false);
     expect(generationPointOfViewInputSchema.safeParse({ characterId: "not-a-uuid" }).success).toBe(false);
     expect(generationPointOfViewInputSchema.safeParse({}).success).toBe(false);
-    // The public request is unchanged: the API keeps dropping the field.
-    const parsed = generationRequestSchema.parse({ action: "Look around.", idempotencyKey: "pov-reader-1",
-      pointOfViewCharacterId: uuid, pointOfView: { characterId: uuid } });
-    expect(parsed).not.toHaveProperty("pointOfViewCharacterId");
-    expect(parsed).not.toHaveProperty("pointOfView");
   });
 
-  it("generationJobNeedsNewerBinary is false for every policy and identity this binary writes", () => {
-    const identities = [legacy, v3, v4].map((value) => readGenerationBaseIdentity(value));
-    for (const baseIdentity of identities) {
-      for (const storyMemoryPolicy of [null, ...writtenPolicies]) {
-        for (const pointOfView of [null, { characterId: null }]) {
-          expect(generationJobNeedsNewerBinary({ storyMemoryPolicy, baseIdentity, pointOfView })).toBe(false);
-        }
-      }
+  it("accepts an optional point of view id and keeps the request hash without one", () => {
+    const body = { action: "Look around.", idempotencyKey: "pov-reader-1" };
+    // Recorded before the field existed. A stored job compares this fingerprint when the same request is sent again.
+    expect(sha256Hex(stableStringify(generationRequestSchema.parse(body)))).toBe("174a0c44afd819673089ab14aaa638549b640ce38617b557758fe93e9f0d7995");
+    expect(sha256Hex(stableStringify(generationRetryLatestRequestSchema.parse({ ...body, expectedCurrentTurnNumber: 3 }))))
+      .toBe("ef796f0eccc7e347b3041f3d03febd811c6566eab02bf2da45305459d1cf6925");
+    expect(generationRequestSchema.parse({ ...body, pointOfViewCharacterId: uuid }).pointOfViewCharacterId).toBe(uuid);
+    expect(generationRequestSchema.safeParse({ ...body, pointOfViewCharacterId: "not-a-uuid" }).success).toBe(false);
+    // The frozen job input is still not part of the public request.
+    expect(generationRequestSchema.parse({ ...body, pointOfView: { characterId: uuid } })).not.toHaveProperty("pointOfView");
+  });
+
+  it("parses a bounded point-of-view history", () => {
+    const history = { version: "point-of-view-history-v1", latestTurnCharacter: "Mara",
+      runs: [{ name: "Alden", fromTurn: 1, toTurn: 4 }, { name: "Mara", fromTurn: 5, toTurn: 5 }], earlier: null };
+    expect(pointOfViewHistorySchema.parse(history)).toEqual(history);
+    expect(pointOfViewHistorySchema.safeParse({ ...history, extra: true }).success).toBe(false);
+    expect(pointOfViewHistorySchema.safeParse({ ...history, runs: Array.from({ length: 25 }, () => history.runs[0]) }).success).toBe(false);
+  });
+
+  it("runs every job this binary writes, and refuses an incomplete point of view", () => {
+    const povPolicy = storyMemoryPolicySnapshotSchema.parse(pov), base = readGenerationBaseIdentity(v4), povBase = readGenerationBaseIdentity({ ...v5, pointOfViewCharacterId: uuid });
+    const other = "00000000-0000-4000-8000-00000000000f";
+    const unswitched = [legacy, v3, v4].flatMap((value) => [null, ...writtenPolicies].flatMap((storyMemoryPolicy) => [null, { characterId: null }]
+      .map((pointOfView) => ({ storyMemoryPolicy, baseIdentity: readGenerationBaseIdentity(value), pointOfView }))));
+    for (const job of [...unswitched, { storyMemoryPolicy: povPolicy, baseIdentity: povBase, pointOfView: { characterId: uuid } }]) {
+      expect(generationJobNeedsNewerBinary(job)).toBe(false);
+      expect(() => assertGenerationPointOfViewMarkers(job)).not.toThrow();
     }
-  });
-
-  it("generationJobNeedsNewerBinary is true for each of the three newer markers", () => {
-    const baseIdentity = readGenerationBaseIdentity(v4) as GenerationBaseIdentity;
-    const povPolicy = storyMemoryPolicySnapshotSchema.parse(pov);
-    expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: povPolicy, baseIdentity, pointOfView: null })).toBe(true);
-    expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: writtenPolicies[7]!, baseIdentity: readGenerationBaseIdentity(v5), pointOfView: null })).toBe(true);
-    expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: writtenPolicies[7]!, baseIdentity, pointOfView: { characterId: uuid } })).toBe(true);
+    for (const [storyMemoryPolicy, baseIdentity, characterId] of [[povPolicy, base, null], [povPolicy, povBase, null], [povPolicy, base, uuid], [povPolicy, povBase, other],
+      [writtenPolicies[7]!, povBase, uuid], [writtenPolicies[7]!, base, uuid], [null, povBase, null], [povPolicy, readGenerationBaseIdentity({ ...v5, pointOfViewCharacterId: null }), null]] as const) {
+      expect(() => assertGenerationPointOfViewMarkers({ storyMemoryPolicy, baseIdentity, pointOfView: { characterId } })).toThrow("point of view is incomplete");
+    }
   });
 });

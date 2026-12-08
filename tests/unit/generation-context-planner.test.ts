@@ -2,9 +2,9 @@ import { CONTINUITY_REVIEW_PROMPT_CATALOG, PROMPT_TEMPLATE_CATALOG } from "../..
 import { prepareContinuityReview, estimateContinuityReviewPlanningTokens } from "../../services/runtime/src/story-continuity-review-adapter.js";
 import { storyTurnOutputSchema } from "../../packages/contracts/src/story-prompt.js";
 import { describe, expect, it } from "vitest";
-import { planGenerationPromptContext } from "../../services/runtime/src/generation-context-planner.js";
+import { planGenerationPromptContext, storyDirection } from "../../services/runtime/src/generation-context-planner.js";
 import { storyMemoryPolicySchema, defaultStoryMemoryPolicy } from "../../packages/contracts/src/story-memory-policy.js";
-import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
+import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { estimateStoryTokens, estimatedInputSafetyAllowanceTokens, serializeProviderRequest } from "../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
 import { sha256, stableStringify } from "../../packages/domain/src/index.js";
@@ -955,6 +955,8 @@ describe("layered generation context planner", () => {
     const excerptRequestIndex = retryIterationRequests.findIndex((request) => !request.body.includes(content)
       && request.body.includes("The sapphire is hidden."));
     expect(result.promptContext.chronicle[0]?.evidenceForm).toBe("excerpt");
+    // The point-of-view history names turns by number, so a shortened passage must still carry its own.
+    expect(JSON.parse(result.storyInput).authoritative_context.chronicle[0]).toMatchObject({ id: "middle", ordinal: 1 });
     expect(fullParentRequestIndex).toBeGreaterThanOrEqual(0);
     expect(excerptRequestIndex).toBeGreaterThan(fullParentRequestIndex);
     expect(retryIterationRequests.at(-1)?.body).toBe(result.contextPlan.serializedRequest);
@@ -1145,5 +1147,83 @@ describe("Point-of-View situation block", () => {
       "scene", 100_000, 99_900, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"), undefined, undefined, undefined, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION);
     const keys = Object.keys(sentContext(planned.storyInput));
     expect(keys.slice(0, 6)).toEqual(["authoritativeRules", "worldCanon", "selectedCharacterId", "selectedCharacterAuthority", "pointOfViewSituation", "cast"]);
+  });
+});
+
+describe("a chosen Point-of-View Character", () => {
+  const mara = "44444444-4444-4444-8444-444444444444", alden = "33333333-3333-4333-8333-333333333333";
+  const history = (latestTurnCharacter: string) => ({ version: "point-of-view-history-v1", latestTurnCharacter,
+    runs: [{ name: "Alden", fromTurn: 1, toTurn: 3 }, ...(latestTurnCharacter === "Mara" ? [{ name: "Mara", fromTurn: 4, toTurn: 4 }] : [{ name: "Alden", fromTurn: 4, toTurn: 4 }])], earlier: null });
+  const situation = (characterId: string, name: string) => ({ version: "point-of-view-situation-v1", characterId, name, asOfTurn: 4,
+    fields: [{ field: "state.location", value: `${name} waits at the harbor`, source: "observation", turnNumber: 2 }] });
+  /** Mara is chosen. `latest` led turn 4. */
+  function chosen(latest: "Alden" | "Mara", as: "Alden" | "Mara" = "Mara") {
+    const context: any = recentContext(), characterId = as === "Mara" ? mara : alden;
+    const person = (id: string, name: string, origin: unknown) => ({ id, name, aliases: [], origin, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0 });
+    const snapshot = { version: "cast-context-v2", scope: { ownerUserId: alden, campaignId: alden }, worldVersionId: alden,
+      revision: 1, boundary: { turnNumber: 4, timelineRevision: 0 }, coverageStartTurn: null, trackedThroughTurn: null, discoveryStatus: "off",
+      characters: [person(alden, "Alden", { kind: "protagonist", selectedCharacterId: null }), person(mara, "Mara", { kind: "manual" })],
+      details: [alden, mara].map((characterId) => ({ characterId, observations: [], overrides: [] })),
+      fiction: [{ characterId: alden, fields: [{ field: "story.role", value: "ALDEN_COURIER", source: "authored", evidenceId: "starting-profile:1:story.role" }] },
+        { characterId: mara, fields: [{ field: "story.role", value: "MARA_KEEPER", source: "authored", evidenceId: "seed:story.role" }] }] };
+    Object.assign(context.authority, { castSnapshot: snapshot, selectedCharacterId: characterId, pointOfViewSituation: situation(characterId, as), pointOfViewHistory: history(latest),
+      characterAuthority: { name: as, profile: { identity: { aliases: [] }, story: { role: as === "Mara" ? "MARA_KEEPER" : "ALDEN_COURIER" } } },
+      recentLeaderIds: [latest === "Mara" ? mara : alden, alden, alden], ...(latest === as ? {} : { pointOfViewSwitch: { name: as } }) });
+    Object.assign(context.baseIdentity, { version: "generation-base-v5", castRevision: 1, castTimelineRevision: 0, castFingerprint: castGenerationSnapshotFingerprint(snapshot),
+      castCoverageStartTurn: null, castTrackedThroughTurn: null, pointOfViewCharacterId: characterId, pointOfViewProfileFingerprint: "c".repeat(64) });
+    return context;
+  }
+  const plan = (context: any, budget = 32_000) => planGenerationPromptContext(context, plannerProvider(), "System", "Open the door.", [], { profile: "brief", minWords: 100, maxWords: 120 },
+    "scene", budget, budget - 100, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"), undefined, undefined, undefined, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, true);
+  const sent = (planned: ReturnType<typeof plan>) => JSON.parse(planned.storyInput).authoritative_context as any;
+
+  it("puts the chosen character in protected authority and the previous leader among the others", () => {
+    const planned = plan(chosen("Alden")), context = sent(planned);
+    expect(context.selectedCharacterId).toBe(mara);
+    expect(context.selectedCharacterAuthority).toMatchObject({ name: "Mara", profile: { story: { role: "MARA_KEEPER" } } });
+    expect(planned.storyInput.split("MARA_KEEPER")).toHaveLength(2);
+    expect(JSON.stringify(context.cast)).toContain("ALDEN_COURIER");
+    expect(planned.castExplanation!.selected.map((item: { characterId: string }) => item.characterId)).toEqual([alden]);
+    expect(planned.storyInput).not.toContain("recentLeaderIds");
+    expect(planned.storyInput).not.toContain("pointOfViewSwitch");
+  });
+
+  it("adds the switch line only when the character changed, and never to the stored action", () => {
+    const line = "Point of view changes to Mara.\nOpen the door.";
+    const switched = plan(chosen("Alden"));
+    expect(JSON.stringify(JSON.parse(switched.storyInput))).toContain(JSON.stringify(line).slice(1, -1));
+    expect(plan(chosen("Mara")).storyInput).not.toContain("Point of view changes to");
+    expect(plan(chosen("Mara", "Alden")).storyInput).toContain("Point of view changes to Alden.");
+    const context = chosen("Alden");
+    expect(storyDirection(context.authority, "Open the door.")).toBe(line);
+    delete context.authority.pointOfViewSwitch;
+    expect(storyDirection(context.authority, "Open the door.")).toBe("Open the door.");
+  });
+
+  it("sends the history directly after the situation block, and names who the latest scene addresses", () => {
+    for (const [latest, as] of [["Alden", "Mara"], ["Mara", "Mara"], ["Mara", "Alden"]] as const) {
+      const context = sent(plan(chosen(latest, as))), keys = Object.keys(context);
+      expect(keys.indexOf("pointOfViewHistory")).toBe(keys.indexOf("pointOfViewSituation") + 1);
+      expect(context.pointOfViewHistory).toEqual(history(latest));
+      expect(context.pointOfViewSituation).toMatchObject({ name: as, fields: [{ turnNumber: 2 }] });
+    }
+  });
+
+  it("keeps the situation and history when nothing is left for the cast", () => {
+    const context = chosen("Alden");
+    context.authority.currentContinuity.continuitySummary = "History ".repeat(400);
+    let smallest: ReturnType<typeof plan> | undefined;
+    for (let budget = 8_000; budget > 500; budget -= 100) { try { smallest = plan(context, budget); } catch { break; } }
+    expect(sent(smallest!)).not.toHaveProperty("cast");
+    expect(sent(smallest!).pointOfViewSituation.name).toBe("Mara");
+    expect(sent(smallest!).pointOfViewHistory).toEqual(history("Alden"));
+  });
+
+  it("gives the reviewer the authority, the history and the direction that were sent", () => {
+    const entries = plan(chosen("Alden")).sourceManifest!.entries, at = (path: string) => entries.find((entry) => entry.sourcePath === path);
+    expect(at("/selectedCharacterAuthority")).toMatchObject({ source: { id: mara, revision: "c".repeat(64) }, selectionGroup: "protected" });
+    expect(at("/pointOfViewHistory")).toMatchObject({ source: { kind: "cast", id: "point-of-view-history", revision: sha256(stableStringify(history("Alden"))), turnNumber: 4 },
+      semanticRole: "current_continuity", selectionGroup: "protected", form: "complete" });
+    expect(entries.some((entry) => JSON.stringify(entry).includes("Point of view changes to Mara."))).toBe(true);
   });
 });

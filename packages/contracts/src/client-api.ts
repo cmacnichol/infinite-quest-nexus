@@ -311,7 +311,9 @@ export const turnSummarySchema = z.object({
   imageUrl: z.string().nullable(),
   acceptedAt: apiTimestampSchema,
   chronicleRetrieval: chronicleRetrievalAuditSchema.nullable(),
-  reportedCost: reportedCostSchema.nullable()
+  reportedCost: reportedCostSchema.nullable(),
+  /** Who led the turn, after merges. Null is the Starting Character. Absent from an older server. */
+  pointOfViewCharacterId: z.uuid().nullable().optional()
 });
 
 export const turnListResponseSchema = z.object({
@@ -385,7 +387,8 @@ export const generationResultSchema = z.object({
   mechanics: nullableObjectSchema,
   acceptedAt: apiTimestampSchema,
   stateSnapshot: z.record(z.string(), z.unknown()),
-  reportedCost: reportedCostSchema.nullable()
+  reportedCost: reportedCostSchema.nullable(),
+  pointOfViewCharacterId: z.uuid().nullable().optional()
 });
 
 const generationActionStatusSchema = generationStatusSchema.extract([

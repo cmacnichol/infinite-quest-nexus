@@ -527,7 +527,8 @@ integration("gameplay: complete Story Engine & Story Player API integration", ()
     // autoPhotoNewCharacters (false) appear in the sync status and in its campaign: 180 bytes in each payload.
     // The campaign matching settings characterMatching (null) and nonCharacterRules ([]) appear in the same
     // two places: 96 bytes in each payload.
-    expect({ initialPayloadBytes, unchangedPayloadBytes }).toEqual({ initialPayloadBytes: 20_358, unchangedPayloadBytes: 4_159 });
+    // Each turn names its pointOfViewCharacterId (null here): 30 bytes for each of the 50 turns in the initial payload.
+    expect({ initialPayloadBytes, unchangedPayloadBytes }).toEqual({ initialPayloadBytes: 21_858, unchangedPayloadBytes: 4_159 });
     expect(unchangedPayloadBytes).toBeLessThan(initialPayloadBytes);
 
     replies.push({ content: validStory("A replacement changes the current history boundary.") });

@@ -1,4 +1,4 @@
-import { CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../contracts/src/story-prompt.js";
+import { isPointOfViewContextProtocol, usesYieldingStateEdits } from "../../contracts/src/story-prompt.js";
 import { castContextFictionFieldSchema, castGenerationSnapshotSchema, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
 import { castFieldSchema, stateEditReplacement, type CastEvidence, type CastField } from "../../contracts/src/campaign-cast.js";
 import { castEvidenceOrder, projectCastProfile, validateCastFiction } from "./campaign-cast.js";
@@ -13,7 +13,7 @@ export type CastContextRecord = { characterId: string; revision: number; content
 export type CastContextReason = "direct_reference" | "open_thread" | "pinned" | "recent_observation" | "recent_mention";
 export type CastContextExplanation = { selected: { characterId: string; name: string; reason: CastContextReason }[]; omitted: { characterId: string; reason: "budget" | "ignored" | "ambiguous" | "not_relevant" }[]; omittedFields?: { characterId: string; field: string; reason: "budget" }[] };
 export function castContextNotice(contextVersion: string, status: CastGenerationSnapshot["discoveryStatus"]): string {
-  if (contextVersion === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION || contextVersion === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION) {
+  if (usesYieldingStateEdits(contextVersion)) {
     return status === "current" ? "User corrections are portrayal authority from their effective turn. User state edits are authority until later story evidence. Older conflicting facts remain historical evidence."
       : status === "off" ? "Character discovery is off. User corrections guide portrayal; state edits yield to later recorded story evidence. Observations are dated last-known state; use accepted history for later events."
         : "Tracking is incomplete. User corrections remain portrayal authority; user state edits are authority until later recorded story evidence. Other observations are dated, lower-authority last-known state; use accepted history for intervening events.";
@@ -57,6 +57,8 @@ function isUnranked(pointOfViewCharacterId: string | undefined) {
 export function selectCastContext(input: {
   snapshot: CapturedReadonly<CastGenerationSnapshot>; direction: string; currentScene: string; openThreads: readonly string[]; budgetTokens: number; contextProtocol?: string; retractedObservationIds?: ReadonlySet<string>;
   pointOfViewCharacterId?: string;
+  /** Who led the base turn and the two before it, newest first. Read only under the point-of-view context protocols. */
+  recentLeaderIds?: readonly string[];
 }): CastContextSelection {
   const snapshot = castGenerationSnapshotSchema.parse(input.snapshot);
   if (snapshot.version === "cast-context-v2") return selectCastContextV2(snapshot, input);
@@ -87,7 +89,7 @@ export function selectCastContext(input: {
     || Math.max(b.person.lastObservedTurn, b.person.lastMentionedTurn ?? 0) - Math.max(a.person.lastObservedTurn, a.person.lastMentionedTurn ?? 0) || a.person.id.localeCompare(b.person.id, "en"));
   const records: CastContextRecord[] = [];
   let omittedFieldCount = 0;
-  const notice = input.contextProtocol === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION || input.contextProtocol === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION ? castContextNotice(input.contextProtocol, current ? "current" : snapshot.discoveryStatus === "off" ? "off" : "pending") : current
+  const notice = input.contextProtocol !== undefined && usesYieldingStateEdits(input.contextProtocol) ? castContextNotice(input.contextProtocol, current ? "current" : snapshot.discoveryStatus === "off" ? "off" : "pending") : current
     ? "User field overrides are current portrayal authority from their effective turn. Older conflicting facts remain historical evidence."
     : "Tracking is incomplete. User field overrides remain portrayal authority; stable observations are dated historical evidence. Dynamic observations are omitted. Use accepted history for intervening events.";
   const envelope = () => JSON.stringify({ coverage, notice, characters: records.map((record) => JSON.parse(record.content) as unknown) });
@@ -105,7 +107,7 @@ export function selectCastContext(input: {
     }
     const supported = observations.filter((entry) => ids.has(entry.id));
     const superseded = new Set(supported.flatMap((entry) => entry.supersedesObservationId ? [entry.supersedesObservationId] : []));
-    const v3 = input.contextProtocol === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION || input.contextProtocol === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION;
+    const v3 = usesYieldingStateEdits(input.contextProtocol);
     const profile = projectCastProfile({ observations: supported, overrides, stateEditPrecedence: v3 ? "yield" : "locked", ...(retractedObservationIds ? { retractedObservationIds } : {}) });
     // New captures retain the already-resolved seeded appearance policy; older v1 captures replay unchanged.
     if (snapshot.retractedObservationIds && person.campaignProfile && person.fieldSources?.["appearance.description"] === "observation") {
@@ -188,13 +190,19 @@ export function allocateCastFictionContext(candidates: readonly CastFictionCandi
 }
 
 /** New captures use their frozen, fiction-only values. Legacy captures continue through v1 above. */
-function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { direction: string; currentScene: string; openThreads: readonly string[]; budgetTokens: number; contextProtocol?: string; pointOfViewCharacterId?: string }): CastContextSelection {
+function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { direction: string; currentScene: string; openThreads: readonly string[]; budgetTokens: number; contextProtocol?: string; pointOfViewCharacterId?: string; recentLeaderIds?: readonly string[] }): CastContextSelection {
   const baseTurn = snapshot.boundary.turnNumber;
   const current = snapshot.discoveryStatus === "current" && snapshot.trackedThroughTurn === baseTurn;
   const coverage = { fromTurn: snapshot.coverageStartTurn, throughTurn: snapshot.trackedThroughTurn, baseTurn, current };
-  const unranked = isUnranked(input.pointOfViewCharacterId);
-  const viewpoint = snapshot.characters.find(isPointOfViewCharacter(input.pointOfViewCharacterId));
-  const catalog = buildScopedEntityCatalog({ campaignCharacters: snapshot.characters,
+  const switched = isPointOfViewContextProtocol(input.contextProtocol);
+  const holdsPointOfView = isPointOfViewCharacter(input.pointOfViewCharacterId);
+  // After a switch the Starting Character is a Supporting Character like any other.
+  const unranked = switched ? holdsPointOfView : isUnranked(input.pointOfViewCharacterId);
+  const viewpoint = snapshot.characters.find(holdsPointOfView);
+  // A character who led a turn was "you" in it, so their name is neither in the scene nor among the mentions.
+  const leaders = switched ? input.recentLeaderIds ?? [] : [];
+  const catalog = buildScopedEntityCatalog({ campaignCharacters: switched ? snapshot.characters.filter(person => !holdsPointOfView(person)) : snapshot.characters,
+    ...(switched ? { includeStartingCharacter: true } : {}),
     ...(viewpoint ? { characterSnapshot: { id: viewpoint.id, name: viewpoint.name, aliases: viewpoint.aliases } } : {}) });
   const directText = `${input.direction}\n${input.currentScene}`;
   const threadText = input.openThreads.join("\n");
@@ -202,7 +210,9 @@ function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { directio
   const direct = matches(directText), threads = matches(threadText);
   const omitted: CastContextExplanation["omitted"] = [];
   // Campaigns without an active seed keep the ordering they had before presets.
-  const usesPresets = snapshot.fiction!.some(item => item.fields.some(field => field.source === "authored" || field.source === "campaign_edit"));
+  // The Starting Character's and the viewpoint's authored fields do not decide how the others are ordered.
+  const presetOwners = new Set(snapshot.characters.filter(person => !switched || (person.origin.kind !== "protagonist" && !unranked(person))).map(person => person.id));
+  const usesPresets = snapshot.fiction!.some(item => presetOwners.has(item.characterId) && item.fields.some(field => field.source === "authored" || field.source === "campaign_edit"));
   const ranked = snapshot.characters.filter(person => {
     if (unranked(person) || person.removed || person.mergedIntoCharacterId) return false;
     if (person.ignored) { omitted.push({ characterId: person.id, reason: "ignored" }); return false; }
@@ -211,9 +221,10 @@ function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { directio
     const key = `campaign:${person.id}`;
     const reference = catalog.find(item => item.id === key)!;
     const ambiguous = !direct.has(key) && !threads.has(key) && findEntityReferences(`${directText}\n${threadText}`, [reference]).length > 0;
-    const recent = Math.max(person.lastObservedTurn, person.lastMentionedTurn ?? 0);
-    const active = !ambiguous && recent > 0 && recent >= baseTurn - 2;
-    const rank = direct.has(key) ? 0 : threads.has(key) ? 1 : usesPresets ? (active ? 2 : person.pinned ? 3 : 4) : (person.pinned ? 2 : active ? 3 : 4);
+    const led = leaders.indexOf(person.id);
+    const recent = Math.max(person.lastObservedTurn, person.lastMentionedTurn ?? 0, led < 0 ? 0 : baseTurn - led);
+    const active = (!ambiguous || led >= 0) && recent > 0 && recent >= baseTurn - 2;
+    const rank = direct.has(key) || led === 0 ? 0 : threads.has(key) ? 1 : usesPresets ? (active ? 2 : person.pinned ? 3 : 4) : (person.pinned ? 2 : active ? 3 : 4);
     if (rank === 4) omitted.push({ characterId: person.id, reason: ambiguous ? "ambiguous" : "not_relevant" });
     return { person, rank, recent };
   }).filter(item => item.rank < 4).sort((a, b) => a.rank - b.rank || b.recent - a.recent || a.person.id.localeCompare(b.person.id, "en"));

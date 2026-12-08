@@ -9,8 +9,8 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasGenerationCharacterAuthority, isGenerationBaseIdentityV4, isGenerationBaseIdentityV5, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
-import { planGenerationPromptContext, type PromptCandidate } from "./generation-context-planner.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
+import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
   responseContractPreparedFailureRequestBodyCharacterLimit
@@ -51,6 +51,7 @@ import {
 } from "../../../packages/contracts/src/story-settings.js";
 import {
   appendStoryOutputEncodingContract,
+  isPointOfViewStoryProtocol,
   projectSafeGenerationContextDiagnostic,
   projectSafeGenerationDiagnostic,
   storyOutputEncodingContract
@@ -65,7 +66,10 @@ import type {
   GenerationStreamingState,
   FactFormatRepairApplication
 } from "../../../packages/database/src/generation-execution-repository.js";
+import { POINT_OF_VIEW_UNAVAILABLE_MESSAGE, pointOfViewRecoveryMetadata } from "../../../packages/database/src/point-of-view-repository.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
+import { withTransaction } from "../../../packages/database/src/pool.js";
+import { readTurnVisualReference } from "../../../packages/database/src/turn-visual-reference.js";
 import type { IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
 import {
   activatedEventsFromResponse,
@@ -714,7 +718,8 @@ const RECOVERABLE_INTEGRITY_ERROR_CODES = new Set([
   "response_contract_unsupported_adapter",
   "response_contract_identity_mismatch",
   "response_contract_request_evidence_too_large",
-  "generation_checkpoint_incompatible"
+  "generation_checkpoint_incompatible",
+  "pov_character_unavailable"
 ]);
 
 function isRecoverableIntegrityError(error: unknown): error is ContextBudgetError {
@@ -751,6 +756,10 @@ function recoverableIntegrityDiagnostic(error: unknown): Readonly<{
   recoveryMetadata: Record<string, unknown>;
 }> {
   const errorCode = errorCodeFrom(error);
+  if (errorCode === "pov_character_unavailable") {
+    return { errorCode, errorMessage: POINT_OF_VIEW_UNAVAILABLE_MESSAGE,
+      recoveryMetadata: pointOfViewRecoveryMetadata((error as { pointOfViewCode?: unknown }).pointOfViewCode) };
+  }
   const scope = diagnosticBudgetScope(error);
   const diagnostic = error instanceof ContextBudgetError
     ? projectSafeGenerationDiagnostic({
@@ -1066,7 +1075,8 @@ export function choiceRepairPreparedRequest(
   base: Omit<StoryTurnOutput, "choices" | "custom_action_suggestion">,
   responseFormat: "json_object" | "json_schema" | "none",
   responseContract?: ProviderRequest["responseContract"],
-  textExecutionPlan?: TextExecutionPlan
+  textExecutionPlan?: TextExecutionPlan,
+  pointOfViewName?: string
 ): Readonly<{ body: string; payloadHash: string }> {
   const request = {
     // Keep the trusted operation prompt uncomposed here. The frozen
@@ -1074,7 +1084,7 @@ export function choiceRepairPreparedRequest(
     // preset prompt exactly once; precomposing it makes the v2 plan binder
     // treat the preset prefix as operation content.
     systemPrompt,
-    input: buildStoryOnlyChoiceRepairInput(base, systemPrompt),
+    input: buildStoryOnlyChoiceRepairInput(base, systemPrompt, pointOfViewName),
     budgetOutput: { kind: "story_choice_repair" as const },
     ...(responseContract ? { responseContract } : {})
   };
@@ -2150,11 +2160,12 @@ async function executeLoadedGeneration(
   try {
     frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
     // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
-    needsNewerBinary = generationJobNeedsNewerBinary({ storyMemoryPolicy: frozenStoryMemoryPolicySnapshot,
-      baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView });
+    const markers = { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot, baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView };
+    needsNewerBinary = generationJobNeedsNewerBinary(markers);
+    if (!needsNewerBinary) assertGenerationPointOfViewMarkers(markers);
     if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
   } catch {
-    throw Object.assign(new Error("The frozen recent-window identity is incompatible with its policy."), {
+    throw Object.assign(new Error("The frozen generation identity is incompatible with its policy."), {
       code: "generation_checkpoint_incompatible"
     });
   }
@@ -2181,7 +2192,7 @@ async function executeLoadedGeneration(
   }
   const frozenPromptEnvelope = job.prompt_snapshot;
   if ((frozenStoryMemoryPolicySnapshot?.castContext === true)
-    !== (isGenerationBaseIdentityV4(job.generation_base_identity) || isGenerationBaseIdentityV5(job.generation_base_identity))) {
+    !== hasCapturedCast(job.generation_base_identity)) {
     assertActiveGenerationUpdate(await repository.markRecoverable({
       jobId: job.id, ownerUserId: job.owner_user_id, workerId, providerResponseId: null, providerFinishReason: null,
       errorCode: "story_memory_cast_base_mismatch", errorMessage: "Saved cast capability does not match the captured generation base.",
@@ -2645,6 +2656,8 @@ async function executeLoadedGeneration(
       currentScene: generationContext.authority.latestTurn ?? null,
       chronicle: []
     };
+    const choiceRepairPointOfViewName = isPointOfViewStoryProtocol(frozenStoryMemoryPolicySnapshot?.promptProtocol)
+      ? generationContext.authority.characterAuthority?.name : undefined;
     const inputs = await phase("orchestration_loading", async () => job.orchestration_inputs);
     let orchestration = job.orchestration_private || {};
     const savedReviewBudgetDiagnostic = orchestration.contextDiagnostic?.operation === "story_continuity_review"
@@ -2868,7 +2881,7 @@ async function executeLoadedGeneration(
               } : provider,
               manifest, producingRequestHash: manifest.producingRequestHash,
               promptSnapshot: frozenPromptEnvelope, reviewMode: frozenStoryMemoryPolicySnapshot.policy.continuityReview as "observe" | "enforce",
-              direction: safeAction, candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
+              direction: storyDirection(generationContext.authority, safeAction), candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
               ...(reviewerSerializationRoute ? {
                 bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).request,
@@ -2916,7 +2929,7 @@ async function executeLoadedGeneration(
             } : provider,
             manifest, producingRequestHash: manifest.producingRequestHash,
             promptSnapshot: frozenPromptEnvelope, reviewMode: frozenStoryMemoryPolicySnapshot.policy.continuityReview as "observe" | "enforce",
-            direction: safeAction, candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
+            direction: storyDirection(generationContext.authority, safeAction), candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerSerializationRoute ? {
               bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).request,
@@ -3121,7 +3134,7 @@ async function executeLoadedGeneration(
             storyOnlyChoiceRepairSystemPrompt ?? "",
             savedChoiceRepair.base, savedChoiceRepair.repairResponseFormat,
             frozenContractForOperation(job, "story_choice_repair"),
-            deriveCampaignTextExecutionPlan(job, storyOnlyChoiceRepairSystemPrompt ?? "")))
+            deriveCampaignTextExecutionPlan(job, storyOnlyChoiceRepairSystemPrompt ?? ""), choiceRepairPointOfViewName))
             !== stableStringify({ body: savedChoiceRepair.repairRequestBody, payloadHash: savedChoiceRepair.repairRequestPayloadHash })
           || (job.orchestration_private?.frozenResponseContracts !== undefined
             && (savedChoiceRepair.repairResponseContract === undefined
@@ -3185,6 +3198,12 @@ async function executeLoadedGeneration(
       }
       return streamingIllustrationTextExecutionSnapshot;
     };
+    let visualReference: Promise<string> | undefined;
+    /** Streamed pictures show the character this job froze, because no turn exists yet. */
+    const streamingVisualReference = () => visualReference ??= frozenPointOfView?.characterId
+      ? withTransaction(pool, (client) => readTurnVisualReference(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id },
+        { characterId: frozenPointOfView.characterId, throughTurn: job.expected_turn_number - 1 }))
+      : Promise.resolve(characterVisualReference(inputs.characterProfile, inputs.characterSnapshot));
     let singleSectionDetected = false;
     let lastPartialUpdate = 0;
     let lastPartialContent = "";
@@ -3248,7 +3267,7 @@ async function executeLoadedGeneration(
             provisionalSetId = await collaborators.illustration.createProvisionalSet(
               pool,
               { ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id },
-              { visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot) }
+              { visualReference: await streamingVisualReference() }
             );
             if (!provisionalSetId) {
               throw Object.assign(new Error(
@@ -3277,7 +3296,7 @@ async function executeLoadedGeneration(
             {
               segment,
               config: illustrationConfig,
-              visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot),
+              visualReference: await streamingVisualReference(),
               ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
             }
           );
@@ -3295,7 +3314,7 @@ async function executeLoadedGeneration(
             provisionalSetId = await collaborators.illustration.createProvisionalSet(
               pool,
               { ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id },
-              { visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot) }
+              { visualReference: await streamingVisualReference() }
             );
             if (!provisionalSetId) {
               throw Object.assign(new Error(
@@ -3332,7 +3351,7 @@ async function executeLoadedGeneration(
                 text: narration
               },
               config: illustrationConfig,
-              visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot),
+              visualReference: await streamingVisualReference(),
               ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
             }
           );
@@ -3689,11 +3708,11 @@ async function executeLoadedGeneration(
           const choiceRepairSystemPrompt = storyOnlyChoiceRepairSystemPrompt!;
           const repairRequest = bindCampaignResponseContract(job, "story_choice_repair", {
             systemPrompt: choiceRepairSystemPrompt,
-            input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, choiceRepairSystemPrompt),
+            input: buildStoryOnlyChoiceRepairInput(choiceOnly.base, choiceRepairSystemPrompt, choiceRepairPointOfViewName),
             budgetOutput: { kind: "story_choice_repair" as const }
           }, choiceRepairPlan);
           const initialRepairRequest = choiceRepairPreparedRequest(provider, job, choiceRepairSystemPrompt, choiceOnly.base,
-            repairRequest.responseContract?.mode ?? "json_object", repairRequest.responseContract, choiceRepairPlan);
+            repairRequest.responseContract?.mode ?? "json_object", repairRequest.responseContract, choiceRepairPlan, choiceRepairPointOfViewName);
           const repairResponseContract = choiceRepairResponseContractIdentity(job);
           const pendingCheckpoint = existing?.status === "pending" ? existing : null;
           const originalPrepared = pendingCheckpoint
@@ -4726,7 +4745,7 @@ async function executeLoadedGeneration(
             requestTimeoutMs: reviewerRoute.routeBasis.requestTimeoutMs, configuration: {}
           } as GenerationTextProvider : provider;
           const prepared = prepareContinuityReview({ provider: reviewerProvider, manifest: finalManifest, producingRequestHash: binding.producingRequestHash,
-            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction, draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy),
+            promptSnapshot: frozenPromptEnvelope, reviewMode, direction: storyDirection(generationContext.authority, safeAction), draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy),
             effectiveContextWindowTokens: reviewerRoute?.effectiveContextWindowTokens ?? effectiveContextWindow,
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerRoute ? {
@@ -4800,7 +4819,7 @@ async function executeLoadedGeneration(
               requestTimeoutMs: fallbackRoute.routeBasis.requestTimeoutMs, configuration: {}
             } as GenerationTextProvider;
             const fallbackPrepared = prepareContinuityReview({ provider: fallbackProvider, manifest: finalManifest,
-              producingRequestHash: binding.producingRequestHash, promptSnapshot: frozenPromptEnvelope, reviewMode, direction: safeAction,
+              producingRequestHash: binding.producingRequestHash, promptSnapshot: frozenPromptEnvelope, reviewMode, direction: storyDirection(generationContext.authority, safeAction),
               draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy), effectiveContextWindowTokens: fallbackRoute.effectiveContextWindowTokens,
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
               bindRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).request,
@@ -4930,7 +4949,7 @@ async function executeLoadedGeneration(
             let preparedRepair;
             try {
               preparedRepair = prepareContinuityRepair({ provider, manifest: finalManifest, promptSnapshot: frozenPromptEnvelope,
-                direction: safeAction, rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, trackersInactive: storytellerTrackersInactive(generationPolicy), findings: checkpoint.result.findings,
+                direction: storyDirection(generationContext.authority, safeAction), rejectedDraft: committedStory, originalMain: orchestration.validatedMainDraft?.story ?? parsed.story, scope: repairScope, trackersInactive: storytellerTrackersInactive(generationPolicy), findings: checkpoint.result.findings,
                 effectiveContextWindowTokens: effectiveContextWindow,
                 encodingContract: storyOutputEncodingContract(frozenStorySchemaVersion(job)),
                 writerSystemPrompt: composedWriterSystemPrompt,

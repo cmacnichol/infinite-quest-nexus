@@ -65,6 +65,18 @@ Detail returns observations, current overrides, identity-event evidence, automat
 | 422 `cast_protagonist_read_only` | Use the existing protagonist editor; carries `editorDestination` |
 | 503 `cast_editing_disabled` | Operator gate is off |
 
+Submitting a turn can also be refused because of the chosen Point-of-View Character. These come from the generation routes, not the cast routes. All are HTTP 422, and no job is created:
+
+| Code | Meaning | What the player should do |
+| --- | --- | --- |
+| `pov_not_in_cast` | The id is not a character of this campaign | Choose another character |
+| `pov_not_eligible` | The character is not marked as a Point-of-View Candidate | Turn it on in their profile, or choose someone else |
+| `pov_character_unavailable` | The character was removed or merged. For a replacement, also when they did not exist at the turn before it | Choose another character. To replace such a turn, rewind first |
+| `pov_game_mode` | The campaign is in Game mode, where only the Starting Character leads | Continue as the Starting Character |
+| `pov_context_unavailable` | Story Memory or character context is off for the campaign or the installation | Turn them on, or continue as the Starting Character |
+
+`pov_character_unavailable` is also the error code of a job that was already accepted; see [point-of-view switching](#character-editor-redesign-point-of-view-switching).
+
 **Starting Character refusals.** Two codes cover a refused write to the Starting Character, both HTTP 422:
 
 - `cast_starting_character_fixed`, with no `editorDestination`, for actions the Starting Character can never take:
@@ -221,7 +233,7 @@ Phase 2 of the [character editor redesign](../superpowers/specs/2026-12-02-chara
 - Fixed export bug: before this release, a campaign holding an Automatic match on the Starting Character failed to export, because discovery publication wrote an attachment that validation refused. It now exports as cast archive v7 and re-imports to the same projection. Rolling back past this release to an older binary brings the failure back for every campaign with an Automatic match on the Starting Character, which live discovery keeps creating: that campaign's Campaign Archive export fails, and so does its owner's whole System Archive export.
 - The Starting Character is always a Point-of-View Candidate and its value is never stored, so a stored `set_point_of_view_eligible` for it is refused on import.
 
-**Held work after rollback.** This describes the Phase 2 to Phase 6 binaries ("this reader binary"). From Phase 7a on, `confident_v3` discovery runs and is not held. After a rollback from a binary that writes these shapes to this reader binary, this binary never runs work frozen by the newer binary, and never fails it or charges it an attempt:
+**Held work after rollback.** This describes the Phase 2 to Phase 6 binaries ("this reader binary"). From Phase 7a on, `confident_v3` discovery runs and is not held. From Phase 8a on, switched generation jobs run and are not held. After a rollback from a binary that writes these shapes to this reader binary, this binary never runs work frozen by the newer binary, and never fails it or charges it an attempt:
 
 - Cast discovery and history-scan jobs frozen with identity policy `confident_v3` (prompt `cast-discovery-prompt-v3`) stay `queued`. This binary does not claim them, and a later automatic job in the same campaign waits behind a held one so turns stay in order. Discovery itself refuses `confident_v3` with `cast_identity_policy_upgrade_required`. A held job runs once a binary that writes `confident_v3` is deployed again; to unblock the campaign sooner, cancel the scan.
 - A generation job parks as `recoverable` with error code `story_memory_policy_worker_incompatible` and the diagnostic `prompt_protocol_upgrade_required` when its frozen input has any of these:
@@ -390,6 +402,22 @@ Both settings save at once. In web-next the tracking control moved out of the **
 - The opt-in browser proof `NEXUS_CAST_BROWSER_PROOF=1` was removed. It drove editors that Phase 5 deleted. The Playwright journeys in `tests/e2e/character-matching.e2e.test.ts` and `tests/e2e/web-next-character-matching.e2e.test.ts` run against simulated API data, and the API paths are covered by `tests/integration/cast-review-answers.integration.test.ts`; see the [parity checklist](../review/2026-12-06-web-next-characters-parity.md).
 
 
+## Character editor redesign point-of-view switching
+
+Phase 8a lets another Cast member lead a turn in a Storyteller campaign. This is the server part; Phase 8b adds the selector. It adds no migration. See [ADR 0049](../architecture/0049-point-of-view-candidates-and-selection.md).
+
+**Who can lead.** `GET /api/v1/campaigns/:campaignId/cast/point-of-view` returns the candidates, the default for the next turn, and why switching is unavailable. It writes nothing. The default is the latest turn's character. `fallback` says when that character cannot be used and who they were. A submission without `pointOfViewCharacterId` uses the same default.
+
+**What a switched job freezes.** A switch is involved when the chosen character is not the Starting Character, or when an earlier accepted turn was led by somebody else. Only then does the job freeze `story-v20-point-of-view`, `current-continuity-v10` or `v11`, `generation-base-v5` and the chosen id. A worker holds a job that has only some of these as `generation_checkpoint_incompatible`. Retry reuses the frozen character. Replacing a turn keeps that turn's character, whatever the request says.
+
+**When the character disappears.** The worker checks the character when it claims the job and again when it commits. If they can no longer lead, the job becomes `recoverable` with `error_code = 'pov_character_unavailable'`, and `recovery_metadata.pointOfViewCode` holds the exact reason. No turn is added. Retry is refused: the player discards the job and sends the direction again. Cast edits are refused while a generation is active, so this is rare. Any other cast change during a generation still ends as `stale_campaign`.
+
+**What is recorded.** The commit writes the character to `turns.pov_character_id`. It fills earlier nulls with the Starting Character's id, never with the chosen one. Recorded ids are not rewritten: turn reads follow a merge, and undoing the merge shows the original again. Campaign Archives, branches and transfers carry each turn's character.
+
+**Illustrations** show the character who led the turn as they looked in it, or their current appearance when that turn has none. They never fall back to the Starting Character's appearance for a turn led by somebody else.
+
+**Rollback boundary.** See [Point-of-view switching rollback boundary](deployment.md#character-editor-redesign-point-of-view-switching-rollback-boundary).
+
 ## Character tracking R1b writers
 
 Release R1b of [character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) is the first release to write the Starting Character shapes that R0 only read. It adds no new persisted shape: every value below is one the R0 readers already accept. See [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).
@@ -397,7 +425,7 @@ Release R1b of [character tracking](../superpowers/specs/2026-11-30-character-tr
 **What R1b writes:**
 
 - **Starting Character row.** Migration `0144_starting_character_cast_rows` gives every campaign its cast state and its Starting Character (protagonist-origin) cast row, and fills every null `turns.pov_character_id` with that row's id. It is idempotent. Campaign creation now creates the row too (`ensureStartingCharacterCastRow`), so no campaign lacks one.
-- **Turn Point-of-View id.** The generation commit writes `turns.pov_character_id`, always the Starting Character until switching exists. It also fills any earlier null in the same campaign, so turns accepted by an R0 node after a binary rollback are repaired by the next accepted turn.
+- **Turn Point-of-View id.** The generation commit writes `turns.pov_character_id`, always the Starting Character until Phase 8a (see [point-of-view switching](#character-editor-redesign-point-of-view-switching)). It also fills any earlier null in the same campaign, so turns accepted by an R0 node after a binary rollback are repaired by the next accepted turn.
 - **Profile Edit Proposals.** A lasting story change for the Starting Character, or for a Starting Cast Character, is no longer dropped or recorded as an Observation. It is held for review as a candidate row whose `reason`, and whose `resolution_receipt.pendingObservations` entry `reason`, are both `profile_edit_proposal`. Discovery publication and identity review (attaching a candidate to one of these characters, or seeding a Starting Cast Character from it) both create it, and record only the other observations. Its receipt is anchored at its source turn, so rewinding to that turn keeps it a proposal. A value equal to the current authored value, which for the Starting Character is the inherited snapshot profile until it is first edited, is not proposed. The review shows that authored value as **Current**, and names the profile field **Apply** replaces when it differs from the cast field. The lasting fields of the Starting Character are every cast field except the situation fields (location, condition, clothing, goals and status). The lasting fields of a Starting Cast Character are those where `isSeededFixedCandidateHidden` is true for its campaign profile. `appearance.description` maps to the authored path `appearance.otherVisualDetails`; every other field maps to the authored path of the same name.
   - **Apply to profile** is the existing review decision `confirm`. For the Starting Character it saves through `writeStartingCharacterProfile` with edit source `manual`; for a Starting Cast Character it saves through the `edit_authored_profile` command. `accept` is refused for a proposal. Applying a Starting Character proposal also fences on the campaign profile revision the review listed it at (`profileRevision` in the review detail, sent back as `expectedProfileRevision`), so a profile edit made elsewhere after the proposal was shown is never silently overwritten: the stale Apply fails with `cast_revision_conflict` and the proposal stays pending. A Starting Cast proposal is already fenced by its character revision.
   - **Dismiss** is the existing `dismiss`. It leaves the profile unchanged and suppresses the same proposal on repeat publication.

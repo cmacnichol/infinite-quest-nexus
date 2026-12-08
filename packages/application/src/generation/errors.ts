@@ -1,4 +1,4 @@
-import type { GenerationJobStatus } from "@infinite-quest/contracts";
+import type { GenerationJobStatus, PointOfViewErrorCode } from "@infinite-quest/contracts";
 
 export type GenerationApplicationErrorKind =
   | "not_found"
@@ -34,7 +34,8 @@ export type GenerationApplicationErrorReason =
   | "review_decision_required"
   | "retry_source_state"
   | "cancel_source_state"
-  | "discard_source_state";
+  | "discard_source_state"
+  | PointOfViewErrorCode;
 
 export type PendingGeneration = Readonly<{
   id: string;

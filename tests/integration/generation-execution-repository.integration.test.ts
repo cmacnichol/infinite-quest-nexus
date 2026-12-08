@@ -969,10 +969,10 @@ integration("PostgreSQL generation execution repository", () => {
     expect(row.error_code).not.toBe("generation_checkpoint_incompatible");
   });
 
-  it("parks a job frozen by a newer binary as recoverable without a provider call", async () => {
+  it("parks a job with an incomplete point of view as recoverable without a provider call", async () => {
     const imported = await campaign();
     const queued = await queueEnrolledPolicy(imported.campaignId, "Look through the newer lens.", "r2");
-    // Fixture data only: no writer in this binary freezes a V5 base or a point of view.
+    // Corrupt data: submission freezes a V5 base only together with the point-of-view protocol.
     const stored = (await pool.query<{ generation_base_identity: Record<string, unknown>; context_options: Record<string, unknown> }>(
       "SELECT generation_base_identity, context_options FROM generation_jobs WHERE id=$1", [queued.id])).rows[0]!;
     const characterId = crypto.randomUUID();
@@ -985,19 +985,17 @@ integration("PostgreSQL generation execution repository", () => {
     const frozenInput = (await pool.query(`SELECT ${inputColumns} FROM generation_jobs WHERE id=$1`, [queued.id])).rows[0];
 
     const repository = createPostgresGenerationExecutionRepository(pool);
-    const claim = await repository.claimNext({ workerId: "newer-binary-worker", leaseSeconds: 30 });
+    const claim = await repository.claimNext({ workerId: "partial-point-of-view-worker", leaseSeconds: 30 });
     expect(claim?.jobId).toBe(queued.id);
     const collaborators = new Proxy({}, { get(_target, property) {
-      throw new Error(`A newer binary's job reached collaborator ${String(property)}.`);
+      throw new Error(`An incomplete job reached collaborator ${String(property)}.`);
     } });
     await expect(createGenerationExecutor({ pool, repository, collaborators: collaborators as never })
-      .execute({ claim: claim!, workerId: "newer-binary-worker", leaseSeconds: 30 })).resolves.toBe(false);
+      .execute({ claim: claim!, workerId: "partial-point-of-view-worker", leaseSeconds: 30 })).resolves.toBe(false);
 
     const row = (await pool.query("SELECT status, error_code, error_message, recovery_metadata, lease_owner, provider_response_id FROM generation_jobs WHERE id=$1", [queued.id])).rows[0];
-    expect(row).toMatchObject({ status: "recoverable", error_code: "story_memory_policy_worker_incompatible",
-      lease_owner: null, provider_response_id: null,
-      recovery_metadata: expect.objectContaining({ reason: "story_memory_policy_worker_incompatible",
-        diagnostic: { code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue" } }) });
+    expect(row).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible",
+      lease_owner: null, provider_response_id: null, recovery_metadata: expect.objectContaining({ reason: "generation_base_identity_policy_invalid" }) });
     expect((await pool.query(`SELECT ${inputColumns} FROM generation_jobs WHERE id=$1`, [queued.id])).rows[0]).toEqual(frozenInput);
     // Not runnable here: Retry is refused; the player discards and submits the turn again.
     await expect(commands().retry({ ownerUserId, jobId: queued.id })).rejects.toMatchObject({ kind: "conflict", details: { reason: "retry_protocol_incompatible" } });

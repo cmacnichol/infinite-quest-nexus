@@ -22,13 +22,14 @@ export async function recordAcceptedTurnCastMentions(client: DatabaseClient, sco
   await client.query("SAVEPOINT cast_lexical_mentions");
   try {
     const state = (await client.query("SELECT timeline_revision FROM campaign_cast_state WHERE campaign_id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
-    const row = (await client.query(`SELECT turn_number,correction_revision,effective_narration FROM effective_turn_narrations
-      WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3`, [turnId, scope.campaignId, scope.ownerUserId])).rows[0];
+    const row = (await client.query(`SELECT effective.turn_number,effective.correction_revision,effective.effective_narration,turn_row.pov_character_id
+       FROM effective_turn_narrations effective JOIN turns turn_row ON turn_row.id=effective.turn_id
+      WHERE effective.turn_id=$1 AND effective.campaign_id=$2 AND effective.owner_user_id=$3`, [turnId, scope.campaignId, scope.ownerUserId])).rows[0];
     if (state && row) {
       const cast = await rebuildCastWithClient(client, scope);
       const source = buildCastDiscoverySource({ scope, turnId, turnNumber: row.turn_number, narrationRevision: row.correction_revision,
         timelineRevision: state.timeline_revision, narration: row.effective_narration });
-      const mentions = findCastMentions(source, cast.characters);
+      const mentions = findCastMentions(source, cast.characters, row.pov_character_id);
       for (let offset = 0; offset < mentions.length; offset += 100) {
         await applyCastBatchWithClient(client, scope, { boundary: cast.boundary,
           idempotencyKey: `lexical:${turnId}:${source.narrationRevision}:${source.timelineRevision}:${offset}`,

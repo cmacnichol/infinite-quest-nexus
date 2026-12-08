@@ -817,6 +817,16 @@ describe("durable cast discovery", () => {
     expect((await pool.query("SELECT reason FROM campaign_cast_discovery_candidates WHERE campaign_id=$1", [f.scope.campaignId])).rows)
       .toEqual([{ reason: "identity_not_supported" }]);
   });
+  it("publishes a second-person Observation for a Supporting Character who led the source turn", async () => {
+    const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true }), current = await editor.current(f.scope);
+    const tomas = (await editor.create(f.scope, { expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: "tomas-leads", name: "Tomas", aliases: [], profile: {} })).character;
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE id=$1", [f.turnIds[0], tomas.id]);
+    const quote = "You stand at the garden.";
+    await publishLastingChange(f, tomas.id, "Tomas", quote, [{ field: "state.location", value: "the garden", quote }], { identityPolicy: "strict" });
+    expect((await editor.detail(f.scope, tomas.id)).observations).toEqual([expect.objectContaining({ field: "state.location", value: "the garden" })]);
+    const protagonist = (await editor.current(f.scope)).characters.find(person => person.origin.kind === "protagonist")!;
+    expect((await editor.detail(f.scope, protagonist.id)).observations).toEqual([]);
+  });
   it("routes a second-person lasting detail to a Profile Edit Proposal", async () => {
     const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const authored = { name: "Mara", profile: characterProfileSchema.parse({ story: { background: "Raised on a farm" } }) };

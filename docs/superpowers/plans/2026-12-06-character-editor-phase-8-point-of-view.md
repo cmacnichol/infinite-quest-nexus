@@ -427,16 +427,16 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 
 > The Point-of-View Character is the person in `selectedCharacterAuthority`. Second person ("you") addresses only them. Write every other character in the third person, including the character the campaign started with. `pointOfViewHistory` lists who led which turns. When it is present, "you" in a turn's narration, and "I", "me" or "my" in that turn's player direction, mean the character who led that turn. Words inside quoted dialogue belong to the speaker. The turn number is `turnNumber` in recent turns, facts and the ledger, and `ordinal` in `chronicle` records. `currentScene` and `currentContinuity` have no turn number: in them, "you" means `latestTurnCharacter`. The exception is `canonicalFacts` inside `currentContinuity`: a "you" there may be any earlier leader, so do not assume who it is. Never carry one character's memories, knowledge, injuries or possessions over to another. Write `continuity_summary`, `canonical_facts`, `open_threads` and `scratchpad` with character names, never "you". When a line says the point of view changes, move the scene to that character, starting from their last known situation, and do not explain the change.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `accepts an optional point of view id and keeps the request hash without one`: parse the same body with and without the field. The hash of the body without it equals a literal hash recorded from `main`.
   - `v10 and v11 use yielding state edits; v6 and v7 do not`.
   - `the v20 contract contains the v19 contract, the second-person rule, the first-person rule, the turn-number fields, the undated blocks and the exception for undated facts`.
   - `every context protocol newer than v7 goes through usesYieldingStateEdits`: a table over all exported protocol constants. `castContextNotice` for v10 equals the v8 text, and for v11 the v9 text.
   - `maps each point of view code to 422 with that code`.
-- [ ] **Step 2: Run them.** `pnpm vitest run tests/unit/generation-point-of-view-readers.test.ts tests/unit/campaign-cast-generation-protocol.test.ts tests/unit/generation-application-adapter.test.ts`. Expect failures for the missing exports.
-- [ ] **Step 3: Implement.** Search for `CAST_V3_STORY_MEMORY`, `HISTORY_V3_STORY_MEMORY` and `CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION`. Replace every comparison with a helper. Leave constants used as values alone.
-- [ ] **Step 4: Run the tests and `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(contracts): add point-of-view request field, codes and v20 contract`
+- [x] **Step 2: Run them.** `pnpm vitest run tests/unit/generation-point-of-view-readers.test.ts tests/unit/campaign-cast-generation-protocol.test.ts tests/unit/generation-application-adapter.test.ts`. Expect failures for the missing exports.
+- [x] **Step 3: Implement.** Search for `CAST_V3_STORY_MEMORY`, `HISTORY_V3_STORY_MEMORY` and `CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION`. Replace every comparison with a helper. Leave constants used as values alone.
+- [x] **Step 4: Run the tests and `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(contracts): add point-of-view request field, codes and v20 contract`
 
 ### Task 2: Who a turn belongs to
 
@@ -472,11 +472,13 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - `readLedTurnIds` filters by owner and campaign, and never returns a turn after `throughTurn`.
 - Names go through `projectCastFictionText`. An empty result becomes `Unnamed character`.
 
-- [ ] **Step 1: Write the failing integration tests** with a small campaign fixture in the same file: `defaults to the latest accepted turn's character`; `a null id is the Starting Character`; `follows a merge when the target is eligible, otherwise the Starting Character`; `an unticked character falls back and reports the name`; `refuses another campaign's character id and another owner's`; `refuses removed, merged, unticked, Game mode and missing context with their codes`; `the Starting Character passes every check, in Game mode and without context`; `a dead or departed candidate is accepted`; `a replacement after a merge made at turn N uses the target's profile at N-1`; `a replacement whose merge target first appeared in turn N is refused`; `history runs survive a merge and Undo merge and end at the rewound turn`; `a branch keeps its runs`; `led turns follow a merge, read null as the Starting Character, and stop at the cutoff`; `led turns of another campaign or owner are never returned`.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.** One ordered query over `turns(turn_number, pov_character_id)`, folded in memory. One cast snapshot per call.
-- [ ] **Step 4: Run the file, then `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(database): decide and check the point-of-view character in one place`
+- [x] **Step 1: Write the failing integration tests** with a small campaign fixture in the same file: `defaults to the latest accepted turn's character`; `a null id is the Starting Character`; `follows a merge when the target is eligible, otherwise the Starting Character`; `an unticked character falls back and reports the name`; `refuses another campaign's character id and another owner's`; `refuses removed, merged, unticked, Game mode and missing context with their codes`; `the Starting Character passes every check, in Game mode and without context`; `a dead or departed candidate is accepted`; `a replacement after a merge made at turn N uses the target's profile at N-1`; `a replacement whose merge target first appeared in turn N is refused`; `history runs survive a merge and Undo merge and end at the rewound turn`; `a branch keeps its runs`; `led turns follow a merge, read null as the Starting Character, and stop at the cutoff`; `led turns of another campaign or owner are never returned`.
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.** One ordered query over `turns(turn_number, pov_character_id)`, folded in memory. One cast snapshot per call.
+- [x] **Step 4: Run the file, then `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(database): decide and check the point-of-view character in one place`
+
+**As built:** `assertPointOfViewCharacter` takes two more inputs than planned. `baseTurnNumber` is for a replacement, where the character must exist at the turn before the one replaced. `skipEligibility` is for a replacement's check at commit.
 
 ### Task 3: Freeze the new identities
 
@@ -501,14 +503,16 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - With `pointOfViewSwitched`, a policy that would be v8 or v9 with v19 becomes v10 or v11 with v20. Any other policy stays as it is. The submission check has already refused a switch in that case.
 - V5 is V4 plus the two point-of-view fields. Cast capture, the recent window and `characterProfileRevision` work as in V4. Add `hasCapturedCast(identity)` for "V4 or V5", and use it for every V4-only check: `assertGenerationBaseIdentityRecentWindowCompatibility`, the second check in the same file, and both planner sites.
 - The projection starts from `campaignProfile` when the character has one, otherwise from the folded `profile`. Accepted State Edits and Observations on stable fields win over the authored value, as the character page shows. Situation fields are left out, because the situation block carries them. Mechanics are never copied, because they live outside `characterProfileSchema`.
+- **Changed while building:** an authored goal stays in the projection. The situation block carries only goals with story evidence or a user edit, so an authored goal would otherwise be lost. The planner already drops it when the block has a newer goal.
+- **Done before Task 2,** because its tests need no database. The V5 capture itself has no test yet: Task 4's `freezes v20, V5 and the id for a switch` covers it.
 - The fingerprint hashes the projected authority, not the cast revision.
 - When the Point-of-View Character is the Starting Character (switching back), the authority comes from today's campaign profile path and `source` keeps its value.
 
-- [ ] **Step 1: Write the failing tests:** `a campaign that never switched resolves the v19 policy byte for byte`; `a switch resolves v10 with v20, or v11 with history coverage`; `pointOfViewProfileFingerprint changes with the chosen character's profile and not with another character's` (the whole identity also changes, because `castFingerprint` covers the full cast); `V5 is accepted with an eleven-turn window`; `V4 and V3 parse and match as before`; `projects an unseeded character from its folded profile`; `drops mechanics language and situation fields from the projection`; `a thin character yields a name and an empty profile`.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the three files plus `tests/unit/campaign-cast-context.test.ts`, then `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(generation): freeze the point-of-view character in the job identity`
+- [x] **Step 1: Write the failing tests:** `a campaign that never switched resolves the v19 policy byte for byte`; `a switch resolves v10 with v20, or v11 with history coverage`; `pointOfViewProfileFingerprint changes with the chosen character's profile and not with another character's` (the whole identity also changes, because `castFingerprint` covers the full cast); `V5 is accepted with an eleven-turn window`; `V4 and V3 parse and match as before`; `projects an unseeded character from its folded profile`; `drops mechanics language and situation fields from the projection`; `a thin character yields a name and an empty profile`.
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the three files plus `tests/unit/campaign-cast-context.test.ts`, then `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(generation): freeze the point-of-view character in the job identity`
 
 ### Task 4: Submission and replacement
 
@@ -533,11 +537,13 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
   5. Resolve the response policy, the authority and the prompt snapshot from that final policy, then insert.
 - Only provider and route preparation runs before the lock. It does not depend on the choice, so it does not change.
 
-- [ ] **Step 1: Write the failing integration tests:** `stores today's job for a campaign that never switched`, which compares the whole `context_options`, `generation_base_identity` and `prompt_snapshot` with a fixture recorded from `main`; `freezes v20, V5 and the id for a switch`; `switching back freezes v20 with the Starting Character's id`; `an omitted id uses the default`; `a replacement uses the replaced turn's id and ignores the request's`; `a replacement of a turn whose character was removed is refused`; `a repeated idempotency key returns the first job after an untick`; one test per refusal code through the HTTP route.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the file, `tests/integration/generation-repository.integration.test.ts` and `tests/integration/story-only-generation.integration.test.ts`.**
-- [ ] **Step 5: Commit.** `feat(generation): accept and freeze the chosen point-of-view character`
+- [x] **Step 1: Write the failing integration tests:** `stores today's job for a campaign that never switched`, which compares the whole `context_options`, `generation_base_identity` and `prompt_snapshot` with a fixture recorded from `main`; `freezes v20, V5 and the id for a switch`; `switching back freezes v20 with the Starting Character's id`; `an omitted id uses the default`; `a replacement uses the replaced turn's id and ignores the request's`; `a replacement of a turn whose character was removed is refused`; `a repeated idempotency key returns the first job after an untick`; one test per refusal code through the HTTP route.
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the file, `tests/integration/generation-repository.integration.test.ts` and `tests/integration/story-only-generation.integration.test.ts`.**
+- [x] **Step 5: Commit.** `feat(generation): accept and freeze the chosen point-of-view character`
+
+**As built:** both enqueue paths call `resolveJobPointOfView` in `point-of-view-repository.ts`. It returns the id to freeze, or null for the job as it was before. An unswitched campaign gets its answer without projecting the cast, and a submission never creates cast rows for it.
 
 ### Task 5: The prompt
 
@@ -563,16 +569,18 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - **Choice repair** gets the whole contract, but its input has only the narration, summary, facts and threads (`buildStoryOnlyChoiceRepairInput` in `packages/story-engine/src/story-only-prompt.ts`). Under v20, add `point_of_view_character` with the chosen name to that input, so the rule about "you" has a person to refer to. Earlier protocols keep their bytes.
 - **Other model calls need no change.** Scene and event coverage read only the direction or event and the narration. Event triggers, event extension and RPG assessment use the planned context, so they follow the authority. They run only in Game mode.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Planner: `puts the chosen character in protected authority and nobody else`; `keeps the v19 request byte-identical`, against a recorded request; `adds the switch line only when the character changed`; `sends history after a switch back, directly after the situation block`; `names the character that the latest scene and continuity address`, for a switch and for a switch back; `a shortened chronicle excerpt still carries its turn number in ordinal`; `keeps the situation and history when the cast budget is zero`; `sends no stats, triggers, trackers or mechanics for a chosen world character that has them`; `the manifest covers the new blocks`.
   - Cast context: `ranks the Starting Character by reference, pin and recency under v10`; `never ranks it under v8`; `the Starting Character's authored fields do not change the order or budget of the others`; `the viewpoint is never also a cast record`; `the previous leader keeps a cast record after a switch and after a switch back, with discovery off`.
   - Choice repair: `names the chosen character under v20 and keeps the v19 input byte-identical`.
   - Mentions: `records the Starting Character in a turn led by someone else`.
   - Integration: one full switched turn against the synthetic provider in `tests/helpers/story-only-synthetic-provider.ts`, checking the request body.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.** Gate each change on the frozen protocol, never on campaign state.
-- [ ] **Step 4: Run the files, plus `tests/unit/generation-context-history-coverage-baseline.test.ts` and `tests/integration/campaign-cast-v2-context.integration.test.ts`.**
-- [ ] **Step 5: Commit.** `feat(generation): write the story from the point-of-view character`
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.** Gate each change on the frozen protocol, never on campaign state.
+- [x] **Step 4: Run the files, plus `tests/unit/generation-context-history-coverage-baseline.test.ts` and `tests/integration/campaign-cast-v2-context.integration.test.ts`.**
+- [x] **Step 5: Commit.** `feat(generation): write the story from the point-of-view character`
+
+**As built:** `readPointOfViewContext` returns the history, the switch and the last three leaders. `storyDirection` in `generation-context-planner.ts` adds the switch line for the writer, the reviewer and the repair. The integration tests plan the request of a frozen job and compare the v19 one with a recording from `main`. The full switched turn through the executor is tested in Task 6, because the worker still holds v20 jobs here.
 
 ### Task 5a: Find the turns a character led
 
@@ -606,7 +614,7 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
   - Send `entity.id` **and** `equivalentIds` to `loadEntityRankFamily`, and compare both in `chunkQueryPlanInput`. With only the new id, no stored chunk that names Alden would match, which is worse than today.
 - **Their name is no longer dropped.** `cutoffSafeEntityCatalog` removes a `character` entry that no loaded memory names. `campaign` entries are exempt, so the new entry survives.
 
-- [ ] **Step 1: Write the failing tests.** Each runs `loadPostgresChronicleGenerationCandidates`, with the chunk index and on the legacy path. After Part 8.0, keyword search alone finds an easy passage, so a small fixture would prove nothing. Use many passages that share the direction's common words and a tight budget, and check the led passage's entity contribution and rank as well as the result.
+- [x] **Step 1: Write the failing tests.** Each runs `loadPostgresChronicleGenerationCandidates`, with the chunk index and on the legacy path. After Part 8.0, keyword search alone finds an easy passage, so a small fixture would prove nothing. Use many passages that share the direction's common words and a tight budget, and check the led passage's entity contribution and rank as well as the result.
   - `finds a led turn on the first turn after a switch`: every accepted turn was led by Alden, and the chosen character is Mara.
   - `finds a turn by the character who led it when the text never names them`
   - `more than 16 passages that name the character do not push out the led one`
@@ -617,10 +625,12 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
   - `does not match a led turn after the cutoff or from another campaign`
   - `a v10 job whose only leader is also the chosen character returns the same candidates as a v8 job`: the direction names the Starting Character.
   - `a v19 job issues the same retrieval queries as before`: compare SQL text and parameters with a recording from `main`.
-- [ ] **Step 2: Run them.** The isolation case and the last two must pass from the start, because they guard behaviour that must not change. The others must fail. If one passes, its fixture is too easy.
-- [ ] **Step 3: Implement.** Keep the query forms listed under [Repair review focus](#repair-review-focus). Compare the query time at 2,000 turns before and after.
-- [ ] **Step 4: Run the files, plus** `chronicle-generation-recall`, `chronicle-chunk-retrieval` and `campaign-cast-v2-context` integration tests, and `pnpm check`. Turn the rule off once by hand, and confirm that the first test fails again.
-- [ ] **Step 5: Commit.** `feat(chronicle): find turns by the character who led them`
+- [x] **Step 2: Run them.** The isolation case and the last two must pass from the start, because they guard behaviour that must not change. The others must fail. If one passes, its fixture is too easy.
+- [x] **Step 3: Implement.** Keep the query forms listed under [Repair review focus](#repair-review-focus). Compare the query time at 2,000 turns before and after.
+- [x] **Step 4: Run the files, plus** `chronicle-generation-recall`, `chronicle-chunk-retrieval` and `campaign-cast-v2-context` integration tests, and `pnpm check`. Turn the rule off once by hand, and confirm that the first test fails again.
+- [x] **Step 5: Commit.** `feat(chronicle): find turns by the character who led them`
+
+**As built:** retrieval gets `pointOfViewCharacterId` alone, because the captured cast already holds the Starting Character. `readTurnLeaders` replaces `readLedTurnIds`. It reads the leaders once and answers both questions: did anybody else lead, and which turns did these characters lead. On `main`'s code 9 of the 15 cases fail and the guards pass. At 2,000 turns the rule adds about 20 ms to a 190 ms search.
 
 ### Task 6: Run and commit
 
@@ -636,11 +646,13 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - **The entity catalog for stored turn metadata does not change.** Chronicle rebuilds use one campaign-level catalog in which the Starting Character is the `character:` entry. If the commit followed the viewpoint, the same person would get different ids in different turns. Only the prompt's own catalog follows the viewpoint. In that catalog, the chosen character appears once, or its name becomes ambiguous and is dropped.
 - Discovery reads the turn's recorded id already. Add a test, not a change.
 
-- [ ] **Step 1: Write the failing tests.** The API refuses cast edits during a generation, so the race tests append the journal event directly, through `applyCastBatchWithClient` or the repository's test seam. Tests: `the untick, remove and merge routes answer cast_generation_active while a job is unfinished`; `writes the chosen id on the new turn and the Starting Character's on older null turns`; `an untick, a removal and a merge event between claim and commit each leave the job recoverable with the specific diagnostic and no new turn`; the same three cases between enqueue and claim; `another cast event still reports a stale campaign`; `a Chronicle rebuild gives a switched turn the same entities as its commit`; `discarding the job and submitting the same direction succeeds`; `a mismatched job is held`; `a V4 job queued before the upgrade commits unchanged`; `discovery resolves "you" to the chosen character`; `a rejected generation leaves turns, facts and cast unchanged`.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the file, `tests/integration/generation-execution-repository.integration.test.ts` and `tests/integration/generation-review.integration.test.ts`.**
-- [ ] **Step 5: Commit.** `feat(generation): run switched turns and record who led them`
+- [x] **Step 1: Write the failing tests.** The API refuses cast edits during a generation, so the race tests append the journal event directly, through `applyCastBatchWithClient` or the repository's test seam. Tests: `the untick, remove and merge routes answer cast_generation_active while a job is unfinished`; `writes the chosen id on the new turn and the Starting Character's on older null turns`; `an untick, a removal and a merge event between claim and commit each leave the job recoverable with the specific diagnostic and no new turn`; the same three cases between enqueue and claim; `another cast event still reports a stale campaign`; `a Chronicle rebuild gives a switched turn the same entities as its commit`; `discarding the job and submitting the same direction succeeds`; `a mismatched job is held`; `a V4 job queued before the upgrade commits unchanged`; `discovery resolves "you" to the chosen character`; `a rejected generation leaves turns, facts and cast unchanged`.
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the file, `tests/integration/generation-execution-repository.integration.test.ts` and `tests/integration/generation-review.integration.test.ts`.**
+- [x] **Step 5: Commit.** `feat(generation): run switched turns and record who led them`
+
+**As built:** The new `assertGenerationPointOfViewMarkers` refuses a job that froze only part of a point of view, at claim, in the executor and at commit. Retry is refused for `pov_character_unavailable`, because the cast change behind it also changed the frozen base. Another cast change during a generation still ends as `stale_campaign`. The race tests hide the job while the normal cast route makes the edit.
 
 ### Task 7: Illustrations
 
@@ -659,10 +671,12 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - A failure to read the reference must not fail the story. Catch it at the existing illustration boundary, and use an empty reference.
 - This task changes only the existing single reference. Other recurring characters have their own plan (D-R28).
 
-- [ ] **Step 1: Write the failing tests:** `a switched turn uses the chosen character's appearance`; `an older turn keeps the Starting Character after a switch`; `a character without appearance sends no reference`; `an unswitched campaign sends the same prompt as before`; `a failed reference read still accepts the turn`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** Replace all the call sites that `rg "characterVisualReference\(" services` lists.
-- [ ] **Step 4: Run the files and `tests/integration/illustration-repository.integration.test.ts`.**
-- [ ] **Step 5: Commit.** `feat(illustrations): show the character who led the turn`
+- [x] **Step 1: Write the failing tests:** `a switched turn uses the chosen character's appearance`; `an older turn keeps the Starting Character after a switch`; `a character without appearance sends no reference`; `an unswitched campaign sends the same prompt as before`; `a failed reference read still accepts the turn`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** Replace all the call sites that `rg "characterVisualReference\(" services` lists.
+- [x] **Step 4: Run the files and `tests/integration/illustration-repository.integration.test.ts`.**
+- [x] **Step 5: Commit.** `feat(illustrations): show the character who led the turn`
+
+**As built:** A chosen character is shown as they looked in that turn. An appearance first written later is used when the turn has none. The brief sent to prompt refinement also fell back to the Starting Character when a saved reference was empty. It now reads the reference of the character who led the turn. A failed read is logged and gives an empty reference.
 
 ### Task 8: What the clients read
 
@@ -689,21 +703,25 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - Turn lists resolve merged ids from the campaign's merge events only. They do not project the whole cast for each read.
 - The response has no photo yet. Phase 10 adds it.
 
-- [ ] **Step 1: Write the failing tests:** `lists eligible characters with status, location and thinness`; `gives the reason when Story Memory, tracking or the installation stops it`; `Game mode lists only the Starting Character`; `another owner gets 404`; `turn lists resolve a merged id and restore it on Undo merge`; `older clients' turn responses still parse`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the files and `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(api): list point-of-view candidates and each turn's character`
+- [x] **Step 1: Write the failing tests:** `lists eligible characters with status, location and thinness`; `gives the reason when Story Memory, tracking or the installation stops it`; `Game mode lists only the Starting Character`; `another owner gets 404`; `turn lists resolve a merged id and restore it on Undo merge`; `older clients' turn responses still parse`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the files and `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(api): list point-of-view candidates and each turn's character`
+
+**As built:** The selector's ids are null for a campaign without cast rows, because the read creates none. A submission without an id then uses the Starting Character. Game mode gives no reason, because no setting makes a switch possible there. The client method is `pointOfView` in `campaign-cast-api.ts`, beside the other cast reads. The generation result also carries the turn's character. The situation section in the prompt preview now shows the character the next turn would use.
 
 ### Task 9: Server documentation and the 8a gate
 
 **Files:** `docs/runbooks/campaign-cast.md`, `docs/runbooks/deployment.md`, `docs/architecture/0049-point-of-view-candidates-and-selection.md` (status and shipped details), `docs/architecture/story-only-campaign-policy.md`
 
-- [ ] **Step 1: Write the rollback boundary.** Which build to roll back to; that held jobs do not run again on any build and must be discarded and sent again; how to count them (`context_options->'pointOfView'->>'characterId' IS NOT NULL` with a non-terminal status); the backup to take first.
-- [ ] **Step 2: Add the five codes to the API table,** with what the player should do for each.
-- [ ] **Step 3: Archive and branch check.** Run `tests/integration/campaign-cast-portability.integration.test.ts`, `tests/integration/campaign-archive.integration.test.ts` and `tests/integration/system-archive.integration.test.ts`. Add one case to the first: a switched campaign keeps each turn's character through export, import and branch.
-- [ ] **Step 4: Full gate.** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`, `pnpm --dir docs build`. Run the existing browser file `failed-turn-prompt-retention`, and `pnpm test:e2e:story-only` if it exists. Add the leader rule to ADR 0028 and to `docs/concepts/chronicle-memory.md`.
-- [ ] **Step 5: Commit.** `docs: record the point-of-view rollback boundary`. Request a review of the 8a branch against the Review Focus list, then ask the user before pushing.
+- [x] **Step 1: Write the rollback boundary.** Which build to roll back to; that held jobs do not run again on any build and must be discarded and sent again; how to count them (`context_options->'pointOfView'->>'characterId' IS NOT NULL` with a non-terminal status); the backup to take first.
+- [x] **Step 2: Add the five codes to the API table,** with what the player should do for each.
+- [x] **Step 3: Archive and branch check.** Run `tests/integration/campaign-cast-portability.integration.test.ts`, `tests/integration/campaign-archive.integration.test.ts` and `tests/integration/system-archive.integration.test.ts`. Add one case to the first: a switched campaign keeps each turn's character through export, import and branch.
+- [x] **Step 4: Full gate.** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`, `pnpm --dir docs build`. Run the existing browser file `failed-turn-prompt-retention`, and `pnpm test:e2e:story-only` if it exists. Add the leader rule to ADR 0028 and to `docs/concepts/chronicle-memory.md`.
+- [x] **Step 5: Commit.** `docs: record the point-of-view rollback boundary`. Request a review of the 8a branch against the Review Focus list, then ask the user before pushing.
 
 ---
+
+**As built:** The sync payload in `gameplay` is 30 bytes larger for each turn, because turns now name their character. The review against the Review Focus list was done inline and found no open problem.
 
 ## Part 8b: selector
 

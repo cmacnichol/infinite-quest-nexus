@@ -20,8 +20,13 @@ export function sentenceInitial(text: string, start: number): boolean {
 /** Every stored spelling. The search is case-sensitive, so spellings that differ only in case all count. */
 const spellings = (character: CastCharacter) => [character.name, ...character.aliases, ...(character.learnedAliases ?? []).map(entry => entry.alias)];
 
-/** Text references only: no identity, portrayal, location or encounter assertions. */
-export function findCastMentions(source: CastDiscoverySource, characters: readonly CastCharacter[]): CastMention[] {
+/**
+ * Text references only: no identity, portrayal, location or encounter assertions. The character who led the turn is "you" in it
+ * and gets no mention. `leaderCharacterId` is the id the turn recorded; null or absent is the Starting Character.
+ */
+export function findCastMentions(source: CastDiscoverySource, characters: readonly CastCharacter[], leaderCharacterId?: string | null): CastMention[] {
+  const leaderId = leaderCharacterId ? characters.find(character => character.id === leaderCharacterId)?.mergedIntoCharacterId ?? leaderCharacterId
+    : characters.find(character => character.origin.kind === "protagonist")?.id;
   // Merge targets already carry the reviewed names. Historical source names must
   // neither receive new mentions nor make a retained or reused name ambiguous.
   const identities = characters.filter(character => !character.mergedIntoCharacterId);
@@ -32,7 +37,7 @@ export function findCastMentions(source: CastDiscoverySource, characters: readon
   }
   const found: CastMention[] = [], seen = new Set<string>();
   for (const character of identities) {
-    if (character.origin.kind === "protagonist" || character.ignored) continue;
+    if (character.id === leaderId || character.ignored) continue;
     for (const term of new Set(spellings(character))) {
       if (!term || term.length > 1000 || generic.test(term) || owners.get(term.normalize("NFKC").toLocaleLowerCase("en-US"))?.size !== 1) continue;
       const ambiguousWord = !/\s/u.test(term) && commonWordNames.has(term.toLocaleLowerCase("en-US"));
