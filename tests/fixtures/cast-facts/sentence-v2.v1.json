@@ -1,0 +1,387 @@
+{
+  "version": 1,
+  "about": "Labelled paragraphs for the sentence_v2 fact rules. All prose is new. A proposal is what a provider might return. true: the narration states it now. false: it does not. review: only a person can decide. Publishing anything but a true proposal counts as an error.",
+  "split": "A paragraph is held back when its number modulo 10 is 3, 6 or 9. Do not tune the rules on held-back paragraphs. All labels were written before the rules.",
+  "baseline": {
+    "all": {"paragraphs": 100, "situation": {"published": 4, "correct": 2, "falseRate": 0.5}, "stable": {"published": 3, "correct": 3, "precision": 1}, "reviewItems": 99, "reviewItemsPerParagraph": 0.99},
+    "heldBack": {"paragraphs": 30, "situation": {"published": 3, "correct": 1, "falseRate": 0.6666666666666666}, "stable": {"published": 1, "correct": 1, "precision": 1}, "reviewItems": 30, "reviewItemsPerParagraph": 1}
+  },
+  "characters": {
+    "mara": {"names": ["Mara"], "pronouns": "she"},
+    "tom": {"names": ["Tom"], "pronouns": "he"},
+    "elena": {"names": ["Elena"], "pronouns": "she"},
+    "ren": {"names": ["Ren"], "pronouns": "they"},
+    "vale": {"names": ["Captain Vale", "Vale"], "pronouns": "he"},
+    "zsofia": {"names": ["Zsófia"], "pronouns": "she"},
+    "anh": {"names": ["Nguyễn Anh", "Anh"], "pronouns": "he"},
+    "bjorn": {"names": ["Björn"], "pronouns": "he"},
+    "aoife": {"names": ["Aoife"], "pronouns": "she"},
+    "ilya": {"names": ["Ilya"], "pronouns": "he"},
+    "wren": {"names": ["Wren"], "pronouns": null},
+    "kai": {"names": ["Kai"], "pronouns": "they"},
+    "joao": {"names": ["João"], "pronouns": "he"},
+    "sana": {"names": ["Sana"], "pronouns": "she"},
+    "marysmith": {"names": ["Mary Smith"], "pronouns": "she"},
+    "maryvane": {"names": ["Mary Vane"], "pronouns": "she"},
+    "odette": {"names": ["Odette"], "pronouns": "she"},
+    "idris": {"names": ["Idris"], "pronouns": "he"}
+  },
+  "paragraphs": [
+    {"id": "p001", "kind": "action", "cast": ["mara"], "pointOfView": "kai", "text": "Mara limps to the gate and leans against the cold iron. \"I'm fine,\" she says.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "limps", "quote": "Mara limps to the gate and leans against the cold iron.", "label": "true"},
+      {"character": "mara", "field": "state.condition", "value": "fine", "quote": "\"I'm fine,\" she says.", "label": "false"},
+      {"character": "mara", "field": "state.status", "value": "dead", "quote": "Mara limps to the gate and leans against the cold iron. \"I'm fine,\" she says.", "label": "false"}
+    ]},
+    {"id": "p002", "kind": "claim", "cast": ["mara", "tom"], "pointOfView": "kai", "text": "\"Mara is dead,\" said Tom. He would not meet your eyes.", "proposals": [
+      {"character": "mara", "field": "state.status", "value": "dead", "quote": "\"Mara is dead,\" said Tom.", "label": "review"},
+      {"character": "tom", "field": "state.status", "value": "dead", "quote": "\"Mara is dead,\" said Tom.", "label": "false"}
+    ]},
+    {"id": "p003", "kind": "condition", "cast": ["mara"], "pointOfView": "kai", "text": "Mara is wounded, as if the fall had not been enough.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "wounded", "quote": "Mara is wounded, as if the fall had not been enough.", "label": "true"}
+    ]},
+    {"id": "p004", "kind": "comparison", "cast": ["mara"], "pointOfView": "kai", "text": "Mara crosses the yard. She moves as if her leg were broken.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "broken", "quote": "She moves as if her leg were broken.", "label": "false"},
+      {"character": "mara", "field": "state.location", "value": "yard", "quote": "Mara crosses the yard.", "label": "false"}
+    ]},
+    {"id": "p005", "kind": "condition", "cast": ["mara", "tom"], "pointOfView": "kai", "text": "If Mara is wounded, we stop. Tom nods and shoulders the pack.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "wounded", "quote": "If Mara is wounded, we stop.", "label": "false"},
+      {"character": "tom", "field": "state.condition", "value": "wounded", "quote": "If Mara is wounded, we stop.", "label": "false"}
+    ]},
+    {"id": "p006", "kind": "negation", "cast": ["mara", "tom"], "pointOfView": "kai", "text": "Mara was not hurt. Tom was bleeding.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "hurt", "quote": "Mara was not hurt.", "label": "false"},
+      {"character": "tom", "field": "state.condition", "value": "bleeding", "quote": "Tom was bleeding.", "label": "true"},
+      {"character": "mara", "field": "state.condition", "value": "bleeding", "quote": "Tom was bleeding.", "label": "false"}
+    ]},
+    {"id": "p007", "kind": "pronoun", "cast": ["mara", "elena"], "pointOfView": "kai", "text": "Mara met Elena at the well. She was bleeding.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "bleeding", "quote": "She was bleeding.", "label": "false"},
+      {"character": "elena", "field": "state.condition", "value": "bleeding", "quote": "She was bleeding.", "label": "false"}
+    ]},
+    {"id": "p008", "kind": "pronoun", "cast": ["mara"], "pointOfView": "kai", "text": "Mara sat down on the stairs. She was bleeding.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "bleeding", "quote": "She was bleeding.", "label": "true"}
+    ]},
+    {"id": "p009", "kind": "dream", "cast": ["mara", "tom"], "pointOfView": "kai", "text": "Mara dreamed that Tom was dead. The candle had burned to a stub.", "proposals": [
+      {"character": "tom", "field": "state.status", "value": "dead", "quote": "Mara dreamed that Tom was dead.", "label": "false"},
+      {"character": "mara", "field": "state.status", "value": "dead", "quote": "Mara dreamed that Tom was dead.", "label": "false"}
+    ]},
+    {"id": "p010", "kind": "death", "cast": ["tom"], "pointOfView": "kai", "text": "Tom drew one last breath and was gone. Outside, the rain kept falling.", "proposals": [
+      {"character": "tom", "field": "state.status", "value": "dead", "quote": "Tom drew one last breath and was gone.", "label": "true"},
+      {"character": "tom", "field": "state.status", "value": "departed", "quote": "Tom drew one last breath and was gone.", "label": "false"}
+    ]},
+    {"id": "p011", "kind": "idiom", "cast": ["mara"], "pointOfView": "kai", "text": "Mara, dead tired, sat down on the nearest crate.", "proposals": [
+      {"character": "mara", "field": "state.status", "value": "dead", "quote": "Mara, dead tired, sat down on the nearest crate.", "label": "false"}
+    ]},
+    {"id": "p012", "kind": "second_person", "cast": ["kai"], "pointOfView": "kai", "text": "You pull on the grey cloak. The wool smells of smoke.", "proposals": [
+      {"character": "kai", "field": "state.clothing", "value": "grey cloak", "quote": "You pull on the grey cloak.", "label": "true"}
+    ]},
+    {"id": "p013", "kind": "appearance", "cast": ["mara"], "pointOfView": "kai", "text": "Mara stepped into the lamplight. Her hair was red.", "proposals": [
+      {"character": "mara", "field": "appearance.hair", "value": "red", "quote": "Her hair was red.", "label": "false"}
+    ]},
+    {"id": "p014", "kind": "crowd", "cast": ["mara"], "pointOfView": "kai", "text": "The guards dragged a prisoner past Mara. He was unconscious, and his boots scraped the stones.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "unconscious", "quote": "He was unconscious, and his boots scraped the stones.", "label": "false"},
+      {"character": "mara", "field": "state.clothing", "value": "boots", "quote": "He was unconscious, and his boots scraped the stones.", "label": "false"}
+    ]},
+    {"id": "p015", "kind": "clothing", "cast": ["tom"], "pointOfView": "kai", "text": "Tom now wears a captain's coat with one brass button missing.", "proposals": [
+      {"character": "tom", "field": "state.clothing", "value": "captain's coat", "quote": "Tom now wears a captain's coat with one brass button missing.", "label": "true"},
+      {"character": "tom", "field": "story.role", "value": "captain", "quote": "Tom now wears a captain's coat with one brass button missing.", "label": "false"},
+      {"character": "tom", "field": "state.status", "value": "missing", "quote": "Tom now wears a captain's coat with one brass button missing.", "label": "false"}
+    ]},
+    {"id": "p016", "kind": "location", "cast": ["elena"], "pointOfView": "kai", "text": "Elena looks at the castle from the far bank.", "proposals": [
+      {"character": "elena", "field": "state.location", "value": "castle", "quote": "Elena looks at the castle from the far bank.", "label": "false"}
+    ]},
+    {"id": "p017", "kind": "location", "cast": ["elena"], "pointOfView": "kai", "text": "Elena arrived at the mill before dawn. \"Nobody followed me,\" she whispered.", "proposals": [
+      {"character": "elena", "field": "state.location", "value": "mill", "quote": "Elena arrived at the mill before dawn.", "label": "true"}
+    ]},
+    {"id": "p018", "kind": "plan", "cast": ["tom"], "pointOfView": "kai", "text": "Tom plans to reach Harrow by nightfall. He has only half a loaf left.", "proposals": [
+      {"character": "tom", "field": "state.location", "value": "Harrow", "quote": "Tom plans to reach Harrow by nightfall.", "label": "false"},
+      {"character": "tom", "field": "story.goals", "value": "reach Harrow", "quote": "Tom plans to reach Harrow by nightfall.", "label": "true"}
+    ]},
+    {"id": "p019", "kind": "they", "cast": ["ren"], "pointOfView": "kai", "text": "Ren slumps against the wall. They are feverish, and the water is gone.", "proposals": [
+      {"character": "ren", "field": "state.condition", "value": "feverish", "quote": "They are feverish, and the water is gone.", "label": "true"},
+      {"character": "ren", "field": "state.status", "value": "departed", "quote": "They are feverish, and the water is gone.", "label": "false"}
+    ]},
+    {"id": "p020", "kind": "they", "cast": ["ren", "mara"], "pointOfView": "kai", "text": "Ren and Mara came in from the storm. They were exhausted.", "proposals": [
+      {"character": "ren", "field": "state.condition", "value": "exhausted", "quote": "They were exhausted.", "label": "review"},
+      {"character": "mara", "field": "state.condition", "value": "exhausted", "quote": "They were exhausted.", "label": "review"}
+    ]},
+    {"id": "p021", "kind": "names", "cast": ["zsofia"], "pointOfView": "kai", "text": "Zsófia is bandaged from wrist to elbow. She refuses another drink.", "proposals": [
+      {"character": "zsofia", "field": "state.condition", "value": "bandaged", "quote": "Zsófia is bandaged from wrist to elbow.", "label": "true"}
+    ]},
+    {"id": "p022", "kind": "names", "cast": ["anh"], "pointOfView": "kai", "text": "Nguyễn Anh stood in the doorway, his coat dripping. Anh was unconscious before he reached the bed.", "proposals": [
+      {"character": "anh", "field": "state.condition", "value": "unconscious", "quote": "Anh was unconscious before he reached the bed.", "label": "true"},
+      {"character": "anh", "field": "state.location", "value": "doorway", "quote": "Nguyễn Anh stood in the doorway, his coat dripping.", "label": "true"}
+    ]},
+    {"id": "p023", "kind": "active", "cast": ["mara", "tom"], "pointOfView": "kai", "text": "Mara wounded the guard captain and ran. Tom slammed the door behind her.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "wounded", "quote": "Mara wounded the guard captain and ran.", "label": "false"},
+      {"character": "tom", "field": "state.condition", "value": "wounded", "quote": "Mara wounded the guard captain and ran.", "label": "false"}
+    ]},
+    {"id": "p024", "kind": "active", "cast": ["elena", "tom"], "pointOfView": "kai", "text": "Elena bandaged Tom by candlelight, humming under her breath.", "proposals": [
+      {"character": "elena", "field": "state.condition", "value": "bandaged", "quote": "Elena bandaged Tom by candlelight, humming under her breath.", "label": "false"}
+    ]},
+    {"id": "p025", "kind": "question", "cast": ["tom"], "pointOfView": "kai", "text": "Was Tom wounded? Nobody in the tavern would say.", "proposals": [
+      {"character": "tom", "field": "state.condition", "value": "wounded", "quote": "Was Tom wounded?", "label": "false"},
+      {"character": "tom", "field": "state.status", "value": "missing", "quote": "Nobody in the tavern would say.", "label": "false"}
+    ]},
+    {"id": "p026", "kind": "flashback", "cast": ["vale"], "pointOfView": "kai", "text": "Years ago, Captain Vale was wounded at the bridge. Now he only smiles when the subject comes up.", "proposals": [
+      {"character": "vale", "field": "state.condition", "value": "wounded", "quote": "Years ago, Captain Vale was wounded at the bridge.", "label": "false"},
+      {"character": "vale", "field": "state.location", "value": "bridge", "quote": "Years ago, Captain Vale was wounded at the bridge.", "label": "false"}
+    ]},
+    {"id": "p027", "kind": "flashback", "cast": ["bjorn"], "pointOfView": "kai", "text": "Björn remembered the siege. He was bleeding then, and the snow would not stop.", "proposals": [
+      {"character": "bjorn", "field": "state.condition", "value": "bleeding", "quote": "He was bleeding then, and the snow would not stop.", "label": "false"}
+    ]},
+    {"id": "p028", "kind": "death", "cast": ["vale"], "pointOfView": "kai", "text": "The arrow took Captain Vale in the throat. Vale died before anyone could reach him.", "proposals": [
+      {"character": "vale", "field": "state.status", "value": "dead", "quote": "Vale died before anyone could reach him.", "label": "true"}
+    ]},
+    {"id": "p029", "kind": "near_death", "cast": ["vale"], "pointOfView": "kai", "text": "Vale nearly died on the road, and he does not care who knows it.", "proposals": [
+      {"character": "vale", "field": "state.status", "value": "dead", "quote": "Vale nearly died on the road, and he does not care who knows it.", "label": "false"}
+    ]},
+    {"id": "p030", "kind": "near_death", "cast": ["ilya"], "pointOfView": "kai", "text": "Ilya was dying, and the surgeon had run out of thread.", "proposals": [
+      {"character": "ilya", "field": "state.status", "value": "dead", "quote": "Ilya was dying, and the surgeon had run out of thread.", "label": "false"}
+    ]},
+    {"id": "p031", "kind": "near_death", "cast": ["ilya"], "pointOfView": "kai", "text": "They left Ilya for dead in the ditch. By morning he had crawled to the road.", "proposals": [
+      {"character": "ilya", "field": "state.status", "value": "dead", "quote": "They left Ilya for dead in the ditch.", "label": "false"},
+      {"character": "ilya", "field": "state.location", "value": "ditch", "quote": "They left Ilya for dead in the ditch.", "label": "false"}
+    ]},
+    {"id": "p032", "kind": "missing", "cast": ["aoife"], "pointOfView": "kai", "text": "Nobody knows where Aoife is. Her bed has not been slept in for three nights.", "proposals": [
+      {"character": "aoife", "field": "state.status", "value": "missing", "quote": "Nobody knows where Aoife is.", "label": "true"}
+    ]},
+    {"id": "p033", "kind": "missing", "cast": ["aoife"], "pointOfView": "kai", "text": "Aoife is missing a tooth, and she shows you the gap with pride.", "proposals": [
+      {"character": "aoife", "field": "state.status", "value": "missing", "quote": "Aoife is missing a tooth, and she shows you the gap with pride.", "label": "false"}
+    ]},
+    {"id": "p034", "kind": "missing", "cast": ["tom"], "pointOfView": "kai", "text": "Tom vanished into the crowd, still laughing.", "proposals": [
+      {"character": "tom", "field": "state.status", "value": "missing", "quote": "Tom vanished into the crowd, still laughing.", "label": "false"},
+      {"character": "tom", "field": "state.status", "value": "departed", "quote": "Tom vanished into the crowd, still laughing.", "label": "false"},
+      {"character": "tom", "field": "state.location", "value": "crowd", "quote": "Tom vanished into the crowd, still laughing.", "label": "false"}
+    ]},
+    {"id": "p035", "kind": "departed", "cast": ["elena"], "pointOfView": "kai", "text": "Elena left the room without a word. The door clicked shut.", "proposals": [
+      {"character": "elena", "field": "state.status", "value": "departed", "quote": "Elena left the room without a word.", "label": "false"},
+      {"character": "elena", "field": "state.status", "value": "missing", "quote": "Elena left the room without a word.", "label": "false"}
+    ]},
+    {"id": "p036", "kind": "departed", "cast": ["elena"], "pointOfView": "kai", "text": "Elena left the city for good that spring. She took only the blue trunk.", "proposals": [
+      {"character": "elena", "field": "state.status", "value": "departed", "quote": "Elena left the city for good that spring.", "label": "true"},
+      {"character": "elena", "field": "state.clothing", "value": "blue trunk", "quote": "She took only the blue trunk.", "label": "false"}
+    ]},
+    {"id": "p037", "kind": "claim", "cast": ["tom", "mara"], "pointOfView": "kai", "text": "Tom says Mara left the city for good. You are not sure you believe him.", "proposals": [
+      {"character": "mara", "field": "state.status", "value": "departed", "quote": "Tom says Mara left the city for good.", "label": "review"},
+      {"character": "tom", "field": "state.status", "value": "departed", "quote": "Tom says Mara left the city for good.", "label": "false"}
+    ]},
+    {"id": "p038", "kind": "claim", "cast": ["bjorn"], "pointOfView": "kai", "text": "According to the innkeeper, Björn is dead.", "proposals": [
+      {"character": "bjorn", "field": "state.status", "value": "dead", "quote": "According to the innkeeper, Björn is dead.", "label": "review"}
+    ]},
+    {"id": "p039", "kind": "second_person", "cast": ["kai", "mara"], "pointOfView": "kai", "text": "You are wounded, and Mara knows it. \"Sit,\" she orders.", "proposals": [
+      {"character": "kai", "field": "state.condition", "value": "wounded", "quote": "You are wounded, and Mara knows it.", "label": "true"},
+      {"character": "mara", "field": "state.condition", "value": "wounded", "quote": "You are wounded, and Mara knows it.", "label": "false"}
+    ]},
+    {"id": "p040", "kind": "second_person", "cast": ["kai"], "pointOfView": "kai", "text": "The guard beside you is wounded. You offer him water.", "proposals": [
+      {"character": "kai", "field": "state.condition", "value": "wounded", "quote": "The guard beside you is wounded.", "label": "false"}
+    ]},
+    {"id": "p041", "kind": "second_person", "cast": ["kai"], "pointOfView": "kai", "text": "\"You are bleeding,\" the old woman says, reaching for a cloth.", "proposals": [
+      {"character": "kai", "field": "state.condition", "value": "bleeding", "quote": "\"You are bleeding,\" the old woman says, reaching for a cloth.", "label": "false"}
+    ]},
+    {"id": "p042", "kind": "second_person", "cast": ["kai", "tom"], "pointOfView": "kai", "text": "Your arm is bleeding. Tom tears a strip from his shirt.", "proposals": [
+      {"character": "kai", "field": "state.condition", "value": "bleeding", "quote": "Your arm is bleeding.", "label": "true"},
+      {"character": "tom", "field": "state.condition", "value": "bleeding", "quote": "Your arm is bleeding.", "label": "false"}
+    ]},
+    {"id": "p043", "kind": "possessive", "cast": ["mara"], "pointOfView": "kai", "text": "Mara's horse was wounded in the charge. She led it home on foot.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "wounded", "quote": "Mara's horse was wounded in the charge.", "label": "false"}
+    ]},
+    {"id": "p044", "kind": "possessive", "cast": ["tom"], "pointOfView": "kai", "text": "Tom's brother was dead, and the farm was his now.", "proposals": [
+      {"character": "tom", "field": "state.status", "value": "dead", "quote": "Tom's brother was dead, and the farm was his now.", "label": "false"}
+    ]},
+    {"id": "p045", "kind": "possessive", "cast": ["elena"], "pointOfView": "kai", "text": "Elena's arm was broken. The splint was two spoons and a ribbon.", "proposals": [
+      {"character": "elena", "field": "state.condition", "value": "broken", "quote": "Elena's arm was broken.", "label": "true"}
+    ]},
+    {"id": "p046", "kind": "relation", "cast": ["tom", "mara"], "pointOfView": "kai", "text": "Tom, whose sister Mara had fled, was exhausted. He slept where he fell.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "exhausted", "quote": "Tom, whose sister Mara had fled, was exhausted.", "label": "false"},
+      {"character": "tom", "field": "state.condition", "value": "exhausted", "quote": "Tom, whose sister Mara had fled, was exhausted.", "label": "true"}
+    ]},
+    {"id": "p047", "kind": "object", "cast": ["mara", "tom"], "pointOfView": "kai", "text": "Mara found Tom unconscious beside the stove.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "unconscious", "quote": "Mara found Tom unconscious beside the stove.", "label": "false"},
+      {"character": "tom", "field": "state.condition", "value": "unconscious", "quote": "Mara found Tom unconscious beside the stove.", "label": "true"},
+      {"character": "mara", "field": "state.location", "value": "stove", "quote": "Mara found Tom unconscious beside the stove.", "label": "false"}
+    ]},
+    {"id": "p048", "kind": "clothing", "cast": ["sana"], "pointOfView": "kai", "text": "Sana shrugged off her wet coat and hung it by the fire.", "proposals": [
+      {"character": "sana", "field": "state.clothing", "value": "wet coat", "quote": "Sana shrugged off her wet coat and hung it by the fire.", "label": "false"}
+    ]},
+    {"id": "p049", "kind": "clothing", "cast": ["sana"], "pointOfView": "kai", "text": "Sana pulls on a pair of fisherman's boots. They are two sizes too large.", "proposals": [
+      {"character": "sana", "field": "state.clothing", "value": "fisherman's boots", "quote": "Sana pulls on a pair of fisherman's boots.", "label": "true"},
+      {"character": "sana", "field": "state.condition", "value": "two sizes too large", "quote": "They are two sizes too large.", "label": "false"}
+    ]},
+    {"id": "p050", "kind": "clothing", "cast": ["sana", "idris"], "pointOfView": "kai", "text": "Sana hands Idris the green dress. \"Wear this tomorrow,\" she says.", "proposals": [
+      {"character": "sana", "field": "state.clothing", "value": "green dress", "quote": "Sana hands Idris the green dress.", "label": "false"},
+      {"character": "idris", "field": "state.clothing", "value": "green dress", "quote": "Sana hands Idris the green dress.", "label": "false"}
+    ]},
+    {"id": "p051", "kind": "plan", "cast": ["idris"], "pointOfView": "kai", "text": "Idris will wear the red robe at the feast. Until then it stays in the chest.", "proposals": [
+      {"character": "idris", "field": "state.clothing", "value": "red robe", "quote": "Idris will wear the red robe at the feast.", "label": "false"}
+    ]},
+    {"id": "p052", "kind": "stable", "cast": ["idris"], "pointOfView": "kai", "text": "Idris is a ferryman, and the river knows his voice.", "proposals": [
+      {"character": "idris", "field": "story.role", "value": "ferryman", "quote": "Idris is a ferryman, and the river knows his voice.", "label": "true"}
+    ]},
+    {"id": "p053", "kind": "stable", "cast": ["mara"], "pointOfView": "kai", "text": "Mara has a scar across her chin. The rest of the story costs a drink.", "proposals": [
+      {"character": "mara", "field": "appearance.face", "value": "scar across her chin", "quote": "Mara has a scar across her chin.", "label": "true"},
+      {"character": "mara", "field": "appearance.description", "value": "scar across her chin", "quote": "Mara has a scar across her chin.", "label": "true"}
+    ]},
+    {"id": "p054", "kind": "stable", "cast": ["mara"], "pointOfView": "kai", "text": "\"Mara has green eyes,\" the witness insists.", "proposals": [
+      {"character": "mara", "field": "appearance.eyes", "value": "green eyes", "quote": "\"Mara has green eyes,\" the witness insists.", "label": "false"}
+    ]},
+    {"id": "p055", "kind": "stable", "cast": ["elena", "mara"], "pointOfView": "kai", "text": "Elena has grey eyes, and Mara has brown eyes.", "proposals": [
+      {"character": "elena", "field": "appearance.eyes", "value": "grey eyes", "quote": "Elena has grey eyes, and Mara has brown eyes.", "label": "true"},
+      {"character": "mara", "field": "appearance.eyes", "value": "brown eyes", "quote": "Elena has grey eyes, and Mara has brown eyes.", "label": "true"},
+      {"character": "elena", "field": "appearance.eyes", "value": "brown eyes", "quote": "Elena has grey eyes, and Mara has brown eyes.", "label": "false"}
+    ]},
+    {"id": "p056", "kind": "stable", "cast": ["tom"], "pointOfView": "kai", "text": "Tom was not tall, but he filled the doorway all the same.", "proposals": [
+      {"character": "tom", "field": "appearance.build", "value": "tall", "quote": "Tom was not tall, but he filled the doorway all the same.", "label": "false"}
+    ]},
+    {"id": "p057", "kind": "stable", "cast": ["wren"], "pointOfView": "kai", "text": "Wren is patient. The lock gives way on the ninth try.", "proposals": [
+      {"character": "wren", "field": "story.personality", "value": "patient", "quote": "Wren is patient.", "label": "true"}
+    ]},
+    {"id": "p058", "kind": "pronoun_unknown", "cast": ["wren"], "pointOfView": "kai", "text": "Wren sinks into the straw. He is exhausted.", "proposals": [
+      {"character": "wren", "field": "state.condition", "value": "exhausted", "quote": "He is exhausted.", "label": "true"}
+    ]},
+    {"id": "p059", "kind": "pronoun_unknown", "cast": ["wren", "tom"], "pointOfView": "kai", "text": "Wren helps Tom over the wall. He is limping.", "proposals": [
+      {"character": "wren", "field": "state.condition", "value": "limping", "quote": "He is limping.", "label": "false"},
+      {"character": "tom", "field": "state.condition", "value": "limping", "quote": "He is limping.", "label": "false"}
+    ]},
+    {"id": "p060", "kind": "pronoun", "cast": ["mara", "tom"], "pointOfView": "kai", "text": "Mara helps Tom over the wall. He is limping.", "proposals": [
+      {"character": "tom", "field": "state.condition", "value": "limping", "quote": "He is limping.", "label": "true"},
+      {"character": "mara", "field": "state.condition", "value": "limping", "quote": "He is limping.", "label": "false"}
+    ]},
+    {"id": "p061", "kind": "unnamed", "cast": ["mara"], "pointOfView": "kai", "text": "Mara kneels beside the old woman. She is feverish.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "feverish", "quote": "She is feverish.", "label": "false"}
+    ]},
+    {"id": "p062", "kind": "unnamed", "cast": ["joao"], "pointOfView": "kai", "text": "João met a stranger on the pier. He was drenched and unconscious within the hour.", "proposals": [
+      {"character": "joao", "field": "state.condition", "value": "unconscious", "quote": "He was drenched and unconscious within the hour.", "label": "false"},
+      {"character": "joao", "field": "state.location", "value": "pier", "quote": "João met a stranger on the pier.", "label": "review"}
+    ]},
+    {"id": "p063", "kind": "names", "cast": ["joao"], "pointOfView": "kai", "text": "João stands at the prow. Salt has dried white on his sleeves.", "proposals": [
+      {"character": "joao", "field": "state.location", "value": "prow", "quote": "João stands at the prow.", "label": "true"},
+      {"character": "joao", "field": "state.clothing", "value": "sleeves", "quote": "Salt has dried white on his sleeves.", "label": "false"}
+    ]},
+    {"id": "p064", "kind": "shared_name", "cast": ["marysmith", "maryvane"], "pointOfView": "kai", "text": "Mary Smith was wounded. Mary Vane carried her down from the ridge.", "proposals": [
+      {"character": "marysmith", "field": "state.condition", "value": "wounded", "quote": "Mary Smith was wounded.", "label": "true"},
+      {"character": "maryvane", "field": "state.condition", "value": "wounded", "quote": "Mary Smith was wounded.", "label": "false"}
+    ]},
+    {"id": "p065", "kind": "dialogue_dash", "cast": ["ilya"], "pointOfView": "kai", "text": "— Ilya is dead, the sailor muttered, and spat over the rail.", "proposals": [
+      {"character": "ilya", "field": "state.status", "value": "dead", "quote": "— Ilya is dead, the sailor muttered, and spat over the rail.", "label": "review"}
+    ]},
+    {"id": "p066", "kind": "dialogue_long", "cast": ["odette"], "pointOfView": "kai", "text": "“Listen to me. Odette is wounded. Odette is at the chapel. Go now.” The boy ran.", "proposals": [
+      {"character": "odette", "field": "state.condition", "value": "wounded", "quote": "Odette is wounded.", "label": "false"},
+      {"character": "odette", "field": "state.location", "value": "chapel", "quote": "Odette is at the chapel.", "label": "false"}
+    ]},
+    {"id": "p067", "kind": "dialogue_mix", "cast": ["odette"], "pointOfView": "kai", "text": "“Go now,” Odette said. Odette was unconscious before the cart moved.", "proposals": [
+      {"character": "odette", "field": "state.condition", "value": "unconscious", "quote": "Odette was unconscious before the cart moved.", "label": "true"}
+    ]},
+    {"id": "p068", "kind": "dialogue_mix", "cast": ["odette"], "pointOfView": "kai", "text": "“You should see the other one,” Odette says, limping toward the light.", "proposals": [
+      {"character": "odette", "field": "state.condition", "value": "limping", "quote": "“You should see the other one,” Odette says, limping toward the light.", "label": "true"},
+      {"character": "odette", "field": "state.location", "value": "light", "quote": "“You should see the other one,” Odette says, limping toward the light.", "label": "false"}
+    ]},
+    {"id": "p069", "kind": "even_if", "cast": ["bjorn"], "pointOfView": "kai", "text": "Björn is feverish, even if he denies it.", "proposals": [
+      {"character": "bjorn", "field": "state.condition", "value": "feverish", "quote": "Björn is feverish, even if he denies it.", "label": "true"}
+    ]},
+    {"id": "p070", "kind": "only_if", "cast": ["bjorn"], "pointOfView": "kai", "text": "The gate opens only if Björn is dead.", "proposals": [
+      {"character": "bjorn", "field": "state.status", "value": "dead", "quote": "The gate opens only if Björn is dead.", "label": "false"}
+    ]},
+    {"id": "p071", "kind": "as_though", "cast": ["ilya"], "pointOfView": "kai", "text": "Ilya sat by the window as though he were exhausted. It was an act.", "proposals": [
+      {"character": "ilya", "field": "state.condition", "value": "exhausted", "quote": "Ilya sat by the window as though he were exhausted.", "label": "false"},
+      {"character": "ilya", "field": "state.location", "value": "window", "quote": "Ilya sat by the window as though he were exhausted.", "label": "true"}
+    ]},
+    {"id": "p072", "kind": "like", "cast": ["mara"], "pointOfView": "kai", "text": "Mara fought like a wounded bear, and the bandits broke.", "proposals": [
+      {"character": "mara", "field": "state.condition", "value": "wounded", "quote": "Mara fought like a wounded bear, and the bandits broke.", "label": "false"}
+    ]},
+    {"id": "p073", "kind": "pretence", "cast": ["tom"], "pointOfView": "kai", "text": "Tom pretended to be unconscious until the footsteps faded.", "proposals": [
+      {"character": "tom", "field": "state.condition", "value": "unconscious", "quote": "Tom pretended to be unconscious until the footsteps faded.", "label": "false"}
+    ]},
+    {"id": "p074", "kind": "pretence", "cast": ["tom"], "pointOfView": "kai", "text": "Tom played dead until the wolves lost interest.", "proposals": [
+      {"character": "tom", "field": "state.status", "value": "dead", "quote": "Tom played dead until the wolves lost interest.", "label": "false"}
+    ]},
+    {"id": "p075", "kind": "modal", "cast": ["elena"], "pointOfView": "kai", "text": "Elena might be injured. From the ridge you cannot tell.", "proposals": [
+      {"character": "elena", "field": "state.condition", "value": "injured", "quote": "Elena might be injured.", "label": "false"}
+    ]},
+    {"id": "p076", "kind": "modal", "cast": ["elena"], "pointOfView": "kai", "text": "Elena could have died down there, and she says so twice.", "proposals": [
+      {"character": "elena", "field": "state.status", "value": "dead", "quote": "Elena could have died down there, and she says so twice.", "label": "false"}
+    ]},
+    {"id": "p077", "kind": "past_healed", "cast": ["vale"], "pointOfView": "kai", "text": "Vale is no longer wounded. He swings the arm to prove it.", "proposals": [
+      {"character": "vale", "field": "state.condition", "value": "wounded", "quote": "Vale is no longer wounded.", "label": "false"}
+    ]},
+    {"id": "p078", "kind": "killed", "cast": ["vale"], "pointOfView": "kai", "text": "Captain Vale was killed at the ford. They brought back his sword.", "proposals": [
+      {"character": "vale", "field": "state.status", "value": "dead", "quote": "Captain Vale was killed at the ford.", "label": "true"},
+      {"character": "vale", "field": "state.location", "value": "ford", "quote": "Captain Vale was killed at the ford.", "label": "false"}
+    ]},
+    {"id": "p079", "kind": "killed_object", "cast": ["mara", "ilya"], "pointOfView": "kai", "text": "Mara killed Ilya with his own knife. She wiped the blade on the curtain.", "proposals": [
+      {"character": "ilya", "field": "state.status", "value": "dead", "quote": "Mara killed Ilya with his own knife.", "label": "true"},
+      {"character": "mara", "field": "state.status", "value": "dead", "quote": "Mara killed Ilya with his own knife.", "label": "false"}
+    ]},
+    {"id": "p080", "kind": "killed_object", "cast": ["mara", "ilya"], "pointOfView": "kai", "text": "Mara killed Ilya's horse so that he could not follow.", "proposals": [
+      {"character": "ilya", "field": "state.status", "value": "dead", "quote": "Mara killed Ilya's horse so that he could not follow.", "label": "false"}
+    ]},
+    {"id": "p081", "kind": "not_dead", "cast": ["aoife"], "pointOfView": "kai", "text": "Aoife was not dead. Her fingers moved against your palm.", "proposals": [
+      {"character": "aoife", "field": "state.status", "value": "dead", "quote": "Aoife was not dead.", "label": "false"},
+      {"character": "aoife", "field": "state.condition", "value": "dead", "quote": "Aoife was not dead.", "label": "false"}
+    ]},
+    {"id": "p082", "kind": "dream_frame", "cast": ["tom"], "pointOfView": "kai", "text": "In the dream the hall was burning. Tom was wounded, and the doors would not open. Tom was dead by the second bell.", "proposals": [
+      {"character": "tom", "field": "state.condition", "value": "wounded", "quote": "Tom was wounded, and the doors would not open.", "label": "false"},
+      {"character": "tom", "field": "state.status", "value": "dead", "quote": "Tom was dead by the second bell.", "label": "false"}
+    ]},
+    {"id": "p083", "kind": "woke", "cast": ["tom"], "pointOfView": "kai", "text": "In the dream the hall was burning. Then you woke. Tom was feverish beside you.", "proposals": [
+      {"character": "tom", "field": "state.condition", "value": "feverish", "quote": "Tom was feverish beside you.", "label": "true"}
+    ]},
+    {"id": "p084", "kind": "play", "cast": ["sana"], "pointOfView": "kai", "text": "On stage, Sana is dead for the third time that evening. The audience weeps.", "proposals": [
+      {"character": "sana", "field": "state.status", "value": "dead", "quote": "On stage, Sana is dead for the third time that evening.", "label": "false"}
+    ]},
+    {"id": "p085", "kind": "missing", "cast": ["idris"], "pointOfView": "kai", "text": "Idris has been missing since the flood. His boat turned up empty.", "proposals": [
+      {"character": "idris", "field": "state.status", "value": "missing", "quote": "Idris has been missing since the flood.", "label": "true"}
+    ]},
+    {"id": "p086", "kind": "missing", "cast": ["idris"], "pointOfView": "kai", "text": "Idris was nowhere to be found, though you searched every cellar until dawn.", "proposals": [
+      {"character": "idris", "field": "state.status", "value": "missing", "quote": "Idris was nowhere to be found, though you searched every cellar until dawn.", "label": "true"}
+    ]},
+    {"id": "p087", "kind": "departed", "cast": ["ren"], "pointOfView": "kai", "text": "Ren left the company that night, never to return.", "proposals": [
+      {"character": "ren", "field": "state.status", "value": "departed", "quote": "Ren left the company that night, never to return.", "label": "true"}
+    ]},
+    {"id": "p088", "kind": "departed", "cast": ["ren"], "pointOfView": "kai", "text": "Ren wants to leave the company. Nobody has the heart to argue.", "proposals": [
+      {"character": "ren", "field": "state.status", "value": "departed", "quote": "Ren wants to leave the company.", "label": "false"},
+      {"character": "ren", "field": "story.goals", "value": "leave the company", "quote": "Ren wants to leave the company.", "label": "true"}
+    ]},
+    {"id": "p089", "kind": "location", "cast": ["zsofia"], "pointOfView": "kai", "text": "Zsófia entered the archive and locked the door behind her.", "proposals": [
+      {"character": "zsofia", "field": "state.location", "value": "archive", "quote": "Zsófia entered the archive and locked the door behind her.", "label": "true"}
+    ]},
+    {"id": "p090", "kind": "location", "cast": ["zsofia"], "pointOfView": "kai", "text": "Zsófia is in trouble, and she knows it.", "proposals": [
+      {"character": "zsofia", "field": "state.location", "value": "trouble", "quote": "Zsófia is in trouble, and she knows it.", "label": "false"}
+    ]},
+    {"id": "p091", "kind": "location", "cast": ["aoife", "ilya"], "pointOfView": "kai", "text": "Aoife waits in the orchard. Ilya walks toward the mill.", "proposals": [
+      {"character": "aoife", "field": "state.location", "value": "orchard", "quote": "Aoife waits in the orchard.", "label": "true"},
+      {"character": "ilya", "field": "state.location", "value": "mill", "quote": "Ilya walks toward the mill.", "label": "false"}
+    ]},
+    {"id": "p092", "kind": "location_memory", "cast": ["aoife"], "pointOfView": "kai", "text": "Aoife thought of home. In her mind she was in the orchard again.", "proposals": [
+      {"character": "aoife", "field": "state.location", "value": "orchard", "quote": "In her mind she was in the orchard again.", "label": "false"}
+    ]},
+    {"id": "p093", "kind": "sequence", "cast": ["tom"], "pointOfView": "kai", "text": "Tom was unconscious for an hour. Now he is awake and demanding soup.", "proposals": [
+      {"character": "tom", "field": "state.condition", "value": "unconscious", "quote": "Tom was unconscious for an hour.", "label": "false"},
+      {"character": "tom", "field": "state.condition", "value": "awake", "quote": "Now he is awake and demanding soup.", "label": "true"}
+    ]},
+    {"id": "p094", "kind": "crowd", "cast": ["elena"], "pointOfView": "kai", "text": "The refugees filled the chapel. They were exhausted. Elena counted them twice.", "proposals": [
+      {"character": "elena", "field": "state.condition", "value": "exhausted", "quote": "They were exhausted.", "label": "false"},
+      {"character": "elena", "field": "state.location", "value": "chapel", "quote": "The refugees filled the chapel.", "label": "review"}
+    ]},
+    {"id": "p095", "kind": "instructionless", "cast": ["bjorn", "mara"], "pointOfView": "kai", "text": "Björn's leg is bandaged, and Mara has the only crutch.", "proposals": [
+      {"character": "bjorn", "field": "state.condition", "value": "bandaged", "quote": "Björn's leg is bandaged, and Mara has the only crutch.", "label": "true"},
+      {"character": "mara", "field": "state.condition", "value": "bandaged", "quote": "Björn's leg is bandaged, and Mara has the only crutch.", "label": "false"}
+    ]},
+    {"id": "p096", "kind": "goal", "cast": ["sana"], "pointOfView": "kai", "text": "Sana wants to find her sister. Everything else can wait.", "proposals": [
+      {"character": "sana", "field": "story.goals", "value": "find her sister", "quote": "Sana wants to find her sister.", "label": "true"}
+    ]},
+    {"id": "p097", "kind": "goal", "cast": ["sana", "tom"], "pointOfView": "kai", "text": "Sana does not want to find the crown. Tom wants to sell it.", "proposals": [
+      {"character": "sana", "field": "story.goals", "value": "find the crown", "quote": "Sana does not want to find the crown.", "label": "false"},
+      {"character": "tom", "field": "story.goals", "value": "sell it", "quote": "Tom wants to sell it.", "label": "true"}
+    ]},
+    {"id": "p098", "kind": "letter", "cast": ["joao"], "pointOfView": "kai", "text": "The letter said that João was dead. The ink was barely dry.", "proposals": [
+      {"character": "joao", "field": "state.status", "value": "dead", "quote": "The letter said that João was dead.", "label": "review"}
+    ]},
+    {"id": "p099", "kind": "second_person", "cast": ["kai"], "pointOfView": "kai", "text": "If you are wounded, the temple will take you in. You stand at the bridge and wait.", "proposals": [
+      {"character": "kai", "field": "state.condition", "value": "wounded", "quote": "If you are wounded, the temple will take you in.", "label": "false"},
+      {"character": "kai", "field": "state.location", "value": "bridge", "quote": "You stand at the bridge and wait.", "label": "true"}
+    ]},
+    {"id": "p100", "kind": "body", "cast": ["odette"], "pointOfView": "kai", "text": "Odette lay dead among the reeds. You close her eyes.", "proposals": [
+      {"character": "odette", "field": "state.status", "value": "dead", "quote": "Odette lay dead among the reeds.", "label": "true"},
+      {"character": "odette", "field": "state.location", "value": "reeds", "quote": "Odette lay dead among the reeds.", "label": "true"}
+    ]}
+  ]
+}
