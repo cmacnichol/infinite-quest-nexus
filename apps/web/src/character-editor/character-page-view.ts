@@ -213,7 +213,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     if (!plan.ok) return finish({ section: name, message: plan.reason });
     // Each change belongs to the one request its own route builds; the plan keeps that order.
     const endpointOf = (change: SheetChange) => { const probe = sectionRequests(before, [change], ctx, "probe"); return probe.ok ? probe.requests[0]!.endpoint : null; };
-    const requestChanges = plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint));
+    const requestChanges = plan.requests.length === 1 ? [changes] : plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint));
     const requestPaths = requestChanges.map(group => group.map(changeKey));
     const requestLabels = requestPaths.map(paths => paths.map(path => labels.get(path)!));
     let saved = 0;
@@ -254,7 +254,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const key = operationKey(), ctx = effectiveContext(), plan = sectionRequests(subject, changes, ctx, key);
     if (!plan.ok) return finish({ section: saved.section, message: plan.reason });
     const endpointOf = (change: SheetChange) => { const probe = sectionRequests(subject, [change], ctx, "probe"); return probe.ok ? probe.requests[0]!.endpoint : null; };
-    const groups = plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint));
+    const groups = plan.requests.length === 1 ? [changes] : plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint));
     for (const [index, planned] of plan.requests.entries()) {
       const request = index ? refenced(planned, groups[index]!, ctx, key) : planned;
       try { const result = await options.write(request); if (!current()) return; subject = result.subject; }

@@ -14,6 +14,10 @@ const detailOf = (character: Person, capabilities: Record<string, unknown> = { c
   ({ revision: 1, boundary, capabilities, character, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null, ...extra });
 const profileOf = (name = "Iven Ash", role = "Scout", revision = 1) => ({ profile: { name, profile: characterProfileSchema.parse({ story: { role } }) }, revision, stats: [{ name: "Grit", value: 4 }] });
 
+/** What the combined save answers: the cast write, and the Starting Character's profile as it left it. */
+const savedStarting = (profile: ReturnType<typeof profileOf>, castRevision = 2) =>
+  ({ revision: castRevision, boundary, character: starting({ name: profile.profile.name }), startingProfile: { ...profile.profile, revision: profile.revision } });
+
 function api(people: Person[], overrides: Record<string, unknown> = {}, capabilities: Record<string, unknown> = { castEditing: true }) {
   return { list: vi.fn(async () => ({ revision: 1, boundary, capabilities, characters: people, nextCursor: null })),
     detail: vi.fn(async (_campaign: string, id: string) => detailOf(people.find(item => item.id === id)!, capabilities)),
@@ -379,15 +383,15 @@ describe("legacy cast panel", () => {
   });
 
   it("keeps a Starting Character edit on conflict and offers Compare latest", async () => {
-    const saveProfile = vi.fn(async () => { throw Object.assign(new Error("conflict"), { statusCode: 409 }); });
+    const editStartingProfile = vi.fn(async () => { throw Object.assign(new Error("conflict"), { statusCode: 409 }); });
     let profile = profileOf("Iven Ash", "Scout", 3);
     const loadProfile = vi.fn(async () => profile);
-    const { panel, dialog, click, settle, editSection, type } = setup(api([starting()]), { saveProfile, loadProfile });
+    const { panel, dialog, click, settle, editSection, type } = setup(api([starting()], { editStartingProfile }), { loadProfile });
     await panel.open(); click("Iven Ash"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
     editSection("Identity"); type("story.role", "Guide"); click("Save");
     await vi.waitFor(() => expect(dialog.textContent).toContain("This character changed. Your edit is kept"));
-    expect(dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')?.value).toBe("Guide"); expect(saveProfile).toHaveBeenCalledOnce();
+    expect(dialog.querySelector<HTMLTextAreaElement>('[data-path="story.role"] textarea')?.value).toBe("Guide"); expect(editStartingProfile).toHaveBeenCalledOnce();
     profile = profileOf("Iven Ash", "Pilot", 4);
     click("Compare latest");
     await vi.waitFor(() => expect(dialog.textContent).toContain("Latest: Pilot"));
@@ -418,17 +422,17 @@ describe("legacy cast panel", () => {
   it.each(["before refresh", "after refresh"] as const)("fences the Starting Character's Undo %s", async scenario => {
     let profile = profileOf("Iven Ash", "Scout", 1), reads = 0;
     const loadProfile = vi.fn(async () => { reads++; if (reads === 2 && scenario === "before refresh") profile = { ...profile, revision: 3 }; return profile; });
-    const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => {
+    const editStartingProfile = vi.fn(async () => {
       if (scenario === "after refresh" && profile.revision === 2) throw Object.assign(new Error("conflict"), { statusCode: 409 });
-      profile = { ...profileOf("Iven Ash", "Guide", 2) }; return { campaignId: "campaign", name: body.name, profile: body.profile, revision: 2 };
+      profile = profileOf("Iven Ash", "Guide", 2); return savedStarting(profile);
     });
-    const { panel, dialog, click, settle, editSection, type, find } = setup(api([starting()]), { saveProfile, loadProfile });
+    const { panel, dialog, click, settle, editSection, type, find } = setup(api([starting()], { editStartingProfile, detail: async () => detailOf(starting(), undefined, { revision: profile.revision }) }), { loadProfile });
     await panel.open(); click("Iven Ash"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
     editSection("Identity"); type("story.role", "Guide"); click("Save");
     await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role."));
-    if (scenario === "before refresh") { await vi.waitFor(() => expect(find("Undo")).toBeUndefined()); expect(saveProfile).toHaveBeenCalledTimes(1); }
-    else { await vi.waitFor(() => expect(loadProfile).toHaveBeenCalledTimes(2)); click("Undo"); await vi.waitFor(() => expect(dialog.textContent).toContain("Could not undo. The character changed")); expect(saveProfile).toHaveBeenCalledTimes(2); }
+    if (scenario === "before refresh") { await vi.waitFor(() => expect(find("Undo")).toBeUndefined()); expect(editStartingProfile).toHaveBeenCalledTimes(1); }
+    else { await vi.waitFor(() => expect(loadProfile).toHaveBeenCalledTimes(2)); click("Undo"); await vi.waitFor(() => expect(dialog.textContent).toContain("Could not undo. The character changed")); expect(editStartingProfile).toHaveBeenCalledTimes(2); }
     panel.requestClose();
   });
 
@@ -793,13 +797,15 @@ describe("legacy cast panel", () => {
 
   it("refreshes the Starting Character page after a profile save", async () => {
     let profile = profileOf("Iven", "Scout", 1);
-    const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => { profile = { ...profileOf(body.name, "Scout", 2) }; return { campaignId: "campaign", name: body.name, profile: body.profile, revision: 2 }; });
-    const { panel, dialog, click, settle, editSection, type } = setup(api([starting({ name: "Iven" })]), { saveProfile, loadProfile: async () => profile });
+    const editStartingProfile = vi.fn(async (_campaign: string, _character: string, body: { name: string }) => { profile = profileOf(body.name, "Scout", 2); return savedStarting(profile); }), onProfileSaved = vi.fn();
+    const { panel, dialog, click, settle, editSection, type } = setup(api([starting({ name: "Iven" })], { editStartingProfile }), { onProfileSaved, loadProfile: async () => profile });
     await panel.open(); click("Iven"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
     editSection("Identity"); type("name", "Updated Iven"); click("Save");
     await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Updated Iven"));
-    expect(saveProfile.mock.calls[0]![1]).toMatchObject({ name: "Updated Iven", expectedRevision: 1 });
+    expect(editStartingProfile.mock.calls[0]![2]).toMatchObject({ name: "Updated Iven", expectedProfileRevision: 1, expectedCastRevision: 1 });
+    // The story page keeps its own copy of the profile, so it hears about every save.
+    expect(onProfileSaved).toHaveBeenCalledWith("campaign", { name: "Updated Iven", profile: profile.profile.profile, revision: 2 });
     expect(dialog.querySelector("#cast-title")?.textContent).toBe("Updated Iven");
     panel.requestClose();
   });
@@ -895,7 +901,7 @@ describe("the generation lock on an open page", () => {
   });
 
   it.each([true, false])("a save the server refuses for a generation also disables Organize with AI (campaignPage %s)", async campaignPage => {
-    const view = lockPage({ campaignPage, saveProfile: vi.fn(async () => { throw refusedFor("generation_in_progress"); }) });
+    const view = lockPage({ campaignPage }, undefined, { editStartingProfile: vi.fn(async () => { throw refusedFor("generation_in_progress"); }) });
     await view.panel.open("starting"); await view.tick();
     view.editSection("Identity"); view.type("story.role", "Ranger"); view.click("Save"); await view.tick();
     expect(view.locked()).toBe(true); expect(view.organize().disabled).toBe(true);
