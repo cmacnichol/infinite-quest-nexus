@@ -16,6 +16,8 @@ const SCHEDULER = "packages/application/src/assets/private-asset-maintenance-sch
 const MAINTENANCE = "services/runtime/src/private-asset-maintenance-composition.ts";
 const API_ASSETS = "services/runtime/src/api-asset-composition.ts";
 const API_PORTABLE = "services/runtime/src/api-portable-import-export-composition.ts";
+const CHARACTER_PHOTO = "services/runtime/src/character-photo-publication-composition.ts";
+const API_SERVER = "services/api/src/server.ts";
 const WORKER = "services/worker/src/worker.ts";
 const CAPACITY_SOURCE_FILES = Object.freeze([
   "packages/database/src/config.ts",
@@ -26,7 +28,8 @@ const CAPACITY_SOURCE_FILES = Object.freeze([
 
 const PRIVATE_ENTRY_POINTS = Object.freeze([
   Object.freeze({ file: STORAGE, factory: "createAssetImportStorageComposition", consumers: Object.freeze([NORMALIZED, METADATA, RECOVERY, API_ASSETS]) }),
-  Object.freeze({ file: NORMALIZED, factory: "createPrivateNormalizedAssetPublicationComposition", consumers: Object.freeze([ILLUSTRATION, PORTABLE_NORMALIZED, RECOVERY]) }),
+  Object.freeze({ file: NORMALIZED, factory: "createPrivateNormalizedAssetPublicationComposition", consumers: Object.freeze([ILLUSTRATION, PORTABLE_NORMALIZED, CHARACTER_PHOTO, RECOVERY]) }),
+  Object.freeze({ file: CHARACTER_PHOTO, factory: "createPrivateCharacterPhotoPublicationComposition", consumers: Object.freeze([API_SERVER]) }),
   Object.freeze({ file: ILLUSTRATION, factory: "createPrivateIllustrationAssetPublicationComposition", consumers: Object.freeze([WORKER]) }),
   Object.freeze({ file: PORTABLE_NORMALIZED, factory: "createPrivatePortableNormalizedAssetPublicationComposition", consumers: Object.freeze([PORTABLE, RECOVERY]) }),
   Object.freeze({ file: PORTABLE, factory: "createPortableImportExportComposition", consumers: Object.freeze([API_PORTABLE]) }),

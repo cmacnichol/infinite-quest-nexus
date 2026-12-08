@@ -36,11 +36,11 @@ describe("owner-bound portable world application", () => {
   it("distinguishes an unsupported character photo change from a generic draft failure", () => {
     const error = mapWorldCampaignApplicationError(new WorldCampaignApplicationError(
       "invalid_request", "invalid_transition", {
-        issues: [{ code: "photo_change_unsupported", message: "internal", characterIndex: 1, field: "photoAssetId" }]
+        issues: [{ code: "photo_unavailable", message: "internal", characterIndex: 1, field: "photoAssetId" }]
       }
     ));
     expect(error).toMatchObject({ statusCode: 400, message: "Character 2's photo cannot be changed or removed in this version.",
-      details: { code: "invalid_transition", issues: [{ code: "photo_change_unsupported", characterIndex: 1, field: "photoAssetId" }] } });
+      details: { code: "invalid_transition", issues: [{ code: "photo_unavailable", characterIndex: 1, field: "photoAssetId" }] } });
   });
   it("exports a whole world or exact world version without accepting caller authority", async () => {
     const ownerUserId = crypto.randomUUID();

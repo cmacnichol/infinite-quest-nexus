@@ -22,6 +22,7 @@ const PORTABLE_NORMALIZED_PUBLICATION_CONTRACT_FILE = "packages/application/src/
 const ILLUSTRATION_PUBLICATION_REPOSITORY_FILE = "packages/database/src/illustration-asset-publication-repository.ts";
 const ILLUSTRATION_PUBLICATION_COMPOSITION_FILE = "services/runtime/src/illustration-asset-publication-composition.ts";
 const ILLUSTRATION_PUBLICATION_COMPOSITION_FACTORY = "createPrivateIllustrationAssetPublicationComposition";
+const CHARACTER_PHOTO_PUBLICATION_COMPOSITION_FILE = "services/runtime/src/character-photo-publication-composition.ts";
 const E3G_ILLUSTRATION_CONSUMER = "services/worker/src/worker.ts";
 const ILLUSTRATION_PUBLICATION_CONTRACT_FILE = "packages/application/src/illustration/private-illustration-asset-publication.ts";
 const ILLUSTRATION_LEGACY_RUNTIME_FILES = new Set([
@@ -202,7 +203,8 @@ function isApplicationPublicBarrelFile(file) {
 function isCanonicalNormalizedCompositionImport(file, node) {
   if (![
     ILLUSTRATION_PUBLICATION_COMPOSITION_FILE,
-    PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE
+    PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE,
+    CHARACTER_PHOTO_PUBLICATION_COMPOSITION_FILE
   ].includes(file) || node.type !== "ImportDeclaration") return false;
   const factoryImports = node.specifiers.filter((specifier) => (
     specifier.type === "ImportSpecifier"
@@ -330,7 +332,7 @@ export function checkPrivateStorageBoundaries(file, text) {
       && normalized !== NORMALIZED_PUBLICATION_COMPOSITION_FILE
       && !isCanonicalNormalizedCompositionImport(normalized, node)
       && normalized !== FILESYSTEM_RECOVERY_COMPOSITION_FILE) {
-      add(node, `normalized publication seam may be consumed only by ${ILLUSTRATION_PUBLICATION_COMPOSITION_FILE}, ${PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE}, and ${FILESYSTEM_RECOVERY_COMPOSITION_FILE}`);
+      add(node, `normalized publication seam may be consumed only by ${ILLUSTRATION_PUBLICATION_COMPOSITION_FILE}, ${PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE}, ${CHARACTER_PHOTO_PUBLICATION_COMPOSITION_FILE}, and ${FILESYSTEM_RECOVERY_COMPOSITION_FILE}`);
     }
     if (targetsPortableNormalizedPublicationComposition(normalized, moduleTarget(node))
       && normalized !== PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE
@@ -469,8 +471,9 @@ export function checkPrivateStorageBoundaries(file, text) {
         && normalized !== NORMALIZED_PUBLICATION_COMPOSITION_FILE
         && normalized !== ILLUSTRATION_PUBLICATION_COMPOSITION_FILE
         && normalized !== PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE
+        && normalized !== CHARACTER_PHOTO_PUBLICATION_COMPOSITION_FILE
         && normalized !== FILESYSTEM_RECOVERY_COMPOSITION_FILE) {
-        add(node, `normalized publication seam may be consumed only by ${ILLUSTRATION_PUBLICATION_COMPOSITION_FILE}, ${PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE}, and ${FILESYSTEM_RECOVERY_COMPOSITION_FILE}`);
+        add(node, `normalized publication seam may be consumed only by ${ILLUSTRATION_PUBLICATION_COMPOSITION_FILE}, ${PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE}, ${CHARACTER_PHOTO_PUBLICATION_COMPOSITION_FILE}, and ${FILESYSTEM_RECOVERY_COMPOSITION_FILE}`);
       }
       if (targetsPortableNormalizedPublicationComposition(normalized, target)
         && normalized !== PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE
@@ -869,6 +872,7 @@ export function checkAssetImportStorageCompositionInventory(sources) {
   const normalizedConsumers = [
     ILLUSTRATION_PUBLICATION_COMPOSITION_FILE,
     PORTABLE_NORMALIZED_PUBLICATION_COMPOSITION_FILE,
+    CHARACTER_PHOTO_PUBLICATION_COMPOSITION_FILE,
     FILESYSTEM_RECOVERY_COMPOSITION_FILE
   ];
   if (normalizedImports.length !== normalizedConsumers.length

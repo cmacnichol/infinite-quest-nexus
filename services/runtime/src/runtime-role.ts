@@ -294,7 +294,7 @@ async function dispatchResolvedRuntimeRole(
       ...(settings?.isReady ? { settingsReadiness: settings.isReady } : {}),
       config, pool, generation, illustration, memory, providers, generationEvents, worldCampaign, authoring,
       infiniteWorldsProviders: providerGraph.infiniteWorlds,
-      ...(dependencies.createApiCast ? { cast: dependencies.createApiCast(pool, config, providerGraph.generation) } : {}),
+      ...(dependencies.createApiCast ? { cast: dependencies.createApiCast(pool, config, providerGraph.generation), portraitImageProvider: providerGraph.illustration.resolution } : {}),
     });
     try {
       await server.listen({ host: config.host, port: config.port });
@@ -367,7 +367,7 @@ async function dispatchResolvedRuntimeRole(
     ...(settings?.isReady ? { settingsReadiness: settings.isReady } : {}),
     config, pool, generation: apiGeneration, illustration, memory, providers, generationEvents, worldCampaign, authoring: apiAuthoring,
     infiniteWorldsProviders: apiProviderGraph.infiniteWorlds,
-    ...(dependencies.createApiCast ? { cast: dependencies.createApiCast(pool, config, apiProviderGraph.generation) } : {}),
+    ...(dependencies.createApiCast ? { cast: dependencies.createApiCast(pool, config, apiProviderGraph.generation), portraitImageProvider: apiProviderGraph.illustration.resolution } : {}),
   });
   try {
     await server.listen({ host: config.host, port: config.port });

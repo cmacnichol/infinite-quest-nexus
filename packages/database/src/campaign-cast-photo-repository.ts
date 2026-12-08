@@ -1,5 +1,6 @@
 import type { CastScope } from "../../contracts/src/campaign-cast.js";
-import { castPhotoSourceSchema, parsePortableCastPhotos, type CastCharacterPhoto, type PortableCastPhotos } from "../../contracts/src/campaign-cast-photos.js";
+import { CampaignCastError } from "../../application/src/campaign-cast/index.js";
+import { castPhotoSourceSchema, parsePortableCastPhotos, type CastCharacterPhoto, type CastPhotoSource, type PortableCastPhotos } from "../../contracts/src/campaign-cast-photos.js";
 import type { DatabaseClient } from "./pool.js";
 
 type PhotoRow = { characterId: string; assetId: string; source: string; setAt: string; supersededAt: string | null };
@@ -37,6 +38,51 @@ async function insertPhoto(client: DatabaseClient, destination: CastScope, chara
       SELECT $1,$2,$3,a.id,$5,$6,$7 FROM assets a WHERE a.id=$4 AND a.owner_user_id=$1`
     : `INSERT INTO campaign_cast_character_photos(owner_user_id,campaign_id,character_id,asset_id,source,set_at,superseded_at)
       VALUES($1,$2,$3,$4,$5,$6,$7)`, values);
+}
+
+async function readCurrentPhoto(client: DatabaseClient, scope: CastScope, characterId: string): Promise<CastCharacterPhoto | undefined> {
+  return (await readCastPhotoHistory(client, scope, characterId)).find(photo => !photo.supersededAt);
+}
+
+export async function readCurrentPhotoAssetId(client: DatabaseClient, scope: CastScope, characterId: string): Promise<string | null> {
+  return (await readCurrentPhoto(client, scope, characterId))?.assetId ?? null;
+}
+
+/**
+ * Ends the current link and adds the new one. The caller holds the campaign lock and has checked the character and the asset.
+ * A link starts at least a microsecond after the one before, because the archive contract refuses equal times.
+ */
+export async function setCastPhoto(client: DatabaseClient, scope: CastScope,
+  input: { characterId: string; assetId: string; source: CastPhotoSource; expectedAssetId: string | null }): Promise<CastCharacterPhoto> {
+  const current = await readCurrentPhoto(client, scope, input.characterId);
+  if (current?.assetId === input.assetId) return current;
+  if ((current?.assetId ?? null) !== input.expectedAssetId) throw new CampaignCastError("cast_photo_conflict");
+  const keys = [scope.campaignId, scope.ownerUserId, input.characterId];
+  const setAt = (await client.query<{ at: string }>(`SELECT ${micro("GREATEST(clock_timestamp(),max(p.set_at)+interval '1 microsecond',max(p.superseded_at))")} AS at
+    FROM campaign_cast_character_photos p WHERE p.campaign_id=$1 AND p.owner_user_id=$2 AND p.character_id=$3`, keys)).rows[0]!.at;
+  await client.query(`UPDATE campaign_cast_character_photos SET superseded_at=$4
+    WHERE campaign_id=$1 AND owner_user_id=$2 AND character_id=$3 AND superseded_at IS NULL`, [...keys, setAt]);
+  const photo = { characterId: input.characterId, assetId: input.assetId, source: input.source, setAt };
+  await insertPhoto(client, scope, input.characterId, photo, input.assetId, false);
+  return photo;
+}
+
+/** Gives a character its world version's photo, unless it ever had one here. A later world version changes nothing. */
+export async function linkWorldCharacterPhoto(client: DatabaseClient, scope: CastScope, input: { characterId: string; worldVersionId: string; entityId: string }): Promise<void> {
+  const photo = (await client.query<{ id: string }>(`SELECT a.id FROM world_versions v CROSS JOIN LATERAL jsonb_array_elements(v.content->'playableCharacters') person
+    JOIN assets a ON a.id::text=person->>'photoAssetId' AND a.owner_user_id=v.owner_user_id
+    WHERE v.id=$1 AND v.owner_user_id=$2 AND person->>'id'=$3 AND v.content->'assets' @> jsonb_build_array(jsonb_build_object('assetId',a.id::text,'role','world_version_asset')) LIMIT 1`,
+  [input.worldVersionId, scope.ownerUserId, input.entityId])).rows[0];
+  if (photo && !(await readCastPhotoHistory(client, scope, input.characterId)).length) await setCastPhoto(client, scope, { characterId: input.characterId, assetId: photo.id, source: "library", expectedAssetId: null });
+}
+
+/** Ends the current link. The history stays, so the player can choose the picture again. */
+export async function clearCastPhoto(client: DatabaseClient, scope: CastScope, input: { characterId: string; expectedAssetId: string | null }): Promise<void> {
+  const current = await readCurrentPhoto(client, scope, input.characterId);
+  if (!current) return;
+  if (current.assetId !== input.expectedAssetId) throw new CampaignCastError("cast_photo_conflict");
+  await client.query(`UPDATE campaign_cast_character_photos SET superseded_at=GREATEST(clock_timestamp(),set_at)
+    WHERE campaign_id=$1 AND owner_user_id=$2 AND character_id=$3 AND superseded_at IS NULL`, [scope.campaignId, scope.ownerUserId, input.characterId]);
 }
 
 /** Copy every link, with history, for characters that were copied; links for other characters, or to assets the destination owner lacks, stay behind. */

@@ -5,6 +5,9 @@ import type {
   SafeNormalizedAssetPublicationResult
 } from "../../application/src/assets/private-normalized-asset-publication.js";
 import type { PrivatePublishedIllustrationAsset } from "../../application/src/illustration/private-illustration-asset-publication.js";
+import type { RunnableImageJobTarget } from "../../application/src/illustration/types.js";
+import { recordAutomaticPhotoOutcome } from "./campaign-cast-auto-photo-repository.js";
+import { linkGeneratedPortrait } from "./character-photo-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 
 const ACTIVE_PARENT_STATUSES = ["assessing", "generating", "validating", "committing"] as const;
@@ -17,7 +20,11 @@ type ImageJobRow = Readonly<{
   turn_id: string | null;
   world_id: string | null;
   world_version_id: string | null;
-  target_type: "turn_illustration" | "world_cover" | "streaming_illustration";
+  target_type: RunnableImageJobTarget;
+  character_id: string | null;
+  character_key: string | null;
+  character_name: string | null;
+  expected_photo_asset_id: string | null;
   segment_id: string | null;
   generation_job_id: string | null;
   image_count: 1 | 2;
@@ -45,7 +52,11 @@ export type PrivateIllustrationPublicationJob = Readonly<{
   turnId: string | null;
   worldId: string | null;
   worldVersionId: string | null;
-  targetType: "turn_illustration" | "world_cover" | "streaming_illustration";
+  targetType: RunnableImageJobTarget;
+  characterId: string | null;
+  characterKey: string | null;
+  characterName: string | null;
+  expectedPhotoAssetId: string | null;
   segmentId: string | null;
   generationJobId: string | null;
   imageCount: 1 | 2;
@@ -87,6 +98,11 @@ export type PrivatePendingIllustrationFinalization = Readonly<{
   publicationState: "committed_finalization_pending" | "published";
 }>;
 
+/** The context table and the archives know four targets. A new one would make new archives unreadable to older installations. */
+export function portableContextTarget(target: RunnableImageJobTarget): "turn_illustration" | "world_cover" | "streaming_illustration" | "other" {
+  return target === "character_portrait" || target === "world_character_portrait" ? "other" : target;
+}
+
 function stableError(code: string): Error {
   return new Error(code);
 }
@@ -100,6 +116,10 @@ function publicJob(row: ImageJobRow): PrivateIllustrationPublicationJob {
     worldId: row.world_id,
     worldVersionId: row.world_version_id,
     targetType: row.target_type,
+    characterId: row.character_id,
+    characterKey: row.character_key,
+    characterName: row.character_name,
+    expectedPhotoAssetId: row.expected_photo_asset_id,
     segmentId: row.segment_id,
     generationJobId: row.generation_job_id,
     imageCount: row.image_count,
@@ -125,7 +145,8 @@ const JOB_COLUMNS = `
   job.image_count,job.provider_profile_id,job.requested_model,job.prompt,job.prompt_hash,
   job.provider_type,job.generation_revision,job.remote_job_id,job.provider_request_metadata,
   job.size,job.aspect_ratio,job.quality,job.output_format,job.lease_owner,
-  job.lease_expires_at,job.status`;
+  job.lease_expires_at,job.status,
+  job.character_id,job.character_key,job.character_name,job.expected_photo_asset_id`;
 
 const JOB_OWNER_JOINS = `
   LEFT JOIN campaigns campaign
@@ -218,6 +239,8 @@ export function createPostgresIllustrationAssetPublicationRepository(
 
     async lockCompletionInTransaction(database, { job, workerId }) {
       if (!(await activeParent(database, job.ownerUserId, job.generationJobId, job.turnId))) return null;
+      // The portrait is linked below. A deletion takes the campaign before its jobs, so this takes them in the same order.
+      if (job.targetType === "character_portrait" && !(await database.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [job.campaignId, job.ownerUserId])).rows[0]) return null;
       const locked = await database.query<ImageJobRow>(
         `SELECT ${JOB_COLUMNS}
            FROM image_jobs job
@@ -249,7 +272,7 @@ export function createPostgresIllustrationAssetPublicationRepository(
           job.worldVersionId,
           job.campaignId,
           job.turnId,
-          job.targetType,
+          portableContextTarget(job.targetType),
           variantIndex,
           job.prompt,
           job.providerProfileId,
@@ -265,7 +288,7 @@ export function createPostgresIllustrationAssetPublicationRepository(
         ],
       );
       const references: Array<Readonly<{ intentKey: string; referenceId: string }>> = [];
-      if (job.campaignId) {
+      if (job.campaignId && job.targetType !== "character_portrait") {
         const reference = await database.query<{ id: string }>(
           `INSERT INTO asset_references (
              owner_user_id,asset_id,campaign_id,turn_id,asset_role
@@ -424,6 +447,10 @@ export function createPostgresIllustrationAssetPublicationRepository(
           "UPDATE worlds SET cover_asset_id=$3,updated_at=now() WHERE id=$1 AND owner_user_id=$2",
           [job.worldId, job.ownerUserId, primary.result.assetId],
         );
+      } else if (job.targetType === "character_portrait") {
+        await linkGeneratedPortrait(database, { ownerUserId: job.ownerUserId, campaignId: job.campaignId! },
+          { characterId: job.characterId!, assetId: primary.result.assetId, expectedAssetId: job.expectedPhotoAssetId });
+        await recordAutomaticPhotoOutcome(database, job.id, "completed");
       } else if (!job.segmentId && job.turnId) {
         await database.query(
           "UPDATE turns SET image_url=$3 WHERE id=$1 AND owner_user_id=$2",

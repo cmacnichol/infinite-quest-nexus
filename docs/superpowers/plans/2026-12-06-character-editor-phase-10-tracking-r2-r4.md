@@ -470,7 +470,7 @@ export function clearCastPhoto(client, scope, input: { characterId: string; expe
 - A removed or merged character refuses new photos. Its links stay, for restore and Undo merge. A merged character shows its target's photo.
 - Photos survive a rewind. A link to a character that no longer exists is ignored by readers (D47).
 
-- [ ] **Step 1: Write the failing tests** for each rule, plus `another owner's asset is refused as not found` and `a concurrent pair of sets leaves one current link`. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus `campaign-cast-photos` integration.** **Step 5: Commit.** `feat(cast): set and clear a character's reference photo`
+- [x] **Step 1: Write the failing tests** for each rule, plus `another owner's asset is refused as not found` and `a concurrent pair of sets leaves one current link`. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus `campaign-cast-photos` integration.** **Step 5: Commit.** `feat(cast): set and clear a character's reference photo`
 
 ### Task 14: Upload
 
@@ -489,7 +489,7 @@ export function clearCastPhoto(client, scope, input: { characterId: string; expe
 - Uploads are published with automatic reuse off, so library matching never puts one in a story turn. **Save to my library** changes the reuse scope and leaves automatic reuse off.
 - Check Caddy, Compose and Swarm body limits in the deployment files. Document them if they are below 10 MB.
 
-- [ ] **Step 1: Write the failing tests:** accepted types; HTML, SVG and a truncated PNG refused; too large; too many pixels; two files; GPS metadata gone; wrong owner; a storage failure leaves the old photo. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run.** **Step 5: Commit.** `feat(api): upload a character photo`
+- [x] **Step 1: Write the failing tests:** accepted types; HTML, SVG and a truncated PNG refused; too large; too many pixels; two files; GPS metadata gone; wrong owner; a storage failure leaves the old photo. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run.** **Step 5: Commit.** `feat(api): upload a character photo`
 
 ### Task 15: Generated portraits
 
@@ -519,7 +519,7 @@ export function hasPortraitAppearance(person: CastCharacter): boolean;
 - **Portraits block neither play, transfer nor deletion.** Transfer counts `recoverable` image jobs, and campaign and world deletion count active ones. Leave portrait targets out of all three counts. Deletion cancels them. System Archive import is the exception: `activeWorkCounts` in `system-archive-import-repository.ts` counts every image job at the destination. Keep that, because an import replaces the owner's data and must not race a worker. Say in the runbook that an import waits for portraits as it does for other pictures.
 - A portrait job never appears as a turn illustration or a cover. Check the queries that take "the latest image job" of a campaign or a world. The cover query today has no target filter and would pick up a world portrait. Fix it with a test.
 
-- [ ] **Step 1: Write the failing tests** for each rule, plus `a portrait passes through real publication and a System Archive round trip`; `a library-only campaign never matches a portrait or an upload`; `a queued or recoverable portrait does not stop transfer or deletion`; `a failed portrait leaves the story and other illustration jobs alone` and `a portrait job never blocks a replacement or a rewind of the latest turn`. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus the `illustration-repository`, `illustration-routes` and `illustration-accuracy` integration files.** **Step 5: Commit.** `feat(illustrations): generate character portraits`
+- [x] **Step 1: Write the failing tests** for each rule, plus `a portrait passes through real publication and a System Archive round trip`; `a library-only campaign never matches a portrait or an upload`; `a queued or recoverable portrait does not stop transfer or deletion`; `a failed portrait leaves the story and other illustration jobs alone` and `a portrait job never blocks a replacement or a rewind of the latest turn`. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus the `illustration-repository`, `illustration-routes` and `illustration-accuracy` integration files.** **Step 5: Commit.** `feat(illustrations): generate character portraits`
 
 ### Task 16: World photos
 
@@ -537,7 +537,7 @@ export function hasPortraitAppearance(person: CastCharacter): boolean;
 - A world portrait uses the draft's genre and tone.
 - Promotion of a campaign character to a world draft copies the photo link and adds the binding.
 
-- [ ] **Step 1: Write the failing tests** for each rule, plus `deleting the world draft entry drops the binding` and `an asset used by a published version cannot be deleted from the library` (or state what the asset rules do today). **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus `world-library` and `world-campaign-repository` integration.** **Step 5: Commit.** `feat(worlds): give roster characters a photo`
+- [x] **Step 1: Write the failing tests** for each rule, plus `deleting the world draft entry drops the binding` and `an asset used by a published version cannot be deleted from the library` (or state what the asset rules do today). **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus `world-library` and `world-campaign-repository` integration.** **Step 5: Commit.** `feat(worlds): give roster characters a photo`
 
 ### Task 17: Auto photo
 
@@ -557,7 +557,7 @@ export function hasPortraitAppearance(person: CastCharacter): boolean;
 - A missing provider starts nothing, writes no row and uses up nothing. The trigger can run later. A failed call uses it up, and the page offers Generate.
 - `automaticCalls.photo` counts rows with `dispatched_at`. The image job's `submitted_at` is not enough, because providers that answer at once never set it.
 
-- [ ] **Step 1: Write the failing tests,** with the same set as Task 9 for photos, plus `the retry route refuses an automatic portrait and changes nothing`, `a crash after dispatch makes no second picture` and `deleting and recreating the provider profile makes no second picture`. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run.** **Step 5: Commit.** `feat(cast): generate one photo automatically when asked to`
+- [x] **Step 1: Write the failing tests,** with the same set as Task 9 for photos, plus `the retry route refuses an automatic portrait and changes nothing`, `a crash after dispatch makes no second picture` and `deleting and recreating the provider profile makes no second picture`. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run.** **Step 5: Commit.** `feat(cast): generate one photo automatically when asked to`
 
 ### Task 18: Photo screens, portability and the final gate
 
@@ -574,12 +574,27 @@ export function hasPortraitAppearance(person: CastCharacter): boolean;
 - Illustrations do not use the photo (D12).
 - **Portability (D48).** Photos already have readers in archives, branches and transfers, with no real data so far. Add tests with photos that came through the real writers: uploaded, generated, linked from the library, and inherited from a world. World `photoAssetId` is still removed from Campaign Archives (R0 ruling R7). The campaign's own link carries the picture.
 
-- [ ] **Step 1: Write the failing tests.** Browser, in each client: upload, replace, undo through history, remove; choose from library; Generate unavailable without a provider; the photo appears in the card and in the selector. One phone-width case for the control, in each client. One world editor case in each client.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement, Nexus then web-next.**
-- [ ] **Step 4: Portability tests,** including two users, then the Campaign Archive, System Archive, branch and transfer integration files.
-- [ ] **Step 5: Documentation.** The runbook boundary (an older build holds portrait jobs; it reads the photos), storage and backup size, body limits, the user guide, and the status of both specs.
-- [ ] **Step 6: Full gate:** `pnpm check`, unit, integration, `pnpm test:e2e`, `pnpm test:e2e:story-only` if it exists, docs build, bundle budget, and the images from the `package` job. Drive both clients against a real server at 390 and 1366 pixels, and at 200% zoom.
-- [ ] **Step 7: Commit.** `feat(web): reference photos for every character`. Review, then ask the user before pushing.
+- [x] **Step 1: Write the failing tests.** Browser, in each client: upload, replace, undo through history, remove; choose from library; Generate unavailable without a provider; the photo appears in the card and in the selector. One phone-width case for the control, in each client. One world editor case in each client.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement, Nexus then web-next.**
+- [x] **Step 4: Portability tests,** including two users, then the Campaign Archive, System Archive, branch and transfer integration files.
+- [x] **Step 5: Documentation.** The runbook boundary (an older build holds portrait jobs; it reads the photos), storage and backup size, body limits, the user guide, and the status of both specs.
+- [x] **Step 6: Full gate:** `pnpm check`, unit, integration, `pnpm test:e2e`, `pnpm test:e2e:story-only` if it exists, docs build, bundle budget, and the images from the `package` job. Drive both clients against a real server at 390 and 1366 pixels, and at 200% zoom.
+- [x] **Step 7: Commit.** `feat(web): reference photos for every character`. Review, then ask the user before pushing.
+
+**As built (10d):**
+
+- **Uploads are stored at no more than 2,048 pixels on a side,** and encoded again without metadata. The upload routes count as *generation* in `request-admission.ts`, because the import limit is only four requests a minute.
+- **A finished world portrait is applied by the open editor,** because a draft changes only at a revision that the editor holds. If the editor is closed, the picture waits under **Earlier photos**. The server keeps the list of pictures in the draft. `world_character_photo_history` (migration `0152`) remembers each photo that a draft change replaced or removed.
+- **A new world character gets a photo after the draft is saved once.** A draft save waits for a photo change that is on its way.
+- **The asset library has no deletion,** only archiving. A picture in a published version therefore stays.
+- **An automatic portrait is an ordinary portrait job with an empty request key.** Its row in `campaign_cast_auto_photos` (migration `0151`) prevents a second call. A cancelled automatic job is not shown on the page.
+- **A System Archive import waits for portraits,** as for every unfinished image job.
+- **The photo control is one module for both clients and for campaigns and worlds:** `apps/web/src/character-editor/photo-control.ts`. The library picker is the image library that Nexus already has.
+- **The D16 test** is `tests/unit/storyteller-game-data-exclusion.test.ts`. The file that Task 14 names does not exist.
+- **No body limit was found** in the Compose or Swarm files. The runbook says what a reverse proxy needs.
+- **An existing problem that portraits make more common:** a campaign with a published generated picture cannot be deleted, because `image_job_asset_publications` refuses every deletion. It is not changed here.
+
+---
 
 ## Carry forward
 

@@ -7,6 +7,7 @@ import {
   castWriteResultSchema, charactersWorkspaceStatusSchema, editStartingProfileResultSchema, editStartingProfileSchema, detachCastAttachmentResultSchema, detachCastAttachmentSchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
   createSceneCharacterSchema, sceneSuggestionsRequestSchema, sceneSuggestionsResponseSchema, fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema, normalizeCastAlias, normalizeNonCharacterPhrase, resolveFleshOutSchema, type FleshOutReviewItem, pointOfViewSelectionSchema, resolveCastCandidateSchema, resolveCharacterMatching, reviewDecisionRequestSchema, reviewDecisionResultSchema, type CharacterMatchingSetting
 } from "../../../packages/contracts/src/index.js";
+import { createPhotoServer, type PhotoServer } from "./photo-server.js";
 import type { SuggestibleIdentity } from "../../../packages/domain/src/campaign-cast-name-matching.js";
 
 /** The server's own matching rules. Playwright's loader cannot follow the domain package's imports, so tsx loads it. */
@@ -44,7 +45,7 @@ export type Write = { method: string; path: string; body: any };
 /** Two more characters of the review seed, with a shared last name. */
 export const vanes = { aldous: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", elena: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2" } as const;
 /** `characterMatching` null is a campaign from before automatic matching, which shows the upgrade notice. */
-export type CharactersApiOptions = { review?: boolean; characterMatching?: CharacterMatchingSetting | null; fleshOut?: boolean };
+export type CharactersApiOptions = { review?: boolean; characterMatching?: CharacterMatchingSetting | null; fleshOut?: boolean; imageProvider?: boolean };
 type Candidate = { id: string; state: "pending" | "resolved" | "dismissed"; decisionId: string; paragraph: number; quote: string; name: string; role?: string; undoneEvent?: string };
 /** `confirmed` is what `learn_alias` stored when the user made the match; an automatic match has none. */
 type Match = { eventId: string; characterId: string; paragraph: number; quote: string; confirmed?: string; detached: boolean };
@@ -55,13 +56,13 @@ type Match = { eventId: string; characterId: string; paragraph: number; quote: s
  * `fleshOut` makes Tobin only a name, lets Flesh out answer for him, and gives Mara a finished automatic run that waits for an answer.
  * The suggestions come from the server's own rules: Mara (twice), Captain Holt and the crowd have one, and Vane is ambiguous.
  */
-export async function routeCharactersApi(page: Page, turnControlStyle: "flexible_action" | "flexible_scene" = "flexible_action", { review = false, characterMatching = "confident_v3", fleshOut = false }: CharactersApiOptions = {}) {
+export async function routeCharactersApi(page: Page, turnControlStyle: "flexible_action" | "flexible_scene" = "flexible_action", { review = false, characterMatching = "confident_v3", fleshOut = false, imageProvider = false }: CharactersApiOptions = {}) {
   const { isBlockedByNonCharacterRule, isTeachableForm, matchedForm, suggestCastIdentity } = await matchingRules;
   const boundary = { turnNumber: 1, timelineRevision: 0 }, sourceHash = "a".repeat(64);
   let castRevision = 0, reviewRevision = 0;
   /** Set by `setGenerationPending`: sync status then reports a generation in progress, which locks open sections. */
   let pendingGeneration: unknown = null;
-  const writes: Write[] = [];
+  const writes: Write[] = [], photos: Record<string, PhotoServer> = {};
   const starting = { name: "Iven", revision: 0, profile: { identity: { aliases: [], pronouns: "" }, story: { role: "Courier", personality: "Quiet", goals: "" }, appearance: {}, unclassifiedNotes: "" } as any };
   const observation = (characterId: string, field: string, value: string) => ({ id: crypto.randomUUID(), characterId, field, value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
     evidence: { kind: "turn", turnId, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: "Mara waits at the gate." } });
@@ -219,9 +220,16 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     legacyCharacterText: "Iven", rpgStats: [], defaultTriggers: [] });
   await page.route("**/api/v1/**", async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method();
-    if (method !== "GET") writes.push({ method, path, body: request.postDataJSON() });
+    if (method !== "GET") writes.push({ method, path, body: request.headers()["content-type"]?.startsWith("multipart/") ? null : request.postDataJSON() });
     if (path.includes("/cast")) {
       const tail = path.split("/cast/")[1];
+      const photo = /^([^/]+)\/(photos|photo(?:\/.*)?)$/u.exec(tail ?? "");
+      if (photo && characters[photo[1]!]) {
+        const person = characters[photo[1]!], server = photos[person.id] ??= createPhotoServer({ provider: imageProvider });
+        const answer = server.answer(method, photo[2]!, request);
+        if (answer.changed) { if (server.current) person.photo = { assetId: server.current.assetId, source: server.current.source }; else delete person.photo; }
+        return send(route, method === "GET" || answer.job ? answer.json : { photo: server.current ? { characterId: person.id, assetId: server.current.assetId, source: server.current.source, setAt: server.current.setAt } : null }, answer.status);
+      }
       const matching = tail ? matchingRoute(route, method, tail, method === "GET" ? null : request.postDataJSON()) : null;
       if (matching) return matching;
       if (tail === "workspace-status") return reply(route, charactersWorkspaceStatusSchema, { revision: castRevision, boundary, capabilities: { editing: true, discovery: true, autoMatch: true, backfill: false, context: true }, contextDisabledReason: null,
@@ -230,7 +238,7 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
         const eligible = Object.keys(characters).map(character).filter(person => person.origin.kind === "protagonist" || person.pointOfViewEligible);
         return reply(route, pointOfViewSelectionSchema, { playMode: turnControlStyle === "flexible_scene" ? "story_only" : "game", available: turnControlStyle === "flexible_scene", unavailableReason: null,
           startingCharacterId: ids.starting, selectedCharacterId: ids.starting, fallback: null,
-          candidates: eligible.map(person => ({ characterId: person.id, name: person.name, startingCharacter: person.origin.kind === "protagonist", status: null, thin: fleshOut && person.id === ids.added && !Object.keys(person.profile).length, lastKnownLocation: null })) });
+          candidates: eligible.map(person => ({ characterId: person.id, name: person.name, startingCharacter: person.origin.kind === "protagonist", status: null, thin: fleshOut && person.id === ids.added && !Object.keys(person.profile).length, lastKnownLocation: null, photoAssetId: person.photo?.assetId ?? null })) });
       }
       if (tail === "discovery") return send(route, { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: pending().length, firstGap: null });
       if (tail?.startsWith("scans")) return send(route, { scan: null, capabilities: { castBackfill: false } });
@@ -317,7 +325,7 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
   const setGenerationPending = (pending: boolean) => {
     pendingGeneration = pending ? { id: crypto.randomUUID(), status: "generating", action: "Look", expectedTurnNumber: 2, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", operationKind: "append", replacementTurnId: null } : null;
   };
-  return { writes, starting, observed, overrides, characters, campaign, setGenerationPending };
+  return { writes, photos, starting, observed, overrides, characters, campaign, setGenerationPending };
 }
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;

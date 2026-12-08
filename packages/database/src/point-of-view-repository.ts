@@ -1,3 +1,4 @@
+import { readCastPhotos } from "./campaign-cast-photo-repository.js";
 import { castPointOfViewEligible, type CastCharacter, type CastScope } from "../../contracts/src/campaign-cast.js";
 import { POINT_OF_VIEW_HISTORY_MAX_EARLIER_NAMES, POINT_OF_VIEW_HISTORY_MAX_RUNS, POINT_OF_VIEW_HISTORY_VERSION, POINT_OF_VIEW_MAX_CANDIDATES, pointOfViewHistorySchema,
   pointOfViewSelectionSchema, type PointOfViewErrorCode, type PointOfViewHistory, type PointOfViewSelection } from "../../contracts/src/point-of-view.js";
@@ -219,9 +220,10 @@ export async function readPointOfViewSelection(client: DatabaseClient, scope: Ca
   const available = campaign.story_only && unavailableReason === null;
   const starting = cast.characters.find((person) => person.origin.kind === "protagonist");
   const chosen = starting ? await defaultFrom(client, scope, castOf(cast.characters, starting.id), { throughTurn: cast.activeTurnNumber, contextAvailable: available }) : null;
+  const photos = new Map((await readCastPhotos(client, scope)).map((photo) => [photo.characterId, photo.assetId]));
   const candidate = (person: CastCharacter) => {
     const situation = cast.situation(person), location = situation.fields.find((item) => item.field === "state.location");
-    return { characterId: person.id, name: situation.name, startingCharacter: person.origin.kind === "protagonist",
+    return { characterId: person.id, name: situation.name, startingCharacter: person.origin.kind === "protagonist", photoAssetId: photos.get(person.id) ?? null,
       status: projectCastFictionText(person.profile["state.status"]) || null,
       thin: isThinAuthority(person.origin.kind === "protagonist" ? cast.startingAuthority : castCharacterAuthority(person)),
       lastKnownLocation: location ? { value: location.value, turnNumber: location.turnNumber } : null };

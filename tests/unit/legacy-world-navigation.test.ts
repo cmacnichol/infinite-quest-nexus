@@ -35,7 +35,7 @@ function selectionHarness({
   const detailRequests = new Map<string, Promise<Record<string, unknown>>>();
   const detailEpochs = new Map<string, number>();
   const availableWorlds = [world("world-a", "World Alpha"), world("world-b", "World Beta")];
-  const source = functionSources(["selectWorld", "isCurrentWorldSelection", "getDashboardWorldDetails", "beginDashboardWorldDetailRequest", "isDashboardWorldDetailRequestCurrent"]);
+  const source = functionSources(["showWorldEditorMeta", "selectWorld", "isCurrentWorldSelection", "getDashboardWorldDetails", "beginDashboardWorldDetailRequest", "isDashboardWorldDetailRequestCurrent"]);
   const names = [
     "elements", "api", "dismissEditDialog", "worldAuthorBusy", "editDialogSessions", "renderManagementWorlds",
     "setWorldEditorDisabled", "number", "Option", "updateWorldVersionDeleteAvailability", "updateCharacterGeneratorAvailability",
@@ -227,7 +227,7 @@ function retiredCoverSelectionHarness(api: (path: string) => Promise<Record<stri
   const detailEpochs = new Map<string, number>();
   const editorDisabled = vi.fn();
   const source = functionSources([
-    "selectWorld", "isCurrentWorldSelection", "getDashboardWorldDetails", "beginDashboardWorldDetailRequest",
+    "showWorldEditorMeta", "selectWorld", "isCurrentWorldSelection", "getDashboardWorldDetails", "beginDashboardWorldDetailRequest",
     "isDashboardWorldDetailRequestCurrent", "invalidateDashboardWorldDetails", "monitorWorldCoverJobWithSequence"
   ]);
   const implementation = Function(

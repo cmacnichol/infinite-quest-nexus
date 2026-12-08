@@ -19,7 +19,8 @@ import { NON_CHARACTER_RULE_LIMIT, characterMatchingSettingSchema, characterTrac
 import { createCastReviewDecisionRepository } from "./campaign-cast-review-decision-repository.js";
 import { countCastReviewItems, readCastKnownNames, readCastReviewItems } from "./campaign-cast-review-read.js";
 import { readCampaignMatchingSettings, readCastMatchPage, readCastMatchSources } from "./campaign-cast-matching-repository.js";
-import { readCastPhotos } from "./campaign-cast-photo-repository.js";
+import { linkWorldCharacterPhoto, readCastPhotos, readCurrentPhotoAssetId } from "./campaign-cast-photo-repository.js";
+import { withWorldCharacterPhotos, worldCharacterPhoto } from "../../domain/src/world-character-photos.js";
 import { createCastCandidateRepository } from "./campaign-cast-candidate-repository.js";
 import { z } from "zod";
 import {
@@ -42,9 +43,11 @@ import { buildScopedEntityCatalog } from "../../domain/src/entity-references.js"
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { sha256, stableStringify, truncateAtBoundary } from "../../domain/src/text.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
-import { createsAutomaticFleshOut, queueAutomaticFleshOut, readFleshOutJob, readFleshOutReviewItems, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
+import { queueAutomaticPhoto } from "./campaign-cast-auto-photo-repository.js";
+import { automationCommands, newCharacterAutomation, queueAutomaticFleshOut, readFleshOutJob, readFleshOutReviewItems, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
 import { castAutomationRequestSchema, createSceneCharacterSchema, resolveFleshOutSchema } from "../../contracts/src/campaign-cast-flesh-out.js";
 import { readPointOfViewSelection } from "./point-of-view-repository.js";
+import { keepReplacedWorldPhotos } from "./world-character-photo-repository.js";
 import { addScenePin, endScenePin } from "./campaign-cast-scene-pin-repository.js";
 import { isNewSceneName } from "../../domain/src/cast-scene.js";
 
@@ -497,12 +500,14 @@ async function changeNonCharacterRules(pool: DatabasePool, editingEnabled: boole
   });
 }
 
-/** Reader-only: photo links live outside the journal, so write receipts never carry them. A link whose character is absent is ignored. */
+/** Reader-only: photo links live outside the journal, so write receipts never carry them. A link whose character is absent is ignored. A merged character shows its target's photo. */
 async function withCastPhotos(client: DatabaseClient, scope: CastScope, value: CastSnapshot): Promise<CastSnapshot> {
   const photos = new Map((await readCastPhotos(client, scope)).map(photo => [photo.characterId, photo]));
   if (!photos.size) return value;
+  const mergedInto = new Map(value.characters.map(person => [person.id, person.mergedIntoCharacterId]));
+  const shownAs = (id: string) => { const seen = new Set<string>(); for (let next = mergedInto.get(id); next && !seen.has(next); next = mergedInto.get(next)) { seen.add(next); id = next; } return id; };
   return { ...value, characters: value.characters.map(person => {
-    const photo = photos.get(person.id);
+    const photo = photos.get(shownAs(person.id));
     return photo ? { ...person, photo: { assetId: photo.assetId, source: photo.source } } : person;
   }) };
 }
@@ -889,6 +894,7 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   const evidenceTurns = batch.commands.flatMap(command => (command.kind === "mention" || command.kind === "observe") && command.evidence.kind === "turn" ? [command.evidence.turnNumber] : []);
   const earliestEvidenceTurn = evidenceTurns.length ? Math.min(...evidenceTurns) : undefined;
   for (const stored of payload) await applyCommand(client, scope, campaign, receipt.eventId, batch.boundary, stored, trustedAuthored, earliestEvidenceTurn);
+  for (const command of batch.commands) if (command.kind === "seed_profile" && command.evidence.kind === "world") await linkWorldCharacterPhoto(client, scope, command);
   if (attachmentInput) {
     const attachment = castAttachmentSchema.parse({ ...attachmentInput, eventId: receipt.eventId, observationIds: receipt.observationIds });
     if (batch.commands.some((command) => command.kind !== "create" && command.characterId !== attachment.characterId)
@@ -914,6 +920,10 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   if (!deferMetadataRefresh && (someoneLeft || batch.commands.some((command) => ["create", "identity", "merge", "unmerge", "remove", "restore", "set_starting_profile"].includes(command.kind)))) {
     await refreshCastChronicleMetadata(client, scope, value);
   }
+  // The first appearance value, or the checkbox itself, starts an automatic portrait.
+  const touched = new Set([...receipt.characterIds, ...batch.commands.flatMap(command => "characterId" in command && command.characterId ? [command.characterId] : [])]);
+  for (const person of value.characters) if (touched.has(person.id)) await queueAutomaticPhoto(client, scope, person,
+    person.origin.kind === "protagonist" ? startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot).profile : null);
   if (publicCharacterId) {
     const remaining = value.characters.find((person) => person.id === publicCharacterId);
     const character = structuredClone((remaining ?? beforeUndo?.characters.find((person) => person.id === publicCharacterId))!);
@@ -1192,7 +1202,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId]);
     if (active.rows.length) throw new CampaignCastError("cast_generation_active");
     const commands: CastCommand[] = [];
-    const targetId = characterId ?? randomUUID(), fleshOut = !characterId && await createsAutomaticFleshOut(client, scope, "player");
+    const targetId = characterId ?? randomUUID(), automation = characterId ? null : await newCharacterAutomation(client, scope, "player");
     if (characterId) {
       const edit = request as EditCastCharacter;
       const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
@@ -1235,7 +1245,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
       assertNoRemovedNames(current.characters, [create.name, ...create.aliases]);
       commands.push({ kind: "create", name: create.name, aliases: create.aliases, origin: { kind: "manual" } });
-      if (fleshOut) commands.push({ kind: "set_automation", characterId: targetId, autoFleshOut: true });
+      commands.push(...automationCommands(targetId, automation));
     }
     for (const [field, value] of Object.entries(characterId ? (request as EditCastCharacter).setOverrides ?? {} : (request as CreateCastCharacter).profile)) {
       commands.push(castCommandSchema.parse({ kind: "override", characterId: targetId, field, value }));
@@ -1248,7 +1258,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
     } catch { throw new CampaignCastError("cast_invalid_request"); }
     const { result } = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary,
       idempotencyKey: request.idempotencyKey, commands }, requestHash, targetId);
-    if (fleshOut) await queueAutomaticFleshOut(client, scope, targetId);
+    if (automation?.autoFleshOut) await queueAutomaticFleshOut(client, scope, targetId);
     return result!;
   }
   /** The checks every change of one character shares. `prior` is the answer an earlier request with the same key got. */
@@ -1553,7 +1563,11 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         character.profile = characterProfileSchema.parse(profile);
         if (!target) character.source = { type: "campaign-promotion" };
         const characters = target ? context.content.playableCharacters.map(item => item.id === target.id ? character : item) : [...context.content.playableCharacters, character];
-        const content = worldContentSchema.parse({ ...context.content, playableCharacters: characters });
+        const promoted = worldContentSchema.parse({ ...context.content, playableCharacters: characters });
+        // The photo goes along. A replaced entry keeps its own when the character has none.
+        const photo = await readCurrentPhotoAssetId(client, scope, id);
+        const content = photo ? withWorldCharacterPhotos(promoted, new Map(promoted.playableCharacters.map(entry => [entry.id, entry.id === character.id ? photo : worldCharacterPhoto(promoted, entry)]))) : promoted;
+        await keepReplacedWorldPhotos(client, { ownerUserId: scope.ownerUserId, worldId: request.worldId }, context.content, content);
         const result = { worldId: request.worldId, draftRevision: context.draft.revision + 1, characterId: character.id };
         await client.query("UPDATE world_drafts SET content=$3,revision=$4,updated_at=now() WHERE world_id=$1 AND owner_user_id=$2", [request.worldId, scope.ownerUserId, JSON.stringify(content), result.draftRevision]);
         await client.query("INSERT INTO campaign_cast_promotion_receipts(owner_user_id,world_id,idempotency_key,request_fingerprint,result) VALUES($1,$2,$3,$4,$5)", [scope.ownerUserId, request.worldId, request.idempotencyKey, fingerprint, JSON.stringify(result)]);
@@ -1980,6 +1994,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,starting.character_profile_revision,
             c.selected_character_id,c.character_tracking,c.character_matching,c.non_character_rules,c.auto_flesh_out_new_characters,c.auto_photo_new_characters,
             (SELECT jsonb_build_array(count(*),count(dispatched_at),max(updated_at)) FROM campaign_cast_flesh_out_jobs j WHERE j.campaign_id=c.id) AS flesh_out_jobs,
+            (SELECT jsonb_build_array(count(*),count(dispatched_at),max(updated_at)) FROM campaign_cast_auto_photos a WHERE a.campaign_id=c.id) AS auto_photos,
+            (SELECT jsonb_build_array(count(*),max(set_at),max(superseded_at)) FROM campaign_cast_character_photos p WHERE p.campaign_id=c.id) AS photos,
             s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
             FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id
             LEFT JOIN campaign_cast_state s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
@@ -1989,7 +2005,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           trackingSetting = characterTrackingSettingSchema.nullable().parse(row.character_tracking);
           matchingSetting = characterMatchingSettingSchema.nullable().parse(row.character_matching);
           newCharacters = { autoFleshOut: row.auto_flesh_out_new_characters, autoPhoto: row.auto_photo_new_characters };
-          automaticCalls = { fleshOut: row.flesh_out_jobs[1], photo: 0 };
+          automaticCalls = { fleshOut: row.flesh_out_jobs[1], photo: row.auto_photos[1] };
           return stableStringify(row);
         };
         let trackingSetting: CharacterTrackingSetting | null = null, matchingSetting: CharacterMatchingSetting | null = null;
@@ -2054,7 +2070,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         // Every level needs editing, so the status names that limit even for a legacy (null) or Off campaign.
         const characterTracking = { setting: trackingSetting, effective: effectiveCharacterTrackingLevel(resolvedTracking),
           limitedBy: options.editingEnabled === true ? resolvedTracking.limitedBy : "editing_disabled" as const };
-        const value = { snapshot: projected.snapshot, reviewIds: [...reviewIds], conflictIds: [...conflictIds], attentionCounts, status: {
+        const value = { snapshot: await withCastPhotos(client, scope, projected.snapshot), reviewIds: [...reviewIds], conflictIds: [...conflictIds], attentionCounts, status: {
           revision: state.revision, boundary, capabilities: { editing: options.editingEnabled === true,
             discovery: options.discoveryEnabled === true, autoMatch: options.castAutoMatchEnabled === true && options.discoveryEnabled === true && options.editingEnabled === true, backfill: options.backfillEnabled === true,
             context }, narratorState, contextDisabledReason: context ? null : "Story Memory or character context is unavailable.",

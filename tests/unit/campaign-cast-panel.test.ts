@@ -651,6 +651,13 @@ describe("legacy cast panel", () => {
       await vi.waitFor(() => expect(view.dialog.textContent).toContain("Auto flesh out is off."));
       expect(view.setAutomation).toHaveBeenCalledWith("campaign", MARA, expect.objectContaining({ expectedCharacterRevision: 1, autoFleshOut: false })); view.panel.requestClose();
     });
+    it("has Auto photo when the server has photos, and reads the photo again after a change", async () => {
+      const read = vi.fn(async () => ({ photos: [], generation: { available: true, hasAppearance: true, job: null } })), setAutomation = vi.fn(async () => ({ revision: 2, boundary, character: person(MARA, "Mara", { origin: { kind: "discovered" }, revision: 2, automation: { autoFleshOut: true, autoPhoto: true } }) }));
+      const view = waiting({ photos: () => ({ read, linksFinished: true }), setAutomation }); await open(view);
+      const box = view.dialog.querySelectorAll<HTMLInputElement>(".cast-automation input")[1]!; box.checked = true; box.dispatchEvent(new view.window.Event("change"));
+      await vi.waitFor(() => expect(view.dialog.textContent).toContain("Auto photo is on."));
+      expect(setAutomation).toHaveBeenCalledWith("campaign", MARA, expect.objectContaining({ autoPhoto: true })); await vi.waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(1)); view.panel.requestClose();
+    });
     it("opens with the character when the selector asks for it", async () => {
       const view = waiting(); await view.panel.open(MARA, null, { fleshOut: true });
       expect(view.dialog.querySelector<HTMLElement>(".cast-flesh-out")!.hidden).toBe(false); view.panel.requestClose();

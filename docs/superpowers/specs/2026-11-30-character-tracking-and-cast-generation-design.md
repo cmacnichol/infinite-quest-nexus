@@ -1,6 +1,6 @@
 # Character tracking, cast generation and POV readiness — preliminary design brief
 
-Status: **Reviewed (3 rounds) — awaiting approval.** Date: 2026-11-30. Baseline: `main` at `60a987ad`.
+Status: **Built.** R0 and R1 are merged. R2 to R4 are releases 10a to 10d of the [Phase 10 plan](../plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which also records what was built differently. Date: 2026-11-30. Baseline: `main` at `60a987ad`.
 
 > **Partly superseded (2026-12-02).** The [character editor redesign](2026-12-02-character-editor-redesign-design.md) withdraws the two §4 non-goals on merging the Starting Character's editor and on the point-of-view selector, and supersedes D8, D19, D28 (UI label) and D52 (web-next deferral). See [ADR 0047](../../architecture/0047-one-campaign-character-editor.md), [ADR 0048](../../architecture/0048-confident-character-matching.md) and [ADR 0049](../../architecture/0049-point-of-view-candidates-and-selection.md).
 Source review: [character tracking and automation review](../../review/2026-11-30-character-tracking-automation-review.md).

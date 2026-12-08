@@ -1,4 +1,5 @@
 import type { PointOfViewSelectorView } from "@infinite-quest/client-core";
+import { characterAvatar } from "./character-editor/character-avatar.js";
 
 export type PointOfViewSelectorHandle = { update(view: PointOfViewSelectorView | null): void };
 
@@ -18,18 +19,17 @@ export function mountPointOfViewSelector(host: HTMLElement, options: {
     return element;
   };
   const label = create("label", "point-of-view-label"), caption = create("span", "point-of-view-caption");
-  const initials = create("span", "point-of-view-initials"), select = create("select", "point-of-view-select");
+  const picture = characterAvatar(document, "point-of-view-initials", { initials: "", photoAssetId: null }), select = create("select", "point-of-view-select");
   const detail = create("p", "point-of-view-detail"), notice = create("div", "point-of-view-notice");
   const text = create("span", "point-of-view-notice-text"), link = create("button", "point-of-view-notice-link");
   caption.textContent = "Point of view";
-  initials.setAttribute("aria-hidden", "true");
   select.id = "pointOfViewSelect"; label.setAttribute("for", select.id);
   detail.id = "pointOfViewDetail"; text.id = "pointOfViewNotice";
   text.setAttribute("role", "status"); text.setAttribute("aria-live", "polite");
   link.type = "button";
   label.append(caption);
   const control = create("div", "point-of-view-control");
-  control.append(initials, select);
+  control.append(picture.element, select);
   notice.append(text, link);
   host.append(label, control, detail, notice);
   host.hidden = true;
@@ -56,7 +56,7 @@ export function mountPointOfViewSelector(host: HTMLElement, options: {
       const chosen = [...select.querySelectorAll("option")].find((item) => item.value === view.selected.id);
       if (chosen && !chosen.selected) chosen.selected = true;
       select.disabled = !view.enabled;
-      setText(initials, view.selected.initials);
+      picture.update(view.selected);
       setText(detail, view.selected.detail);
       detail.hidden = !view.selected.detail;
       setText(text, view.notice?.text ?? "");

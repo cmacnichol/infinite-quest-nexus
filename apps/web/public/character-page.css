@@ -119,3 +119,37 @@
 
 /* The page feedback line holds no space until it has a message. */
 .cast-dialog .cast-page-feedback:empty { display: none; }
+
+/* Photos. The frames have fixed sizes, so nothing moves while a picture loads. */
+.character-avatar { position: relative; overflow: hidden; }
+.character-avatar > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.character-photo { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: .75rem 1rem; align-items: start; min-width: 0; overflow-wrap: anywhere; }
+.character-photo [hidden] { display: none; }
+.character-photo-frame {
+  display: grid; place-items: center; width: 8rem; aspect-ratio: 1; overflow: hidden; border-radius: 14px;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--purple) 12%, var(--panel-2));
+}
+.character-photo-frame > img { width: 100%; height: 100%; object-fit: cover; }
+.character-photo-initials { color: var(--text); font-size: 2rem; font-weight: 750; letter-spacing: .04em; }
+.character-photo-body { display: grid; gap: .5rem; min-width: 0; }
+.character-photo-body p { margin: 0; }
+.character-photo .character-photo-title { margin: 0; color: var(--text); font: inherit; font-size: 1rem; font-weight: 700; letter-spacing: normal; }
+.character-photo-actions, .character-photo-question { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.character-photo-question > p { flex-basis: 100%; }
+.character-photo .character-photo-body button, .character-photo .character-photo-upload { min-height: 44px; margin: 0; }
+.character-photo .character-photo-upload { padding: 0 .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--text); font: inherit; }
+/* The file field covers its label, so the whole label is the field: it takes the focus, the click and a dropped file. */
+.character-photo-upload { position: relative; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; cursor: pointer; }
+.character-photo-upload > input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.character-photo-upload:focus-within { outline: 2px solid var(--purple); outline-offset: 2px; }
+.character-photo-upload.is-disabled { opacity: .55; }
+.character-photo-note, .character-photo-status { color: var(--muted); font-size: .9rem; }
+.character-photo-status:empty { display: none; }
+.character-photo-earlier > summary { min-height: 44px; align-content: center; cursor: pointer; }
+.character-photo-earlier > ul { display: flex; flex-wrap: wrap; gap: .5rem; margin: .4rem 0 0; padding: .25rem; list-style: none; }
+.character-photo .character-photo-use { display: grid; place-items: center; width: 4.5rem; height: 4.5rem; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--text); }
+.character-photo-use > img { width: 100%; height: 100%; object-fit: cover; }
+.character-photo-library { border: 1px solid var(--line); border-radius: 14px; }
+.character-photo-library button, .character-photo-library input:not([type="checkbox"]), .character-photo-library select, .character-photo-library summary { min-height: 44px; }
+.character-photo-library > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; align-items: center; }
+@media (max-width: 480px) { .character-photo { grid-template-columns: 5.5rem minmax(0, 1fr); } .character-photo-frame { width: 5.5rem; } }

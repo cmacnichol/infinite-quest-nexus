@@ -1,0 +1,55 @@
+import { isCastFeatureList, joinCastFeatures, type CastCharacter } from "../../contracts/src/campaign-cast.js";
+import type { CharacterProfile } from "../../contracts/src/world-library.js";
+import { stripMechanicsLeakage, truncateAtBoundary } from "./text.js";
+
+export const PORTRAIT_TEMPLATE_VERSION = "character-portrait-v1";
+
+/** The template's order. Nothing outside this list reaches the picture's prompt. */
+const PORTRAIT_FIELDS = {
+  ancestryOrSpecies: "Ancestry or species", apparentAge: "Apparent age", genderPresentation: "Gender presentation", build: "Build",
+  skinOrComplexion: "Skin or complexion", face: "Face", eyes: "Eyes", hair: "Hair", distinguishingFeatures: "Distinguishing features",
+  clothing: "Clothing", equipmentAndAccessories: "Equipment and accessories"
+} as const;
+export type PortraitField = keyof typeof PORTRAIT_FIELDS;
+/** `otherVisualDetails` is used only when no other field has a value. */
+export type PortraitAppearance = Partial<Record<PortraitField | "otherVisualDetails", string>>;
+
+const text = (value: unknown) => Array.isArray(value) ? joinCastFeatures(value.filter((item): item is string => typeof item === "string")) : typeof value === "string" ? value.trim() : "";
+
+/** The appearance of an authored profile, as in a world draft or a Starting Character. */
+export function profilePortraitAppearance(profile: CharacterProfile | null | undefined): PortraitAppearance {
+  const source = (profile?.appearance ?? {}) as Record<string, unknown>;
+  return Object.fromEntries([...Object.keys(PORTRAIT_FIELDS), "otherVisualDetails"].flatMap((field) => { const value = text(source[field]); return value ? [[field, value]] : []; }));
+}
+
+/** Authored values first, then what the story showed. The older appearance text counts as other visual details. */
+export function castPortraitAppearance(person: Pick<CastCharacter, "profile" | "campaignProfile">, starting: CharacterProfile | null = null): PortraitAppearance {
+  const authored = profilePortraitAppearance(starting ?? person.campaignProfile as CharacterProfile | undefined), tracked = person.profile as Record<string, string | undefined>;
+  const appearance: PortraitAppearance = { ...authored };
+  for (const field of [...Object.keys(PORTRAIT_FIELDS), "otherVisualDetails"] as (PortraitField | "otherVisualDetails")[]) {
+    const path = `appearance.${field}`, value = tracked[path]?.trim();
+    // An edit in the campaign replaces the authored value. A list keeps its authored form.
+    if (value && (!appearance[field] || !isCastFeatureList(path))) appearance[field] = value;
+  }
+  const older = tracked["appearance.description"]?.trim();
+  if (older && !appearance.otherVisualDetails) appearance.otherVisualDetails = older;
+  return appearance;
+}
+
+const usable = (value: string | undefined) => stripMechanicsLeakage(value ?? "").text.replace(/\s+/gu, " ").trim();
+
+export function hasPortraitAppearance(appearance: PortraitAppearance): boolean {
+  return Object.values(appearance).some((value) => usable(value).length > 0);
+}
+
+/** A fixed template with the world's genre and tone (D18). It has no campaign art style, no story text and no game data. */
+export function characterPortraitPrompt(input: { name: string; appearance: PortraitAppearance; genre: string; tone: string }): string {
+  const line = (label: string, value: string | undefined, limit: number) => { const clean = usable(value); return clean ? `${label}: ${truncateAtBoundary(clean, limit)}` : ""; };
+  const name = usable(input.name), fields = (Object.keys(PORTRAIT_FIELDS) as PortraitField[]).map((field) => line(PORTRAIT_FIELDS[field], input.appearance[field], 400)).filter(Boolean);
+  return [
+    `Create a character portrait${name ? ` of ${name}` : ""}: one person, head and shoulders, facing the viewer, soft even light, plain background.`,
+    ...(fields.length ? fields : [line("Appearance", input.appearance.otherVisualDetails, 1_500)]),
+    line("Genre", input.genre, 200), line("Tone", input.tone, 200),
+    "Show only this person. No text, no logos, no frame and no interface elements."
+  ].filter(Boolean).join("\n");
+}

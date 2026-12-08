@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { castWriteResultSchema, type CastScope, type CastSnapshot, type CastWriteResult } from "../../contracts/src/campaign-cast.js";
+import { castWriteResultSchema, type CastCommand, type CastScope, type CastSnapshot, type CastWriteResult } from "../../contracts/src/campaign-cast.js";
 import { fleshOutProposalsSchema, type FleshOutProposal, type FleshOutReviewItem } from "../../contracts/src/campaign-cast-flesh-out.js";
 import { CampaignCastError, type CastFleshOutContext } from "../../application/src/campaign-cast/ports.js";
 import type { CastFleshOutClaim, CastFleshOutDiagnostic, CastFleshOutJobPort } from "../../application/src/campaign-cast/flesh-out.js";
+import type { CastAutomation } from "../../domain/src/campaign-cast.js";
 import { fleshOutEligiblePaths } from "../../domain/src/cast-flesh-out.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
 import { readCastFleshOutContextWithClient } from "./campaign-cast-repository.js";
@@ -10,15 +11,21 @@ import { readCastFleshOutContextWithClient } from "./campaign-cast-repository.js
 const LEASE_SECONDS = 300;
 
 /**
- * Whether a character that is being created gets an automatic run. `player` is the Add action. A review answer or a discovery
- * names its discovery job. Without a known job, or when the job belongs to a history scan, the answer is no: one scan can
- * create dozens of characters, and each run is paid for.
+ * The automation a character that is being created starts with. `player` is the Add action. A review answer or a discovery
+ * names its discovery job. Without a known job, or when the job belongs to a history scan, both are off: one scan can
+ * create dozens of characters, and each call is paid for.
  */
-export async function createsAutomaticFleshOut(client: DatabaseClient, scope: CastScope, source: "player" | { discoveryJobId: string | null }): Promise<boolean> {
-  if (source !== "player" && !source.discoveryJobId) return false;
-  return (await client.query(`SELECT 1 FROM campaigns c WHERE c.id=$1 AND c.owner_user_id=$2 AND c.auto_flesh_out_new_characters
+export async function newCharacterAutomation(client: DatabaseClient, scope: CastScope, source: "player" | { discoveryJobId: string | null }): Promise<CastAutomation> {
+  const none = { autoFleshOut: false, autoPhoto: false };
+  if (source !== "player" && !source.discoveryJobId) return none;
+  return (await client.query<CastAutomation>(`SELECT c.auto_flesh_out_new_characters AS "autoFleshOut",c.auto_photo_new_characters AS "autoPhoto" FROM campaigns c WHERE c.id=$1 AND c.owner_user_id=$2
     AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j WHERE j.id=$3 AND j.campaign_id=c.id AND j.scan_id IS NULL))`,
-  [scope.campaignId, scope.ownerUserId, source === "player" ? null : source.discoveryJobId])).rowCount === 1;
+  [scope.campaignId, scope.ownerUserId, source === "player" ? null : source.discoveryJobId])).rows[0] ?? none;
+}
+/** The command that stores it, or none when both are off. */
+export function automationCommands(characterId: string, automation: CastAutomation | null): Extract<CastCommand, { kind: "set_automation" }>[] {
+  return automation && (automation.autoFleshOut || automation.autoPhoto)
+    ? [{ kind: "set_automation", characterId, ...(automation.autoFleshOut ? { autoFleshOut: true } : {}), ...(automation.autoPhoto ? { autoPhoto: true } : {}) }] : [];
 }
 
 /** Runs in the transaction that turns the character's setting on. A second call for the same character changes nothing, whatever became of the first run. */

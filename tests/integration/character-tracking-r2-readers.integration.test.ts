@@ -16,8 +16,6 @@ import { createPostgresTurnCorrectionRepository } from "../../packages/database/
 import { sha256 } from "../../packages/domain/src/text.js";
 import { prepareCastDiscoveryExecution } from "../../services/runtime/src/campaign-cast-discovery-adapter.js";
 import { createApiGenerationApplication } from "../../services/runtime/src/generation-api-composition.js";
-import { runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
-import { createIllustrationWorkerStateMachine } from "../../services/runtime/src/illustration-worker-state-adapter.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
@@ -211,23 +209,18 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect(summary!.value).toContain("blue"); expect(summary!.value).toContain("a scar; a raven tattoo");
   });
 
-  it("leaves a portrait image job queued and runs a cover job beside it", async () => {
+  it("refuses to go back below the portrait targets while a portrait job exists", async () => {
     const f = await campaign(1), providerProfileId = randomUUID();
     await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,provider_role,base_url,default_model,context_window_tokens,max_output_tokens,temperature,configuration)
       VALUES($1,$2,$3,'openai_compatible','image','http://127.0.0.1:9911','reader-image',8192,1024,0,'{}')`, [providerProfileId, ownerUserId, `Reader image ${providerProfileId}`]);
     const insert = async (targetType: string, campaignId: string | null, worldId: string | null) => (await pool.query<{ id: string }>(`INSERT INTO image_jobs(owner_user_id,campaign_id,world_id,target_type,provider_profile_id,
-      provider_type,requested_model,prompt,prompt_hash,next_attempt_at,created_at) VALUES($1,$2,$3,$4,$5,'openai_compatible','reader-image','A quiet silver forest.',$6,'2020-01-01','2020-01-01') RETURNING id`,
-    [ownerUserId, campaignId, worldId, targetType, providerProfileId, sha256("A quiet silver forest.")])).rows[0]!.id;
+      provider_type,requested_model,prompt,prompt_hash,next_attempt_at,created_at,character_id,character_key,character_name)
+      VALUES($1,$2,$3,$4,$5,'openai_compatible','reader-image','A quiet silver forest.',$6,'2020-01-01','2020-01-01',$7,$8,$9) RETURNING id`,
+    [ownerUserId, campaignId, worldId, targetType, providerProfileId, sha256("A quiet silver forest."), targetType === "character_portrait" ? randomUUID() : null,
+      targetType === "world_character_portrait" ? "ilya" : null, targetType.endsWith("portrait") ? "Ilya" : null])).rows[0]!.id;
     const portraits = [await insert("character_portrait", f.scope.campaignId, null), await insert("world_character_portrait", null, f.worldId)];
-    const unreachable = new Proxy({}, { get(_target, property) { throw new Error(`A held image job reached ${String(property)}.`); } });
-    const state = createIllustrationWorkerStateMachine(pool, { prompt: async () => false, resolution: async () => false, image: async () => false });
     try {
-      // Both claim paths: the image lane and the generic worker state.
-      expect(await runImageJob(pool, "reader", 30, unreachable as never, unreachable as never)).toBe(false);
-      expect(await state.claimNextImageJob({ workerId: "reader", leaseSeconds: 60 })).toBeNull();
       const cover = await insert("world_cover", null, f.worldId);
-      expect(await state.claimNextImageJob({ workerId: "reader", leaseSeconds: 60 })).toMatchObject({ jobId: cover });
-      expect((await pool.query("SELECT DISTINCT status,attempts FROM image_jobs WHERE id=ANY($1::uuid[])", [portraits])).rows).toEqual([{ status: "queued", attempts: 0 }]);
       await expect(insert("character_portrait", null, f.worldId)).rejects.toMatchObject({ constraint: "image_jobs_target_scope_check" });
 
       const [up, down] = (await readFile(resolve("database/migrations/0147_character_portrait_image_targets.sql"), "utf8")).split("-- Down Migration") as [string, string];

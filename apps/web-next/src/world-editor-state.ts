@@ -225,6 +225,27 @@ export function updateCollectionItem(
   return { ...state, draft, status: "unsaved", saveError: null };
 }
 
+/** A photo is saved by its own request, which makes a new revision. The other edits stay as they are. */
+export function setWorldCharacterPhoto(
+  state: WorldEditorState,
+  characterId: string,
+  photoAssetId: string | null,
+  revision: number
+): WorldEditorState {
+  const follow = (value: unknown): unknown => {
+    if (typeof value !== "object" || value === null || (value as { id?: unknown }).id !== characterId) return value;
+    const { photoAssetId: _before, ...entry } = value as Record<string, unknown>;
+    return photoAssetId ? { ...entry, photoAssetId } : entry;
+  };
+  return {
+    ...state,
+    revision,
+    draft: { ...state.draft, playableCharacters: state.draft.playableCharacters.map(follow) },
+    pendingRemovals: state.pendingRemovals.map((removal) =>
+      removal.collection === "playableCharacters" ? { ...removal, value: follow(removal.value) } : removal)
+  };
+}
+
 export function removeCollectionItem(
   state: WorldEditorState,
   collection: DraftCollectionName,

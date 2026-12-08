@@ -139,6 +139,15 @@ const validInventory: readonly Source[] = [
     `
   },
   {
+    file: "services/runtime/src/character-photo-publication-composition.ts",
+    text: `
+      import { createPrivateNormalizedAssetPublicationComposition } from "./normalized-asset-publication-composition.js";
+      export function createPrivateCharacterPhotoPublicationComposition() {
+        return createPrivateNormalizedAssetPublicationComposition(pool, roots);
+      }
+    `
+  },
+  {
     file: "services/runtime/src/api-asset-composition.ts",
     text: `
       import { createAssetImportStorageComposition } from "./asset-import-composition.js";

@@ -58,6 +58,7 @@ export const SYSTEM_ARCHIVE_TABLE_CLASSIFICATIONS = {
   campaign_cast_profiles: "rebuildable",
   campaign_cast_discovery_jobs: "operational",
   campaign_cast_discovery_retries: "operational",
+  campaign_cast_auto_photos: "operational",
   campaign_cast_flesh_out_jobs: "operational",
   campaign_cast_scene_pins: "operational",
   campaign_cast_scans: "operational",
@@ -127,6 +128,8 @@ export const SYSTEM_ARCHIVE_TABLE_CLASSIFICATIONS = {
   turn_narration_corrections: "portable_authority",
   turns: "portable_authority",
   users: "portable_authority",
+  // As finished portraits, whose jobs stay behind too. The current photo travels in the draft.
+  world_character_photo_history: "operational",
   world_drafts: "portable_authority",
   world_generation_progress: "operational",
   world_share_links: "security_authority",

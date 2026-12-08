@@ -51,6 +51,9 @@ import {
   characterSnapshot,
   resolvePlayableCharacters, resolveWorldCharacters
 } from "../../domain/src/world-characters.js";
+import { withWorldCharacterPhotos, worldCharacterPhoto } from "../../domain/src/world-character-photos.js";
+import { linkWorldCharacterPhoto } from "./campaign-cast-photo-repository.js";
+import { keepReplacedWorldPhotos, readableWorldPhotos } from "./world-character-photo-repository.js";
 import type { DatabasePool } from "./pool.js";
 import { writeStartingCharacterProfile } from "./starting-profile-repository.js";
 import {
@@ -122,10 +125,7 @@ function contentWithTitle(content: WorldContent, title: string): WorldContent {
   });
 }
 
-/**
- * R0 reads playable character `photoAssetId` but no API path stores it (ruling R8): a later release adds the writer
- * together with the world_version_asset binding.
- */
+/** A new or imported world has no pictures of its own yet, so it starts without photos. */
 export function withoutPlayableCharacterPhotos(content: WorldContent): WorldContent {
   if (!content.playableCharacters.some((character) => "photoAssetId" in character)) return content;
   return {
@@ -139,39 +139,36 @@ function validatedWorldContentWithTitle(content: WorldContent, title: string): W
   return withoutPlayableCharacterPhotos(validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(content, title))));
 }
 
-/** A draft save that would change or unbind a character's existing photo, which R0 has no writer for. */
-class PhotoChangeUnsupportedError extends Error {
-  constructor(readonly characterIndex: number) { super("photo_change_unsupported"); }
+/** A draft save that names a photo the owner cannot use in this world. */
+class PhotoUnavailableError extends Error {
+  constructor(readonly characterIndex: number) { super("photo_unavailable"); }
 }
 
 /**
- * Applies an R0 draft edit without losing photo links a later release stored (C1). Links are matched by stable
- * roster id, so an editor that omits `photoAssetId` keeps them. Deleting a character drops its link with it.
- * Changing a link, clearing it, or unbinding the asset of a link a remaining character still holds is refused.
- * Only links bound as a world_version_asset are authority; an unbound or newly supplied link is dropped as before.
+ * Applies a draft edit without losing what the editor does not send. Photos are matched by stable roster id: an entry
+ * that omits `photoAssetId` keeps its photo, and `null` removes it. The server keeps the list of assets in step, so an
+ * editor never has to send it. A new photo needs `readable`, which answers for the pictures the owner may use here.
+ * Without it, as at publication, a photo that the content does not list as its own is dropped.
  * `pointOfViewEligible` is stored when the request carries the key (the world editors write it only when the author
  * changes it); an entry that omits it keeps the value stored for its roster id, if any.
  */
-function preservePlayableCharacterStoredFields(content: WorldContent, stored: WorldContent, title: string): WorldContent {
-  const hasBinding = (assets: unknown[], photo: string) => assets.some((asset) =>
-    typeof asset === "object" && asset !== null && "role" in asset && asset.role === "world_version_asset"
-      && "assetId" in asset && asset.assetId === photo);
-  const photos = new Map(stored.playableCharacters
-    .filter((character) => character.photoAssetId && hasBinding(stored.assets, character.photoAssetId))
-    .map((character) => [character.id, character.photoAssetId!]));
-  const eligibility = new Map(stored.playableCharacters
-    .filter((character) => typeof character.pointOfViewEligible === "boolean")
-    .map((character) => [character.id, character.pointOfViewEligible!]));
-  const characters = content.playableCharacters.map((character, index) => {
-    const photo = photos.get(character.id);
-    const eligible = eligibility.get(character.id);
-    const { photoAssetId: supplied, ...withoutPhoto } = character;
-    const rest = eligible === undefined || "pointOfViewEligible" in character ? withoutPhoto : { ...withoutPhoto, pointOfViewEligible: eligible };
-    if (!photo) return rest;
-    if ((supplied !== undefined && supplied !== photo) || !hasBinding(content.assets, photo)) throw new PhotoChangeUnsupportedError(index);
-    return { ...rest, photoAssetId: photo };
+async function preservePlayableCharacterStoredFields(content: WorldContent, stored: WorldContent, title: string,
+  readable?: (assetIds: readonly string[]) => Promise<ReadonlySet<string>>): Promise<WorldContent> {
+  const entries = new Map(stored.playableCharacters.map((character) => [character.id, character]));
+  const photos = new Map(content.playableCharacters.map((character) => {
+    const kept = worldCharacterPhoto(stored, entries.get(character.id));
+    return [character.id, character.photoAssetId === undefined ? kept : readable || character.photoAssetId === kept ? character.photoAssetId : null] as const;
+  }));
+  const added = [...photos].flatMap(([id, photo]) => photo && photo !== worldCharacterPhoto(stored, entries.get(id)) ? [photo] : []);
+  const usable = added.length ? await readable!(added) : new Set<string>();
+  const refused = content.playableCharacters.findIndex(({ id }) => added.includes(photos.get(id)!) && !usable.has(photos.get(id)!));
+  if (refused >= 0) throw new PhotoUnavailableError(refused);
+  const playableCharacters = content.playableCharacters.map((character) => {
+    const eligible = entries.get(character.id)?.pointOfViewEligible;
+    return typeof eligible !== "boolean" || "pointOfViewEligible" in character ? character : { ...character, pointOfViewEligible: eligible };
   });
-  return validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle({ ...content, playableCharacters: characters }, title)));
+  const withPhotos = withWorldCharacterPhotos({ ...content, playableCharacters }, photos, stored);
+  return validateWorldCharacterLinks(validateWorldSourceMaterialForContent(contentWithTitle(withPhotos, title)));
 }
 
 const SENSITIVE_WORLD_KEYS = new Set([
@@ -802,12 +799,16 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
       }
       const nextTitle = request.title ?? current.title;
       let content: WorldContent;
-      try { content = preservePlayableCharacterStoredFields(request.content, canonicalizeWorldContent(current.content), nextTitle); }
+      try {
+        content = await preservePlayableCharacterStoredFields(request.content, canonicalizeWorldContent(current.content), nextTitle,
+          (assetIds) => readableWorldPhotos(client, scope, assetIds));
+      }
       catch (error) {
-        return failure("invalid_transition", { worldId: scope.worldId, ...(error instanceof PhotoChangeUnsupportedError ? { issues: [{
-          code: "photo_change_unsupported", message: "This version cannot change or remove a character's photo.",
+        return failure("invalid_transition", { worldId: scope.worldId, ...(error instanceof PhotoUnavailableError ? { issues: [{
+          code: "photo_unavailable", message: "This picture is not available. Choose or upload another one.",
           characterIndex: error.characterIndex, field: "photoAssetId" }] } : {}) });
       }
+      await keepReplacedWorldPhotos(client, scope, canonicalizeWorldContent(current.content), content);
       const updated = await client.query<{ revision: number; updatedAt: Date }>(
         `UPDATE world_drafts
             SET content = $3, revision = revision + 1, updated_at = now()
@@ -850,7 +851,7 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
         });
       }
       let content: WorldContent;
-      try { content = preservePlayableCharacterStoredFields(draft.content, canonicalizeWorldContent(draft.content), draft.title); }
+      try { content = await preservePlayableCharacterStoredFields(draft.content, canonicalizeWorldContent(draft.content), draft.title); }
       catch { return failure("invalid_transition", { worldId: scope.worldId }); }
       const sourceHash = sha256(stableStringify(content));
       const latest = await client.query<{ source_hash: string | null }>(
@@ -1014,7 +1015,7 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
             WHERE mc.owner_user_id = $2
               AND mc.world_version_id IN (SELECT id FROM world_versions WHERE world_id = $1 AND owner_user_id = $2)) AS model_chains,
            (SELECT count(*)::int FROM image_jobs ij
-            WHERE ij.world_id = $1 AND ij.owner_user_id = $2
+            WHERE ij.world_id = $1 AND ij.owner_user_id = $2 AND ij.target_type <> 'world_character_portrait'
               AND ij.status IN ('queued','generating','provider_pending','downloading')) AS active_cover_jobs`,
         [scope.worldId, scope.ownerUserId]
       );
@@ -1277,10 +1278,11 @@ function createPostgresCampaignRepository(
       );
       const campaignId = campaign.rows[0]?.id;
       if (!campaignId) throw new Error("Could not create campaign.");
-      await ensureStartingCharacterCastRow(client, { ownerUserId: scope.ownerUserId, campaignId });
+      const startingCharacterId = await ensureStartingCharacterCastRow(client, { ownerUserId: scope.ownerUserId, campaignId });
       if (campaignProfile) {
         await writeStartingCharacterProfile(client, { ownerUserId: scope.ownerUserId, campaignId }, campaignProfile, "world_version_seed");
       }
+      await linkWorldCharacterPhoto(client, { ownerUserId: scope.ownerUserId, campaignId }, { characterId: startingCharacterId, worldVersionId: request.worldVersionId, entityId: seed.character.id });
       const defaultTrackers = normalizeCampaignTrackers(seed.defaultTriggers);
       const initialTrackers = normalizeCampaignTrackers(
         Array.isArray(content.defaults?.trackers) && content.defaults.trackers.length > 0
@@ -1509,7 +1511,7 @@ function createPostgresCampaignRepository(
               AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable')
            UNION ALL
            SELECT 'illustration' AS kind FROM image_jobs
-            WHERE campaign_id = $1 AND owner_user_id = $2
+            WHERE campaign_id = $1 AND owner_user_id = $2 AND target_type <> 'character_portrait'
               AND status IN ('queued','generating','provider_pending','downloading')
            UNION ALL
            SELECT 'illustration_resolution' AS kind FROM illustration_resolution_jobs

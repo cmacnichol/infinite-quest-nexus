@@ -3,6 +3,7 @@ import { characterProfileSchema } from "../../packages/contracts/src/world-libra
 import type { AuthoringJobView, AuthoringSubmit } from "../../packages/contracts/src/authoring.js";
 import { mockAuthoringSession } from "./helpers/authoring-session.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { createPhotoServer } from "./helpers/photo-server.js";
 
 test.beforeEach(mockAuthoringSession);
 
@@ -32,6 +33,9 @@ test("P2-M1 superseded failures have no Retry command in either workspace", asyn
 async function fixture(context: BrowserContext, jobs: AuthoringJobView[]) {
   const store = new Map(jobs.map(job => [job.id, structuredClone(job)]));
   const submissions: AuthoringSubmit[] = []; const commands: string[] = []; const applies: unknown[] = []; let saves = 0;
+  // The world editor asks for the photo of the open character.
+  const photos = createPhotoServer({ provider: false });
+  await context.route(/\/api\/v1\/worlds\/.+\/photos$/u, route => route.fulfill({ json: photos.answer("GET", "photos", route.request()).json }));
   await context.route("**/api/v1/authoring/**", async route => {
     const request = route.request(); const url = new URL(request.url()); const path = url.pathname.split("/");
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });

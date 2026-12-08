@@ -1,4 +1,5 @@
-import { createsAutomaticFleshOut, queueAutomaticFleshOut, readFleshOutReviewItems } from "./campaign-cast-flesh-out-repository.js";
+import type { CastAutomation } from "../../domain/src/campaign-cast.js";
+import { automationCommands, newCharacterAutomation, queueAutomaticFleshOut, readFleshOutReviewItems } from "./campaign-cast-flesh-out-repository.js";
 import { reviewCastDetailSchema, reviewCastDetailResultSchema, type ReviewCastDetail } from "../../contracts/src/campaign-cast-discovery.js";
 import { isSeededFixedCandidateHidden, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { z } from "zod";
@@ -360,9 +361,9 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
             }
           }
         }
-        let fleshOut = false;
+        let automation: CastAutomation | null = null;
         if (!characterId) {
-          fleshOut = await createsAutomaticFleshOut(client, scope, { discoveryJobId: row.job_id });
+          automation = await newCharacterAutomation(client, scope, { discoveryJobId: row.job_id });
           const receipt = await applyCastBatchWithClient(client, scope, { boundary: cast.boundary, idempotencyKey: `${key}:create`,
             commands: [{ kind: "create", name: candidate.name, aliases: candidate.aliases, origin: { kind: "discovered" }, evidence: evidence(candidate.identityEvidence[0]!) }] });
           characterId = receipt.characterIds[0]!;
@@ -379,9 +380,9 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           ...observed.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field,
             value: observation.value, mode: observation.mode, speakerCharacterId: observation.speakerCharacterId,
             evidence: evidence({ paragraphId: observation.paragraphId, quote: observation.quote }), supersedesObservationId: null })),
-          ...(fleshOut ? [{ kind: "set_automation" as const, characterId, autoFleshOut: true }] : [])
+          ...automationCommands(characterId, automation)
         ] }, { suppressRetractedFacts: true, ...(match ? { attachment: match.attachment } : {}) });
-        if (fleshOut) await queueAutomaticFleshOut(client, scope, characterId);
+        if (automation?.autoFleshOut) await queueAutomaticFleshOut(client, scope, characterId);
         cast = await initializeCastWithClient(client, scope);
         await proposeFor(cast.characters.find(person => person.id === characterId));
         const result = castCandidateResolutionSchema.parse({ candidateId: id, character: cast.characters.find((person) => person.id === characterId),

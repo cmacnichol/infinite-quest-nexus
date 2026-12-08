@@ -5,10 +5,11 @@ import { openCastSuggestions } from "./character-editor/suggest-cast.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "./character-editor/world-roster-lists.js";
 import { characterPageProfile, createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { createWorldFormSession } from "./character-editor/world-form-session.js";
+import { createPhotoControl } from "./character-editor/photo-control.js";
 import { duplicateNameMessage, mountWorldCharacterEditor, worldEditorSectionForPath } from "./character-editor/world-character-editor.js";
 import { renderCharacterEditor } from "./character-editor/renderer.js";
 import { settingsBookmarkDestination } from "./settings-bookmark.js";
-import { createCampaignCastApi, createStoryMemoryApi, createNexusApiClient, createNoopSessionPort, writeCampaignSettings, browserDeviceStorage } from "@infinite-quest/client-web";
+import { createCampaignCastApi, createWorldCharacterPhotos, createStoryMemoryApi, createNexusApiClient, createNoopSessionPort, writeCampaignSettings, browserDeviceStorage } from "@infinite-quest/client-web";
 import { mountLegacyDeviceProfile } from "../../shared-ui/profile/legacy-device-profile.js";
 import { mountReaderPreferenceFields } from "../../shared-ui/profile/profile-controls.js";
 import {
@@ -217,7 +218,8 @@ function showCampaignCharacterSettings(campaign) {
     current: {
       get characterTracking() { return selectedCampaign?.characterTracking ?? null; },
       get characterMatching() { return selectedCampaign?.characterMatching ?? null; },
-      get autoFleshOutNewCharacters() { return selectedCampaign?.autoFleshOutNewCharacters ?? null; }
+      get autoFleshOutNewCharacters() { return selectedCampaign?.autoFleshOutNewCharacters ?? null; },
+      get autoPhotoNewCharacters() { return selectedCampaign?.autoPhotoNewCharacters ?? null; }
     },
     isCurrent: () => selectedCampaign?.id === campaignId,
     save: async (patch) => {
@@ -285,6 +287,9 @@ let characterEditorDraft = null;
 let worldCharacterSession = null;
 /** The mounted world character editor; set only while #worldCharacterEditor hosts the character form. */
 let worldCharacterEditor = null;
+/** The photo control of the open world character. Each change is a draft revision, so a save waits for the ones on their way. */
+let worldCharacterPhoto = null;
+const worldPhotoControls = new Set();
 let worldCharacterInvalidControl = null;
 let worldCharacterMechanicsRecovery = false;
 let characterDialogClosedAt = -Infinity;
@@ -690,7 +695,7 @@ const modalBaselines = new WeakMap();
 let discardModalTarget = null;
 
 function modalFormSnapshot(dialog) {
-  return [...dialog.querySelectorAll("input, select, textarea")].filter(control => !control.closest(".character-workspace-narrow, [data-refine-panel]")).map((control) => {
+  return [...dialog.querySelectorAll("input, select, textarea")].filter(control => !control.closest(".character-workspace-narrow, [data-refine-panel], .character-photo")).map((control) => {
     if (control instanceof HTMLInputElement && ["checkbox", "radio"].includes(control.type)) {
       return `${control.id}:${control.checked}`;
     }
@@ -3129,6 +3134,7 @@ function setCharacterModalControls(readOnly, busy = false) {
     control.disabled = readOnly || busy;
   }
   worldCharacterEditor?.setDisabled(readOnly || busy);
+  worldCharacterPhoto?.update();
   const organizationAvailable = !suggestionApply && (!worldCharacterEditor || worldAuthorMode === "edit");
   elements.organizeCharacterProfile.disabled = readOnly || busy || !organizationAvailable;
   elements.organizeCharacterProfile.classList.toggle("hidden", !worldCharacterEditor || !organizationAvailable);
@@ -3173,6 +3179,51 @@ function updateWorldAuthorCharacters(characters) {
   renderWorldAuthorChecklist();
 }
 
+/** Sets the photo of one entry. An entry without a photo has no key. */
+function setEntryPhoto(entry, photoAssetId) {
+  if (!entry) return;
+  if (photoAssetId) entry.photoAssetId = photoAssetId; else delete entry.photoAssetId;
+}
+
+/** A changed photo is already in the saved draft, so both copies follow it and the form has no new edit. */
+function worldPhotoChanged(worldId, characterId, { photoAssetId, draftRevision }) {
+  invalidateDashboardWorldDetails(worldId);
+  if (selectedWorld?.id !== worldId) return;
+  selectedWorld.draftRevision = draftRevision;
+  showWorldEditorMeta();
+  setEntryPhoto(playableCharactersFromContent(selectedWorld.draftContent).find((item) => item.id === characterId), photoAssetId);
+  if (!elements.worldAuthorDialog.open || worldAuthorMode !== "edit") return;
+  elements.worldAuthorDialogDescription.textContent = worldDraftDescription();
+  const entry = playableCharactersFromContent(worldAuthorWorkingContent || {}).find((item) => item.id === characterId);
+  setEntryPhoto(entry, photoAssetId);
+  if (entry) renderPlayableCharacterRoster(worldAuthorWorkingContent.playableCharacters);
+}
+
+/** The photo control, for a character that the saved draft has. Another one gets a line that says what to do. */
+function worldCharacterPhotoRegion(characterId) {
+  worldCharacterPhoto?.dispose();
+  worldCharacterPhoto = null;
+  if (!characterId) return null;
+  if (worldAuthorMode !== "edit" || !playableCharactersFromContent(selectedWorld?.draftContent || {}).some((item) => item.id === characterId)) {
+    const note = document.createElement("p");
+    note.className = "field-note";
+    note.textContent = "To add a reference photo, save the world first.";
+    return note;
+  }
+  const worldId = selectedWorld.id;
+  const control = createPhotoControl(document, {
+    port: createWorldCharacterPhotos({
+      worldId, characterId, revision: () => selectedWorld?.id === worldId ? selectedWorld.draftRevision : 0,
+      changed: (result) => worldPhotoChanged(worldId, characterId, result)
+    }),
+    name: () => elements.characterName.value.trim(),
+    editable: () => elements.worldCharacterEditor.dataset.readOnly !== "true" && !characterModalBusy && !worldAuthorBusy
+  });
+  worldCharacterPhoto = control;
+  worldPhotoControls.add(control);
+  return control.element;
+}
+
 let suggestionApply = null;
 /**
  * Open the world character editor in #worldCharacterEditor. A new character takes its list's preset; a concept
@@ -3207,6 +3258,7 @@ function openWorldCharacterEditor(characterId = null, { preset = null, concept =
     characters: roster,
     characterId: suggestion ? "" : editingCharacterId,
     detailed: Boolean(character),
+    photo: worldCharacterPhotoRegion(suggestion ? "" : editingCharacterId),
     state: () => ({
       destination: suggestionApply ? "World draft: cast suggestion" : `World draft: ${elements.worldTitle.value || "Untitled world"}`,
       status: elements.characterStatus.textContent || "Changes not applied to world draft",
@@ -3242,6 +3294,8 @@ function openWorldCharacterEditor(characterId = null, { preset = null, concept =
     worldCharacterEditor = mountWorldCharacterEditor(dialog, worldCharacterSession, editorOptions);
   } catch (error) {
     // The module has already returned the form to #characterDialog; drop this open's state too.
+    worldCharacterPhoto?.dispose();
+    worldCharacterPhoto = null;
     worldCharacterEditor = null;
     worldCharacterSession = null;
     suggestionApply = null;
@@ -3609,7 +3663,7 @@ async function selectWorld(worldId, selectionOptions = {}) {
     selectedWorld = world;
     renderManagementWorlds();
     elements.worldEditorTitle.textContent = selectedWorld.title;
-    elements.worldEditorMeta.textContent = `${selectedWorld.status} · draft revision ${selectedWorld.draftRevision} · ${selectedWorld.versions.length} published version${selectedWorld.versions.length === 1 ? "" : "s"} · ${number(selectedWorld.campaigns?.length || 0)} campaign${Number(selectedWorld.campaigns?.length || 0) === 1 ? "" : "s"}`;
+    showWorldEditorMeta();
     elements.worldReleaseNotes.value = "";
     elements.worldVersionSelect.replaceChildren(new Option(selectedWorld.versions.length ? "Latest published version" : "No published versions", ""));
     for (const version of selectedWorld.versions) {
@@ -3970,6 +4024,12 @@ function resetWorldCoverAuthoring() {
   updateWorldCoverChoice();
 }
 
+function showWorldEditorMeta() {
+  elements.worldEditorMeta.textContent = `${selectedWorld.status} · draft revision ${selectedWorld.draftRevision} · ${selectedWorld.versions.length} published version${selectedWorld.versions.length === 1 ? "" : "s"} · ${number(selectedWorld.campaigns?.length || 0)} campaign${Number(selectedWorld.campaigns?.length || 0) === 1 ? "" : "s"}`;
+}
+
+const worldDraftDescription = () => `Update draft revision ${selectedWorld.draftRevision}. Published versions and existing campaigns remain unchanged.`;
+
 function openWorldAuthor(mode) {
   if (mode === "edit" && (!selectedWorld || selectedWorld.status === "archived")) return;
   worldAuthorMode = mode;
@@ -3984,7 +4044,7 @@ function openWorldAuthor(mode) {
   elements.worldAuthorDialogTitle.textContent = mode === "create" ? "Create world" : `Edit ${selectedWorld.title}`;
   elements.worldAuthorDialogDescription.textContent = mode === "create"
     ? "Author a reusable world draft. Nothing is published until you choose Publish version."
-    : `Update draft revision ${selectedWorld.draftRevision}. Published versions and existing campaigns remain unchanged.`;
+    : worldDraftDescription();
   elements.saveWorldDraft.textContent = mode === "create" ? "Create world" : "Save changes";
   elements.worldGenerator.classList.toggle("hidden", mode !== "create");
   elements.worldGenerator.open = false;
@@ -4286,6 +4346,11 @@ async function saveWorldDraft(event) {
   const selectionIntentEpoch = mode === "create" ? ++worldSelectionIntentEpoch : worldSelectionIntentEpoch;
   const committedAuthorSession = editDialogSessions.get(elements.worldAuthorDialog);
   worldAuthorBusyControlSnapshot = setWorldAuthorSaveControlsBusy(committedAuthorSession, true);
+  // A photo on its way changes the revision and the character that this save sends.
+  if (mode === "edit") {
+    for (const control of worldPhotoControls) await control.settled();
+    worldPhotoControls.clear();
+  }
   const expectedRevision = selectedWorld?.draftRevision;
   const content = worldContentFromForm();
   setWorldAuthorStatus(mode === "create" ? "Creating authoritative world draft…" : "Saving world draft…");
@@ -4577,6 +4642,8 @@ async function saveCharacterFromModal(event) {
       return;
     }
     character.id = editingCharacterId;
+    // The photo is saved by its own control, after this form was opened.
+    setEntryPhoto(character, roster[index].photoAssetId);
     roster[index] = character;
   } else {
     if (roster.some((item) => item.id === character.id)) {
@@ -7995,6 +8062,8 @@ elements.worldCharacterEditor.addEventListener("close", () => {
   // Destroying the editor returns the character form to #characterDialog.
   worldCharacterEditor?.destroy();
   worldCharacterEditor = null;
+  worldCharacterPhoto?.dispose();
+  worldCharacterPhoto = null;
   worldCharacterSession = null;
   worldCharacterInvalidControl = null;
   delete elements.worldCharacterEditor.dataset.characterDraftId;

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { vi } from "vitest";
 import { registerCampaignCastRoutes } from "../../services/api/src/campaign-cast-routes.js";
 import { createApiCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
@@ -11,10 +11,11 @@ import { sha256 } from "../../packages/domain/src/text.js";
 export const fleshOutAnswer = (proposals: unknown) => ({ content: JSON.stringify({ proposals }), responseId: "r", finishReason: "stop", outputLimited: false, modelInstanceId: "m", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, reportedCost: null, rawMetadata: {} });
 
 /** A Game campaign with a world character, one accepted turn, and a text provider that answers what the test sets. */
-export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: string, context: { castContextEnabled?: boolean; storyMemoryCapability?: "r3" } = {}) {
+export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: string, extend?: (app: FastifyInstance, resolveOwner: () => Promise<{ ownerUserId: string }>) => Promise<void>,
+  context: { castContextEnabled?: boolean; storyMemoryCapability?: "r3" } = {}) {
   const worldId = randomUUID(), versionId = randomUUID(), campaignId = randomUUID(), turnId = randomUUID(), narration = "Mara has blue eyes. Ilya waits.";
   const scope = { ownerUserId, campaignId }, boundary = { turnNumber: 1, timelineRevision: 0 };
-  const content = worldContentSchema.parse({ world: { title: "Fixture", premise: "A drowned coast.", tone: "Quiet", genre: "Mystery" }, rpgStats: [{ id: "grit", name: "STAT-CANARY", value: 41, min: 0, max: 99 }],
+  const content = worldContentSchema.parse({ world: { title: "Fixture", premise: "A drowned coast.", tone: "Quiet", genre: "Mystery" }, rpgStats: [{ id: "grit", name: "STAT-CANARY", value: 41, min: 0, max: 99, note: "" }],
     playableCharacters: [{ id: "ilya", name: "Ilya", campaignUse: "supporting", characterText: "", profile: characterProfileSchema.parse({ story: { role: "Keeper" } }) }] });
   await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Flesh out')", [worldId, ownerUserId]);
   await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [versionId, worldId, ownerUserId, JSON.stringify(content)]);
@@ -28,6 +29,7 @@ export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: strin
   const app = Fastify();
   let owner = ownerUserId;
   await app.register(registerCampaignCastRoutes, { application: createApiCampaignCastApplication(pool, config as never, providers as never), enabled: true, presetsEnabled: true, lifecycleEnabled: true, resolveOwner: async () => ({ ownerUserId: owner }) });
+  await extend?.(app, async () => ({ ownerUserId: owner }));
   const base = `/api/v1/campaigns/${campaignId}/cast`;
   const evidence = { kind: "turn" as const, turnId, turnNumber: 1, narrationRevision: 0, sourceHash: sha256(narration), paragraphId: "p1" };
   const fences = async () => { const list = (await app.inject({ url: base })).json(); return { expectedCastRevision: list.revision as number, expectedBoundary: boundary }; };

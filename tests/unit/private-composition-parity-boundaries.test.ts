@@ -21,6 +21,7 @@ function sources(overrides: Readonly<Record<string, string>> = {}): readonly Sou
     export async function createPrivateNormalizedAssetPublicationComposition() { return {}; }
     export async function createPrivatePortableNormalizedAssetPublicationComposition() { return {}; }
     export async function createPrivateIllustrationAssetPublicationComposition() { return {}; }
+    export async function createPrivateCharacterPhotoPublicationComposition() { return {}; }
     export async function createPortableImportExportComposition() { return {}; }
     export async function createPrivateAssetMetadataBackfillComposition() { return {}; }
     export async function createPrivateFilesystemRecoveryComposition() { return {}; }
@@ -38,6 +39,12 @@ function sources(overrides: Readonly<Record<string, string>> = {}): readonly Sou
     "services/runtime/src/illustration-asset-publication-composition.ts": `
       import { createPrivateNormalizedAssetPublicationComposition } from "./normalized-asset-publication-composition.js";
       export async function createPrivateIllustrationAssetPublicationComposition() {
+        return createPrivateNormalizedAssetPublicationComposition();
+      }
+    `,
+    "services/runtime/src/character-photo-publication-composition.ts": `
+      import { createPrivateNormalizedAssetPublicationComposition } from "./normalized-asset-publication-composition.js";
+      export async function createPrivateCharacterPhotoPublicationComposition() {
         return createPrivateNormalizedAssetPublicationComposition();
       }
     `,
@@ -102,7 +109,10 @@ function sources(overrides: Readonly<Record<string, string>> = {}): readonly Sou
         return createPrivateFilesystemRecoveryComposition();
       }
     `,
-    "services/api/src/server.ts": "export function server() {}",
+    "services/api/src/server.ts": `
+      import { createPrivateCharacterPhotoPublicationComposition } from "../../runtime/src/character-photo-publication-composition.js";
+      export async function server() { return createPrivateCharacterPhotoPublicationComposition(); }
+    `,
     "services/worker/src/worker.ts": `
       import { createPrivateIllustrationAssetPublicationComposition } from "../../runtime/src/illustration-asset-publication-composition.js";
       import { createPrivateAssetMaintenanceComposition } from "../../runtime/src/private-asset-maintenance-composition.js";

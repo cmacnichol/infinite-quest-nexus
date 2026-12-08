@@ -5,7 +5,7 @@ import { STATUS_FIELD } from "./profile-fields.js";
 /** `chosenId` is null while the player follows the server's default. `lostName` names a choice that is no longer offered. */
 export type PointOfViewSelectorState = { read: PointOfViewSelection; chosenId: string | null; lostName: string | null };
 /** `id` is empty only for the Starting Character of a campaign without cast rows. */
-export type PointOfViewOption = { id: string; name: string; initials: string; detail: string; current: boolean };
+export type PointOfViewOption = { id: string; name: string; initials: string; photoAssetId: string | null; detail: string; current: boolean };
 export type PointOfViewNotice = { kind: "fallback" | "thin" | "unavailable"; text: string; characterLinkId?: string };
 /** `replacing` is true while the latest turn is replaced. A replacement keeps that turn's character, whoever is offered for new turns. */
 export type PointOfViewViewInput = { hasAcceptedTurn: boolean; generating: boolean; latestTurnCharacterId: string | null; replacing?: boolean };
@@ -62,7 +62,7 @@ export function pointOfViewSelectorView(state: PointOfViewSelectorState, input: 
   const selected = replaced ?? selectedCandidate(state);
   const option = (person: Candidate): PointOfViewOption => {
     const current = person.characterId === latestId;
-    return { id: person.characterId ?? "", name: person.name, initials: initialsOf(person.name), detail: detailOf(person, current), current };
+    return { id: person.characterId ?? "", name: person.name, initials: initialsOf(person.name), photoAssetId: person.photoAssetId ?? null, detail: detailOf(person, current), current };
   };
   const visible = read.playMode === "story_only" && input.hasAcceptedTurn;
   return {

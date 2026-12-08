@@ -16,8 +16,8 @@ integration("New character for this scene", () => {
   afterAll(async () => { await pool?.end(); });
 
   const corin = { name: "Corin Vale", role: "Ferry pilot", personality: "Talks to the river more than to people." };
-  async function fixture(context: Parameters<typeof castFleshOutFixture>[2] = {}) {
-    const f = await castFleshOutFixture(pool, ownerUserId, context); open.push({ close: () => f.app.close(), campaignId: f.campaignId });
+  async function fixture(context: Parameters<typeof castFleshOutFixture>[3] = {}) {
+    const f = await castFleshOutFixture(pool, ownerUserId, undefined, context); open.push({ close: () => f.app.close(), campaignId: f.campaignId });
     const answer = (seeds: unknown[]) => f.execute.mockResolvedValue({ content: JSON.stringify({ seeds }), responseId: "r", finishReason: "stop", outputLimited: false } as never);
     const suggest = async (extra: Record<string, unknown> = {}) => f.app.inject({ method: "POST", url: `${f.base}/scene-suggestions`, payload: { ...await f.fences(), ...extra } });
     const create = async (suggestion = corin, extra: Record<string, unknown> = {}) => f.app.inject({ method: "POST", url: `${f.base}/scene-characters`, payload: { ...await f.write(), suggestion, ...extra } });

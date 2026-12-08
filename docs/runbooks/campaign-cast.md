@@ -189,7 +189,7 @@ Release R0 of [character tracking](../superpowers/specs/2026-11-30-character-tra
 
 **World photo references.** World content accepts an optional `photoAssetId` on playable characters and cast seed profiles, but R0 has no writer for it and does not carry it through the Campaign Archive:
 
-- World create and standalone world import strip incoming assignments. Draft saves preserve existing bound photos by roster character ID, including when an older client omits the photo field. Publishing preserves those links. Deleting a character removes its photo link with it. R0 refuses a draft save that would change a remaining character's photo, set it to null or remove the `world_version_asset` binding it still needs; the failure is `invalid_transition` with an issue of code `photo_change_unsupported` naming the character. A stored link that no `world_version_asset` binds is not authority and is dropped on save and publish, as before.
+- World create and standalone world import strip incoming assignments. Draft saves preserve existing bound photos by roster character ID, including when an older client omits the photo field. Publishing preserves those links. Deleting a character removes its photo link with it. R0 to 10c refuse a draft save that would change a remaining character's photo, set it to null or remove the `world_version_asset` binding it still needs; the failure is `invalid_transition` with an issue of code `photo_change_unsupported` naming the character. Release 10d accepts a change to a picture that the owner may use in this world, and refuses another one with the code `photo_unavailable`. A stored link that no `world_version_asset` binds is not authority and is dropped on save and publish, as before.
 - Campaign Archive import strips world roster photo assignments from the embedded world content and campaign character snapshot. Historical cast receipt photos, including seed-profile references, travel with the archive asset inventory and use the destination asset IDs on restore. A receipt carrying one of these references requires cast format v6.
 - The System Archive export emits a playable character's `photoAssetId` only when the same world version binds that asset as a `world_version_asset`. Otherwise it omits the key. System Archive import checks the same binding. A photo in the frozen campaign character snapshot is exported only when it resolves to a world-version asset in the character's source world, including after campaign transfer. Otherwise the export omits the key from that campaign's record instead of failing the backup. Import refuses a snapshot photo it receives that is not bound that way.
 
@@ -509,6 +509,37 @@ SELECT campaign_id, status, diagnostic_code, count(*) AS jobs, count(dispatched_
 ```
 
 See [the deployment notes](deployment.md#character-tracking-r3-flesh-out).
+
+## Character tracking R4 reference photos
+
+Release 10d gives campaign characters and world characters a reference photo. The story model and illustrations do not receive it.
+
+| Action | Provider calls | Where it is stored |
+| --- | --- | --- |
+| **Upload photo** | None | A new picture in the owner's library, limited to the campaign. From a world, limited to the world |
+| **Choose from library** | None | Only a link to the picture |
+| **Generate** | One image job. It can be retried like any other image job | A new picture. A campaign links it when it is finished. In a world, the open editor does |
+| **Auto photo** (worker) | One image for each character. It is sent once and never again | A new picture, linked only if the character still has no photo |
+
+- **Links have a history.** `campaign_cast_character_photos` keeps one row for each photo a character had. A change or a removal sets `superseded_at` and deletes nothing. The links are not part of the cast journal, so a rewind does not change them.
+- **World photos are part of the draft.** Each change makes a new draft revision. Publishing freezes the photo, and a campaign copies it when it adds the character. Later changes in the world do not reach that campaign. `world_character_photo_history` remembers each photo that a draft change replaced or removed, so **Earlier photos** also has the ones that were never published.
+- **Uploads.** PNG, JPEG and WebP up to 10 MB and 8,000 pixels on a side. Each one is encoded again without metadata, such as a location, and stored at no more than 2,048 pixels on a side. The upload counts towards the generation request limit, not the import limit.
+- **Portrait jobs** are `image_jobs` with the target `character_portrait` or `world_character_portrait`. They use the campaign's image provider, or the owner's default, also when illustrations are off. They do not block a turn, a transfer or a deletion. **A System Archive import waits for them,** as for every unfinished image job.
+- **Automatic jobs** have no `portrait_request_key`. `campaign_cast_auto_photos` holds one row for each character. A worker sets `dispatched_at` before it calls the provider. If it stops after that, the job ends as `failed` and is not sent again. The retry route refuses these jobs (409). Do not delete the row to retry. The player can use **Generate**.
+- **Cost.** `campaigns.auto_photo_new_characters` is off by default. History scans never start a picture. The campaign settings show the number of calls, which counts rows with `dispatched_at`, also failed ones.
+- **Storage and backups.** Earlier photos stay in the asset store and in both archives, so they add to the size of a backup. The image library can archive a picture, but it cannot delete one. A picture in a published world version therefore stays available.
+- **Archives.** The Campaign Archive carries the campaign's links and their pictures. It still removes `photoAssetId` from world characters. The System Archive carries both. `campaign_cast_auto_photos` and `world_character_photo_history` are in neither, so an imported world lists only its current and published photos under **Earlier photos**.
+
+To see what automatic photos did:
+
+```sql
+SELECT campaign_id, count(*) AS characters, count(dispatched_at) AS calls
+  FROM campaign_cast_auto_photos
+ GROUP BY campaign_id
+ ORDER BY campaign_id;
+```
+
+See [the deployment notes](deployment.md#character-tracking-r4-reference-photos).
 
 ## Character tracking R1b writers
 

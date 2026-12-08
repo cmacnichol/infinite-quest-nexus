@@ -6,6 +6,7 @@ import { prepareCastDiscoveryExecution, createCastDiscoveryExtractor } from "../
 import { buildCastFleshOutInput } from "../../services/runtime/src/cast-flesh-out.js";
 import { buildSceneSuggestionInput } from "../../services/runtime/src/cast-scene-suggestions.js";
 import { organizeCampaignCharacterProfileForOwner } from "../../services/runtime/src/provider-character-organization-adapter.js";
+import { castPortraitAppearance, characterPortraitPrompt } from "../../packages/domain/src/character-portrait.js";
 import { buildCastDiscoverySource } from "../../packages/domain/src/campaign-cast-discovery.js";
 import { generationStagePolicy } from "../../packages/domain/src/campaign-generation-policy.js";
 import { storytellerTrackersInactive } from "../../packages/contracts/src/campaign-generation-policy.js";
@@ -192,6 +193,14 @@ describe("Storyteller prompts carry no game data", () => {
     }
     const scene = JSON.stringify(buildSceneSuggestionInput({ ...source, knownNames: ["Mara"], nonCharacterRules: [], location: "Pier", ...mechanics } as never, "A sailor"));
     expect(scene).toContain("Mara waits."); expectNoGameData(scene);
+  });
+
+  it("character portraits", () => {
+    const mechanics = { rpgStats: stats, defaultTriggers: triggers, eventTriggers: triggers, pendingEventTriggers: pending, trackers };
+    const authored = { ...characterProfileSchema.parse({ appearance: { eyes: "Grey" } }), ...mechanics };
+    const person = { profile: { "appearance.hair": "Black", ...mechanics }, campaignProfile: { ...authored, appearance: { ...authored.appearance, ...mechanics } } } as never;
+    const sent = characterPortraitPrompt({ name: "Mara", appearance: castPortraitAppearance(person), genre: "Mystery", tone: "Quiet", ...mechanics });
+    expect(sent).toContain("Grey"); expect(sent).toContain("Black"); expectNoGameData(sent);
   });
 
   describe("character Organize", () => {

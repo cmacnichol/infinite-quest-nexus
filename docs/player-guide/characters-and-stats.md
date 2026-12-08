@@ -141,6 +141,29 @@ The game can ask for these suggestions by itself when a new character joins the 
 
 An automatic run never changes a character. **Needs attention** lists it under **Suggested details**, and the character's page shows **Review suggestions**. Save the ones you want, or choose **Dismiss suggestions**. *Accept all suggestions* does not answer these.
 
+## Reference photos
+
+Each character can have a photo. It helps you recognize them on their card, on their page and in the point-of-view selector. The story and the illustrations do not use it. Open the character's page and go to **Reference photo**:
+
+- **Upload photo** takes a PNG, JPEG or WebP picture of up to 10 MB. Hidden information in the file, such as where it was taken, is removed.
+- **Choose from library** uses a picture that is already in your image library.
+- **Generate** asks your image provider for a portrait from the character's appearance. Without an appearance, the picture is a guess, and the game asks you first. You can go on playing while it is made.
+- **Remove photo** shows the initials again.
+
+**Earlier photos** keeps the ones you replaced or removed. Choose one to bring it back. Going back to an earlier turn does not change a photo.
+
+### Auto photo
+
+The game can make the first picture by itself when a character's appearance is known.
+
+- **For the whole campaign,** turn on **Auto photo for new characters** in the campaign's character settings. It is off at first, and covers characters that the story introduces and characters that you add.
+- **For one character,** use **Auto photo** on their page. This also works for the Starting Character and characters from the world.
+- **What it costs.** It makes one picture for each character, and never a second one, also if the first fails. It does nothing for a character that has a photo.
+
+### Photos in a world
+
+World characters can have a photo too. Open the world's draft, save it once if the character is new, and use **Reference photo** there. The photo is saved at once. A campaign gets the photo that was published with its world version. Changing it in the campaign does not change the world.
+
 ## Manage a campaign character
 
 Open **Characters**, then select a supporting character. **Pin** at the top of the page gives the character priority when the game chooses who to tell the narrator about, and **Unpin** stops that. The other actions are under **More actions**. The Starting Character has none of these actions. **Ignore** keeps a character out of the narrator's context without removing them, and **Stop ignoring** reverses it. You can find ignored characters with the **Ignored** filter.

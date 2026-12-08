@@ -2,21 +2,22 @@ import { CHARACTER_MATCHING_FIELD_LABEL, CHARACTER_MATCHING_HELP, CHARACTER_TRAC
 import type { CampaignCastApi } from "@infinite-quest/client-web";
 import type { CharacterMatchingSetting, CharactersWorkspaceStatus, CharacterTrackingSetting } from "@infinite-quest/contracts";
 
-/** `autoFleshOutNewCharacters` is null until the status is read: the host's campaign does not carry it. */
-type Settings = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null; autoFleshOutNewCharacters: boolean | null };
-type Choice = { characterTracking?: CharacterTrackingSetting; characterMatching?: CharacterMatchingSetting; autoFleshOutNewCharacters?: boolean };
+/** The automatic settings are null until the status is read: the host's campaign does not carry them. */
+type Settings = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null; autoFleshOutNewCharacters: boolean | null; autoPhotoNewCharacters: boolean | null };
+type Choice = { characterTracking?: CharacterTrackingSetting; characterMatching?: CharacterMatchingSetting; autoFleshOutNewCharacters?: boolean; autoPhotoNewCharacters?: boolean };
 export type CharacterSettingsOptions = {
   campaignId: string;
   /** The host's cached campaign. `refresh` reads it again, so it has to follow the host's own changes. */
-  current: Pick<Settings, "characterTracking" | "characterMatching"> & { autoFleshOutNewCharacters?: boolean | null };
+  current: Pick<Settings, "characterTracking" | "characterMatching"> & Partial<Pick<Settings, "autoFleshOutNewCharacters" | "autoPhotoNewCharacters">>;
   api: Pick<CampaignCastApi, "workspaceStatus" | "nonCharacterRules">;
   /** Saves one choice and updates the cached campaign. */
   save(patch: Choice): Promise<void>;
   /** False once the campaign is no longer shown: nothing is drawn or read after that. */
   isCurrent(): boolean;
 };
-const LABELS = { characterTracking: CHARACTER_TRACKING_FIELD_LABEL, characterMatching: CHARACTER_MATCHING_FIELD_LABEL, autoFleshOutNewCharacters: "Auto flesh out for new characters" };
-const KEYS = ["characterTracking", "characterMatching", "autoFleshOutNewCharacters"] as const;
+const LABELS = { characterTracking: CHARACTER_TRACKING_FIELD_LABEL, characterMatching: CHARACTER_MATCHING_FIELD_LABEL, autoFleshOutNewCharacters: "Auto flesh out for new characters", autoPhotoNewCharacters: "Auto photo for new characters" };
+const KEYS = ["characterTracking", "characterMatching", "autoFleshOutNewCharacters", "autoPhotoNewCharacters"] as const;
+const AUTOMATIC = ["autoFleshOutNewCharacters", "autoPhotoNewCharacters"] as const;
 
 /** Character tracking and matching: each setting saves at once, one after the other. `refresh` reads the status and the rules; the host calls it when the section opens. */
 export function mountCharacterSettings(host: HTMLElement, options: CharacterSettingsOptions): { refresh(): Promise<void>; dispose(): void } {
@@ -30,10 +31,10 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
   const problem = (error: unknown) => error instanceof Error ? error.message : String(error);
 
   /** `saved` is what the server holds; `chosen` is a newer choice that is still being saved. */
-  const cached = (): Settings => ({ characterTracking: options.current.characterTracking ?? null, characterMatching: options.current.characterMatching ?? null, autoFleshOutNewCharacters: options.current.autoFleshOutNewCharacters ?? null });
+  const cached = (): Settings => ({ characterTracking: options.current.characterTracking ?? null, characterMatching: options.current.characterMatching ?? null, autoFleshOutNewCharacters: options.current.autoFleshOutNewCharacters ?? null, autoPhotoNewCharacters: options.current.autoPhotoNewCharacters ?? null });
   const saved = cached();
   let seen = cached();
-  const chosen: Choice = {}, refused: Choice = {}, latest = { characterTracking: 0, characterMatching: 0, autoFleshOutNewCharacters: 0 };
+  const chosen: Choice = {}, refused: Choice = {}, latest = { characterTracking: 0, characterMatching: 0, autoFleshOutNewCharacters: 0, autoPhotoNewCharacters: 0 };
   let status: CharactersWorkspaceStatus | undefined, statusRead = 0, statusSettled = false, pending = 0, queue = Promise.resolve(), drawnTracking = "";
   let rules: string[] | null = null, rulesFailed = false, rulesRead = 0, removing = false, drawnRules = "";
 
@@ -48,14 +49,20 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     radio.addEventListener("change", () => { if (radio.checked) choose("characterMatching", option.value); });
     radios.set(option.value, radio); label.append(radio, node("span", option.label)); matching.append(label, help);
   }
-  const automatic = node("div"), autoLabel = node("label", "", "character-settings-choice"), autoFleshOut = node("input"), autoHelp = note("Makes one provider call for each new character. You review the result.", "character-settings-auto-help"), calls = note("", "character-settings-calls");
-  autoFleshOut.type = "checkbox"; autoFleshOut.setAttribute("aria-describedby", `${autoHelp.id} ${calls.id}`); autoLabel.append(autoFleshOut, node("span", LABELS.autoFleshOutNewCharacters));
-  autoFleshOut.addEventListener("change", () => choose("autoFleshOutNewCharacters", autoFleshOut.checked));
+  const automatic = node("div"), calls = note("", "character-settings-calls");
+  const autoHelp = { autoFleshOutNewCharacters: "Makes one provider call for each new character. You review the result.", autoPhotoNewCharacters: "Makes one picture for each new character, when its appearance is known. Makes one image provider call." };
+  const autoChoices = AUTOMATIC.map(key => {
+    const row = node("div"), label = node("label", "", "character-settings-choice"), input = node("input"), help = note(autoHelp[key], `character-settings-${key}-help`);
+    input.type = "checkbox"; input.setAttribute("aria-describedby", `${help.id} ${calls.id}`); label.append(input, node("span", LABELS[key]));
+    input.addEventListener("change", () => choose(key, input.checked)); row.append(label, help);
+    return { key, row, input };
+  });
   const ruleSection = node("section"), ruleHeading = node("h4", "Not characters"), ruleList = node("div");
   ruleHeading.id = "character-settings-rules"; ruleHeading.tabIndex = -1; ruleSection.setAttribute("aria-labelledby", ruleHeading.id);
-  const results = { characterTracking: resultLine("tracking"), characterMatching: resultLine("matching"), autoFleshOutNewCharacters: resultLine("auto-flesh-out"), rules: resultLine("rules") };
+  const results = { characterTracking: resultLine("tracking"), characterMatching: resultLine("matching"), autoFleshOutNewCharacters: resultLine("auto-flesh-out"), autoPhotoNewCharacters: resultLine("auto-photo"), rules: resultLine("rules") };
   matching.append(matchingHelp, matchingLine, results.characterMatching);
-  automatic.append(autoLabel, autoHelp, results.autoFleshOutNewCharacters, calls);
+  for (const choice of autoChoices) { choice.row.append(results[choice.key]); automatic.append(choice.row); }
+  automatic.append(calls);
   ruleSection.append(ruleHeading, note("These exact phrases are never suggested as new characters. Longer phrases and known names are not affected."), results.rules, ruleList);
   host.classList.add("character-settings"); host.setAttribute("aria-labelledby", title.id);
   host.replaceChildren(title, trackingLabel, trackingHelp, trackingLine, results.characterTracking, matching, automatic, ruleSection);
@@ -76,12 +83,13 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     for (const option of view.options) { const radio = radios.get(option.value)!; radio.checked = option.value === view.value; radio.disabled = option.disabledReason !== null; }
     // A status from before the shown choice says nothing about it.
     matchingLine.textContent = status?.characterMatching?.setting === choice ? view.statusLine : "";
-    const auto = chosen.autoFleshOutNewCharacters ?? saved.autoFleshOutNewCharacters, made = status?.automaticCalls;
-    // An older server does not report the setting, and does not have it.
-    automatic.hidden = auto === null; autoFleshOut.checked = auto === true; autoFleshOut.disabled = editingOff();
+    const made = status?.automaticCalls;
+    // An older server does not report a setting that it does not have.
+    for (const { key, row, input } of autoChoices) { const value = chosen[key] ?? saved[key]; row.hidden = value === null; input.checked = value === true; input.disabled = editingOff(); }
+    automatic.hidden = autoChoices.every(choice => choice.row.hidden);
     calls.textContent = made ? `Automatic calls in this campaign: ${made.fleshOut} Flesh out, ${made.photo} photos.` : "";
   }
-  const savedLine = (key: keyof Settings) => `${LABELS[key]} saved. It applies to ${key === "autoFleshOutNewCharacters" ? "characters added" : "turns"} from now on.`;
+  const savedLine = (key: keyof Settings) => `${LABELS[key]} saved. It applies to ${AUTOMATIC.some(item => item === key) ? "characters added" : "turns"} from now on.`;
   function choose<K extends keyof Settings>(key: K, value: NonNullable<Settings[K]>) {
     const mine = ++latest[key], patch = { [key]: value } as Choice;
     // A status read from before this choice has nothing to say about it; a new one follows the last save.
@@ -108,7 +116,7 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     status = next ?? status; statusSettled = true;
     if (next?.characterTracking) saved.characterTracking = next.characterTracking.setting;
     if (next?.characterMatching) saved.characterMatching = next.characterMatching.setting;
-    if (next?.newCharacters) saved.autoFleshOutNewCharacters = next.newCharacters.autoFleshOut;
+    if (next?.newCharacters) { saved.autoFleshOutNewCharacters = next.newCharacters.autoFleshOut; saved.autoPhotoNewCharacters = next.newCharacters.autoPhoto ?? null; }
     // A save that reported an error can still have reached the server.
     for (const key of KEYS) { if (next && refused[key] !== undefined && refused[key] === saved[key]) results[key].textContent = savedLine(key); delete refused[key]; }
     drawSettings(); drawRules();
@@ -181,7 +189,7 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
       const next = cached();
       if (next.characterTracking !== seen.characterTracking) saved.characterTracking = next.characterTracking;
       if (next.characterMatching !== seen.characterMatching) saved.characterMatching = next.characterMatching;
-      if (next.autoFleshOutNewCharacters !== seen.autoFleshOutNewCharacters) saved.autoFleshOutNewCharacters = next.autoFleshOutNewCharacters;
+      for (const key of AUTOMATIC) if (next[key] !== seen[key]) saved[key] = next[key];
       seen = next; drawSettings();
     }
     await Promise.all([...(pending ? [] : [readStatus()]), ...(removing ? [] : [readRules()])]);

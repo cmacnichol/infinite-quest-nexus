@@ -20,10 +20,15 @@ const IMPORT_POST = new Set([
   "/api/v1/imports/infinite-worlds/preview", "/api/v1/imports/infinite-worlds",
   "/api/v1/imports/campaign-archive/preview", "/api/v1/imports/campaign-archive"
 ]);
-const generationRouteIds = z.object({ worldId: z.uuid().optional(), campaignId: z.uuid().optional(), jobId: z.uuid().optional(), characterId: z.uuid().optional() });
+// A roster id in a world is any short text. A campaign's character id is a UUID.
+const generationRouteIds = z.union([
+  z.object({ worldId: z.uuid(), characterId: z.string().min(1).max(200) }),
+  z.object({ worldId: z.uuid().optional(), campaignId: z.uuid().optional(), jobId: z.uuid().optional(), characterId: z.uuid().optional() })
+]);
 const GENERATION_POST = new Set([
   "/api/v1/campaigns/:campaignId/cast/:characterId/draft-preview", "/api/v1/campaigns/:campaignId/cast/:characterId/flesh-out-preview",
-  "/api/v1/campaigns/:campaignId/cast/scene-suggestions",
+  "/api/v1/campaigns/:campaignId/cast/scene-suggestions", "/api/v1/campaigns/:campaignId/cast/:characterId/photo/upload", "/api/v1/campaigns/:campaignId/cast/:characterId/photo/generate",
+  "/api/v1/worlds/:worldId/characters/:characterId/photo/upload", "/api/v1/worlds/:worldId/characters/:characterId/photo/generate",
   "/api/v1/worlds/playable-characters/suggest-cast-preview", "/api/v1/worlds/generate-preview", "/api/v1/worlds/playable-characters/generate-preview",
   "/api/v1/worlds/:worldId/draft/playable-characters/generate",
   "/api/v1/worlds/:worldId/draft/playable-characters/organize",
