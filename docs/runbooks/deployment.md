@@ -620,7 +620,7 @@ Migration `0153_image_job_publication_deletion` fixes deletions that failed beca
 
 ### Character editor redesign Starting Character profile cleanup
 
-Phase 9c removes the old copy of the Starting Character's profile. Nothing changes for players. Migration `0154_drop_campaign_character_profile_columns` moves every profile that is still on a campaign row into the cast journal. It then drops the columns `character_profile` and `character_profile_revision` from `campaigns`. Deploy release 10d everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
+Phase 9c removes the old copy of the Starting Character's profile. Nothing changes for players. Migration `0155_drop_campaign_character_profile_columns` moves every profile that is still on a campaign row into the cast journal. It then drops the columns `character_profile` and `character_profile_revision` from `campaigns`. Deploy release 10d everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
 
 - **Wait for one release of Phase 9b** in every environment you keep. Until then you may still need to go back to Phase 9a, and Phase 9a needs the columns.
 - **Take a backup first. Going back needs it.** Every earlier build reads and writes the dropped columns, so it cannot run on this schema. To go back, restore the backup and start the earlier build. Everything written after the backup is lost.

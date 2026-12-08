@@ -16,7 +16,7 @@ import { NexusApiError } from "@infinite-quest/client-core";
 import { charactersWorkspaceStatusSchema } from "@infinite-quest/contracts";
 import { castRosterCharacterSchema, castSnapshotSchema, castDetailSchema, castListQuerySchema, createCastCharacterSchema, editCastCharacterSchema, castDiscoveryStatusSchema,
   castCandidateQuerySchema, castCandidateListSchema, resolveCastCandidateSchema, castCandidateResolutionSchema, type CastCandidateQuery, type ResolveCastCandidate,
-  castWriteResultSchema, retryCastDiscoverySchema, castDiscoveryRetryResultSchema, type RetryCastDiscovery,
+  castWriteResultSchema, retryCastDiscoverySchema, castDiscoveryRetryResultSchema, type RetryCastDiscovery, castDiscoveryDismissResultSchema,
   type CastListQuery, type CreateCastCharacter, type EditCastCharacter } from "@infinite-quest/contracts";
 import { createNexusHttpClient, type NexusHttpClientOptions } from "./http-client.js";
 import { validatedRequest } from "./api-client.js";
@@ -132,6 +132,8 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
       const path = `${pathFor(campaignId)}/discovery/${encodeURIComponent(id)}/retry`, value = validatedRequest(retryCastDiscoverySchema, input, "POST", path);
       return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castDiscoveryRetryResultSchema });
     },
+    dismissFailedDiscovery: (campaignId: string) => http.request({ method: "POST", path: `${pathFor(campaignId)}/discovery/dismiss-failed`,
+      body: { kind: "json", value: {} }, responseSchema: castDiscoveryDismissResultSchema }),
     candidates: (campaignId: string, input: Partial<CastCandidateQuery> = {}) => {
       const path = `${pathFor(campaignId)}/candidates`, query = validatedRequest(castCandidateQuerySchema, input, "GET", path);
       const search = new URLSearchParams({ limit: String(query.limit), view: query.view, ...(query.cursor ? { cursor: query.cursor } : {}) });

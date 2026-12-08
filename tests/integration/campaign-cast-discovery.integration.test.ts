@@ -34,6 +34,7 @@ import { exportCampaignCast, importCampaignCast } from "../../packages/database/
 import { applyValidatedCastDiscovery, captureCastDiscoveryIdentities } from "../../packages/database/src/campaign-cast-discovery-publication.js";
 import { readCampaignMatchingSettings } from "../../packages/database/src/campaign-cast-matching-repository.js";
 import { readFirstAppearanceDecision } from "../../packages/database/src/campaign-cast-first-appearance.js";
+import { readCastDiscoveryStatus } from "../../packages/database/src/campaign-cast-status-repository.js";
 import { createCastBackfillRepository } from "../../packages/database/src/campaign-cast-backfill-repository.js";
 import { createPostgresGenerationCommandRepository } from "../../packages/database/src/generation-repository.js";
 import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
@@ -249,6 +250,24 @@ describe("durable cast discovery", () => {
       expect(preparations).toBe(1);
       expect((await createCastDiscoveryJobRepository(pool, () => true).claim("http-retry"))?.execution).toEqual(f.execution);
     } finally { await app.close(); await single.end(); }
+  });
+  it("clears failed turns from the tracking report while keeping them retryable", async () => {
+    const f = await fixture(2), jobs = createCastDiscoveryJobRepository(pool, () => true);
+    const first = (await f.enqueue(0))!, second = (await f.enqueue(1))!;
+    await pool.query("UPDATE campaign_cast_discovery_jobs SET status='failed',diagnostic_code='provider_failed' WHERE id=$1", [first]);
+    const before = await readCastDiscoveryStatus(pool, f.scope, true);
+    expect(before.firstGap).toMatchObject({ turnNumber: 1, status: "failed" });
+    const revision = async () => (await pool.query("SELECT workspace_revision FROM campaign_cast_state WHERE campaign_id=$1", [f.scope.campaignId])).rows[0].workspace_revision;
+    const priorRevision = await revision();
+    expect(await jobs.dismissFailed(f.scope)).toEqual({ dismissed: 1 });
+    expect(await jobs.dismissFailed(f.scope)).toEqual({ dismissed: 0 });
+    expect(await revision()).not.toEqual(priorRevision);
+    const after = await readCastDiscoveryStatus(pool, f.scope, true);
+    expect(after.automaticJobs).toMatchObject({ failed: 0, queued: 1 });
+    expect(after.firstGap).toMatchObject({ turnNumber: 2, jobId: second });
+    const cast = await createPostgresCampaignCastRepository(pool).initialize(f.scope);
+    await jobs.retryFailed(f.scope, first, { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: "retry-dismissed" }, f.execution);
+    expect((await readCastDiscoveryStatus(pool, f.scope, true)).firstGap).toMatchObject({ turnNumber: 1, status: "queued" });
   });
   it("preserves completed chunks and parsed output through an explicit retry", async () => {
     const f = await fixture();

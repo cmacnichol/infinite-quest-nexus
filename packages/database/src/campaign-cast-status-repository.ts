@@ -23,7 +23,7 @@ export async function readCastDiscoveryStatus(pool: DatabasePool | DatabaseClien
         max(j.turn_number) FILTER (WHERE j.status='running' AND j.lease_expires_at>statement_timestamp()) AS running_turn,
         count(*) FILTER (WHERE j.status='running' AND j.lease_expires_at<=statement_timestamp())::int AS expired,
         count(*) FILTER (WHERE j.status='retry_wait')::int AS retry_wait,
-        count(*) FILTER (WHERE j.status='failed')::int AS failed, count(*) FILTER (WHERE j.status='complete')::int AS complete
+        count(*) FILTER (WHERE j.status='failed' AND j.dismissed_at IS NULL)::int AS failed, count(*) FILTER (WHERE j.status='complete')::int AS complete
       FROM campaign_cast_discovery_jobs j WHERE j.campaign_id=c.id AND j.owner_user_id=c.owner_user_id AND j.scan_id IS NULL
         AND j.timeline_revision=s.timeline_revision AND j.turn_number<=c.active_turn_number
     ) automatic
@@ -34,7 +34,7 @@ export async function readCastDiscoveryStatus(pool: DatabasePool | DatabaseClien
       LEFT JOIN campaign_cast_discovery_jobs j ON j.campaign_id=c.id AND j.owner_user_id=c.owner_user_id AND j.turn_id=n.turn_id
         AND j.narration_revision=n.correction_revision AND j.timeline_revision=s.timeline_revision
         AND j.source_hash=encode(digest(n.effective_narration,'sha256'),'hex')
-      WHERE j.status IS DISTINCT FROM 'complete' ORDER BY t.turn_number LIMIT 1
+      WHERE j.status IS DISTINCT FROM 'complete' AND j.dismissed_at IS NULL ORDER BY t.turn_number LIMIT 1
     ) gap ON true WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
   if (!row) throw new CampaignCastError("cast_not_found");
   const unresolved = reviewItems ?? await readCastReviewItems(pool as DatabaseClient, scope, snapshot);

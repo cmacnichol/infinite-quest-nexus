@@ -11,6 +11,11 @@ export interface CastBackfillApplication {
   retry(scope: CastScope, id: string, request: CastBackfillRetry): Promise<CastBackfillProgress>;
 }
 
+/** A refused scan range. `message` stays the code; `explanation` is the player-facing reason. */
+export class CastBackfillRangeError extends Error {
+  constructor(code: "cast_history_gap" | "cast_disjoint_coverage", readonly explanation: string) { super(code); }
+}
+
 export function validateCastBackfillRange(input: {
   request: CastBackfillRequest;
   boundary: CastBoundary;
@@ -26,12 +31,14 @@ export function validateCastBackfillRange(input: {
   const turnCount = request.throughTurn - request.fromTurn + 1;
   const turns = [...input.acceptedTurnNumbers].sort((left, right) => left - right);
   if (turns.length !== turnCount || turns.some((value, index) => value !== request.fromTurn + index)) {
-    throw new Error("cast_history_gap");
+    throw new CastBackfillRangeError("cast_history_gap", "The range includes turns that are missing from the accepted story.");
   }
   if (input.coverageStartTurn !== null) {
     const through = input.trackedThroughTurn ?? input.coverageStartTurn - 1;
     if (request.throughTurn < input.coverageStartTurn - 1 || request.fromTurn > through + 1) {
-      throw new Error("cast_disjoint_coverage");
+      throw new CastBackfillRangeError("cast_disjoint_coverage", request.fromTurn > through + 1
+        ? `Start the range at turn ${through + 1} or earlier, so it connects to the turns already tracked.`
+        : `End the range at turn ${input.coverageStartTurn - 1} or later, so it connects to the turns already tracked.`);
     }
   }
   return { turnCount };

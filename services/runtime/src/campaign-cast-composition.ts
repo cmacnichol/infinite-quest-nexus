@@ -26,6 +26,7 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
         storyMemoryCapability: config.storyMemoryCapability ?? null });
     })
   }, {
+    dismissFailed: (scope) => jobs.dismissFailed(scope),
     async retryFailed(scope, id, request) {
       try { return await jobs.retryFailed(scope, id, request); }
       catch (error) {

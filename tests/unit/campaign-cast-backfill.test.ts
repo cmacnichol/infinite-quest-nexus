@@ -72,4 +72,12 @@ describe("accepted-history scan range policy", () => {
     expect(validateCastBackfillRange({ ...input, coverageStartTurn: 9, trackedThroughTurn: 8 })).toEqual({ turnCount: 6 });
     expect(() => validateCastBackfillRange({ ...input, coverageStartTurn: 10, trackedThroughTurn: 9 })).toThrow("cast_disjoint_coverage");
   });
+  it("says which end of the range has to move to reach tracked turns", () => {
+    const refused = (coverageStartTurn: number, trackedThroughTurn: number) => {
+      try { validateCastBackfillRange({ ...input, coverageStartTurn, trackedThroughTurn }); } catch (error) { return (error as { explanation?: string }).explanation; }
+      return null;
+    };
+    expect(refused(1, 1)).toBe("Start the range at turn 2 or earlier, so it connects to the turns already tracked.");
+    expect(refused(10, 10)).toBe("End the range at turn 9 or later, so it connects to the turns already tracked.");
+  });
 });

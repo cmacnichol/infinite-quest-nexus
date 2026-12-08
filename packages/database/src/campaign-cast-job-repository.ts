@@ -13,7 +13,7 @@ import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.
 import { applyValidatedCastDiscovery, captureCastDiscoveryIdentities } from "./campaign-cast-discovery-publication.js";
 import { initializeCastWithClient } from "./campaign-cast-repository.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
-import { retryCastDiscoverySchema, castDiscoveryRetryResultSchema, type RetryCastDiscovery } from "../../contracts/src/campaign-cast-discovery.js";
+import { castDiscoveryDismissResultSchema, retryCastDiscoverySchema, castDiscoveryRetryResultSchema, type RetryCastDiscovery } from "../../contracts/src/campaign-cast-discovery.js";
 
 import type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
 export type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
@@ -237,7 +237,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         const generation = job.retry_generation + 1;
         await client.query(`UPDATE campaign_cast_discovery_jobs SET status='queued',attempt=0,retry_generation=$2,
           execution_snapshot=$3,identity_snapshot=CASE WHEN checkpoint IS NULL THEN NULL ELSE identity_snapshot END,
-          lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,diagnostic_code=NULL,available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,
+          lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,diagnostic_code=NULL,dismissed_at=NULL,available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,
         [id, generation, JSON.stringify(execution)]);
         await client.query(`INSERT INTO campaign_cast_discovery_retries(job_id,campaign_id,owner_user_id,idempotency_key,request_hash,retry_generation)
           VALUES($1,$2,$3,$4,$5,$6)`, [id, scope.campaignId, scope.ownerUserId, request.idempotencyKey, requestHash, generation]);
@@ -245,6 +245,19 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
       };
       // Scan progress and discovery retry share one atomic transaction when composed.
       return transactionClient ? retry(transactionClient) : withTransaction(pool, retry);
+    },
+    /** Clear failed turns from the tracking report. Turns of an unfinished history scan stay: the scan owns them. */
+    async dismissFailed(rawScope: CastScope) {
+      const scope = castScopeSchema.parse(rawScope);
+      return withTransaction(pool, async (client) => {
+        await initializeCastWithClient(client, scope);
+        if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
+        const result = await client.query(`UPDATE campaign_cast_discovery_jobs j SET dismissed_at=clock_timestamp(),updated_at=clock_timestamp()
+          WHERE j.campaign_id=$1 AND j.owner_user_id=$2 AND j.status='failed' AND j.dismissed_at IS NULL
+            AND (j.scan_id IS NULL OR EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.id=j.scan_id AND s.status IN ('complete','cancelled')))`,
+        [scope.campaignId, scope.ownerUserId]);
+        return castDiscoveryDismissResultSchema.parse({ dismissed: result.rowCount ?? 0 });
+      });
     },
     async claim(workerId: string): Promise<CastDiscoveryClaim | null> {
       if (!enabled()) return null;
