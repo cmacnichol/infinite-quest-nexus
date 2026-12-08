@@ -7,7 +7,8 @@ export type PointOfViewSelectorState = { read: PointOfViewSelection; chosenId: s
 /** `id` is empty only for the Starting Character of a campaign without cast rows. */
 export type PointOfViewOption = { id: string; name: string; initials: string; detail: string; current: boolean };
 export type PointOfViewNotice = { kind: "fallback" | "thin" | "unavailable"; text: string; characterLinkId?: string };
-export type PointOfViewViewInput = { hasAcceptedTurn: boolean; generating: boolean; latestTurnCharacterId: string | null };
+/** `replacing` is true while the latest turn is replaced. A replacement keeps that turn's character, whoever is offered for new turns. */
+export type PointOfViewViewInput = { hasAcceptedTurn: boolean; generating: boolean; latestTurnCharacterId: string | null; replacing?: boolean };
 export type PointOfViewSelectorView = {
   visible: boolean; enabled: boolean; selected: PointOfViewOption; options: PointOfViewOption[]; notice: PointOfViewNotice | null;
   /** The latest turn's choices were written for the character who led it. */
@@ -50,18 +51,24 @@ function noticeFor(state: PointOfViewSelectorState, selected: Candidate): PointO
 }
 
 export function pointOfViewSelectorView(state: PointOfViewSelectorState, input: PointOfViewViewInput): PointOfViewSelectorView {
-  const { read } = state, selected = selectedCandidate(state);
+  const { read } = state;
   // A turn without an id was led by the Starting Character (ADR 0046).
   const latestId = input.latestTurnCharacterId ?? read.startingCharacterId;
+  const offeredLeader = read.candidates.find((person) => person.characterId === latestId);
+  // The list names a leader who is no longer offered only as the fallback's previous character.
+  const formerLeader: Candidate | null = input.replacing && !offeredLeader && read.fallback
+    ? { characterId: latestId, name: read.fallback.previousName, startingCharacter: false, status: null, thin: false, lastKnownLocation: null } : null;
+  const replaced = input.replacing ? offeredLeader ?? formerLeader : null;
+  const selected = replaced ?? selectedCandidate(state);
   const option = (person: Candidate): PointOfViewOption => {
     const current = person.characterId === latestId;
     return { id: person.characterId ?? "", name: person.name, initials: initialsOf(person.name), detail: detailOf(person, current), current };
   };
   const visible = read.playMode === "story_only" && input.hasAcceptedTurn;
   return {
-    visible, enabled: visible && read.available && !input.generating,
-    selected: option(selected), options: read.candidates.map(option),
-    notice: visible ? noticeFor(state, selected) : null,
+    visible, enabled: visible && read.available && !input.generating && !input.replacing,
+    selected: option(selected), options: [...read.candidates, ...(formerLeader ? [formerLeader] : [])].map(option),
+    notice: visible && !replaced ? noticeFor(state, selected) : null,
     choicesVisible: !visible || selected.characterId === latestId,
     placeholder: `What does ${selected.name} do?`
   };

@@ -805,7 +805,7 @@ export function reconcilePointOfView(previous: PointOfViewSelectorState, next: P
 - [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run them, plus `tests/unit/web-next-story-page.test.ts`.**
 - [x] **Step 5: Commit.** `feat(web-next): choose the point of view in the Story page`
 
-**As built:** the control comes from `apps/web/src/point-of-view-selector.ts`, and both web-next presentations show it. While a replacement is prepared it shows the character of that turn and is disabled. `story-player-page.ts` gained more than planned, because the choice also decides which choices are shown and what a reload restores. `turnFromGenerationResult` dropped the turn's character and now copies it. `get_risk` was not run.
+**As built:** the control comes from `apps/web/src/point-of-view-selector.ts`, and both web-next presentations show it. While a replacement is prepared it shows the character of that turn, also one who is no longer offered for new turns, and is disabled. `story-player-page.ts` gained more than planned, because the choice also decides which choices are shown and what a reload restores. `turnFromGenerationResult` dropped the turn's character and now copies it. `get_risk` was not run.
 
 ### Task 13: Characters workspace
 

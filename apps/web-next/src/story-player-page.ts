@@ -221,7 +221,8 @@ export function mountStoryPlayerPage(
         campaignId: campaign.id,
         storyteller: composerCampaign()?.turnControlStyle === "flexible_scene",
         hasAcceptedTurn: campaign.activeTurnNumber > 0,
-        locked: projection.generation !== null || (latest !== undefined && latest.id === replacementTurnId),
+        generating: projection.generation !== null,
+        replacing: projection.generation?.operation.operationKind === "replace_latest" || (latest !== undefined && latest.id === replacementTurnId),
         latestTurnCharacterId: latest?.pointOfViewCharacterId ?? null
       };
     },

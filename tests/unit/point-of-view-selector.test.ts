@@ -80,6 +80,16 @@ describe("point-of-view selector view", () => {
 });
 
 describe("submission and refresh", () => {
+  it("shows the replaced turn's character, also when they are no longer offered for new turns", () => {
+    const replacing = { ...played, latestTurnCharacterId: MARA, generating: true, replacing: true };
+    const unticked = state(selection({ candidates: [person(ALDEN, "Alden Vey")], fallback: { reason: "not_eligible", previousName: "Mara" } }));
+    expect(pointOfViewSelectorView(unticked, replacing)).toMatchObject({ enabled: false, notice: null, choicesVisible: true, placeholder: "What does Mara do?", selected: { id: MARA, name: "Mara", current: true } });
+    expect(pointOfViewSelectorView(unticked, replacing).options.map((option) => option.id)).toEqual([ALDEN, MARA]);
+    expect(pointOfViewSelectorView(unticked, { ...replacing, generating: false, replacing: false }).options.map((option) => option.id)).toEqual([ALDEN]);
+    // The player's choice for the next turn does not change whom a replacement follows.
+    expect(pointOfViewSelectorView(state(selection(), ALDEN), replacing).selected.id).toBe(MARA);
+  });
+
   it("sends the selected character, and nothing in Game mode", () => {
     expect(pointOfViewForSubmission(state(selection()))).toBe(ALDEN);
     expect(pointOfViewForSubmission(state(selection(), MARA))).toBe(MARA);

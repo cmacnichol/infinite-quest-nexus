@@ -17,9 +17,9 @@ const presentations = {
   "web-awesome": { draft: "wa-textarea", submit: "[data-continue-story]", retry: "[data-retry-turn]", choice: ".story-choices__inline [data-choice-index]" }
 } as const;
 
-async function open(uiImplementation: keyof typeof presentations, turnControlStyle: "flexible_scene" | "flexible_action" = "flexible_scene") {
-  const dom = createStoryTestDom(), composition = createStoryTestComposition({ turnControlStyle });
-  const pointOfView = vi.fn(async () => list);
+async function open(uiImplementation: keyof typeof presentations, turnControlStyle: "flexible_scene" | "flexible_action" = "flexible_scene", offered = list, leader?: string) {
+  const dom = createStoryTestDom(), composition = createStoryTestComposition({ turnControlStyle, ...(leader ? { pointOfViewCharacterId: leader } : {}) });
+  const pointOfView = vi.fn(async () => offered);
   const mounted = mountStoryPlayerPage(dom.root, { campaignId, turnNumber: null }, composition, { uiImplementation, cast: { pointOfView } as never });
   await settleStoryTest();
   const ui = presentations[uiImplementation], one = <T extends HTMLElement>(css: string) => dom.root.querySelector<T>(css)!;
@@ -66,6 +66,16 @@ describe.each(["native", "web-awesome"] as const)("point of view in the %s Story
     page.click("retry");
     expect(page.shown()).toBe(iven);
     expect(page.select()!.disabled).toBe(true);
+    page.mounted.dispose();
+  });
+
+  it("shows a replaced turn's character who is no longer available for new turns", async () => {
+    const page = await open(implementation, "flexible_scene", { ...list, candidates: list.candidates.slice(0, 1), fallback: { reason: "not_eligible", previousName: "Sera" } }, sera);
+    expect(page.shown()).toBe(iven);
+    page.click("retry");
+    expect(page.shown()).toBe(sera);
+    expect(page.select()!.disabled).toBe(true);
+    expect(page.draft().getAttribute("placeholder")).toBe("What does Sera do?");
     page.mounted.dispose();
   });
 

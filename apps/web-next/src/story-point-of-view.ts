@@ -7,8 +7,8 @@ export type StoryPointOfViewControl = Readonly<{ element: HTMLElement; view: Poi
 
 export interface StoryPointOfViewOptions {
   load(campaignId: string): Promise<PointOfViewSelection>;
-  /** The open campaign, or null while none is loaded. `locked` is true while a turn is written or replaced. */
-  scope(): Readonly<{ campaignId: string; storyteller: boolean; hasAcceptedTurn: boolean; locked: boolean; latestTurnCharacterId: string | null }> | null;
+  /** The open campaign, or null while none is loaded. `replacing` is true while the latest turn is edited or written again. */
+  scope(): Readonly<{ campaignId: string; storyteller: boolean; hasAcceptedTurn: boolean; generating: boolean; replacing: boolean; latestTurnCharacterId: string | null }> | null;
   onChange(): void;
   onOpenCharacter(characterId: string, opener: HTMLElement): void;
 }
@@ -25,7 +25,7 @@ export function createStoryPointOfView(document: Document, options: StoryPointOf
   const storyteller = () => { const scope = options.scope(); return scope?.storyteller ? scope : null; };
   const currentView = () => {
     const scope = storyteller();
-    return scope && session.view({ hasAcceptedTurn: scope.hasAcceptedTurn, generating: scope.locked, latestTurnCharacterId: scope.latestTurnCharacterId });
+    return scope && session.view({ hasAcceptedTurn: scope.hasAcceptedTurn, generating: scope.generating, replacing: scope.replacing, latestTurnCharacterId: scope.latestTurnCharacterId });
   };
   return {
     /** Brings the control up to date and returns it for a render. */
@@ -47,7 +47,7 @@ export function createStoryPointOfView(document: Document, options: StoryPointOf
       await session.refresh();
       return session.current();
     },
-    /** A replacement keeps the turn's character, so the control shows that character. */
+    /** After a replacement the next turn follows its character, unless the player chooses again. */
     followLatestTurn(): void {
       const leader = currentView()?.options.find((option) => option.current);
       if (leader) session.choose(leader.id);
