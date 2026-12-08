@@ -3,6 +3,7 @@ import type {
   GenerationWorkerApplication,
   AuthoringWorkerApplication,
   CastDiscoveryWorkerApplication,
+  CastFleshOutWorkerApplication,
   IllustrationApplication,
   IllustrationWorkerApplication,
   MemoryWorkerApplication
@@ -36,6 +37,7 @@ export type WorkerDependencies = Readonly<{
   memory: MemoryWorkerApplication;
   authoring?: AuthoringWorkerApplication;
   castDiscovery?: CastDiscoveryWorkerApplication;
+  castFleshOut?: CastFleshOutWorkerApplication;
   optionalLanes?: WorkerOptionalLanes;
 }>;
 
@@ -47,6 +49,7 @@ export type WorkerOptionalLanes = Readonly<{
   authoring?(): Promise<boolean>;
   authoringCleanup?(): Promise<boolean>;
   castDiscovery?(): Promise<boolean>;
+  castFleshOut?(): Promise<boolean>;
   activityMaintenance?(): Promise<boolean>;
 }>;
 
@@ -122,7 +125,7 @@ function wait(milliseconds: number, signal: AbortSignal): Promise<void> {
 }
 
 type ActiveLane = {
-  name: "illustration" | "chronicle" | "asset" | "system-archive" | "authoring" | "authoring-cleanup" | "cast-discovery" | "activity-maintenance";
+  name: "illustration" | "chronicle" | "asset" | "system-archive" | "authoring" | "authoring-cleanup" | "cast-discovery" | "cast-flesh-out" | "activity-maintenance";
   active: Set<Promise<boolean>>;
   nextEligibleAt: number;
   pollAfterWork?: boolean;
@@ -230,7 +233,7 @@ export async function runWorker(
   pool: DatabasePool,
   config: RuntimeConfig,
   signal: AbortSignal,
-  { generation, illustration, generationIllustration, memory, authoring, castDiscovery, cancellationSignal, optionalLanes: injectedOptionalLanes }: WorkerDependencies
+  { generation, illustration, generationIllustration, memory, authoring, castDiscovery, castFleshOut, cancellationSignal, optionalLanes: injectedOptionalLanes }: WorkerDependencies
 ): Promise<void> {
   const workerId = `${hostname()}:${process.pid}:${crypto.randomUUID().slice(0, 8)}`;
   logger.info({ event: "worker_started", workerId });
@@ -278,9 +281,11 @@ export async function runWorker(
     authoring,
     cancellationSignal ?? signal,
   );
-  const { authoring: configuredAuthoring, castDiscovery: configuredCastDiscovery, ...baseLanes } = configuredOptionalLanes;
+  const { authoring: configuredAuthoring, castDiscovery: configuredCastDiscovery, castFleshOut: configuredFleshOut, ...baseLanes } = configuredOptionalLanes;
   const castRun = configuredCastDiscovery ?? (castDiscovery ? () => castDiscovery.runNext(workerId) : undefined);
+  const fleshOutRun = configuredFleshOut ?? (castFleshOut ? () => castFleshOut.runNext(workerId) : undefined);
   const optionalLanes: WorkerOptionalLanes = { ...baseLanes,
+    ...(config.castEditingEnabled === true && fleshOutRun ? { castFleshOut: fleshOutRun } : {}),
     ...(config.aiAuthoringJobsEnabled === true && configuredAuthoring ? { authoring: configuredAuthoring } : {}),
     ...(config.castDiscoveryEnabled === true && castRun ? { castDiscovery: castRun } : {}) };
   const lanes: ActiveLane[] = [
@@ -288,6 +293,8 @@ export async function runWorker(
       active: new Set<Promise<boolean>>(), nextEligibleAt: 0, pollAfterWork: true, intervalMs: 1000, run: optionalLanes.activityMaintenance }]),
     ...(optionalLanes.castDiscovery === undefined ? [] : [{ name: "cast-discovery" as const,
       active: new Set<Promise<boolean>>(), nextEligibleAt: 0, run: optionalLanes.castDiscovery }]),
+    ...(optionalLanes.castFleshOut === undefined ? [] : [{ name: "cast-flesh-out" as const,
+      active: new Set<Promise<boolean>>(), nextEligibleAt: 0, run: optionalLanes.castFleshOut }]),
     { name: "illustration", active: new Set(), nextEligibleAt: 0, run: optionalLanes.illustration },
     { name: "chronicle", active: new Set(), nextEligibleAt: 0, run: optionalLanes.chronicle },
     { name: "asset", active: new Set(), nextEligibleAt: 0, run: optionalLanes.asset },
@@ -397,6 +404,8 @@ export async function runWorker(
                 ? { errorCode: "activity-maintenance-failed" }
               : lane.name === "cast-discovery"
                 ? { errorCode: "cast-discovery-failed", message: "Character discovery failed." }
+              : lane.name === "cast-flesh-out"
+                ? { errorCode: "cast-flesh-out-failed", message: "Automatic Flesh out failed." }
               : lane.name === "authoring" || lane.name === "authoring-cleanup"
                 ? { errorCode: "authoring-execution-failed", message: "Authoring job execution failed." }
                 : { message: error instanceof Error ? error.message : String(error) })
@@ -443,6 +452,7 @@ export async function runWorker(
         chronicleJobs: lanes.find((lane) => lane.name === "chronicle")?.active.size ?? 0,
         assetJobs: lanes.find((lane) => lane.name === "asset")?.active.size ?? 0,
         castDiscoveryJobs: lanes.find((lane) => lane.name === "cast-discovery")?.active.size ?? 0,
+        castFleshOutJobs: lanes.find((lane) => lane.name === "cast-flesh-out")?.active.size ?? 0,
         systemArchiveJobs: lanes.find((lane) => lane.name === "system-archive")?.active.size ?? 0,
         authoringJobs: lanes.find((lane) => lane.name === "authoring")?.active.size ?? 0,
       });

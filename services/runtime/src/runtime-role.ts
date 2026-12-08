@@ -107,6 +107,7 @@ export type RuntimeRoleDependencies = Readonly<{
     providers: ApiProviderApplicationComposition["generation"]): NonNullable<BuildServerOptions["cast"]>;
   createWorkerCastDiscovery?(pool: DatabasePool, config: RuntimeConfig,
     providers: WorkerProviderApplicationComposition["generation"]): NonNullable<WorkerDependencies["castDiscovery"]>;
+  createWorkerCastFleshOut?(pool: DatabasePool, providers: WorkerProviderApplicationComposition["worldGeneration"]): NonNullable<WorkerDependencies["castFleshOut"]>;
   buildServer(options: BuildServerOptions): Promise<RuntimeServer>;
   runWorker(
     pool: DatabasePool,
@@ -321,6 +322,8 @@ async function dispatchResolvedRuntimeRole(
       generationIllustration: illustration,
       ...(config.castDiscoveryEnabled === true && dependencies.createWorkerCastDiscovery
         ? { castDiscovery: dependencies.createWorkerCastDiscovery(pool, config, providerGraph.generation) } : {}),
+      ...(config.castEditingEnabled === true && dependencies.createWorkerCastFleshOut
+        ? { castFleshOut: dependencies.createWorkerCastFleshOut(pool, providerGraph.worldGeneration) } : {}),
       memory: dependencies.createWorkerMemory(pool, providerGraph.chronicle),
       authoring
     });
@@ -377,6 +380,8 @@ async function dispatchResolvedRuntimeRole(
       generationIllustration: workerIllustrationTransactions,
       ...(config.castDiscoveryEnabled === true && dependencies.createWorkerCastDiscovery
         ? { castDiscovery: dependencies.createWorkerCastDiscovery(pool, config, workerProviderGraph.generation) } : {}),
+      ...(config.castEditingEnabled === true && dependencies.createWorkerCastFleshOut
+        ? { castFleshOut: dependencies.createWorkerCastFleshOut(pool, workerProviderGraph.worldGeneration) } : {}),
       memory: dependencies.createWorkerMemory(pool, workerProviderGraph.chronicle),
       authoring
     });

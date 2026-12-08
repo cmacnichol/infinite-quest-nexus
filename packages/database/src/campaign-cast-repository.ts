@@ -42,6 +42,8 @@ import { buildScopedEntityCatalog } from "../../domain/src/entity-references.js"
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { sha256, stableStringify, truncateAtBoundary } from "../../domain/src/text.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
+import { createsAutomaticFleshOut, queueAutomaticFleshOut, readFleshOutJob, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
+import { castAutomationRequestSchema, resolveFleshOutSchema } from "../../contracts/src/campaign-cast-flesh-out.js";
 
 const ordinal = z.number().int().nonnegative();
 const campaignSchema = z.object({ active_turn_number: ordinal, world_version_id: z.uuid(),
@@ -806,6 +808,7 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
   await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention"
     || command.kind === "retract_observation" || command.kind === "restore_observation" || command.kind === "detach"
     || command.kind === "learn_alias" || command.kind === "forget_alias" || command.kind === "set_starting_profile"
+    || command.kind === "set_automation" && command.autoFleshOut === undefined
     || (command.kind === "override" || command.kind === "clear_override") && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
   // Seed and authored-profile writes require the dedicated fenced workflow (3E).
   // Until that workflow is installed, generic batch callers cannot create authority.
@@ -1038,6 +1041,11 @@ export async function seedCampaignCastWithClient(client: DatabaseClient, rawScop
   return persistBatch(client, scope, campaign, state, batch, hash, input.characterId, false, attachment, true);
 }
 
+/** The automatic run's read. The caller's transaction holds the campaign row. */
+export async function readCastFleshOutContextWithClient(client: DatabaseClient, scope: CastScope, id: string): Promise<CastFleshOutContext> {
+  const campaign = await lockCampaign(client, scope);
+  return fleshOutContext(client, scope, campaign, await initialize(client, scope, campaign), id);
+}
 async function fleshOutContext(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State, id: string): Promise<CastFleshOutContext> {
   const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
   const projected = await snapshotProjection(client, scope, campaign, state, boundary);
@@ -1150,87 +1158,115 @@ export async function applyAuthoredProfileEditWithClient(client: DatabaseClient,
 export function createPostgresCampaignCastRepository(pool: DatabasePool, options: { lifecycleEnabled?: boolean; castPresetsEnabled?: boolean; editingEnabled?: boolean; discoveryEnabled?: boolean; backfillEnabled?: boolean; castAutoMatchEnabled?: boolean; castContextEnabled?: boolean; storyMemoryCapability?: "r1" | "r2" | "r3" | null } = {}): CampaignCastRepositoryPort & CampaignCastWritePort & { previewObservationDecision(scope: CastScope, characterId: string, observationId: string, request: ObservationDecisionRequest): Promise<ObservationDecisionPreview>; applyObservationDecision(scope: CastScope, characterId: string, observationId: string, request: ObservationDecisionRequest): Promise<ObservationDecisionResult> } {
   async function write(rawScope: CastScope, characterId: string | null, raw: CreateCastCharacter | EditCastCharacter): Promise<CastWriteResult> {
     const scope = castScopeSchema.parse(rawScope);
+    return withTransaction(pool, (client) => writeWithClient(client, scope, characterId, raw));
+  }
+  async function writeWithClient(client: DatabaseClient, scope: CastScope, characterId: string | null, raw: CreateCastCharacter | EditCastCharacter): Promise<CastWriteResult> {
     const request = characterId ? editCastCharacterSchema.parse(raw) : createCastCharacterSchema.parse(raw);
-    return withTransaction(pool, async (client) => {
-      const campaign = await lockCampaign(client, scope);
-      if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled");
-      const state = await initialize(client, scope, campaign);
-      const requestHash = sha256(stableStringify({ characterId, request }));
-      const prior = (await client.query("SELECT request_hash,receipt FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND idempotency_key=$3", [scope.campaignId, scope.ownerUserId, request.idempotencyKey])).rows[0];
-      if (prior) {
-        if (prior.request_hash !== requestHash) throw new CampaignCastError("cast_idempotency_conflict");
-        const receipt = castBatchReceiptSchema.parse(prior.receipt);
-        if (!receipt.result) throw new CampaignCastError("cast_idempotency_conflict");
-        return receipt.result;
+    const campaign = await lockCampaign(client, scope);
+    if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled");
+    const state = await initialize(client, scope, campaign);
+    const requestHash = sha256(stableStringify({ characterId, request }));
+    const prior = (await client.query("SELECT request_hash,receipt FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND idempotency_key=$3", [scope.campaignId, scope.ownerUserId, request.idempotencyKey])).rows[0];
+    if (prior) {
+      if (prior.request_hash !== requestHash) throw new CampaignCastError("cast_idempotency_conflict");
+      const receipt = castBatchReceiptSchema.parse(prior.receipt);
+      if (!receipt.result) throw new CampaignCastError("cast_idempotency_conflict");
+      return receipt.result;
+    }
+    if (characterId && (request as EditCastCharacter).draftEvidenceFences?.length && (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision || campaign.active_turn_number !== request.expectedBoundary.turnNumber)) {
+      const edit = request as EditCastCharacter, boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
+      const person = (await snapshot(client, scope, campaign, state, boundary)).characters.find(item => item.id === characterId);
+      if (!person) throw new CampaignCastError("cast_draft_evidence_changed");
+      await verifyDraftFences(client, scope, campaign, state, boundary, person, edit.draftEvidenceFences, edit.setOverrides ?? {});
+    }
+    if (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision
+      || campaign.active_turn_number !== request.expectedBoundary.turnNumber) throw new CampaignCastError("cast_revision_conflict");
+    const active = await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+      AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId]);
+    if (active.rows.length) throw new CampaignCastError("cast_generation_active");
+    const commands: CastCommand[] = [];
+    const targetId = characterId ?? randomUUID(), fleshOut = !characterId && await createsAutomaticFleshOut(client, scope, "player");
+    if (characterId) {
+      const edit = request as EditCastCharacter;
+      const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
+      const person = current.characters.find((person) => person.id === characterId);
+      if (!person) throw new CampaignCastError("cast_not_found");
+      if (person.removed) throw new CampaignCastError("cast_character_removed");
+      if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
+      // Ignore and identity reassignment are never available to the Starting Character. Its State Edits are limited to the
+      // situation fields; its stable fields belong to the campaign character profile.
+      if (person.origin.kind === "protagonist") {
+        // It is always a Point-of-View Candidate and its value is never stored (D-R13): false is refused, true is a no-op.
+        if (edit.pointOfViewEligible === false || edit.ignored !== undefined || edit.name !== undefined || edit.aliases !== undefined) throw new CampaignCastError("cast_starting_character_fixed");
+        const situation: readonly string[] = CAST_POV_SITUATION_FIELDS, touched = [...Object.keys(edit.setOverrides ?? {}), ...(edit.clearOverrides ?? [])];
+        if (edit.pointOfViewEligible && edit.pinned === undefined && !touched.length) return { character: person, revision: current.revision, boundary: current.boundary };
+        if (edit.pinned !== undefined || !touched.length || touched.some(field => !situation.includes(field))) throw new CampaignCastError("cast_protagonist_read_only");
+        // Its goals reach the story only through the Point-of-View block, which sends at most 600 characters.
+        if ((edit.setOverrides?.["story.goals"]?.length ?? 0) > POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH)
+          throw new CampaignCastError("cast_invalid_request", [{ path: "story.goals", code: "too_big" }]);
       }
-      if (characterId && (request as EditCastCharacter).draftEvidenceFences?.length && (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision || campaign.active_turn_number !== request.expectedBoundary.turnNumber)) {
-        const edit = request as EditCastCharacter, boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
-        const person = (await snapshot(client, scope, campaign, state, boundary)).characters.find(item => item.id === characterId);
-        if (!person) throw new CampaignCastError("cast_draft_evidence_changed");
-        await verifyDraftFences(client, scope, campaign, state, boundary, person, edit.draftEvidenceFences, edit.setOverrides ?? {});
+      await verifyDraftFences(client, scope, campaign, state, request.expectedBoundary, person, edit.draftEvidenceFences, edit.setOverrides ?? {});
+      if (person.revision !== edit.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
+      if (person.originProfile) {
+        const invalid = [...Object.keys(edit.setOverrides ?? {}), ...(edit.clearOverrides ?? [])].filter(field =>
+          !["story.goals", "state.location", "state.condition", "state.clothing", "state.status", "appearance.description"].includes(field));
+        if (invalid.length) throw new CampaignCastError("cast_fixed_field_override", invalid.map(path => ({ path, code: "fixed_field" })));
       }
-      if (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision
-        || campaign.active_turn_number !== request.expectedBoundary.turnNumber) throw new CampaignCastError("cast_revision_conflict");
-      const active = await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
-        AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId]);
-      if (active.rows.length) throw new CampaignCastError("cast_generation_active");
-      const commands: CastCommand[] = [];
-      const targetId = characterId ?? randomUUID();
-      if (characterId) {
-        const edit = request as EditCastCharacter;
-        const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
-        const person = current.characters.find((person) => person.id === characterId);
-        if (!person) throw new CampaignCastError("cast_not_found");
-        if (person.removed) throw new CampaignCastError("cast_character_removed");
-        if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
-        // Ignore and identity reassignment are never available to the Starting Character. Its State Edits are limited to the
-        // situation fields; its stable fields belong to the campaign character profile.
-        if (person.origin.kind === "protagonist") {
-          // It is always a Point-of-View Candidate and its value is never stored (D-R13): false is refused, true is a no-op.
-          if (edit.pointOfViewEligible === false || edit.ignored !== undefined || edit.name !== undefined || edit.aliases !== undefined) throw new CampaignCastError("cast_starting_character_fixed");
-          const situation: readonly string[] = CAST_POV_SITUATION_FIELDS, touched = [...Object.keys(edit.setOverrides ?? {}), ...(edit.clearOverrides ?? [])];
-          if (edit.pointOfViewEligible && edit.pinned === undefined && !touched.length) return { character: person, revision: current.revision, boundary: current.boundary };
-          if (edit.pinned !== undefined || !touched.length || touched.some(field => !situation.includes(field))) throw new CampaignCastError("cast_protagonist_read_only");
-          // Its goals reach the story only through the Point-of-View block, which sends at most 600 characters.
-          if ((edit.setOverrides?.["story.goals"]?.length ?? 0) > POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH)
-            throw new CampaignCastError("cast_invalid_request", [{ path: "story.goals", code: "too_big" }]);
-        }
-        await verifyDraftFences(client, scope, campaign, state, request.expectedBoundary, person, edit.draftEvidenceFences, edit.setOverrides ?? {});
-        if (person.revision !== edit.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
-        if (person.originProfile) {
-          const invalid = [...Object.keys(edit.setOverrides ?? {}), ...(edit.clearOverrides ?? [])].filter(field =>
-            !["story.goals", "state.location", "state.condition", "state.clothing", "state.status", "appearance.description"].includes(field));
-          if (invalid.length) throw new CampaignCastError("cast_fixed_field_override", invalid.map(path => ({ path, code: "fixed_field" })));
-        }
-        if (edit.name !== undefined || edit.aliases !== undefined) {
-          const aliases = edit.aliases ?? person.aliases;
-          commands.push({ kind: "identity", characterId, name: edit.name ?? person.name, aliases,
-            ...(person.activeMerges?.length ? { aliasChanges: castAliasDelta(person.aliases, aliases) } : {}) });
-        }
-        for (const field of edit.clearOverrides ?? []) commands.push({ kind: "clear_override", characterId, field });
-        if (edit.pinned !== undefined) commands.push({ kind: "pin", characterId, value: edit.pinned });
-        if (edit.ignored !== undefined) commands.push({ kind: "ignore", characterId, value: edit.ignored });
-        // The Starting Character's value is never stored: false was refused above, true alone returned the current detail, and a
-        // true sent with situation State Edits is skipped here, so only the State Edits are written.
-        if (edit.pointOfViewEligible !== undefined && person.origin.kind !== "protagonist") commands.push({ kind: "set_point_of_view_eligible", characterId, value: edit.pointOfViewEligible });
-      } else {
-        const create = request as CreateCastCharacter;
-        const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
-        assertNoRemovedNames(current.characters, [create.name, ...create.aliases]);
-        commands.push({ kind: "create", name: create.name, aliases: create.aliases, origin: { kind: "manual" } });
+      if (edit.name !== undefined || edit.aliases !== undefined) {
+        const aliases = edit.aliases ?? person.aliases;
+        commands.push({ kind: "identity", characterId, name: edit.name ?? person.name, aliases,
+          ...(person.activeMerges?.length ? { aliasChanges: castAliasDelta(person.aliases, aliases) } : {}) });
       }
-      for (const [field, value] of Object.entries(characterId ? (request as EditCastCharacter).setOverrides ?? {} : (request as CreateCastCharacter).profile)) {
-        commands.push(castCommandSchema.parse({ kind: "override", characterId: targetId, field, value }));
+      for (const field of edit.clearOverrides ?? []) commands.push({ kind: "clear_override", characterId, field });
+      if (edit.pinned !== undefined) commands.push({ kind: "pin", characterId, value: edit.pinned });
+      if (edit.ignored !== undefined) commands.push({ kind: "ignore", characterId, value: edit.ignored });
+      // The Starting Character's value is never stored: false was refused above, true alone returned the current detail, and a
+      // true sent with situation State Edits is skipped here, so only the State Edits are written.
+      if (edit.pointOfViewEligible !== undefined && person.origin.kind !== "protagonist") commands.push({ kind: "set_point_of_view_eligible", characterId, value: edit.pointOfViewEligible });
+    } else {
+      const create = request as CreateCastCharacter;
+      const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
+      assertNoRemovedNames(current.characters, [create.name, ...create.aliases]);
+      commands.push({ kind: "create", name: create.name, aliases: create.aliases, origin: { kind: "manual" } });
+      if (fleshOut) commands.push({ kind: "set_automation", characterId: targetId, autoFleshOut: true });
+    }
+    for (const [field, value] of Object.entries(characterId ? (request as EditCastCharacter).setOverrides ?? {} : (request as CreateCastCharacter).profile)) {
+      commands.push(castCommandSchema.parse({ kind: "override", characterId: targetId, field, value }));
+    }
+    try {
+      for (const command of commands) {
+        if (command.kind === "create" || command.kind === "identity") { validateCastFiction(command.name); command.aliases.forEach(validateCastFiction); }
+        if (command.kind === "override") validateCastFiction(command.value);
       }
-      try {
-        for (const command of commands) {
-          if (command.kind === "create" || command.kind === "identity") { validateCastFiction(command.name); command.aliases.forEach(validateCastFiction); }
-          if (command.kind === "override") validateCastFiction(command.value);
-        }
-      } catch { throw new CampaignCastError("cast_invalid_request"); }
-      return (await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary,
-        idempotencyKey: request.idempotencyKey, commands }, requestHash, targetId)).result!;
-    });
+    } catch { throw new CampaignCastError("cast_invalid_request"); }
+    const { result } = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary,
+      idempotencyKey: request.idempotencyKey, commands }, requestHash, targetId);
+    if (fleshOut) await queueAutomaticFleshOut(client, scope, targetId);
+    return result!;
+  }
+  /** The checks every change of one character shares. `prior` is the answer an earlier request with the same key got. */
+  async function openWrite(client: DatabaseClient, scope: CastScope, request: { expectedCastRevision: number; expectedBoundary: CastBoundary; idempotencyKey: string }, hash: string) {
+    const campaign = await lockCampaign(client, scope);
+    if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled");
+    const state = await initialize(client, scope, campaign);
+    const stored = (await client.query("SELECT request_hash,receipt FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND idempotency_key=$3", [scope.campaignId, scope.ownerUserId, request.idempotencyKey])).rows[0];
+    if (stored) {
+      const prior = castBatchReceiptSchema.parse(stored.receipt).result;
+      if (stored.request_hash !== hash || !prior) throw new CampaignCastError("cast_idempotency_conflict");
+      return { campaign, state, prior };
+    }
+    if (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision
+      || campaign.active_turn_number !== request.expectedBoundary.turnNumber) throw new CampaignCastError("cast_revision_conflict");
+    if ((await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+      AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
+    return { campaign, state, prior: null };
+  }
+  async function readEditable(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State, id: string) {
+    const person = (await snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision })).characters.find(item => item.id === id);
+    if (!person) throw new CampaignCastError("cast_not_found");
+    if (person.removed) throw new CampaignCastError("cast_character_removed");
+    if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
+    return person;
   }
   async function editAuthoredProfile(rawScope: CastScope, rawId: string, rawRequest: EditAuthoredCastProfile): Promise<CastWriteResult> {
     const scope = castScopeSchema.parse(rawScope);
@@ -1784,6 +1820,53 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const startingProfile = startingProfileView(written.character_profile ?? null, written.character_profile_revision, written.character_snapshot);
         if (commands.length) return { ...(await persistBatch(client, scope, written, current, { boundary, idempotencyKey: request.idempotencyKey, commands }, hash, characterId)).result!, startingProfile };
         return { ...(profileWrite?.result ?? { character: person, revision: state.revision, boundary }), startingProfile };
+      });
+    },
+    async setAutomation(rawScope, rawId, rawRequest) {
+      const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId), request = castAutomationRequestSchema.parse(rawRequest);
+      return withTransaction(pool, async (client) => {
+        const hash = sha256(stableStringify({ automation: id, request })), { campaign, state, prior } = await openWrite(client, scope, request, hash);
+        if (prior) return prior;
+        const person = await readEditable(client, scope, campaign, state, id);
+        if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
+        // Their values are written by a person already, so the automatic run is for characters the story or the player added.
+        if (request.autoFleshOut !== undefined && (person.origin.kind !== "discovered" && person.origin.kind !== "manual" || person.originProfile)) throw new CampaignCastError("cast_invalid_request");
+        const { autoFleshOut, autoPhoto } = request;
+        const receipt = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey,
+          commands: [{ kind: "set_automation", characterId: id, ...(autoFleshOut !== undefined ? { autoFleshOut } : {}), ...(autoPhoto !== undefined ? { autoPhoto } : {}) }] }, hash, id);
+        if (autoFleshOut) await queueAutomaticFleshOut(client, scope, id);
+        return receipt.result!;
+      });
+    },
+    async resolveFleshOut(rawScope, rawJobId, rawRequest) {
+      const scope = castScopeSchema.parse(rawScope), jobId = z.uuid().parse(rawJobId), request = resolveFleshOutSchema.parse(rawRequest);
+      return withTransaction(pool, async (client) => {
+        await lockCampaign(client, scope);
+        const job = await readFleshOutJob(client, scope, jobId);
+        if (!job) throw new CampaignCastError("cast_not_found");
+        if (job.status === "resolved") {
+          const stored = (await client.query("SELECT receipt FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND idempotency_key=$3", [scope.campaignId, scope.ownerUserId, request.idempotencyKey])).rows[0];
+          const prior = stored && castBatchReceiptSchema.parse(stored.receipt).result;
+          if (prior?.character.id === job.characterId) return prior;
+        }
+        const { campaign, state } = await openWrite(client, scope, request, "");
+        if (job.status !== "ready") throw new CampaignCastError("cast_revision_conflict");
+        const person = await readEditable(client, scope, campaign, state, job.characterId);
+        await resolveFleshOutJob(client, jobId);
+        if (!request.accept.length) return { character: person, revision: state.revision, boundary: request.expectedBoundary };
+        const { observedPaths } = await fleshOutContext(client, scope, campaign, state, person.id), open = fleshOutEligiblePaths(person, null, observedPaths);
+        const closed = request.accept.filter(({ path }) => !open.includes(path) || !job.proposals.some(item => item.path === path));
+        if (closed.length) throw new CampaignCastError("cast_invalid_request", closed.map(({ path }) => ({ path, code: "unavailable" })));
+        const textOf = (value: string | string[]) => Array.isArray(value) ? joinCastFeatures(value) : value;
+        // A story value the player left as it was still has to stand on its quote. An edited one is the player's own.
+        const draftEvidenceFences = request.accept.flatMap(({ path, value }) => {
+          const proposal = job.proposals.find(item => item.path === path)!;
+          return proposal.tag === "story" && textOf(value) === textOf(proposal.value) ? [{ path, value: textOf(value), evidence: proposal.evidence }] : [];
+        });
+        const { accept, ...base } = request, values = Object.fromEntries(accept.map(({ path, value }) => [path, value]));
+        const edit = { ...base, expectedCharacterRevision: person.revision, ...(draftEvidenceFences.length ? { draftEvidenceFences } : {}) };
+        return person.campaignProfile ? applyAuthoredProfileEditWithClient(client, scope, person.id, editAuthoredCastProfileSchema.parse({ ...edit, set: values }), options.editingEnabled)
+          : writeWithClient(client, scope, person.id, editCastCharacterSchema.parse({ ...edit, setOverrides: values }));
       });
     },
     async forgetAlias(rawScope, rawCharacterId, rawRequest) {

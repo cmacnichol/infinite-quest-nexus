@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { CAST_FLESH_OUT_SYSTEM_PROMPT_V1, castAuthoredPathSchema, type CastDraftPreviewRequest, type CastDraftPreviewResponse, type CastScope, type FleshOutPreviewRequest, type FleshOutPreviewResponse, type FleshOutProposal } from "../../../packages/contracts/src/index.js";
 import { CampaignCastError, type CampaignCastWritePort, type CastFleshOutContext } from "../../../packages/application/src/campaign-cast/ports.js";
+import type { CastFleshOutJobPort, CastFleshOutWorkerApplication } from "../../../packages/application/src/campaign-cast/flesh-out.js";
+import { logger } from "../../../packages/logger/src/index.js";
 import { projectCastFictionText } from "../../../packages/domain/src/character-fiction-authority.js";
 import { checkFleshOutProposal, fleshOutEligiblePaths, fleshOutProfile, profileValue } from "../../../packages/domain/src/cast-flesh-out.js";
 import { extractJsonObject } from "../../../packages/story-engine/src/output.js";
@@ -14,7 +16,9 @@ const outputSchema = z.object({ proposals: z.array(z.object({ path: z.string().m
 const worldSchema = z.object({ world: z.object({ premise: z.string().optional(), tone: z.string().optional(), genre: z.string().optional() }).loose().optional() }).loose();
 const MAX_OUTPUT_TOKENS = 4096;
 
-export type CastTextProviders = Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | "authoringTextPlans">;
+class CastFleshOutOutputError extends Error {}
+class CastFleshOutClaimLostError extends Error {}
+export type CastTextProviders = Pick<ApiGenerationProviderCollaborators, "execution" | "authoringTextPlans"> & { resolution: Pick<ApiGenerationProviderCollaborators["resolution"], "resolveDirect"> };
 type SafeValue = string | string[];
 const safeValue = (value: unknown, limit: number): SafeValue => Array.isArray(value)
   ? value.map((item) => projectCastFictionText(item, limit)).filter(Boolean).slice(0, 20) : projectCastFictionText(value, limit);
@@ -79,7 +83,8 @@ export async function requestCastFleshOut(input: { scope: CastScope; context: Ca
   const parse = (content: string) => outputSchema.parse(extractJsonObject(content));
   if (single) {
     await single.beforeDispatch({ providerProfileId: resolution.providerProfileId, model: resolution.model });
-    return parse((prepared ? await prepared.execute({ operation: "castDraft", request: wire }) : await provider.execute(wire)).content);
+    const { content } = prepared ? await prepared.execute({ operation: "castDraft", request: wire }) : await provider.execute(wire);
+    try { return parse(content); } catch { throw new CastFleshOutOutputError(); }
   }
   return runAuthoringResponse({ stage: "character", request: (attempt) => {
     const request = { ...wire, ...(attempt.repair ? { recoveryInput: JSON.stringify({ issues: attempt.issues }) } : {}) };
@@ -122,4 +127,29 @@ export function createCastFleshOut(repository: CampaignCastWritePort, providers?
           ? [{ path, value, evidenceIds: evidence.map((item) => item.evidenceId), draftEvidenceFence: { path, value, evidence } }] : []) };
     }
   };
+}
+
+/** The automatic action. It makes one request for each job and stores what to review. It never edits the character. */
+export function createCastFleshOutWorker(jobs: CastFleshOutJobPort, providers: CastTextProviders): CastFleshOutWorkerApplication {
+  return { async runNext(workerId) {
+    const claim = await jobs.claim(workerId);
+    if (!claim) return false;
+    if ("cancelled" in claim) return true;
+    const heartbeat = setInterval(() => { jobs.renew(claim).catch(() => { /* The lease runs out, and the next claim settles the job. */ }); }, 60_000);
+    let dispatched = false, output: z.infer<typeof outputSchema>;
+    try {
+      output = await requestCastFleshOut({ scope: claim.scope, context: claim.context, providers, single: { scopeId: claim.id, async beforeDispatch(execution) {
+        if (!await jobs.markDispatched(claim, execution)) throw new CastFleshOutClaimLostError();
+        dispatched = true;
+      } } });
+    } catch (error) {
+      if (error instanceof CastFleshOutClaimLostError) return true;
+      const diagnostic = !dispatched ? "provider_unavailable" : error instanceof CastFleshOutOutputError ? "invalid_output" : "provider_failed";
+      logger.warn({ event: "cast_flesh_out_failed", workerId, jobId: claim.id, campaignId: claim.scope.campaignId, diagnostic });
+      await jobs.fail(claim, diagnostic);
+      return true;
+    } finally { clearInterval(heartbeat); }
+    await jobs.complete(claim, readCastFleshOutOutput(claim.context, output).proposals);
+    return true;
+  } };
 }

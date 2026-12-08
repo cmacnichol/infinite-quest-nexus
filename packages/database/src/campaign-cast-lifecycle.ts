@@ -6,6 +6,7 @@ import { rebuildCastWithClient } from "./campaign-cast-repository.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import { reconcileCastDiscoveryBoundary } from "./campaign-cast-job-repository.js";
 import { cancelCastScansWithClient } from "./campaign-cast-backfill-repository.js";
+import { cancelFleshOutOfMissingCharacters } from "./campaign-cast-flesh-out-repository.js";
 import { copyCastPhotos } from "./campaign-cast-photo-repository.js";
 
 export async function applyCastBoundaryChange(client: DatabaseClient, scope: CastScope,
@@ -26,9 +27,12 @@ export async function applyCastBoundaryChange(client: DatabaseClient, scope: Cas
       && (command.evidence?.kind === "turn" ? command.evidence.turnNumber <= boundary.turnNumber : command.origin.kind === "world" && anchoredByTurn);
     const retainedCreateIds = new Set(event.payload.filter((item: { command: unknown; characterId?: string }) => keepsCreate(castCommandSchema.parse(item.command)))
       .map((item: { characterId?: string }) => item.characterId));
+    /** The setting a new character was created with stays with the evidence that keeps the character. */
+    const anchoredIds = new Set(parsed.flatMap((command: ReturnType<typeof castCommandSchema.parse>) => (command.kind === "mention" || command.kind === "observe") && command.evidence.kind === "turn" && command.evidence.turnNumber <= boundary.turnNumber ? [command.characterId] : []));
     const retained = event.payload.filter((item: { command: unknown }) => {
       const command = castCommandSchema.parse(item.command);
-      return command.kind === "seed_profile" && retainedCreateIds.has(command.characterId)
+      return command.kind === "set_automation" && anchoredIds.has(command.characterId)
+        || command.kind === "seed_profile" && retainedCreateIds.has(command.characterId)
         || keepsCreate(command)
         || (command.kind === "observe" || command.kind === "mention") && command.evidence.kind === "turn" && command.evidence.turnNumber <= boundary.turnNumber;
     });
@@ -41,6 +45,7 @@ export async function applyCastBoundaryChange(client: DatabaseClient, scope: Cas
   await client.query(`UPDATE campaign_cast_state SET coverage_start_turn=NULL
     WHERE campaign_id=$1 AND owner_user_id=$2 AND coverage_start_turn>$3`, [scope.campaignId, scope.ownerUserId, boundary.turnNumber]);
   await rebuildCastWithClient(client, scope);
+  await cancelFleshOutOfMissingCharacters(client, scope);
   await reconcileCastDiscoveryBoundary(client, scope, boundary.turnNumber);
 }
 

@@ -2,6 +2,8 @@ import { createDatabasePool, loadRuntimeConfig } from "../../../packages/databas
 import { migrateDatabase, waitForDatabaseMigrations } from "../../../packages/database/src/migrate.js";
 import { buildServer } from "../../api/src/server.js";
 import { createApiCampaignCastApplication, createWorkerCampaignCastApplication } from "./campaign-cast-composition.js";
+import { createCastFleshOutWorker } from "./cast-flesh-out.js";
+import { createCastFleshOutJobRepository } from "../../../packages/database/src/campaign-cast-flesh-out-repository.js";
 import { runWorker } from "../../worker/src/worker.js";
 import { adoptRuntimeLoggerSettings, logger } from "../../../packages/logger/src/index.js";
 import { createProviderNetworkPolicy } from "../../../packages/security/src/provider-network-policy.js";
@@ -97,6 +99,7 @@ await runRuntimeLifecycle(config, abortController, {
     createWorkerIllustration: createWorkerIllustrationApplication,
     createWorkerGeneration: createWorkerGenerationApplication,
     createWorkerCastDiscovery: (pool, config, providers) => createWorkerCampaignCastApplication(pool, config, providers.preparedTextExecutor),
+    createWorkerCastFleshOut: (pool, providers) => createCastFleshOutWorker(createCastFleshOutJobRepository(pool), providers),
     createWorkerAuthoring: (pool, providers, signal) => createRuntimeAuthoringWorkerApplication({
       pool, providers, signal, sha256: (value) => createHash("sha256").update(value).digest("hex"),
       nativePresetPlansEnabled: config.nativeTextExecutionPlanAdmission === true

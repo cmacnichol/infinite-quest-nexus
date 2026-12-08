@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { castAuthoredPathSchema, castBoundarySchema, castDraftEvidenceSchema, castTrackedFieldSchema } from "./campaign-cast.js";
+import { castAuthoredPathSchema, castBoundarySchema, castDraftEvidenceSchema, castTrackedFieldSchema, castWriteBase } from "./campaign-cast.js";
 
 const ordinal = z.number().int().nonnegative();
 /** Every path Flesh out could name. `fleshOutEligiblePaths` decides which of them one character offers. */
@@ -19,6 +19,18 @@ export const fleshOutPreviewResponseSchema = z.object({ boundary: castBoundarySc
   /** Only the Starting Character has one. */
   profileRevision: ordinal.nullable(), proposals: fleshOutProposalsSchema,
   omitted: z.array(z.object({ path: z.string().max(200), reason: z.string().max(100) }).strict()).max(30) }).strict();
+/** A finished automatic run that waits for the player. */
+export const fleshOutReviewItemSchema = z.object({ jobId: z.uuid(), characterId: z.uuid(), name: z.string(), proposals: fleshOutProposalsSchema }).strict();
+/** Answers an automatic run. An empty list dismisses it. */
+export const resolveFleshOutSchema = z.object({ ...castWriteBase,
+  accept: z.array(z.object({ path: fleshOutPathSchema, value: fleshOutValueSchema }).strict()).max(30)
+    .refine((accept) => new Set(accept.map((item) => item.path)).size === accept.length, "One value for each field.") }).strict();
+export const castAutomationRequestSchema = z.object({ ...castWriteBase, expectedCharacterRevision: ordinal,
+  autoFleshOut: z.boolean().optional(), autoPhoto: z.boolean().optional() }).strict()
+  .refine((value) => value.autoFleshOut !== undefined || value.autoPhoto !== undefined, "Automation needs at least one flag.");
+export type FleshOutReviewItem = z.infer<typeof fleshOutReviewItemSchema>;
+export type ResolveFleshOut = z.infer<typeof resolveFleshOutSchema>;
+export type CastAutomationRequest = z.infer<typeof castAutomationRequestSchema>;
 export type FleshOutPreviewRequest = z.infer<typeof fleshOutPreviewRequestSchema>;
 export type FleshOutProposal = z.infer<typeof fleshOutProposalSchema>;
 export type FleshOutPreviewResponse = z.infer<typeof fleshOutPreviewResponseSchema>;
