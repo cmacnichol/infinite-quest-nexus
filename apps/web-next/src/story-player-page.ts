@@ -1397,6 +1397,7 @@ export function mountStoryPlayerPage(
       turnControlStyle: () => composerCampaign()?.turnControlStyle,
       generationActive: () => projection.generation !== null,
       navigateToTurn: async (turn) => { await history.loadTurn(turn); },
+      pointOfView: () => pointOfView.current(),
       onShown: consumePendingCharacters,
       onClosed: () => { void pointOfView.refresh(); }
     });

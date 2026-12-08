@@ -5,7 +5,7 @@ import type { ZodType } from "zod";
 import {
   applyCastPointOfViewAndAliasCommand, campaignSummarySchema, campaignUpdateSchema, castCandidateListSchema, castCandidateResolutionSchema, castEffectiveAliases, castMatchPageSchema,
   castWriteResultSchema, charactersWorkspaceStatusSchema, detachCastAttachmentResultSchema, detachCastAttachmentSchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
-  normalizeCastAlias, normalizeNonCharacterPhrase, resolveCastCandidateSchema, resolveCharacterMatching, reviewDecisionRequestSchema, reviewDecisionResultSchema, type CharacterMatchingSetting
+  normalizeCastAlias, normalizeNonCharacterPhrase, pointOfViewSelectionSchema, resolveCastCandidateSchema, resolveCharacterMatching, reviewDecisionRequestSchema, reviewDecisionResultSchema, type CharacterMatchingSetting
 } from "../../../packages/contracts/src/index.js";
 import type { SuggestibleIdentity } from "../../../packages/domain/src/campaign-cast-name-matching.js";
 
@@ -210,6 +210,12 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
       if (matching) return matching;
       if (tail === "workspace-status") return reply(route, charactersWorkspaceStatusSchema, { revision: castRevision, boundary, capabilities: { editing: true, discovery: true, autoMatch: true, backfill: false, context: true }, contextDisabledReason: null,
         counts: { identities: pending().length, details: 0, conflicts: 0 }, characterMatching: resolveCharacterMatching(true, campaign.characterMatching), tracking: { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: pending().length, firstGap: null } });
+      if (tail === "point-of-view") {
+        const eligible = Object.keys(characters).map(character).filter(person => person.origin.kind === "protagonist" || person.pointOfViewEligible);
+        return reply(route, pointOfViewSelectionSchema, { playMode: turnControlStyle === "flexible_scene" ? "story_only" : "game", available: turnControlStyle === "flexible_scene", unavailableReason: null,
+          startingCharacterId: ids.starting, selectedCharacterId: ids.starting, fallback: null,
+          candidates: eligible.map(person => ({ characterId: person.id, name: person.name, startingCharacter: person.origin.kind === "protagonist", status: null, thin: false, lastKnownLocation: null })) });
+      }
       if (tail === "discovery") return send(route, { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: pending().length, firstGap: null });
       if (tail?.startsWith("scans")) return send(route, { scan: null, capabilities: { castBackfill: false } });
       if (!tail) return send(route, { revision: castRevision, boundary, characters: url.searchParams.get("filter") === "conflicts" ? [] : Object.keys(characters).map(character), nextCursor: null, capabilities: { castEditing: true, castLifecycle: true } });
@@ -300,4 +306,38 @@ export async function expectMoreActions(dialog: Locator, expected: string[]) {
   await expect(dialog.getByRole("menu").getByRole("menuitem")).toHaveText(expected);
   await more.click();
   await expect(dialog.getByRole("menu")).toHaveCount(0);
+}
+
+/** The selector, the **Point of view** badge and *Available as point of view* stay in step. Both Story pages run it. */
+export async function pointOfViewInCharacters(page: Page, openCharacters: () => Promise<Locator>): Promise<void> {
+  const selector = page.locator("#pointOfViewSelect"), close = (dialog: Locator) => dialog.getByRole("button", { name: "Close", exact: true }).first().click();
+  const badge = (dialog: Locator, origin: Origin) => dialog.locator(`.cast-roster-card[data-character-id="${ids[origin]}"] .cast-badge`, { hasText: "Point of view" });
+  const save = async (dialog: Locator, checked: boolean) => {
+    const identity = dialog.locator('[data-section="Identity"]');
+    await identity.getByRole("button", { name: "Edit", exact: true }).click();
+    await identity.getByLabel("Available as point of view", { exact: true }).setChecked(checked);
+    await identity.getByRole("button", { name: "Save", exact: true }).click();
+  };
+  await expect(selector.locator("option")).toHaveText([/^Iven/u]);
+  let dialog = await openCharacters();
+  await expect(badge(dialog, "starting")).toHaveCount(1);
+  await dialog.locator(`.cast-roster-card[data-character-id="${ids.discovered}"] button`).first().click();
+  await save(dialog, true);
+  await expect(dialog.locator('[data-section="Identity"]').getByRole("status")).toContainText("Saved Available as point of view.");
+  await close(dialog);
+  // Closing the panel reads the list again.
+  await selector.selectOption(ids.discovered);
+  dialog = await openCharacters();
+  await expect(badge(dialog, "discovered")).toHaveCount(1);
+  await expect(badge(dialog, "starting")).toHaveCount(0);
+  await dialog.locator(`.cast-roster-card[data-character-id="${ids.discovered}"] button`).first().click();
+  await save(dialog, false);
+  await expect(dialog.getByRole("alertdialog")).toContainText("Mara is the current point of view. The next turn will follow Iven instead.");
+  await dialog.getByRole("button", { name: "Save anyway", exact: true }).click();
+  await expect(dialog.locator('[data-section="Identity"]').getByRole("status")).toContainText("Saved Available as point of view.");
+  await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
+  await expect(badge(dialog, "starting")).toHaveCount(1);
+  await close(dialog);
+  await expect(selector).toHaveValue(ids.starting);
+  await expect(page.locator("#pointOfViewNotice")).toHaveText("Mara is no longer available as point of view. The next turn follows Iven.");
 }

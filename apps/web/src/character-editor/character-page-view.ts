@@ -1,6 +1,6 @@
 import { keepFocus } from "./keep-focus.js";
 import { castPointOfViewEligible, type CastCharacter } from "@infinite-quest/contracts";
-import { actionPolicy, type CHARACTER_ACTIONS, type CharacterAction } from "../../../../packages/client-core/src/characters/action-policy.js";
+import { actionPolicy, isPointOfViewCharacter, type CHARACTER_ACTIONS, type CharacterAction } from "../../../../packages/client-core/src/characters/action-policy.js";
 import { characterCard } from "../../../../packages/client-core/src/characters/character-cards.js";
 import { buildCharacterPage, situationLine, type PageField, type PageSection } from "../../../../packages/client-core/src/characters/character-page.js";
 import { POINT_OF_VIEW_PATH, STARTING_POINT_OF_VIEW_REASON, fieldPolicy, generationLockReason, type CharacterPolicyContext, type PlayMode } from "../../../../packages/client-core/src/characters/field-policy.js";
@@ -18,6 +18,8 @@ export type CharacterPageOptions = {
   onAction(action: (typeof CHARACTER_ACTIONS)[number]): void;
   /** Whether the host can carry out an action at all (for example, the server has no cast lifecycle); policy decides the rest. */
   actionAvailable?(action: CharacterAction): boolean;
+  /** Who the next turn follows when this character is no longer the point of view. */
+  pointOfViewFallback?(): string | null;
   extraIdentity?: HTMLElement; headerActions?: HTMLElement[];
   /** Host regions opened by header actions (Organize with AI, Draft from story); shown right under the header. */
   headerRegions?: HTMLElement[];
@@ -105,7 +107,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   /** `edited` holds only paths the user changed; `shown` is the text each input was last rendered with. */
   let open: { name: SectionName; paths: string[]; edited: Map<string, string>; shown: Map<string, string>; latest: boolean } | null = null;
   let notice: Notice | null = null, pending = false, disposed = false, menuOpen = false;
-  let confirmation: { promise: Promise<boolean>; resolve(value: boolean): void } | null = null;
+  /** The open question. `discard` answers yes by dropping the section's edits; the other question keeps them, to be saved. */
+  let confirmation: { promise: Promise<boolean>; resolve(value: boolean): void; discard: boolean; question: string; yes: string } | null = null;
   let retraction: { path: string; id: string; data: RetractionPreview } | null = null;
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
   const inputs = new Map<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
@@ -172,10 +175,20 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   const finish = (next: Notice | null) => { pending = false; notice = next; render(); };
 
   async function save() {
-    if (!open || pending) return;
+    if (!open || pending || confirmation) return;
     const name = open.name, { changes, labels, invalid } = collect();
     if (invalid) return finish({ section: name, message: invalid });
     if (!changes.length) { setOpen(null); return finish(null); }
+    const fallback = options.pointOfViewFallback?.();
+    if (fallback && isPointOfViewCharacter(subject, effectiveContext()) && changes.some(change => change.kind === "toggle" && change.key === POINT_OF_VIEW_PATH && !change.value)) {
+      const character = subject.detail?.character.name ?? "This character";
+      if (!await ask({ discard: false, question: `${character} is the current point of view. The next turn will follow ${fallback} instead.`, yes: "Save anyway" }) || !current() || !open || pending) return;
+      // The section stayed open meanwhile, so what it holds now is saved.
+      const latest = collect();
+      if (latest.invalid) return finish({ section: name, message: latest.invalid });
+      if (!latest.changes.length) { setOpen(null); return finish(null); }
+      return await run(name, latest.changes, latest.labels, true);
+    }
     await run(name, changes, labels, true);
   }
   /** A clear-edit action saves its one field at once; the rest of the open section stays as typed. */
@@ -274,17 +287,22 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
 
   function askDiscard(): Promise<boolean> {
     if (!dirty()) return Promise.resolve(true);
-    if (confirmation) return confirmation.promise;
+    if (confirmation?.discard) return confirmation.promise;
+    // Leaving replaces the question about the point of view: that save does not go ahead.
+    confirmation?.resolve(false);
+    return ask({ discard: true, question: `Discard unsaved changes to ${open!.name}?`, yes: "Discard changes" });
+  }
+  function ask(question: { discard: boolean; question: string; yes: string }): Promise<boolean> {
     let resolve!: (value: boolean) => void;
     const promise = new Promise<boolean>(done => { resolve = done; });
-    confirmation = { promise, resolve }; render();
+    confirmation = { promise, resolve, ...question }; render();
     root.querySelector<HTMLElement>("[data-keep-editing]")?.focus();
     return promise;
   }
-  function answer(discard: boolean) {
+  function answer(yes: boolean) {
     const asked = confirmation; confirmation = null;
-    if (discard) { setOpen(null); notice = null; } else syncDraft();
-    render(); asked?.resolve(discard);
+    if (yes && asked?.discard) { setOpen(null); notice = null; } else syncDraft();
+    render(); asked?.resolve(yes);
   }
   function startEdit(group: Group) {
     if (pending || generationLocked || open?.name === group.name) return;
@@ -518,7 +536,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
       if (confirmation) {
         const ask = el("div"); ask.className = "character-page-confirm"; ask.setAttribute("role", "alertdialog");
         const keep = button("Keep editing", () => answer(false), false); keep.dataset.keepEditing = "";
-        ask.append(el("p", `Discard unsaved changes to ${group.name}?`), button("Discard changes", () => answer(true), false), keep);
+        ask.setAttribute("aria-label", confirmation.question);
+        ask.append(el("p", confirmation.question), button(confirmation.yes, () => answer(true), false), keep);
         section.append(ask);
       }
     } else {

@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { NON_STARTING_ACTIONS, ROLE_EDITS, campaignId, expectMoreActions, ids, openCard, openStoryPage, routeCharactersApi, section } from "./helpers/campaign-characters-fixture.js";
+import { NON_STARTING_ACTIONS, ROLE_EDITS, campaignId, expectMoreActions, ids, openCard, openStoryPage, pointOfViewInCharacters, routeCharactersApi, section } from "./helpers/campaign-characters-fixture.js";
 import { captureViewport, setZoom, zoomContext } from "./helpers/native-zoom.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
@@ -136,6 +136,11 @@ for (const width of [1366, 390]) {
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   });
 }
+
+test("the selector, the Point of view badge and the checkbox stay in step", async ({ page }) => {
+  await fixture(page, "flexible_scene");
+  await pointOfViewInCharacters(page, () => openCharacters(page));
+});
 
 test("Available as point of view: tick it in Identity Edit on a Discovered character, Save, reload, and it is still ticked", async ({ page }) => {
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));

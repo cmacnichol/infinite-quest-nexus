@@ -81,6 +81,17 @@ export function reconcilePointOfView(previous: PointOfViewSelectorState, next: P
   return { read: next, chosenId: null, lostName: previous.read.candidates.find((person) => person.characterId === chosenId)?.name ?? null };
 }
 
+/** The selector's character and who the next turn follows without them. A null id is the Starting Character. */
+export type CurrentPointOfView = { characterId: string | null; fallbackName: string };
+
+/** For the Characters workspace. Null in a Game campaign, where the Starting Character always leads. */
+export function currentPointOfView(state: PointOfViewSelectorState): CurrentPointOfView | null {
+  const { read, chosenId } = state;
+  if (read.playMode !== "story_only") return null;
+  const without = selectedCandidate(chosenId !== null && chosenId !== read.selectedCharacterId ? { ...state, chosenId: null } : { ...state, chosenId: read.startingCharacterId ?? "" });
+  return { characterId: selectedCandidate(state).characterId, fallbackName: without.name };
+}
+
 export type PointOfViewSession = {
   /** Reads the campaign's list. `submittedId` is the character of a turn that was being written when the page was reloaded. */
   open(campaignId: string, submittedId?: string): Promise<void>;
@@ -91,8 +102,8 @@ export type PointOfViewSession = {
   /** Null until the first answer. */
   view(input: PointOfViewViewInput): PointOfViewSelectorView | null;
   submissionId(hasAcceptedTurn: boolean): string | undefined;
-  /** The selector's character, or null for the Starting Character. */
-  currentId(): string | null;
+  /** Null until the first answer. */
+  current(): CurrentPointOfView | null;
 };
 
 /** Holds the selector's state for one Story page. A failed read keeps the last list and the choice. */
@@ -125,6 +136,6 @@ export function createPointOfViewSession(options: { load(campaignId: string): Pr
     },
     view: (input) => state && pointOfViewSelectorView(state, input),
     submissionId: (hasAcceptedTurn) => state && hasAcceptedTurn ? pointOfViewForSubmission(state) : undefined,
-    currentId: () => state ? pointOfViewForSubmission(state) ?? null : null
+    current: () => state && currentPointOfView(state)
   };
 }

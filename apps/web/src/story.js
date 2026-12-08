@@ -172,6 +172,11 @@ const castPanel = composition.cast ? createLegacyCastPanel({ api: composition.ca
   },
   organizeCharacter: (campaign, request) => apiClient.campaigns.organizeCharacter(campaign, request),
   navigateToTurn: async (turn) => { await ensureCompleteTurnHistory(); navigateToTurn(turn); },
+  pointOfView: async () => {
+    if (!pointOfView || campaignTurnControlStyle() !== "flexible_scene") return null;
+    await pointOfView.refresh();
+    return pointOfView.current();
+  },
   onClosed: () => { void refreshPointOfView(); }
 }) : null;
 const pointOfView = composition.cast?.pointOfView ? createPointOfViewSession({

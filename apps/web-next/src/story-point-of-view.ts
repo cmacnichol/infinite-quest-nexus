@@ -41,6 +41,12 @@ export function createStoryPointOfView(document: Document, options: StoryPointOf
     },
     async refresh(): Promise<void> { if (storyteller()) await session.refresh(); },
     async accepted(): Promise<void> { if (storyteller()) await session.accepted(); },
+    /** Reads the list again and says who the next turn follows. Null in a Game campaign. */
+    async current() {
+      if (!storyteller()) return null;
+      await session.refresh();
+      return session.current();
+    },
     /** A replacement keeps the turn's character, so the control shows that character. */
     followLatestTurn(): void {
       const leader = currentView()?.options.find((option) => option.current);

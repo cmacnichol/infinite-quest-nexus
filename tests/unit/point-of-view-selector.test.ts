@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PointOfViewSelection } from "../../packages/contracts/src/index.js";
-import { createPointOfViewSession, pointOfViewForSubmission, pointOfViewSelectorView, reconcilePointOfView, type PointOfViewSelectorState } from "../../packages/client-core/src/index.js";
+import { createPointOfViewSession, currentPointOfView, pointOfViewForSubmission, pointOfViewSelectorView, reconcilePointOfView, type PointOfViewSelectorState } from "../../packages/client-core/src/index.js";
 
 const ALDEN = "10000000-0000-4000-8000-000000000001", MARA = "10000000-0000-4000-8000-000000000002", ILSE = "10000000-0000-4000-8000-000000000003";
 type Candidate = PointOfViewSelection["candidates"][number];
@@ -102,6 +102,17 @@ describe("submission and refresh", () => {
   });
 });
 
+describe("the Characters workspace's current point of view", () => {
+  it("is the selector's character, with who the next turn follows without them", () => {
+    const TOBIN = "a3333333-3333-4333-8333-333333333333";
+    const read = selection({ selectedCharacterId: MARA, candidates: [person(ALDEN, "Alden"), person(MARA, "Mara"), person(TOBIN, "Tobin")] });
+    expect(currentPointOfView(state(read))).toEqual({ characterId: MARA, fallbackName: "Alden" });
+    // A choice that differs from the server's goes back to the server's.
+    expect(currentPointOfView(state(read, TOBIN))).toEqual({ characterId: TOBIN, fallbackName: "Mara" });
+    expect(currentPointOfView(state(selection({ playMode: "game", available: false })))).toBeNull();
+  });
+});
+
 describe("selector session", () => {
   const deferred = <T>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 
@@ -130,7 +141,7 @@ describe("selector session", () => {
     const opened = session.open("a"), other = session.open("b"), refreshed = session.refresh();
     third.resolve(selection({ selectedCharacterId: MARA })); await refreshed;
     first.resolve(selection()); second.resolve(selection()); await Promise.all([opened, other]);
-    expect(session.currentId()).toBe(MARA);
+    expect(session.current()?.characterId).toBe(MARA);
   });
 
   it("after a reload it keeps the character of the turn being written, and another campaign starts fresh", async () => {

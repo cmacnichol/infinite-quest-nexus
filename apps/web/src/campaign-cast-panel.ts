@@ -18,7 +18,7 @@ import { answerReviewGroup, buildReviewQueue, createCharactersWorkspaceSession, 
 import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, CharacterMatchingSetting, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
 import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
-import type { CHARACTER_ACTIONS } from "@infinite-quest/client-core";
+import type { CHARACTER_ACTIONS, CurrentPointOfView } from "@infinite-quest/client-core";
 
 const fields = SUPPORTING_FIELDS.map(field => [field.path as CastField, field.label] as const);
 const CAST_EDITING_OFF = "Character editing for other Cast members is turned off for this installation.";
@@ -80,6 +80,8 @@ export function createLegacyCastPanel(options: {
   onMatchingChanged?(campaign: string, value: CharacterMatchingSetting): void;
   /** The list or a character page is shown, by any route. A list that `open` only passes on its way to a page does not count. */
   onShown?(): void;
+  /** Who the next turn follows, read again whenever the panel loads. Without it the Starting Character is the current point of view. */
+  pointOfView?(campaign: string): Promise<CurrentPointOfView | null>;
   /** The panel closed, so the host can read again what the user may have changed in it. */
   onClosed?(): void;
 }) {
@@ -127,7 +129,14 @@ export function createLegacyCastPanel(options: {
     lockedByServer = active;
     return !locked();
   }
-  const characterContext = (editing = enabled): CharacterPolicyContext => ({ playMode: options.playMode(), editing, generationActive: locked(), pointOfViewCharacterId: null, startingCharacterCastWrites: true });
+  let pointOfView: CurrentPointOfView | null = null, pointOfViewReads = 0;
+  /** A failed read keeps the last answer. */
+  async function readPointOfView(): Promise<void> {
+    if (!options.pointOfView) return;
+    const read = ++pointOfViewReads;
+    try { const next = await options.pointOfView(campaign); if (read === pointOfViewReads) pointOfView = next; } catch { /* Keeps the last answer. */ }
+  }
+  const characterContext = (editing = enabled): CharacterPolicyContext => ({ playMode: options.playMode(), editing, generationActive: locked(), pointOfViewCharacterId: pointOfView?.characterId ?? null, startingCharacterCastWrites: true });
   let discovery: CastDiscoveryStatus | null = null;
   let narratorState: import("@infinite-quest/contracts").CastNarratorState | undefined;
   let characterTracking: CharactersWorkspaceStatus["characterTracking"];
@@ -218,7 +227,7 @@ export function createLegacyCastPanel(options: {
     try {
       const [rosterResult, discoveryResult, scanResult, workspaceResult] = await Promise.allSettled([
         options.api.list(campaign, { query, filter, ...(cursor ? { cursor } : {}) }), options.api.discoveryStatus(campaign),
-        options.api.scans?.latest(campaign) ?? Promise.resolve(null), options.api.workspaceStatus(campaign)
+        options.api.scans?.latest(campaign) ?? Promise.resolve(null), options.api.workspaceStatus(campaign), readPointOfView()
       ]);
       if (!current(token)) return;
       if (rosterResult.status === "rejected") throw rosterResult.reason;
@@ -625,7 +634,7 @@ export function createLegacyCastPanel(options: {
     rosterVisible = false; workspace.select(id);
     const token = ++epoch; shell("Character"); status("Loading character…");
     try {
-      const [detail] = await Promise.all([options.api.detail(campaign, id) as Promise<Detail>, readLock()]);
+      const [detail] = await Promise.all([options.api.detail(campaign, id) as Promise<Detail>, readLock(), readPointOfView()]);
       if (!current(token)) return;
       enabled = detail.capabilities?.castEditing ?? enabled;
       const loaded = detail.character.origin.kind === "protagonist" ? await options.loadProfile(campaign) : null;
@@ -720,7 +729,7 @@ export function createLegacyCastPanel(options: {
     const title = (value: CampaignSubject) => { const heading = dialog.querySelector<HTMLElement>("#cast-title"); if (heading) heading.textContent = nameOf(value); };
     async function load(): Promise<CampaignSubject> {
       if (!characterId) return startingSubject(startingProfileOf(await options.loadProfile(campaign)));
-      const next = await options.api.detail(campaign, characterId) as Detail;
+      const [next] = await Promise.all([options.api.detail(campaign, characterId) as Promise<Detail>, readPointOfView()]);
       enabled = next.capabilities?.castEditing ?? enabled;
       if (next.character.origin.kind !== "protagonist") return campaignSubject(next);
       return campaignSubject(next, startingProfileOf(await options.loadProfile(campaign)));
@@ -966,6 +975,7 @@ export function createLegacyCastPanel(options: {
     /** The page's lock re-read (Check again, Save) also refreshes Organize with AI, Draft from story's controls and the rows below the page. */
     const checkPageLock = async () => { const held = await readLock(); organizer?.setLocked(held); refreshDraft?.(); refreshRows(); return held; };
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: checkPageLock, onAction,
+      pointOfViewFallback: () => pointOfView?.fallbackName ?? null,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
       ...(headerActions.length ? { headerActions, headerRegions } : {}),
       async reload() { refreshes++; await reread(); return { subject }; },
@@ -1034,6 +1044,7 @@ export function createLegacyCastPanel(options: {
     const opening = ++openings;
     const characterId = typeof target === "string" ? target : null;
     const focusTarget = typeof target === "string" ? opener : target;
+    if (campaign !== id) { pointOfView = null; pointOfViewReads++; }
     campaign = id; query = ""; filter = "all"; startingOnlyMode = false; reviewChoices = new Map(); returnFocus = focusTarget ?? document.activeElement as HTMLElement | null;
     const answer = matchingAnswers.get(id); if (answer && !answer.saving) answer.problem = "";
     shell("Characters"); dialog.showModal();
