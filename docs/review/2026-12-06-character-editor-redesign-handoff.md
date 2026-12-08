@@ -6,7 +6,7 @@ Baseline: `main` at `1c17a47a`, the merge of [PR 239](https://github.com/cmacnic
 
 ## Status
 
-Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8 is merged, and Phases 9 and 10 are in progress.** The [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) has three parts. Part 8.0, the Chronicle retrieval repair, merged as PR 250, 8a, the server side, as PR 251, and 8b, the selector in both clients, as PR 252 (all 2026-12-07). Release 9a of the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md), the readers, merged as PR 253 on 2026-12-07. Release 9b, the writer, merged as PR 254. Release 10a of the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), the readers, merged as PR 255. Release 10b, better facts and status, is on the branch `feat/character-facts`.
+Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8, releases 9a and 9b, and release 10a are merged. The rest is built and waits in four open pull requests.** See [Merge and release order](#merge-and-release-order). The [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) has three parts. Part 8.0, the Chronicle retrieval repair, merged as PR 250, 8a, the server side, as PR 251, and 8b, the selector in both clients, as PR 252 (all 2026-12-07). Release 9a of the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md), the readers, merged as PR 253 on 2026-12-07. Release 9b, the writer, merged as PR 254. Release 10a of the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), the readers, merged as PR 255. Open are 10b, better facts and status ([256](https://github.com/cmacnichol/infinite-quest-nexus/pull/256)), 10c, Flesh out ([257](https://github.com/cmacnichol/infinite-quest-nexus/pull/257)), 10d, reference photos ([258](https://github.com/cmacnichol/infinite-quest-nexus/pull/258)), and 9c, the removal of the old profile storage ([259](https://github.com/cmacnichol/infinite-quest-nexus/pull/259), a draft).
 
 Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07 after the repair was merged in. Their findings were fixed in the plans. The fixes from the second review have not been reviewed again. The user accepted the rulings in all three plans on 2026-12-07, including Phase 8 Rulings 8 to 10, which were added later.
 
@@ -24,8 +24,8 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 | Player guide for the current character editor | Merged | [240](https://github.com/cmacnichol/infinite-quest-nexus/pull/240) |
 | Two misleading messages in the Characters panel | Merged with this page | [242](https://github.com/cmacnichol/infinite-quest-nexus/pull/242) |
 | Phase 8: point-of-view selector and generation | **Merged.** [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md). 8.0 (PR 250), 8a (PR 251), 8b (PR 252). A real text model has not been tried yet | |
-| Phase 9: Starting Character profile moves into the cast journal | [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md). 9a merged (PR 253); 9b merged (PR 254); 9c not started | |
-| Phase 10: Flesh out, photos, Auto toggles, status behaviour | [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which includes tracking R2 to R4. 10a merged (PR 255); 10b on `feat/character-facts` (PR 256); 10c on `feat/flesh-out` (PR 257); 10d on `feat/reference-photos` | |
+| Phase 9: Starting Character profile moves into the cast journal | [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md). 9a merged (PR 253); 9b merged (PR 254); 9c built (PR 259, a draft until its release condition is met) | |
+| Phase 10: Flesh out, photos, Auto toggles, status behaviour | [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which includes tracking R2 to R4. 10a merged (PR 255); 10b on `feat/character-facts` (PR 256); 10c on `feat/flesh-out` (PR 257); 10d on `feat/reference-photos` (PR 258) | |
 
 **Deployment, as the user last reported it on 2026-12-06:** Phase 3b was deployed outside production. Production ran a build older than the whole redesign. Nothing is recorded about the deployment of Phases 5 to 7. Ask before you rely on it.
 
@@ -49,17 +49,17 @@ Merge the remaining pull requests in this order: **10b, 10c, 10d, 9c**. Each bra
 | --- | --- | --- | --- |
 | 8a and 8b | on `main` | Release them together, after a switched campaign is played on a real text model | |
 | 9b | on `main` | 9a is deployed wherever 9b goes, and the rollback is rehearsed on a copy of a real database (not done yet) | 9a |
-| 10b | `feat/character-facts` | 10a is deployed everywhere | 10a |
-| 10c | `feat/flesh-out` | 10b is deployed everywhere | 10b |
-| 10d | `feat/reference-photos` | 10c is deployed everywhere | 10c |
-| 9c | `feat/starting-profile-cleanup` | 9b has run for one release, the user confirms, and a backup exists. Do not merge it before that, because it removes columns | a backup only |
+| 10b | `feat/character-facts`, [256](https://github.com/cmacnichol/infinite-quest-nexus/pull/256) | 10a is deployed everywhere | 10a |
+| 10c | `feat/flesh-out`, [257](https://github.com/cmacnichol/infinite-quest-nexus/pull/257) | 10b is deployed everywhere | 10b |
+| 10d | `feat/reference-photos`, [258](https://github.com/cmacnichol/infinite-quest-nexus/pull/258) | 10c is deployed everywhere | 10c |
+| 9c | `feat/starting-profile-cleanup`, [259](https://github.com/cmacnichol/infinite-quest-nexus/pull/259) (draft) | 9b has run for one release, the user confirms, and a backup exists. Do not merge it before that, because it removes columns | a backup only |
 
 ## Next steps, in order
 
 1. Confirm that CI on `main` is green. Fix it before anything else if it is not. It was green on `59ffec93` on 2026-12-06. All six phases of the test redesign are on `main` since PR 249 (2026-12-07).
 2. The user deploys 7a and 7b together outside production and tries the screens on a real campaign. No automated test runs the browser, server and database together, so this is the first end-to-end check. Watch for wrong automatic matches, and try the two cases from PR 242.
 3. Release 8a and 8b together. Before production, play a switched campaign with a real text provider, as Step 2 of Task 14 in the [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) describes. The automated tests use a fixture provider, so they show what is sent and stored, not how well a model keeps one character's secrets from another.
-4. Deploy 9a wherever 9b will go, and only then release 9b. Rehearse the rollback on a copy of a real database first (Task 7 of the plan), because 9b can go back only to 9a. 9c needs 9b to have run for one release and the user's confirmation. Deploy 10a everywhere before 10b. Then the rest of the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md) (releases 9a to 9c) and the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md) (releases 10a to 10d). Each plan gives its release order, rollback boundaries and how its tests fit the split CI jobs. Check each plan against the code again before starting it, because the earlier phases change the same files.
+4. Deploy 9a wherever 9b will go, and only then release 9b. Rehearse the rollback on a copy of a real database first (Task 7 of the plan), because 9b can go back only to 9a. 9c needs 9b to have run for one release and the user's confirmation. Deploy 10a everywhere before 10b. The details are in the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md) (releases 9a to 9c) and the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md) (releases 10a to 10d). Each plan gives its release order, rollback boundaries and how its tests fit the split CI jobs.
 5. Illustrations of recurring characters get their own plan, separate from Phase 8 (D-R28). Its place in this order is not decided.
 
 ## Production rollout
