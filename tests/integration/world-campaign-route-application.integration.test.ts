@@ -735,6 +735,8 @@ integration("world campaign Fastify production application cutover", () => {
     });
     expect(update.statusCode).toBe(200);
     expect(update.json()).toMatchObject({ campaignId: source.campaign.id, revision: 1 });
+    // The combined save replaces this route.
+    expect(update.headers.deprecation).toBe("true");
 
     const organize = await withTextProvidersUnavailable(() => app.inject({
       method: "POST",

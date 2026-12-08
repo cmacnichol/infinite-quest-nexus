@@ -135,9 +135,16 @@ integration("Starting Character profile view", () => {
         expectedActiveTurnNumber: preview.expectedActiveTurnNumber, expectedStateRevision: preview.expectedStateRevision, sourceFingerprint: preview.sourceFingerprint }))).targetCampaignId;
     }
     const copy = { ...f, scope: { ownerUserId, campaignId } };
-    expect((await pool.query("SELECT 1 FROM campaign_cast_events WHERE campaign_id=$1 AND payload::text LIKE '%set_starting_profile%'", [campaignId])).rows).toEqual([]);
+    // The copy starts again at revision 1. A copied revision 7 would hide the column's next edits.
+    expect((await pool.query("SELECT idempotency_key FROM campaign_cast_events WHERE campaign_id=$1 AND payload::text LIKE '%set_starting_profile%'", [campaignId])).rows).toEqual([{ idempotency_key: "starting-profile:1" }]);
     await setColumn(copy, person("Edited copy"), 2);
     expect(await read(copy.scope)).toMatchObject({ stored: { name: "Edited copy" }, revision: 2 });
+  });
+
+  it("a Starting Character whose name is not fiction reads as Unnamed character", async () => {
+    const f = await fixture();
+    await setJournal(f, { ...person("Iven"), name: "<think>secret</think>" }, 60);
+    expect(await starting(f)).toMatchObject({ name: "Unnamed character" });
   });
 
   it("a rewind keeps the profile the journal holds", async () => {

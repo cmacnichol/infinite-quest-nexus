@@ -304,6 +304,23 @@ export type DetachCastAttachment = z.infer<typeof detachCastAttachmentSchema>;
 export const forgetCastAliasSchema = z.object({ ...castWriteBase, expectedCharacterRevision: ordinal, alias: name }).strict();
 export type ForgetCastAlias = z.infer<typeof forgetCastAliasSchema>;
 export const castWriteResultSchema = z.object({ character: castCharacterSchema, revision: ordinal, boundary: castBoundarySchema }).strict();
+/** The Starting Character's campaign profile, as its editor shows it. `inheritedFromSnapshot` is true until the first edit. */
+export const startingProfileViewSchema = campaignCharacterProfileSchema.extend({ revision: ordinal, inheritedFromSnapshot: z.boolean(),
+  legacyCharacterText: z.string() }).strict();
+const situationFieldSchema = z.enum(CAST_POV_SITUATION_FIELDS);
+/** Saves the Starting Character's profile and its State Edits together. Both are written, or neither. */
+export const editStartingProfileSchema = campaignCharacterProfileSchema.extend({ ...castWriteBase, expectedProfileRevision: ordinal,
+  editSource: z.enum(["manual", "ai_organized"]), organizerProtocolVersion: z.string().trim().min(1).max(100).optional(),
+  situation: z.array(z.discriminatedUnion("action", [
+    z.object({ action: z.literal("set"), field: situationFieldSchema, value: z.string().min(1).max(2000) }).strict(),
+    z.object({ action: z.literal("clear"), field: situationFieldSchema }).strict()
+  ])).max(CAST_POV_SITUATION_FIELDS.length).optional()
+}).strict().refine((value) => new Set(value.situation?.map((item) => item.field)).size === (value.situation?.length ?? 0), "Change each situation field once.")
+  .refine((value) => value.editSource !== "ai_organized" || value.organizerProtocolVersion !== undefined, "An organized profile names its organizer.");
+export const editStartingProfileResultSchema = castWriteResultSchema.extend({ startingProfile: startingProfileViewSchema });
+export type StartingProfileView = z.infer<typeof startingProfileViewSchema>;
+export type EditStartingProfile = z.infer<typeof editStartingProfileSchema>;
+export type EditStartingProfileResult = z.infer<typeof editStartingProfileResultSchema>;
 export const detachCastAttachmentResultSchema = castWriteResultSchema.extend({ detachedEventId: z.uuid() });
 export type DetachCastAttachmentResult = z.infer<typeof detachCastAttachmentResultSchema>;
 export const castListQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(50).default(50),
@@ -319,7 +336,9 @@ export const castDetailSchema = castWriteResultSchema.extend({ observationDecisi
     eventId: z.uuid(), effectiveTurnNumber: ordinal, name, aliases: z.array(name).max(20), evidence: castEvidenceSchema
   }).strict()), authoredHistory: z.array(z.object({ eventId: z.uuid(), seedEventId: z.uuid(), effectiveTurnNumber: ordinal,
     set: castAuthoredValuesSchema, reset: z.array(castAuthoredPathSchema).max(30) }).strict()).optional(),
-  unresolvedCandidateIds: z.array(z.uuid()), editorDestination: z.string().nullable() });
+  unresolvedCandidateIds: z.array(z.uuid()), editorDestination: z.string().nullable(),
+  /** Present for the Starting Character only. */
+  startingProfile: startingProfileViewSchema.optional() });
 export const castMatchQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(50).default(20), cursor: z.uuid().optional() }).strict();
 /** Matches the user can undo, newest first. `revision`, `boundary` and `characterRevision` are the fences an undo needs. */
 export const castMatchPageSchema = z.object({ revision: ordinal, boundary: castBoundarySchema, nextCursor: z.uuid().nullable(),

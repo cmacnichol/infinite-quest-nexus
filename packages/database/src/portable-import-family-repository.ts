@@ -40,6 +40,7 @@ import {
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
+import { adoptStartingProfile } from "./starting-profile-repository.js";
 import { importCastPhotos } from "./campaign-cast-photo-repository.js";
 import { CAMPAIGN_CHARACTER_SETTING_KEYS, parsePortableCampaignCharacterSettings } from "../../contracts/src/campaign-character-settings.js";
 import {
@@ -1592,6 +1593,7 @@ async function commitRichPortableCampaign(
     { turns: maps.turn, worlds: new Map([[String(worldPayload.sourceWorldVersionId), input.destination.worldVersionId]]), assets: restoredAssets.assetIds });
   await importCastPhotos(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.castPhotos,
     { characters: castCharacterIds, assets: restoredAssets.assetIds });
+  await adoptStartingProfile(database, { ownerUserId: input.owner.ownerUserId, campaignId });
   for (const turnValue of turns) {
     const turn = unknownRecord(turnValue);
     if (turn.povCharacterId === undefined || turn.povCharacterId === null) continue;
@@ -1975,6 +1977,8 @@ async function commitPortableCampaign(
       ? [publication.result.assetId]
       : []
   )));
+  // After its turns, so that the cast starts at the campaign's own turn.
+  await adoptStartingProfile(database, { ownerUserId: input.owner.ownerUserId, campaignId });
   if (worldCoverAssetIds.size > 1) throw new Error("portable_import_reference_invalid");
   const worldCoverAssetId = [...worldCoverAssetIds][0];
   if (worldCoverAssetId) {

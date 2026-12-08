@@ -28,6 +28,7 @@ import { validateWorldSourceMaterialForContent } from "../../domain/src/source-a
 import { validateWorldCharacterLinks, worldContentSchema } from "../../contracts/src/world-library.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
+import { adoptStartingProfile } from "./starting-profile-repository.js";
 import { importCastPhotos } from "./campaign-cast-photo-repository.js";
 import { portableCastReferences, portableCastReceiptAssetIds, type PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
 
@@ -2439,6 +2440,7 @@ export function createPostgresSystemArchiveImportRepository(
       const pendingWorldForks: PendingWorldFork[] = [];
       const pendingCanonicalSupersessions: PendingCanonicalSupersession[] = [];
       const pendingCast: { campaignId: string; cast: PortableCampaignCast }[] = [];
+      const pendingStartingProfiles: string[] = [];
       const pendingCastPhotos: { campaignId: string; photos: unknown }[] = [];
       const pendingTurnPov: { turnId: string; campaignId: string; povCharacterId: string }[] = [];
       const restoredPromptIds = new Set<string>();
@@ -2589,6 +2591,8 @@ export function createPostgresSystemArchiveImportRepository(
               { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])), assets: new Map(receiptAssets.map(id => [id, id])) });
             castCharacterIds.set(entry.campaignId, imported.characterIds);
           }
+          // Every campaign, also one without a cast block. The profile's edit history is imported by now.
+          for (const campaignId of pendingStartingProfiles.splice(0)) await adoptStartingProfile(client, { ownerUserId: owner.ownerUserId, campaignId });
           for (const entry of pendingCastPhotos.splice(0)) {
             const assetsToCheck = (entry.photos as { photos: { assetId: string }[] }).photos.map((photo) => photo.assetId);
             const present = new Set((await client.query<{ id: string }>("SELECT id FROM assets WHERE owner_user_id=$1 AND id=ANY($2::uuid[])",
@@ -2677,6 +2681,7 @@ export function createPostgresSystemArchiveImportRepository(
               }
               if (envelope.domain === "campaigns") {
                 campaignIds.add(envelope.record.sourceId);
+                pendingStartingProfiles.push(envelope.record.sourceId);
                 if (envelope.record.cast) pendingCast.push({ campaignId: envelope.record.sourceId, cast: envelope.record.cast });
                 if (envelope.record.castPhotos) pendingCastPhotos.push({ campaignId: envelope.record.sourceId, photos: envelope.record.castPhotos });
               }

@@ -21,8 +21,10 @@ export function campaignOrigin(character: Pick<CastCharacter, "origin" | "origin
 export function campaignSubject(detail: CastDetail, startingProfile?: StartingProfile | null): CampaignSubject {
   const origin = campaignOrigin(detail.character);
   if (origin !== "starting") return { host: "campaign", origin, detail };
-  if (!startingProfile) throw new Error("The Starting Character needs its campaign profile.");
-  return { host: "campaign", origin, profile: startingProfile, detail };
+  // The detail's own profile belongs to the same read as its revisions. A separately loaded one may be older or newer.
+  const own = detail.startingProfile, profile = own ? { name: own.name, profile: own.profile, revision: own.revision } : startingProfile;
+  if (!profile) throw new Error("The Starting Character needs its campaign profile.");
+  return { host: "campaign", origin, profile, detail };
 }
 
 /** The apps hold the profile before the cast detail loads. */
