@@ -142,9 +142,20 @@ HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v13";
 - An image job with the target `character_portrait` or `world_character_portrait` is left queued by this release. The claim query must name the targets it can run.
 - R0 already reads status, structured appearance, photos, automation and the campaign settings. Add one test for each of them where a later task needs it and none exists. Do not add a second reader.
 
-- [ ] **Step 1: Write the failing tests:** `holds a sentence_v2 job in the campaign with the lowest id while another campaign's job runs`; `a narration correction works in the held campaign`; `a later build runs the held job`; `holds a v21 generation job`; `every context protocol has the expected cast snapshot version`, as a table; `a v3 snapshot uses the modern selector`; `leaves a portrait image job queued and runs a cover job beside it`; `cast-context-v2 fiction fields still refuse status`; `the three identity prompts are byte-identical to the recorded text`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** If `image_jobs` needs its check constraints widened, do it here, with a Down that refuses while such a job exists.
-- [ ] **Step 4:** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`. **Step 5: Runbook:** what this release reads, and that it can go back. **Commit.** `feat(cast): read the tracking R2 to R4 formats`. Review, then ask the user before pushing.
+- [x] **Step 1: Write the failing tests:** `holds a sentence_v2 job in the campaign with the lowest id while another campaign's job runs`; `a narration correction works in the held campaign`; `a later build runs the held job`; `holds a v21 generation job`; `every context protocol has the expected cast snapshot version`, as a table; `a v3 snapshot uses the modern selector`; `leaves a portrait image job queued and runs a cover job beside it`; `cast-context-v2 fiction fields still refuse status`; `the three identity prompts are byte-identical to the recorded text`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** If `image_jobs` needs its check constraints widened, do it here, with a Down that refuses while such a job exists.
+- [x] **Step 4:** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`. **Step 5: Runbook:** what this release reads, and that it can go back. **Commit.** `feat(cast): read the tracking R2 to R4 formats`. Review, then ask the user before pushing.
+
+**As built:**
+- The history scan needed the same hold. It parses the frozen snapshot too, and one unreadable scan would stop every campaign after it. A strict scan also waits while its campaign has a held job.
+- `factPolicy` is optional without a default, and a strict admission is stored without the key. The previous build parses the admission strictly and would refuse the key after a rollback.
+- The fact policy pins the response schema, so a strict job cannot freeze `cast-discovery-v2`. `cast-discovery-v1` stays first in the registry.
+- Migration `0147_character_portrait_image_targets` widens the two `image_jobs` checks. `system-archives.ts` needed no change, because portraits publish with the asset context target `other` (Task 15).
+- The `sentence_v2` fact rules are not here. The validator accepts the policy, but a tracked field without a cue rule is held as `unsupported_field` until Task 2.
+
+**Tasks 4 and 5 must also do this:**
+- The structured output probe for OpenRouter uses only the first schema version, v1. Direct-model routes need verified capability records for `cast-discovery-v2` before 10b can freeze it. This was read in the code, not tested against a provider.
+- `campaign-cast-context-preview.ts` takes its snapshot version from the protocol, but still uses `generation-base-v4` when nobody has switched. Change that when v12 and v13 are first written.
 
 ---
 

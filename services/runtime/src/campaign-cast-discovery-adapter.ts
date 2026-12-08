@@ -1,5 +1,5 @@
-import { CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, CAST_DISCOVERY_MAX_OUTPUT_TOKENS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
-  assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, readTextExecutionPlan, type CastIdentityPolicy } from "@infinite-quest/contracts";
+import { CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, CAST_DISCOVERY_MAX_OUTPUT_TOKENS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castFactPolicyOutputSchemaVersion, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
+  assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, readTextExecutionPlan, type CastFactPolicy, type CastIdentityPolicy } from "@infinite-quest/contracts";
 import { CastDiscoveryExtractionError, type CastDiscoveryExecution, type CastDiscoveryExtractorPort } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { buildCastDiscoveryInput } from "../../../packages/domain/src/campaign-cast-discovery.js";
 import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
@@ -14,7 +14,9 @@ import type { TextExecutionPlanDiscoveryPorts } from "./provider-preset-resoluti
 /** Called before acceptance, never inside its database transaction. Performs discovery but no generation. */
 export async function prepareCastDiscoveryExecution(input: {
   ownerUserId: string; execution: RuntimeTextExecution; ports: TextExecutionPlanDiscoveryPorts;
-  responseFormatCapabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"]; identityPolicy?: CastIdentityPolicy; castPresetsEnabled?: boolean;
+  responseFormatCapabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"]; identityPolicy?: CastIdentityPolicy;
+  /** No caller passes this yet: new admissions stay strict until the release that runs `sentence_v2`. */
+  factPolicy?: Exclude<CastFactPolicy, "strict">; castPresetsEnabled?: boolean;
 }): Promise<CastDiscoveryExecution> {
   if (input.execution.providerRole !== "text" || !["openrouter", "openai_compatible"].includes(input.execution.providerType)) {
     throw new Error("Cast discovery requires a schema-capable text provider.");
@@ -22,7 +24,8 @@ export async function prepareCastDiscoveryExecution(input: {
   const execution = { ...input.execution, requestTimeoutMs: CAST_DISCOVERY_TIMEOUT_MS,
     maxOutputTokens: Math.min(input.execution.maxOutputTokens, CAST_DISCOVERY_MAX_OUTPUT_TOKENS) };
   const identityPolicy = input.identityPolicy ?? "strict";
-  const identity = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy, promptIdentifier: castDiscoveryPolicyPrompt[identityPolicy] });
+  const identity = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy, promptIdentifier: castDiscoveryPolicyPrompt[identityPolicy],
+    ...(input.factPolicy === undefined ? {} : { factPolicy: input.factPolicy }) });
   const prompt = castDiscoveryTrustedPrompt(identity.promptIdentifier);
   const prepared = await prepareAuthoringTextExecution({ ownerUserId: input.ownerUserId, execution, ports: input.ports,
     protocolVersion: CAST_DISCOVERY_PROTOCOL, operationPrompts: { cast_discovery: prompt } });
@@ -30,6 +33,7 @@ export async function prepareCastDiscoveryExecution(input: {
     routeBasis: prepared.routeBasis, invocationKeys: ["cast_discovery:nonstream"], modelAdvertisements: prepared.modelAdvertisements,
     ...(input.responseFormatCapabilities === undefined ? {} : { capabilities: input.responseFormatCapabilities }) });
   const frozenResponseContracts = resolveGenerationResponseContractsV2({ queuedPolicy: admission.queuedPolicy,
+    schemaVersions: { cast_discovery: castFactPolicyOutputSchemaVersion[identity.factPolicy ?? "strict"] },
     capabilityEvidenceHash: admission.capabilityEvidenceHash, ...(admission.eligible === undefined ? {} : { eligible: admission.eligible }) });
   return { providerProfileId: execution.id, plan: prepared.plans.cast_discovery!, admission: {
     routeBasis: prepared.routeBasis, frozenResponseContracts, providerType: execution.providerType as "openrouter" | "openai_compatible" | "lmstudio",

@@ -12,7 +12,18 @@ export type CastDiscoveryPromptIdentifier = z.infer<typeof castDiscoveryPromptId
 export const castDiscoveryPolicyPrompt = {
   strict: "cast-discovery-prompt-v1", unique_name: "cast-discovery-prompt-v2", confident_v3: "cast-discovery-prompt-v3"
 } as const satisfies Record<CastIdentityPolicy, CastDiscoveryPromptIdentifier>;
+/** How stated facts are judged. Separate from the identity policy; a frozen job without one is `strict`. */
+export const castFactPolicySchema = z.enum(["strict", "sentence_v2"]);
+export type CastFactPolicy = z.infer<typeof castFactPolicySchema>;
+/** The fact policies this build runs. Discovery work frozen under any other one is held for a newer build. */
+export const CAST_RUNNABLE_FACT_POLICIES: readonly CastFactPolicy[] = ["strict"];
+/** The response schema each fact policy freezes at admission. */
+export const castFactPolicyOutputSchemaVersion = {
+  strict: "cast-discovery-v1", sentence_v2: "cast-discovery-v2"
+} as const satisfies Record<CastFactPolicy, string>;
 export const castDiscoveryFrozenIdentitySchema = z.object({
+  // Never defaulted: a `strict` admission is stored without the key, so an older build can still read it.
+  factPolicy: castFactPolicySchema.optional(),
   identityPolicy: castIdentityPolicySchema.default("strict"),
   promptIdentifier: castDiscoveryPromptIdentifierSchema.default("cast-discovery-prompt-v1")
 }).strict().refine((value) => castDiscoveryPolicyPrompt[value.identityPolicy] === value.promptIdentifier, "Invalid discovery policy and prompt combination.");
@@ -52,6 +63,13 @@ export const castPersistedCandidateSchema = castDiscoveryCandidateBaseSchema.ext
 }).strict();
 export const castDiscoveryOutputSchema = z.object({ version: z.literal(1), characters: z.array(castDiscoveryCandidateSchema).max(20) }).strict()
   .refine((value) => new Set(value.characters.map((person) => person.localKey)).size === value.characters.length, "Duplicate local character keys.");
+/** The `sentence_v2` output: the same shape, and an observation may name any tracked field. */
+export const castDiscoveryOutputV2Schema = z.object({ version: z.literal(2), characters: z.array(castPersistedCandidateSchema).max(20) }).strict()
+  .refine((value) => new Set(value.characters.map((person) => person.localKey)).size === value.characters.length, "Duplicate local character keys.");
+/** The frozen fact policy chooses the parser. The output never chooses its own. */
+export function castDiscoveryOutputSchemaFor(factPolicy: CastFactPolicy = "strict") {
+  return factPolicy === "sentence_v2" ? castDiscoveryOutputV2Schema : castDiscoveryOutputSchema;
+}
 export const castDiscoverySourceSchema = z.object({
   scope: castScopeSchema, turnId: z.uuid(), turnNumber: z.number().int().positive(), narrationRevision: z.number().int().nonnegative(),
   sourceHash: z.string().regex(/^[a-f0-9]{64}$/u), timelineRevision: z.number().int().nonnegative(),
@@ -60,7 +78,7 @@ export const castDiscoverySourceSchema = z.object({
   "Duplicate source paragraph IDs.");
 export type CastDiscoveryCandidate = z.infer<typeof castDiscoveryCandidateSchema>;
 export type CastPersistedCandidate = z.infer<typeof castPersistedCandidateSchema>;
-export type CastDiscoveryOutput = z.infer<typeof castDiscoveryOutputSchema>;
+export type CastDiscoveryOutput = z.infer<typeof castDiscoveryOutputSchema> | z.infer<typeof castDiscoveryOutputV2Schema>;
 export type CastDiscoverySource = z.infer<typeof castDiscoverySourceSchema>;
 
 export const castDiscoveryIdentitySnapshotSchema = z.object({

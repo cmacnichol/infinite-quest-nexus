@@ -438,6 +438,35 @@ SELECT character_profile, character_profile_revision
 - **Names that cannot be shown.** A Starting Character without a usable name now reads as "Unnamed character". An unfinished generation of such a campaign becomes stale once.
 - **Deployment.** See [Starting Character profile readers](deployment.md#character-editor-redesign-starting-character-profile-readers) and [Starting Character profile writer](deployment.md#character-editor-redesign-starting-character-profile-writer).
 
+## Character tracking R2 to R4 readers
+
+Release 10a reads the formats of releases 10b to 10d and writes none of them. It holds work from those releases instead of failing it. Held work appears only after a rollback to this release.
+
+| Work | How it is recognized | What this release does |
+| --- | --- | --- |
+| Discovery job or history scan | `execution_snapshot.admission.factPolicy` is not `strict`. A missing value means `strict` | It stays `queued` and uses no attempt. A later build runs it |
+| Story generation | Prompt protocol `story-v21-character-status`, or context protocol `current-continuity-v12` or `current-continuity-v13` | It parks as `recoverable` with `story_memory_policy_worker_incompatible`. It does not run again on any build. The player discards it and sends the turn again |
+| Image job | `target_type` is `character_portrait` or `world_character_portrait` | It stays `queued`. A later build runs it |
+
+- **Other campaigns continue.** In the same campaign, later automatic discovery jobs wait behind a held one, and so do its history scans. Corrections to the narration still work, and the held job keeps its frozen settings.
+- **Retry.** Retrying a failed discovery job that needs a newer build returns `cast_discovery_unavailable` and changes nothing.
+- **Held portraits count as active work.** Checks that wait for unfinished image jobs, such as a transfer, a deletion or an import, can be blocked by one until a later build runs it.
+
+To find held discovery jobs and portraits:
+
+```sql
+SELECT id, campaign_id, status, execution_snapshot->'admission'->>'factPolicy' AS fact_policy
+  FROM campaign_cast_discovery_jobs
+ WHERE status IN ('queued', 'running', 'retry_wait')
+   AND COALESCE(execution_snapshot->'admission'->>'factPolicy', 'strict') <> 'strict';
+
+SELECT id, campaign_id, world_id, target_type, status
+  FROM image_jobs
+ WHERE target_type IN ('character_portrait', 'world_character_portrait') AND status = 'queued';
+```
+
+See [the deployment notes](deployment.md#character-tracking-r2-to-r4-readers).
+
 ## Character tracking R1b writers
 
 Release R1b of [character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) is the first release to write the Starting Character shapes that R0 only read. It adds no new persisted shape: every value below is one the R0 readers already accept. See [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).

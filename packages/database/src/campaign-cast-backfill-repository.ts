@@ -1,11 +1,11 @@
-import { castScopeSchema, castDiscoverySourceSchema, castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, CAST_DISCOVERY_PROTOCOL, type CastDiscoverySource, type CastScope, type CastBackfillRequest } from "@infinite-quest/contracts";
+import { castScopeSchema, castDiscoverySourceSchema, castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, CAST_DISCOVERY_PROTOCOL, CAST_RUNNABLE_FACT_POLICIES, type CastDiscoverySource, type CastScope, type CastBackfillRequest } from "@infinite-quest/contracts";
 import type { CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
 import { validateCastBackfillRange } from "../../application/src/campaign-cast/backfill.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { buildCastDiscoverySource, chunkCastDiscoverySource } from "../../domain/src/campaign-cast-discovery.js";
 import { withTransaction, type DatabasePool, type DatabaseClient } from "./pool.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
-import { assertCampaignTracksDiscovery, campaignLevelGrantsDiscovery, enqueueCastDiscoveryWithClient, readCastDiscoveryExecution } from "./campaign-cast-job-repository.js";
+import { assertCampaignTracksDiscovery, campaignLevelGrantsDiscovery, castFactPolicySql, isHeldCastDiscoverySnapshot, enqueueCastDiscoveryWithClient, readCastDiscoveryExecution } from "./campaign-cast-job-repository.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { readCastSnapshotWithClient } from "./campaign-cast-repository.js";
 import { readCastReviewItems } from "./campaign-cast-review-read.js";
@@ -52,9 +52,10 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           AND turn_id=$3 AND narration_revision=$4 AND timeline_revision=$5 AND source_hash=$6 AND protocol=$7`,
         [scope.campaignId, scope.ownerUserId, source.turnId, source.narrationRevision, source.timelineRevision, source.sourceHash, CAST_DISCOVERY_PROTOCOL])).rows[0];
         if (!job) throw new CampaignCastError("cast_invalid_request");
-        const replacement = job.execution_snapshot.unavailable
-          ? readCastDiscoveryExecution((await client.query("SELECT execution_snapshot FROM campaign_cast_scans WHERE id=$1", [id])).rows[0].execution_snapshot)
-          : undefined;
+        const scanSnapshot: unknown = job.execution_snapshot.unavailable
+          ? (await client.query("SELECT execution_snapshot FROM campaign_cast_scans WHERE id=$1", [id])).rows[0].execution_snapshot : undefined;
+        if (isHeldCastDiscoverySnapshot(scanSnapshot ?? job.execution_snapshot)) throw new CampaignCastError("cast_discovery_unavailable");
+        const replacement = scanSnapshot === undefined ? undefined : readCastDiscoveryExecution(scanSnapshot);
         const retry = await createCastDiscoveryJobRepository(pool, enabled, enabled).retryFailed(scope, job.id, {
           expectedCastRevision: request.expectedCastRevision, expectedBoundary: request.expectedBoundary,
           idempotencyKey: `scan:${id}:${sha256(request.idempotencyKey)}`
@@ -96,13 +97,17 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
     async scheduleNext() {
       if (!enabled()) return false;
       return withTransaction(pool, async client => {
+        // A campaign with a scan or an unfinished discovery job from a newer build waits whole. Picking it would stop every campaign after it.
         const campaign = (await client.query(`SELECT c.id,c.owner_user_id,c.active_turn_number,c.character_tracking FROM campaigns c
-          WHERE EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.campaign_id=c.id AND s.status IN ('queued','running'))
+          WHERE EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.campaign_id=c.id AND s.status IN ('queued','running')
+            AND ${castFactPolicySql("s")}=ANY($1::text[]))
+          AND NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs held WHERE held.campaign_id=c.id
+            AND held.status IN ('queued','running','retry_wait') AND NOT ${castFactPolicySql("held")}=ANY($1::text[]))
           AND NOT EXISTS (SELECT 1 FROM generation_jobs g WHERE g.campaign_id=c.id AND g.owner_user_id=c.owner_user_id
             AND g.status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable'))
           AND NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j JOIN campaign_cast_scans s ON s.id=j.scan_id
             WHERE j.campaign_id=c.id AND s.status IN ('queued','running') AND j.status IN ('queued','running','retry_wait'))
-          ORDER BY c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`)).rows[0];
+          ORDER BY c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [CAST_RUNNABLE_FACT_POLICIES])).rows[0];
         if (!campaign || !enabled()) return false;
         const scope = { campaignId: campaign.id as string, ownerUserId: campaign.owner_user_id as string };
         const scan = (await client.query("SELECT * FROM campaign_cast_scans WHERE campaign_id=$1 AND status IN ('queued','running') FOR UPDATE", [scope.campaignId])).rows[0];

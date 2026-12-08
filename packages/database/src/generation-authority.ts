@@ -47,7 +47,7 @@ type ResolveRequest = Readonly<{
   baseIdentityVersion?: "legacy" | "generation-base-v3" | "generation-base-v4" | "generation-base-v5";
   /** Required for V5: the Cast id of the chosen Point-of-View Character. */
   pointOfViewCharacterId?: string;
-  castContextVersion?: "cast-context-v1" | "cast-context-v2";
+  castContextVersion?: CastGenerationSnapshot["version"];
   castDiscoveryEnabled?: boolean;
   contextProtocol?: StoryMemoryPolicySnapshot["contextProtocol"];
   captureRecentWindow?: boolean;

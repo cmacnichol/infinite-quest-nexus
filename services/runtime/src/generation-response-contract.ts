@@ -15,7 +15,7 @@ import type {
   TextResponseFormatPolicy
 } from "../../../packages/contracts/src/text-response-format.js";
 import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
-import { getProviderOutputSchemaV2, selectProviderOutputSchemaV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
+import { getProviderOutputSchemaV2, originalProviderSchemaVersion, selectProviderOutputSchemaV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import type { ResponseInvocationKeyV2, ResponseFormatEligibilityV2 } from "../../../packages/contracts/src/text-response-format.js";
 import type { TextModelSelection } from "../../../packages/contracts/src/provider-selection.js";
 import { resolveResponseContractAdmission } from "../../../packages/application/src/providers/response-format.js";
@@ -88,6 +88,8 @@ export function resolveGenerationResponseContractsV2(input: Readonly<{
   /** Frozen enqueue route identity; absent and historical routes retain the original Story wire. */
   routeProtocolVersion?: string;
   eligible?(operation: Parameters<typeof getProviderOutputSchemaV2>[0], streaming: boolean, schema: ProviderOutputSchemaV2): ResponseFormatEligibilityV2;
+  /** Operations whose frozen policy already fixes the wire version. Another verified version must not take its place. */
+  schemaVersions?: Readonly<Partial<Record<Parameters<typeof getProviderOutputSchemaV2>[0], string>>>;
   selectedAt?: string;
   capabilityEvidenceHash: string | (() => string);
 }>): FrozenResponseContractsV2 {
@@ -104,7 +106,12 @@ export function resolveGenerationResponseContractsV2(input: Readonly<{
   for (const [operation, streamings] of streamingByOperation) {
     // A queued preset job may predate paragraph wire without having selected
     // its closure yet. Only the new frozen route identity opts it into v3.
-    const schema = presetTrusted && operation === "story" && input.routeProtocolVersion !== STORY_PRESET_ROUTE_PROTOCOL_V2
+    const pinned = input.schemaVersions?.[operation];
+    const schema = pinned !== undefined
+      ? selectProviderOutputSchemaV2(operation, candidate => originalProviderSchemaVersion(candidate.version) === pinned && (presetTrusted
+        || streamings.every(streaming => input.eligible?.(operation, streaming, candidate)?.status === "verified")))
+        ?? getProviderOutputSchemaV2(operation, pinned)
+      : presetTrusted && operation === "story" && input.routeProtocolVersion !== STORY_PRESET_ROUTE_PROTOCOL_V2
       ? getProviderOutputSchemaV2(operation, "story-native-v2")
       : selectProviderOutputSchemaV2(operation, (candidate) => presetTrusted
       || streamings.every((streaming) => input.eligible?.(operation, streaming, candidate)?.status === "verified"))
