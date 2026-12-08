@@ -2041,6 +2041,11 @@ async function assertRepresentativeArchive(
       characterSnapshot: representativeCharacterSnapshot,
       characterProfile: currentCharacterProfile,
       characterProfileRevision: 2,
+      // The profile itself stays in the two fields above, and the cast holds its character only.
+      cast: {
+        formatVersion: 2, revision: 0, events: [],
+        characters: [{ id: expect.any(String), origin: { kind: "protagonist", selectedCharacterId: representativeCharacterSnapshot.id }, firstObservedTurn: 0 }],
+      },
       createdAt: representativeTimestamp,
       updatedAt: representativeTimestamp,
       authority: {
