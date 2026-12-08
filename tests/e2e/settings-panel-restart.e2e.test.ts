@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const phase = process.env.SETTINGS_RELEASE_PHASE;
 test.skip(!phase, "Requires the isolated, seeded loopback-TLS Compose release fixture.");
@@ -36,5 +37,5 @@ test("checks the staged or restarted Settings revision through the packaged HTTP
   expect(view.requested.logLevel).toBe("warn");
   expect(view.active.logLevel).toBe(phase === "stage" ? "info" : "warn");
   expect(view.fields).toHaveLength(43);
-  await page.screenshot({ path: "test-results/review-assets/settings-panel/packaged-tls-" + phase + ".png", fullPage: true });
+  await captureEvidence(page, { path: "test-results/review-assets/settings-panel/packaged-tls-" + phase + ".png", fullPage: true });
 });

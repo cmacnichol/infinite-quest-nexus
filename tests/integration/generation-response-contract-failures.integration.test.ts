@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generationJobSnapshotSchema, generationRequestSchema, generationRetryLatestRequestSchema, generationStreamSnapshotSchema } from "../../packages/contracts/src/generation.js";
+import { providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import { sceneCoverageReplayResultHash } from "../../packages/contracts/src/generation-response-contract.js";
 import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
@@ -21,6 +22,7 @@ import { createGenerationExecutor, responseContractInvocationDetails } from "../
 import { createApiIllustrationApplication } from "../../services/runtime/src/illustration-composition.js";
 import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
+import { createApiMemoryApplication } from "../../services/runtime/src/memory-composition.js";
 import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-schema-verification.js";
 import { createProvider } from "../helpers/provider-application-fixtures.js";
 import { importLegacyStory, syncPlayerCampaignConfig } from "../helpers/memory-aware-services.js";
@@ -31,6 +33,7 @@ import { logger } from "../../packages/logger/src/index.js";
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
 const credentialSecret = "response-contract-failure-fixture-secret";
+const openRouterTestEndpoint = "https://openrouter.ai/api/v1";
 const model = "response-contract-failure-model";
 const fallbackModels = ["response-contract-route-a", "response-contract-route-b"] as const;
 const digest = "f".repeat(64);
@@ -43,7 +46,7 @@ const canary = "PRIVATE_PROVIDER_FAILURE_CANARY";
 const partialJson = `{\"narration\":\"Mira reaches the observatory.\",\"scratchpad\":\"${canary}`;
 const successfulRpgAssessment = JSON.stringify({ stat_id: "insight", difficulty_modifier: 0, rationale: "The archive must be studied carefully.", favorable_outcome: "Mira recognizes the lantern's old signal.", setback_outcome: "Dust obscures the archive's first clue." });
 
-type Scenario = "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
+type Scenario = "schema_rejection" | "recovery_schema_rejection" | "aux_schema_rejection" | "aux_trigger_schema_rejection" | "aux_scene_schema_rejection" | "aux_event_coverage_schema_rejection" | "aux_event_schema_rejection" | "scene_rewrite_overflow_rejection" | "historical_http_error" | "refusal" | "partial_stream" | "route_partial_stream" | "route_typed_stream_error" | "success" | "choice_repair" | "route_fallback" | "route_exhausted" | "route_rate_limit" | "route_refusal";
 const successfulStory = JSON.stringify({ narration: "Mira reaches the observatory.", choices: ["Wait.", "Listen.", "Enter.", "Leave."], custom_action_suggestion: "Study the lantern.", scratchpad: "private fixture", tracker_updates: [], image_prompt: "", continuity_summary: "Mira reaches the observatory.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: [] });
 const duplicateChoiceStory = JSON.stringify({ ...JSON.parse(successfulStory), choices: ["Wait.", "Wait.", "Enter.", "Leave."] });
 const successfulChoiceRepair = JSON.stringify({ choices: ["Search the archive.", "Follow the lantern.", "Call for the archivist.", "Leave a marker."], custom_action_suggestion: "Study the constellation chart." });
@@ -131,6 +134,16 @@ integration("response-contract provider failures", () => {
           return;
         }
         requestBodies.push(body);
+        if (scenario === "route_typed_stream_error") {
+          const responseId = "gen-typed-rejection";
+          response.writeHead(200, { "content-type": "text/event-stream", "x-generation-id": responseId });
+          response.end(`data: ${JSON.stringify({
+            id: responseId,
+            error: { code: 400, message: canary, metadata: { error_type: "context_length_exceeded", raw: canary } },
+            choices: [{ delta: { content: "" }, finish_reason: "error" }]
+          })}\n\n`);
+          return;
+        }
         if (scenario === "route_refusal") {
           const requestedModel = JSON.parse(body).model as string;
           const responseId = `charged-terminal-${scenario}-${requestBodies.length}`;
@@ -302,12 +315,12 @@ integration("response-contract provider failures", () => {
     }));
   }
 
-  function v2Records(streaming = false, providerType: "openrouter" | "openai_compatible" = "openrouter") {
+  function v2Records(streaming = false, providerType: "openrouter" | "openai_compatible" = "openrouter", verifiedEndpointIdentity = endpointIdentity) {
     const operations: readonly ProviderOutputSchemaOperationV2[] = [
       "story", "choices", "continuity_review", "rpg_assessment", "event_trigger_before", "event_trigger_after", "scene_coverage", "event_coverage"
     ];
     const base = operations.map((operation) => ({
-      version: 2 as const, providerType, endpointIdentity, model,
+      version: 2 as const, providerType, endpointIdentity: verifiedEndpointIdentity, model,
       routeConfigHash: capabilityRouteConfigHash({ textResponseFormatPolicy: "required", ...(streaming ? { streaming: true } : {}) }),
       adapterProtocol: "text-schema-adapter-v2" as const, operation,
       schemaHash: getProviderOutputSchemaV2(operation).schemaHash, streaming: false,
@@ -316,11 +329,11 @@ integration("response-contract provider failures", () => {
     return streaming ? [...base, { ...base[0]!, streaming: true }] : base;
   }
 
-  async function fileLoadedV2Verification(streaming = false, providerType: "openrouter" | "openai_compatible" = "openrouter") {
+  async function fileLoadedV2Verification(streaming = false, providerType: "openrouter" | "openai_compatible" = "openrouter", verifiedEndpointIdentity = endpointIdentity) {
     const directory = await mkdtemp(join(tmpdir(), "infinitequest-v2-schema-"));
     const path = join(directory, "verification.json");
     try {
-      await writeFile(path, JSON.stringify(v2Records(streaming, providerType)), "utf8");
+      await writeFile(path, JSON.stringify(v2Records(streaming, providerType, verifiedEndpointIdentity)), "utf8");
       return loadSchemaVerificationFile(path);
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -332,14 +345,26 @@ integration("response-contract provider failures", () => {
     streaming = false,
     native = false,
     selection: "model" | "preset" | "fallback" | "mutable" = "model",
-    options: Readonly<{ storyOnly?: boolean; scene?: boolean; rpg?: boolean; triggers?: boolean; eventExtension?: boolean; continuity?: "enforce"; contextWindowTokens?: number; providerType?: "openrouter" | "openai_compatible"; verificationProviderType?: "openrouter" | "openai_compatible" }> = {}
+    options: Readonly<{ storyOnly?: boolean; scene?: boolean; rpg?: boolean; triggers?: boolean; eventExtension?: boolean; continuity?: "enforce"; contextWindowTokens?: number; providerType?: "openrouter" | "openai_compatible"; verificationProviderType?: "openrouter" | "openai_compatible"; useOpenRouterOrigin?: boolean }> = {}
   ) {
     const address = server.address(); if (!address || typeof address === "string") throw new Error("failure provider did not bind");
+    const localBaseUrl = `http://127.0.0.1:${address.port}/v1`;
+    const baseUrl = options.useOpenRouterOrigin ? openRouterTestEndpoint : localBaseUrl;
+    const localTransport = currentIntegrationProviderTransport();
+    const transport = options.useOpenRouterOrigin ? {
+      ...localTransport,
+      fetch: (profile: Parameters<typeof localTransport.fetch>[0], operation: string, url: string, init: RequestInit) => {
+        const target = new URL(url);
+        if (target.origin !== new URL(openRouterTestEndpoint).origin) return localTransport.fetch(profile, operation, url, init);
+        const localTarget = new URL(target.pathname.replace(/^\/api\//u, "/") + target.search, localBaseUrl);
+        return localTransport.fetch({ ...profile, baseUrl: localBaseUrl }, operation, localTarget.href, init);
+      }
+    } : localTransport;
     const configuration = { textResponseFormatPolicy: policy, ...(streaming ? { streaming: true } : {}) };
     // Keep the profile default a concrete model: imported campaigns may use it
     // for independent embedding fallback. The queued explicit selection below
     // is the preset behavior this fixture exercises.
-    const provider = await createProvider(pool, { name: `response-contract-failure-${randomUUID()}`, providerType: options.providerType ?? "openrouter", providerRole: "text", baseUrl: `http://127.0.0.1:${address.port}/v1`, defaultModel: model, contextWindowTokens: options.contextWindowTokens ?? 65_536, maxOutputTokens: 4_096, temperature: 0, enabled: true, configuration, apiKey: "test" }, credentialSecret);
+    const provider = await createProvider(pool, { name: `response-contract-failure-${randomUUID()}`, providerType: options.providerType ?? "openrouter", providerRole: "text", baseUrl, defaultModel: model, contextWindowTokens: options.contextWindowTokens ?? 65_536, maxOutputTokens: 4_096, temperature: 0, enabled: true, configuration, apiKey: "test" }, credentialSecret);
     const legacy = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
     legacy.world.title = `response-contract-failure-${randomUUID()}`;
     const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "response-contract-failure.story", story: legacy }));
@@ -376,8 +401,8 @@ integration("response-contract provider failures", () => {
         ], pendingEventTriggers: []
       });
     }
-    const verification = native ? await fileLoadedV2Verification(streaming, options.verificationProviderType ?? options.providerType) : { records: policy === "required" ? records(streaming) : [], digest };
-    const apiGraph = createApiProviderApplicationComposition(pool, { credentialSecret, transport: currentIntegrationProviderTransport(), schemaVerifications: verification.records, schemaVerificationDigest: verification.digest, clock: () => verificationNow });
+    const verification = native ? await fileLoadedV2Verification(streaming, options.verificationProviderType ?? options.providerType, providerEndpointIdentity(baseUrl)) : { records: policy === "required" ? records(streaming) : [], digest };
+    const apiGraph = createApiProviderApplicationComposition(pool, { credentialSecret, transport, schemaVerifications: verification.records, schemaVerificationDigest: verification.digest, clock: () => verificationNow });
     const application = createApiGenerationApplication(pool, apiGraph.generation, undefined, { installedCapability: "r3", enforceEnabled: true }, native);
     const request = generationRequestSchema.parse({ action: "Open the observatory archive.", providerProfileId: provider.id, ...(options.storyOnly || options.scene ? { requestedInputMode: "scene" as const, resolvedInputMode: "scene" as const, inputModeSource: "explicit" as const } : {}), ...(selection === "preset" || selection === "fallback" || selection === "mutable" ? { textSelection: { kind: "openrouter_preset", slug: selection === "fallback" ? "native-fallback" : selection === "mutable" ? "native-mutable" : "native-success" } } : {}), ...(options.contextWindowTokens === undefined ? {} : { textExecutionOverrides: { conservativeContextWindowTokens: options.contextWindowTokens } }), idempotencyKey: randomUUID(), context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 } });
     const job = await application.enqueueAppend({ ownerUserId, campaignId: imported.campaignId }, request);
@@ -387,8 +412,9 @@ integration("response-contract provider failures", () => {
         "SELECT orchestration_private->'textExecutionRouteBasis'->>'protocolVersion' AS protocol FROM generation_jobs WHERE id=$1", [job.id]
       )).resolves.toMatchObject({ rows: [{ protocol: "story-openrouter-preset-v2" }] });
     }
-    const workerGraph = createWorkerProviderApplicationComposition(pool, { credentialSecret, transport: currentIntegrationProviderTransport(), schemaVerifications: verification.records, schemaVerificationDigest: verification.digest, clock: () => verificationNow });
-    const collaborators = createGenerationExecutionCollaborators(pool, createApiIllustrationApplication(pool, workerGraph.illustration), apiMemoryApplication(pool, credentialSecret), workerGraph.generation);
+    const workerGraph = createWorkerProviderApplicationComposition(pool, { credentialSecret, transport, schemaVerifications: verification.records, schemaVerificationDigest: verification.digest, clock: () => verificationNow });
+    const collaborators = createGenerationExecutionCollaborators(pool, createApiIllustrationApplication(pool, workerGraph.illustration),
+      options.useOpenRouterOrigin ? createApiMemoryApplication(pool, apiGraph.chronicle) : apiMemoryApplication(pool, credentialSecret), workerGraph.generation);
     return { application, campaignId: imported.campaignId, providerId: provider.id, request, job, collaborators };
   }
 
@@ -1200,6 +1226,42 @@ integration("response-contract provider failures", () => {
     expect(requestBodies).toHaveLength(1);
     expect(await authority(value.campaignId)).toEqual(before);
     expect(JSON.stringify(generationJobSnapshotSchema.parse(await value.application.getJob({ ownerUserId, jobId: value.job.id })))).not.toContain(canary);
+  }, 60_000);
+
+  it("retains a typed OpenRouter 400 after HTTP 200 on the failed physical attempt", async () => {
+    scenario = "route_typed_stream_error";
+    const value = await fixture("required", true, true, "fallback", { useOpenRouterOrigin: true });
+    const before = await authority(value.campaignId);
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    try {
+      await executeOnce(value);
+      const attempts = await pool.query(
+        `SELECT id,provider_response_id,outcome,emitted_output,response_started_at,openrouter_error_type,failure_diagnostic
+           FROM prepared_text_physical_attempts WHERE owner_user_id=$1 AND logical_reservation->>'generationJobId'=$2`,
+        [ownerUserId, value.job.id]
+      );
+      expect(attempts.rows).toEqual([expect.objectContaining({
+        provider_response_id: "gen-typed-rejection", outcome: "failed", emitted_output: false, response_started_at: expect.any(Date),
+        openrouter_error_type: "context_length_exceeded", failure_diagnostic: expect.objectContaining({
+          source: "sse_error", httpStatus: 200, upstreamStatus: 400, reason: "unknown", successfulResponseStarted: true, emittedOutput: false
+        })
+      })]);
+      expect(errors).toHaveBeenCalledWith(expect.objectContaining({
+        event: "turn_generation_failure_observed", generationJobId: value.job.id, physicalAttemptId: attempts.rows[0]!.id,
+        providerResponseId: "gen-typed-rejection", providerFailureOpenRouterErrorType: "context_length_exceeded",
+        providerFailureHttpStatus: 200, providerFailureUpstreamStatus: 400
+      }));
+      expect(requestBodies).toHaveLength(1);
+      expect(await authority(value.campaignId)).toEqual(before);
+      const publicJob = generationJobSnapshotSchema.parse(await value.application.getJob({ ownerUserId, jobId: value.job.id }));
+      expect(publicJob).toMatchObject({ status: "failed", resultTurnId: null, failureDiagnostic: {
+        providerFailure: { httpStatus: 200, upstreamStatus: 400, reason: "unknown" }
+      } });
+      expect(JSON.stringify(publicJob)).not.toContain("context_length_exceeded");
+      expect(JSON.stringify([attempts.rows, errors.mock.calls, publicJob])).not.toContain(canary);
+    } finally {
+      errors.mockRestore();
+    }
   }, 60_000);
 
   it.each(["route_refusal"] as const)("retains partial usage and reported cost for charged 2xx %s without fallback or state mutation", async (failureScenario) => {

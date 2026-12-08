@@ -3,7 +3,7 @@ import { reviewDecisionRequestSchema, reviewDecisionResultSchema, dismissedRevie
 import { castLifecycleChangeSchema, castMergeRequestSchema, castMergePreviewSchema, castUnmergePreviewSchema, castUnmergeRequestSchema,
   castPromotionPreviewSchema, castPromoteSchema, castPromoteResultSchema, type CastLifecycleChange, type CastMergeRequest,
   type CastUnmergeRequest, type CastPromote } from "@infinite-quest/contracts";
-import { castWorldChoicesSchema } from "@infinite-quest/contracts";
+import { castWorldChoicesSchema, pointOfViewSelectionSchema } from "@infinite-quest/contracts";
 import { castDraftPreviewRequestSchema, castDraftPreviewResponseSchema, type CastDraftPreviewRequest } from "@infinite-quest/contracts";
 import { castFromWorldPreviewQuerySchema, castFromWorldPreviewSchema, castFromWorldSchema, editAuthoredCastProfileSchema,
   type CastFromWorld, type CastFromWorldPreviewQuery, type EditAuthoredCastProfile } from "@infinite-quest/contracts";
@@ -22,6 +22,8 @@ import { validatedRequest } from "./api-client.js";
 import { readerTurnResponseSchema, readerTurnNumberSchema } from "@infinite-quest/contracts";
 import { castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, castBackfillRetrySchema,
   type CastBackfillRequest, type CastBackfillRetry } from "@infinite-quest/contracts";
+import { campaignUpdateSchema, castMatchPageSchema, castMatchQuerySchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
+  type CharacterMatchingSetting, type ForgetCastAlias } from "@infinite-quest/contracts";
 
 const capabilities = z.object({ castEditing: z.boolean(), castPresets: z.boolean().optional(), castLifecycle: z.boolean().optional(), castReviewDecisions: z.boolean().optional(), castObservationDecisions: z.boolean().optional(), castReviewDecisionReadVersion: z.literal(1).optional() });
 export const castListResponseSchema = castSnapshotSchema.extend({ characters: z.array(castRosterCharacterSchema), nextCursor: z.uuid().nullable(), recentWindow: z.number().int().positive().optional(), capabilities,
@@ -69,6 +71,8 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
       const path = `${pathFor(campaignId)}/${encodeURIComponent(id)}/draft-preview`, value = validatedRequest(castDraftPreviewRequestSchema, input, "POST", path);
       return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castDraftPreviewResponseSchema, ...(signal ? { signal } : {}) });
     },
+    pointOfView: (campaignId: string, signal?: AbortSignal) => http.request({ method: "GET", path: `${pathFor(campaignId)}/point-of-view`,
+      responseSchema: pointOfViewSelectionSchema, ...(signal ? { signal } : {}) }),
     sourceTurn: (campaignId: string, turnNumber: number) => http.request({ method: "GET",
       path: `/campaigns/${encodeURIComponent(campaignId)}/reader/turns/${readerTurnNumberSchema.parse(turnNumber)}?sourceHash=1`,
       responseSchema: readerTurnResponseSchema.extend({ sourceHash: z.string().regex(/^[a-f0-9]{64}$/u).optional() }) }),
@@ -194,6 +198,31 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
       const path = `${pathFor(campaignId)}/${encodeURIComponent(characterId)}/attachments/${encodeURIComponent(eventId)}/detach`;
       const value = validatedRequest(detachCastAttachmentSchema, input, "POST", path);
       return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: detachCastAttachmentResultSchema });
+    },
+    async matches(campaignId: string, input: { cursor?: string; limit?: number } = {}) {
+      const path = `${pathFor(campaignId)}/matches`, query = validatedRequest(castMatchQuerySchema, input, "GET", path);
+      const search = new URLSearchParams({ limit: String(query.limit), ...(query.cursor ? { cursor: query.cursor } : {}) });
+      return http.request({ method: "GET", path: `${path}?${search}`, responseSchema: castMatchPageSchema });
+    },
+    async forgetAlias(campaignId: string, characterId: string, input: ForgetCastAlias) {
+      const path = `${characterPath(campaignId, characterId)}/forget-alias`, value = validatedRequest(forgetCastAliasSchema, input, "POST", path);
+      return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castWriteResultSchema });
+    },
+    nonCharacterRules: {
+      list: (campaignId: string) => http.request({ method: "GET", path: `${pathFor(campaignId)}/non-character-rules`, responseSchema: nonCharacterRuleListSchema }),
+      async add(campaignId: string, phrase: string) {
+        const path = `${pathFor(campaignId)}/non-character-rules`, value = validatedRequest(nonCharacterRuleRequestSchema, { phrase }, "POST", path);
+        return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: nonCharacterRuleListSchema });
+      },
+      async remove(campaignId: string, phrase: string) {
+        const path = `${pathFor(campaignId)}/non-character-rules/remove`, value = validatedRequest(nonCharacterRuleRequestSchema, { phrase }, "POST", path);
+        return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: nonCharacterRuleListSchema });
+      }
+    },
+    /** PATCH /campaigns/:id with only `characterMatching`. */
+    async setCharacterMatching(campaignId: string, characterMatching: CharacterMatchingSetting): Promise<void> {
+      const path = `/campaigns/${encodeURIComponent(campaignId)}`, value = validatedRequest(campaignUpdateSchema, { characterMatching }, "PATCH", path);
+      await http.request({ method: "PATCH", path, body: { kind: "json", value }, responseKind: "empty" });
     },
     async edit(campaignId: string, id: string, input: EditCastCharacter) {
       const path = `${pathFor(campaignId)}/${encodeURIComponent(id)}`, value = validatedRequest(editCastCharacterSchema, input, "PATCH", path);

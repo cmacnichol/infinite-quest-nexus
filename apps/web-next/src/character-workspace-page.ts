@@ -1,10 +1,11 @@
 import { mountSectionRefine } from "../../web/src/character-editor/section-refine";
 import { sectionRefineRequest, type RefineSection } from "../../../packages/client-core/src/characters/section-refine";
+import { applyRosterPlacement, placementNotes, pointOfViewAfterMove, pointOfViewToWrite, rosterPlacement, type RosterPlacement } from "@infinite-quest/client-core";
 import { authoringJobLabel } from "./authoring-job-label";
 import { createNexusApiClient, createNoopSessionPort } from "@infinite-quest/client-web";
 import { renderOrganizePanel } from "./character-organize-panel";
 import { WORLD_EDITOR_FIELDS } from "../../../packages/client-core/src/characters/profile-fields";
-import { MAX_CHARACTER_MECHANICS_ITEMS, playableCharacterSchema, worldContentSchema } from "../../../packages/contracts/src/world-library";
+import { MAX_CHARACTER_MECHANICS_ITEMS, playableCharacterSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../../packages/contracts/src/world-library";
 import type { AuthoringJobView, AuthoringSubmit } from "../../../packages/contracts/src/authoring";
 import type { AuthoringJobsApi } from "./authoring-jobs-api";
 import { createAuthoringJobSession, type AuthoringJobSession } from "./authoring-job-session";
@@ -25,6 +26,7 @@ import {
   editCharacterCandidate,
   setCharacterStage,
   validateCharacterStage,
+  type CharacterMethod,
   type CharacterStage
 } from "./character-workspace-model";
 import {
@@ -85,7 +87,7 @@ function unavailableMarkup(returnPath: string | null): string {
     <a href="${returnPath ?? "/app/"}">Return to world</a></section></main>`;
 }
 
-function candidateMethod(session: ReturnType<CharacterWorkspaceSessionStore["load"]>): "manual" | "ai" | null {
+function candidateMethod(session: ReturnType<CharacterWorkspaceSessionStore["load"]>): CharacterMethod | null {
   if (!session?.candidate) return null;
   const source = session.candidate.source;
   if (typeof source !== "object" || source === null || Array.isArray(source)) return "manual";
@@ -190,12 +192,17 @@ export function mountCharacterWorkspacePage(
     roster,
     candidate: activeSession.candidate ?? undefined,
     mode: activeSession.mode,
-    method: candidateMethod(activeSession) ?? "ai"
+    method: candidateMethod(activeSession) ?? activeSession.method ?? "ai",
+    ...(activeSession.preset ? { preset: activeSession.preset } : {})
   });
   let prompt = "";
   let dirty = false;
   let candidateDirty = activeSession.candidate !== null;
   let candidateEdited = false;
+  let placementBaseline: RosterPlacement | null = null;
+  // The Available as point of view value the candidate held when Identity first rendered, taken as the stored value; a session
+  // restored after an earlier edit therefore treats that edit as stored. The key is written only for a box that differs from the shown value.
+  let pointOfViewStored: { value: boolean | undefined } | null = null;
   let disposed = false;
   let refinePanel: { dispose(): void } | null = null;
   let organizePanel: { dispose(): void } | null = null;
@@ -413,7 +420,7 @@ export function mountCharacterWorkspacePage(
           if (status) status.textContent = "Character generation cancelled because the creation method changed.";
           restoreGenerationActions();
         }
-        state = { ...state, method: radio.value as "manual" | "ai" };
+        state = { ...state, method: radio.value as CharacterMethod };
         markDirty();
         aiSection.hidden = state.method !== "ai";
         manual.hidden = state.method !== "manual";
@@ -459,25 +466,57 @@ export function mountCharacterWorkspacePage(
     form.append(textControl(document, "candidate.name", "Name", state.candidate.name, false, "name"),
       textControl(document, "candidate.profile.identity.pronouns", "Pronouns", state.candidate.profile?.identity.pronouns ?? "", false, "identity.pronouns"),
       textControl(document, "candidate.profile.identity.aliases", "Aliases (one per line)", state.candidate.profile?.identity.aliases.join("\n") ?? "", true, "identity.aliases"));
-    const useField = document.createElement("label"); useField.className = "character-field";
-    useField.innerHTML = `<span>Character use</span><select data-character-use><option value="playable">Playable</option><option value="supporting">Supporting</option><option value="both">Both</option></select>`;
-    const flags = document.createElement("div"); flags.className = "character-context-flags";
-    flags.innerHTML = `<label><input type="checkbox" data-character-starting-cast> Select by default in starting cast</label><label><input type="checkbox" data-character-always-context> Always include in narrator context</label>`;
-    flags.hidden = state.candidate.campaignUse === "playable";
-    const starting = required<HTMLInputElement>(flags, "[data-character-starting-cast]");
-    const context = required<HTMLInputElement>(flags, "[data-character-always-context]");
-    starting.checked = state.candidate.startingCastDefault;
+    const placement = document.createElement("fieldset"); placement.className = "character-placement"; placement.dataset.characterPlacement = "";
+    placement.innerHTML = `<legend>Lists</legend>
+      <label><input type="checkbox" data-character-can-start-as> Can start as</label>
+      <fieldset class="character-story-placement"><legend>In the story</legend>
+        <label><input type="radio" name="character-story" value="starts" data-character-story> Starts in the story</label>
+        <label><input type="radio" name="character-story" value="available" data-character-story> Available to the story</label>
+        <label><input type="radio" name="character-story" value="none" data-character-story> Not in the story</label>
+      </fieldset>
+      <label data-character-always-label><input type="checkbox" data-character-always-context> Always include in narrator context</label>
+      <div class="field-note" data-character-placement-notes role="status" aria-live="polite"></div>`;
+    const canStartAs = required<HTMLInputElement>(placement, "[data-character-can-start-as]");
+    const storyRadios = [...placement.querySelectorAll<HTMLInputElement>("[data-character-story]")];
+    const alwaysLabel = required<HTMLElement>(placement, "[data-character-always-label]");
+    const context = required<HTMLInputElement>(placement, "[data-character-always-context]");
+    const placementNotesHost = required<HTMLElement>(placement, "[data-character-placement-notes]");
+    placementBaseline ??= rosterPlacement(state.candidate);
+    const initialPlacement = rosterPlacement(state.candidate);
+    canStartAs.checked = initialPlacement.canStartAs;
+    for (const radio of storyRadios) radio.checked = radio.value === initialPlacement.story;
     context.checked = state.candidate.alwaysInContext;
-    starting.addEventListener("change", () => fieldChanged(["startingCastDefault"], starting.checked));
+    const readPlacement = (): RosterPlacement => ({ canStartAs: canStartAs.checked, story: (storyRadios.find((radio) => radio.checked)?.value ?? "none") as RosterPlacement["story"] });
+    // A character in no list is never offered: the last list it is in cannot be left.
+    function syncPlacement(): void {
+      const current = readPlacement();
+      canStartAs.disabled = current.story === "none";
+      storyRadios.find((radio) => radio.value === "none")!.disabled = !current.canStartAs;
+      alwaysLabel.hidden = current.story === "none";
+      placementNotesHost.replaceChildren(...placementNotes(placementBaseline!, current).map((text) => { const line = document.createElement("p"); line.textContent = text; return line; }));
+    }
+    syncPlacement();
     context.addEventListener("change", () => fieldChanged(["alwaysInContext"], context.checked));
-    form.append(useField, flags);
+    form.append(placement);
+    pointOfViewStored ??= { value: state.candidate.pointOfViewEligible };
+    const pointOfViewLabel = document.createElement("label"); pointOfViewLabel.dataset.characterPointOfView = "";
+    const pointOfView = document.createElement("input"); pointOfView.type = "checkbox"; pointOfView.dataset.characterPointOfViewEligible = "";
+    pointOfViewLabel.append(pointOfView, " Available as point of view");
+    pointOfView.checked = worldPointOfViewEligible(state.candidate);
+    // The key is written when the author's choice differs from the value shown without it; otherwise the stored value (or none) stands.
+    const writePointOfView = (campaignUse: PlayableCharacter["campaignUse"]) => {
+      const write = pointOfViewToWrite(pointOfViewStored!.value, pointOfView.checked, campaignUse);
+      fieldChanged(["pointOfViewEligible"], write === "omit" ? undefined : write);
+    };
+    pointOfView.addEventListener("change", () => writePointOfView(state.candidate.campaignUse));
+    form.append(pointOfViewLabel);
     stage.append(form, technical); canvas.replaceChildren(stage, actions()); bindCandidateInputs();
-    const use = required<HTMLSelectElement>(canvas, "[data-character-use]");
-    use.querySelector(`option[value="${state.candidate.campaignUse}"]`)?.setAttribute("selected", "");
-    use.addEventListener("change", () => {
+    placement.addEventListener("change", (event) => {
+      if (event.target === context) return;
+      const fields = applyRosterPlacement(state.candidate, readPlacement());
       stopGeneration();
       restoreGenerationActions();
-      if (use.value === "supporting" && durableSession) {
+      if (fields.campaignUse === "supporting" && durableSession) {
         durableSession.dispose();
         durableSession = null;
         if (pageView.location?.href) {
@@ -487,8 +526,12 @@ export function mountCharacterWorkspacePage(
         }
         durableStatus("Saved proposals remain available. Supporting generation uses a local preview.");
       }
-      fieldChanged(["campaignUse"], use.value);
-      flags.hidden = use.value === "playable";
+      const previousUse = state.candidate.campaignUse;
+      fieldChanged(["campaignUse"], fields.campaignUse);
+      fieldChanged(["startingCastDefault"], fields.startingCastDefault);
+      pointOfView.checked = pointOfViewAfterMove(pointOfViewStored!.value, pointOfView.checked, previousUse, fields.campaignUse);
+      writePointOfView(fields.campaignUse);
+      syncPlacement();
       canvas.querySelector(".character-progress-ledger")?.replaceWith(actions());
       updateStageIndex();
     });
@@ -658,6 +701,16 @@ export function mountCharacterWorkspacePage(
     }
     stage.append(technical, unsaved);
     if (errorSummary) stage.append(errorSummary);
+    if (review.warnings.length) {
+      const warningList = document.createElement("ul");
+      warningList.dataset.characterReviewWarnings = "";
+      for (const warning of review.warnings) {
+        const item = document.createElement("li");
+        item.textContent = warning.message;
+        warningList.append(item);
+      }
+      stage.append(warningList);
+    }
     stage.append(returnLink, status);
     canvas.replaceChildren(stage, actions(true));
   }

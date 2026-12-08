@@ -83,3 +83,23 @@ Supply a private exact HTTPS origin and correctly scoped trusted proxy when usin
 **Characters and AI Authoring → Character merging** requires **Character editing** and uses the same save and restart workflow. It permits merge, undo merge, remove, restore, and promotion to a world draft. Verify the [cast lifecycle reader rollout](deployment.md#cast-lifecycle-reader-rollout-and-rollback) before enabling it.
 
 Migration `0133_cast_lifecycle_settings_key` admits the new key in the settings audit log. Existing revisions and policy digests are preserved. An older revision without this preference inherits `CAST_LIFECYCLE_ENABLED` until a new settings revision records an explicit value. Generated v3 policies include the lifecycle permission. Older implicit local policies allow the panel to manage it, while older managed policies without that key retain the deployment environment gate. Upgrade settings readers before writing a new revision. A rollback image must support the stored settings fields as well as any accepted cast lifecycle events.
+
+### Automatic character matching
+
+**Characters and AI Authoring → Automatic character matching** (`CAST_AUTO_MATCH_ENABLED`) is the installation ceiling for [confident character matching](campaign-cast.md#character-editor-redesign-matching-writer). It requires editing and discovery. While it is off, every campaign uses *Always ask* for new work. Its default is on from Phase 7a of the character editor redesign. The upgrade rewrites no stored revision, policy or digest. What an upgraded installation does depends on its settings mode:
+
+| Mode | After the upgrade | Turn it off |
+| --- | --- | --- |
+| Environment | On when the variable is unset. An explicit `false` stays off | `CAST_AUTO_MATCH_ENABLED=false` and restart |
+| Local single-user, no policy file | Follows the environment, and so is on by default, until a change to this setting is saved. The stored seed value is not used | The panel, then **Apply saved settings and restart** |
+| Local single-user or managed, with a mounted policy file | Unchanged: the reviewed policy and the stored revision decide, under the environment gate | The panel or `operator propose`, then activate |
+
+**Managed installations turn it on explicitly.** Set `featureGates.castAutoMatchEnabled` to `true` in the reviewed policy, keep the variable `true` on every role, stage a revision with the setting on and activate it as in [Stage, activate and observe](#stage-activate-and-observe). If policy and revision say on while the environment says `false`, the process stops with `settings_deployment_divergence`.
+
+In local single-user mode without a policy file:
+
+- **A saved value wins over the environment.** Once "on" was saved in the panel, `CAST_AUTO_MATCH_ENABLED=false` does not turn matching off. It is not an emergency switch there. Save "off" in the panel and apply it, or stage and activate a revision with the operator command. The other character gates the panel manages behave the same way.
+- **Saving another setting does not count.** The environment still decides until this setting itself changes.
+- **A rollback can turn it on.** After "off" was saved in the panel, `operator propose-rollback` to an earlier revision proposes the value that revision ran with. That is "on" unless the environment says `false`. The rollback counts as a saved value. Check the setting before you activate.
+- **Mounting an exported policy turns it off on an upgraded installation.** The exported policy holds the gate from the original seed, which was off. Set the gate in the policy and activate a revision to keep matching on.
+- **A new installation does not start on an older image.** Its seed and policy have the setting on, while a release before Phase 7a takes an unset variable as `false` and stops with `settings_deployment_divergence`. Set `CAST_AUTO_MATCH_ENABLED=true` for the older image. This release's `compose.yaml` already passes `true`; an older one passes `false`. An installation seeded before the upgrade with the setting off starts on the older image with matching off.

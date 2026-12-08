@@ -40,10 +40,20 @@ export function createStoryDraftReview() {
     if (!options.eligible) group.append(el("p", "An eligible story citation is required."));
     const status = el("p", notice); status.setAttribute("role", "status"); group.append(status);
     if (preview) {
+      const chosen = () => preview!.proposals.filter(item => selected.has(item.path) && canFill(item.path) && (item.draftEvidenceFence || item.path === "story.otherGuidance"));
+      const apply = btn("Apply selected suggestions", () => {
+        const items = chosen();
+        // A field can be filled in on the page while its suggestion is shown.
+        if (!items.length) { notice = "Nothing was applied. Select a suggestion for a blank field."; options.refresh(); return; }
+        for (const item of items) { options.apply(item.path, item.value); if (item.draftEvidenceFence) staged.set(item.path, item.draftEvidenceFence); }
+        preview = undefined; selected.clear(); notice = "Saving the selected suggestions…"; options.refresh();
+      });
+      const syncApply = () => { apply.disabled = options.locked || busy || !chosen().length; };
+      syncApply();
       for (const proposal of preview.proposals) {
         const row = el("fieldset"), check = el("input"), caption = el("label", options.label(proposal.path)), value = options.value(proposal.path);
         check.type = "checkbox"; check.checked = selected.has(proposal.path) && canFill(proposal.path); check.disabled = !canFill(proposal.path) || options.locked;
-        check.onchange = () => { if (check.checked) selected.add(proposal.path); else selected.delete(proposal.path); };
+        check.onchange = () => { if (check.checked) selected.add(proposal.path); else selected.delete(proposal.path); syncApply(); };
         caption.className = "cast-choice"; caption.prepend(check); row.append(caption, el("p", "Current: " + (value || "Blank")), el("p", (proposal.path === "story.otherGuidance" && !proposal.evidenceIds.length ? "Creative guidance: " : "Suggestion: ") + proposal.value));
         for (const id of proposal.evidenceIds) {
           const span = preview.evidence.find(item => item.evidenceId === id);
@@ -52,13 +62,7 @@ export function createStoryDraftReview() {
         group.append(row);
       }
       for (const item of preview.omitted) group.append(el("p", options.label(item.path) + " omitted: " + item.reason.replaceAll("_", " ")));
-      if (preview.proposals.length) group.append(btn("Apply selected suggestions", () => {
-        for (const item of preview!.proposals) {
-          if (!selected.has(item.path) || !canFill(item.path) || (!item.draftEvidenceFence && item.path !== "story.otherGuidance")) continue;
-          options.apply(item.path, item.value); if (item.draftEvidenceFence) staged.set(item.path, item.draftEvidenceFence);
-        }
-        preview = undefined; selected.clear(); notice = "Selected suggestions applied to your draft. Save character to keep them."; options.refresh();
-      }, options.locked || busy));
+      if (preview.proposals.length) group.append(apply);
     }
     container.append(group);
   }

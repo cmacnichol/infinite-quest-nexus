@@ -53,6 +53,7 @@ export const SYSTEM_ARCHIVE_TABLE_CLASSIFICATIONS = {
   campaign_cast_characters: "portable_authority",
   campaign_cast_promotion_receipts: "operational",
   campaign_cast_events: "portable_authority",
+  campaign_cast_character_photos: "portable_authority",
   campaign_cast_observations: "portable_authority",
   campaign_cast_profiles: "rebuildable",
   campaign_cast_discovery_jobs: "operational",
@@ -168,6 +169,13 @@ export const SYSTEM_ARCHIVE_SOURCE_COLUMN_CLASSIFICATIONS = Object.freeze({
     portable_exact: ["id", "campaign_id", "origin", "world_version_id", "world_entity_id", "first_observed_turn", "created_at"],
     owner_remapped: ["owner_user_id"]
   }),
+  campaign_cast_character_photos: sourceColumns({
+    // Carried on the campaign record as castPhotos (current and superseded links) and restored after the cast and every asset exist.
+    portable_exact: ["campaign_id", "character_id", "asset_id", "source", "set_at", "superseded_at"],
+    // The link's surrogate key is not referenced anywhere; restore assigns a fresh one.
+    operational_excluded: ["id"],
+    owner_remapped: ["owner_user_id"]
+  }),
   campaign_cast_events: sourceColumns({
     portable_exact: ["id", "campaign_id", "sequence", "effective_turn_number", "timeline_revision", "idempotency_key", "request_hash", "payload", "receipt", "attachment", "created_at"],
     owner_remapped: ["owner_user_id"]
@@ -280,7 +288,8 @@ export const SYSTEM_ARCHIVE_SOURCE_COLUMN_CLASSIFICATIONS = Object.freeze({
     portable_exact: [
       "id", "world_version_id", "title", "status", "active_turn_number", "created_at", "updated_at",
       "text_provider_profile_id", "image_provider_profile_id", "story_length_profile", "story_context_budget_tokens", "selected_character_id",
-      "character_snapshot", "turn_control_style", "character_profile", "character_profile_revision", "first_appearance_eligible", "selected_character_world_id"
+      "character_snapshot", "turn_control_style", "character_profile", "character_profile_revision", "first_appearance_eligible", "selected_character_world_id",
+      "character_tracking", "auto_flesh_out_new_characters", "auto_photo_new_characters", "character_matching", "non_character_rules"
     ],
     portable_sanitized: ["legacy_settings"],
     owner_remapped: ["owner_user_id"]
@@ -381,7 +390,9 @@ export const SYSTEM_ARCHIVE_SOURCE_COLUMN_CLASSIFICATIONS = Object.freeze({
     // Runtime policy snapshots are deliberately reduced to accepted portable
     // provenance at the System Archive record boundary.
     portable_sanitized: ["model_metadata", "import_metadata", "generation_policy"],
-    owner_remapped: ["owner_user_id"]
+    owner_remapped: ["owner_user_id"],
+    // Remapped through the imported cast; the value is only read in R0.
+    portable_normalized: ["pov_character_id"]
   }),
   users: sourceColumns({
     portable_exact: ["display_name", "status", "created_at", "updated_at"],

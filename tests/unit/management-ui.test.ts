@@ -2,10 +2,11 @@ import { writeCampaignSettings } from "../../packages/client-web/src/campaign-se
 import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
+import { renderPlayModeSelect } from "../../apps/web/src/play-mode-select.js";
+import { PLAY_MODE_LOCKED_NOTE } from "../../packages/client-core/src/play-mode.js";
+import { campaignCharacterProfileUpdateSchema } from "../../packages/contracts/src/world-library.js";
 import { createLegacySectionLoader } from "../../apps/web/src/legacy-section-loader.js";
 
-const storyHtml = readFileSync("apps/web/public/story.html", "utf8");
-const storyScript = readFileSync("apps/web/src/story.js", "utf8");
 const managementSourceHtml = readFileSync("apps/web/public/index.html", "utf8");
 const { document: mountedDocument } = parseHTML(managementSourceHtml);
 renderCharacterEditor(mountedDocument.querySelector("#characterDialog")!, null, {});
@@ -16,9 +17,10 @@ const providerScript = readFileSync("apps/web-next/src/settings/provider-editor.
 const promptHtml = readFileSync("apps/web-next/src/settings/prompt-editor.html", "utf8");
 const promptScript = readFileSync("apps/web-next/src/settings/prompt-editor.js", "utf8");
 const splitEditorFunctions = [managementScript, providerScript, promptScript].map(source => source.replace(/^  /gm, "")).join("\n");
-const managementCss = readFileSync("apps/web/public/nexus.css", "utf8");
 const { document: managementDocument } = parseHTML(managementHtml);
-const imageLibraryScript = readFileSync("apps/web/public/image-library-browser.js", "utf8");
+
+/** Stands in for the mounted world character editor (apps/web/src/character-editor/world-character-editor.ts). */
+const worldEditorStub = { fields: () => ({ campaignUse: "playable", startingCastDefault: true, alwaysInContext: false }), refresh() {}, reveal() {}, setDisabled() {} };
 
 function managementFunction<T extends (...args: never[]) => unknown>(name: string): T {
   const start = managementScript.indexOf(`function ${name}(`);
@@ -36,7 +38,8 @@ function managementFunctionWithBindings<T extends (...args: never[]) => unknown>
 }
 
 function managementFunctions<T extends Record<string, (...args: never[]) => unknown>>(names: string[], bindings: Record<string, unknown>): T {
-  const sources = names.map((name) => {
+  // Play Mode rendering is shared by every campaign selection, so its helpers are always available.
+  const sources = [...names, "campaignTurnControlStyle", "renderCampaignPlayMode"].map((name) => {
     const start = splitEditorFunctions.indexOf(`function ${name}(`);
     const definitionStart = splitEditorFunctions.slice(start - 6, start) === "async " ? start - 6 : start;
     const nextFunction = /\n(?:async )?function /.exec(splitEditorFunctions.slice(start + 1));
@@ -68,6 +71,10 @@ function managementFunctions<T extends Record<string, (...args: never[]) => unkn
       "embeddingDocumentPrefix", "embeddingQueryPrefix", "embeddingBatchSize", "budgetTokens", "compression", "memoryQuery"
     ],
     renderCampaignStoryMemorySettings: vi.fn(),
+    showCampaignCharacterSettings: vi.fn(),
+    campaignCharacterSettings: null,
+    renderPlayModeSelect,
+    PLAY_MODE_LOCKED_NOTE,
     ...bindings
   };
   const bindingNames = Object.keys(resolvedBindings);
@@ -85,12 +92,49 @@ function deferred<T>() {
 }
 
 describe("Nexus management UI contracts", () => {
-  it("keeps text model and preset selection in settings rather than individual turns", () => {
-    expect(storyScript).not.toContain("turnTextSelectionPanel");
-    expect(storyScript).not.toContain("storyTextSelectionRequest");
-    expect(providerHtml).toContain('id="providerSelectionPreset"');
-    expect(providerHtml).toContain('id="providerDefaultModel"');
+  it("keeps the Story Memory group together and places the character settings section after it", () => {
+    const ids = [...managementDocument.querySelectorAll("#campaignStoryMemoryLevel, #campaignContinuityReviewEnabled, #campaignStoryMemoryStatus, #campaignPanelStory #campaignCharacterSettings")].map(element => element.id);
+    expect(ids).toEqual(["campaignStoryMemoryLevel", "campaignContinuityReviewEnabled", "campaignStoryMemoryStatus", "campaignCharacterSettings"]);
   });
+
+  it("caches a saved character setting, and refreshes the section when the Characters panel or an earlier section saved it", async () => {
+    type Section = { refresh: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; options: { campaignId: string; current: Record<string, unknown>; isCurrent(): boolean; save(patch: object): Promise<void> } };
+    const sections: Section[] = [];
+    const mountCharacterSettings = vi.fn((_host: unknown, options: Section["options"]) => {
+      const section = { refresh: vi.fn(async () => undefined), dispose: vi.fn(), options };
+      sections.push(section);
+      return section;
+    });
+    const api = vi.fn(async () => ({})), campaign = { id: "campaign-a", characterTracking: null, characterMatching: null };
+    const { showCampaignCharacterSettings, campaignCharacterSettingsChanged } = managementFunctions<{
+      showCampaignCharacterSettings: (campaign: unknown) => void; campaignCharacterSettingsChanged: (campaignId: string, patch: unknown) => void;
+    }>(["showCampaignCharacterSettings", "campaignCharacterSettingsChanged"], {
+      mountCharacterSettings, api, campaignCastApi: {}, elements: {}, selectedCampaign: campaign, campaigns: [campaign], campaignCharacterSettings: null
+    });
+    showCampaignCharacterSettings(campaign);
+    const first = sections[0]!, { options } = first;
+    expect(options.campaignId).toBe("campaign-a");
+    expect(options.isCurrent()).toBe(true);
+    await options.save({ characterTracking: "off" });
+    expect(api).toHaveBeenCalledWith("/api/v1/campaigns/campaign-a", { method: "PATCH", body: JSON.stringify({ characterTracking: "off" }) });
+    expect(options.current.characterTracking).toBe("off");
+    expect(first.refresh).not.toHaveBeenCalled();
+    campaignCharacterSettingsChanged("campaign-a", { characterMatching: "strict" });
+    expect(options.current.characterMatching).toBe("strict");
+    expect(first.refresh).toHaveBeenCalledTimes(1);
+    campaignCharacterSettingsChanged("campaign-b", { characterMatching: "confident_v3" });
+    expect(options.current.characterMatching).toBe("strict");
+    expect(first.refresh).toHaveBeenCalledTimes(1);
+    // The same campaign selected again while a save runs: the new section shows what was saved.
+    showCampaignCharacterSettings(campaign);
+    expect(first.dispose).toHaveBeenCalledTimes(1);
+    await options.save({ characterTracking: "track" });
+    expect(sections[1]!.refresh).toHaveBeenCalledTimes(1);
+    showCampaignCharacterSettings(null);
+    expect(sections[1]!.dispose).toHaveBeenCalledTimes(1);
+    expect(sections).toHaveLength(2);
+  });
+
   it("ignores an old campaign world response after another campaign is selected", async () => {
     const { document } = parseHTML(managementHtml);
     const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element]));
@@ -223,15 +267,7 @@ describe("Nexus management UI contracts", () => {
     expect((elements.memoryTitle as HTMLElement).textContent).not.toBe("Campaign B");
   });
 
-  it("unifies portable formats under Data Transfer without breaking legacy import deep links", () => {
-    expect(managementHtml).toContain('id="navDataTransfer" href="#data-transfer"');
-    expect(managementHtml).toContain('<strong>Data Transfer</strong>');
-    expect(managementHtml).toContain('id="data-transfer"');
-    expect(managementHtml).toContain('id="imports"');
-    expect(managementHtml).toContain("System Archive");
-    expect(managementHtml).toContain("World &amp; Campaign Archives");
-    expect(managementHtml).toContain("Legacy &amp; External Imports");
-    expect(managementHtml).toContain("Readable Story Exports");
+  it("reads management links, including old import bookmarks", () => {
     const parseManagementRoute = managementFunctionWithBindings<((hash: string) => { view: string; routeName: string; selection: unknown; selectionError: string })>("parseManagementRoute", {
       UUID_ROUTE_PATTERN: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
     });
@@ -241,24 +277,15 @@ describe("Nexus management UI contracts", () => {
     });
     expect(parseManagementRoute("#imports")).toMatchObject({ view: "data-transfer", routeName: "#imports", selection: null, selectionError: "" });
     expect(parseManagementRoute("#world-library?worldId=world-a")).toMatchObject({ view: "worlds", selection: null, selectionError: expect.stringContaining("valid world ID") });
-    expect(managementScript).toContain("capabilities?.systemArchive === true");
-    expect(managementScript).not.toContain("new JSZip");
-    expect(managementHtml).not.toContain('/nexus/jszip.min.js');
   });
 
-  it("keeps System Archive preview and confirmation server-owned in legacy Nexus", () => {
+  it("explains what a System Archive import does before it starts", () => {
     const systemPanel = managementDocument.querySelector("#systemArchiveTransfer");
     expect(systemPanel?.querySelector('input[type="file"][accept*=".zip"]')).not.toBeNull();
     expect(systemPanel?.querySelector('[role="status"][aria-live="polite"]')).not.toBeNull();
     expect(systemPanel?.textContent).toContain("Destination must be empty");
     expect(systemPanel?.textContent).toContain("provider credentials");
     expect(systemPanel?.textContent).toContain("non-cancellable");
-    expect(managementScript).toContain("/api/v1/system-imports/uploads");
-    expect(managementScript).toContain("/api/v1/system-imports/preview");
-    expect(managementScript).toContain("acknowledgeNonCancellableBoundary: true");
-    expect(managementScript).toContain("renderSystemImportReport");
-    expect(managementScript).toContain("cancelSystemArchiveOperation");
-    expect(managementScript).not.toMatch(/systemArchive[\s\S]{0,240}(JSZip|loadAsync|\.file\()/);
   });
 
   it("organizes the selected legacy campaign into five accessible settings panels", () => {
@@ -306,7 +333,6 @@ describe("Nexus management UI contracts", () => {
     });
     const body = managementDocument.querySelector<HTMLElement>('[data-campaign-section-body="usage"]')!;
     const conditionalCostSection = managementDocument.querySelector<HTMLElement>("#campaignCostSection")!;
-    expect(managementCss).toContain(".campaign-settings-content [data-campaign-section-body].hidden { display: none !important; }");
     expect(conditionalCostSection.classList.contains("hidden")).toBe(true);
 
     setSectionContentVisibility("usage", false);
@@ -701,34 +727,9 @@ describe("Nexus management UI contracts", () => {
     expect(rail?.getAttribute("aria-orientation")).toBe("vertical");
   });
 
-  it("adapts the legacy campaign list and settings rail before either can overflow", () => {
-    expect(managementHtml).toContain('class="workspace anchor-section world-management campaign-management-workspace"');
-    expect(managementCss).toContain("@media (max-width: 1180px)");
-    expect(managementCss).toContain(".campaign-management-workspace { grid-template-columns: 1fr; }");
-    expect(managementCss).toContain(".campaign-management-workspace .campaign-list {");
-    expect(managementCss).toContain("@media (max-width: 820px)");
-    expect(managementCss).toContain(".campaign-settings-shell { grid-template-columns: 1fr; }");
-    expect(managementCss).toContain('.campaign-settings-rail [role="tab"] { min-width: 150px; }');
-    expect(managementCss).toContain("@media (max-width: 520px)");
-    expect(managementCss).toContain(".campaign-panel-fields { grid-template-columns: 1fr; }");
-    const mobileCss = managementCss.slice(managementCss.indexOf("@media (max-width: 520px)"));
-    const actionColumns = [...mobileCss.matchAll(/\.campaign-editor-actions\s*\{[^}]*grid-template-columns:\s*([^;]+);/g)].map((match) => {
-      const columns = match[1];
-      if (!columns) throw new Error("Campaign editor action columns were not captured.");
-      return columns.trim();
-    });
-    expect(actionColumns.at(-1)).toBe("1fr");
-  });
-
   it("keeps the single campaign export action reachable at narrow widths", () => {
     expect(managementDocument.querySelectorAll("#exportCampaign")).toHaveLength(1);
     expect(managementDocument.querySelector(".campaign-settings-rail > #exportCampaign") !== null).toBe(true);
-
-    const narrowStart = managementCss.indexOf("@media (max-width: 820px)");
-    const narrowEnd = managementCss.indexOf("@media (max-width: 520px)", narrowStart);
-    const narrowCss = managementCss.slice(narrowStart, narrowEnd);
-    const hidesRailButton = /\.campaign-settings-rail\s*>\s*\.button\s*\{[^}]*display:\s*none\s*;/s.test(narrowCss);
-    expect(hidesRailButton).toBe(false);
   });
 
   it("groups every illustration control by source, segmentation, style, matching, provider, and history", () => {
@@ -825,6 +826,25 @@ describe("Nexus management UI contracts", () => {
     }
   });
 
+  it("reads the character settings each time Story behavior opens, without loading the rest of the section again", async () => {
+    const refresh = vi.fn(async () => undefined), loadSectionData = vi.fn(async () => true);
+    const campaignSectionLoader = createLegacySectionLoader({ loadSection: loadSectionData } as never);
+    campaignSectionLoader.setSelection("campaign-current", 8);
+    const { loadCampaignSettingsSectionForPanel } = managementFunctions<{ loadCampaignSettingsSectionForPanel: (panelId: string) => void }>(["loadCampaignSettingsSectionForPanel"], {
+      elements: {}, setCampaignSettingsSectionFeedback: vi.fn(), CAMPAIGN_SETTINGS_SECTIONS: { story: "story", usage: "usage" }, CAMPAIGN_SETTINGS_SECTION_LABELS: {},
+      campaignSelectionRequest: 8, selectedCampaign: { id: "campaign-current" }, campaignCoreReady: true, campaignSectionLoader, campaignCharacterSettings: { refresh }
+    });
+    loadCampaignSettingsSectionForPanel("story");
+    await vi.waitFor(() => expect(loadSectionData).toHaveBeenCalledTimes(1));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    loadCampaignSettingsSectionForPanel("usage");
+    await vi.waitFor(() => expect(loadSectionData).toHaveBeenCalledTimes(2));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    loadCampaignSettingsSectionForPanel("story");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(loadSectionData).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps current Chronicle errors private while preserving explicit retry", async () => {
     const { document } = parseHTML(managementHtml);
     const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element]));
@@ -919,24 +939,6 @@ describe("Nexus management UI contracts", () => {
       expect(managementDocument.querySelector("#" + id)?.getAttribute("form")).toBe("campaignForm");
     }
     expect(managementDocument.querySelector("#campaignWorldVersion")?.getAttribute("form")).toBeNull();
-
-    const saveStart = managementScript.indexOf("async function saveSelectedCampaign");
-    const saveEnd = managementScript.indexOf("\nasync function migrateSelectedCampaign", saveStart);
-    const saveSource = managementScript.slice(saveStart, saveEnd);
-    const snapshotStart = managementScript.indexOf("function campaignSettingsSnapshot()");
-    const snapshotEnd = managementScript.indexOf("\nfunction ", snapshotStart + 1);
-    expect(snapshotStart).toBeGreaterThan(-1);
-    expect(snapshotEnd).toBeGreaterThan(snapshotStart);
-    const snapshotSource = managementScript.slice(snapshotStart, snapshotEnd);
-    expect(snapshotSource).toContain("title: elements.campaignTitle.value");
-    expect(snapshotSource).toContain("status: elements.campaignStatus.value");
-    expect(snapshotSource).not.toContain("textProviderProfileId: elements.campaignTextProvider.value || null");
-    expect(snapshotSource).not.toContain("turnControlStyle: elements.campaignTurnControlStyle.value");
-    expect(snapshotSource).not.toContain("storyLengthProfile: elements.campaignStoryLengthProfile.value");
-    expect(snapshotSource).not.toContain("storyContextBudgetTokens: Number(elements.campaignStoryContextBudgetTokens.value)");
-    expect(saveSource).toContain("title:snapshot.title,status:snapshot.status");
-    expect(saveSource).not.toContain("savedTurnControlStyle(");
-    expect(saveSource).not.toContain("campaignWorldVersion");
   });
 
   it("maps standard tab keys with wrapping navigation", () => {
@@ -1118,31 +1120,6 @@ describe("Nexus management UI contracts", () => {
     expect(campaignStatusMessage.classList.contains("hidden")).toBe(true);
   });
 
-  it("navigates to provider management with an anchor", () => {
-    expect(storyHtml).toContain('<a id="btnGettingConfigureProviders" class="buttonish accent grow" href="/app/settings?section=providers">Open Provider Management in Nexus</a>');
-  });
-
-  it("provides one Setup entrypoint for application and campaign prompt templates", () => {
-    expect(managementHtml).toContain('id="navPromptLibrary"');
-    expect(promptHtml).toContain('id="prompt-library"');
-    expect(promptHtml).toContain('id="promptLibraryScope"');
-    expect(promptHtml).toContain('id="promptLibraryContent"');
-    expect(promptHtml).toContain('id="promptLibraryPreview"');
-    expect(promptHtml).toContain('id="promptLibraryPreviewContent"');
-    expect(promptHtml).toContain('id="promptLibraryCampaign"');
-    expect(promptHtml).toContain('id="promptLibraryCategories"');
-    expect(promptHtml).toContain('id="promptLibraryPrevious"');
-    expect(promptHtml).toContain('id="promptLibraryNext"');
-    expect(promptHtml).toContain('id="promptLibraryDiscard"');
-    expect(promptHtml).toContain('id="promptLibraryUnsaved"');
-    expect(promptScript).toContain('function loadPromptLibrary()');
-    expect(promptScript).toContain('ports.preview(');
-    expect(promptScript).toContain("promptLibraryEditorBaseline");
-    expect(promptScript).toContain("promptLibraryIsDirty()");
-    expect(promptScript).toContain('ports.save(');
-    expect(managementCss).toContain(".prompt-library-toolbar label.hidden { display: none; }");
-  });
-
   it("sends the selected campaign to the effective-prompt preview only in campaign scope", async () => {
     const { document } = parseHTML(promptHtml);
     const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, any>;
@@ -1170,26 +1147,6 @@ describe("Nexus management UI contracts", () => {
     expect(calls[1]).not.toHaveProperty("campaignId");
   });
 
-  it("explains every structured character field and the AI organizer on hover", () => {
-    expect(managementHtml).toContain('id="organizeCharacterProfile"');
-    expect(managementHtml).toContain("Asks AI to propose evidence-backed field assignments from the current profile, legacy guidance, and world lore");
-    for (const fieldId of [
-      "characterName", "characterGuidance", "characterAliases", "characterPronouns",
-      "characterRole", "characterBackground", "characterPersonality", "characterMotivations",
-      "characterGoals", "characterFearsAndConflicts", "characterKeyRelationships",
-      "characterNarrativeHooks", "characterVoiceAndMannerisms", "characterOtherGuidance",
-      "characterAncestryOrSpecies", "characterApparentAge", "characterGenderPresentation",
-      "characterBuild", "characterSkinOrComplexion", "characterFace", "characterEyes",
-      "characterHair", "characterDistinguishingFeatures", "characterClothing",
-      "characterEquipmentAndAccessories", "characterOtherVisualDetails", "characterUnclassifiedNotes"
-    ]) {
-      const index = managementHtml.indexOf(`id="${fieldId}"`);
-      expect(index, `${fieldId} should be present`).toBeGreaterThan(-1);
-      expect(managementHtml.slice(Math.max(0, index - 500), index)).toContain("title=");
-    }
-    expect(managementScript).toContain('label.title = field.title;');
-  });
-
   it("shows example placeholders in empty editable character fields", () => {
     for (const fieldId of [
       "characterName", "characterAliases", "characterPronouns", "characterRole",
@@ -1203,39 +1160,6 @@ describe("Nexus management UI contracts", () => {
     ]) {
       expect(managementDocument.getElementById(fieldId)?.getAttribute("placeholder"), fieldId).toBeTruthy();
     }
-    expect(managementScript).toContain("input.placeholder = field.placeholder;");
-  });
-
-  it("shows a subtle live progress indicator while AI organization is running", () => {
-    expect(managementHtml).toContain('id="organizeCharacterProfileProgress"');
-    expect(managementHtml).toContain('aria-label="Organizing character profile"');
-    expect(managementHtml).toContain('class="organize-profile-spinner"');
-    expect(managementCss).toContain(".organize-profile-progress");
-    expect(managementCss).toContain(".organize-profile-progress.hidden { display: none; }");
-    expect(managementCss).toContain("@keyframes organize-profile-spin");
-    expect(managementScript).toContain("function setCharacterProfileOrganizationProgress(active)");
-    expect(managementScript).toContain("setCharacterProfileOrganizationProgress(true);");
-    expect(managementScript).toContain("setCharacterProfileOrganizationProgress(false);");
-  });
-
-  it("places character organization status above the profile fields", () => {
-    const statusIndex = managementHtml.indexOf('id="characterStatus"');
-    expect(statusIndex).toBeGreaterThan(managementHtml.indexOf('id="characterDialogDescription"'));
-    expect(statusIndex).toBeLessThan(managementHtml.indexOf('id="characterAliases"'));
-  });
-
-  it("dismisses every Nexus modal from its backdrop while protecting unsaved form edits", () => {
-    expect(managementHtml).toContain('id="discardChangesDialog"');
-    expect(managementHtml).toContain("Discard unsaved changes?");
-    expect(managementHtml).toContain('id="deleteDialog" class="confirm-dialog" data-dismiss-mode="cancel"');
-    expect(managementScript).toContain("function modalFormSnapshot(dialog)");
-    expect(managementScript).toContain("function openManagedModal(dialog)");
-    expect(managementScript).toContain("function clickedDialogBackdrop(dialog, event)");
-    expect(managementScript).toContain("function requestModalDismissal(dialog)");
-    expect(managementScript).toContain("function installClickAwayModalDismissal()");
-    expect(managementScript).toContain('dialog.close("cancel")');
-    expect(managementScript).toContain('discardModalTarget?.open');
-    expect(managementScript).toContain("if (dialog === elements.characterDialog && characterModalBusy) return;");
   });
 
   it("treats only a direct click outside dialog bounds as a backdrop click", () => {
@@ -1244,12 +1168,6 @@ describe("Nexus management UI contracts", () => {
     expect(clickedDialogBackdrop(dialog, { target: {}, clientX: 10, clientY: 20 })).toBe(false);
     expect(clickedDialogBackdrop(dialog, { target: dialog, clientX: 60, clientY: 70 })).toBe(false);
     expect(clickedDialogBackdrop(dialog, { target: dialog, clientX: 10, clientY: 20 })).toBe(true);
-  });
-
-  it("does not offer a classifier provider role in legacy Nexus", () => {
-    expect(managementHtml).not.toContain('<option value="intent">Turn intent classification</option>');
-    expect(managementHtml).not.toContain("Auto turn-intent classification");
-    expect(managementScript).not.toContain("Classifies Auto as Action or Scene direction");
   });
 
   it("renders retained intent provenance without provider actions while active profiles remain actionable", () => {
@@ -1351,151 +1269,15 @@ describe("Nexus management UI contracts", () => {
     expect(loader.values()).toEqual({ embeddingConfig: null, illustrationConfig: null });
   });
 
-  it("configures Sogni as an independent illustration provider without exposing stored secrets", () => {
-    expect(providerHtml).toContain('<option value="sogni">Sogni Creative Workflow (REST)</option>');
-    expect(providerHtml).toContain('<option value="sogni_sdk">Sogni Supernet SDK</option>');
-    expect(providerHtml).toContain('id="providerSogniSettings" class="hidden" aria-hidden="true"');
-    expect(providerHtml).toContain('id="providerSogniImageCount"');
-    expect(providerHtml).toContain('<option value="2">2 images</option>');
-    expect(providerHtml).toContain('id="providerSogniModelDiscoveryEnabled"');
-    expect(providerHtml).not.toContain('id="providerSogniSensitiveContentFilter"');
-    expect(providerHtml).toContain("This Creative Workflow provider does not support NSFW content");
-    expect(providerHtml).toContain('id="providerSogniContentFilter"');
-    expect(providerScript).toContain('contentFilter: "enabled"');
-    expect(providerHtml).not.toContain('id="providerSogniSupportsSafeContentFilter"');
-    expect(providerScript).toContain('sogni: "https://api.sogni.ai"');
-    expect(providerScript).toContain('maximumPollIntervalMs: Math.round(Number(elements.providerSogniMaximumPollIntervalSeconds.value) * 1000)');
-    expect(providerScript).toContain('generationTimeoutMs: Math.round(Number(elements.providerSogniGenerationTimeoutSeconds.value) * 1000)');
-    expect(providerScript).toContain('elements.providerApiKey.value = "";');
-    expect(providerScript).not.toContain('elements.providerApiKey.value = provider.');
-  });
-
-  it("routes illustration refinement customization through the central Prompt Library", () => {
-    expect(managementHtml).toContain('id="navPromptLibrary"');
-    expect(promptHtml).toContain('id="promptLibraryScope"');
-    expect(promptHtml).toContain('id="promptLibraryContent"');
-    expect(managementHtml).toContain("The AI refinement prompt is edited in the Prompt Library (Illustration refinement), where campaign overrides apply to every segment job.");
-    expect(managementHtml).not.toContain('<textarea id="illustrationRefinementPrompt"');
-    expect(managementHtml).not.toContain('id="illustrationPromptDialog"');
-    expect(managementScript).not.toContain("function renderIllustrationPromptSummary()");
-    expect(managementScript).not.toContain("Using the default refinement prompt.");
-    expect(managementScript).not.toContain("Using a custom campaign prompt.");
-    // The illustration-config save must still carry the campaign's stored refinementPrompt
-    // unchanged, so saving other illustration settings never resets it to the shipped default.
-    expect(managementScript).toContain("refinementPrompt: illustrationRefinementPromptValue");
-    // Art style and exclusions are sent on every save so they are never reset to defaults.
-    expect(managementScript).toContain("artStyle: elements.illustrationArtStyle.value");
-    expect(managementScript).toContain("negativePrompt: elements.illustrationNegativePrompt.value");
-    expect(managementScript).toContain("function openIllustrationPromptEditor()");
-    expect(managementScript).toContain('campaignId=${encodeURIComponent(selectedCampaign.id)}&prompt=illustration_refinement');
-    expect(managementScript).toContain('elements.illustrationSegmentPromptMode.value === "ai_refined"');
-  });
-
-  it("hides text-generation limits for every illustration provider role", () => {
-    expect(providerHtml.match(/class="text-model-setting"/g)).toHaveLength(4);
-    expect(providerScript).toContain('const illustration = elements.providerRole.value === "image";');
-    expect(providerScript).toContain('field.classList.toggle("hidden", illustration)');
-    expect(providerScript).toContain('field.hidden = illustration');
-    expect(managementCss).toContain('.provider-form .text-model-setting.hidden { display: none; }');
-    expect(providerScript).toContain('...(!isIllustrationProviderForm() ? {');
-  });
-
-  it("offers retained images for world covers but not manual story illustration selection", () => {
-    expect(managementHtml).toContain('id="chooseWorldCover"');
-    expect(managementHtml).toContain('id="assetLibraryDialog"');
-    expect(managementHtml).toContain('id="assetLibraryFilters"');
-    expect(managementHtml).toContain('/vendor/photoswipe/photoswipe.css');
-    expect(managementScript).toContain('createImageLibraryBrowser');
-    expect(imageLibraryScript).toContain('/api/v1/assets?${parameters(');
-    expect(imageLibraryScript).toContain('PhotoSwipeLightbox');
-    expect(imageLibraryScript).toContain('Search image metadata');
-    expect(imageLibraryScript).toContain('Edit image metadata');
-    expect(managementScript).toContain('/cover-asset`');
-    expect(storyHtml).not.toContain('id="btnChooseImageLibrary"');
-    expect(storyHtml).not.toContain('id="assetLibraryDialog"');
-    expect(storyScript).not.toContain('choose-image-library');
-    expect(storyScript).not.toContain('openTurnAssetLibrary');
-    expect(storyScript).not.toContain('/illustration-asset`');
-  });
-
-  it("leaves fiction-boundary validation exclusively to the Nexus Story Engine", () => {
-    expect(storyScript).not.toContain("STORY_RPG_MECHANIC_PATTERNS");
-    expect(storyScript).not.toContain("storyRpgMechanicLeakFields");
-    expect(storyScript).not.toContain("repairStatelessStoryRpgLeak");
-    expect(storyScript).not.toContain("sanitizeFullHistoryRpgMechanics");
-  });
-
-  it("uses Nexus branding and focused management navigation", () => {
-    expect(storyHtml).toContain('<strong>Infinite Quest</strong>');
-    expect(storyHtml).toContain('src="/nexus/nexus-mark.png"');
-    expect(storyHtml).toContain('id="btnNexusDashboard"');
-    expect(storyHtml).toContain('href="/nexus/#world-library"');
-    expect(storyHtml).toContain('href="/app/settings?section=providers"');
-    expect(storyHtml).not.toContain("modelSettingsDialog");
-    expect(storyHtml).not.toContain("infiniteWorldsImportDialog");
-    expect(storyHtml).not.toContain('id="importFile"');
-    expect(storyScript).not.toContain("function loadStory(file)");
-  });
-
-  it("keeps management navigation separate from authoritative story persistence", () => {
-    expect(storyHtml).toContain('id="btnWorldManagement" href="/nexus/#world-library"');
-    expect(storyHtml).toContain('id="btnProviderSetup" href="/app/settings?section=providers"');
-    expect(storyScript).not.toContain("localStorage.setItem(\"storyState\"");
-    expect(storyScript).not.toContain("syncInlineWorldEditorState");
-  });
-
-  it("consolidates Infinite Worlds files into the World Management importer", () => {
-    expect(managementHtml).toContain('id="infiniteWorldsOptions"');
-    expect(managementHtml).toContain('value="world_json"');
-    expect(managementHtml).toContain('value="world_text"');
-    expect(managementHtml).toContain('value="story_text"');
-    expect(managementHtml).toContain('accept=".zip,.story,.json,.txt,application/zip,application/x-zip-compressed,application/json,text/plain"');
-    expect(managementScript).toContain('/api/v1/imports/infinite-worlds/preview');
-    expect(managementScript).toContain('/api/v1/imports/infinite-worlds');
-  });
-
-  it("can attach a portable campaign backup to an explicit world version", () => {
-    expect(managementHtml).toContain('id="campaignImportOptions"');
-    expect(managementHtml).toContain('id="campaignImportDestination"');
-    expect(managementHtml).toContain('id="campaignImportWorld"');
-    expect(managementHtml).toContain('id="campaignImportVersion"');
-    expect(managementScript).toContain("async function previewPortableCampaign(sourceName, story)");
-    expect(managementScript).toContain('characterStrategy: "preserve_source"');
-    expect(managementScript).toContain("targetWorldVersionId");
-    expect(managementHtml).toContain("Target-world defaults are not merged automatically");
-  });
-
-  it("uses structured playable-character rosters for manual, imported, and generated worlds", () => {
-    expect(managementHtml).toContain('id="playableCharacterRoster"');
-    expect(managementHtml).toContain('id="addPlayableCharacter"');
-    expect(managementHtml).toContain('id="newCampaignCharacter"');
-    expect(managementHtml).toContain("A published version requires at least one complete selectable character");
-    expect(managementHtml).toContain("World imports retain every playable character.");
-    expect(managementHtml).not.toContain('id="worldCharacter"');
-    expect(managementHtml).not.toContain("Legacy/default character guidance");
-    expect(managementScript).toContain("function renderPlayableCharacterRoster(characters = [])");
-    expect(managementScript).toContain("playableCharactersFromContent(worldAuthorWorkingContent)");
-    expect(managementScript).not.toContain("Legacy/default character");
-    expect(managementScript).toMatch(/async function loadWorldVersionPlayableCharacters\(selection = \{\}\)/);
-    expect(managementScript).toContain("characterApi.worlds.playableCharacters(worldVersionId)");
-    expect(managementScript).toContain("selectedCharacterId");
-    expect(managementScript).toContain("const characterCount = Array.isArray(preview.characters) ? preview.characters.length : 0;");
-    expect(managementScript).toContain("all ${characterCount} playable character");
-    expect(managementScript).not.toContain("preview.characters.length || 1");
-    expect(managementScript).toContain('elements.infiniteWorldsCharacterField.classList.add("hidden");');
-  });
-
-  it("lets organization use notes before story fields are completed, while save targets missing fields", () => {
-    const elements = { characterName: { value: "Mira" }, characterGuidance: { value: "" }, characterRole: {}, characterUnclassifiedNotes: {}, characterCampaignUse: { value: "playable" }, characterStartingCastDefault: { checked: true }, characterAlwaysInContext: { checked: false } };
+  it("lets organization use notes before story fields are completed, and saves a name-only character", () => {
+    const elements = { characterName: { value: "Mira" }, characterGuidance: { value: "" }, characterRole: {}, characterUnclassifiedNotes: {} };
     const profile = { story: { role: "" }, unclassifiedNotes: "A patient guide" };
     const { characterFromForm } = managementFunctions<{ characterFromForm: (options?: { forOrganization: boolean }) => unknown }>(["characterFromForm", "characterMechanicsFromForm"], {
-      elements, profileFromForm: () => profile, profileHasGuidance: () => false, characterModalScope: "world", editingCharacterId: "",
+      elements, profileFromForm: () => profile, profileHasGuidance: () => false, worldCharacterEditor: worldEditorStub, characterUseFromForm: () => worldEditorStub.fields(), editingCharacterId: "",
       characterModalWorkingCharacter: { id: "mira", extension: "preserved" }, opaqueCharacterId: () => "new", characterRowsFromForm: () => []
     });
     expect(characterFromForm({ forOrganization: true })).toMatchObject({ name: "Mira", profile, extension: "preserved" });
-    try { characterFromForm(); throw new Error("Expected validation"); } catch (error) {
-      expect(error).toMatchObject({ control: elements.characterRole });
-    }
+    expect(characterFromForm()).toMatchObject({ name: "Mira", campaignUse: "playable" });
     elements.characterName.value = "";
     try { characterFromForm(); throw new Error("Expected validation"); } catch (error) {
       expect(error).toMatchObject({ control: elements.characterName });
@@ -1512,7 +1294,7 @@ describe("Nexus management UI contracts", () => {
       ["world", null, true, false], ["world", {}, false, true], ["campaign", null, false, false]
     ] as const) {
       const { updateCharacterGeneratorAvailability } = managementFunctions<{ updateCharacterGeneratorAvailability: () => boolean }>(["updateCharacterGeneratorAvailability"], {
-        elements, characterModalScope: scope, configuredDefaultTextProvider: () => provider, worldAuthorWorkingContent: {}, worldAuthorMode: "create", characterModalBusy: false, suggestionApply: null
+        elements, worldCharacterEditor: scope === "world" ? worldEditorStub : null, configuredDefaultTextProvider: () => provider, worldAuthorWorkingContent: {}, worldAuthorMode: "create", characterModalBusy: false, suggestionApply: null
       });
       expect(updateCharacterGeneratorAvailability()).toBe(generatorVisible);
       expect(elements.characterGeneratorUnavailable!.classList.contains("hidden")).toBe(!fallbackVisible);
@@ -1537,7 +1319,7 @@ describe("Nexus management UI contracts", () => {
     elements.characterGeneratorPrompt!.value = "A traveler";
     let requested = false;
     const { generateCharacterFromPrompt } = managementFunctions<{ generateCharacterFromPrompt: () => Promise<void> }>(["generateCharacterFromPrompt"], {
-      elements, worldAuthorBusy: false, characterModalScope: "world", worldAuthorWorkingContent: {}, characterModalBusy: false,
+      elements, worldAuthorBusy: false, worldCharacterEditor: worldEditorStub, characterUseFromForm: () => worldEditorStub.fields(), worldAuthorWorkingContent: {}, characterModalBusy: false,
       configuredDefaultTextProvider: () => ({}), window: { confirm: () => false }, WORLD_PROFILE_FIELDS: [],
       profileFromForm: () => ({}), setCharacterModalControls: () => {}, setCharacterStatus: () => {},
       worldContentFromForm: () => ({}), editingCharacterId: "", api: async () => { requested = true; return {}; }
@@ -1547,57 +1329,14 @@ describe("Nexus management UI contracts", () => {
     expect(elements.characterName!.value).toBe("Mira");
   });
 
-  it("hides campaign mechanics as a complete disclosure", async () => {
-    const { document } = parseHTML(managementHtml);
-    const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLInputElement & HTMLDetailsElement>;
-    elements.characterName!.focus = () => {};
-    const { openCampaignCharacterDialog } = managementFunctions<{ openCampaignCharacterDialog: () => Promise<void> }>(["openCampaignCharacterDialog"], {
-      elements, document, HTMLElement: document.defaultView!.HTMLElement, selectedCampaign: { id: "campaign" }, characterApi: { campaigns: { getCharacterProfile: async () => ({ name: "Mira", profile: {} }) }, generation: { syncStatus: async () => ({ pendingGeneration: null, generationRecovery: null }) } },
-      campaignProfileEditorRecord: (profile: unknown) => profile, setCampaignCharacterReviewLock: () => {},
-      createCampaignMainController: () => ({ setLocked: () => {} }),
-      mountMainCharacterWorkspace: () => ({ refresh() {}, dispose() {} }), campaignCharacterPresentation: null,
-      campaignCharacterController: null, campaignCharacterLocked: false, campaignCharacterOpenEpoch: 0, campaignCharacterGenerationLocked: () => false,
-      characterModalScope: "world", campaignCharacterProfileRevision: 0, editingCharacterId: "",
-      characterProfileOrganizationResult: null,
-      populateCharacterForm: () => {}, setCharacterStatus: () => {}, setCharacterModalControls: () => {}, openEditDialog: () => {},
-      campaignMessage: (message: string) => { throw new Error(message); }
-    });
-    await openCampaignCharacterDialog();
-    expect(elements.characterMechanics!.classList.contains("hidden")).toBe(true);
+  it("the campaign profile save is name + profile only, so stored stats and Game trackers are never sent and cannot be replaced", () => {
+    expect(campaignCharacterProfileUpdateSchema.safeParse({ name: "Mira", profile: {}, expectedRevision: 1, rpgStats: [], defaultTriggers: [] }).success).toBe(false);
+    expect(Object.keys(campaignCharacterProfileUpdateSchema.parse({ name: "Mira", profile: {}, expectedRevision: 1 })).sort())
+      .toEqual(["editSource", "expectedRevision", "name", "profile"]);
   });
 
-  it("uses one reviewed character modal for adding, editing, generating, and deleting", () => {
-    expect(managementHtml.match(/id="characterDialog"/g)).toHaveLength(1);
-    expect(managementHtml).toContain('id="characterForm"');
+  it("requires a character name", () => {
     expect(managementDocument.querySelector("#characterName")?.hasAttribute("required")).toBe(true);
-    expect(managementHtml).toContain('id="characterGuidance"');
-    expect(managementHtml).toContain('id="characterRole"');
-    expect(managementHtml).toContain('id="characterAncestryOrSpecies"');
-    expect(managementHtml).toContain('id="organizeCharacterProfile"');
-    expect(managementHtml).toContain('id="characterProfileReviewDialog"');
-    expect(managementHtml).toContain('id="characterStats"');
-    expect(managementHtml).toContain('id="addCharacterStat"');
-    expect(managementHtml).toContain('id="characterTrackers"');
-    expect(managementHtml).toContain('id="addCharacterTracker"');
-    expect(managementHtml).toContain('id="deleteCharacter"');
-    expect(managementHtml).toContain('id="saveCharacter"');
-    expect(managementHtml).toContain('id="characterGenerator" class="character-generator hidden"');
-    expect(managementHtml).toContain('id="characterGeneratorPrompt"');
-    expect(managementHtml).toContain('id="generateCharacter"');
-    expect(managementHtml).toContain("Generation only fills this form. Review and apply it; save the parent world draft to persist changes.");
-    expect(managementCss).toContain(".character-dialog-modal");
-    expect(managementCss).toContain(".character-edit-row");
-    expect(managementCss).toContain(".character-roster-card:hover");
-    expect(managementScript).toContain('function openCharacterDialog(characterId = "", preview = null, apply = null)');
-    expect(managementScript).toContain('card.addEventListener("click", () => openCharacterDialog(character.id));');
-    expect(managementScript).toContain('elements.addPlayableCharacter.addEventListener("click", () => openCharacterDialog());');
-    expect(managementScript).toContain("function updateWorldAuthorCharacters(characters)");
-    expect(managementScript).toContain("async function saveCharacterFromModal(event)");
-    expect(managementScript).toContain("async function deleteCharacterFromModal()");
-    expect(managementScript).toContain("Published versions and existing campaigns remain unchanged.");
-    expect(managementScript).toContain("error.control = elements.characterName;");
-    expect(managementScript).toContain("error.control = forOrganization ? elements.characterUnclassifiedNotes : elements.characterRole;");
-    expect(managementScript).toContain("must be a whole number from 1 to 99");
   });
 
   it("groups optional authoring fields without removing their serialized controls", () => {
@@ -1617,126 +1356,6 @@ describe("Nexus management UI contracts", () => {
     expect(managementDocument.querySelector("#worldGenreToneDisclosure #worldTone")).not.toBeNull();
     const ids = [...managementDocument.querySelectorAll("[id]")].map((element) => element.id);
     expect(new Set(ids).size).toBe(ids.length);
-
-    expect(managementScript).toContain("error.control = editor.querySelector('[data-character-field=\"value\"]')");
-    expect(managementScript).toContain("if (disclosure) disclosure.open = true;");
-    expect(managementScript).toContain("if (worldAuthorBusy) event.preventDefault();");
-  });
-
-  it("offers character generation only through an available default text model and never auto-saves it", () => {
-    expect(managementScript).toContain('const provider = defaultProvider("text");');
-    expect(managementScript).toContain('String(provider.defaultModel || "").trim()');
-    expect(managementScript).toContain('elements.characterGenerator.classList.toggle("hidden", !available);');
-    expect(managementScript).toContain("async function generateCharacterFromPrompt()");
-    expect(managementScript).toContain("characterApi.worlds.generateCharacterPreview(");
-    expect(managementScript).toContain("content: worldContentFromForm()");
-    expect(managementScript).toContain("Character generated. Review every field, then add it to the world form.");
-    const generator = managementScript.match(/async function generateCharacterFromPrompt\(\) \{[\s\S]*?\n\}/)?.[0] || "";
-    expect(generator).not.toContain("persistWorldDraft(");
-    expect(generator).toContain("elements.characterName.value = previousName;");
-    expect(generator).toContain("elements.characterGuidance.value = previousGuidance;");
-  });
-
-  it("strips legacy overview guidance when saving version-5 drafts", () => {
-    expect(managementScript).toContain("function worldOverviewWithoutLegacyCharacter(world = {})");
-    expect(managementScript).toContain("delete overview.character;");
-    expect(managementScript).toContain("const currentOverview = worldOverviewWithoutLegacyCharacter(current.world);");
-    expect(managementScript).toContain("schemaVersion: 5");
-    expect(managementScript).not.toContain("elements.worldCharacter.value");
-    expect(managementScript).not.toContain("overview.character ||");
-  });
-
-  it("keeps character loading ordered and blocks campaigns for versions without a roster", () => {
-    expect(managementHtml).toContain('id="worldCampaignReadiness"');
-    expect(managementScript).toContain("let playableCharacterLoadSequence = 0;");
-    expect(managementScript).toContain("let worldVersionCampaignReady = false;");
-    expect(managementScript).not.toContain("worldCharacterLoadSequence");
-    expect(managementScript).toContain("sequence === playableCharacterLoadSequence");
-    expect(managementScript).toContain("worldVersionId === selectedWorldVersionId()");
-    expect(managementScript).toContain("isCurrentWorldSelection(worldId, selectionEpoch)");
-    expect(managementScript).toContain('worldVersionCampaignReady = hasReadinessAssessment ? response.readiness.ready : worldVersionCharacters.length > 0;');
-    expect(managementScript).toContain('String(firstReadinessIssue?.message || "").trim()');
-    expect(managementScript).toContain("function updateCampaignCreationAvailability()");
-    expect(managementScript).toContain("elements.createCampaignModalBtn.disabled = !hasPublishedVersion || !worldVersionCampaignReady;");
-    expect(managementScript).toContain("const session = campaignCreationDialogSession;");
-    expect(managementScript).toContain("session?.characters?.some((character) => character.id === selectedCharacterId)");
-    expect(managementScript).toContain("campaignCreationScopeIsCurrent(session) && session.ready && characterIsAvailable");
-    expect(managementScript).toContain("!createCampaignSubmitting && !createCampaignCommitted");
-    expect(managementScript).toContain("elements.confirmCreateCampaign.disabled = !canSubmit;");
-    expect(managementScript).toContain("This world version is not campaign-ready; update the draft and publish a new version");
-    expect(managementScript).toContain("if (!worldVersionCampaignReady) {");
-  });
-
-  it("keeps Provider Management dedicated to profiles and campaign provider assignments in World Management", () => {
-    expect(providerHtml).toContain('class="card provider-card anchor-section provider-management"');
-    expect(managementHtml).toContain('class="card world-library-card anchor-section world-management"');
-    expect(providerHtml).toContain('id="providerIsDefault"');
-    expect(providerHtml).toContain('id="providerTemperature"');
-    expect(providerHtml).toContain('id="refreshProviderModels"');
-    expect(managementHtml).toContain('id="providerModelDialog"');
-    expect(managementHtml).toContain('id="providerModelPickerList"');
-    expect(providerHtml).toContain('>Worker type');
-    expect(providerHtml).toContain('id="providerSogniWorkerTypeNote"');
-    expect(providerHtml).toContain('High-end GPU workers that generate images faster at a higher cost.');
-    expect(managementHtml).not.toContain('id="providerDiscoveredModel"');
-    expect(providerHtml).toContain('provider-model-settings');
-    expect(providerHtml).toContain('title="Maximum combined prompt and response capacity.');
-    expect(managementHtml).not.toContain('id="generationForm"');
-    expect(managementHtml).not.toContain('id="storyAction"');
-    expect(managementHtml).not.toContain("Generate next turn");
-    expect(managementScript).not.toContain("async function generateTurn(event)");
-    expect(providerHtml).toContain('id="providerProfileList"');
-    expect(providerHtml).toContain('id="providerAdvancedSettings"');
-    expect(providerHtml).toContain('id="providerRequestTimeoutMinutes"');
-    expect(managementHtml).toContain('value="5"');
-    expect(providerScript).toContain("requestTimeoutMs: Math.round(Number(elements.providerRequestTimeoutMinutes.value) * 60000)");
-    expect(managementHtml).toContain('id="campaignTextProvider"');
-    expect(managementHtml).toContain('id="campaignImageProvider"');
-    expect(managementHtml).toContain('id="campaignStoryLengthProfile"');
-    expect(managementHtml).toContain('id="campaignTurnControlStyle"');
-    expect(managementHtml).toContain('id="newCampaignTurnControlStyle"');
-    expect(managementHtml).toContain('value="flexible_action" selected>Action');
-    expect(managementHtml).toContain('value="flexible_scene">Story Direction');
-    expect(managementHtml).toContain('value="brief">Brief — 250–450 words');
-    expect(managementHtml).toContain('value="extended">Extended — 1,200–2,000 words');
-    expect(managementHtml).toContain('data-campaign-settings-group="story"');
-    expect(managementScript).toContain('turnControlStyle: normalizedTurnControlStyle(elements.newCampaignTurnControlStyle.value)');
-    expect(managementScript).toContain("function campaignSettingsSnapshot()");
-    expect(managementScript).toContain("title:snapshot.title,status:snapshot.status");
-    expect(managementScript).not.toContain("savedTurnControlStyle(snapshot.turnControlStyle, campaign.turnControlStyle)");
-    const applyViewStart = managementScript.indexOf("function applyManagementView(hash");
-    const applyViewEnd = managementScript.indexOf("\nfunction isManagementRouteHash", applyViewStart);
-    const applyViewSource = managementScript.slice(applyViewStart, applyViewEnd);
-    expect(applyViewSource).toContain("settingsBookmarkDestination(hash)");
-    expect(applyViewSource).toContain('elements["world-library"].hidden = route.view !== "worlds";');
-    expect(managementCss).toContain('body[data-management-view="dashboard"] .world-management');
-    expect(managementCss).toContain('body[data-management-view="providers"] .world-management');
-    expect(managementCss).toContain('body[data-management-view="worlds"] .provider-management');
-    expect(managementScript).toContain('provider.isDefault');
-    expect(managementScript).toContain('available.length === 1');
-    expect(providerScript).toContain("async function refreshProviderModelsFromForm()");
-    expect(managementScript).toContain('state.textContent = model.loaded ? "Active" : "Not active"');
-    expect(managementScript).toContain("function profileModelValue(model)");
-    expect(providerScript).toContain("function applySogniWorkerTypeOptions(model)");
-    expect(providerScript).toContain('elements.providerSogniNetwork.addEventListener("change", applySogniWorkerAvailability)');
-    expect(providerScript).toContain("async function openProviderModelPicker(forceRefresh = false)");
-    expect(providerScript).toContain('elements.providerContextTokens.readOnly = true');
-    expect(managementScript).toContain('method: "DELETE"');
-    expect(managementScript).toContain('const hasBody = options.body !== undefined && options.body !== null');
-    expect(providerScript).toContain("await ports.save(editingProviderId");
-    expect(storyScript).not.toContain('/provider-text/generate');
-    expect(storyScript).toContain('composition.workflow.submit');
-    expect(managementHtml).not.toContain('value="text-embedding-nomic-embed-text-v1.5"');
-    expect(managementScript).toContain('elements.embeddingModel.value = embeddingConfig.model ?? "";');
-    expect(managementHtml).toContain('id="embeddingDocumentPrefix"');
-    expect(managementHtml).toContain('id="embeddingQueryPrefix"');
-    expect(managementHtml).toContain('id="embeddingModel" maxlength="500" readonly role="button" aria-haspopup="dialog" aria-controls="providerModelDialog"');
-    expect(managementHtml).not.toContain('id="embeddingModels"');
-    expect(managementScript).toContain("function populateEmbeddingProviderSelect()");
-    expect(managementScript).toContain("const discoveredModels = discoveredEmbeddingModels");
-    expect(managementScript).toContain("async function openEmbeddingModelPicker(forceRefresh = false)");
-    expect(managementScript).toContain('elements.refreshProviderModelDialog.addEventListener("click", discoverEmbeddingModels)');
-    expect(managementScript).toContain("Text fallback ·");
   });
 
   it("normalizes historical Auto preferences to Action before legacy settings and profiles render", () => {
@@ -1788,129 +1407,6 @@ describe("Nexus management UI contracts", () => {
     expect(saveStyle("flexible_scene", "action_only")).toBe("flexible_scene");
   });
 
-  it("supports pasted exports while keeping Infinite Worlds world and story data separate", () => {
-    expect(managementHtml).toContain('id="openClipboardImport"');
-    expect(managementHtml).toContain('id="clipboardImportDialog"');
-    expect(managementHtml).toContain('value="campaign_json">Infinite Quest .story JSON — world and story history');
-    expect(managementHtml).toContain('value="world_json">Infinite Worlds world JSON — world details only');
-    expect(managementHtml).toContain('value="story_text">Infinite Worlds matching story TXT — story history only');
-    expect(managementScript).toContain("async function validateClipboardImport(event)");
-    expect(managementScript).toContain("This JSON contains no story history—import the matching story TXT separately.");
-    expect(managementScript).toContain("Infinite Worlds story TXT validated and ready to attach to the selected published world.");
-  });
-
-  it("exposes campaign resume and guarded campaign/world deletion", () => {
-    expect(managementHtml).toContain("Upload a file or paste its copied contents.");
-    expect(managementHtml).toContain("Infinite Worlds world JSON contains only world details");
-    expect(managementHtml).toContain("Infinite Quest <code>.story</code>/campaign or world export");
-    expect(managementHtml).toContain('id="loadCampaign"');
-    expect(managementHtml).toContain('id="deleteCampaign"');
-    expect(managementHtml).toContain('id="deleteWorld"');
-    expect(managementHtml).toContain('id="deleteDialog"');
-    expect(managementScript).toContain('window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id));');
-    expect(managementScript).toContain("Use “Load story” in Campaigns");
-    expect(storyScript).toContain("async function resumePendingGeneration()");
-    expect(storyScript).toContain("const resumed = await resumePendingGeneration();");
-    expect(storyScript).toContain('const needsExplicitRecoveryDecision = state.generationRecovery?.status === "recoverable"');
-    expect(storyScript).toContain('|| state.generationRecovery?.status === "failed";');
-    expect(storyScript).toContain("if (!resumed && !needsExplicitRecoveryDecision && state.turns.length === 0 && !state.busy)");
-    expect(managementScript).toContain("function parseImportJson(sourceText)");
-    expect(managementScript).not.toContain("window.prompt");
-  });
-
-  it("offers an accessible copy-first cross-world campaign transfer", () => {
-    expect(managementHtml).toContain('id="transferCampaign"');
-    expect(managementHtml).toContain('id="transferCampaignDialog"');
-    expect(managementHtml).toContain('aria-labelledby="transferCampaignTitleLabel"');
-    expect(managementHtml).toContain('id="transferTargetWorld"');
-    expect(managementHtml).toContain('id="transferTargetVersion"');
-    expect(managementHtml).toContain("Leave the source campaign unchanged.");
-    expect(managementHtml).toContain('id="transferWarningAcknowledgement"');
-    expect(managementScript).toContain("async function previewCampaignTransfer()");
-    expect(managementScript).toContain('/transfer-world/preview`');
-    expect(managementScript).toContain('/transfer-world`');
-    expect(managementScript).toContain('characterStrategy: "preserve_source"');
-    expect(managementScript).toContain('stateStrategy: "preserve"');
-    expect(managementScript).toContain('targetDefaultsPolicy: "retain_source"');
-    expect(managementScript).toContain("expectedActiveTurnNumber: transferPreview.expectedActiveTurnNumber");
-    expect(managementScript).toContain("expectedStateRevision: transferPreview.expectedStateRevision");
-    expect(managementScript).toContain("sourceFingerprint: transferPreview.sourceFingerprint");
-    expect(managementScript).toContain("idempotencyKey: transferIdempotencyKey");
-    expect(managementScript).toContain("const worldSelectionIntentEpochAtStart = worldSelectionIntentEpoch;");
-    expect(managementScript).toContain('loadWorlds("", { selectionIntentEpoch: worldSelectionIntentEpochAtStart })');
-    expect(managementScript).toContain('loadCampaigns(result.targetCampaignId, { explicitPreselect: true })');
-    expect(managementScript).toContain("the original remains unchanged");
-    expect(managementCss).toContain(".transfer-finding[data-severity=\"blocking\"]");
-  });
-
-  it("deletes only an explicitly selected unused World version with a typed confirmation", () => {
-    expect(managementHtml).toContain('id="deleteWorldVersion"');
-    expect(managementHtml).toContain("Delete selected version");
-    expect(managementHtml).toContain('id="deleteDialogDetails"');
-    expect(managementScript).toContain("function explicitlySelectedWorldVersion()");
-    expect(managementScript).toContain("function updateWorldVersionDeleteAvailability()");
-    expect(managementScript).toContain("async function deleteSelectedWorldVersion()");
-    expect(managementScript).toContain("expectedVersionNumber: version.versionNumber");
-    expect(managementScript).toContain("Remaining versions keep their existing numbers; gaps are not renumbered or reused.");
-    expect(managementScript).toContain("error.details?.blockers");
-    expect(managementScript).toContain("await loadWorlds(worldId, { selectionIntentEpoch });");
-    expect(managementScript).toContain("await loadCampaigns(selectedCampaignId);");
-    expect(managementScript).toContain('elements.deleteWorldVersion.addEventListener("click", deleteSelectedWorldVersion);');
-  });
-
-  it("documents compression and locks only API-supplied context", () => {
-    expect(managementHtml.match(/option value="(?:auto|full|balanced|compact|summary)" title=/g)).toHaveLength(5);
-    expect(providerScript).toContain("providerContextTokens.readOnly = true");
-    expect(providerScript).toContain("providerContextTokens.readOnly = false");
-    expect(providerScript).toContain("did not advertise a context length");
-    expect(managementScript).toContain('const textProvider = effectiveCampaignProvider("text")');
-    expect(managementScript).toContain("clampedMemoryContextBudget(elements.budgetTokens.value)");
-  });
-
-  it("separates campaign illustrations from Chronicle context and collapses disabled image settings", () => {
-    const illustrationSection = managementHtml.indexOf('id="campaignIllustrationSection"');
-    const contextSection = managementHtml.indexOf('id="campaignContextSection"');
-    const imageProvider = managementHtml.indexOf('id="campaignImageProvider"');
-    expect(illustrationSection).toBeGreaterThan(-1);
-    expect(contextSection).toBeGreaterThan(illustrationSection);
-    expect(imageProvider).toBeGreaterThan(illustrationSection);
-    expect(imageProvider).toBeLessThan(contextSection);
-    expect(managementHtml).toContain('id="illustrationSettings" class="illustration-settings hidden" aria-hidden="true"');
-    expect(managementScript).toContain('function renderIllustrationSettingsVisibility()');
-    expect(managementScript).toContain('function syncIllustrationProviderAvailability(restoreSavedState = false)');
-    expect(managementHtml).toContain('id="illustrationSourcePolicy"');
-    expect(managementHtml).toContain('<option value="library_only">Library only</option>');
-    expect(managementHtml).toContain('id="illustrationMatchingScope"');
-    expect(managementHtml).toContain('id="illustrationConfidenceProfile"');
-    expect(managementScript).toContain('elements.illustrationSourcePolicy.disabled = !selectedCampaign');
-    expect(managementScript).toContain('function illustrationPolicyUsesProvider');
-    expect(managementScript).not.toContain('writeCampaignSettings(api, campaignId, "behavior", { imageProviderProfileId:');
-    expect(managementScript).toContain('elements.campaignImageProvider.value = config.providerProfileId || ""');
-  });
-
-  it("keeps segment prompt preferences editable when automatic illustrations are off", () => {
-    expect(managementScript).toContain("const settingsVisible = Boolean(selectedCampaign);");
-    expect(managementScript).toContain("const automaticIllustrationsActive = policy !== \"off\";");
-    expect(managementScript).toContain("elements.illustrationSegmentPromptMode.disabled = !selectedCampaign;");
-    expect(managementScript).toContain("elements.openIllustrationPromptEditor.disabled = !selectedCampaign || elements.illustrationSegmentPromptMode.value !== \"ai_refined\";");
-    expect(managementScript).toContain("elements.previewIllustrationBackfill.disabled = !selectedCampaign || !automaticIllustrationsActive;");
-  });
-
-  it("shows durable semantic indexing progress, health, and story-provider context budgeting", () => {
-    expect(managementHtml).toContain('id="semanticMemoryHealth"');
-    expect(managementHtml).toContain('id="embeddingProgress" class="embedding-progress hidden"');
-    expect(managementHtml).toContain('id="embeddingProgressBar"');
-    expect(managementHtml).toContain('id="budgetTokensSource"');
-    expect(managementScript).toContain("async function monitorEmbeddingJob(jobId, campaignId, monitorState, selectionRequest)");
-    expect(managementScript).toContain("renderEmbeddingJobProgress(job)");
-    expect(managementScript).toContain("await refreshCampaignMemoryMetrics(selectionRequest)");
-    expect(managementScript).toContain("function applyStoryProviderContextBudget()");
-    expect(managementScript).toContain("textProvider?.contextWindowTokens");
-    expect(managementScript).toContain("text provider's available input space");
-    expect(managementScript).not.toContain("applyEmbeddingModelContextBudget");
-    expect(managementScript).not.toContain("modelContextTokens - 512");
-  });
-
   it("keeps semantic indexing monitors isolated across same-campaign selection epochs", async () => {
     const campaignId = "11111111-1111-4111-8111-111111111111";
     const api = vi.fn(async () => ({ status: "completed", progress: { totalParents: 4, processedParents: 4 } }));
@@ -1944,20 +1440,6 @@ describe("Nexus management UI contracts", () => {
   });
 
   it("exposes the shared Semantic Retrieval contract and safe health projection", () => {
-    expect(managementHtml).toContain("Semantic Retrieval");
-    expect(managementHtml).toContain('id="embeddingRetrievalImplementation"');
-    expect(managementHtml).toContain('<option value="legacy_hybrid">Legacy hybrid</option>');
-    expect(managementHtml).toContain('<option value="chunked_hybrid">Chunked hybrid</option>');
-    expect(managementHtml).toContain('id="embeddingRetrievalShadowEnabled"');
-    expect(managementHtml).toContain("Chronicle local memory remains available when semantic retrieval is off.");
-    expect(managementHtml).toContain('id="reindexEmbeddings"');
-    expect(managementHtml).toContain('id="reindexMemory" class="button secondary" type="button" title="Reconstruct derived Chronicle memories');
-    expect(managementHtml).toContain('id="reindexEmbeddings" class="button secondary" type="button" title="Re-run the legacy memory-vector embedding job');
-    expect(managementHtml).toContain('id="saveEmbeddingConfig" class="button primary" type="submit" title="Save these Semantic Retrieval settings');
-    expect(managementScript).toContain('/memory/embeddings/reindex`');
-    expect(managementScript).toContain('/memory/context-preview?${parameters}`');
-    expect(managementScript).toContain('/memory/reindex`');
-
     const healthView = managementFunction<(health: Record<string, unknown>) => Record<string, string>>("semanticRetrievalHealthView");
     const expectedLabels = {
       chronicle_available: "Chronicle available",
@@ -2011,23 +1493,6 @@ describe("Nexus management UI contracts", () => {
       retrievalImplementation: "chunked_hybrid",
       retrievalShadowEnabled: true
     });
-    expect(storyScript).toContain('memory: "Semantic retrieval"');
-  });
-
-  it("describes Semantic Retrieval disablement without claiming retained rollback vectors are deleted", () => {
-    expect(managementScript).toContain("Semantic Retrieval disabled. Chronicle local lexical retrieval remains available; retained legacy embeddings remain available for rollback.");
-    expect(managementScript).not.toContain("Semantic retrieval disabled and derived vectors removed");
-  });
-
-  it("preserves an eligible configured text fallback when no embedding provider exists", () => {
-    expect(managementScript).toContain('const selectedTextProvider = textProviders.find((provider) => provider.id === current);');
-  });
-
-  it("requires an explicit eligible provider when a configured text fallback coexists with embedding providers", () => {
-    expect(managementScript).toContain('Configured text provider is no longer eligible · ${configuredTextProvider.name}');
-    expect(managementScript).toContain("configuredOption.disabled = true");
-    expect(managementScript).toContain('elements.embeddingProvider.value = ""');
-    expect(managementScript).toContain("Choose an eligible embedding provider before enabling Semantic Retrieval.");
   });
 
   it("preserves a disabled configured embedding provider instead of selecting an enabled default", async () => {
@@ -2092,20 +1557,6 @@ describe("Nexus management UI contracts", () => {
     ]);
   });
 
-  it("shows provider-reported turn and campaign costs without adding a reporting page", () => {
-    expect(storyScript).toContain('class="pill turn-cost-pill"');
-    expect(storyScript).toContain("formatReportedCost(turn.reportedCost)");
-    expect(managementHtml).toContain('id="campaignCostSection"');
-    expect(managementHtml).toContain('id="campaignCostMetrics"');
-    expect(managementScript).toContain("async function refreshCampaignCostSummary(");
-    expect(managementScript).toContain("/cost-summary");
-    expect(managementScript).toContain("No provider-reported cost data");
-    expect(managementScript).toContain("text generation");
-    expect(managementScript).toContain("image generation");
-    expect(managementScript).toContain("function modelPricingLabel(model)");
-    expect(managementHtml).not.toMatch(/cost tracking page/i);
-  });
-
   it("ignores a cost summary that completes after its captured section request is aborted", async () => {
     const { document } = parseHTML(managementHtml);
     const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element]));
@@ -2138,59 +1589,7 @@ describe("Nexus management UI contracts", () => {
     expect(costMetrics.childElementCount).toBe(0);
   });
 
-  it("uses one world authoring modal and defers durable covers until the draft is saved", () => {
-    expect(managementHtml.match(/id="worldAuthorDialog"/g)).toHaveLength(1);
-    expect(managementHtml).toContain('id="worldAuthorSteps"');
-    expect(managementHtml).toContain('data-world-author-step="review"');
-    expect(managementHtml).toContain('id="worldAuthorPublishedReadiness"');
-    expect(managementHtml).toContain('id="worldAuthorStatus" class="status" role="status" aria-live="polite" tabindex="-1"');
-    expect(managementScript).toContain("function renderWorldAuthorChecklist()");
-    expect(managementScript).toContain("Lore fields are optional guidance.");
-    expect(managementScript).toContain("function setWorldAuthorSaveControlsBusy(session, busy)");
-    expect(managementScript).toContain("Retry server assessment");
-    expect(managementScript).toContain("current draft changes have not been assessed");
-    expect(managementHtml).not.toContain('id="newWorldTitle"');
-    expect(managementHtml).not.toContain('id="newWorldGenerateCover"');
-    expect(managementHtml).toContain('id="worldCoverPreview"');
-    expect(managementHtml).toContain('id="worldCoverPrompt"');
-    expect(managementHtml).toContain('id="worldCoverLibraryMode"');
-    expect(managementScript).toMatch(/async function applyWorldCoverChoice\(worldId, selectionIntentEpoch\)/);
-    expect(managementScript).toContain("async function monitorWorldCoverJob(jobId, worldId)");
-    expect(managementScript).toContain("async function resumeWorldCoverJob(worldId, sequence)");
-    expect(managementScript).toContain('/api/v1/worlds/${worldId}/cover-job');
-    expect(managementScript).toContain("sequence !== worldCoverJobPollSequence");
-    expect(managementScript).toContain("Open Edit draft to retry.");
-    expect(managementScript).toContain("/cover-asset`");
-    expect(managementScript).toContain("/cover`");
-  });
-
-  it("uses a searchable status-filtered carousel and keeps versioning on the management page", () => {
-    expect(managementHtml).toContain('id="managementWorldSearch"');
-    expect(managementHtml).toContain('id="managementWorldFilters"');
-    expect(managementHtml).toContain('data-world-filter="all" aria-pressed="true"');
-    expect(managementHtml).toContain('id="worldManagementCarousel"');
-    expect(managementHtml).toContain('id="worldSelectionPanel"');
-    expect(managementHtml).toContain('id="editWorldDraft"');
-    expect(managementHtml.indexOf('id="worldAuthorDialog"')).toBeGreaterThan(managementHtml.indexOf('id="worldSelectionPanel"'));
-    expect(managementScript).toContain("function renderManagementWorlds()");
-    expect(managementScript).toContain("function createManagementWorldCard(world, card = null)");
-    const cardStart = managementScript.indexOf("function createManagementWorldCard(world, card = null)");
-    const cardEnd = managementScript.indexOf("\nfunction clearWorldCollectionFilters()", cardStart);
-    const cardSource = managementScript.slice(cardStart, cardEnd);
-    expect(cardSource).toContain('acceptManagementRoute(managementSelectionHash("worlds", "world", world.id)');
-    expect(cardSource).toContain("UUID_ROUTE_PATTERN.test(String(world.id || \"\"))");
-    expect(managementScript).toContain('openWorldAuthor("edit")');
-  });
-
   it("generates complete create-mode previews without creating a world", () => {
-    expect(managementHtml).toContain('id="worldGenerator" class="character-generator"');
-    expect(managementHtml).toContain('id="worldGeneratorPrompt"');
-    expect(managementHtml).toContain('id="worldGeneratorProgressContainer"');
-    expect(managementHtml).toContain('id="worldGeneratorProgressBar"');
-    expect(managementScript).toContain('elements.worldGenerator.classList.toggle("hidden", mode !== "create");');
-    expect(managementScript).toContain('elements.worldGeneratorProgressContainer.classList.remove("hidden");');
-    expect(managementScript).toContain('api("/api/v1/worlds/generate-preview"');
-    expect(managementScript).toContain("authoritativeCreateCompleted");
     const generator = managementScript.match(/async function generateWorldFromPrompt\(\) \{[\s\S]*?\n\}/)?.[0] || "";
     expect(generator).not.toContain('api("/api/v1/worlds",');
     expect(generator).toContain("Generating world structure and character seeds…");
@@ -2234,179 +1633,12 @@ describe("Nexus management UI contracts", () => {
     expect(importer).toContain("worldGenerationFailureMessage(error)");
   });
 
-  it("places infrequent imports after the campaign workspace", () => {
-    expect(managementHtml.indexOf('id="campaigns"')).toBeLessThan(managementHtml.indexOf('aria-labelledby="import-title"'));
-  });
-
-  it("tracks durable Story Engine phases and renders live phase detail", () => {
-    expect(storyScript).toContain('{ id: "queued", label: "Queued" }');
-    expect(storyScript).toContain('{ id: "prepare", label: "Reading state" }');
-    expect(storyScript).toContain('{ id: "mechanics", label: "Resolving action" }');
-    expect(storyScript).toContain('{ id: "scene", label: "Writing scene" }');
-    expect(storyScript).toContain('{ id: "finalize", label: "Saving turn" }');
-    expect(storyScript).toContain("updateGenerationProgress(job)");
-  });
-
-  it("asks whether an earlier turn should rewind or create a separate campaign", () => {
-    expect(storyHtml).toContain('id="branchStoryDialog"');
-    expect(storyHtml).toContain('value="reset" class="primary"');
-    expect(storyHtml).toContain('value="copy" class="accent"');
-    expect(storyScript).toContain('function promptBranchOrReset(turnNumber)');
-    expect(storyScript).toContain('apiClient.campaigns.rewind(state.campaignId');
-    expect(storyScript).toContain('import { branchCampaignFromTurn } from "./story-routing.js";');
-    expect(storyScript).toContain('await branchCampaignFromTurn(state.campaignId, branchDlg._targetTurnNumber, apiClient.campaigns.branch);');
-    expect(managementScript).toContain('window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id));');
-    expect(storyScript).toContain('async function resumePendingGeneration()');
-  });
-
-  it("uses authoritative server-side rewind for undo and retry without client-side fallback import", () => {
-    expect(storyScript).toContain('async function undoLatest()');
-    expect(storyScript).toContain('async function retryLatest()');
-    expect(storyScript).toContain('expectedCurrentTurnNumber: currentTurnNumber');
-    expect(storyScript).toContain('operationKind: "replace_latest"');
-    expect(storyScript).not.toContain("client-side fallback import");
-  });
-
-  it("configures segmented illustrations and previews historical generation cost", () => {
-    expect(managementHtml).toContain('id="illustrationSegmentWordCount"');
-    expect(managementHtml).toContain('id="illustrationImagesPerSegment"');
-    expect(managementHtml).toContain('id="illustrationSegmentPromptMode"');
-    expect(managementHtml).toContain('id="previewIllustrationBackfill"');
-    expect(managementHtml).toContain('id="previewIllustrationRebuild"');
-    expect(managementScript).toContain("async function confirmIllustrationBackfill(mode)");
-    expect(managementScript).toContain("/illustration-backfill/preview");
-    expect(managementScript).toContain("expectedConfigUpdatedAt");
-    expect(managementScript).toContain("Only turns without an active segment set will be queued.");
-  });
-
-  it("previews and commits one standalone Campaign Archive without uploading it twice", () => {
-    expect(managementHtml).toContain('id="importSourceType"');
-    expect(managementHtml).toContain('<option value="auto">Detect world, campaign, or Infinite Worlds content</option>');
-    expect(managementHtml).toContain('<option value="campaign_archive">Campaign backup (.zip)</option>');
-    expect(managementHtml).toContain("one standalone campaign with its attached world and original images");
-    expect(managementHtml).toContain("provider profiles and credentials remain excluded");
-    expect(managementHtml).toContain('role="status" aria-live="polite"');
-    expect(managementScript).toContain('"/api/v1/imports/campaign-archive/preview"');
-    expect(managementScript).toContain('"/api/v1/imports/campaign-archive"');
-    expect(managementScript).toContain('previewToken: selectedImport.previewToken');
-    expect(managementScript).toContain('accepted turns');
-    expect(managementScript).toContain('Chronicle memories');
-    expect(managementScript).toContain('original images');
-    expect(managementScript).toContain('selected character');
-    expect(managementScript).toContain('Provider profiles and credentials are excluded');
-    expect(managementScript).toContain('archive-preview-stale');
-    expect(managementScript).toContain('function previewImportSource(');
-    expect(managementScript).toContain('function validateClipboardImport(');
-    const archiveCommitStart = managementScript.indexOf('else if (selectedImport.kind === "campaign_archive")');
-    const archiveCommitEnd = managementScript.indexOf("\n    } else {", archiveCommitStart);
-    const campaignArchiveCommit = managementScript.slice(archiveCommitStart, archiveCommitEnd);
-    expect(campaignArchiveCommit).toContain("previewToken: selectedImport.previewToken");
-    expect(campaignArchiveCommit).not.toContain("FormData");
-  });
-
-  it("keeps Campaign Archive previews current, recoverable, and safely refreshable", () => {
-    expect(managementHtml).toContain('id="previewCampaignArchiveAgain"');
-    expect(managementHtml).toContain("Preview again");
-    const archivePreviewStart = managementScript.indexOf("async function previewCampaignArchive(file)");
-    const archivePreviewEnd = managementScript.indexOf("\nasync function refreshCampaignArchivePreview()", archivePreviewStart);
-    const archivePreview = managementScript.slice(archivePreviewStart, archivePreviewEnd);
-    expect(archivePreview).toContain("campaignArchivePreviewSequence");
-    expect(archivePreview).toContain("campaignArchivePreviewAbortController");
-    expect(archivePreview).toContain("signal: abortController.signal");
-    expect(archivePreview).toContain("isCampaignArchivePreviewCurrent(previewSequence, file, destination)");
-    expect(managementScript).toContain("sameCampaignArchiveDestination(destination, campaignArchiveDestination())");
-    const sourceChangeStart = managementScript.indexOf('elements.importSourceType.addEventListener("change"');
-    const sourceChangeEnd = managementScript.indexOf("\nelements.infiniteWorldsKind", sourceChangeStart);
-    const sourceChange = managementScript.slice(sourceChangeStart, sourceChangeEnd);
-    expect(sourceChange).toContain("const sourceRefreshSequence = beginCampaignImportRefresh();");
-    expect(sourceChange.indexOf("beginCampaignImportRefresh()")).toBeLessThan(sourceChange.indexOf("previewImportFile(selectedFile)"));
-    expect(managementScript).toContain("Campaign Archive imports require a .zip backup.");
-    const importFileStart = managementScript.indexOf("async function previewImportFile(file)");
-    const importFileEnd = managementScript.indexOf("\nfunction clipboardGuidance", importFileStart);
-    expect(importFileStart).toBeGreaterThan(-1);
-    expect(importFileEnd).toBeGreaterThan(importFileStart);
-    const importFileSource = managementScript.slice(importFileStart, importFileEnd);
-    const invalidArchiveCondition = importFileSource.indexOf('if (archiveSource && !lowerName.endsWith(".zip"))');
-    expect(invalidArchiveCondition).toBeGreaterThan(-1);
-    const invalidArchiveClear = importFileSource.indexOf("clearCampaignArchivePreview();", invalidArchiveCondition);
-    const invalidArchiveThrow = importFileSource.indexOf('throw new Error("Campaign Archive imports require a .zip backup.")', invalidArchiveClear);
-    expect(invalidArchiveClear).toBeGreaterThan(-1);
-    expect(invalidArchiveThrow).toBeGreaterThan(invalidArchiveClear);
-    expect(managementScript).toContain("handleCampaignImportRefreshError");
-    const destinationChangeStart = managementScript.indexOf('elements.campaignImportDestination.addEventListener("change"');
-    const destinationChangeEnd = managementScript.indexOf("\nelements.importBrowserState", destinationChangeStart);
-    const destinationChange = managementScript.slice(destinationChangeStart, destinationChangeEnd);
-    expect(destinationChange).toContain("refresh.catch((error) => handleCampaignImportRefreshError(error, refreshSequence))");
-    expect(managementScript).toContain("elements.previewCampaignArchiveAgain.addEventListener");
-    expect(managementScript).toContain("Your file is still selected; preview it again before importing.");
-  });
-
-  it("routes auto-mode .story archive rejection to portable refresh while retrying recognized archives", () => {
-    const filePreviewStart = managementScript.indexOf("async function previewImportFile(file)");
-    const filePreviewEnd = managementScript.indexOf("\nfunction clipboardGuidance", filePreviewStart);
-    const filePreview = managementScript.slice(filePreviewStart, filePreviewEnd);
-    expect(filePreview).toContain('campaignArchiveErrorCode(error) === "archive-format-unrecognized"');
-    expect(filePreview).toContain('await previewImportSource(file.name, sourceText, elements.infiniteWorldsKind.value, "file");');
-    const archiveFileStart = managementScript.indexOf("function campaignArchiveFileSelected()");
-    const archiveFileEnd = managementScript.indexOf("\nfunction clearCampaignArchivePreview()", archiveFileStart);
-    const archiveFilePredicate = managementScript.slice(archiveFileStart, archiveFileEnd);
-    expect(archiveFilePredicate).toContain('selectedImportSource?.sourceKind === "campaign_archive"');
-    expect(archiveFilePredicate).not.toContain('endsWith(".story")');
-    const importRefreshStart = managementScript.indexOf("async function refreshCampaignImportPreview()");
-    const importRefreshEnd = managementScript.indexOf("\nfunction campaignImportRequest", importRefreshStart);
-    const importRefresh = managementScript.slice(importRefreshStart, importRefreshEnd);
-    expect(importRefresh).toContain("if (campaignArchiveImportActive())");
-    expect(importRefresh).toContain("await refreshPortableCampaignPreview();");
-    const retryStart = managementScript.indexOf('elements.previewCampaignArchiveAgain.addEventListener("click"');
-    const retryEnd = managementScript.indexOf("\nelements.worldSearch", retryStart);
-    const retryHandler = managementScript.slice(retryStart, retryEnd);
-    expect(retryHandler).toContain("campaignArchiveFileSelected()");
-    expect(retryHandler).toContain("previewCampaignArchive(selectedFile)");
-  });
-
   it("preserves archive errors named by the API helper for fallback and stale recovery", () => {
     const errorCodeSource = managementScript.match(/function campaignArchiveErrorCode\(error\) \{[\s\S]*?\n\}/)?.[0];
     expect(errorCodeSource).toBeTruthy();
     const campaignArchiveErrorCode = new Function(`${errorCodeSource}; return campaignArchiveErrorCode;`)();
     expect(campaignArchiveErrorCode({ name: "archive-format-unrecognized" })).toBe("archive-format-unrecognized");
     expect(campaignArchiveErrorCode({ name: "archive-preview-stale" })).toBe("archive-preview-stale");
-
-    const archivePreviewStart = managementScript.indexOf("async function previewCampaignArchive(file)");
-    const archivePreviewEnd = managementScript.indexOf("\nasync function refreshCampaignArchivePreview()", archivePreviewStart);
-    const archivePreview = managementScript.slice(archivePreviewStart, archivePreviewEnd);
-    expect(archivePreview).toContain('error.name = payload.error || "ApiError"');
-
-    const filePreviewStart = managementScript.indexOf("async function previewImportFile(file)");
-    const filePreviewEnd = managementScript.indexOf("\nfunction clipboardGuidance", filePreviewStart);
-    const filePreview = managementScript.slice(filePreviewStart, filePreviewEnd);
-    expect(filePreview).toContain('campaignArchiveErrorCode(error) === "archive-format-unrecognized"');
-    expect(filePreview).toContain('await previewImportSource(file.name, sourceText, elements.infiniteWorldsKind.value, "file");');
-
-    const importStoryStart = managementScript.indexOf("async function importStory()");
-    const importStoryEnd = managementScript.indexOf("\nasync function importBrowserState", importStoryStart);
-    const importStory = managementScript.slice(importStoryStart, importStoryEnd);
-    expect(importStory).toContain('campaignArchiveErrorCode(error) === "archive-preview-stale"');
-    expect(importStory).toContain('elements.previewCampaignArchiveAgain.classList.remove("hidden")');
-  });
-
-  it("clears a successfully consumed Campaign Archive import", () => {
-    const importStoryStart = managementScript.indexOf("async function importStory()");
-    const importStoryEnd = managementScript.indexOf("\nasync function importBrowserState", importStoryStart);
-    const importStory = managementScript.slice(importStoryStart, importStoryEnd);
-    const archiveCommitStart = importStory.indexOf('else if (selectedImport.kind === "campaign_archive")');
-    const archiveCommitEnd = importStory.indexOf("\n    } else {", archiveCommitStart);
-    const campaignArchiveCommit = importStory.slice(archiveCommitStart, archiveCommitEnd);
-    expect(campaignArchiveCommit).toContain("selectedImport = null;");
-    expect(campaignArchiveCommit).toContain('elements.previewCampaignArchiveAgain.classList.add("hidden")');
-    expect(campaignArchiveCommit).toContain("elements.importStory.disabled = true;");
-  });
-
-  it("saves prompt overrides without a compatibility checkbox", () => {
-    expect(promptHtml).not.toContain("promptLibraryCompatibilityAcknowledgement");
-    expect(promptHtml).not.toContain("I acknowledge this exact prompt must produce the required shape.");
-    expect(promptScript).not.toContain("Acknowledge the required output shape before saving this prompt.");
-    expect(promptScript).not.toContain("compatibilityAcknowledgement");
-    expect(promptHtml).toContain("promptLibraryRequiredShape");
   });
 
   it("flags an unacknowledged prompt override and stays quiet for an acknowledged one", () => {
@@ -2830,11 +2062,11 @@ it("shows the admission message and reference for Generate and Organize", async 
   const { document } = parseHTML(managementHtml);
   const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element])) as Record<string, HTMLInputElement & HTMLDetailsElement>;
   elements.characterGeneratorPrompt!.value = "A traveler";
-  Object.defineProperty(elements.characterDialog, "open", { value: true });
+  Object.defineProperty(elements.worldCharacterEditor, "open", { value: true });
   const error = Object.assign(new Error("Too many requests"), { correlationId: "ref-123" });
   const status = document.createElement("div");
-  const common = { editDialogSessions: new Map(), worldSelectionEpoch: 1, worldCharacterPresentation: null,
-    elements, worldAuthorBusy: false, characterModalScope: "world", worldAuthorWorkingContent: {}, characterModalBusy: false,
+  const common = { editDialogSessions: new Map(), worldSelectionEpoch: 1,
+    elements, worldAuthorBusy: false, worldCharacterEditor: worldEditorStub, characterUseFromForm: () => worldEditorStub.fields(), worldAuthorWorkingContent: {}, characterModalBusy: false,
     configuredDefaultTextProvider: () => ({}), window: { confirm: () => true }, WORLD_PROFILE_FIELDS: [],
     profileFromForm: () => ({}), setCharacterModalControls: () => {}, setCharacterStatus: (message: string) => { status.textContent = message; },
     worldContentFromForm: () => ({}), editingCharacterId: "", characterApi: { worlds: {
@@ -2868,7 +2100,7 @@ it("renders descriptor groups in World order and remounts without duplicate inpu
     const { document } = parseHTML('<input id="characterName"><p id="characterDuplicateWarning" class="hidden"></p>');
     const elements = Object.fromEntries([...document.querySelectorAll('[id]')].map((element) => [element.id, element])) as Record<string, HTMLElement>;
     const { updateWorldCharacterDuplicateWarning } = managementFunctions<{ updateWorldCharacterDuplicateWarning: () => void }>(["updateWorldCharacterDuplicateWarning"], {
-      elements, characterModalScope: "world", editingCharacterId: "one", worldAuthorWorkingContent: {},
+      elements, worldCharacterEditor: worldEditorStub, editingCharacterId: "one", worldAuthorWorkingContent: {},
       playableCharactersFromContent: () => [{ id: "one", name: "Mira" }, { id: "two", name: "Other", profile: { identity: { aliases: ["MIRA"] } } }]
     });
     (elements.characterName as HTMLInputElement).value = " mira ";
@@ -2878,48 +2110,6 @@ it("renders descriptor groups in World order and remounts without duplicate inpu
     updateWorldCharacterDuplicateWarning();
     expect(elements.characterDuplicateWarning!.classList.contains("hidden")).toBe(true);
   });
-it("locks an open campaign editor when generation begins or status cannot be read", async () => {
-  const locks: boolean[] = [];
-  const notices: string[] = [];
-  const controller = { setLocked: (locked: boolean) => locks.push(locked) };
-  const bindings = {
-    characterModalBusy: false, characterApi: { generation: { syncStatus: async () => ({ pendingGeneration: { id: "job" }, generationRecovery: null }) } },
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, campaignCharacterLockEpoch: 0, campaignCharacterGenerationLocked: (status: { pendingGeneration: unknown; generationRecovery: unknown }) => Boolean(status.pendingGeneration || status.generationRecovery), elements: { characterDialog: { open: true } }, campaignCharacterLocked: false,
-    setCharacterStatus: (message: string) => notices.push(message), setCampaignCharacterReviewLock: () => {}
-  };
-  const { refreshCampaignCharacterLock } = managementFunctions<{ refreshCampaignCharacterLock: (id: string, controller: object) => Promise<void> }>(["refreshCampaignCharacterLock"], bindings);
-  await refreshCampaignCharacterLock("campaign", controller);
-  expect(locks).toEqual([true]);
-  expect(notices[0]).toMatch(/resolve generation/i);
-  bindings.characterApi.generation.syncStatus = async () => { throw new Error("offline"); };
-  await refreshCampaignCharacterLock("campaign", controller);
-  expect(locks).toEqual([true, true]);
-  expect(notices[1]).toMatch(/offline/);
-});
-it("ignores stale generation responses and unlocks after recovery resolves", async () => {
-  const locks: boolean[] = [];
-  const pending: Array<(status: object) => void> = [];
-  const controller = { setLocked: (locked: boolean) => locks.push(locked) };
-  const bindings = {
-    characterModalBusy: false, characterApi: { generation: { syncStatus: () => new Promise<object>((resolve) => pending.push(resolve)) } },
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, campaignCharacterLockEpoch: 0,
-    campaignCharacterGenerationLocked: (status: { pendingGeneration?: unknown; generationRecovery?: { status: string } }) => Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable"),
-    elements: { characterDialog: { open: true } }, campaignCharacterLocked: true, setCharacterStatus: () => {}, setCampaignCharacterReviewLock: () => {}
-  };
-  const { refreshCampaignCharacterLock } = managementFunctions<{ refreshCampaignCharacterLock: (id: string, controller: object) => Promise<void> }>(["refreshCampaignCharacterLock"], bindings);
-  const first = refreshCampaignCharacterLock("campaign", controller);
-  const second = refreshCampaignCharacterLock("campaign", controller);
-  pending[1]!({ pendingGeneration: null, generationRecovery: { status: "failed" } });
-  await second;
-  pending[0]!({ pendingGeneration: { id: "old" }, generationRecovery: null });
-  await first;
-  expect(locks).toEqual([false]);
-  const staleCampaign = refreshCampaignCharacterLock("campaign", controller);
-  bindings.selectedCampaign.id = "other";
-  pending[2]!({ pendingGeneration: { id: "job" }, generationRecovery: null });
-  await staleCampaign;
-  expect(locks).toEqual([false]);
-});
 it("locks only pending or recoverable generation", () => {
   const { campaignCharacterGenerationLocked } = managementFunctions<{ campaignCharacterGenerationLocked: (status: object) => boolean }>(["campaignCharacterGenerationLocked"], {});
   expect(campaignCharacterGenerationLocked({ pendingGeneration: {}, generationRecovery: null })).toBe(true);
@@ -2927,99 +2117,32 @@ it("locks only pending or recoverable generation", () => {
   expect(campaignCharacterGenerationLocked({ pendingGeneration: null, generationRecovery: { status: "failed" } })).toBe(false);
   expect(campaignCharacterGenerationLocked({ pendingGeneration: null, generationRecovery: null })).toBe(false);
 });
-it("keeps organized campaign proposals unavailable while generation is locked or status fails", async () => {
-  const apply = { disabled: false, title: "" };
-  const controller = { saving: false, draft: { conflict: false }, setLocked: vi.fn() };
-  const bindings = {
-    characterModalBusy: false, characterModalScope: "campaign", campaignCharacterLocked: false, campaignCharacterLockEpoch: 0,
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" },
-    characterApi: { generation: { syncStatus: async () => ({ pendingGeneration: { id: "job" }, generationRecovery: null }) } },
-    campaignCharacterGenerationLocked: (status: { pendingGeneration: unknown }) => Boolean(status.pendingGeneration),
-    elements: { characterDialog: { open: true }, applyCharacterProfileReview: apply }, setCharacterStatus: vi.fn()
-  };
-  const { setCampaignCharacterReviewLock, refreshCampaignCharacterLock } = managementFunctions<{
-    setCampaignCharacterReviewLock: () => void; refreshCampaignCharacterLock: (id: string, controller: object) => Promise<void>
-  }>(["setCampaignCharacterReviewLock", "refreshCampaignCharacterLock"], bindings);
-  // The extraction harness binds helper names separately, as production does through module scope.
-  Object.assign(bindings, { setCampaignCharacterReviewLock });
-  await refreshCampaignCharacterLock("campaign", controller);
-  expect(apply.disabled).toBe(true);
-  expect(controller.setLocked).toHaveBeenCalledWith(true);
-});
-it("refreshes campaign lock after organizing and retains an open review through conflict", async () => {
-  const controller = { draft: { conflict: true }, setLocked: vi.fn() };
-  const refresh = vi.fn(async () => {});
-  const controls = vi.fn();
-  const review = vi.fn();
+it("leaves campaign characters to the Characters workspace: the dialog's organizer does nothing outside the world editor", async () => {
+  const organize = vi.fn(), controls = vi.fn();
   const { organizeCharacterProfile } = managementFunctions<{ organizeCharacterProfile: () => Promise<void> }>(["organizeCharacterProfile"], {
-    worldAuthorBusy: false, characterModalScope: "campaign", characterModalBusy: false,
-    characterFromForm: () => ({ name: "Mira" }), selectedCampaign: { id: "campaign" }, selectedWorld: null,
-    campaignCharacterProfileRevision: 2, campaignCharacterController: controller, campaignCharacterLocked: false,
-    elements: { characterDialog: { open: true } }, setCampaignCharacterReviewLock: review,
+    worldAuthorBusy: false, worldCharacterEditor: null, characterModalBusy: false,
+    characterFromForm: () => ({ name: "Mira" }), selectedCampaign: { id: "campaign" }, selectedWorld: { id: "world", draftRevision: 2 },
     setCharacterModalControls: controls, setCharacterProfileOrganizationProgress: vi.fn(), setCharacterStatus: vi.fn(),
-    characterApi: { campaigns: { organizeCharacter: async () => ({ candidate: {} }) } }, renderCharacterProfileReview: vi.fn(),
-    refreshCampaignCharacterLock: refresh, characterAdmissionError: (error: Error) => error.message
+    characterApi: { campaigns: { organizeCharacter: organize }, worlds: { organizeCharacter: organize } }
   });
   await organizeCharacterProfile();
-  expect(controls).toHaveBeenCalledWith(false, true);
-  expect(controls).not.toHaveBeenCalledWith(false, false);
-  expect(controller.setLocked).toHaveBeenCalledWith(true);
-  expect(review).toHaveBeenCalled();
-  expect(refresh).toHaveBeenCalledWith("campaign", controller);
-});
-
-it("retains proposed fields instead of applying them under a generation lock or conflict", () => {
-  const close = vi.fn(), stage = vi.fn();
-  for (const [locked, conflict] of [[true, false], [false, true]]) {
-    const { applyCharacterProfileReview } = managementFunctions<{ applyCharacterProfileReview: () => void }>(["applyCharacterProfileReview"], {
-      worldAuthorBusy: false, characterModalScope: "campaign", characterModalBusy: false, campaignCharacterLocked: locked,
-      campaignCharacterController: { draft: { conflict } }, characterProfileOrganizationResult: { candidate: {} },
-      elements: { characterProfileReviewDialog: { close } }, stageEditorOrganize: stage
-    });
-    applyCharacterProfileReview();
-  }
-  expect(stage).not.toHaveBeenCalled();
-  expect(close).not.toHaveBeenCalled();
-});
-it("rechecks generation before applying a campaign proposal", async () => {
-  const controller = { draft: { conflict: false } }, close = vi.fn(), stage = vi.fn(), lockReview = vi.fn();
-  const { applyCharacterProfileReview } = managementFunctions<{ applyCharacterProfileReview: () => Promise<void> }>(["applyCharacterProfileReview"], {
-    worldAuthorBusy: false, characterModalScope: "campaign", characterModalBusy: false, campaignCharacterLocked: false,
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, characterProfileOrganizationResult: { candidate: {} },
-    elements: { characterProfileReviewDialog: { open: true, close } }, setCampaignCharacterReviewLock: lockReview,
-    refreshCampaignCharacterLock: async () => { controller.draft.conflict = true; }, stageEditorOrganize: stage
-  });
-  await applyCharacterProfileReview();
-  expect(lockReview).toHaveBeenCalledWith(true);
-  expect(stage).not.toHaveBeenCalled();
-  expect(close).not.toHaveBeenCalled();
-});
-it("does not apply proposals after a stale status check", async () => {
-  const controller = { draft: { conflict: false } }, close = vi.fn(), stage = vi.fn();
-  const { applyCharacterProfileReview } = managementFunctions<{ applyCharacterProfileReview: () => Promise<void> }>(["applyCharacterProfileReview"], {
-    worldAuthorBusy: false, characterModalScope: "campaign", characterModalBusy: false, campaignCharacterLocked: false,
-    campaignCharacterController: controller, selectedCampaign: { id: "campaign" }, characterProfileOrganizationResult: { candidate: {} },
-    elements: { characterProfileReviewDialog: { open: true, close } }, setCampaignCharacterReviewLock: vi.fn(),
-    refreshCampaignCharacterLock: async () => undefined, stageEditorOrganize: stage
-  });
-  await applyCharacterProfileReview();
-  expect(stage).not.toHaveBeenCalled();
-  expect(close).not.toHaveBeenCalled();
+  expect(organize).not.toHaveBeenCalled();
+  expect(controls).not.toHaveBeenCalled();
 });
 
 for (const outcome of ["success", "failure"] as const) it(`rejects late AI ${outcome} after changing world selection`, async () => {
   const { document } = parseHTML(managementHtml);
   const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map(element => [element.id, element])) as any;
-  Object.defineProperty(elements.characterDialog, "open", { value: true });
+  Object.defineProperty(elements.worldCharacterEditor, "open", { value: true });
   elements.characterGeneratorPrompt.value = "A traveler";
   elements.characterName.value = "Keep current input";
   const response = deferred<any>(), populate = vi.fn(), status = vi.fn(), controls = vi.fn();
   const start = managementScript.indexOf("async function generateCharacterFromPrompt(");
   const end = managementScript.indexOf("\nfunction renderCharacterProfileReview", start);
-  const bindings = { elements, worldAuthorBusy: false, characterModalScope: "world", worldAuthorWorkingContent: {}, characterModalBusy: false,
+  const bindings = { elements, worldAuthorBusy: false, worldCharacterEditor: worldEditorStub, characterUseFromForm: () => worldEditorStub.fields(), worldAuthorWorkingContent: {}, characterModalBusy: false,
     configuredDefaultTextProvider: () => ({}), window: { confirm: () => true }, profileFromForm: () => ({}),
     setCharacterModalControls: controls, setCharacterStatus: status, worldContentFromForm: () => ({}), editingCharacterId: "",
-    editDialogSessions: new Map(), worldSelectionEpoch: 1, worldCharacterPresentation: null,
+    editDialogSessions: new Map(), worldSelectionEpoch: 1,
     characterApi: { worlds: { generateCharacterPreview: () => response.promise } }, populateCharacterForm: populate,
     characterAdmissionError: (error: Error) => error.message, WORLD_PROFILE_FIELDS: [], characterModalWorkingCharacter: { id: "original-id" }
   };

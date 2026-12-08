@@ -53,6 +53,7 @@ export type PreparedProviderRequest = Readonly<{
   operation: ProviderRequestOperation;
   budgetAudit: ProviderRequestBudgetAudit | null;
   responseCache?: TextExecutionPlan["responseCache"];
+  lmStudioChatCompletions?: true;
 }>;
 
 export type ProviderRequestSerializationOptions = Readonly<{
@@ -214,7 +215,7 @@ function serializeProviderRequestInternal(
     }
   }
   if (responseContract && responseContract.streaming !== Boolean(request.onChunk)) throw new Error("Prepared response contract streaming does not match the request.");
-  if (responseContract && profile.providerType !== "openrouter" && profile.providerType !== "openai_compatible") {
+  if (responseContract && profile.providerType !== "openrouter" && profile.providerType !== "openai_compatible" && profile.providerType !== "lmstudio") {
     throw new Error("This provider adapter does not support prepared response contracts.");
   }
   if (responseContract?.version === 1 && responseContract.mode === "json_schema" && profile.providerType === "openrouter" && !responseContract.providerRoutingSlugs.length) {
@@ -238,7 +239,8 @@ function serializeProviderRequestInternal(
   // provider default apply; it never reads a later mutable profile default.
   const temperature = isRecovery ? 0.2 : frozenParameters ? frozenTemperature : profile.temperature;
   const rejectedResponse = completeRejectedDraftContent(request);
-  const payload = profile.providerType === "lmstudio"
+  const lmStudioChatCompletions = profile.providerType === "lmstudio" && responseContract?.mode === "json_schema";
+  const payload = profile.providerType === "lmstudio" && !lmStudioChatCompletions
     ? {
         model: profile.model,
         input: recoveryInput(request),
@@ -273,6 +275,7 @@ function serializeProviderRequestInternal(
         ...(request.onChunk ? { stream: true, stream_options: { include_usage: true } } : {})
       };
   const prepared = prepare(payload, options);
+  if (lmStudioChatCompletions) return Object.freeze({ ...prepared, lmStudioChatCompletions: true });
   return boundPreset?.responseCache === undefined ? prepared : Object.freeze({ ...prepared, responseCache: boundPreset.responseCache });
 }
 

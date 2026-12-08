@@ -37,6 +37,70 @@ integration("standard database migration runner", () => {
     if (pool) await pool.end();
   });
 
+  it("accepts persisted LM Studio structured output authority while rejecting unrelated adapters", async () => {
+    const hash = "a".repeat(64);
+    const authority = {
+      kind: "model_verified", providerProfileId: "00000000-0000-4000-8000-000000000001",
+      endpointIdentity: hash, model: "local-model", providerConfigurationHash: hash,
+      routeConfigHash: hash, verificationRegistryHash: hash
+    };
+    const verification = {
+      version: 2, providerType: "lmstudio", endpointIdentity: hash, model: "local-model", routeConfigHash: hash,
+      adapterProtocol: "text-schema-adapter-v2", operation: "story", schemaHash: hash,
+      streaming: true, verifiedAt: "2026-12-02T00:00:00.000Z", expiresAt: "2026-12-03T00:00:00.000Z",
+      providerRoutingSlugs: [], nativeOpenTrackerObjects: true
+    };
+    const result = await pool.query(`SELECT
+      valid_frozen_contract_authority_v2($1::jsonb) AS authority,
+      valid_response_contract_admission_v2($2::jsonb) AS admission,
+      valid_frozen_contract_authority_v2($3::jsonb) AS unsupported`,
+    [{ ...authority, providerType: "lmstudio" }, { mode: "json_schema", basis: "model_verified", verification }, { ...authority, providerType: "manifest" }]);
+    expect(result.rows).toEqual([{ authority: true, admission: true, unsupported: false }]);
+  });
+
+  it("adds nullable OpenRouter attempt evidence and accepts the previous migration inventory", async () => {
+    const databaseName = `infinitequest_openrouter_type_${crypto.randomUUID().replaceAll("-", "")}`;
+    const previousDirectory = await mkdtemp(join(tmpdir(), "infinitequest-openrouter-type-before-"));
+    const currentDirectory = resolve("database/migrations");
+    const migrationName = "0140_prepared_text_openrouter_error_type";
+    const migrationFile = `${migrationName}.sql`;
+    const upgradedUrl = new URL(databaseUrl!);
+    upgradedUrl.pathname = `/${databaseName}`;
+    let upgradedPool: DatabasePool | null = null;
+    try {
+      for (const file of await readdir(currentDirectory)) {
+        if (file.endsWith(".sql") && file < migrationFile) {
+          await copyFile(join(currentDirectory, file), join(previousDirectory, file));
+        }
+      }
+      await pool.query(`CREATE DATABASE ${databaseName}`);
+      upgradedPool = createDatabasePool(upgradedUrl.toString(), 2);
+      await migrateDatabase(upgradedPool, previousDirectory);
+      const attempt = (await upgradedPool.query<{ id: string }>(`
+        INSERT INTO prepared_text_physical_attempts
+          (owner_user_id,logical_kind,reservation_key,logical_reservation,plan_hash,candidate_ordinal,
+           requested_model,provider_policy,request_payload_hash,request_body,status,dispatched_at,completed_at,outcome,failure_reason)
+        SELECT id,'direct','earlier-attempt','{}',repeat('a',64),0,
+               'fixture/model','{}',repeat('b',64),'{}','completed',now(),now(),'failed','unknown'
+          FROM users WHERE system_key='initial-owner'
+        RETURNING id`)).rows[0]!;
+      expect(await migrateDatabase(upgradedPool, currentDirectory)).toContain(migrationName);
+      const stored = await upgradedPool.query("SELECT openrouter_error_type,failure_diagnostic FROM prepared_text_physical_attempts WHERE id=$1", [attempt.id]);
+      expect(stored.rows).toEqual([{ openrouter_error_type: null, failure_diagnostic: null }]);
+      await upgradedPool.query("UPDATE prepared_text_physical_attempts SET openrouter_error_type='invalid_request' WHERE id=$1", [attempt.id]);
+      await expect(pendingDatabaseMigrations(upgradedPool, previousDirectory)).resolves.toEqual([]);
+      await expect(migrateDatabase(upgradedPool, previousDirectory)).resolves.toEqual([]);
+      const [, down] = (await readFile(join(currentDirectory, migrationFile), "utf8")).split("-- Down Migration");
+      await expect(upgradedPool.query(down!)).rejects.toThrow("OpenRouter attempt error evidence is in use");
+      await expect(upgradedPool.query("SELECT openrouter_error_type FROM prepared_text_physical_attempts WHERE id=$1", [attempt.id]))
+        .resolves.toMatchObject({ rows: [{ openrouter_error_type: "invalid_request" }] });
+    } finally {
+      if (upgradedPool) await upgradedPool.end();
+      await dropTestDatabaseWhenIdle(pool, databaseName);
+      await rm(previousDirectory, { recursive: true, force: true });
+    }
+  });
+
   it("backfills live Story and illustration attempt charges exactly once without attributing orphaned evidence", async () => {
     const databaseName = `infinitequest_durable_costs_${crypto.randomUUID().replaceAll("-", "")}`;
     const databaseUrlValue = new URL(databaseUrl!);

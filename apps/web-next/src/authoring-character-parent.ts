@@ -1,3 +1,4 @@
+import { duplicateNameMessage, duplicateNameOf } from "@infinite-quest/client-core";
 import type { AuthoringJobView } from "../../../packages/contracts/src/authoring.js";
 import { worldContentSchema, type WorldContent } from "../../../packages/contracts/src/world-library.js";
 
@@ -16,5 +17,7 @@ export function reviewedCharacterParent(job: AuthoringJobView): WorldContent {
     if (candidate.id !== job.result?.id || parent.playableCharacters.some(character => character.id === candidate.id)) throw new Error("Character identity changed.");
     parent.playableCharacters.push(candidate);
   }
+  const duplicate = duplicateNameOf(parent.playableCharacters, candidate.name, candidate.id);
+  if (duplicate) throw new Error(duplicateNameMessage(duplicate));
   return worldContentSchema.parse(parent);
 }

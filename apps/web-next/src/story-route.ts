@@ -24,6 +24,13 @@ export function storyPlayerPath(campaignId?: string, turnNumber?: number): strin
   return validTurnNumber(turnNumber) ? `${path}?turn=${turnNumber}` : path;
 }
 
+/** `#characters` opens the Characters workspace; `#characters/starting` opens the Starting Character's page. */
+export function charactersHashTarget(hash: string): "workspace" | "starting" | null {
+  if (hash === "#characters") return "workspace";
+  if (hash === "#characters/starting") return "starting";
+  return null;
+}
+
 export function storyRouteFromLocation(pathname: string, search = ""): StoryRoute | null {
   const parts = pathname.split("/");
   if (parts[0] !== "" || parts[1] !== "app" || parts[2] !== "story") return null;

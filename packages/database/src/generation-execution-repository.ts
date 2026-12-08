@@ -1,8 +1,11 @@
 import { logger } from "../../logger/src/index.js";
-import { recordAcceptedTurnCastMentions } from "./campaign-cast-mentions.js";
+import { campaignCharacterTracking, recordAcceptedTurnCastMentions } from "./campaign-cast-mentions.js";
+import type { CharacterTrackingInstallation, CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { captureGenerationActivity } from "./generation-activity.js";
 import { STORY_CONTEXT_BUDGET_TOKEN_VALUES } from "../../contracts/src/story-settings.js";
 import { applyCastBoundaryChange } from "./campaign-cast-lifecycle.js";
+import { ensureStartingCharacterCastRow } from "./campaign-cast-repository.js";
+import { assertPointOfViewCharacter, POINT_OF_VIEW_UNAVAILABLE_MESSAGE, PointOfViewError, pointOfViewRecoveryMetadata } from "./point-of-view-repository.js";
 import { enqueueCastDiscoveryWithClient, type CastDiscoveryExecution } from "./campaign-cast-job-repository.js";
 import { assertContinuityReviewCommit, assertGenerationReviewAcceptance, bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, type ContinuityReviewCheckpoint } from "../../application/src/memory/continuity-review-checkpoint.js";
 import { generationReviewCheckpointSchema, generationReviewFindingsHash, type GenerationReviewCheckpoint } from "../../application/src/generation/review-checkpoint.js";
@@ -73,7 +76,9 @@ import {
 } from "../../contracts/src/memory.js";
 import type { PromptSnapshot } from "../../contracts/src/prompt-library.js";
 import {
+  generationPolicyRequiresProtocolUpgrade,
   generationPolicySnapshotSchema,
+  storytellerTrackersInactive,
   type GenerationPolicySnapshot
 } from "../../contracts/src/campaign-generation-policy.js";
 import type { StoryLengthProfile } from "../../contracts/src/story-settings.js";
@@ -94,7 +99,11 @@ import {
 } from "../../domain/src/index.js";
 import {
   assertGenerationBaseIdentityRecentWindowCompatibility,
+  assertGenerationPointOfViewMarkers,
+  generationJobNeedsNewerBinary,
+  isGenerationBaseIdentityV5,
   hasGenerationCharacterAuthority,
+  readFrozenGenerationPointOfView,
   readGenerationBaseIdentity
 } from "../../application/src/memory/generation-context.js";
 import {
@@ -102,11 +111,17 @@ import {
   type GenerationBaseIdentity
 } from "./generation-authority.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
+import { readStartingProfile } from "./starting-profile-repository.js";
 import { normalizeCampaignEventTriggers } from "../../domain/src/campaign-event-triggers.js";
 import { withTransaction } from "./pool.js";
 import { deriveTextExecutionPlan, textExecutionPlanSchema, textExecutionRouteBasisSchema, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
 import { continuityReviewExecutionSnapshotSchema, type ContinuityReviewExecutionSnapshot } from "../../contracts/src/continuity-review-execution.js";
 import { stableJsonHash } from "../../contracts/src/provider-output-schema.js";
+
+function storedJobTrackersInactive(value: unknown): boolean {
+  const parsed = value === null || value === undefined ? null : generationPolicySnapshotSchema.safeParse(value);
+  return storytellerTrackersInactive(parsed?.success === true ? parsed.data : null);
+}
 
 async function enqueueChunkIndexBestEffort(
   client: DatabaseClient,
@@ -1139,8 +1154,10 @@ export type AcceptedGenerationCommit = Readonly<{
   /** Prepared before the transaction; absent while discovery is disabled. */
   castDiscoveryExecution?: CastDiscoveryExecution;
   castDiscoveryUnavailable?: boolean;
-  /** Optional provider-free mention tracking; only set while cast auto-match is enabled. */
+  /** Optional provider-free mention tracking; set while cast editing is enabled. */
   castLexicalMentions?: boolean;
+  /** Installation flags the campaign's Character tracking level resolves against at commit (R1d Ruling 4). */
+  characterTracking?: CharacterTrackingInstallation;
   scope: GenerationLeaseScope;
   job: GenerationExecutionPayload;
   story: StoryTurnOutput;
@@ -1396,6 +1413,31 @@ function assertAppliedFactFormatRepair(
     || (orchestration.extension === undefined && canonicalEvidenceJson(finalStory) !== canonicalEvidenceJson(draft.story))) unavailable();
 }
 
+/** The frozen id of a switched job. The marker check has already refused a V5 base without one. */
+function frozenPointOfViewCharacterId(identity: GenerationBaseIdentity): string | null {
+  return isGenerationBaseIdentityV5(identity) ? identity.pointOfViewCharacterId : null;
+}
+
+/**
+ * Names the reason when the chosen character can no longer lead the turn. The authority re-resolve would only report a
+ * changed campaign. Caller holds the job lock; the campaign lock comes second, as everywhere else.
+ */
+async function assertFrozenPointOfView(client: DatabaseClient, job: {
+  owner_user_id: string; campaign_id: string; operation_kind: "append" | "replace_latest"; generation_policy: unknown;
+}, characterId: string | null): Promise<void> {
+  if (characterId === null) return;
+  const scope = { ownerUserId: job.owner_user_id, campaignId: job.campaign_id };
+  await client.query("SELECT id FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId]);
+  try {
+    await assertPointOfViewCharacter(client, scope, { characterId, check: "commit", contextAvailable: true,
+      playMode: generationPolicySnapshotSchema.parse(job.generation_policy).playMode === "story_only" ? "story_only" : "game",
+      skipEligibility: job.operation_kind === "replace_latest" });
+  } catch (error) {
+    if (!(error instanceof PointOfViewError)) throw error;
+    throw Object.assign(new Error(POINT_OF_VIEW_UNAVAILABLE_MESSAGE), { code: "pov_character_unavailable", pointOfViewCode: error.code });
+  }
+}
+
 async function commitAcceptedTurn(
   client: DatabaseClient,
   input: AcceptedGenerationCommit
@@ -1470,7 +1512,7 @@ async function commitAcceptedTurn(
         && review.data.decisionJournal.some((entry) => entry.reviewId === review.data.reviewId
           && entry.revision === review.data.revision - 1 && entry.decision === "keep");
       if (hasFinalContinuityReview) {
-        if (mechanicsLeakFields(story).length) {
+        if (mechanicsLeakFields(story, { trackersInactive: storedJobTrackersInactive(job.generation_policy) }).length) {
           throw Object.assign(new Error("A kept generation candidate contains mechanics language."), { code: "mechanics_leak" });
         }
         assertGenerationReviewAcceptance(review.data, {
@@ -1539,12 +1581,17 @@ async function commitAcceptedTurn(
     ? storyMemoryPolicySnapshotSchema.parse(storedJob.context_options.storyMemoryPolicy) : null;
   try {
     assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
+    assertGenerationPointOfViewMarkers({ storyMemoryPolicy: frozenStoryMemoryPolicy, baseIdentity: storedBaseIdentity,
+      pointOfView: readFrozenGenerationPointOfView(storedJob.context_options) });
   } catch {
-    throw Object.assign(new Error("The frozen recent-window identity is incompatible with its policy."), {
+    throw Object.assign(new Error("The frozen generation identity is incompatible with its policy."), {
       code: "generation_checkpoint_incompatible"
     });
   }
+  const frozenPointOfViewId = frozenPointOfViewCharacterId(storedBaseIdentity);
+  await assertFrozenPointOfView(client, job, frozenPointOfViewId);
   const authority = await resolveGenerationAuthoritySnapshot(client, {
+    ...(frozenPointOfViewId === null ? {} : { pointOfViewCharacterId: frozenPointOfViewId }),
     ownerUserId: job.owner_user_id,
     campaignId: job.campaign_id,
     operationKind: job.operation_kind,
@@ -1561,10 +1608,10 @@ async function commitAcceptedTurn(
     active_turn_number: number;
     world_version_id: string;
     character_snapshot: Record<string, unknown> | null;
-    character_profile: Record<string, unknown> | null;
+    character_tracking: CharacterTrackingSetting | null;
     world_content: Record<string, unknown>;
   }>(
-    `SELECT c.active_turn_number, c.world_version_id, c.character_snapshot, c.character_profile,
+    `SELECT c.active_turn_number, c.world_version_id, c.character_snapshot, c.character_tracking,
             wv.content AS world_content
        FROM campaigns c
        JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
@@ -1574,10 +1621,11 @@ async function commitAcceptedTurn(
   );
   const campaign = campaignResult.rows[0];
   if (!campaign) throw new Error("Campaign disappeared before story commit.");
+  const starting = await readStartingProfile(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id });
   const entityCatalog = buildScopedEntityCatalog({
     worldContent: campaign.world_content,
     characterSnapshot: campaign.character_snapshot,
-    characterProfile: campaign.character_profile
+    characterProfile: starting.stored
   });
   const isReplacement = job.operation_kind === "replace_latest";
   const expectedCampaignTurn = isReplacement ? job.expected_turn_number : job.expected_turn_number - 1;
@@ -1625,7 +1673,15 @@ async function commitAcceptedTurn(
   const trackerBase = isReplacement && Array.isArray(job.base_state_private?.trackers)
     ? job.base_state_private.trackers
     : stateResult.rows[0]?.trackers;
-  const trackers = applyCampaignTrackerUpdates(trackerBase, story.tracker_updates);
+  const parsedPolicy = job.generation_policy === null ? null : generationPolicySnapshotSchema.safeParse(job.generation_policy);
+  // Storyteller (story-only-v2) never sees or changes Game trackers, so whatever the provider returned is dropped.
+  const trackersInactive = storytellerTrackersInactive(parsedPolicy?.success === true ? parsedPolicy.data : null);
+  const trackers = trackersInactive ? trackerBase : applyCampaignTrackerUpdates(trackerBase, story.tracker_updates);
+  if (trackersInactive && Array.isArray(story.tracker_updates) && story.tracker_updates.length > 0) {
+    logger.warn({
+      event: "story_only_tracker_updates_ignored", jobId: job.id, campaignId: job.campaign_id, updateCount: story.tracker_updates.length
+    });
+  }
   const storyOnly = job.generation_policy?.playMode === "story_only";
   const lockedMechanics = stateResult.rows[0];
   if (orchestration.extension && (
@@ -1686,17 +1742,21 @@ async function commitAcceptedTurn(
       [job.replacement_turn_id, job.campaign_id, job.owner_user_id]
     );
   }
+  // A null point of view is the Starting Character. Creating its cast row here covers campaigns imported without one
+  // and keeps the commit self-sufficient.
+  const startingCharacterId = await ensureStartingCharacterCastRow(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id });
   const turnResult = await client.query<{ id: string }>(
     `INSERT INTO turns (owner_user_id, campaign_id, turn_number, action, input_mode, input_mode_source, narration, choices,
-       custom_action_suggestion, image_prompt, mechanics_private, state_snapshot_private, model_metadata, generation_policy)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+       custom_action_suggestion, image_prompt, mechanics_private, state_snapshot_private, model_metadata, generation_policy,
+       pov_character_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
     [job.owner_user_id, job.campaign_id, job.expected_turn_number, job.action,
       job.resolved_input_mode, job.input_mode_source, story.narration, json(story.choices),
       story.custom_action_suggestion, story.image_prompt, json(mechanicsPrivate),
       json({
         scratchpad: story.scratchpad,
         trackers,
-        ...(storedJob.orchestration_private.queuedResponsePolicy
+        ...(!trackersInactive && storedJob.orchestration_private.queuedResponsePolicy
           ? { acceptedTrackerUpdateEvidence: { version: 1, updates: story.tracker_updates } }
           : {}),
         eventTriggers,
@@ -1724,10 +1784,15 @@ async function commitAcceptedTurn(
         contextDiagnostics: input.contextDiagnostics,
         chronicleRetrieval,
         ...(reviewAcceptanceAudit ? { reviewAcceptance: reviewAcceptanceAudit } : {})
-      }), job.generation_policy === null ? null : json(job.generation_policy)]
+      }), job.generation_policy === null ? null : json(job.generation_policy), frozenPointOfViewId ?? startingCharacterId]
   );
   const turnId = turnResult.rows[0]?.id;
   if (!turnId) throw new Error("Story turn insert did not return an ID.");
+  // ADR 0046: an R0 node may have accepted turns after a binary rollback, so fill every earlier null.
+  await client.query(
+    "UPDATE turns SET pov_character_id=$1 WHERE campaign_id=$2 AND owner_user_id=$3 AND pov_character_id IS NULL",
+    [startingCharacterId, job.campaign_id, job.owner_user_id]
+  );
   await collaborators.attributeGenerationCostsToTurn(
     client,
     job.owner_user_id,
@@ -1860,9 +1925,11 @@ async function commitAcceptedTurn(
     campaignId: job.campaign_id,
     worldVersionId: campaign.world_version_id
   });
-  if (input.castLexicalMentions === true) await recordAcceptedTurnCastMentions(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id }, turnId,
+  // Discovery and mentions follow the campaign's level as it stands on the locked row; the admission was prepared anyway.
+  const tracking = campaignCharacterTracking(input.characterTracking, campaign.character_tracking);
+  if (input.castLexicalMentions === true && tracking.mentions) await recordAcceptedTurnCastMentions(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id }, turnId,
     () => logger.warn({ event: "cast_lexical_mentions_failed", campaignId: job.campaign_id, turnId, code: "enrichment_failed" }));
-  if (input.castDiscoveryExecution || input.castDiscoveryUnavailable) {
+  if ((input.castDiscoveryExecution || input.castDiscoveryUnavailable) && tracking.discovery) {
     await enqueueCastDiscoveryWithClient(client, { scope: { ownerUserId: job.owner_user_id, campaignId: job.campaign_id },
       turnId, ...(input.castDiscoveryExecution ? { execution: input.castDiscoveryExecution } : { admissionUnavailable: true }), enabled: true });
   }
@@ -1942,13 +2009,14 @@ export function createPostgresGenerationExecutionRepository(
                 j.requested_model, j.context_options, j.prompt_protocol_version, j.prompt_snapshot,
                 j.generation_base_identity, j.generation_policy,
                 j.attempts, j.orchestration_private, j.streaming_segments_state,
-                wv.world_id, c.world_version_id, c.legacy_settings, c.character_profile, c.character_snapshot,
+                wv.world_id, c.world_version_id, c.legacy_settings, starting.character_profile, c.character_snapshot,
                 cs.rpg_stats, cs.event_triggers, cs.pending_event_triggers,
                 latest.state_snapshot_private
            FROM generation_jobs j
            JOIN campaigns c ON c.id = j.campaign_id AND c.owner_user_id = j.owner_user_id
            JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
            JOIN campaign_state cs ON cs.campaign_id = c.id AND cs.owner_user_id = c.owner_user_id
+           JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
            LEFT JOIN LATERAL (
              SELECT state_snapshot_private FROM turns
               WHERE campaign_id = c.id AND owner_user_id = c.owner_user_id
@@ -1992,16 +2060,22 @@ export function createPostgresGenerationExecutionRepository(
         if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
         return null;
       }
-      if (row.generation_policy !== null && !generationPolicySnapshotSchema.safeParse(row.generation_policy).success) {
+      const parsedPolicy = row.generation_policy === null ? null : generationPolicySnapshotSchema.safeParse(row.generation_policy);
+      // A Story Direction protocol this build reads but cannot execute (the hook for a later version) is parked, not run.
+      const policyNeedsUpgrade = parsedPolicy?.success === true && generationPolicyRequiresProtocolUpgrade(parsedPolicy.data);
+      if (parsedPolicy !== null && (!parsedPolicy.success || policyNeedsUpgrade)) {
         const transition = await client.query<{ id: string }>(
           `UPDATE generation_jobs
               SET status = 'recoverable', error_code = 'generation_checkpoint_incompatible',
-                  error_message = 'Saved generation policy is invalid.',
+                  error_message = $5,
                   recovery_metadata = recovery_metadata || $4::jsonb,
                   lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
             WHERE id = $1 AND owner_user_id = $2 AND lease_owner = $3
               AND status = 'assessing' AND lease_expires_at > now() RETURNING id`,
-          [row.id, row.owner_user_id, request.workerId, json({ reason: "generation_policy_invalid" })]
+          [row.id, row.owner_user_id, request.workerId, json(policyNeedsUpgrade
+            ? { reason: "generation_policy_invalid", diagnostic: { code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue" } }
+            : { reason: "generation_policy_invalid" }),
+          policyNeedsUpgrade ? "Saved generation policy requires a newer protocol." : "Saved generation policy is invalid."]
         );
         if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
         return null;
@@ -2024,11 +2098,19 @@ export function createPostgresGenerationExecutionRepository(
         return null;
       }
       let frozenStoryMemoryPolicy: StoryMemoryPolicySnapshot | null;
+      let needsNewerBinary = false;
       try {
         const frozenContextOptions = row.context_options as Record<string, unknown>;
         frozenStoryMemoryPolicy = frozenContextOptions.storyMemoryPolicy
           ? storyMemoryPolicySnapshotSchema.parse(frozenContextOptions.storyMemoryPolicy) : null;
-        assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
+        // A newer binary's job is held before any re-resolve; its input stays exactly as frozen.
+        const markers = { storyMemoryPolicy: frozenStoryMemoryPolicy, baseIdentity: storedBaseIdentity,
+          pointOfView: readFrozenGenerationPointOfView(frozenContextOptions) };
+        needsNewerBinary = generationJobNeedsNewerBinary(markers);
+        if (!needsNewerBinary) {
+          assertGenerationPointOfViewMarkers(markers);
+          assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
+        }
       } catch {
         const transition = await client.query<{ id: string }>(
           `UPDATE generation_jobs
@@ -2043,9 +2125,27 @@ export function createPostgresGenerationExecutionRepository(
         if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
         return null;
       }
+      if (needsNewerBinary) {
+        const transition = await client.query<{ id: string }>(
+          `UPDATE generation_jobs
+              SET status = 'recoverable', error_code = 'story_memory_policy_worker_incompatible',
+                  error_message = 'Saved generation requires a newer worker.',
+                  recovery_metadata = recovery_metadata || $4::jsonb,
+                  lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+            WHERE id = $1 AND owner_user_id = $2 AND lease_owner = $3
+              AND status = 'assessing' AND lease_expires_at > now() RETURNING id`,
+          [row.id, row.owner_user_id, request.workerId, json({ reason: "story_memory_policy_worker_incompatible",
+            diagnostic: { code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue" } })]
+        );
+        if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
+        return null;
+      }
+      const frozenPointOfViewId = frozenPointOfViewCharacterId(storedBaseIdentity);
       let authority: Awaited<ReturnType<typeof resolveGenerationAuthoritySnapshot>>;
       try {
+        await assertFrozenPointOfView(client, row, frozenPointOfViewId);
         authority = await resolveGenerationAuthoritySnapshot(client, {
+          ...(frozenPointOfViewId === null ? {} : { pointOfViewCharacterId: frozenPointOfViewId }),
           ownerUserId: row.owner_user_id,
           campaignId: row.campaign_id,
           operationKind: row.operation_kind,
@@ -2054,7 +2154,20 @@ export function createPostgresGenerationExecutionRepository(
             ...(storedBaseIdentity.recentWindowTurns === undefined ? {} : { recentWindowTurns: storedBaseIdentity.recentWindowTurns }) } : {})
         });
       } catch (error) {
-        const detail = error as { code?: unknown; field?: unknown };
+        const detail = error as { code?: unknown; field?: unknown; pointOfViewCode?: unknown };
+        if (detail.code === "pov_character_unavailable") {
+          const transition = await client.query<{ id: string }>(
+            `UPDATE generation_jobs
+                SET status = 'recoverable', error_code = 'pov_character_unavailable', error_message = $5,
+                    recovery_metadata = recovery_metadata || $4::jsonb,
+                    lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+              WHERE id = $1 AND owner_user_id = $2 AND lease_owner = $3
+                AND status = 'assessing' AND lease_expires_at > now() RETURNING id`,
+            [row.id, row.owner_user_id, request.workerId, json(pointOfViewRecoveryMetadata(detail.pointOfViewCode)), POINT_OF_VIEW_UNAVAILABLE_MESSAGE]
+          );
+          if (transition.rows[0]) await captureGenerationActivity(client, row.id, row.owner_user_id, ["generation.recoverable"]);
+          return null;
+        }
         if (detail.code !== "authoritative_context_invalid") throw error;
         const transition = await client.query<{ id: string }>(
           `UPDATE generation_jobs

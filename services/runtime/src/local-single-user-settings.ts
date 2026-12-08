@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { initialOwnerId, type DatabasePool, type RuntimeConfig } from "../../../packages/database/src/index.js";
 import { createInstanceSettingsRepository } from "../../../packages/database/src/instance-settings-repository.js";
 import { compatibleInstanceSettingsSchema, type DeploymentSettingsPolicy } from "../../../packages/contracts/src/instance-settings.js";
+import { localAutoMatchDefault } from "../../../packages/domain/src/instance-settings.js";
 import { loadDeploymentSettingsPolicy, projectRuntimeSettings, settingsDigest } from "./instance-settings.js";
 import { createLocalSingleUserPolicy } from "./settings-operator.js";
 import { createSettingsActivationGuard } from "./settings-activation.js";
 
 /** Rebuild only from the immutable initial seed, so changing requested settings cannot change policy. */
 export async function loadLocalSingleUserPolicy(pool: DatabasePool, bootstrap: RuntimeConfig): Promise<DeploymentSettingsPolicy> {
-  const state = await createInstanceSettingsRepository(pool).read();
+  const state = await createInstanceSettingsRepository(pool, { upgradeAutoMatch: localAutoMatchDefault(bootstrap) }).read();
   if (!state.installationId || !state.requestedRevision) throw new Error("settings_uninitialized");
   if (bootstrap.instanceSettingsPolicyFile) {
     const policy = loadDeploymentSettingsPolicy(bootstrap.instanceSettingsPolicyFile);
@@ -38,7 +39,8 @@ export async function loadLocalSingleUserPolicy(pool: DatabasePool, bootstrap: R
 
 /** Seed and activate once, under the same repository locks and drain guard as the operator. */
 export async function initializeLocalSingleUserSettings(pool: DatabasePool, bootstrap: RuntimeConfig): Promise<DeploymentSettingsPolicy> {
-  const repository = createInstanceSettingsRepository(pool);
+  const upgradeAutoMatch = localAutoMatchDefault(bootstrap);
+  const repository = createInstanceSettingsRepository(pool, { upgradeAutoMatch });
   let state = await repository.read();
   if (!state.requestedRevision) {
     if (bootstrap.instanceSettingsPolicyFile) throw new Error("settings_local_existing_installation");
@@ -57,7 +59,7 @@ export async function initializeLocalSingleUserSettings(pool: DatabasePool, boot
   if (!bootstrap.instanceSettingsPolicyFile && state.mode === "environment" && state.activationEpoch === "0" && state.requestedRevision === "1") {
     const actor = { userId: await initialOwnerId(pool), localSingleUser: true as const };
     try {
-      await createInstanceSettingsRepository(pool, { activationGuard: createSettingsActivationGuard(policy, { implicitLocal: !bootstrap.instanceSettingsPolicyFile }) }).activate({
+      await createInstanceSettingsRepository(pool, { upgradeAutoMatch, activationGuard: createSettingsActivationGuard(policy, { implicitLocal: !bootstrap.instanceSettingsPolicyFile }) }).activate({
         expectedActiveRevision: null, expectedRequestedRevision: "1", policyDigest: settingsDigest(policy),
         maintenanceReference: "local-single-user-initialization", actor
       });

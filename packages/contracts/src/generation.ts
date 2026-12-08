@@ -106,6 +106,8 @@ export const generationRequestSchema = z.object({
   /** Omitted inherits same-selection saved intent; null restores profile/Preset inheritance. */
   textExecutionOverrides: textExecutionOverridesSchema.nullable().optional(),
   idempotencyKey: z.string().trim().min(8).max(200),
+  /** Who leads this turn. Omitted uses the server's default. A replacement ignores it and keeps the replaced turn's character. */
+  pointOfViewCharacterId: z.uuid().optional(),
   context: z.object({
     budgetTokens: z.coerce.number().int().min(512).max(4_000_000).default(32000),
     compression: z.enum(["auto", "full", "balanced", "compact", "summary"]).default("auto"),
@@ -117,6 +119,10 @@ export const generationRequestSchema = z.object({
     context.addIssue({ code: "custom", path: ["textSelection"], message: "model and textSelection contradict each other." });
   }
 });
+
+/** Frozen job input `context_options.pointOfView`. The public request sends `pointOfViewCharacterId` instead. */
+export const generationPointOfViewInputSchema = z.object({ characterId: z.string().uuid().nullable() }).strict();
+export type GenerationPointOfViewInput = z.infer<typeof generationPointOfViewInputSchema>;
 
 export const generationRetryLatestRequestSchema = generationRequestSchema.extend({
   expectedCurrentTurnNumber: z.coerce.number().int().min(1)

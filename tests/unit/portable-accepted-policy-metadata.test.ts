@@ -82,6 +82,13 @@ describe("portable accepted-turn model metadata", () => {
     });
   });
 
+  it("redacts a v2 runtime policy to story-only-v2 archive provenance", () => {
+    const v2 = { ...storyRuntimePolicy, protocolVersion: "story-only-v2" } satisfies GenerationPolicySnapshot;
+    const provenance = portableAcceptedGenerationPolicyProvenance(v2);
+    expect(provenance).toEqual({ version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2" });
+    expect(JSON.stringify(provenance)).not.toContain(sourcePromptText);
+  });
+
   it("keeps a historical absent policy as null", () => {
     expect(portableAcceptedTurnModelMetadata({ provider: "legacy-import" }, null)).toEqual({
       provider: "legacy-import",

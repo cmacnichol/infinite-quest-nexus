@@ -21,6 +21,7 @@ import type {
 } from "./provider-application-composition.js";
 import { loadLocalSingleUserPolicy } from "./local-single-user-settings.js";
 import { createLocalSettingsRestartStore } from "./local-settings-restart-store.js";
+import { localAutoMatchDefault } from "../../../packages/domain/src/instance-settings.js";
 import { activateSettingsInTransaction } from "../../../packages/database/src/instance-settings-repository.js";
 import { initialOwnerId } from "../../../packages/database/src/pool.js";
 import { createSettingsActivationGuard } from "./settings-activation.js";
@@ -61,7 +62,8 @@ export type RuntimeRoleDependencies = Readonly<{
   createApiGeneration(
     pool: DatabasePool,
     providers: ApiProviderApplicationComposition["generation"],
-    operatorConfig: Readonly<{ installedCapability: "r1" | "r2" | "r3" | null; enforceEnabled: boolean }>
+    operatorConfig: Readonly<{ installedCapability: "r1" | "r2" | "r3" | null; enforceEnabled: boolean; pointOfViewContextEnabled?: boolean;
+      castDiscoveryEnabled?: boolean; castAutoMatchEnabled?: boolean }>
   ): GenerationApplication;
   createApiIllustration(
     pool: DatabasePool,
@@ -176,7 +178,7 @@ export async function dispatchRuntimeRole(
       const result = await lock.query("SELECT pg_try_advisory_lock(1936942452) AS acquired");
       if (!result.rows[0]?.acquired) throw new Error("settings_local_process_already_running");
     }
-    const store = local ? createLocalSettingsRestartStore(pool) : undefined;
+    const store = local ? createLocalSettingsRestartStore(pool, localAutoMatchDefault(bootstrapConfig)) : undefined;
     let completing: string | undefined = await store?.recoverInterrupted();
     if (!signal.aborted) {
       const iteration = new AbortController();
@@ -225,7 +227,7 @@ export async function dispatchRuntimeRole(
             policyDigest: settingsDigest(settings.localPolicy), expectedEpoch: requested.epoch,
             maintenanceReference: `local-restart/${requested.operationId}`,
             actor: { userId: await initialOwnerId(pool), localSingleUser: true }
-          }, createSettingsActivationGuard(settings.localPolicy, { implicitLocal: !bootstrapConfig.instanceSettingsPolicyFile }));
+          }, createSettingsActivationGuard(settings.localPolicy, { implicitLocal: !bootstrapConfig.instanceSettingsPolicyFile }), undefined, localAutoMatchDefault(bootstrapConfig));
           await lock!.query("COMMIT");
         } catch (error) {
           await lock!.query("ROLLBACK").catch(() => undefined);
@@ -276,7 +278,10 @@ async function dispatchResolvedRuntimeRole(
     const generation = dependencies.createApiGeneration(pool, providerGraph.generation, {
       installedCapability: config.storyMemoryCapability ?? null,
       enforceEnabled: config.storyMemoryEnforceEnabled === true,
-      ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, castDiscoveryEnabled: config.castDiscoveryEnabled === true, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
+      pointOfViewContextEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast,
+      castDiscoveryEnabled: config.castDiscoveryEnabled === true,
+      castAutoMatchEnabled: config.castAutoMatchEnabled === true,
+      ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
     });
     const illustration = dependencies.createApiIllustration(pool, providerGraph.illustration);
     const memory = dependencies.createApiMemory(pool, providerGraph.chronicle);
@@ -331,7 +336,10 @@ async function dispatchResolvedRuntimeRole(
   const apiGeneration = dependencies.createApiGeneration(pool, apiProviderGraph.generation, {
     installedCapability: config.storyMemoryCapability ?? null,
     enforceEnabled: config.storyMemoryEnforceEnabled === true,
-    ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, castDiscoveryEnabled: config.castDiscoveryEnabled === true, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
+    pointOfViewContextEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast,
+    castDiscoveryEnabled: config.castDiscoveryEnabled === true,
+    castAutoMatchEnabled: config.castAutoMatchEnabled === true,
+    ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
   });
   const illustration = dependencies.createApiIllustration(pool, apiProviderGraph.illustration);
   const memory = dependencies.createApiMemory(pool, apiProviderGraph.chronicle);

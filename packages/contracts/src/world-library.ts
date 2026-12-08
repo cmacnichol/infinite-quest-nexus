@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { characterMatchingSettingSchema, characterTrackingSettingSchema } from "./campaign-character-settings.js";
 import { campaignTurnControlStyleSchema } from "./campaign-generation-policy.js";
 import {
   DEFAULT_STORY_CONTEXT_BUDGET_TOKENS,
@@ -92,10 +93,19 @@ export const playableCharacterSchema = z.object({
   campaignUse: z.enum(["playable", "supporting", "both"]).default("playable"),
   startingCastDefault: z.boolean().default(true),
   alwaysInContext: z.boolean().default(false),
+  /** Roster flag "Available as point of view". Absent means `campaignUse !== "supporting"` (ADR 0049). */
+  pointOfViewEligible: z.boolean().optional(),
+  /** Reference photo asset (read-only in R0; frozen per world version). */
+  photoAssetId: z.string().uuid().nullable().optional(),
   rpgStats: z.array(z.unknown()).max(MAX_CHARACTER_MECHANICS_ITEMS).default([]),
   defaultTriggers: z.array(z.unknown()).max(MAX_CHARACTER_MECHANICS_ITEMS).default([]),
   source: z.record(z.string(), z.unknown()).default({})
 }).passthrough();
+
+/** Whether a world roster entry is a Point-of-View Candidate: the stored flag, else derived from Character use. */
+export function worldPointOfViewEligible(entry: Partial<Pick<PlayableCharacter, "pointOfViewEligible" | "campaignUse">>): boolean {
+  return entry.pointOfViewEligible ?? entry.campaignUse !== "supporting";
+}
 
 export const worldOverviewSchema = z.object({
   title,
@@ -300,7 +310,9 @@ export const campaignCreateSchema = z.object({
   startingCast: z.array(z.object({ characterId, alwaysInContext: z.boolean().default(false) }).strict()).max(30).optional(),
   storyLengthProfile: storyLengthProfileSchema.default(DEFAULT_STORY_LENGTH_PROFILE),
   storyContextBudgetTokens: storyContextBudgetTokensSchema.default(DEFAULT_STORY_CONTEXT_BUDGET_TOKENS),
-  turnControlStyle: campaignTurnControlStyleSchema.default("flexible_action")
+  turnControlStyle: campaignTurnControlStyleSchema.default("flexible_action"),
+  characterTracking: characterTrackingSettingSchema.optional(),
+  characterMatching: characterMatchingSettingSchema.optional()
 });
 
 export const campaignUpdateSchema = z.object({
@@ -311,6 +323,8 @@ export const campaignUpdateSchema = z.object({
   storyLengthProfile: storyLengthProfileSchema.optional(),
   storyContextBudgetTokens: storyContextBudgetTokensSchema.optional(),
   turnControlStyle: campaignTurnControlStyleSchema.optional(),
+  characterTracking: characterTrackingSettingSchema.optional(),
+  characterMatching: characterMatchingSettingSchema.optional(),
   expectedTurnControlStyle: campaignTurnControlStyleSchema.optional(),
   expectedActiveTurnNumber: z.coerce.number().int().min(0).optional(),
   expectedStateRevision: z.coerce.number().int().min(0).optional()
@@ -321,7 +335,9 @@ export const campaignUpdateSchema = z.object({
   value.imageProviderProfileId !== undefined ||
   value.storyLengthProfile !== undefined ||
   value.storyContextBudgetTokens !== undefined ||
-  value.turnControlStyle !== undefined
+  value.turnControlStyle !== undefined ||
+  value.characterTracking !== undefined ||
+  value.characterMatching !== undefined
 ), "At least one field is required.");
 
 export const campaignWorldMigrationSchema = z.object({

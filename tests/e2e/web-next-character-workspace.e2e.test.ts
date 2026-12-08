@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mockAuthoringSession } from "./helpers/authoring-session.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 test.beforeEach(mockAuthoringSession);
 for (const width of [1280, 390]) test(`refine unsaved character at ${width}px`, async ({ page }, info) => {
@@ -17,6 +18,6 @@ for (const width of [1280, 390]) test(`refine unsaved character at ${width}px`, 
   await page.getByRole("button", { name: "Generate", exact: true }).click(); await expect(page.getByText("Proposed: Sailor")).toBeVisible();
   expect(sent.characterId).toBe("hero"); expect(sent.content.playableCharacters[0].profile.story.role).toBe("Unsaved navigator"); expect(sent.prompt).toContain("Make brave");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(`refine-${width}.png`), fullPage: true });
+  await captureEvidence(page, { path: info.outputPath(`refine-${width}.png`), fullPage: true });
   await page.getByRole("button", { name: "Apply", exact: true }).click(); await expect(page.locator('[name="candidate.profile.story.role"]')).toHaveValue("Sailor"); expect(errors).toEqual([]);
 });

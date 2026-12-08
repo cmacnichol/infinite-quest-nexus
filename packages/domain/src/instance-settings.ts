@@ -65,12 +65,25 @@ export function deriveSettingsPolicyForLocalMode(policy: DeploymentSettingsPolic
   if (policy.version < 3 && policy.featureGates.castLifecycleEnabled === undefined) {
     policy = { ...policy, featureGates: { ...policy.featureGates, castLifecycleEnabled: implicitLocal || legacyLifecycleEnabled } };
   }
+  if (implicitLocal) policy = { ...policy, featureGates: { ...policy.featureGates, castAutoMatchEnabled: true } };
   if (!implicitLocal || policy.version !== 1 || policy.featureGates.castPresetsEnabled !== undefined
     || policy.featureGates.castContextWithoutDiscoveryEnabled !== undefined) return policy;
   return { ...policy, featureGates: { ...policy.featureGates, castPresetsEnabled: true, castContextWithoutDiscoveryEnabled: true, castContextEnabled: true, castEditingEnabled: true } };
 }
 /** Gates a local single-user install can turn on from the panel alone. */
-export const LOCAL_PANEL_GATES: ReadonlySet<string> = new Set(["castLifecycleEnabled", "castPresetsEnabled", "castContextWithoutDiscoveryEnabled", "castContextEnabled", "castEditingEnabled"]);
+export const LOCAL_PANEL_GATES: ReadonlySet<string> = new Set(["castLifecycleEnabled", "castPresetsEnabled", "castContextWithoutDiscoveryEnabled", "castContextEnabled", "castEditingEnabled", "castAutoMatchEnabled"]);
+type LocalSettingsBootstrap = { instanceSettingsAccessMode?: string | undefined; instanceSettingsPolicyFile?: string | undefined; castAutoMatchEnabled?: boolean | undefined };
+/** Whether the panel decides this gate without the environment. A mounted policy keeps the environment as the limit for automatic matching. */
+export function isLocalPanelGate(key: string, bootstrap: LocalSettingsBootstrap): boolean {
+  return bootstrap.instanceSettingsAccessMode === "local-single-user" && LOCAL_PANEL_GATES.has(key)
+    && (key !== "castAutoMatchEnabled" || !bootstrap.instanceSettingsPolicyFile);
+}
+/** The automatic matching value for an implicit local installation that never saved one: the environment's.
+ * Undefined for every other installation, whose stored value stands. */
+export function localAutoMatchDefault(bootstrap: LocalSettingsBootstrap): boolean | undefined {
+  return bootstrap.instanceSettingsAccessMode === "local-single-user" && !bootstrap.instanceSettingsPolicyFile
+    ? bootstrap.castAutoMatchEnabled === true : undefined;
+}
 /** Policy disables capabilities; incompatible numeric preferences reject activation. Inputs stay immutable. */
 export function resolveInstanceSettings(requested: InstanceSettings, policy: DeploymentSettingsPolicy, capacity: RuntimeRoleCapacity): SettingsResolution {
   const parsed = instanceSettingsSchema.safeParse(requested);

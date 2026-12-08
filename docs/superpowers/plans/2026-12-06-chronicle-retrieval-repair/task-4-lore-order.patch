@@ -1,0 +1,60 @@
+diff --git a/packages/domain/src/world-fiction-reference.ts b/packages/domain/src/world-fiction-reference.ts
+index de6a0890..75411dbf 100644
+--- a/packages/domain/src/world-fiction-reference.ts
++++ b/packages/domain/src/world-fiction-reference.ts
+@@ -83,7 +83,16 @@ export function selectWorldFictionReferences(input: WorldFictionSelectionInput):
+     !entity.aliases.some((alias) => (byTerm.get(normalizeEntityTerm(alias))?.length ?? 0) > 1 && new RegExp(`(?<![\\p{L}\\p{N}_])${normalizeEntityTerm(alias).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{L}\\p{N}_])`, "u").test(normalizedSeed))
+     && [...terms(`${entity.name} ${Object.values(entity.fiction).join(" ")}`)].some((term) => seedTerms.has(term))
+   ));
+-  const selectedEntities = relevantEntities.sort((left, right) => left.value.rank - right.value.rank || left.value.sourcePath.localeCompare(right.value.sourcePath)).slice(0, ENTITY_LIMIT).map((item) => item.value);
++  // Unnamed entries are ordered by the rarity of the words they share with the scene. Eligibility is unchanged.
++  const entityTerms = new Map(entities.map((entity) => [entity.identity, terms(`${entity.name} ${Object.values(entity.fiction).join(" ")}`)]));
++  const documentFrequency = new Map<string, number>();
++  for (const values of entityTerms.values()) for (const term of values) if (seedTerms.has(term)) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
++  const score = new Map(relevantEntities.map(({ entity }) => [entity.identity, [...entityTerms.get(entity.identity)!]
++    .reduce((sum, term) => sum + (seedTerms.has(term) ? Math.log(entities.length / documentFrequency.get(term)!) : 0), 0)]));
++  const order = new Map(entities.map((entity, index) => [entity.identity, index]));
++  const selectedEntities = relevantEntities.sort((left, right) => left.value.rank - right.value.rank
++    || (left.value.rank === 0 ? 0 : score.get(right.entity.identity)! - score.get(left.entity.identity)!)
++    || order.get(left.entity.identity)! - order.get(right.entity.identity)!).slice(0, ENTITY_LIMIT).map((item) => item.value);
+   omissions.entityCapCount = Math.max(0, relevantEntities.length - selectedEntities.length);
+   const selectedRelationships = relationships.sort((left, right) => left.sourcePath.localeCompare(right.sourcePath)).slice(0, RELATIONSHIP_LIMIT);
+   omissions.relationshipCapCount = Math.max(0, relationships.length - selectedRelationships.length);
+diff --git a/tests/unit/world-fiction-reference.test.ts b/tests/unit/world-fiction-reference.test.ts
+index 54af7cd7..60afe34b 100644
+--- a/tests/unit/world-fiction-reference.test.ts
++++ b/tests/unit/world-fiction-reference.test.ts
+@@ -2,6 +2,33 @@ import { describe, expect, it } from "vitest";
+ import { selectWorldFictionReferences, WORLD_FICTION_REFERENCE_SHAPE_TABLE } from "../../packages/domain/src/world-fiction-reference.js";
+ 
+ describe("pinned world fiction references", () => {
++  const hamlets = Array.from({ length: 40 }, (_, index) => ({ id: `hamlet-${index}`, name: `Hamlet ${index}`,
++    description: "A quiet hamlet where a body of fishermen mends grey nets." }));
++  const order = { id: "order", name: "Order of the Ashen Veil", description: "Assassins who poison rulers with nightshade and leave a grey feather on the body." };
++  const select = (entities: readonly unknown[], direction: string) => selectWorldFictionReferences({
++    worldVersionId: "00000000-0000-4000-8000-000000000001", worldContent: { entities, relationships: [] },
++    direction, currentScene: "The king lies dead. A grey feather rests on the body.", openThreads: [], selectedCharacterAliases: []
++  });
++
++  it("keeps the unnamed entry that shares the scene's rarest words, wherever the author placed it", () => {
++    const direction = "I examine the feather and test the goblet for nightshade.";
++    const last = select([...hamlets, order], direction);
++    expect(last.entries).toHaveLength(24);
++    expect(last.omissions.entityCapCount).toBe(17);
++    expect(last.entries[0]!.sourcePath).toBe("/entities/40");
++    expect(select([order, ...hamlets], direction).entries[0]!.sourcePath).toBe("/entities/0");
++  });
++
++  it("keeps named entries first and breaks ties in authored order", () => {
++    const result = select([...hamlets, order], "I ride to Hamlet 12.");
++    expect(result.entries.slice(0, 4).map((entry) => entry.sourcePath)).toEqual(["/entities/12", "/entities/40", "/entities/0", "/entities/1"]);
++    expect(result.entries.map((entry) => entry.sourcePath).slice(4, 13)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10].map((index) => `/entities/${index}`));
++  });
++
++  it("still offers every eligible entry of a small world", () => {
++    expect(select([...hamlets.slice(0, 5), order], "I examine the feather.").entries).toHaveLength(6);
++  });
++
+   it("selects a complete sibling relationship after direct alias matches without flooding the roster", () => {
+     const result = selectWorldFictionReferences({
+       worldVersionId: "00000000-0000-4000-8000-000000000001",

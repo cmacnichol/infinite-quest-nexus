@@ -67,4 +67,21 @@ describe("campaign transfer compatibility", () => {
     ]));
     expect(findings.some((finding) => finding.severity === "blocking")).toBe(false);
   });
+
+  it("reports a name-only starting character as a warning, never a block", () => {
+    const source = world("hero");
+    const target = worldContentSchema.parse({ ...world("hero"), playableCharacters: [{ id: "hero", name: "Hero" }] });
+    const findings = assessCampaignTransferCompatibility({
+      sourceWorldId: "world-one",
+      targetWorldId: "world-two",
+      targetWorldStatus: "active",
+      sourceContent: source,
+      targetContent: target,
+      selectedCharacterId: "hero",
+      characterSnapshot: source.playableCharacters[0]!,
+      campaignState: { rpgStats: [], defaultTriggers: [], eventTriggers: [] }
+    });
+    expect(findings).toContainEqual(expect.objectContaining({ code: "target_missing_character_text", severity: "warning" }));
+    expect(findings.some((finding) => finding.severity === "blocking")).toBe(false);
+  });
 });

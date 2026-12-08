@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CastCharacter, CastDiscoveryStatus } from "@infinite-quest/contracts";
-import { castRosterRow, characterProvenanceLabel, trackingSummary } from "../../packages/client-core/src/index.js";
+import { castActivityText, castRosterRow, characterProvenanceLabel, trackingSummary } from "../../packages/client-core/src/index.js";
 
 const person = (changes: Partial<CastCharacter> = {}): CastCharacter => ({ id: "id", name: "Name", aliases: [], origin: { kind: "manual" } as CastCharacter["origin"], profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 4, lastMentionedTurn: null, ...changes });
 const origin = (kind: string) => ({ kind } as CastCharacter["origin"]);
@@ -8,10 +8,10 @@ const status = (changes: Partial<CastDiscoveryStatus> = {}): CastDiscoveryStatus
 
 describe("cast roster presentation", () => {
   it("labels each origin", () => {
-    expect(["protagonist", "world", "discovered", "manual"].map(kind => characterProvenanceLabel({ origin: origin(kind) }))).toEqual(["Main character", "From world", "Discovered", "Added by you"]);
+    expect(["protagonist", "world", "discovered", "manual"].map(kind => characterProvenanceLabel({ origin: origin(kind) }))).toEqual(["Starting character", "From world", "Discovered", "Added by you"]);
   });
   it("orders badges with counts", () => {
-    expect(castRosterRow(person({ origin: origin("protagonist"), pinned: true, ignored: true, removed: true }), { review: true, reviewCount: 3, conflict: true, conflictCount: 1 }).badges.map(b => b.label)).toEqual(["Main", "Pinned", "Ignored", "Removed", "Needs review (3)", "Conflict (1)"]);
+    expect(castRosterRow(person({ origin: origin("protagonist"), pinned: true, ignored: true, removed: true }), { review: true, reviewCount: 3, conflict: true, conflictCount: 1 }).badges.map(b => b.label)).toEqual(["Started as", "Pinned", "Ignored", "Removed", "Needs review (3)", "Conflict (1)"]);
   });
   it("truncates a role to at most 120 code points including the ellipsis", () => {
     const summary = castRosterRow(person({ profile: { "story.role": "🜂".repeat(130) } })).summary;
@@ -21,10 +21,21 @@ describe("cast roster presentation", () => {
     expect(castRosterRow(person({ lastMentionedTurn: 9 })).lastSeen).toBe("Last seen turn 9");
     expect(castRosterRow(person()).lastSeen).toBe("Last seen turn 4");
   });
+  it("does not report a stale last-seen turn for the main character, who is in every turn", () => {
+    const main = person({ origin: origin("protagonist"), lastObservedTurn: 0, lastMentionedTurn: 111 });
+    expect(castRosterRow(main).lastSeen).toBe("In every turn");
+    expect(castActivityText(main)).toBe("Starting character, in every turn");
+    expect(castActivityText(person({ lastMentionedTurn: 9 }))).toBe("Last observed turn 4 · Last mentioned turn 9");
+    expect(castActivityText(person())).toBe("Last observed turn 4");
+  });
   it("summarises tracking states and review counts", () => {
     expect(trackingSummary(null)).toEqual({ tone: "warning", headline: "Character tracking status is unavailable. Saved characters are still available.", details: [] });
     expect(trackingSummary(status({ coverageStartTurn: 2, trackedThroughTurn: 8 }))).toEqual({ tone: "ok", headline: "Character tracking is up to date.", details: ["Tracked turns 2–8. Earlier turns are not included."] });
-    expect(trackingSummary(status({ state: "failed" })).tone).toBe("error");
+    expect(trackingSummary(status({ state: "failed" }))).toMatchObject({ tone: "warning", headline: "1 turn couldn’t be tracked. Later turns are still tracked, and your story is saved." });
+    const jobs = (failed: number) => ({ queued: 0, runningTurn: null, retryWait: 0, failed, complete: 4 });
+    expect(trackingSummary(status({ state: "failed", automaticJobs: jobs(3) })).headline).toBe("3 turns couldn’t be tracked. Later turns are still tracked, and your story is saved.");
+    expect(trackingSummary(status({ state: "catching_up", automaticJobs: jobs(2) })).details).toContain("2 turns couldn’t be tracked.");
+    expect(trackingSummary(status({ state: "catching_up", automaticJobs: jobs(0) })).details).toEqual([]);
     expect(trackingSummary(status({ state: "catching_up", unresolvedCount: 1 })).details).toContain("1 character match needs review.");
     expect(trackingSummary(status({ unresolvedCount: 2 })).details).toContain("2 character matches need review.");
   });

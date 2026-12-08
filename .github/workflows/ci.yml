@@ -8,61 +8,54 @@ on:
 permissions:
   contents: read
 
+# A new push replaces the previous run of the same pull request. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
         with:
-          node-version: 24
-          cache: pnpm
+          fetch-depth: 2
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Detect documentation-only pull requests
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # HEAD is the pull request's merge commit, so HEAD^1 is its base. Any doubt runs every job.
+          code=true
+          if [[ "$EVENT_NAME" == "pull_request" ]] &&
+            files="$(git diff --name-only --no-renames HEAD^1 HEAD)" &&
+            [[ -n "$files" ]] &&
+            ! grep -qvE '^docs/|^[^/]+\.md$' <<<"$files"; then
+            code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+  tests:
+    needs: changes
+    uses: ./.github/workflows/test-suite.yml
+    with:
+      code: ${{ needs.changes.outputs.code == 'true' }}
 
-      - name: Reject story exports and sensitive data
-        run: pnpm check:data
-
-      - name: Type check
-        run: pnpm check
-
-      - name: Test unit suite
-        run: pnpm test:unit
-
-      - name: Test PostgreSQL integration suite
-        timeout-minutes: 30
-        run: pnpm test:integration
-
-      - name: Run browser tests
-        run: pnpm test:e2e
-
-      - name: Build application
-        run: pnpm build
-
-      - name: Report web bundle budgets
-        run: pnpm check:web-bundle-budget
-
-      - name: Validate Compose configuration
-        run: POSTGRES_PASSWORD="$(openssl rand -hex 32)" docker compose config --quiet
-
-      - name: Validate Swarm configuration
-        run: docker stack config -c deploy/swarm/stack.yaml >/dev/null
-
-      - name: Build container image
-        run: docker build --tag infinitequest-nexus:ci .
-
-      - name: Verify container web artifacts
-        run: >-
-          docker run --rm --entrypoint sh infinitequest-nexus:ci -c
-          'test -f /app/apps/web/dist/index.html &&
-          test -f /app/apps/web-next/dist/index.html'
+  # The one check to require on main. A documentation-only pull request skips jobs inside the test suite.
+  ci-passed:
+    needs: [changes, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
+          jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" >/dev/null

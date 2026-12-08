@@ -59,6 +59,7 @@ type MappingFixture = Readonly<{
 const mappingFixtures: Record<GenerationApplicationErrorReason, MappingFixture> = {
   idempotency_mismatch: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The idempotency key was already used for a different generation request." },
   provider_profile_changed_refresh_required: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The selected text provider changed while this generation was being prepared. Refresh and try again.", expectedDetails: { code: "provider_profile_changed_refresh_required" } },
+  required_response_schema_unverified: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "The selected model has no current verification for a required response schema and delivery mode. Verify the model in Provider Profiles or change its Structured output policy.", expectedDetails: { code: "required_response_schema_unverified" } },
   native_text_execution_unavailable: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This OpenRouter preset requires native text execution, which is unavailable. Choose a concrete Model or enable native admission.", expectedDetails: { code: "native_text_execution_unavailable" } },
   action_only_mode: { kind: "invalid_state", details: {}, expectedStatusCode: 400, expectedMessage: "This campaign accepts player actions only." },
   story_only_scene_required: { kind: "invalid_state", details: {}, expectedStatusCode: 400, expectedMessage: "This Story Direction campaign accepts scene input only." },
@@ -87,6 +88,11 @@ const mappingFixtures: Record<GenerationApplicationErrorReason, MappingFixture> 
   review_decision_required: { kind: "conflict", details: {}, expectedStatusCode: 409, expectedMessage: "This generation is waiting for a review decision. Refresh the story page and use Retry in the review panel.", expectedDetails: { code: "generation_review_required" } },
   retry_source_state: { kind: "invalid_state", details: {}, expectedStatusCode: 409, expectedMessage: "Only recoverable or failed generation jobs can be retried." },
   cancel_source_state: { kind: "invalid_state", details: {}, expectedStatusCode: 409, expectedMessage: "Only active generation jobs can be cancelled." },
+  pov_not_in_cast: { kind: "invalid_state", details: {}, expectedStatusCode: 422, expectedMessage: "That character is not part of this campaign. Choose another point of view.", expectedDetails: { code: "pov_not_in_cast" } },
+  pov_not_eligible: { kind: "invalid_state", details: {}, expectedStatusCode: 422, expectedMessage: "That character is not available as point of view. Turn it on in their profile, or choose someone else.", expectedDetails: { code: "pov_not_eligible" } },
+  pov_character_unavailable: { kind: "invalid_state", details: {}, expectedStatusCode: 422, expectedMessage: "The point-of-view character was removed or merged. Choose another point of view. To replace this turn, rewind first.", expectedDetails: { code: "pov_character_unavailable" } },
+  pov_game_mode: { kind: "invalid_state", details: {}, expectedStatusCode: 422, expectedMessage: "The point of view can be changed only in Storyteller campaigns.", expectedDetails: { code: "pov_game_mode" } },
+  pov_context_unavailable: { kind: "invalid_state", details: {}, expectedStatusCode: 422, expectedMessage: "Changing the point of view needs Story Memory and character tracking. Turn them on, or continue as the Starting Character.", expectedDetails: { code: "pov_context_unavailable" } },
   discard_source_state: { kind: "invalid_state", details: {}, expectedStatusCode: 409, expectedMessage: "Only recoverable or failed generation jobs can be discarded." }
 };
 

@@ -422,6 +422,21 @@ describe("System Archive preview restore keys", () => {
     } as never, new Set());
   }
 
+  it("requires receipt-only cast photos to belong to the System Archive asset inventory", async () => {
+    const index = await SystemArchivePreviewIndex.create();
+    try {
+      const assetId = randomUUID(), characterId = randomUUID(), eventId = randomUUID(), campaignId = randomUUID();
+      const record = { domain: "campaigns", sourceId: campaignId, record: { worldVersionId: randomUUID(), activeTurnNumber: 0,
+        ...noCharacterAuthority, cast: { formatVersion: 6, revision: 1,
+          characters: [{ id: characterId, origin: { kind: "manual" }, firstObservedTurn: 0 }],
+          events: [{ id: eventId, effectiveTurnNumber: 0, revision: 1, commands: [], receipt: { result: { character: {
+            photo: { assetId, source: "uploaded" }
+          } } } }] } } };
+      expect(() => index.add(record as never, new Set())).toThrow(expect.objectContaining({ code: "archive-world-mismatch" }));
+      expect(() => index.add(record as never, new Set([assetId]))).not.toThrow();
+    } finally { await index.close(); }
+  });
+
   it("rejects a campaign-scoped prompt whose campaign is absent from the archive", async () => {
     const index = await SystemArchivePreviewIndex.create();
     try {

@@ -4,10 +4,10 @@ import { stageEditorOrganize } from "../../packages/client-core/src/characters/e
 import { createWorldFormSession } from "../../apps/web/src/character-editor/world-form-session.js";
 const fixture = () => playableCharacterSchema.parse({ id: "mira", name: "Mira", profile: { story: { role: "Guide" }, appearance: { hair: "Silver", extension: { raw: true } } }, source: { nested: { imported: true } }, rpgStats: [{ id: "s", skill: "Resolve", score: 12, covers: "Fear", extension: [1] }], defaultTriggers: [{ id: "t", label: "Oil", initialValue: "old", updateRules: "At night", extension: true }] });
 describe("world form session", () => {
-  it("retains unknown story extensions without counting them as authored guidance", () => {
+  it("retains unknown story extensions and saves a name-only character", () => {
     const original = playableCharacterSchema.parse({ id: "extension", name: "Mira", profile: { story: { extension: "import marker" } } });
     const session = createWorldFormSession(original);
-    expect(() => session.projectForCommit()).toThrow("at least one story detail");
+    expect(session.projectForCommit()).toMatchObject({ name: "Mira", campaignUse: "playable" });
     const capture = session.read(); capture.campaignUse = "supporting"; session.capture(capture);
     expect(session.projectForCommit().profile!.story.extension).toBe("import marker");
   });

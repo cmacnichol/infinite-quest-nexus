@@ -4,6 +4,7 @@ import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fix
 import type { LegacyUiFixture } from "./helpers/legacy-ui-fixtures.types.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { generationJobSnapshotSchema, generationResultSchema, illustrationConfigResponseSchema } from "../../packages/contracts/src/index.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const imageConfig = illustrationConfigResponseSchema.parse({
@@ -119,13 +120,11 @@ test("blocked_image_does_not_block_narration_or_the_accepted_turn_count", async 
     expect(configIndex).toBeGreaterThanOrEqual(0);
     expect(stateIndex).toBeLessThan(configIndex);
     const desktopPath = testInfo.outputPath("t27-images-pending-desktop.png");
-    await page.screenshot({ path: desktopPath, fullPage: true });
-    await testInfo.attach("desktop-reading-with-images-pending", { path: desktopPath, contentType: "image/png" });
+    if (await captureEvidence(page, { path: desktopPath, fullPage: true })) await testInfo.attach("desktop-reading-with-images-pending", { path: desktopPath, contentType: "image/png" });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.locator("#scene-2 .scene-narration")).toBeVisible();
     const narrowPath = testInfo.outputPath("t27-images-pending-narrow.png");
-    await page.screenshot({ path: narrowPath, fullPage: true });
-    await testInfo.attach("narrow-reading-with-images-pending", { path: narrowPath, contentType: "image/png" });
+    if (await captureEvidence(page, { path: narrowPath, fullPage: true })) await testInfo.attach("narrow-reading-with-images-pending", { path: narrowPath, contentType: "image/png" });
   } finally {
     configGate.release();
   }

@@ -288,7 +288,7 @@ integration("Story Direction choice repair PostgreSQL workflow", () => {
       choices: ["Enter beneath the dark lantern.", "Call for the keeper in the rain.", "Study the extinguished lantern.", "Circle the tower for another door."],
       suggestion: "Trace why the keeper's lantern went dark.", imagePrompt: "Rainy moonlit observatory doorway.",
       response: "main-choice-repair-response", metadata: { responseId: "main-choice-repair-response" },
-      state: { scratchpad: "Mara opened the west door.", trackers: [{ name: "west door", value: "open" }],
+      state: { scratchpad: "Mara opened the west door.", trackers: [],
         continuitySummary: "Mara opened the west door in the rain.",
         canonicalFacts: ["The keeper's lantern is dark above the west door."],
         supersededFacts: [],

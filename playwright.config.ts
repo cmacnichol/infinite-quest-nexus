@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { fullScope } from "./tests/helpers/test-scope.js";
 
 const legacyPort = Number(process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173");
 const webNextPort = Number(process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174");
@@ -6,14 +7,17 @@ const reuseExistingServer = process.env.PLAYWRIGHT_REUSE_EXISTING_SERVER === "tr
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  // These files need the servers started by their own playwright.*.config.ts.
-  testIgnore: ["quiet-leaf-*.e2e.test.ts", "story-only-campaigns.e2e.test.ts", "story-only-new-ui.e2e.test.ts", "web-awesome-core.e2e.test.ts"],
-  fullyParallel: false,
+  // These files need the runtime configured by playwright.story-only-runtime.config.ts.
+  testIgnore: ["story-only-campaigns.e2e.test.ts", "story-only-new-ui.e2e.test.ts", "story-only-point-of-view.e2e.test.ts"],
+  // The nightly workflow runs these too, with TEST_SCOPE=full.
+  ...(fullScope ? {} : { grepInvert: /@nightly/u }),
+  // CI shards split by test, so the largest files cannot dominate one shard.
+  fullyParallel: true,
   // Zoom and contrast tests launch extra browsers on the shared CI runner.
   workers: process.env.CI ? 2 : 4,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [["list"], ["github"]] : "line",
+  reporter: process.env.CI ? [["list"], ["github"], ["./scripts/retried-tests-reporter.ts"]] : "line",
   timeout: 30_000,
   expect: { timeout: 8_000 },
   use: {

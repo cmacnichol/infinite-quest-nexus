@@ -20,6 +20,10 @@ async function failure(response: Response, streaming = false, baseUrl = profile.
   expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toMatchObject({ model: "@preset/test", response_format: { type: "json_object" } });
   return error;
 }
+const sseHeaders = { "content-type": "text/event-stream" };
+function errorFrame(error: Record<string, unknown>) {
+  return `data: ${JSON.stringify({ id: "gen-stream", error, choices: [{ delta: { content: "" }, finish_reason: "error" }] })}\n\n`;
+}
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 describe("safe provider failure capture", () => {
   it.each(["0", "2", "Sat, 03 Oct 2026 12:00:02 GMT"])("parses retry %s using observation time", value => {
@@ -72,6 +76,61 @@ describe("safe provider failure capture", () => {
     expect(error.providerFailure).toMatchObject({ source: "sse_error", httpStatus: 200, upstreamStatus: 429, successfulResponseStarted: true, emittedOutput: output });
     expect(error.partialContent).toBe(output ? "partial" : "");
     if (output) expect(error.observedUsage).toMatchObject({ inputTokens: 3, outputTokens: 2 });
+  });
+  it.each([false, true])("captures a typed 400 after HTTP 200 with output=%s", async output => {
+    const content = output ? 'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n' : "";
+    const error = await failure(new Response(content + errorFrame({
+      code: 400, message: "PRIVATE_MESSAGE",
+      metadata: { error_type: "context_length_exceeded", raw: "PRIVATE_RAW" }
+    }), { headers: sseHeaders }), true);
+    expect(error).toMatchObject({
+      responseId: "gen-stream", openRouterErrorType: "context_length_exceeded",
+      providerFailure: {
+        source: "sse_error", httpStatus: 200, upstreamStatus: 400, successfulResponseStarted: true,
+        emittedOutput: output, reason: "unknown", upstreamCode: null, metadataStatus: "recognized"
+      }
+    });
+    expect(providerFailureEvidenceSchema.parse(error.providerFailure)).toEqual(error.providerFailure);
+    expect(JSON.stringify(error)).not.toContain("PRIVATE_");
+  });
+  it.each([
+    { code: 400 },
+    { code: 400, metadata: ["invalid_prompt"] },
+    { code: 400, metadata: { error_type: { value: "invalid_prompt" } } },
+    { code: 400, metadata: { error_type: "private_unrecognized_canary" } },
+    { code: 400, type: "invalid_prompt", metadata: { provider_code: "invalid_prompt" } }
+  ])("keeps an unavailable typed error unknown", async frame => {
+    const error = await failure(new Response(errorFrame(frame) + errorFrame({
+      code: 500, metadata: { error_type: "server" }
+    }), { headers: sseHeaders }), true);
+    expect(error.openRouterErrorType).toBeNull();
+    expect(error.providerFailure.upstreamStatus).toBe(400);
+    expect(JSON.stringify(error)).not.toContain("private_unrecognized_canary");
+  });
+  it.each(["https://compatible.test/v1", "https://openrouter.ai:8443/api/v1", "http://openrouter.ai/api/v1"])(
+    "does not attribute a typed error to OpenRouter from %s", async baseUrl => {
+      const error = await failure(new Response(errorFrame({
+        code: 400, metadata: { error_type: "invalid_request" }
+      }), { headers: sseHeaders }), true, baseUrl);
+      expect(error.openRouterErrorType).toBeNull();
+      expect(error.providerFailure).toMatchObject({ source: "sse_error", httpStatus: 200, upstreamStatus: 400 });
+    }
+  );
+  it("retains the type of a complete error frame when the stream subsequently disconnects", async () => {
+    const frame = errorFrame({ code: 400, metadata: { error_type: "invalid_request" } });
+    const segments = [frame.slice(0, 24), frame.slice(24)];
+    const stream = new ReadableStream({
+      pull(controller) {
+        const segment = segments.shift();
+        if (segment) controller.enqueue(new TextEncoder().encode(segment));
+        else controller.error(new Error("socket terminated"));
+      }
+    });
+    const error = await failure(new Response(stream, { headers: sseHeaders }), true);
+    expect(error).toMatchObject({
+      responseId: "gen-stream", openRouterErrorType: "invalid_request",
+      providerFailure: { source: "transport_error", httpStatus: 200, successfulResponseStarted: true, emittedOutput: false }
+    });
   });
   it("preserves stream interruption evidence", async () => {
     const logged = vi.spyOn(logger, "error").mockImplementation(() => undefined);

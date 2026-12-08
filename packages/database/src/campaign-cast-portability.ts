@@ -1,6 +1,6 @@
 import { buildCastDiscoverySource } from "../../domain/src/campaign-cast-discovery.js";
 import { randomUUID } from "node:crypto";
-import { castBatchReceiptSchema, castStoredCommandSchema, portableCampaignCastSchema, type CastScope, type PortableCampaignCast,
+import { castArchiveNeedsV7, castBatchReceiptSchema, castFieldSchema, castReceiptNeedsV6, parsePortableCampaignCast, castStoredCommandSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS, type CastScope, type PortableCampaignCast,
   type CastBatchReceipt } from "../../contracts/src/campaign-cast.js";
 import type { DatabaseClient } from "./pool.js";
 import { rebuildCastWithClient } from "./campaign-cast-repository.js";
@@ -27,7 +27,7 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
   }) && event.attachment.observationIds.every((id: string) => observationIds.has(id))).map((event) => event.id));
   const active = (await client.query("SELECT active_turn_number FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0].active_turn_number;
   const retained = events.map((event) => ({ ...event, attachment: validAttachments.has(event.id) ? event.attachment : undefined, effectiveTurnNumber: Math.min(event.effectiveTurnNumber, active),
-    commands: event.commands.map((raw: unknown) => castStoredCommandSchema.parse(raw)).filter((item: ReturnType<typeof castStoredCommandSchema.parse>) => (item.command.kind !== "observe" || observationIds.has(item.observationId)) && (item.command.kind !== "detach" || validAttachments.has(item.command.eventId)))
+    commands: event.commands.map((raw: unknown) => castStoredCommandSchema.parse(raw)).filter((item: ReturnType<typeof castStoredCommandSchema.parse>) => item.command.kind !== "set_starting_profile" && (item.command.kind !== "observe" || observationIds.has(item.observationId)) && (item.command.kind !== "detach" || validAttachments.has(item.command.eventId)))
       .map((item: ReturnType<typeof castStoredCommandSchema.parse>) => {
         const command = item.command;
         if ((command.kind === "create" || command.kind === "mention") && command.evidence?.kind === "turn") {
@@ -49,17 +49,25 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
       || event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "seed_profile" || command.kind === "edit_authored_profile"
         || command.kind === "override" && command.value.length > 2_000);
   });
-  const needsV4 = retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => ["merge", "unmerge", "remove", "restore"].includes(command.kind) || command.kind === "identity" && command.aliasChanges));
+  // An undo that took a character out of the cast marks the person in its receipt as removed, without a remove command.
+  const needsV4 = retained.some(event => castBatchReceiptSchema.parse(event.receipt).result?.character.removed || event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => ["merge", "unmerge", "remove", "restore"].includes(command.kind) || command.kind === "identity" && command.aliasChanges));
   const needsV5 = retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "retract_observation" || command.kind === "restore_observation"));
-  return portableCampaignCastSchema.parse({ formatVersion: needsV5 ? 5 : needsV4 ? 4 : needsV3 ? 3 : 2, revision: state.revision, characters,
-    events: needsV5 || needsV4 || needsV3 ? retained : retained.map(({ receipt, ...event }) => event) });
+  const protagonistIds = new Set(characters.filter(person => person.origin.kind === "protagonist").map(person => person.id));
+  const needsV6 = retained.some(event => {
+    return castReceiptNeedsV6(castBatchReceiptSchema.parse(event.receipt));
+  }) || retained.some(event => event.commands.some(({ command }: ReturnType<typeof castStoredCommandSchema.parse>) => command.kind === "set_automation"
+    || (command.kind === "observe" || command.kind === "override" || command.kind === "clear_override") && !castFieldSchema.safeParse(command.field).success
+    || (command.kind === "override" || command.kind === "clear_override") && protagonistIds.has(command.characterId)));
+  const needsV7 = castArchiveNeedsV7(retained, characters);
+  return portableCampaignCastSchema.parse({ formatVersion: needsV7 ? 7 : needsV6 ? 6 : needsV5 ? 5 : needsV4 ? 4 : needsV3 ? 3 : 2, revision: state.revision, characters,
+    events: needsV7 || needsV6 || needsV5 || needsV4 || needsV3 ? retained : retained.map(({ receipt, ...event }) => event) });
 }
 
 export async function importCampaignCast(client: DatabaseClient, scope: CastScope, raw: unknown,
-  maps: { turns: ReadonlyMap<string, string>; worlds: ReadonlyMap<string, string> }): Promise<void> {
-  if (raw === undefined || raw === null) return;
-  if (typeof raw === "object" && "formatVersion" in raw && raw.formatVersion !== 1 && raw.formatVersion !== 2 && raw.formatVersion !== 3 && raw.formatVersion !== 4 && raw.formatVersion !== 5) throw new Error("cast_archive_version_unsupported");
-  const payload = portableCampaignCastSchema.parse(raw);
+  maps: { turns: ReadonlyMap<string, string>; worlds: ReadonlyMap<string, string>; assets?: ReadonlyMap<string, string> }): Promise<{ characterIds: ReadonlyMap<string, string> }> {
+  if (raw === undefined || raw === null) return { characterIds: new Map() };
+  if (typeof raw === "object" && "formatVersion" in raw && !SUPPORTED_CAST_ARCHIVE_VERSIONS.includes(raw.formatVersion as number)) throw new Error("cast_archive_version_unsupported");
+  const payload = parsePortableCampaignCast(raw);
   const characterIds = new Map(payload.characters.map((person) => [person.id, randomUUID()]));
   const eventIds = new Map(payload.events.map((event) => [event.id, randomUUID()]));
   const observationIds = new Map(payload.events.flatMap((event) => event.commands.flatMap((item) => item.observationId ? [[item.observationId, randomUUID()] as const] : [])));
@@ -76,6 +84,7 @@ export async function importCampaignCast(client: DatabaseClient, scope: CastScop
       ? { ...evidence, worldVersionId: requireId(maps.worlds, evidence.worldVersionId) }
       : { kind: "historical_world", sourceWorldVersionId: evidence.worldVersionId, sourcePath: evidence.sourcePath } : evidence,
     turnEvidence: evidence => evidence.invalidated ? evidence : { ...evidence, turnId: requireId(maps.turns, evidence.turnId) },
+    asset: id => requireId(maps.assets ?? new Map(), id),
     invalidReference: () => new Error("cast_archive_reference_invalid")
   };
   const people = payload.characters.map(person => ({ ...person, id: requireId(characterIds, person.id), origin: rules.origin(person.origin) }));
@@ -83,6 +92,7 @@ export async function importCampaignCast(client: DatabaseClient, scope: CastScop
   const events = payload.events.map(event => {
     for (const { command } of event.commands) {
       if (command.kind === "create" || command.kind === "identity") { validateCastFiction(command.name); command.aliases.forEach(validateCastFiction); }
+      if (command.kind === "learn_alias") validateCastFiction(command.alias);
       if (command.kind === "observe" || command.kind === "override") validateCastFiction(command.value);
       if (command.kind === "seed_profile") {
         validateCastFiction(command.rosterName);
@@ -176,4 +186,5 @@ export async function importCampaignCast(client: DatabaseClient, scope: CastScop
     }
   }
   await rebuildCastWithClient(client, scope);
+  return { characterIds };
 }

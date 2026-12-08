@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = resolve(process.env.PLAYWRIGHT_EVIDENCE_DIRECTORY ?? "test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T18");
@@ -48,7 +49,7 @@ async function openNewWorld(page: Page, writes: Array<{ method: string; path: st
 
 test("new character offers manual fallback and detailed notes while keeping empty imported source hidden", async ({ page }) => {
   await openNewWorld(page);
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await expect(page.locator(".character-quick-create")).toBeVisible();
   await expect(page.locator("#characterName")).toBeVisible();
   await expect(page.locator("#characterRole")).toBeVisible();
@@ -57,20 +58,20 @@ test("new character offers manual fallback and detailed notes while keeping empt
   await expect(page.locator("#characterGeneratorUnavailable")).toContainText("Provider Setup");
   await expect(page.locator("#characterGenerator")).toBeHidden();
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
-  await worldSection(page, "History and notes");
+  await worldSection(page, "Notes");
   await expect(page.locator("#characterUnclassifiedNotes")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.locator("#characterDialog").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: resolve(evidenceDirectory, "new-character-mobile-notes.png") });
+  expect(await page.locator("#worldCharacterEditor").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "new-character-mobile-notes.png") });
   await page.locator("#cancelCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.locator("#discardChangesDialog")).toBeHidden();
 });
 
 test("section changes preserve appearance, mechanics, and imported metadata through Apply and parent Save", async ({ page }, info) => {
   const writes: Array<{ method: string; path: string; body: unknown }> = [];
   await openNewWorld(page, writes);
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Mira Vale");
   await page.locator("#characterRole").fill("Guide");
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
@@ -82,7 +83,7 @@ test("section changes preserve appearance, mechanics, and imported metadata thro
   const row = page.locator("#characterStats .character-edit-row").last();
   await row.locator('[data-character-field="name"]').fill("Resolve");
   await row.locator('[data-character-field="value"]').fill("17");
-  await worldSection(page, "History and notes");
+  await worldSection(page, "Notes");
   await page.locator("#characterUnclassifiedNotes").fill("Unsorted imported-era note");
   await worldSection(page, "Identity");
   await page.locator("#characterAliases").fill("Wren, the Keeper\nNorth Star");
@@ -92,9 +93,9 @@ test("section changes preserve appearance, mechanics, and imported metadata thro
   await worldSection(page, "Identity");
   await expect(page.locator("#characterAliases")).toHaveValue("Wren, the Keeper\nNorth Star");
   await page.locator("#cancelCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  await expect(page.locator("#worldCharacterEditor")).toBeHidden();
   await expect(page.locator("#discardChangesDialog")).toBeHidden();
-  await page.screenshot({ path: info.outputPath("clean-character-cancel.png") });
+  await captureEvidence(page, { path: info.outputPath("clean-character-cancel.png") });
   expect(writes).toEqual([]);
   await page.locator("#saveWorldDraft").click();
   await expect(page.locator("#worldAuthorDialog")).toBeHidden();
@@ -119,12 +120,22 @@ test("deleting an existing character edits only the open World draft", async ({ 
   await page.getByRole("button", { name: "Edit The Observer" }).click();
   page.once("dialog", dialog => dialog.dismiss());
   await page.locator("#deleteCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeVisible();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   page.once("dialog", dialog => dialog.accept());
   await page.locator("#deleteCharacter").click();
   await expect(page.locator("#playableCharacterRoster")).toContainText("No characters yet");
   expect(api.writes).toHaveLength(0);
 });
+
+/** The Nexus Overview's Characters button opens the Starting Character's page (Cast editing is off in this fixture). */
+async function openStartingCharacterPage(page: Page, campaignId: string) {
+  await page.goto(`${origin}/nexus/index.html#campaigns`);
+  await page.locator(`#campaignList [data-campaign-id="${campaignId}"]`).click();
+  await page.locator("#editCampaignCharacter").click();
+  const dialog = page.locator("#campaignCastDialog");
+  await expect(dialog.locator(".character-page h1")).toHaveText("The Observer");
+  return dialog;
+}
 
 for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize provenance survive Save at ${width}px`, async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });
@@ -138,44 +149,45 @@ for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize pr
     conflicts: [], warnings: [], unassignedText: [], protocolVersion
   } }));
   await page.setViewportSize({ width, height: 900 });
-  await page.goto(`${origin}/nexus/index.html#campaigns`);
-  await page.locator(`#campaignList [data-campaign-id="${fixture.campaignId}"]`).click();
-  await page.locator("#editCampaignCharacter").click();
-  await worldSection(page, "Identity");
-  await page.locator("#characterAliases").fill("Wren, the Keeper\nNorth Star");
-  await worldSection(page, "History and notes");
-  await page.locator("#organizeCharacterProfile").click();
-  await expect(page.locator("#characterProfileReviewList")).toContainText("blue cloak");
-  expect(await page.locator("#characterProfileReviewDialog").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: resolve(evidenceDirectory, `campaign-organize-review-${width}.png`) });
-  await page.locator("#applyCharacterProfileReview").click();
-  expect(saves()).toHaveLength(0);
-  await page.locator("#saveCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
+  const dialog = await openStartingCharacterPage(page, fixture.campaignId);
+  const identity = dialog.locator('.character-page-section[data-section="Identity"]');
+  await identity.getByRole("button", { name: "Edit", exact: true }).click();
+  await identity.getByLabel("Aliases", { exact: true }).fill("Wren, the Keeper\nNorth Star");
+  await identity.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(identity.getByRole("status")).toContainText("Saved Aliases.");
   expect(saves()).toHaveLength(1);
-  expect(saves()[0]).toMatchObject({
-    expectedRevision: 3, editSource: "ai_organized", organizerProtocolVersion: protocolVersion,
+  expect(saves()[0]).toMatchObject({ expectedRevision: 3, profile: { identity: { aliases: ["Wren, the Keeper", "North Star"] } } });
+  expect(saves()[0]).not.toHaveProperty("organizerProtocolVersion");
+  await dialog.getByRole("button", { name: "Organize with AI", exact: true }).click();
+  const review = dialog.locator(".profile-organize-review");
+  await expect(review).toContainText("blue cloak");
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await captureEvidence(page, { path: resolve(evidenceDirectory, `campaign-organize-review-${width}.png`) });
+  expect(saves()).toHaveLength(1);
+  await review.getByRole("button", { name: "Apply selected", exact: true }).click();
+  await expect(dialog.locator(".cast-organize")).toContainText("Applied the selected proposals.");
+  expect(saves()).toHaveLength(2);
+  expect(saves()[1]).toMatchObject({
+    expectedRevision: 4, editSource: "ai_organized", organizerProtocolVersion: protocolVersion,
     profile: { identity: { aliases: ["Wren, the Keeper", "North Star"] }, appearance: { clothing: "blue cloak" } }
   });
-  await page.locator("#editCampaignCharacter").click();
-  await worldSection(page, "Identity");
-  await expect(page.locator("#characterAliases")).toHaveValue("Wren, the Keeper\nNorth Star");
-  await worldSection(page, "History and notes");
-  await page.locator("#organizeCharacterProfile").click();
-  await page.locator("#cancelCharacterProfileReview").click();
-  await worldSection(page, "Overview");
-  await page.locator("#characterRole").fill("Archivist");
-  await page.locator("#saveCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeHidden();
-  expect(saves()).toHaveLength(2);
-  expect(saves()[1]).toMatchObject({ expectedRevision: 4, editSource: "manual" });
-  expect(saves()[1]).not.toHaveProperty("organizerProtocolVersion");
+  await expect(identity).toContainText("North Star");
+  await dialog.getByRole("button", { name: "Organize with AI", exact: true }).click();
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await identity.getByRole("button", { name: "Edit", exact: true }).click();
+  await identity.getByLabel("Role", { exact: true }).fill("Archivist");
+  await identity.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(identity.getByRole("status")).toContainText("Saved Role.");
+  expect(saves()).toHaveLength(3);
+  expect(saves()[2]).toMatchObject({ expectedRevision: 5, profile: { story: { role: "Archivist" }, appearance: { clothing: "blue cloak" } } });
+  expect(saves()[2]).not.toHaveProperty("organizerProtocolVersion");
+  expect((saves()[2] as { editSource?: string } | undefined)?.editSource).not.toBe("ai_organized");
 });
 
 test("invalid hidden mechanics field opens its disclosure before focus", async ({ page }) => {
   await openNewWorld(page);
-  await page.locator("#addPlayableCharacter").click();
-  await expect(page.locator("#characterDialog")).toBeVisible();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   await page.locator("#characterName").fill("Mira Vale");
   await page.locator("#characterRole").fill("Guide");
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
@@ -196,7 +208,7 @@ test("invalid hidden mechanics field opens its disclosure before focus", async (
 test("Apply then cancel parent warns and Stay keeps the applied draft without a POST", async ({ page }) => {
   const writes: Array<{ method: string; path: string; body: unknown }> = [];
   await openNewWorld(page, writes);
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Applied guide");
   await page.locator("#characterRole").fill("Keeps the trail");
   await page.locator("#saveCharacter").click();
@@ -225,7 +237,7 @@ test("Genre and tone stay optional and disclosure toggling alone does not dirty 
   await page.locator("#worldGenreToneDisclosure summary").click();
   await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
   await expect(page.locator("#worldGenreToneDisclosure summary")).toBeVisible();
-  await page.screenshot({ path: resolve(evidenceDirectory, "world-genre-tone-collapsed-at-200-percent.png"), fullPage: false });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "world-genre-tone-collapsed-at-200-percent.png"), fullPage: false });
   await page.evaluate(() => { document.documentElement.style.zoom = "1"; });
   await page.locator("#cancelWorldAuthor").click();
   await expect(page.locator("#worldAuthorDialog")).toBeHidden();
@@ -278,25 +290,31 @@ test("character organization busy state freezes disclosure navigation and restor
   const mechanicsSummary = page.locator("#characterMechanics > summary");
   await worldSection(page, "Mechanics");
   await mechanicsSummary.click();
-  await worldSection(page, "History and notes");
+  await worldSection(page, "Notes");
   await page.locator("#organizeCharacterProfile").click();
   await requestStarted;
+  await expect(page.locator("#organizeCharacterProfileProgress")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(2, 2);
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
+  await expect(page.locator("#discardChangesDialog")).toBeHidden();
   await expect(mechanicsSummary).toHaveAttribute("aria-disabled", "true");
   await expect(mechanicsSummary).toHaveAttribute("tabindex", "-1");
   await mechanicsSummary.evaluate((element: HTMLElement) => element.click());
   await expect(page.locator("#characterMechanics")).toHaveJSProperty("open", true);
   release();
   await expect(page.locator("#characterStatus")).toContainText("Synthetic organization failure.");
+  await expect(page.locator("#organizeCharacterProfileProgress")).toBeHidden();
   await expect(page.locator("#characterRole")).toHaveValue("Synthetic guide");
   await expect(mechanicsSummary).toHaveAttribute("aria-disabled", "false");
   await expect(mechanicsSummary).toHaveAttribute("tabindex", "0");
   await expect(page.locator("#characterMechanics")).toHaveJSProperty("open", true);
-  await page.screenshot({ path: resolve(evidenceDirectory, "character-organization-error-retains-form.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "character-organization-error-retains-form.png") });
 });
 
 test("character sections support keyboard navigation and narrow zoom-equivalent layout", async ({ page }) => {
   await openNewWorld(page);
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.getByRole("button", { name: "Continue in detailed editor" }).click();
   const appearance = page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^Appearance ·/ });
   await appearance.focus(); await page.keyboard.press("Enter");
@@ -304,7 +322,7 @@ test("character sections support keyboard navigation and narrow zoom-equivalent 
   await page.setViewportSize({ width: 640, height: 400 });
   await expect(page.getByRole("combobox", { name: "Section", exact: true })).toBeVisible();
   await expect(page.locator("#saveCharacter")).toBeInViewport();
-  await page.screenshot({ path: resolve(evidenceDirectory, "character-appearance-keyboard-200-percent.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "character-appearance-keyboard-200-percent.png") });
 });
 
 test("existing imported advanced character round-trips source, unknown fields, and mechanic metadata unchanged", async ({ page }) => {
@@ -331,21 +349,21 @@ test("existing imported advanced character round-trips source, unknown fields, a
   await page.locator('[data-world-author-step="character"]').click();
   await page.getByRole("button", { name: "Edit Imported Mira" }).click();
   await expect(page.locator(".character-workspace")).toBeVisible();
-  await worldSection(page, "History and notes");
+  await worldSection(page, "Notes");
   await expect(page.locator("#characterGuidance")).toHaveValue("Preserved source");
   await expect(page.locator("#characterGuidance")).toBeVisible();
   await page.locator("#saveCharacter").click();
   await page.locator("#saveWorldDraft").click();
   const save = api.writes.find((write) => write.method === "PUT" && write.path.endsWith("/draft"))?.body as { content?: { playableCharacters?: unknown[] } };
   expect(save.content?.playableCharacters?.[0]).toEqual(character);
-  await page.screenshot({ path: resolve(evidenceDirectory, "imported-advanced-character-roundtrip.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "imported-advanced-character-roundtrip.png") });
 });
 test("campaign Organize review survives generation lock and profile conflict", async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });
   const path = `/api/v1/campaigns/${fixture.campaignId}/character-profile`;
   const api = await installLegacyUiFixture(page, fixture);
   const saves = () => api.writes.filter(write => write.path === path && write.method === "PUT");
-  let generationActive = false, conflict = true;
+  let generationActive = false, conflict = true, conflicts = 0;
   await page.route(`**/api/v1/campaigns/${fixture.campaignId}/sync-status`, route => route.fulfill({ json: {
     ...fixture.syncStatus,
     pendingGeneration: generationActive ? { id: "88888888-8888-4888-8888-888888888888", status: "generating", action: "Look", expectedTurnNumber: 2,
@@ -357,44 +375,41 @@ test("campaign Organize review survives generation lock and profile conflict", a
   } }));
   await page.route(`**${path}`, route => {
     if (route.request().method() === "PUT" && conflict) {
-      conflict = false;
+      conflict = false; conflicts++;
       return route.fulfill({ status: 409, json: { error: "fixture_error", message: "Profile changed", details: { code: "state_revision_changed" } } });
     }
     return route.fallback();
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`${origin}/nexus/index.html#campaigns`);
-  await page.locator(`#campaignList [data-campaign-id="${fixture.campaignId}"]`).click();
-  await page.locator("#editCampaignCharacter").click();
-  await worldSection(page, "History and notes");
-  await page.locator("#organizeCharacterProfile").click();
-  const review = page.locator("#characterProfileReviewDialog"), apply = page.locator("#applyCharacterProfileReview");
+  const dialog = await openStartingCharacterPage(page, fixture.campaignId);
+  const organize = dialog.getByRole("button", { name: "Organize with AI", exact: true });
+  const review = dialog.locator(".profile-organize-review"), apply = review.getByRole("button", { name: "Apply selected", exact: true });
+  const status = dialog.locator(".cast-organize [role=status]");
+  await organize.click();
   await expect(review).toContainText("blue cloak"); await expect(apply).toBeEnabled();
   generationActive = true;
   await apply.click();
-  await expect(apply).toBeDisabled();
-  await expect(review).toContainText("Proposals are retained");
-  await expect(page.locator("#saveCharacter")).toBeDisabled();
+  await expect(status).toHaveText("Proposals are kept. Finish or resolve the current generation before editing characters.");
+  await expect(review).toContainText("blue cloak");
+  expect(saves()).toHaveLength(0);
   generationActive = false;
-  await review.getByRole("button", { name: "Check generation status" }).click();
-  await expect(apply).toBeEnabled();
-  await apply.click(); await expect(review).toBeHidden();
-  await page.locator("#saveCharacter").click();
-  const editor = page.locator("#characterDialog");
-  await expect(editor).toContainText("Compare the latest");
-  await expect(page.locator("#saveCharacter")).toBeDisabled();
-  await editor.getByRole("button", { name: "Compare latest", exact: true }).click();
-  await editor.getByRole("button", { name: "Reapply my changes", exact: true }).click();
-  await expect(page.locator("#saveCharacter")).toBeEnabled();
-  await page.locator("#saveCharacter").click();
-  await expect(editor).toBeHidden();
+  await apply.click();
+  // The server's 409 keeps nothing applied; organizing again reviews the latest profile.
+  await expect(status).toHaveText("This character changed. Organize again to review the latest profile.");
+  expect(conflicts).toBe(1);
+  expect(saves()).toHaveLength(0);
+  await organize.click();
+  await expect(review).toContainText("blue cloak");
+  await apply.click();
+  await expect(status).toHaveText("Applied the selected proposals.");
+  await expect(review).toBeHidden();
   expect(saves()).toHaveLength(1);
   expect(saves()[0]!.body).toMatchObject({ editSource: "ai_organized", organizerProtocolVersion: "fixture-organizer-v1", profile: { appearance: { clothing: "blue cloak" } } });
 });
 
 for (const operation of ["Generate", "Organize"] as const) for (const succeeds of [true, false]) test(`detailed ${operation} ${succeeds ? "success" : "failure"} retains editing and retry`, async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 0, worldCount: 1, campaignCount: 0 });
-  await installLegacyUiFixture(page, fixture);
+  const { writes } = await installLegacyUiFixture(page, fixture);
   let requests = 0;
   const path = operation === "Generate" ? "**/api/v1/worlds/playable-characters/generate-preview" : "**/api/v1/worlds/*/draft/playable-characters/organize";
   await page.route(path, route => {
@@ -411,7 +426,7 @@ for (const operation of ["Generate", "Organize"] as const) for (const succeeds o
   await expect(page.locator(".character-workspace")).toBeVisible();
   await page.locator("#characterRole").fill("Supplied guide facts");
   const invoke = async () => {
-    await worldSection(page, operation === "Generate" ? "Overview" : "History and notes");
+    await worldSection(page, operation === "Generate" ? "Identity" : "Notes");
     if (operation === "Generate") {
       await page.locator("#characterGenerator").evaluate((node: HTMLDetailsElement) => { node.open = true; });
       await page.locator("#characterGeneratorPrompt").fill("A patient guide");
@@ -427,7 +442,10 @@ for (const operation of ["Generate", "Organize"] as const) for (const succeeds o
     await expect(page.locator("#characterStatus")).toContainText(succeeds ? operation === "Generate" ? "Character generated" : "Review the evidence" : "Synthetic detailed AI failure");
   };
   await invoke(); await finishReview();
-  await worldSection(page, "Overview");
+  await worldSection(page, "Identity");
+  await expect(page.locator("#characterRole")).toHaveValue(operation === "Generate" && succeeds ? "Generated guide" : "Supplied guide facts");
+  // AI results stay in the form until the author applies them.
+  expect(writes).toEqual([]);
   await expect(page.locator("#characterName")).toBeEnabled();
   await page.locator("#characterName").fill("Authored after AI");
   await expect(page.locator("#characterRole")).toBeEnabled();
@@ -436,7 +454,7 @@ for (const operation of ["Generate", "Organize"] as const) for (const succeeds o
   await page.locator("#characterClothing").fill("Authored coat");
   await invoke(); await finishReview();
   expect(requests).toBe(2);
-  await worldSection(page, "Overview");
+  await worldSection(page, "Identity");
   await expect(page.locator("#characterName")).toBeEnabled();
   await page.locator("#characterName").fill("Still editable after retry");
 });

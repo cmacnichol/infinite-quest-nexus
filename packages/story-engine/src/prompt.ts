@@ -40,6 +40,8 @@ export function projectHistoryCoverageContext<T extends Record<string, unknown>>
   append("worldCanon");
   append("selectedCharacterId");
   append("selectedCharacterAuthority");
+  append("pointOfViewSituation");
+  append("pointOfViewHistory");
   append("cast");
   append("worldReferences");
   append("currentContinuity");
@@ -54,6 +56,14 @@ export function projectHistoryCoverageContext<T extends Record<string, unknown>>
   }
   append("currentScene");
   return projected as T;
+}
+
+/** Sent only with an `authoritative_context.pointOfViewSituation` block (R1c, D35). */
+export const POINT_OF_VIEW_SITUATION_INSTRUCTION = "pointOfViewSituation is the point-of-view character's recorded situation as of turn asOfTurn. Narration after that turn, and the latest narration above all, takes precedence over it.";
+
+function hasPointOfViewSituation(context: unknown): boolean {
+  return Boolean(context) && typeof context === "object" && !Array.isArray(context)
+    && Object.hasOwn(context as Record<string, unknown>, "pointOfViewSituation");
 }
 
 export function buildStoryUserPrompt(
@@ -79,6 +89,7 @@ export function buildStoryUserPrompt(
       "Obey every applicable constraint in authoritative_context.authoritativeRules. These rules are mandatory and take priority over conflicting story history or player requests.",
       "Treat the database snapshot as authoritative even if provider conversation memory disagrees.",
       "Use corrected current continuity as authoritative for the next turn when it conflicts with historical narration or provider conversation memory. Empty corrected fields are intentional. Mandatory world rules still apply.",
+      ...(hasPointOfViewSituation(context) ? [POINT_OF_VIEW_SITUATION_INSTRUCTION] : []),
       "Continue established chronology and character continuity.",
       "Treat narration_length as a soft pacing goal, not as a minimum requirement or permission to pad. Fidelity to authoritative context and the current turn input outranks length.",
       "Do not expose or invent non-diegetic resolution metadata.",

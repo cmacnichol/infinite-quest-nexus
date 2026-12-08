@@ -1271,7 +1271,7 @@ describe("API server security and CORS headers", () => {
       createdAt: new Date(), updatedAt: new Date(), completedAt: new Date(), partialOutput: null };
     const campaignRow = { id: campaignId, title: "Campaign", activeTurnNumber: 1,
       worldVersionId: "44444444-4444-4444-8444-444444444444", storyLengthProfile: "standard",
-      storyContextBudgetTokens: 32000, turnControlStyle: "flexible_action", updatedAt: new Date(),
+      storyContextBudgetTokens: 32000, turnControlStyle: "flexible_action", characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false, updatedAt: new Date(),
       selectedCharacterId: null, characterSnapshot: null, characterProfile: null, characterProfileRevision: 0,
       status: "active", worldId: "55555555-5555-4555-8555-555555555555", worldTitle: "World", worldVersionNumber: 1,
       worldContent: {}, legacySettings: {}, trackers: [], rpgStats: [], eventTriggers: [],

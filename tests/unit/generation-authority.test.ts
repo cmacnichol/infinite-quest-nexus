@@ -18,7 +18,8 @@ describe("resolveGenerationAuthoritySnapshot", () => {
       expectedTurns: Array.from({ length: 11 }, (_, index) => index + 2) }
   ])("uses the frozen recent-window matrix for $name", async ({ operationKind, active, expected, window, rows, expectedBase, expectedTurns }) => {
     const responses = [
-      { rows: [{ active_turn_number: active, world_version_id: "world-version", revision: 4, selected_character_id: null, character_profile: null, character_profile_revision: 0, character_snapshot: null }] },
+      { rows: [{ active_turn_number: active, world_version_id: "world-version", revision: 4, selected_character_id: null, character_snapshot: null }] },
+      { rows: [{ stored: null, revision: 0, snapshot: null }] },
       { rows: [] },
       ...(expectedBase === 0 ? [] : [{ rows: [{ id: `turn-${expectedBase}`, effective_narration: `narration ${expectedBase}`, correction_revision: 0 }] }]),
       { rows }
@@ -41,6 +42,7 @@ describe("resolveGenerationAuthoritySnapshot", () => {
   it("captures the corrected turn-zero base without derived-index timestamps", async () => {
     const responses = [
       { rows: [{ active_turn_number: 0, world_version_id: "world-version", revision: 4 }] },
+      { rows: [{ stored: null, revision: 0, snapshot: null }] },
       { rows: [{ state_snapshot_private: { scratchpad: "Lanterns are lit.", trackers: [] }, revision: 2 }] },
       { rows: [] }
     ];
@@ -75,7 +77,8 @@ describe("resolveGenerationAuthoritySnapshot", () => {
 
   it("captures a versioned effective character profile identity for a policy attempt", async () => {
     const responses = [
-      { rows: [{ active_turn_number: 1, world_version_id: "world-version", revision: 4, selected_character_id: "hero", character_profile: { name: "Mira", profile: { story: { role: "Cartographer" } } }, character_profile_revision: 2, character_snapshot: { name: "Mira", characterText: "Legacy guidance." } }] },
+      { rows: [{ active_turn_number: 1, world_version_id: "world-version", revision: 4, selected_character_id: "hero", character_snapshot: { name: "Mira", characterText: "Legacy guidance." } }] },
+      { rows: [{ stored: { name: "Mira", profile: { story: { role: "Cartographer" } } }, revision: 2, snapshot: null }] },
       { rows: [] },
       { rows: [{ id: "turn", effective_narration: "Mira maps the stars.", correction_revision: 1 }] }
     ];
@@ -100,7 +103,8 @@ describe("resolveGenerationAuthoritySnapshot", () => {
     const snapshot = { name: "Mira", characterText: "A patient star cartographer.", profile: { story: { role: "Cartographer" } } };
     const resolve = async (characterProfile: unknown) => {
       const responses = [
-        { rows: [{ active_turn_number: 0, world_version_id: "world-version", revision: 4, selected_character_id: "hero", character_profile: characterProfile, character_profile_revision: 0, character_snapshot: snapshot }] },
+        { rows: [{ active_turn_number: 0, world_version_id: "world-version", revision: 4, selected_character_id: "hero", character_snapshot: snapshot }] },
+        { rows: [{ stored: characterProfile, revision: 0, snapshot }] },
         { rows: [] },
         { rows: [] }
       ];

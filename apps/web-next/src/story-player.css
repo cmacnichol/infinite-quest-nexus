@@ -32,6 +32,11 @@ main[data-page="story-player"] {
 
 .story-campaign-tools-mobile { display: none; }
 
+.story-characters {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 .story-command-row,
 .story-reader,
 .story-campaign-spine,
@@ -196,6 +201,65 @@ main[data-page="story-player"] {
   font: inherit;
   letter-spacing: normal;
   text-transform: none;
+}
+
+.point-of-view-selector {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: .88rem;
+}
+
+.point-of-view-selector[hidden],
+.point-of-view-selector [hidden] { display: none; }
+
+.point-of-view-caption {
+  font-family: "Chakra Petch", sans-serif;
+  font-size: .78rem;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.point-of-view-control { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+.point-of-view-initials {
+  display: grid;
+  flex: 0 0 38px;
+  height: 38px;
+  place-items: center;
+  color: var(--text-primary);
+  border: 1px solid var(--rule-strong);
+  border-radius: 50%;
+  font-size: .82rem;
+  font-weight: 600;
+}
+
+.point-of-view-select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  background: var(--surface-entry);
+  border: 1px solid var(--rule-strong);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.point-of-view-detail { margin: 0; overflow-wrap: anywhere; }
+.point-of-view-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+
+.point-of-view-notice-link {
+  min-height: 44px;
+  padding: 4px 8px;
+  color: inherit;
+  background: none;
+  border: 0;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .story-draft-field {
@@ -401,6 +465,18 @@ main[data-page="story-player"] :is(button, a, input, select, textarea, summary):
   outline-offset: 3px;
 }
 
+/* The story header holds Characters and Campaign Tools in their own columns. Enter story is the current page, so it is hidden. */
+.app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .site-header {
+  grid-template-columns: minmax(210px, 1fr) auto auto auto 48px 48px;
+}
+
+.app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .story-link { display: none; }
+
+.app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) :is(.story-characters, .story-campaign-tools) {
+  align-self: center;
+  margin-inline-start: 8px;
+}
+
 @media (max-width: 1180px) {
   .story-foldout {
     --story-reader-gutter: 24px;
@@ -418,13 +494,14 @@ main[data-page="story-player"] :is(button, a, input, select, textarea, summary):
   }
 }
 
-@media (max-width: 1080px) {
+/* Below this width the navigation, Characters and Campaign Tools do not fit on one row, so the navigation moves to its own. */
+@media (max-width: 1300px) {
   .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .site-header {
-    grid-template-columns: minmax(0, 1fr) auto 48px 48px;
+    grid-template-columns: minmax(0, 1fr) auto auto 48px 48px;
     grid-template-rows: minmax(64px, auto) 44px;
     grid-template-areas:
-      "brand tools theme profile"
-      "nav nav nav nav";
+      "brand characters tools theme profile"
+      "nav nav nav nav nav";
   }
 
   .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .brand { grid-area: brand; }
@@ -434,7 +511,7 @@ main[data-page="story-player"] :is(button, a, input, select, textarea, summary):
     min-width: 0;
     overflow-x: auto;
   }
-  .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .story-link { display: none; }
+  .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .story-characters { grid-area: characters; }
   .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .story-campaign-tools { grid-area: tools; }
   .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .theme-toggle { grid-area: theme; }
   .app-shell[data-ui-implementation="native"]:has(main[data-page="story-player"]) .user-profile-toggle { grid-area: profile; }
@@ -576,60 +653,3 @@ main[data-ui-implementation="web-awesome"] .quiet-leaf[data-story-width="full"] 
 ) {
   max-width: none;
 }
-
-[data-story-tool-dialog] .story-character-profile-field {
-  display: grid;
-  gap: 0.45rem;
-  width: 100%;
-}
-
-[data-story-tool-dialog] .story-character-profile-field :is(input, textarea) {
-  box-sizing: border-box;
-  width: 100%;
-}
-
-[data-story-tool-dialog] .story-character-profile-field textarea {
-  max-height: 40vh;
-}
-
-[data-story-tool-dialog] [data-action="save-character-profile"] {
-  margin-top: 0.5rem;
-}
-
-[data-story-tool-dialog]:has(.story-character-profile-field) {
-  background: var(--surface-page);
-}
-.characters-workspace { width: min(52rem, 94vw); max-height: 90vh; overflow: auto; border: 1px solid #b5a98e; border-radius: 0; padding: 1.5rem; }
-.characters-workspace header { display: flex; justify-content: space-between; align-items: center; }
-.characters-workspace form, .character-profile-fields, .story-character-profile-fields { display: grid; gap: .8rem; }
-.characters-workspace label, .character-profile-field, .story-character-profile-field { display: grid; gap: .3rem; }
-.characters-workspace .cast-field-group { border: 1px solid var(--border, #625e50); padding: .8rem; }
-.characters-workspace .cast-field-group summary { cursor: pointer; font-weight: 600; }
-.characters-workspace .cast-field-group > div { margin-top: .8rem; }
-.characters-workspace textarea, .character-profile-field textarea, .story-character-profile-field textarea { min-height: 4rem; width: 100%; }
-.characters-workspace { color: var(--text, #e5e1d7); background: var(--surface, #242523); border-color: var(--border, #625e50); }
-.characters-workspace::backdrop { background: rgb(0 0 0 / 68%); }
-.characters-workspace button, .characters-workspace input, .characters-workspace select, .characters-workspace textarea { font: inherit; color: inherit; background: var(--surface-raised, #353630); border: 1px solid var(--border, #77705e); padding: .55rem .75rem; }
-.characters-workspace button { cursor: pointer; }
-.characters-workspace button:hover { border-color: var(--accent, #d1b874); }
-.characters-workspace button:disabled { opacity: .55; cursor: not-allowed; }
-.characters-workspace section { border-top: 1px solid var(--border, #625e50); padding-block: .6rem; }
-.characters-workspace ul { list-style: none; padding: 0; }
-.characters-workspace li { display: flex; gap: .75rem; align-items: center; padding-block: .3rem; }
-@media (min-width: 900px) {
-  .characters-workspace.characters-sheet-layout[open] { display: grid; grid-template-columns: minmax(11rem, 30%) minmax(0, 1fr); column-gap: 1rem; align-content: start; }
-  .characters-sheet-layout > header { grid-column: 1 / -1; }
-  .characters-sheet-layout > .characters-sheet-roster { grid-column: 1; grid-row: 2 / span 99; display: grid; align-content: start; gap: .5rem; }
-  .characters-sheet-layout > :not(header):not(.characters-sheet-roster) { grid-column: 2; }
-}
-@media (max-width: 899px) { .characters-sheet-roster { display: none; } }
-
-.characters-workspace .character-sheet-view { display: grid; gap: 1rem; min-width: 0; }
-.characters-workspace .character-sheet-view section { display: grid; gap: .75rem; min-width: 0; }
-.characters-workspace .character-sheet-field { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-width: 0; border-bottom: 1px solid var(--border, #625e50); padding: .5rem 0; }
-.characters-workspace .character-sheet-field > strong, .characters-workspace .character-sheet-field > p, .characters-workspace .character-sheet-field > label, .characters-workspace .character-sheet-field > input, .characters-workspace .character-sheet-field > textarea, .characters-workspace .character-sheet-confirm { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
-.characters-workspace .character-sheet-field p { margin: 0; white-space: pre-wrap; }
-.characters-workspace .character-sheet-view button, .characters-workspace .character-sheet-view input, .characters-workspace .character-sheet-view textarea { min-height: 44px; max-width: 100%; }
-.characters-workspace .character-sheet-view button { min-width: 44px; }
-.characters-workspace .character-sheet-toggles { display: flex; flex-wrap: wrap; gap: .5rem; }
-.characters-workspace .character-sheet-toggles p { flex-basis: 100%; }

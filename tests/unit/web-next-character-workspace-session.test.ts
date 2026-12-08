@@ -160,6 +160,15 @@ describe("character workspace session store", () => {
     expect(store.load("opaque-key")).toEqual(session);
   });
 
+  it("keeps a new character's list preset and creation method across a reload", () => {
+    const store = createCharacterWorkspaceSessionStore(new MemoryStorage(), { now: () => NOW, keyFactory: () => "preset-key" });
+    const preset = { campaignUse: "supporting" as const, startingCastDefault: false };
+    store.create(createInput({ preset, method: "ai" }));
+    expect(store.load("preset-key")).toMatchObject({ preset, method: "ai" });
+    const bad = createCharacterWorkspaceSessionStore(new MemoryStorage(), { now: () => NOW, keyFactory: () => "bad-key" });
+    expect(() => bad.create(createInput({ preset: { campaignUse: "other" } }))).toThrow();
+  });
+
   it("accepts an exact 512 KiB multibyte session and rejects one byte beyond it before parsing", () => {
     const storage = new MemoryStorage();
     const store = createCharacterWorkspaceSessionStore(storage, {

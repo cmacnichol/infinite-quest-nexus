@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createProviderApplicationAdapter } from "../../services/api/src/provider-application-adapter.js";
 import { providerEndpointIdentity } from "../../services/runtime/src/provider-capability-cache.js";
+import { lmStudioOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 
 const owner = "00000000-0000-4000-8000-000000000001";
 const id = "00000000-0000-4000-8000-000000000002";
@@ -21,6 +22,24 @@ function adapter(responseFormatCapabilities?: object) {
 }
 
 describe("provider API configuration boundary", () => {
+  it("shows verified LM Studio v2 coverage from the operator registry without model advertising", async () => {
+    const story = lmStudioOutputSchemaVersions("story")[0]!;
+    const value = adapter({
+      registryDigest: "a".repeat(64), nativeTextExecutionPlanAdmission: true,
+      eligibilityV2: ({ schemaHash }: { schemaHash: string }) => schemaHash === story.schemaHash
+        ? { status: "verified", reason: "verified", verification: { verifiedAt: "2026-12-02T00:00:00Z", expiresAt: "2026-12-03T00:00:00Z" } }
+        : { status: "unknown", reason: "missing_verification", verification: null }
+    });
+    value.application.listProfiles.mockResolvedValue([{ ...input, id, providerType: "lmstudio",
+      configuration: { textResponseFormatPolicy: "required" }, health: {
+        status: "healthy", consecutiveFailures: 0, lastCheckedAt: null
+      } }]);
+    const [profile] = await value.adapter.list(owner);
+    expect(profile?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
+      operation: "story", streaming: true, status: "verified", schemaHash: story.schemaHash, schemaVersion: story.version
+    }));
+  });
+
   it.each([
     [{ kind: "openrouter_preset", slug: "night-shift" }, "legacy"],
     [{ kind: "model", modelId: "model" }, "required"]

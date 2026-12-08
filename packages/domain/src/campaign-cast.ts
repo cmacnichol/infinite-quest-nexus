@@ -1,7 +1,7 @@
 import {
   castObservationSchema, castOverrideSchema, castEvidenceOrder, isCastStateField, stateEditReplacement,
   type StateEditPrecedence,
-  type CastEvidence, type CastObservation, type CastOverride, type CastProfile
+  type CastCommand, type CastEvidence, type CastObservation, type CastOverride, type CastProfile
 } from "../../contracts/src/campaign-cast.js";
 import { containsMechanicsLanguage } from "./text.js";
 
@@ -50,7 +50,11 @@ export function projectCastProfile(input: ProjectCastProfileInput): CastProfile 
   const profile: CastProfile = {};
   const values = new Map<CastObservation["field"], Set<string>>();
   for (const observation of observations.sort((a, b) => compareEvidence(a.evidence, b.evidence))) {
-    if (observation.mode !== "fact" || observation.evidence.kind === "turn" && observation.evidence.invalidated || superseded.has(observation.id) || input.retractedObservationIds?.has(observation.id)) continue;
+    if (observation.mode !== "fact" || observation.evidence.kind === "turn" && observation.evidence.invalidated || input.retractedObservationIds?.has(observation.id)) continue;
+    // A superseded death remains a barrier until reviewed or its source is retracted.
+    if (superseded.has(observation.id) && !(observation.field === "state.status" && (observation.value === "dead" || observation.evidence.kind === "user"))) continue;
+    // A recorded death is not reversed by a later automatic fact; reversal is a review decision.
+    if (observation.field === "state.status" && profile["state.status"] === "dead" && observation.value !== "dead" && observation.evidence.kind !== "user") continue;
     const fieldValues = values.get(observation.field) ?? new Set<string>();
     fieldValues.add(observation.value);
     values.set(observation.field, fieldValues);
@@ -70,6 +74,19 @@ export function projectCastProfile(input: ProjectCastProfileInput): CastProfile 
   return profile;
 }
 
+export type CastAutomation = { autoFleshOut: boolean; autoPhoto: boolean };
+
+/** The effective automation flags of one character: the latest `set_automation` per flag wins; both default to false. */
+export function projectCastAutomation(commands: readonly CastCommand[]): CastAutomation {
+  const automation: CastAutomation = { autoFleshOut: false, autoPhoto: false };
+  for (const command of commands) {
+    if (command.kind !== "set_automation") continue;
+    if (command.autoFleshOut !== undefined) automation.autoFleshOut = command.autoFleshOut;
+    if (command.autoPhoto !== undefined) automation.autoPhoto = command.autoPhoto;
+  }
+  return automation;
+}
+
 /** Resolve the effective cast fields of a seeded profile without changing its authored source. */
 export function resolveSeededCastProfile(input: ProjectCastProfileInput & {
   profile: import("../../contracts/src/world-library.js").CharacterProfile;
@@ -82,11 +99,15 @@ export function resolveSeededCastProfile(input: ProjectCastProfileInput & {
     .sort((a, b) => compareEvidence(a.evidence, b.evidence)).at(-1)?.value;
   const profile: CastProfile = {};
   const sources: Partial<Record<keyof CastProfile, "authored" | "observation" | "override">> = {};
-  const stable = ["identity.pronouns", "story.role", "story.background", "story.personality", "story.motivations", "story.voiceAndMannerisms"] as const;
+  const stable = ["identity.pronouns", "story.role", "story.background", "story.personality", "story.motivations", "story.voiceAndMannerisms", "appearance.ancestryOrSpecies", "appearance.apparentAge", "appearance.genderPresentation", "appearance.build", "appearance.skinOrComplexion", "appearance.face", "appearance.eyes", "appearance.hair", "appearance.distinguishingFeatures", "appearance.otherVisualDetails"] as const;
   for (const field of stable) {
-    const [section, key] = field.split(".") as ["identity" | "story", string];
+    const [section, key] = field.split(".") as ["identity" | "story" | "appearance", string];
     const value = (input.profile[section] as Record<string, unknown>)[key];
-    if (typeof value === "string" && value.trim()) { profile[field] = value; sources[field] = "authored"; }
+    if (field.startsWith("appearance.") && !input.observations.some(item => item.field === field) && !input.overrides.some(item => item.field === field)) continue;
+    // Array-valued authored details remain in campaignProfile, their native representation.
+    if (Array.isArray(value) && value.length) { sources[field] = "authored"; continue; }
+    const authored = value;
+    if (typeof authored === "string" && authored.trim()) { profile[field] = authored; sources[field] = "authored"; }
     else if (projected[field] !== undefined) { profile[field] = projected[field]; sources[field] = "observation"; }
   }
   for (const field of ["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"] as const) {
@@ -94,6 +115,7 @@ export function resolveSeededCastProfile(input: ProjectCastProfileInput & {
     if (value !== undefined) { profile[field] = value; sources[field] = "observation"; }
     else if (field === "story.goals" && input.profile.story.goals.trim()) { profile[field] = input.profile.story.goals; sources[field] = "authored"; }
   }
+  if (projected["state.status"] !== undefined) { profile["state.status"] = projected["state.status"]; sources["state.status"] = "observation"; }
   for (const override of input.overrides) {
     const excluded = override.field === "story.goals" && input.restoreGoalsAfterTurn !== undefined
       ? new Set([...input.retractedObservationIds ?? [], ...input.observations
@@ -101,8 +123,9 @@ export function resolveSeededCastProfile(input: ProjectCastProfileInput & {
         .map((item) => item.id)])
       : input.retractedObservationIds;
     if (input.stateEditPrecedence !== "locked" && stateEditReplacement(override, input.observations, excluded)) continue;
-    if (!(override.field in profile) && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(override.field)) continue;
-    if (["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(override.field)) {
+    const isUnpopulatedAppearance = override.field.startsWith("appearance.") && sources[override.field] !== "authored";
+    if (!(override.field in profile) && !isUnpopulatedAppearance && !["story.goals", "state.location", "state.condition", "state.clothing", "state.status", "appearance.description"].includes(override.field)) continue;
+    if (isUnpopulatedAppearance || ["story.goals", "state.location", "state.condition", "state.clothing", "state.status", "appearance.description"].includes(override.field)) {
       profile[override.field] = validateCastFiction(override.value); sources[override.field] = "override";
     }
   }

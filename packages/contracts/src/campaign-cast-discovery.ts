@@ -1,16 +1,21 @@
 import { z } from "zod";
-import { castCharacterSchema, castFieldSchema, castScopeSchema, castBoundarySchema, castWriteBase, castWriteResultSchema } from "./campaign-cast.js";
+import { castCharacterSchema, castFieldSchema, castTrackedFieldSchema, castScopeSchema, castBoundarySchema, castWriteBase, castWriteResultSchema, type CastAuthoredPath, type CastField } from "./campaign-cast.js";
 
 export const CAST_DISCOVERY_PROTOCOL = "cast-discovery-v1";
-export const castIdentityPolicySchema = z.enum(["strict", "unique_name"]);
+export const castIdentityPolicySchema = z.enum(["strict", "unique_name", "confident_v3"]);
 export type CastIdentityPolicy = z.infer<typeof castIdentityPolicySchema>;
 export const castIdentityBasisSchema = z.enum(["new_identity", "corroborated", "unique_name", "unique_world_name", "user_confirmed"]);
 export type CastIdentityBasis = z.infer<typeof castIdentityBasisSchema>;
-export const castDiscoveryPromptIdentifierSchema = z.enum(["cast-discovery-prompt-v1", "cast-discovery-prompt-v2"]);
+export const castDiscoveryPromptIdentifierSchema = z.enum(["cast-discovery-prompt-v1", "cast-discovery-prompt-v2", "cast-discovery-prompt-v3"]);
+export type CastDiscoveryPromptIdentifier = z.infer<typeof castDiscoveryPromptIdentifierSchema>;
+/** The prompt each identity policy freezes at admission. */
+export const castDiscoveryPolicyPrompt = {
+  strict: "cast-discovery-prompt-v1", unique_name: "cast-discovery-prompt-v2", confident_v3: "cast-discovery-prompt-v3"
+} as const satisfies Record<CastIdentityPolicy, CastDiscoveryPromptIdentifier>;
 export const castDiscoveryFrozenIdentitySchema = z.object({
   identityPolicy: castIdentityPolicySchema.default("strict"),
   promptIdentifier: castDiscoveryPromptIdentifierSchema.default("cast-discovery-prompt-v1")
-}).strict().refine((value) => value.identityPolicy === "strict" ? value.promptIdentifier === "cast-discovery-prompt-v1" : value.promptIdentifier === "cast-discovery-prompt-v2", "Invalid discovery policy and prompt combination.");
+}).strict().refine((value) => castDiscoveryPolicyPrompt[value.identityPolicy] === value.promptIdentifier, "Invalid discovery policy and prompt combination.");
 export const CAST_DISCOVERY_TIMEOUT_MS = 120000;
 export const CAST_DISCOVERY_MAX_OUTPUT_TOKENS = 4096;
 // Existing durable jobs retain their original frozen execution policy.
@@ -33,12 +38,17 @@ export const castDiscoveryStatusSchema = z.object({
 }).strict();
 export type CastDiscoveryStatus = z.infer<typeof castDiscoveryStatusSchema>;
 const evidence = z.object({ paragraphId: z.string().min(1).max(200), quote: z.string().min(1).max(1000) }).strict();
-export const castDiscoveryCandidateSchema = z.object({
+const castDiscoveryCandidateBaseSchema = z.object({
   localKey: z.string().min(1).max(100), name: z.string().trim().min(1).max(200),
   aliases: z.array(z.string().trim().min(1).max(200)).max(20), existingCharacterId: z.uuid().nullable(),
   identityEvidence: z.array(evidence).min(1).max(8),
   observations: z.array(evidence.extend({ field: castFieldSchema, value: z.string().min(1).max(2000),
     mode: z.enum(["fact", "claim"]), speakerCharacterId: z.uuid().nullable() }).strict()).max(20)
+}).strict();
+// Persisted proposals can contain fields introduced by a newer writer.
+export const castDiscoveryCandidateSchema = castDiscoveryCandidateBaseSchema;
+export const castPersistedCandidateSchema = castDiscoveryCandidateBaseSchema.extend({
+  observations: z.array(castDiscoveryCandidateBaseSchema.shape.observations.element.extend({ field: castTrackedFieldSchema })).max(20)
 }).strict();
 export const castDiscoveryOutputSchema = z.object({ version: z.literal(1), characters: z.array(castDiscoveryCandidateSchema).max(20) }).strict()
   .refine((value) => new Set(value.characters.map((person) => person.localKey)).size === value.characters.length, "Duplicate local character keys.");
@@ -49,6 +59,7 @@ export const castDiscoverySourceSchema = z.object({
 }).strict().refine((value) => new Set(value.paragraphs.map((paragraph) => paragraph.id)).size === value.paragraphs.length,
   "Duplicate source paragraph IDs.");
 export type CastDiscoveryCandidate = z.infer<typeof castDiscoveryCandidateSchema>;
+export type CastPersistedCandidate = z.infer<typeof castPersistedCandidateSchema>;
 export type CastDiscoveryOutput = z.infer<typeof castDiscoveryOutputSchema>;
 export type CastDiscoverySource = z.infer<typeof castDiscoverySourceSchema>;
 
@@ -71,15 +82,35 @@ export type CastDiscoveryRetryResult = z.infer<typeof castDiscoveryRetryResultSc
 
 export const castCandidateQuerySchema = z.object({ cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(50).default(20),
   view: z.enum(["all", "matches", "details", "review"]).default("all") }).strict();
-export const castPendingCandidateSchema = z.object({ id: z.uuid(), reason: z.string().min(1).max(100), proposal: castDiscoveryCandidateSchema,
+/** Candidate and pending-detail `reason` for a lasting story change to a character with an authored profile; clients render it as a Profile Edit Proposal. */
+export const PROFILE_EDIT_PROPOSAL_REASON = "profile_edit_proposal";
+/** The authored profile path a Profile Edit Proposal on this cast field replaces (D51: appearance maps to its other visual details). */
+export function authoredPathForCastField(field: CastField): CastAuthoredPath {
+  return (field === "appearance.description" ? "appearance.otherVisualDetails" : field) as CastAuthoredPath;
+}
+/** Who an unresolved identity probably is, best target first. `answer` is null when only the user can tell, so accepting every suggestion never settles an ambiguity. */
+export const castIdentitySuggestionSchema = z.object({
+  answer: z.enum(["same_as", "new_character", "not_a_character"]).nullable(),
+  targets: z.array(z.object({ characterId: z.uuid(), reason: z.enum(["exact_name", "learned_alias", "proposed", "name_part"]) }).strict()).max(3)
+}).strict();
+export type CastIdentitySuggestion = z.infer<typeof castIdentitySuggestionSchema>;
+export const castPendingCandidateSchema = z.object({ id: z.uuid(), reason: z.string().min(1).max(100), proposal: castPersistedCandidateSchema,
   resolvedCharacterId: z.uuid().optional(), suggestedCharacterId: z.uuid().optional(),
+  /** Unresolved identities in the `review` view only. */
+  suggestion: castIdentitySuggestionSchema.optional(),
   reviewRevision: z.number().int().nonnegative().optional(),
-  reviewDetails: z.array(z.object({ observationIndex: z.number().int().min(0).max(19), observation: castDiscoveryCandidateSchema.shape.observations.element }).strict()).max(20).optional(),
-  details: z.array(z.object({ observationIndex: z.number().int().min(0).max(19), field: castFieldSchema,
-    value: z.string().max(2000), quote: z.string().max(1000), reason: z.string(), canAcceptObservation: z.boolean().optional(), acceptDisabledReason: z.enum(["retracted_source", "source_not_eligible"]).optional(), allowedActions: z.array(z.enum(["accept", "confirm", "dismiss"])).optional(), sourceHash: z.string().regex(/^[a-f0-9]{64}$/u) }).strict()).optional(),
+  reviewDetails: z.array(z.object({ observationIndex: z.number().int().min(0).max(19), observation: castPersistedCandidateSchema.shape.observations.element }).strict()).max(20).optional(),
+  details: z.array(z.object({ observationIndex: z.number().int().min(0).max(19), field: castTrackedFieldSchema,
+    value: z.string().max(2000), quote: z.string().max(1000), reason: z.string(), canAcceptObservation: z.boolean().optional(), acceptDisabledReason: z.enum(["retracted_source", "source_not_eligible"]).optional(), allowedActions: z.array(z.enum(["accept", "confirm", "dismiss"])).optional(), sourceHash: z.string().regex(/^[a-f0-9]{64}$/u),
+    /** Profile Edit Proposals only: the authored value at the path Apply replaces. A response field, never stored. */
+    currentValue: z.string().max(20_000).optional(),
+    /** Starting Character Profile Edit Proposals only: the campaign profile revision `currentValue` was read at. A response field, never stored. */
+    profileRevision: z.number().int().nonnegative().optional() }).strict()).optional(),
   source: z.object({ turnId: z.uuid(), turnNumber: z.number().int().positive(), narrationRevision: z.number().int().nonnegative(), sourceHash: z.string().regex(/^[a-f0-9]{64}$/u).optional() }).strict() }).strict();
 export const castCandidateListSchema = z.object({ revision: z.number().int().nonnegative(), boundary: castBoundarySchema,
-  candidates: z.array(castPendingCandidateSchema).max(50), nextCursor: z.uuid().nullable() }).strict();
+  candidates: z.array(castPendingCandidateSchema).max(50), nextCursor: z.uuid().nullable(),
+  /** Every actionable item in the campaign, whatever the view or page. `details` counts observations. */
+  counts: z.object({ identities: z.number().int().nonnegative(), details: z.number().int().nonnegative() }).strict().optional() }).strict();
 export const resolveCastCandidateSchema = z.discriminatedUnion("action", [
   z.object({ ...castWriteBase, expectedReviewRevision: z.number().int().nonnegative().optional(), action: z.literal("attach"), characterId: z.uuid() }).strict(),
   z.object({ ...castWriteBase, expectedReviewRevision: z.number().int().nonnegative().optional(), action: z.literal("create") }).strict()
@@ -94,7 +125,9 @@ export type CastCandidateResolution = z.infer<typeof castCandidateResolutionSche
 const reviewDetailBase = { ...castWriteBase, expectedReviewRevision: z.number().int().nonnegative().optional(), expectedCharacterRevision: z.number().int().nonnegative(),
   observationIndex: z.number().int().min(0).max(19), sourceHash: z.string().regex(/^[a-f0-9]{64}$/u) };
 export const reviewCastDetailSchema = z.discriminatedUnion("action", [
-  z.object({ ...reviewDetailBase, action: z.literal("confirm"), confirmedValue: z.string().max(2000).optional() }).strict(),
+  // Applying a Starting Character Profile Edit Proposal also fences on the campaign profile revision it was shown at.
+  z.object({ ...reviewDetailBase, action: z.literal("confirm"), confirmedValue: z.string().max(2000).optional(),
+    expectedProfileRevision: z.number().int().nonnegative().optional() }).strict(),
   z.object({ ...reviewDetailBase, action: z.literal("accept") }).strict(),
   z.object({ ...reviewDetailBase, action: z.literal("dismiss") }).strict()
 ]);

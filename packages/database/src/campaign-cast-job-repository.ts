@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CAST_DISCOVERY_PROTOCOL, castDiscoveryFrozenIdentitySchema, isCastDiscoveryTimeout, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, castDiscoverySourceSchema, type CastDiscoverySource } from "../../contracts/src/campaign-cast-discovery.js";
 import { castScopeSchema, type CastScope } from "../../contracts/src/campaign-cast.js";
+import { resolveCharacterTracking, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { deriveTextExecutionPlan, readTextExecutionPlan, readTextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
 import { assertDirectResponseContractRouteBasisAuthority, bindFrozenResponseContractInvocationV2, readFrozenResponseContractsV2 } from "../../contracts/src/generation-response-contract.js";
 import { castDiscoveryTrustedPrompt } from "../../contracts/src/prompt-library.js";
@@ -18,9 +19,25 @@ export type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../applicati
 type AppliedDiscovery = { characterIds: string[]; observationIds: string[]; validationSummary?: { accepted: number; unresolved: number; rejected: { localKey: string; code: string }[] } };
 const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
 
+/**
+ * Whether a campaign's stored Character tracking level grants discovery. The caller's `enabled()` gate already
+ * refused with `cast_discovery_disabled` when the installation withholds discovery, so only the level decides here.
+ */
+export function campaignLevelGrantsDiscovery(setting: CharacterTrackingSetting | null): boolean {
+  return resolveCharacterTracking({ castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: false, castContextEnabled: false }, setting).discovery;
+}
+
+/** Refuses new discovery work for a campaign whose Character tracking level withholds discovery. */
+export async function assertCampaignTracksDiscovery(client: DatabaseClient, scope: CastScope): Promise<void> {
+  const campaign = (await client.query<{ character_tracking: CharacterTrackingSetting | null }>(
+    "SELECT character_tracking FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
+  if (!campaign) throw new CampaignCastError("cast_not_found");
+  if (!campaignLevelGrantsDiscovery(campaign.character_tracking)) throw new CampaignCastError("campaign_tracking_off");
+}
+
 export function readCastDiscoveryExecution(value: unknown): CastDiscoveryExecution {
   const parsed = z.object({ providerProfileId: z.uuid(), plan: z.unknown(), admission: z.object({
-    routeBasis: z.unknown(), frozenResponseContracts: z.unknown(), providerType: z.enum(["openrouter", "openai_compatible"]),
+    routeBasis: z.unknown(), frozenResponseContracts: z.unknown(), providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]),
     configuration: z.record(z.string(), z.unknown()),
     identityPolicy: z.unknown().optional(), promptIdentifier: z.unknown().optional(), castPresetsEnabled: z.boolean().optional() }).strict().optional() }).strict().parse(value);
   const providerProfileId = parsed.providerProfileId;
@@ -52,7 +69,12 @@ export async function enqueueCastDiscoveryWithClient(client: DatabaseClient, inp
   if (!input.enabled) return null;
   if (!input.execution && input.admissionUnavailable !== true) throw new Error("Discovery admission is required.");
   if (input.execution && input.admissionUnavailable) throw new Error("Conflicting discovery admission.");
-  const scope = castScopeSchema.parse(input.scope), execution = input.execution ? readExecution(input.execution) : { unavailable: true };
+  return enqueueFrozenDiscovery(client, { scope: input.scope, turnId: input.turnId, admissionUnavailable: input.admissionUnavailable === true,
+    execution: input.execution ? readExecution(input.execution) : { unavailable: true } });
+}
+
+async function enqueueFrozenDiscovery(client: DatabaseClient, input: { scope: CastScope; turnId: string; admissionUnavailable: boolean; execution: unknown }) {
+  const scope = castScopeSchema.parse(input.scope), execution = input.execution;
   const campaign = (await client.query("SELECT active_turn_number FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId])).rows[0];
   if (!campaign) throw new Error("Campaign not found.");
   const turn = (await client.query(`SELECT turn_number,correction_revision,effective_narration FROM effective_turn_narrations
@@ -95,8 +117,9 @@ export async function reconcileCastDiscoveryBoundary(client: DatabaseClient, sco
       await client.query(`UPDATE campaign_cast_discovery_jobs SET status='cancelled',lease_token=NULL,lease_owner=NULL,
         lease_expires_at=NULL,updated_at=clock_timestamp() WHERE id=$1`, [job.id]);
       await client.query("UPDATE campaign_cast_discovery_candidates SET status='cancelled' WHERE job_id=$1 AND status='pending'", [job.id]);
-      if (retained) await enqueueCastDiscoveryWithClient(client, { scope, turnId: job.turn_id, enabled: true,
-        ...(job.execution_snapshot.unavailable === true ? { admissionUnavailable: true } : { execution: readExecution(job.execution_snapshot) }) });
+      // A changed source keeps its frozen admission.
+      if (retained) await enqueueFrozenDiscovery(client, { scope, turnId: job.turn_id, admissionUnavailable: job.execution_snapshot.unavailable === true,
+        execution: job.execution_snapshot.unavailable === true ? { unavailable: true } : readExecution(job.execution_snapshot) });
       continue;
     }
     // Revoke in-flight work without resetting spent attempts or replaying published chunks.
@@ -168,6 +191,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
       const retry = async (client: DatabaseClient) => {
         const cast = await initializeCastWithClient(client, scope);
         if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
+        await assertCampaignTracksDiscovery(client, scope);
         const job = (await client.query("SELECT * FROM campaign_cast_discovery_jobs WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3 FOR UPDATE",
           [id, scope.campaignId, scope.ownerUserId])).rows[0];
         if (!job) throw new CampaignCastError("cast_not_found");
@@ -213,6 +237,8 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         // Lock campaign before job, matching accepted-turn and manual editing order.
         // A scan can reuse an automatic job without taking ownership of its retry
         // budget or cancelling it when the user cancels the scan.
+        // Automatic jobs run in turn order, but a job that has failed for good is a
+        // reported gap awaiting explicit retry: it must not stop later turns.
         const candidate = (await client.query(`SELECT c.id, pick.job_id FROM campaigns c
           LEFT JOIN LATERAL (
             SELECT s.id, head.source FROM campaign_cast_scans s
@@ -233,7 +259,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
                 OR (j.status='running' AND j.lease_expires_at<=clock_timestamp()))
               AND (requested.priority OR (j.scan_id IS NULL AND NOT EXISTS (
                 SELECT 1 FROM campaign_cast_discovery_jobs earlier WHERE earlier.campaign_id=c.id
-                  AND earlier.scan_id IS NULL AND earlier.status NOT IN ('complete','cancelled')
+                  AND earlier.scan_id IS NULL AND earlier.status NOT IN ('complete','cancelled','failed')
                   AND (earlier.turn_number,earlier.created_at,earlier.id)<(j.turn_number,j.created_at,j.id))))
             ORDER BY requested.priority DESC,j.turn_number,j.created_at,j.id LIMIT 1
           ) pick
