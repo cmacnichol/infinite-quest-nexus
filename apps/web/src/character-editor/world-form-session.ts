@@ -1,9 +1,11 @@
 import { playableCharacterSchema, type PlayableCharacter } from "@infinite-quest/contracts";
-import { createEditorDraft, projectEditorProfile, WORLD_PROFILE_FIELDS, type CharacterEditorDraft } from "@infinite-quest/client-core";
+import { createEditorDraft, projectEditorProfile, type CharacterEditorDraft } from "@infinite-quest/client-core";
 export type WorldMechanicRow = { rowId: string; name: string; value: string; note?: string; rules?: string; original: unknown };
 export type WorldFormCapture = {
   profileDraft: CharacterEditorDraft; name: string; guidance: string;
   campaignUse: "playable" | "supporting" | "both"; startingCastDefault: boolean; alwaysInContext: boolean;
+  /** The stored value, or the author's change to it; absent when the entry has none, so the defaulted reader applies. */
+  pointOfViewEligible?: boolean;
   statRows: WorldMechanicRow[]; trackerRows: WorldMechanicRow[];
 };
 function copy<T>(value: T): T {
@@ -26,7 +28,7 @@ export function createWorldFormSession(character: PlayableCharacter | null) {
   let undo: { kind: "stat" | "tracker"; row: WorldMechanicRow; index: number } | null = null;
   function initial(record: PlayableCharacter): WorldFormCapture {
     const rows = (kind: "stat" | "tracker", values: unknown[]) => values.map(original => ({ rowId: newId(), ...rowValues(kind, original), original: copy(original) }));
-    return { profileDraft: createEditorDraft("world-draft", record), name: record.name, guidance: record.characterText ?? "", campaignUse: record.campaignUse ?? "playable", startingCastDefault: record.startingCastDefault !== false, alwaysInContext: record.alwaysInContext === true, statRows: rows("stat", record.rpgStats ?? []), trackerRows: rows("tracker", record.defaultTriggers ?? []) };
+    return { profileDraft: createEditorDraft("world-draft", record), name: record.name, guidance: record.characterText ?? "", campaignUse: record.campaignUse ?? "playable", startingCastDefault: record.startingCastDefault !== false, alwaysInContext: record.alwaysInContext === true, ...(record.pointOfViewEligible !== undefined ? { pointOfViewEligible: record.pointOfViewEligible } : {}), statRows: rows("stat", record.rpgStats ?? []), trackerRows: rows("tracker", record.defaultTriggers ?? []) };
   }
   let state = initial(baseline);
   function projectRows(kind: "stat" | "tracker", rows: WorldMechanicRow[]): unknown[] {
@@ -52,14 +54,9 @@ export function createWorldFormSession(character: PlayableCharacter | null) {
     capture(input: WorldFormCapture): void { state = copy(input); },
     read(): WorldFormCapture { return copy(state); },
     projectForCommit(): PlayableCharacter {
+      // A name-only character is allowed; the editor warns on a thin Can start as profile instead.
       const profile = projectEditorProfile(state.profileDraft);
-      const story = object(profile.story);
-      const hasGuidance = WORLD_PROFILE_FIELDS.filter(field => field.path.startsWith("story.")).some(field => {
-        const value = story[field.path.slice("story.".length)];
-        return Array.isArray(value) ? value.length > 0 : Boolean(String(value ?? "").trim());
-      });
-      if (state.campaignUse !== "supporting" && !state.guidance.trim() && !hasGuidance) throw new Error("Add at least one story detail, such as a role or background, before saving.");
-      const result = { ...baseline, name: state.name.trim(), characterText: state.guidance.trim(), profile, campaignUse: state.campaignUse, startingCastDefault: state.startingCastDefault, alwaysInContext: state.alwaysInContext, rpgStats: projectRows("stat", state.statRows), defaultTriggers: projectRows("tracker", state.trackerRows) };
+      const result = { ...baseline, name: state.name.trim(), characterText: state.guidance.trim(), profile, campaignUse: state.campaignUse, startingCastDefault: state.startingCastDefault, alwaysInContext: state.alwaysInContext, ...(state.pointOfViewEligible !== undefined ? { pointOfViewEligible: state.pointOfViewEligible } : {}), rpgStats: projectRows("stat", state.statRows), defaultTriggers: projectRows("tracker", state.trackerRows) };
       // Validate without using the normalized output: untouched imported values remain exact.
       playableCharacterSchema.parse(result);
       return copy(result) as PlayableCharacter;

@@ -8,7 +8,7 @@ import {
   instanceSettingsHistorySchema, instanceSettingsPatchSchema, instanceSettingsViewSchema, compatibleInstanceSettingsSchema,
   settingsFeatureGatesSchema, type DeploymentSettingsPolicy, type InstanceSettings, type SettingsFieldKey, type SettingsFeatureKey
 } from "../../../packages/contracts/src/instance-settings.js";
-import { deriveSettingsPolicyForLocalMode, LOCAL_PANEL_GATES, resolveInstanceSettings, INSTANCE_SETTING_FIELDS } from "../../../packages/domain/src/instance-settings.js";
+import { deriveSettingsPolicyForLocalMode, isLocalPanelGate, localAutoMatchDefault, resolveInstanceSettings, INSTANCE_SETTING_FIELDS } from "../../../packages/domain/src/instance-settings.js";
 import { createSettingsOperatorSessions, SettingsHttpError } from "./settings-operator-session.js";
 
 function effectiveValue(snapshot: InstanceSettings, key: SettingsFieldKey) {
@@ -30,7 +30,8 @@ export function createInstanceSettingsHttpComposition(
   pool: DatabasePool, bootstrap: RuntimeConfig, running: RuntimeConfig,
   { loadDeploymentSettingsPolicy, projectRuntimeSettings, settingsDigest, localPolicy }: SettingsRuntimePorts
 ) {
-  const repository = createInstanceSettingsRepository(pool, { legacyLifecycleEnabled: bootstrap.castLifecycleEnabled });
+  const upgradeAutoMatch = localAutoMatchDefault(bootstrap);
+  const repository = createInstanceSettingsRepository(pool, { legacyLifecycleEnabled: bootstrap.castLifecycleEnabled, upgradeAutoMatch });
   // Capture the configuration this process actually serves, before any mounted policy changes.
   const runningConfig = structuredClone(running);
   const readPolicy = () => {
@@ -70,7 +71,7 @@ export function createInstanceSettingsHttpComposition(
     const mounted = deriveSettingsPolicyForLocalMode(currentPolicy(), bootstrap.instanceSettingsAccessMode === "local-single-user" && !bootstrap.instanceSettingsPolicyFile, bootstrap.castLifecycleEnabled);
     const gates = Object.fromEntries(Object.keys(settingsFeatureGatesSchema.shape).map(key => [key, mounted.featureGates[key as SettingsFeatureKey]])) as typeof mounted.featureGates;
     for (const key of Object.keys(settingsFeatureGatesSchema.shape) as SettingsFeatureKey[]) {
-      gates[key] = gates[key] === true && (bootstrap.instanceSettingsAccessMode === "local-single-user" && LOCAL_PANEL_GATES.has(key) || bootstrap[key] === true);
+      gates[key] = gates[key] === true && (isLocalPanelGate(key, bootstrap) || bootstrap[key] === true);
     }
     return { ...mounted, featureGates: gates };
   };
@@ -97,6 +98,7 @@ export function createInstanceSettingsHttpComposition(
     });
     if (!resolution.ok) throw new SettingsHttpError(503, "settings_policy_rejected");
     // Defaults come from the immutable seed, never the current shell environment.
+    // Automatic matching on an implicit local policy is the exception: its seed value was never a choice.
     // A stricter numeric/rate policy makes reset unavailable rather than rounding or clamping.
     let resetSource: InstanceSettings | null = active;
     if (state.requestedRevision) {
@@ -104,7 +106,7 @@ export function createInstanceSettingsHttpComposition(
         "SELECT snapshot FROM instance_settings_revisions WHERE revision=1 AND kind='seed'"
       );
       const parsed = compatibleInstanceSettingsSchema.safeParse(seed?.snapshot);
-      resetSource = parsed.success ? parsed.data : null;
+      resetSource = parsed.success ? { ...parsed.data, castAutoMatchEnabled: upgradeAutoMatch ?? parsed.data.castAutoMatchEnabled } : null;
     }
     const resetResolution = resetSource ? resolveInstanceSettings(resetSource, constrainedPolicy(), {
       role: bootstrap.role, databaseMaxConnections: bootstrap.databaseMaxConnections

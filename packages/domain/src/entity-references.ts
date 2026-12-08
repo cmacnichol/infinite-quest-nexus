@@ -24,6 +24,10 @@ export type EntityCatalogInput = {
   characterProfile?: unknown;
   worldVersionId?: string;
   campaignCharacters?: readonly CastCharacter[];
+  /** Lists the Starting Character as a campaign character. Used when somebody else holds the point of view. */
+  includeStartingCharacter?: boolean;
+  /** The character snapshot is that Starting Character. Both, and a world entry linked to them, become one entry that keeps every id. */
+  snapshotIsStartingCharacter?: boolean;
 };
 
 type UnknownRecord = Record<string, unknown>;
@@ -172,7 +176,7 @@ export function buildScopedEntityCatalog(
   const campaignCharacters = isInput && Array.isArray(possibleInput?.campaignCharacters)
     ? possibleInput.campaignCharacters.flatMap((value) => {
       const parsed = castCharacterSchema.safeParse(value);
-      return parsed.success && parsed.data.origin.kind !== "protagonist" ? [parsed.data] : [];
+      return parsed.success && (parsed.data.origin.kind !== "protagonist" || possibleInput.includeStartingCharacter === true) ? [parsed.data] : [];
     }) : [];
   const worldOrigin = (person: CastCharacter) => person.origin.kind === "world" ? person.origin : person.originProfile;
   // A hidden cast occurrence also holds its pinned world identity so it cannot reappear as a second catalog entry.
@@ -188,6 +192,17 @@ export function buildScopedEntityCatalog(
   for (const person of visibleCharacters) {
     if (consumed.has(person.id)) continue;
     const reference = toReference(person, "campaign", "character")!;
+    if (person.origin.kind === "protagonist" && possibleInput?.snapshotIsStartingCharacter === true) {
+      // Two entries with one name are ambiguous, and matching drops both.
+      const rosterId = person.origin.selectedCharacterId === null ? null : `world:${person.origin.selectedCharacterId}`;
+      const same = candidates.filter((entry) => entry.source === "character"
+        || (rosterId !== null && entry.source === "world" && (entry.id === rosterId || entry.equivalentIds?.includes(rosterId))));
+      reference.equivalentIds = [...new Set(same.flatMap((entry) => [entry.id, ...entry.equivalentIds ?? []]))];
+      reference.aliases = uniqueAliases([...reference.aliases, ...same.flatMap((entry) => entry.aliases)]);
+      same.forEach((entry) => candidates.splice(candidates.indexOf(entry), 1));
+      candidates.push(reference);
+      continue;
+    }
     const origin = worldOrigin(person);
     if (origin && origin.worldVersionId === possibleInput?.worldVersionId) {
       const worldIndex = candidates.findIndex((entry) => entry.source === "world" && (entry.id === `world:${origin.entityId}` || entry.equivalentIds?.includes(`world:${origin.entityId}`)));

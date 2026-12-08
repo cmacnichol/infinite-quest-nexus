@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = resolve("test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T05-fix3");
@@ -223,7 +224,7 @@ test("edit_details_selects_the_world_that_was_clicked", async ({ page }) => {
   await page.locator("#editWorldDetails").click();
   await expect(page.locator("#worldEditorTitle")).toHaveText("World Beta");
   await expect(page.locator("#worldSelectionPanel")).toBeVisible();
-  await page.screenshot({ path: resolve(evidenceDirectory, "edit-details-selects-clicked-world.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "edit-details-selects-clicked-world.png") });
 });
 
 test("a_delayed_world_list_refresh_cannot_reselect_its_obsolete_world", async ({ page }) => {
@@ -244,7 +245,7 @@ test("a_delayed_world_list_refresh_cannot_reselect_its_obsolete_world", async ({
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   await expect(page.locator("#worldEditorTitle")).toHaveText("World Beta");
   await expect(page.locator('#worldManagementCarousel [data-world-id="22222222-2222-4222-8222-222222222222"]')).toHaveAttribute("aria-pressed", "true");
-  await page.screenshot({ path: resolve(evidenceDirectory, "delayed-navigation-list-keeps-current-world.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "delayed-navigation-list-keeps-current-world.png") });
 });
 
 test("a_delayed_post_archive_list_refresh_preserves_a_newer_world_selection", async ({ page }) => {
@@ -276,7 +277,7 @@ test("a_delayed_post_archive_list_refresh_preserves_a_newer_world_selection", as
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   await expect(page.locator("#worldEditorTitle")).toHaveText("World Beta");
   await expect(page.locator('#worldManagementCarousel [data-world-id="22222222-2222-4222-8222-222222222222"]')).toHaveAttribute("aria-pressed", "true");
-  await page.screenshot({ path: resolve(evidenceDirectory, "delayed-post-archive-list-keeps-current-world.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "delayed-post-archive-list-keeps-current-world.png") });
 });
 
 test("a_delayed_archive_write_and_list_refresh_follow_an_inflight_world_selection", async ({ page }) => {
@@ -317,7 +318,7 @@ test("a_delayed_archive_write_and_list_refresh_follow_an_inflight_world_selectio
   await expect(page.locator("#worldEditorTitle")).toHaveText("World Beta");
   await expect(page.locator('#worldManagementCarousel [data-world-id="22222222-2222-4222-8222-222222222222"]')).toHaveAttribute("aria-pressed", "true");
   expect(apiEvents.filter((event) => event.method === "GET" && event.path === "/worlds/22222222-2222-4222-8222-222222222222").length).toBeGreaterThan(bDetailGetsBefore);
-  await page.screenshot({ path: resolve(evidenceDirectory, "delayed-archive-write-keeps-inflight-world-selection.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "delayed-archive-write-keeps-inflight-world-selection.png") });
 });
 
 test("a_delayed_old_world_response_cannot_replace_the_new_selection", async ({ page }) => {
@@ -335,7 +336,7 @@ test("a_delayed_old_world_response_cannot_replace_the_new_selection", async ({ p
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   await expect(page.locator("#worldEditorTitle")).toHaveText("World Beta");
   await expect(page.locator("#worldReleaseNotes")).toBeEnabled();
-  await page.screenshot({ path: resolve(evidenceDirectory, "delayed-world-a-after-world-b.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "delayed-world-a-after-world-b.png") });
 });
 
 test("a_stale_world_error_cannot_replace_the_current_selection", async ({ page }) => {
@@ -355,7 +356,7 @@ test("a_stale_world_error_cannot_replace_the_current_selection", async ({ page }
   await expect(page.locator("#worldEditorTitle")).toHaveText("World Beta");
   await expect(page.locator("#worldStatus")).not.toContainText("Synthetic World Alpha detail failure");
   await expect.poll(() => pageErrors).toEqual([]);
-  await page.screenshot({ path: resolve(evidenceDirectory, "stale-world-a-error-after-world-b.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "stale-world-a-error-after-world-b.png") });
 });
 
 test("stay_in_dirty_world_editor_prevents_world_selection", async ({ page }) => {
@@ -370,7 +371,7 @@ test("stay_in_dirty_world_editor_prevents_world_selection", async ({ page }) => 
   await expect(page.locator("#worldEditorTitle")).toHaveText("World Alpha");
   await expect(page.locator("#worldTitle")).toHaveValue("Unsaved Alpha edit");
   expect(apiEvents.some((event) => event.method === "PUT" && event.path === "/worlds/11111111-1111-4111-8111-111111111111/draft")).toBe(false);
-  await page.screenshot({ path: resolve(evidenceDirectory, "dirty-world-stay-preserves-alpha.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "dirty-world-stay-preserves-alpha.png") });
 });
 
 test("older_version_characters_cannot_replace_the_newer_selected_version", async ({ page }) => {
@@ -422,7 +423,7 @@ test("saved_world_draft_reopens_with_the_new_revision_for_the_next_save", async 
   await expect(page.locator("#worldAuthorDialog")).not.toBeVisible();
   const draftWrites = apiEvents.filter((event) => event.method === "PUT" && event.path === "/worlds/11111111-1111-4111-8111-111111111111/draft");
   expect(draftWrites.map((event) => JSON.parse(event.body || "{}").expectedRevision)).toEqual([1, 2]);
-  await page.screenshot({ path: resolve(evidenceDirectory, "world-draft-second-save-uses-refreshed-revision.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "world-draft-second-save-uses-refreshed-revision.png") });
 });
 
 test("user_demanded_world_hydration_and_cover_removal_reopen_without_stale_cover", async ({ page }) => {
@@ -457,7 +458,7 @@ test("user_demanded_world_hydration_and_cover_removal_reopen_without_stale_cover
   expect(detailsAfterRemoval.length).toBeGreaterThan(0);
   expect((detailsAfterRemoval.at(-1)?.response as { imageUrl?: string | null } | undefined)?.imageUrl).toBeNull();
   await expect(page.locator("#worldDetailsMedia")).not.toHaveCSS("background-image", /world-a-cover/u);
-  await page.screenshot({ path: resolve(evidenceDirectory, "user-demand-world-after-cover-removal.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "user-demand-world-after-cover-removal.png") });
 });
 
 test("a_late_completed_cover_job_invalidates_its_world_cache_without_touching_the_current_world", async ({ page }) => {
@@ -491,7 +492,7 @@ test("a_late_completed_cover_job_invalidates_its_world_cache_without_touching_th
   await page.locator('#dashboardWorlds [data-world-id="22222222-2222-4222-8222-222222222222"]').click();
   await expect(page.locator("#worldDetailsTitle")).toHaveText("World Beta");
   await expect(page.locator("#worldDetailsMedia")).toHaveCSS("background-image", /world-b-cover/u);
-  await page.screenshot({ path: resolve(evidenceDirectory, "late-cover-job-invalidates-only-captured-world.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "late-cover-job-invalidates-only-captured-world.png") });
 });
 
 test("creating_a_world_selects_its_returned_draft_instead_of_the_previous_world", async ({ page }) => {
@@ -506,7 +507,7 @@ test("creating_a_world_selects_its_returned_draft_instead_of_the_previous_world"
   expect(JSON.parse(createRequest?.body || "{}").content.world.title).toBe("World Gamma");
   await expect(page.locator(`#worldManagementCarousel [data-world-id="${worldCId}"]`)).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator('#worldManagementCarousel [data-world-id="11111111-1111-4111-8111-111111111111"]')).toHaveAttribute("aria-pressed", "false");
-  await page.screenshot({ path: resolve(evidenceDirectory, "create-selects-returned-world.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "create-selects-returned-world.png") });
 });
 
 test("forking_a_world_selects_its_returned_draft", async ({ page }) => {
@@ -520,7 +521,7 @@ test("forking_a_world_selects_its_returned_draft", async ({ page }) => {
   const forkRequest = apiEvents.find((event) => event.method === "POST" && event.path === "/worlds/11111111-1111-4111-8111-111111111111/fork");
   expect(JSON.parse(forkRequest?.body || "{}")).toMatchObject({ title: "World Gamma Fork", sourceWorldVersionId: "11111111-1111-4111-8111-111111111121" });
   await expect(page.locator(`#worldManagementCarousel [data-world-id="${worldCId}"]`)).toHaveAttribute("aria-pressed", "true");
-  await page.screenshot({ path: resolve(evidenceDirectory, "fork-selects-returned-world.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "fork-selects-returned-world.png") });
 });
 
 test("portable_world_import_selects_its_returned_world", async ({ page }) => {
@@ -541,7 +542,7 @@ test("portable_world_import_selects_its_returned_world", async ({ page }) => {
   const importRequest = apiEvents.find((event) => event.method === "POST" && event.path === "/imports/world");
   expect(JSON.parse(importRequest?.body || "{}")).toMatchObject({ sourceName: "portable.world.json", worldExport: { format: "infinite-quest-world", title: "World Gamma" } });
   await expect(page.locator(`#worldManagementCarousel [data-world-id="${worldCId}"]`)).toHaveAttribute("aria-pressed", "true");
-  await page.screenshot({ path: resolve(evidenceDirectory, "portable-import-selects-returned-world.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "portable-import-selects-returned-world.png") });
 });
 
 test("a_later_world_selection_wins_over_a_delayed_portable_import_result", async ({ page }) => {
@@ -573,7 +574,7 @@ test("a_later_world_selection_wins_over_a_delayed_portable_import_result", async
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   await expect(page.locator("#worldEditorTitle")).toHaveText("World Beta");
   await expect(page.locator('#worldManagementCarousel [data-world-id="22222222-2222-4222-8222-222222222222"]')).toHaveAttribute("aria-pressed", "true");
-  await page.screenshot({ path: resolve(evidenceDirectory, "delayed-import-result-respects-later-selection.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "delayed-import-result-respects-later-selection.png") });
 });
 
 test("a_stayed_import_result_does_not_become_the_world_selected_by_a_later_refresh", async ({ page }) => {
@@ -609,7 +610,7 @@ test("a_stayed_import_result_does_not_become_the_world_selected_by_a_later_refre
   await expect.poll(() => apiEvents.filter((event) => event.method === "GET" && event.path === "/worlds").length).toBeGreaterThan(listsBeforeRelease);
   await expect(page.locator("#discardChangesDialog")).toBeVisible();
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  await page.screenshot({ path: resolve(evidenceDirectory, "import-result-dirty-stay-before-refresh.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "import-result-dirty-stay-before-refresh.png") });
   await page.locator('#discardChangesDialog button[value="keep"]').click();
   await expect(page.locator("#worldAuthorDialog")).toBeVisible();
   await expect(page.locator("#worldTitle")).toHaveValue("Unsaved Alpha edit");
@@ -650,5 +651,5 @@ test("a_stayed_import_result_does_not_become_the_world_selected_by_a_later_refre
   await expect(page.locator('#worldManagementCarousel [data-world-id="11111111-1111-4111-8111-111111111111"]')).toHaveAttribute("aria-pressed", "true");
   expect(apiEvents.some((event) => event.method === "GET" && event.path === `/worlds/${worldCId}`)).toBe(false);
   expect(apiEvents.some((event) => ["PUT", "PATCH", "DELETE"].includes(event.method))).toBe(false);
-  await page.screenshot({ path: resolve(evidenceDirectory, "import-result-dirty-stay-refresh-keeps-alpha.png") });
+  await captureEvidence(page, { path: resolve(evidenceDirectory, "import-result-dirty-stay-refresh-keeps-alpha.png") });
 });

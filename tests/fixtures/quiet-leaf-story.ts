@@ -27,6 +27,7 @@ function campaignSummary(turnControlStyle: TurnControlStyle = "action_only"): Ca
     storyLengthProfile: "standard",
     storyContextBudgetTokens: 32_000,
     turnControlStyle,
+characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
     selectedCharacterId: null,
     selectedCharacterName: null,
     worldId: "33333333-3333-4333-8333-333333333333",
@@ -43,7 +44,8 @@ function campaignSummary(turnControlStyle: TurnControlStyle = "action_only"): Ca
 
 function sync(
   choices: readonly string[] = ["Open the door", "Open the door"],
-  turnControlStyle: TurnControlStyle = "action_only"
+  turnControlStyle: TurnControlStyle = "action_only",
+  pointOfViewCharacterId?: string
 ): CampaignSyncStatus {
   const campaign = {
     id: campaignId,
@@ -53,6 +55,7 @@ function sync(
     storyLengthProfile: "standard",
     storyContextBudgetTokens: 32_000,
     turnControlStyle,
+characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
     updatedAt: "2026-08-18T00:00:00.000Z",
     selectedCharacterId: null,
     selectedCharacterName: "",
@@ -97,7 +100,8 @@ function sync(
         turnNumber: 1,
         action: "Proceed.", inputMode: "action", inputModeSource: "explicit",
         narration: "The story continues.", choices: [...choices], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
-        acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null
+        acceptedAt: "2026-08-18T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null,
+        ...(pointOfViewCharacterId ? { pointOfViewCharacterId } : {})
       }]
     }
   });
@@ -107,6 +111,8 @@ export function createStoryTestComposition(options: {
   turnControlStyle?: TurnControlStyle;
   autoSubmitTurnChoices?: boolean;
   classifyTurnInput?: ReturnType<typeof vi.fn>;
+  /** Who led the accepted turn. */
+  pointOfViewCharacterId?: string;
 } = {}): StoryPlayerComposition {
   return {
     api: {
@@ -115,7 +121,7 @@ export function createStoryTestComposition(options: {
         classifyTurnInput: options.classifyTurnInput ?? vi.fn(),
         turns: vi.fn(), state: vi.fn()
       },
-      generation: { syncStatus: vi.fn().mockResolvedValue(sync(undefined, options.turnControlStyle)) },
+      generation: { syncStatus: vi.fn().mockResolvedValue(sync(undefined, options.turnControlStyle, options.pointOfViewCharacterId)) },
       session: { get: vi.fn().mockResolvedValue({ user: { settings: { autoSubmitTurnChoices: options.autoSubmitTurnChoices === true } } }) }
     },
     campaignStore: createCampaignStore(),

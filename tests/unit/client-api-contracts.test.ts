@@ -34,6 +34,16 @@ import {
 } from "../../packages/contracts/src/index.js";
 import { DEDICATED_CHUNKED_AUDIT } from "../fixtures/chronicle-retrieval-audits.js";
 
+describe("cast status Character tracking", () => {
+  it("accepts the optional characterTracking status and rejects unknown limits", () => {
+    const field = contracts.charactersWorkspaceStatusSchema.shape.characterTracking;
+    expect(field.parse(undefined)).toBeUndefined();
+    expect(field.parse({ setting: null, effective: "track", limitedBy: "context_disabled" }))
+      .toEqual({ setting: null, effective: "track", limitedBy: "context_disabled" });
+    expect(field.safeParse({ setting: "track", effective: "off", limitedBy: "nope" }).success).toBe(false);
+  });
+});
+
 const CAMPAIGN_ID = "11111111-1111-4111-8111-111111111111";
 const WORLD_ID = "22222222-2222-4222-8222-222222222222";
 const WORLD_VERSION_ID = "33333333-3333-4333-8333-333333333333";
@@ -152,6 +162,7 @@ describe("client API response contracts", () => {
       storyLengthProfile: "standard",
       storyContextBudgetTokens: 64_000,
       turnControlStyle: "flexible_action",
+characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
       updatedAt: TIMESTAMP,
       selectedCharacterId: null,
       selectedCharacterName: "",
@@ -167,6 +178,7 @@ describe("client API response contracts", () => {
         storyLengthProfile: "standard",
         storyContextBudgetTokens: 64_000,
         turnControlStyle: "flexible_action",
+characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
         updatedAt: TIMESTAMP,
         selectedCharacterId: null,
         selectedCharacterName: "",
@@ -258,6 +270,7 @@ describe("client API response contracts", () => {
       storyLengthProfile: "standard",
       storyContextBudgetTokens: 128_000,
       turnControlStyle: "flexible_action",
+characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
       selectedCharacterId: "observer",
       selectedCharacterName: "The Observer",
       worldId: WORLD_ID,
@@ -330,6 +343,7 @@ describe("client API response contracts", () => {
       storyLengthProfile: "standard",
       storyContextBudgetTokens: 32_000,
       turnControlStyle: "flexible_action",
+characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false,
       updatedAt: TIMESTAMP,
       selectedCharacterId: "observer",
       selectedCharacterName: "The Observer",

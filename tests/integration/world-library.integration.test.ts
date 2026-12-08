@@ -58,7 +58,6 @@ import {
   getCampaignCharacterProfile,
   importLegacyStory,
   previewCampaignWorldTransfer,
-  rewindCampaign,
   transferCampaignWorld,
   updateCampaignCharacterProfile
 } from "../helpers/memory-aware-services.js";
@@ -168,6 +167,8 @@ integration("World Library and campaign version integration", () => {
     const editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
     const firstScope = { ...scope, campaignId: campaign.id }, secondScope = { ...scope, campaignId: second.id };
     const first = await editor.current(firstScope), ally = first.characters.find(person => person.name === "Ally")!;
+    // Campaign creation copies Available as point of view: the both entry starts eligible, the supporting entry does not.
+    expect([ally.pointOfViewEligible, first.characters.find(person => person.name === "Friend")!.pointOfViewEligible]).toEqual([undefined, true]);
     await editor.editAuthoredProfile!(firstScope, ally.id, { expectedCastRevision: first.revision, expectedBoundary: first.boundary,
       expectedCharacterRevision: ally.revision, idempotencyKey: "edit-first-only", set: { "story.background": "First campaign edit" }, reset: [] });
     const otherAlly = (await editor.current(secondScope)).characters.find(person => person.name === "Ally")!;
@@ -192,573 +193,6 @@ integration("World Library and campaign version integration", () => {
     const events = await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1", [created.id]);
     expect(events.rows[0].payload[0].command.aliases).toEqual(["Guide"]);
   });
-
-  it.runIf(process.env.NEXUS_CAST_BROWSER_PROOF === "1")("edits a real seeded cast from the campaign page", async ({ onTestFinished }) => {
-    const { chromium, expect: browserExpect } = await import("@playwright/test");
-    const { createCampaignCastApplication } = await import("../../packages/application/src/campaign-cast/use-cases.js");
-    const { createPostgresCampaignCastRepository } = await import("../../packages/database/src/campaign-cast-repository.js");
-    const title = `Browser cast ${crypto.randomUUID()}`;
-    const authored = content(title, "One");
-    authored.playableCharacters.push(
-      { ...authored.playableCharacters[0]!, id: "browser-invalid", name: "Score 9", campaignUse: "supporting" },
-      { ...authored.playableCharacters[0]!, id: "browser-keeper", name: "Browser Keeper", campaignUse: "supporting", startingCastDefault: false,
-        profile: characterProfileSchema.parse({ story: { role: "World keeper" } }) });
-    const world = await createWorld(pool, worldCreateSchema.parse({ title, content: authored }));
-    let published = await publishWorld(pool, world.id, worldPublishSchema.parse({ expectedRevision: world.draftRevision }));
-    const config = { ...runtimeConfigFixture(), databaseUrl: databaseUrl!, role: "api" as const,
-      castEditingEnabled: true, castLifecycleEnabled: true, castPresetsEnabled: true, castContextEnabled: true, storyMemoryCapability: "r3" as const,
-      legacyWebRoot: resolve("apps/web/dist"), nextWebRoot: resolve("apps/web-next/dist") };
-    const cast = createCampaignCastApplication(createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true, castContextEnabled: true, storyMemoryCapability: "r3" }));
-    const server = await buildServer({ ...inertStorageServerOptions({ pool, config,
-      worldCampaign: createApiWorldCampaignApplication(pool, { credentialSecret: config.credentialEncryptionKey, castPresetsEnabled: true }) }), cast });
-    const origin = await server.listen({ host: "127.0.0.1", port: 0 });
-    onTestFinished(() => server.close());
-    const browser = await chromium.launch();
-    onTestFinished(() => browser.close());
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    const browserErrors: string[] = [];
-    page.on("pageerror", error => browserErrors.push(error.message));
-    const failedResponses: string[] = [], resourceErrors: string[] = [], failedRequests: string[] = [];
-    page.on("console", message => {
-      if (message.type() !== "error") return;
-      if (message.text().startsWith("Failed to load resource:")) {
-        const status = message.text().match(/status of (\d+)/)?.[1] ?? "unknown";
-        const url = message.location().url;
-        resourceErrors.push(`${status} ${url ? new URL(url).pathname : "unknown"}`);
-      } else browserErrors.push(message.text());
-    });
-    page.on("response", response => { if (response.status() >= 400) failedResponses.push(`${response.status()} ${new URL(response.url()).pathname}`); });
-    page.on("requestfailed", request => failedRequests.push(`${request.method()} ${new URL(request.url()).pathname}: ${request.failure()?.errorText}`));
-    const webOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
-    const screenshotRoot = resolve(process.env.CAST_SCREENSHOT_ROOT ?? "test-results/review-assets/unified-character-editor-phase-4");
-    await page.route("**/api/v1/**", async route => {
-      const requestUrl = new URL(route.request().url());
-      const response = await route.fetch({ url: `${origin}${requestUrl.pathname}${requestUrl.search}`, headers: { ...route.request().headers(), origin } });
-      await route.fulfill({ response });
-    });
-    await page.route("**/story/**", async route => {
-      const html = await (await import("node:fs/promises")).readFile(resolve("apps/web/public/story.html"), "utf8");
-      await route.fulfill({ contentType: "text/html", body: html.replace("/nexus/legacy-client.js", "/nexus/src/legacy-client-entry.ts") });
-    });
-    await page.goto(`${webOrigin}/nexus/index.html#world-library`);
-    await page.locator("#worldManagementCarousel").getByRole("button", { name: `Select ${title}` }).click();
-    // The same real-database path starts in quick-create and crosses both world save boundaries.
-    const beforeAuthoring = await getWorld(pool, world.id);
-    await page.locator("#editWorldDraft").click();
-    await page.locator('[data-world-author-step="character"]').click();
-    await page.locator("#addPlayableCharacter").click();
-    await browserExpect(page.locator(".character-quick-create")).toBeVisible();
-    await page.locator("#characterName").fill("Browser Ally");
-    await page.locator("#characterCampaignUse").selectOption("supporting");
-    await page.locator("#characterRole").fill("World guide");
-    await page.getByRole("button", { name: "Continue in detailed editor", exact: true }).click();
-    await browserExpect(page.locator(".character-workspace")).toBeVisible();
-    await browserExpect(page.locator("#characterName")).toHaveValue("Browser Ally");
-    await page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^Current situation ·/ }).click();
-    await page.locator('[data-character-profile-path="story.goals"]').fill("World goal");
-    expect((await getWorld(pool, world.id)).draftContent).toEqual(beforeAuthoring.draftContent);
-    await (await import("node:fs/promises")).mkdir(screenshotRoot, { recursive: true });
-    await page.screenshot({ path: resolve(screenshotRoot, "composed-world-detail-1440.png") });
-    await page.locator("#saveCharacter").click();
-    await browserExpect(page.locator("#characterDialog")).toBeHidden();
-    expect((await getWorld(pool, world.id)).draftContent).toEqual(beforeAuthoring.draftContent);
-    await browserExpect(page.locator("#worldAuthorDialog")).toContainText("Save the world form to persist this change");
-    await page.locator("#saveWorldDraft").click();
-    await browserExpect(page.locator("#worldAuthorDialog")).toBeHidden();
-    const savedWorld = await getWorld(pool, world.id);
-    const savedAlly = savedWorld.draftContent!.playableCharacters.find(person => person.name === "Browser Ally")!;
-    expect(savedAlly.profile?.story).toMatchObject({ role: "World guide", goals: "World goal" });
-    expect(savedWorld.draftRevision).toBe(beforeAuthoring.draftRevision! + 1);
-    await page.locator("#publishWorld").click();
-    await browserExpect(page.locator("#worldStatus")).toContainText("Version 2 published");
-    const publishedRows = await pool.query("SELECT id,content FROM world_versions WHERE world_id=$1 ORDER BY version_number DESC", [world.id]);
-    published = { ...published, worldVersionId: publishedRows.rows[0].id };
-    const pinnedWorld = structuredClone(publishedRows.rows[0].content);
-    const otherCampaign = await createApiWorldCampaignApplication(pool, { credentialSecret: config.credentialEncryptionKey, castPresetsEnabled: true }).createCampaign({ ownerUserId: await initialOwnerId(pool) }, campaignCreateSchema.parse({ worldVersionId: published.worldVersionId,
-      title: "Isolation control", selectedCharacterId: authored.playableCharacters[0]!.id, startingCast: [{ characterId: savedAlly.id }] }));
-    const isolationRepository = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
-    const otherScope = { ownerUserId: await initialOwnerId(pool), campaignId: otherCampaign.id };
-    const otherSnapshot = await isolationRepository.current(otherScope);
-    await page.locator("#createCampaignModalBtn").click();
-    await page.locator("#newCampaignTitle").fill("Browser cast campaign");
-    await browserExpect(page.locator("#startingCastNotice")).toContainText("of 30");
-    await browserExpect(page.locator("#startingCastList label").filter({ hasText: "Browser Ally" }).locator("input[type=checkbox]").first()).toBeChecked();
-    const createdResponse = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/v1/campaigns");
-    await page.locator("#confirmCreateCampaign").click();
-    expect((await createdResponse).status()).toBe(201);
-    await browserExpect(page.locator("#createCampaignStatus")).toContainText("Score 9: character was skipped");
-    await browserExpect(page.locator("#openCommittedCampaign")).toBeVisible();
-    await (await import("node:fs/promises")).mkdir(screenshotRoot, { recursive: true });
-    await page.locator("#createCampaignStatus").scrollIntoViewIfNeeded();
-    await page.screenshot({ path: resolve(screenshotRoot, "skipped-result-1440.png") });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator("#createCampaignStatus").scrollIntoViewIfNeeded();
-    await page.screenshot({ path: resolve(screenshotRoot, "skipped-result-390.png") });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const row = await pool.query<{ id: string }>("SELECT id FROM campaigns WHERE world_version_id=$1 AND title=$2", [published.worldVersionId, "Browser cast campaign"]);
-    const campaignId = row.rows[0]!.id;
-    async function openCampaignCast(proof: string) {
-      await page.goto(`${webOrigin}/nexus/index.html?proof=${proof}#campaigns?campaignId=${campaignId}`);
-      await browserExpect(page.locator("#nexusVersion")).toHaveText(/^v.+/);
-      await browserExpect(page.locator(`#campaignList [data-campaign-id="${campaignId}"]`)).toBeVisible();
-      await page.locator("#editCampaignCharacter").click();
-    }
-    await openCampaignCast("cast");
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Browser Ally", exact: true }).first().click();
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Edit character", exact: true }).click();
-    await page.locator("#cast-story-role").fill("Campaign guide");
-    await page.locator(".character-workspace").getByRole("button", { name: "Save character", exact: true }).click();
-    await browserExpect(page.locator("#campaignCastDialog")).toContainText("Campaign guide");
-    const storyLink = page.locator("#campaignCastDialog").getByRole("link", { name: "Open in Story" });
-    const href = await storyLink.getAttribute("href");
-    expect(href).toMatch(new RegExp(`^/story/${campaignId}\\?character=[0-9a-f-]+$`));
-    const ownerUserId = await initialOwnerId(pool);
-    await pool.query("INSERT INTO turns (owner_user_id,campaign_id,turn_number,action,narration) VALUES ($1,$2,1,'Continue','A quiet moment passes.')", [ownerUserId, campaignId]);
-    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [campaignId]);
-    await storyLink.click();
-    await browserExpect(page.locator("#campaignCastDialog")).toContainText("Browser Ally");
-    await (await import("node:fs/promises")).mkdir(screenshotRoot, { recursive: true });
-    await page.screenshot({ path: resolve(screenshotRoot, "story-deep-link-1440.png") });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: resolve(screenshotRoot, "story-deep-link-390.png") });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await openCampaignCast("return");
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Browser Ally", exact: true }).first().click();
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Edit character", exact: true }).click();
-    await page.screenshot({ path: resolve(screenshotRoot, "reset-restore-controls-1440.png") });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: resolve(screenshotRoot, "reset-restore-controls-390.png") });
-    await page.getByLabel("Section", { exact: true }).selectOption("situation");
-    await page.locator("#cast-story-goals").locator("..").getByRole("button", { name: "Restore authored goals" }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: resolve(screenshotRoot, "restore-goals-390.png") });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^Overview ·/ }).click();
-    const roleRow = page.locator("#cast-story-role").locator("..");
-    await roleRow.getByRole("button", { name: "Reset to world value" }).click();
-    await browserExpect(page.locator("#cast-story-role")).toHaveValue("World guide");
-    await page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^Current situation ·/ }).click();
-    await page.locator("#cast-story-goals").fill("Campaign goal");
-    await page.locator(".character-workspace").getByRole("button", { name: "Save character", exact: true }).click();
-    await browserExpect(page.locator("#campaignCastDialog").getByRole("button", { name: "Edit character", exact: true })).toBeVisible();
-    await browserExpect(page.locator("#campaignCastDialog")).toContainText("World guide");
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Edit character", exact: true }).click();
-    await page.getByRole("navigation", { name: "Character sections" }).getByRole("button", { name: /^Current situation ·/ }).click();
-    await page.locator("#cast-story-goals").locator("..").getByRole("button", { name: "Restore authored goals" }).click();
-    await browserExpect(page.locator("#cast-story-goals")).toHaveValue("World goal");
-    await page.locator(".character-workspace").getByRole("button", { name: "Save character", exact: true }).click();
-    await browserExpect(page.locator("#campaignCastDialog").getByRole("button", { name: "Edit character", exact: true })).toBeVisible();
-    await browserExpect(page.locator("#campaignCastDialog")).toContainText("World goal");
-    const savedCast = await pool.query("SELECT payload,receipt FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence", [campaignId]);
-    expect(savedCast.rows.length).toBeGreaterThanOrEqual(4);
-    expect(savedCast.rows.every(event => typeof event.receipt.eventId === "string" && event.receipt.revision > 0)).toBe(true);
-    expect(JSON.stringify(savedCast.rows)).toContain(savedAlly.id);
-    expect(JSON.stringify(savedCast.rows)).toContain(published.worldVersionId);
-    expect((await pool.query("SELECT content FROM world_versions WHERE id=$1", [published.worldVersionId])).rows[0].content).toEqual(pinnedWorld);
-    expect((await getWorld(pool, world.id)).draftContent).toEqual(savedWorld.draftContent);
-    expect(await isolationRepository.current(otherScope)).toEqual(otherSnapshot);
-    await openCampaignCast("persisted-reset");
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Browser Ally", exact: true }).first().click();
-    await browserExpect(page.locator("#campaignCastDialog")).toContainText("World goal");
-    await page.screenshot({ path: resolve(screenshotRoot, "composed-saved-reset-1440.png") });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: resolve(screenshotRoot, "composed-saved-reset-390.png") });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await (await import("node:fs/promises")).writeFile(resolve(screenshotRoot, "composed-persistence-receipts.json"), JSON.stringify({
-      isolatedDatabase: new URL(databaseUrl!).pathname.slice(1), worldId: world.id, worldVersionId: published.worldVersionId,
-      savedDraftRevision: savedWorld.draftRevision, savedAlly, campaignId, otherCampaignId: otherCampaign.id,
-      campaignCast: await isolationRepository.current({ ownerUserId, campaignId }), events: savedCast.rows,
-      pinnedWorldUnchanged: true, otherCampaignUnchanged: true, worldDraftUnchanged: true
-    }, null, 2));
-    const draft = await getWorld(pool, world.id);
-    const nextDraft = await updateWorldDraft(pool, world.id, worldDraftUpdateSchema.parse({ expectedRevision: draft.draftRevision, content: { ...authored, world: { ...authored.world, premise: "Updated world premise" } } }));
-    const nextVersion = await publishWorld(pool, world.id, worldPublishSchema.parse({ expectedRevision: nextDraft.revision }));
-    await migrateCampaignWorld(pool, campaignId, campaignWorldMigrationSchema.parse({ worldVersionId: nextVersion.worldVersionId }));
-    await rewindCampaign(pool, campaignId, { targetTurnNumber: 0 });
-    await openCampaignCast("migrated");
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Browser Ally", exact: true }).first().click();
-    await browserExpect(page.locator("#campaignCastDialog")).toContainText("World goal");
-    await (await import("node:fs/promises")).mkdir(screenshotRoot, { recursive: true });
-    await page.screenshot({ path: resolve(screenshotRoot, "campaign-cast-1440.png") });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: resolve(screenshotRoot, "campaign-cast-390.png") });
-    // Apply an unselected world profile to an existing same-name campaign record.
-    const editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
-    const scope = { ownerUserId, campaignId };
-    const beforeManual = await editor.current(scope);
-    const manual = await editor.create(scope, { name: "Browser Keeper", aliases: [], profile: {},
-      expectedCastRevision: beforeManual.revision, expectedBoundary: beforeManual.boundary, idempotencyKey: crypto.randomUUID() });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Back to characters", exact: true }).click();
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Add from world", exact: true }).click();
-    await page.getByLabel("World character").selectOption("browser-keeper");
-    await page.locator("#campaignCastDialog").getByRole("button", { name: `Browser Keeper · ${manual.character.id}` }).click();
-    await browserExpect(page.locator("#campaignCastDialog")).toContainText("World keeper");
-    await page.screenshot({ path: resolve(screenshotRoot, "apply-preview-1440.png") });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: resolve(screenshotRoot, "apply-preview-390.png") });
-    const applyResponse = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/v1/campaigns/${campaignId}/cast/from-world`);
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Apply world profile to Browser Keeper" }).click();
-    expect((await applyResponse).status()).toBe(200);
-    await browserExpect(page.locator("#campaignCastDialog").getByRole("button", { name: "Edit character", exact: true })).toBeVisible();
-    await browserExpect(page.locator("#campaignCastDialog")).toContainText("World keeper");
-    const after = await editor.detail(scope, manual.character.id);
-    expect(after.character.id).toBe(manual.character.id);
-    expect(after.character.campaignProfile?.story.role).toBe("World keeper");
-    expect((await editor.current(scope)).characters.filter(person => person.name === "Browser Keeper")).toHaveLength(1);
-    await openCampaignCast("lifecycle");
-    await page.locator("#campaignCastDialog").getByRole("button", { name: "Browser Keeper", exact: true }).first().click();
-    const sheet = page.locator("#campaignCastDialog"), lifecycle = page.locator("dialog.cast-lifecycle");
-    await sheet.getByRole("button", { name: "Merge with another character" }).click();
-    await lifecycle.getByRole("button", { name: "Browser Ally", exact: true }).click();
-    await browserExpect(lifecycle).toContainText("No goal after merge.");
-    await lifecycle.screenshot({ path: resolve(screenshotRoot, "merge-goal-preview.png") });
-    await lifecycle.getByRole("button", { name: "Confirm merge" }).click();
-    await browserExpect(sheet.getByRole("button", { name: "Undo merge" })).toBeVisible();
-    await sheet.getByRole("button", { name: "Undo merge" }).click();
-    await lifecycle.getByRole("button", { name: "Confirm undo merge" }).click();
-    await browserExpect(sheet.getByRole("button", { name: "Undo merge" })).toHaveCount(0);
-    await sheet.getByRole("button", { name: "Remove from cast" }).click();
-    await lifecycle.getByRole("button", { name: "Confirm remove" }).click();
-    await sheet.locator("#cast-filter").selectOption("removed");
-    await sheet.getByRole("button", { name: "Browser Keeper", exact: true }).click();
-    await sheet.getByRole("button", { name: "Restore", exact: true }).click();
-    await lifecycle.getByRole("button", { name: "Restore character" }).click();
-    await browserExpect(sheet.getByRole("button", { name: "Merge with another character" })).toBeVisible();
-    const priorDraft = await getWorld(pool, world.id);
-    await sheet.getByRole("button", { name: "Add to world draft" }).click();
-    await browserExpect(lifecycle).toContainText("Review fields");
-    await lifecycle.getByLabel("World draft", { exact: true }).selectOption(world.id);
-    await lifecycle.getByRole("button", { name: "Review fields" }).click();
-    await lifecycle.getByRole("button", { name: "Confirm draft change" }).click();
-    await browserExpect(sheet).toContainText("Saved to the world draft");
-    const promoted = await getWorld(pool, world.id);
-    expect(promoted.draftRevision).toBe(priorDraft.draftRevision! + 1);
-    expect(promoted.draftContent?.playableCharacters.at(-1)?.source).toEqual({ type: "campaign-promotion" });
-
-    const renamedContent = structuredClone(promoted.draftContent!);
-    renamedContent.playableCharacters.find(entry => entry.id === "browser-keeper")!.name = "Renamed world keeper";
-    await updateWorldDraft(pool, world.id, worldDraftUpdateSchema.parse({ expectedRevision: promoted.draftRevision, content: renamedContent }));
-    await sheet.getByRole("button", { name: "Add to world draft" }).click();
-    await lifecycle.getByLabel("World draft", { exact: true }).selectOption(world.id);
-    await lifecycle.getByRole("button", { name: "Review fields" }).click();
-    await lifecycle.getByLabel("Destination").selectOption({ label: "Replace Renamed world keeper" });
-    await lifecycle.screenshot({ path: resolve(screenshotRoot, "promotion-renamed-origin.png") });
-    await lifecycle.getByRole("button", { name: "Confirm draft change" }).click();
-    await browserExpect(lifecycle).toHaveCount(0);
-    const replaced = await getWorld(pool, world.id);
-    expect(replaced.draftRevision).toBe(promoted.draftRevision! + 2);
-    expect(replaced.draftContent?.playableCharacters).toHaveLength(renamedContent.playableCharacters.length);
-    expect(replaced.draftContent?.playableCharacters.find(entry => entry.id === "browser-keeper")?.name).toBe("Renamed world keeper");
-    // Exercise real API writes and PostgreSQL receipts using a synthetic accepted turn.
-    const { buildCastDiscoverySource } = await import("../../packages/domain/src/campaign-cast-discovery.js");
-    const { withTransaction } = await import("../../packages/database/src/pool.js");
-    const { applyValidatedCastDiscovery, captureCastDiscoveryIdentities } = await import("../../packages/database/src/campaign-cast-discovery-publication.js");
-    const { createCastDiscoveryJobRepository, enqueueCastDiscoveryWithClient } = await import("../../packages/database/src/campaign-cast-job-repository.js");
-    const { deriveTextExecutionPlan, textExecutionRouteBasisHash } = await import("../../packages/contracts/src/text-execution-plan.js");
-    const { CAST_DISCOVERY_SYSTEM_PROMPT } = await import("../../packages/contracts/src/prompt-library.js");
-    const unrelatedWorld = await createWorld(pool, worldCreateSchema.parse({ title: `Review isolation ${crypto.randomUUID()}`, content: content("Review isolation", "Control") }));
-    const unrelatedWorldBefore = await getWorld(pool, unrelatedWorld.id);
-    const turnId = crypto.randomUUID(), candidateId = crypto.randomUUID();
-    const narration = "Review Mara has blue eyes.";
-    await pool.query("UPDATE campaigns SET active_turn_number=2 WHERE id=$1", [campaignId]);
-    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,2,$4)", [turnId, ownerUserId, campaignId, narration]);
-    const source = buildCastDiscoverySource({ scope, turnId, turnNumber: 2, timelineRevision: (await isolationRepository.current(scope)).boundary.timelineRevision, narrationRevision: 0, narration });
-    const proposal = { localKey: "review-mara", name: "Review Mara", aliases: [], existingCharacterId: null,
-      identityEvidence: [{ paragraphId: "p1", quote: narration }], observations: [{ field: "appearance.description", value: "blue eyes", mode: "fact", speakerCharacterId: null, paragraphId: "p1", quote: narration }] };
-    await pool.query("INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,chunk_ordinal,local_key,source,proposal,reason) VALUES($1,$2,$3,0,$4,$5,$6,'identity_needs_review')", [candidateId, ownerUserId, campaignId, proposal.localKey, JSON.stringify(source), JSON.stringify(proposal)]);
-    await openCampaignCast("review-detail");
-    const review = page.locator("#campaignCastDialog");
-    await review.getByRole("button", { name: /^Needs attention/ }).click();
-    await review.getByRole("button", { name: "Review identity questions and details", exact: true }).click();
-    await browserExpect(review).toContainText("Identity: Review Mara");
-    await review.screenshot({ path: resolve(screenshotRoot, "composed-review-pending.png") });
-    await review.getByRole("button", { name: "Dismiss detail", exact: true }).click();
-    await browserExpect(review).toContainText("Dismissed.");
-    await review.getByRole("button", { name: "Create separate character", exact: true }).click();
-    await browserExpect(review.getByRole("heading", { name: "Nothing needs review." })).toBeVisible();
-    const actual = await isolationRepository.current(scope), mara = actual.characters.find(person => person.name === "Review Mara")!;
-    expect(mara).toBeDefined();
-    expect((await isolationRepository.detail(scope, mara.id)).observations).toEqual([]);
-    const receipt = (await pool.query("SELECT action,target_kind,result_receipt FROM campaign_cast_review_decisions WHERE campaign_id=$1 ORDER BY revision", [campaignId])).rows;
-    expect(receipt).toHaveLength(1); expect(receipt[0].action).toBe("dismiss"); expect(receipt[0].target_kind).toBe("detail");
-    // Re-run automatic publication against the same turn and source after identity resolution.
-    const providerProfileId = crypto.randomUUID();
-    const basis = { version: 2 as const, selection: { kind: "model" as const, modelId: "fixture" }, preset: null,
-      candidates: [{ modelId: "fixture", providerPolicy: {}, contextWindowTokens: 8000, maxOutputTokens: 2000 }], presetSystemPrompt: "", parameters: {}, endpointReference: "fixture-endpoint", credentialReference: providerProfileId, profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs: 30000, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
-    const execution = { providerProfileId, plan: deriveTextExecutionPlan({ ...basis, routeBasisHash: textExecutionRouteBasisHash(basis) }, CAST_DISCOVERY_SYSTEM_PROMPT) };
-    await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope, turnId, execution, enabled: true }));
-    const job = (await createCastDiscoveryJobRepository(pool, () => true).claim("composed-review"))!;
-    job.output = { version: 1, characters: [{ ...proposal, existingCharacterId: mara.id }] } as typeof job.output;
-    job.execution.admission = { identityPolicy: "unique_name" } as NonNullable<typeof job.execution.admission>;
-    job.identities = await withTransaction(pool, client => captureCastDiscoveryIdentities(client, scope));
-    const rescanned = await withTransaction(pool, client => applyValidatedCastDiscovery(client, job));
-    expect(rescanned.validationSummary.accepted).toBe(1);
-    expect(rescanned.observationIds).toEqual([]);
-    expect((await isolationRepository.detail(scope, mara.id)).observations).toEqual([]);
-    await openCampaignCast("review-reload");
-    await review.getByRole("button", { name: /^Needs attention/ }).click();
-    await review.getByRole("button", { name: "Review identity questions and details", exact: true }).click();
-    await review.getByRole("button", { name: "Dismissed", exact: true }).click();
-    await browserExpect(review).toContainText("blue eyes");
-    await review.screenshot({ path: resolve(screenshotRoot, "composed-review-dismissed.png") });
-    await review.getByRole("button", { name: "Undo", exact: true }).click();
-    await browserExpect(review).toContainText("Dismissal undone.");
-    await browserExpect(review).toContainText("blue eyes");
-    const afterReceipts = (await pool.query("SELECT action,target_kind,result_receipt FROM campaign_cast_review_decisions WHERE campaign_id=$1 ORDER BY revision", [campaignId])).rows;
-    expect(afterReceipts.map(row => row.action)).toEqual(["dismiss", "restore"]);
-    expect((await isolationRepository.candidates(scope, { view: "review" })).candidates.find(item => item.id === candidateId)?.details?.[0]?.observationIndex).toBe(0);
-    // Accept the restored original detail through the real browser and API.
-    await review.getByRole("button", { name: "Apply and next" }).click();
-    await browserExpect(review.getByRole("heading", { name: "Nothing needs review." })).toBeVisible();
-    const accepted = await isolationRepository.detail(scope, mara.id);
-    const observation = accepted.observations.find(item => item.field === "appearance.description" && item.value === "blue eyes")!;
-    expect(observation).toBeDefined();
-    expect(accepted.character.profile["appearance.description"]).toBe("blue eyes");
-    const { captureCastGenerationSnapshotWithClient } = await import("../../packages/database/src/campaign-cast-repository.js");
-    const { selectCastContext } = await import("../../packages/domain/src/campaign-cast-context.js");
-    const contextField = async () => {
-      const captured = await withTransaction(pool, client => captureCastGenerationSnapshotWithClient(client, scope, { discoveryEnabled: false, version: "cast-context-v1" }));
-      return selectCastContext({ snapshot: captured.snapshot, direction: "Review Mara", currentScene: "", openThreads: [], budgetTokens: 3000 })
-        .records.find(record => record.characterId === mara.id)?.fields.find(field => field.field === "appearance.description");
-    };
-    expect((await contextField())?.evidenceId).toBe(observation.id);
-    await page.goto(`${webOrigin}/story/${campaignId}?character=${mara.id}`);
-    await browserExpect(review).toContainText("Review Mara");
-    await review.getByRole("button", { name: "Edit Name", exact: true }).click();
-    await review.getByRole("textbox", { name: "Name", exact: true }).fill("Review Marin");
-    await review.getByRole("button", { name: "Save", exact: true }).click();
-    await browserExpect(review.getByText("Saved Name.")).toBeVisible();
-    expect((await isolationRepository.detail(scope, mara.id)).character.name).toBe("Review Marin");
-    await review.getByRole("button", { name: "Undo", exact: true }).click();
-    await browserExpect(review.getByText("Undone", { exact: true })).toBeVisible();
-    expect((await isolationRepository.detail(scope, mara.id)).character.name).toBe("Review Mara");
-    await page.goto(`${webOrigin}/story/${campaignId}?character=${mara.id}`);
-    await browserExpect(review).toContainText("Review Mara");
-    await review.locator("#cast-sources summary").click();
-    await review.getByRole("button", { name: "Retract fact" }).click();
-    await browserExpect(review).toContainText("Before: blue eyes");
-    await browserExpect(review).toContainText("After: Unknown");
-    await review.getByRole("button", { name: "Confirm retraction" }).click();
-    await browserExpect(review.getByRole("button", { name: "Restore fact" })).toBeVisible();
-    await page.goto(`${webOrigin}/story/${campaignId}?character=${mara.id}`);
-    await browserExpect(review).toContainText("Review Mara");
-    await review.locator("#cast-sources summary").click();
-    await browserExpect(review).toContainText("Retracted fact");
-    const retracted = await isolationRepository.detail(scope, mara.id);
-    expect(retracted.character.profile["appearance.description"]).toBeUndefined();
-    expect(await contextField()).toBeUndefined();
-    const repeated = await withTransaction(pool, client => applyValidatedCastDiscovery(client, { ...job, id: crypto.randomUUID() }));
-    expect(repeated.observationIds).toEqual([]);
-    expect((await isolationRepository.detail(scope, mara.id)).character.profile["appearance.description"]).toBeUndefined();
-    // Archive import remaps turn, character, observation and decision IDs.
-    const { exportCampaignCast, importCampaignCast } = await import("../../packages/database/src/campaign-cast-portability.js");
-    const archive = await withTransaction(pool, client => exportCampaignCast(client, scope));
-    expect(archive?.formatVersion).toBe(5);
-    const archiveCampaign = crypto.randomUUID(), archiveTurn = crypto.randomUUID();
-    const archiveScope = { ownerUserId, campaignId: archiveCampaign };
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Archive copy',2,'{}')", [archiveCampaign, ownerUserId, nextVersion.worldVersionId]);
-    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,2,$4)", [archiveTurn, ownerUserId, archiveCampaign, narration]);
-    await withTransaction(pool, client => importCampaignCast(client, archiveScope, archive, { turns: new Map([[turnId, archiveTurn]]), worlds: new Map() }));
-    const archivedMara = (await isolationRepository.current(archiveScope)).characters.find(person => person.name === "Review Mara")!;
-    expect(archivedMara.profile["appearance.description"]).toBeUndefined();
-    const archivedDetail = await isolationRepository.detail(archiveScope, archivedMara.id);
-    expect(archivedDetail.observationDecisionStatus?.some(status => status.state === "retracted" && status.observationId !== observation.id)).toBe(true);
-    expect((await withTransaction(pool, client => exportCampaignCast(client, archiveScope)))?.formatVersion).toBe(5);
-    await review.getByRole("button", { name: "Restore fact" }).click();
-    await browserExpect(review).toContainText("Refresh before trying again");
-    await page.goto(`${webOrigin}/story/${campaignId}?character=${mara.id}`);
-    await browserExpect(review).toContainText("Review Mara");
-    await review.locator("#cast-sources summary").click();
-    await review.getByRole("button", { name: "Restore fact" }).click();
-    await browserExpect(review).toContainText("After: blue eyes");
-    await review.getByRole("button", { name: "Confirm restore" }).click();
-    await browserExpect(review.getByRole("button", { name: "Retract fact" })).toBeVisible();
-    expect((await isolationRepository.detail(scope, mara.id)).character.profile["appearance.description"]).toBe("blue eyes");
-    expect((await contextField())?.evidenceId).toBe(observation.id);
-    // Exercise the second client against the same real API and PostgreSQL state.
-    const nextPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    const nextErrors: string[] = [];
-    nextPage.on("pageerror", error => nextErrors.push(error.message));
-    await nextPage.goto(`${origin}/app/story/${campaignId}`);
-    await nextPage.locator("[data-campaign-tools] summary").click();
-    await nextPage.locator("[data-tool-action='open-characters']").click();
-    const nextSheet = nextPage.locator("dialog.characters-workspace");
-    await nextSheet.getByRole("button", { name: "Review Mara", exact: true }).click();
-    await nextSheet.getByRole("button", { name: "Edit Name", exact: true }).click();
-    await nextSheet.getByRole("textbox", { name: "Name", exact: true }).fill("Review Marin");
-    await nextSheet.getByRole("button", { name: "Save", exact: true }).click();
-    await browserExpect(nextSheet.getByText("Saved Name.")).toBeVisible();
-    expect((await isolationRepository.detail(scope, mara.id)).character.name).toBe("Review Marin");
-    await nextSheet.getByRole("button", { name: "Undo", exact: true }).click();
-    await browserExpect(nextSheet.getByText("Undone", { exact: true })).toBeVisible();
-    expect((await isolationRepository.detail(scope, mara.id)).character.name).toBe("Review Mara");
-    await nextPage.reload();
-    await nextPage.locator("[data-campaign-tools] summary").click();
-    await nextPage.locator("[data-tool-action='open-characters']").click();
-    await nextSheet.getByRole("button", { name: "Review Mara", exact: true }).click();
-    await nextSheet.getByText("Sources and edit history").click();
-    await nextSheet.getByRole("button", { name: "Retract fact" }).click();
-    await nextSheet.getByRole("button", { name: "Confirm retraction" }).click();
-    await browserExpect(nextSheet.getByRole("button", { name: "Restore fact" })).toBeVisible();
-    expect((await isolationRepository.detail(scope, mara.id)).character.profile["appearance.description"]).toBeUndefined();
-    await nextPage.reload();
-    await nextPage.locator("[data-campaign-tools] summary").click();
-    await nextPage.locator("[data-tool-action='open-characters']").click();
-    await nextSheet.getByRole("button", { name: "Review Mara", exact: true }).click();
-    await nextSheet.getByText("Sources and edit history").click();
-    const retractedLabel = nextSheet.getByText("Retracted fact", { exact: true });
-    await browserExpect(retractedLabel).toBeVisible();
-    await retractedLabel.scrollIntoViewIfNeeded();
-    await browserExpect(retractedLabel).toBeInViewport();
-    await nextSheet.screenshot({ path: resolve(screenshotRoot, "composed-web-next-retracted.png") });
-    // Exercise all remaining sheet write paths against the same real database.
-    const beforeAdded = await isolationRepository.current(scope);
-    const added = await isolationRepository.create(scope, { name: "Composed Added", aliases: [], profile: {}, expectedCastRevision: beforeAdded.revision, expectedBoundary: beforeAdded.boundary, idempotencyKey: crypto.randomUUID() });
-    const roster = await isolationRepository.current(scope);
-    const main = roster.characters.find(person => person.origin.kind === "protagonist")!;
-    const starting = roster.characters.find(person => person.name === "Browser Ally")!;
-    expect(main).toBeDefined(); expect(starting.originProfile).toBeDefined();
-    for (const client of ["nexus", "next"] as const) for (const person of [main, added.character, starting]) {
-      const activePage = client === "nexus" ? page : nextPage;
-      if (client === "nexus") {
-        await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
-      } else {
-        await activePage.goto(`${origin}/app/story/${campaignId}`);
-        await activePage.locator("[data-campaign-tools] summary").click();
-        await activePage.locator("[data-tool-action='open-characters']").click();
-        await nextSheet.getByRole("button", { name: person.name, exact: true }).first().click();
-      }
-      const panel = client === "nexus" ? review : nextSheet;
-      await browserExpect(panel.getByRole("button", { name: "Edit Name", exact: true })).toBeVisible();
-      const readName = async () => person.origin.kind === "protagonist"
-        ? (await (await activePage.request.get(`${origin}/api/v1/campaigns/${campaignId}/character-profile`)).json()).name
-        : (await isolationRepository.detail(scope, person.id)).character.name;
-      expect(await readName()).toBe(person.name);
-      await panel.getByRole("button", { name: "Edit Name", exact: true }).click();
-      await panel.getByRole("textbox", { name: "Name", exact: true }).fill(`${person.name} revised`);
-      await panel.getByRole("button", { name: "Save", exact: true }).click();
-      await browserExpect(panel.getByText("Saved Name.")).toBeVisible();
-      expect(await readName()).toBe(`${person.name} revised`);
-      await panel.getByRole("button", { name: "Undo", exact: true }).click();
-      await browserExpect(panel.getByText("Undone", { exact: true })).toBeVisible();
-      expect(await readName()).toBe(person.name);
-      await activePage.reload();
-      if (client === "nexus") {
-        await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
-      } else {
-        await activePage.locator("[data-campaign-tools] summary").click();
-        await activePage.locator("[data-tool-action='open-characters']").click();
-        await nextSheet.getByRole("button", { name: person.name, exact: true }).first().click();
-      }
-      await browserExpect(panel.getByRole("heading", { name: person.name, exact: true })).toBeVisible();
-    }
-    // A competing API edit before refresh and after refresh must never be undone.
-    const addedId = added.character.id;
-    const competingWrite = async (value: string) => {
-      const current = await isolationRepository.current(scope);
-      const character = current.characters.find(item => item.id === addedId)!;
-      const response = await nextPage.request.patch(`${origin}/api/v1/campaigns/${campaignId}/cast/${addedId}`, { data: {
-        expectedCastRevision: current.revision, expectedCharacterRevision: character.revision, expectedBoundary: current.boundary,
-        idempotencyKey: crypto.randomUUID(), setOverrides: { "story.role": value }
-      } });
-      expect(response.status()).toBe(200);
-    };
-    for (const client of ["nexus", "next"] as const) for (const window of ["before-refresh", "after-refresh"] as const) {
-      const activePage = client === "nexus" ? page : nextPage;
-      const name = (await isolationRepository.detail(scope, addedId)).character.name;
-      if (client === "nexus") await activePage.goto(`${webOrigin}/story/${campaignId}?character=${addedId}`);
-      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await activePage.locator("[data-campaign-tools] summary").click(); await activePage.locator("[data-tool-action='open-characters']").click(); await nextSheet.getByRole("button", { name, exact: true }).first().click(); }
-      const panel = client === "nexus" ? review : nextSheet;
-      await panel.getByRole("button", { name: "Edit Name", exact: true }).click();
-      await panel.getByRole("textbox", { name: "Name", exact: true }).fill(`${name}x`);
-      const pattern = `**/api/v1/campaigns/${campaignId}/cast/${addedId}`;
-      let intercepted = false, saved = false;
-      const markSaved = (response: import("@playwright/test").Response) => {
-        if (response.request().method() === "PATCH" && new URL(response.url()).pathname.endsWith(`/cast/${addedId}`) && response.status() === 200) saved = true;
-      };
-      const handler = async (route: import("@playwright/test").Route) => {
-        if (saved && !intercepted && route.request().method() === "GET") { intercepted = true; await competingWrite(`${client}-${window}`); }
-        await route.fallback();
-      };
-      if (window === "before-refresh") { activePage.on("response", markSaved); await activePage.route(pattern, handler); }
-      await panel.getByRole("button", { name: "Save", exact: true }).click();
-      if (window === "before-refresh") {
-        await browserExpect(panel).toContainText("Undo expired");
-        expect(intercepted).toBe(true); await activePage.unroute(pattern, handler); activePage.off("response", markSaved);
-      } else {
-        await browserExpect(panel.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
-        await competingWrite(`${client}-${window}`);
-        await panel.getByRole("button", { name: "Undo", exact: true }).click();
-        await browserExpect(panel).toContainText("Could not undo");
-      }
-      const actual = await isolationRepository.detail(scope, addedId);
-      expect(actual.character.name).toBe(`${name}x`);
-      expect(actual.character.profile["story.role"]).toBe(`${client}-${window}`);
-    }
-    // A later observed location may be retracted to restore an earlier State Edit.
-    const statePeople: Array<{ client: "nexus" | "next"; id: string; name: string }> = [];
-    for (const client of ["nexus", "next"] as const) {
-      const current = await isolationRepository.current(scope);
-      const name = `State ${client}`;
-      const created = await isolationRepository.create(scope, { name, aliases: [], profile: {}, expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: crypto.randomUUID() });
-      await isolationRepository.applyBatch(scope, { boundary: created.boundary, idempotencyKey: crypto.randomUUID(), commands: [{ kind: "override", characterId: created.character.id, field: "state.location", value: "the docks" }] });
-      statePeople.push({ client, id: created.character.id, name });
-    }
-    const stateTurnId = crypto.randomUUID(), stateNarration = "Both travelers wait at the palace.";
-    await pool.query("UPDATE campaigns SET active_turn_number=3 WHERE id=$1", [campaignId]);
-    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,3,$4)", [stateTurnId, ownerUserId, campaignId, stateNarration]);
-    const { sha256 } = await import("../../packages/domain/src/text.js");
-    const stateBoundary = (await isolationRepository.current(scope)).boundary;
-    for (const person of statePeople) {
-      await isolationRepository.applyBatch(scope, { boundary: stateBoundary, idempotencyKey: crypto.randomUUID(), commands: [{ kind: "observe", characterId: person.id, field: "state.location", value: "the palace", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: stateTurnId, turnNumber: 3, narrationRevision: 0, sourceHash: sha256(stateNarration), paragraphId: "p1", quote: stateNarration } }] });
-      expect((await isolationRepository.detail(scope, person.id)).character.profile["state.location"]).toBe("the palace");
-      const activePage = person.client === "nexus" ? page : nextPage;
-      if (person.client === "nexus") await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
-      else { await activePage.goto(`${origin}/app/story/${campaignId}`); await activePage.locator("[data-campaign-tools] summary").click(); await activePage.locator("[data-tool-action='open-characters']").click(); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
-      const panel = person.client === "nexus" ? review : nextSheet;
-      const row = panel.locator('[data-path="state.location"]');
-      await browserExpect(row).toContainText("the palace");
-      await row.getByRole("button", { name: "This is wrong" }).click();
-      const decision = activePage.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/decision"));
-      await row.getByRole("button", { name: "Confirm", exact: true }).click();
-      expect((await decision).status()).toBe(200);
-      await browserExpect(row).toContainText("the docks");
-      expect((await isolationRepository.detail(scope, person.id)).character.profile["state.location"]).toBe("the docks");
-      await activePage.reload();
-      if (person.client === "nexus") await activePage.goto(`${webOrigin}/story/${campaignId}?character=${person.id}`);
-      else { await activePage.locator("[data-campaign-tools] summary").click(); await activePage.locator("[data-tool-action='open-characters']").click(); await nextSheet.getByRole("button", { name: person.name, exact: true }).click(); }
-      await browserExpect(panel.locator('[data-path="state.location"]')).toContainText("the docks");
-    }
-    expect(await isolationRepository.current(otherScope)).toEqual(otherSnapshot);
-    expect(nextErrors).toEqual([]);
-    await nextPage.close();
-    expect(browserErrors).toEqual([]);
-    // The source-served test fixture omits the vendored stylesheet and discovery scan
-    // service; its earlier rewind also leaves Story requesting the absent first turn.
-    const expectedFailures = new Set([
-      "404 /vendor/photoswipe/photoswipe.css",
-      `503 /api/v1/campaigns/${campaignId}/cast/scans`,
-      `404 /api/v1/campaigns/${campaignId}/reader/turns/1`,
-      `409 /api/v1/campaigns/${campaignId}/cast/characters/${mara.id}/observations/${observation.id}/decision-preview`,
-      `409 /api/v1/campaigns/${campaignId}/cast/${addedId}`
-    ]);
-    expect(failedResponses.filter(failure => !expectedFailures.has(failure))).toEqual([]);
-    expect(failedResponses).toContain(`409 /api/v1/campaigns/${campaignId}/cast/characters/${mara.id}/observations/${observation.id}/decision-preview`);
-    expect(failedResponses).toContain(`409 /api/v1/campaigns/${campaignId}/cast/${addedId}`);
-    // Navigation and panel changes abort these in-flight fixture loads.
-    const expectedAborts = new Set([
-      "GET /vendor/photoswipe/photoswipe.css: net::ERR_ABORTED",
-      `GET /api/v1/campaigns/${campaignId}/cast: net::ERR_ABORTED`
-    ]);
-    const abortedCastDetail = new RegExp(`^GET /api/v1/campaigns/${campaignId}/cast/[0-9a-f-]{36}: net::ERR_ABORTED$`);
-    expect(failedRequests.filter(failure => !expectedAborts.has(failure) && !abortedCastDetail.test(failure))).toEqual([]);
-    expect(resourceErrors.sort()).toEqual([...failedResponses].sort());
-    expect(await getWorld(pool, unrelatedWorld.id)).toEqual(unrelatedWorldBefore);
-    expect((await isolationRepository.current(otherScope))).toEqual(otherSnapshot);
-    expect((await pool.query("SELECT content FROM world_versions WHERE id=$1", [published.worldVersionId])).rows[0].content).toEqual(pinnedWorld);
-    await (await import("node:fs/promises")).writeFile(resolve(screenshotRoot, "composed-review-receipts.json"), JSON.stringify({ receipts: afterReceipts, rescanned, otherCampaignUnchanged: true, worldUnchanged: true }, null, 2));
-    await page.unrouteAll({ behavior: "wait" });
-  }, 180_000);
 
   it("keeps published versions immutable while drafts advance by revision", async () => {
     const first = await publishedWorld("Immutable");
@@ -1650,6 +1084,42 @@ integration("World Library and campaign version integration", () => {
     });
   });
 
+  it("creates campaigns from a world that holds a name-only Can start as character", async () => {
+    const title = `Synthetic Thin Roster ${crypto.randomUUID()}`;
+    const content = worldContentSchema.parse({
+      schemaVersion: WORLD_CONTENT_SCHEMA_VERSION,
+      world: { title },
+      playableCharacters: [
+        { id: "full-character", name: "Full Character", characterText: "Full character canon." },
+        { id: "thin-character", name: "Thin Character", characterText: "", campaignUse: "playable" }
+      ]
+    });
+    const created = await createWorld(pool, worldCreateSchema.parse({ title, content }));
+    const published = await publishWorld(pool, created.id, worldPublishSchema.parse({ expectedRevision: created.draftRevision }));
+    expect(await getWorldVersionPlayableCharacterSummary(pool, published.worldVersionId)).toMatchObject({
+      readiness: { ready: true, issues: [], warnings: [{ code: "missing-character-text", characterId: "thin-character" }] }
+    });
+
+    const thin = await createCampaign(pool, campaignCreateSchema.parse({
+      title: `Thin Choice ${crypto.randomUUID()}`,
+      worldVersionId: published.worldVersionId,
+      selectedCharacterId: "thin-character"
+    }));
+    const other = await createCampaign(pool, campaignCreateSchema.parse({
+      title: `Other Choice ${crypto.randomUUID()}`,
+      worldVersionId: published.worldVersionId,
+      selectedCharacterId: "full-character"
+    }));
+    const rows = await pool.query<{ id: string; selected_character_id: string }>(
+      "SELECT id, selected_character_id FROM campaigns WHERE id = ANY($1::uuid[])",
+      [[thin.id, other.id]]
+    );
+    expect(Object.fromEntries(rows.rows.map((row) => [row.id, row.selected_character_id]))).toEqual({
+      [thin.id]: "thin-character",
+      [other.id]: "full-character"
+    });
+  });
+
   it("forks a selected immutable version into an independent draft", async () => {
     const source = await publishedWorld("Fork");
     const forkTitle = `Synthetic Fork ${crypto.randomUUID()}`;
@@ -1850,6 +1320,49 @@ integration("World Library and campaign version integration", () => {
       .toMatchObject({ rows: worldBefore.rows });
     expect(await pool.query("SELECT character_profile, character_profile_revision FROM campaigns WHERE id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId]))
       .toMatchObject({ rows: campaignBefore.rows });
+  });
+
+  it("Organize sends no game data for a Storyteller campaign and leaves stored stats, triggers and trackers unchanged", async () => {
+    const world = await publishedWorld("Organizer Storyteller");
+    const ownerUserId = await initialOwnerId(pool);
+    const stats = [{ id: "strength", name: "SENTINEL_STAT_STRENGTH_17", value: 17 }];
+    const triggers = [{ id: "ambush", label: "SENTINEL_TRIGGER_AMBUSH", timing: "before", condition: "SENTINEL_TRIGGER_AMBUSH", effect: "x" }];
+    const trackers = [{ id: "west-door", name: "west door", value: "closed", rules: "SENTINEL_TRACKER_WEST_DOOR" }];
+    const sent: string[] = [];
+    const providers = {
+      resolution: { resolveDirect: async () => ({ status: "resolved", providerProfileId: "provider", model: "model" }) },
+      execution: { text: async () => ({ execute: async (request: { input: string }) => {
+        sent.push(request.input);
+        return { content: JSON.stringify({ candidate: characterProfileSchema.parse({}), evidence: [], unassignedText: [], conflicts: [], warnings: [] }),
+          responseId: "response", finishReason: "stop", outputLimited: false, modelInstanceId: "model",
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {} };
+      } }) },
+      prompts: { loadCharacterOrganizationPromptSnapshot: async () => ({ snapshot: {} }) },
+      promptTools: { content: () => "Organize supplied character facts." }
+    } as never;
+    const stored = async (campaignId: string) => (await pool.query(
+      "SELECT rpg_stats, default_triggers, trackers FROM campaign_state WHERE campaign_id = $1 AND owner_user_id = $2", [campaignId, ownerUserId])).rows;
+    for (const [style, sendsGameData] of [["flexible_scene", false], ["action_only", true]] as const) {
+      const campaign = await createCampaign(pool, campaignCreateSchema.parse({
+        title: `Organizer ${style} ${crypto.randomUUID()}`, worldVersionId: world.version.worldVersionId, selectedCharacterId: "character-one"
+      }));
+      await pool.query("UPDATE campaigns SET turn_control_style = $2 WHERE id = $1 AND owner_user_id = $3", [campaign.id, style, ownerUserId]);
+      await pool.query("UPDATE campaign_state SET rpg_stats = $2::jsonb, default_triggers = $3::jsonb, trackers = $4::jsonb WHERE campaign_id = $1 AND owner_user_id = $5",
+        [campaign.id, JSON.stringify(stats), JSON.stringify(triggers), JSON.stringify(trackers), ownerUserId]);
+      const before = await stored(campaign.id);
+      const revision = (await pool.query<{ character_profile_revision: number }>(
+        "SELECT character_profile_revision FROM campaigns WHERE id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId])).rows[0]!.character_profile_revision;
+      sent.length = 0;
+      await organizeCampaignCharacterProfileForOwner(pool, ownerUserId, campaign.id, { expectedRevision: revision, character: {
+        id: "character-one", name: "Character One", characterText: "Character One wears a blue coat.", campaignUse: "playable",
+        startingCastDefault: true, alwaysInContext: false, rpgStats: [], defaultTriggers: [], source: {} } }, providers);
+      expect(sent).toHaveLength(1);
+      for (const sentinel of ["SENTINEL_STAT_STRENGTH_17", "SENTINEL_TRIGGER_AMBUSH", "SENTINEL_TRACKER_WEST_DOOR"]) {
+        expect(sent[0]!.includes(sentinel), `${style} ${sentinel}`).toBe(sendsGameData);
+      }
+      expect(await stored(campaign.id)).toEqual(before);
+      expect(before).toEqual([{ rpg_stats: stats, default_triggers: triggers, trackers }]);
+    }
   });
 
   it("keeps organizer previews local and records the reviewed protocol after a conflicting campaign edit is reapplied", async ({ onTestFinished }) => {

@@ -103,7 +103,8 @@ function legacyKey(id = campaignId): string {
 describe("pending generation submission storage", () => {
   it.each([
     ["without a job ID", append],
-    ["with a job ID", replacement]
+    ["with a job ID", replacement],
+    ["with a point-of-view character", { ...append, request: { ...append.request, pointOfViewCharacterId: otherCampaignId } } as StoredGenerationSubmission]
   ])("round-trips a strict version-2 envelope %s", (_label, submission) => {
     const storage = new MemoryStorage();
     const store = createPendingSubmissionStore(storage);

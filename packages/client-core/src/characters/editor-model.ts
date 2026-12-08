@@ -1,7 +1,10 @@
 import { changeCastEditor, prepareCastSubmission, setCastEditorField, type CastEditorState } from "../campaign-cast-editor.js";
 import type { CastField } from "@infinite-quest/contracts";
-import { PROFILE_FIELDS, SUPPORTING_FIELDS, type ProfileFieldDescriptor } from "./profile-fields.js";
+import { editorFieldsFor } from "./editor-fields.js";
+import type { ProfileFieldDescriptor } from "./profile-fields.js";
+import { subjectFromLegacyContext } from "./subject.js";
 
+/** @deprecated Use editorFieldsFor with a CharacterSubject; removed when the last app caller moves (Phase 6). */
 export type CharacterEditorContext = "world-draft" | "campaign-main" | "campaign-preset" | "campaign-supporting";
 export type EditorValue = string | string[];
 export type EditorRecord = Record<string, unknown>;
@@ -16,9 +19,8 @@ export type CharacterEditorDraft = {
 };
 
 const descriptors = (context: CharacterEditorContext): readonly ProfileFieldDescriptor[] => {
-  if (context === "campaign-supporting") return [PROFILE_FIELDS[0]!, PROFILE_FIELDS[1]!, ...SUPPORTING_FIELDS];
-  if (context === "campaign-preset") return [...PROFILE_FIELDS, ...SUPPORTING_FIELDS.filter((field) => field.path.startsWith("state.") || field.path === "appearance.description")];
-  return PROFILE_FIELDS;
+  const { host, origin } = subjectFromLegacyContext(context);
+  return editorFieldsFor(host, origin);
 };
 function copy<T>(value: T): T {
   if (Array.isArray(value)) return value.map(copy) as T;

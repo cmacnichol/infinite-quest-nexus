@@ -8,6 +8,7 @@ import {
   type InducedTaskInterval,
   type NativeLongTaskEntry
 } from "./helpers/legacy-ui-long-tasks.js";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 declare global {
   interface Window {
@@ -29,10 +30,12 @@ async function installStoryDocument(page: Page, campaignId: string): Promise<voi
 }
 
 async function captureDesktopAndMobile(page: Page, testInfo: TestInfo, stem: string): Promise<void> {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.screenshot({ path: testInfo.outputPath(`${stem}-1280x800.png`), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: testInfo.outputPath(`${stem}-390x844.png`), fullPage: true });
+  if (evidenceEnabled) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await captureEvidence(page, { path: testInfo.outputPath(`${stem}-1280x800.png`), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await captureEvidence(page, { path: testInfo.outputPath(`${stem}-390x844.png`), fullPage: true });
+  }
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
@@ -94,8 +97,8 @@ test("legacy dashboard and Story baseline records requests, zero writes, history
   await expect(page.locator("#worldAuthorDialog")).toBeVisible();
   await captureDesktopAndMobile(page, testInfo, "world-author");
   await page.locator('[data-tab-target="world-author-mechanics"]').click();
-  await page.getByRole("button", { name: "+ Add character", exact: true }).click();
-  await expect(page.locator("#characterDialog")).toBeVisible();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
+  await expect(page.locator("#worldCharacterEditor")).toBeVisible();
   await captureDesktopAndMobile(page, testInfo, "character-editor");
   await page.locator("#cancelCharacter").click();
   await page.locator("#cancelWorldAuthor").click();

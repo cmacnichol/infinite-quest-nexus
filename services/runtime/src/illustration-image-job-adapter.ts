@@ -14,8 +14,9 @@ import type { PrivateIllustrationAssetPublicationCoordinator } from "../../../pa
 import { Agent, Dispatcher1Wrapper } from "undici";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 import { initialOwnerId, withTransaction } from "../../../packages/database/src/pool.js";
+import { readTurnVisualReference } from "../../../packages/database/src/turn-visual-reference.js";
 import { sha256 } from "../../../packages/domain/src/text.js";
-import { characterVisualReference, composeIllustrationProviderPrompt } from "../../../packages/domain/src/index.js";
+import { composeIllustrationProviderPrompt } from "../../../packages/domain/src/index.js";
 import { logger } from "../../../packages/logger/src/index.js";
 import {
   createProviderNetworkPolicy,
@@ -404,10 +405,8 @@ export async function enqueueIllustration(
       campaign_id: string;
       image_prompt: string;
       image_provider_profile_id: string | null;
-      character_profile: Record<string, unknown> | null;
-      character_snapshot: Record<string, unknown> | null;
     }>(
-      `SELECT turns.campaign_id, turns.image_prompt, campaigns.image_provider_profile_id, campaigns.character_profile, campaigns.character_snapshot
+      `SELECT turns.campaign_id, turns.image_prompt, campaigns.image_provider_profile_id
          FROM turns JOIN campaigns
            ON campaigns.id = turns.campaign_id AND campaigns.owner_user_id = turns.owner_user_id
         WHERE turns.id = $1 AND turns.owner_user_id = $2 FOR UPDATE OF turns`,
@@ -450,7 +449,7 @@ export async function enqueueIllustration(
     });
     const prompt = composeIllustrationProviderPrompt(
       request.prompt || turn.image_prompt,
-      characterVisualReference(turn.character_profile, turn.character_snapshot),
+      await readTurnVisualReference(client, { ownerUserId, campaignId: turn.campaign_id }, { turnId }),
       providers.promptTools.content(promptSnapshot.snapshot, "illustration_character_reference"),
       { artStyle: config.artStyle }
     );

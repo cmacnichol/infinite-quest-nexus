@@ -3,12 +3,12 @@ import { castScopeSchema, type CastScope } from "../../contracts/src/campaign-ca
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { withTransaction, type DatabasePool, type DatabaseClient } from "./pool.js";
 import type { CastSnapshot } from "../../contracts/src/campaign-cast.js";
-import { currentCastReviewCandidates } from "./campaign-cast-current-review.js";
+import { readCastReviewItems, type CastReviewItem } from "./campaign-cast-review-read.js";
 
-/** Read enrollment and progress, then filter current review evidence through the effective cast. */
-export async function readCastDiscoveryStatus(pool: DatabasePool | DatabaseClient, rawScope: CastScope, enabled: boolean, projected?: CastSnapshot): Promise<CastDiscoveryStatus> {
+/** Read enrollment and progress, then count the actionable review items. A caller that has read the cast or the items passes them. */
+export async function readCastDiscoveryStatus(pool: DatabasePool | DatabaseClient, rawScope: CastScope, enabled: boolean, projected?: CastSnapshot, reviewItems?: readonly CastReviewItem[]): Promise<CastDiscoveryStatus> {
   const scope = castScopeSchema.parse(rawScope);
-  if ("connect" in pool && !("release" in pool)) return withTransaction(pool as DatabasePool, client => readCastDiscoveryStatus(client, scope, enabled, projected));
+  if ("connect" in pool && !("release" in pool)) return withTransaction(pool as DatabasePool, client => readCastDiscoveryStatus(client, scope, enabled, projected, reviewItems));
   const snapshot = projected ?? await (async () => {
     const { rebuildCastWithClient } = await import("./campaign-cast-repository.js");
     const campaign = (await pool.query("SELECT active_turn_number FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
@@ -37,7 +37,7 @@ export async function readCastDiscoveryStatus(pool: DatabasePool | DatabaseClien
       WHERE j.status IS DISTINCT FROM 'complete' ORDER BY t.turn_number LIMIT 1
     ) gap ON true WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
   if (!row) throw new CampaignCastError("cast_not_found");
-  const unresolved = await currentCastReviewCandidates(pool, scope, snapshot, true);
+  const unresolved = reviewItems ?? await readCastReviewItems(pool as DatabaseClient, scope, snapshot);
   const enrolled = row.coverage_start_turn !== null;
   return castDiscoveryStatusSchema.parse({ enabled, activeTurnNumber: row.active_turn_number,
     coverageStartTurn: row.coverage_start_turn,

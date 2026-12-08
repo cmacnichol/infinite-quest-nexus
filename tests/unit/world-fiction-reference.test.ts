@@ -2,6 +2,33 @@ import { describe, expect, it } from "vitest";
 import { selectWorldFictionReferences, WORLD_FICTION_REFERENCE_SHAPE_TABLE } from "../../packages/domain/src/world-fiction-reference.js";
 
 describe("pinned world fiction references", () => {
+  const hamlets = Array.from({ length: 40 }, (_, index) => ({ id: `hamlet-${index}`, name: `Hamlet ${index}`,
+    description: "A quiet hamlet where a body of fishermen mends grey nets." }));
+  const order = { id: "order", name: "Order of the Ashen Veil", description: "Assassins who poison rulers with nightshade and leave a grey feather on the body." };
+  const select = (entities: readonly unknown[], direction: string) => selectWorldFictionReferences({
+    worldVersionId: "00000000-0000-4000-8000-000000000001", worldContent: { entities, relationships: [] },
+    direction, currentScene: "The king lies dead. A grey feather rests on the body.", openThreads: [], selectedCharacterAliases: []
+  });
+
+  it("keeps the unnamed entry that shares the scene's rarest words, wherever the author placed it", () => {
+    const direction = "I examine the feather and test the goblet for nightshade.";
+    const last = select([...hamlets, order], direction);
+    expect(last.entries).toHaveLength(24);
+    expect(last.omissions.entityCapCount).toBe(17);
+    expect(last.entries[0]!.sourcePath).toBe("/entities/40");
+    expect(select([order, ...hamlets], direction).entries[0]!.sourcePath).toBe("/entities/0");
+  });
+
+  it("keeps named entries first and breaks ties in authored order", () => {
+    const result = select([...hamlets, order], "I ride to Hamlet 12.");
+    expect(result.entries.slice(0, 4).map((entry) => entry.sourcePath)).toEqual(["/entities/12", "/entities/40", "/entities/0", "/entities/1"]);
+    expect(result.entries.map((entry) => entry.sourcePath).slice(4, 13)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10].map((index) => `/entities/${index}`));
+  });
+
+  it("still offers every eligible entry of a small world", () => {
+    expect(select([...hamlets.slice(0, 5), order], "I examine the feather.").entries).toHaveLength(6);
+  });
+
   it("selects a complete sibling relationship after direct alias matches without flooding the roster", () => {
     const result = selectWorldFictionReferences({
       worldVersionId: "00000000-0000-4000-8000-000000000001",

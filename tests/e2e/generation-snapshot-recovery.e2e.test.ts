@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { generationJobSnapshotSchema, generationResultSchema } from "../../packages/contracts/src/index.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 for (const surface of ["legacy", "web-next"] as const) {
   test(`${surface} loads the saved turn after rejected stream and polling snapshots without refresh or regeneration`, async ({ page }, testInfo) => {
@@ -62,8 +63,8 @@ for (const surface of ["legacy", "web-next"] as const) {
     });
     await page.setViewportSize({ width: 1440, height: 1000 });
     const url = surface === "legacy"
-      ? `${process.env.SNAPSHOT_RECOVERY_LEGACY_ORIGIN ?? "http://127.0.0.1:43173"}/story/${payloads.campaignId}`
-      : `${process.env.SNAPSHOT_RECOVERY_NEXT_ORIGIN ?? "http://127.0.0.1:43174"}/app/story/${payloads.campaignId}`;
+      ? `${process.env.SNAPSHOT_RECOVERY_LEGACY_ORIGIN ?? `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`}/story/${payloads.campaignId}`
+      : `${process.env.SNAPSHOT_RECOVERY_NEXT_ORIGIN ?? `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`}/app/story/${payloads.campaignId}`;
     if (surface === "legacy") {
       const html = (await readFile("apps/web/public/story.html", "utf8"))
         .replace("/nexus/legacy-client.js", "/nexus/src/legacy-client-entry.ts");
@@ -80,7 +81,7 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(pollingReads).toBeGreaterThanOrEqual(2);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
-    await page.screenshot({ path: process.env.SNAPSHOT_RECOVERY_SCREENSHOTS
+    await captureEvidence(page, { path: process.env.SNAPSHOT_RECOVERY_SCREENSHOTS
       ? join(process.env.SNAPSHOT_RECOVERY_SCREENSHOTS, `${surface}.png`)
       : testInfo.outputPath(`${surface}.png`), fullPage: true });
   });

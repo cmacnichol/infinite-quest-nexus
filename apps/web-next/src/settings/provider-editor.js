@@ -514,7 +514,9 @@ export function mountProviderEditor(root, ports) {
     if (!presetMode) {
       elements.providerDefaultModel.value = providerSelectionEditor.modelDraft.modelId;
       elements.providerResponseFormatPolicy.value = providerSelectionEditor.modelDraft.responseFormatPolicy;
-      elements.providerResponseFormatPolicyNote.textContent = providerSelectionEditor.modelDraft.responseFormatPolicy === "required"
+      elements.providerResponseFormatPolicyNote.textContent = elements.providerType.value === "lmstudio"
+        ? "Nexus sends verified schemas through LM Studio Chat Completions. Legacy JSON uses native LM Studio chat."
+        : providerSelectionEditor.modelDraft.responseFormatPolicy === "required"
         ? "Required is the default for new Model work and blocks before dispatch when exact current schema evidence is unavailable."
         : `${providerSelectionEditor.modelDraft.responseFormatPolicy === "legacy" ? "Legacy JSON" : "Automatic schema"} is an explicit historical compatibility override for this Model draft. New selections default to Required.`;
     } else {

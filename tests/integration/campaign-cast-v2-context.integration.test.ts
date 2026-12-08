@@ -8,6 +8,7 @@ import { sha256 } from "../../packages/domain/src/text.js";
 import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { resolveGenerationAuthoritySnapshot } from "../../packages/database/src/generation-authority.js";
 import { selectCastContext } from "../../packages/domain/src/campaign-cast-context.js";
+import { withoutGeneratedIds } from "../helpers/generated-ids.js";
 
 let pool: DatabasePool;
 beforeAll(async () => { pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 8); await migrateDatabase(pool, resolve("database/migrations")); }, 60_000);
@@ -70,11 +71,11 @@ it("keeps v1 replay stable and captures only bounded v2 fiction with discovery o
   expect(edited.evidenceId).toMatch(/:story\.keyRelationships$/);
   expect(edited.evidenceId).not.toBe(`${created.character.originProfile!.seedEventId}:story.keyRelationships`);
   expect(changed.character.fieldSources?.["story.keyRelationships"]).toBe("campaign_edit");
-  expect(selection.content).not.toMatch(/PRIVATE_REASONING_CANARY|PRIVATE_EXTENSION_CANARY|PRIVATE_APPEARANCE_CANARY|1d20/);
+  expect(withoutGeneratedIds(selection.content)).not.toMatch(/PRIVATE_REASONING_CANARY|PRIVATE_EXTENSION_CANARY|PRIVATE_APPEARANCE_CANARY|1d20/);
   expect(selection.estimatedTokens).toBeLessThanOrEqual(3000);
   expect((await repository.detail(scope, created.character.id)).character.originProfile?.profile.story.role).toBe(role);
   const captured = JSON.stringify(modern.snapshot);
-  expect(captured).not.toMatch(/PRIVATE_REASONING_CANARY|PRIVATE_EXTENSION_CANARY|PRIVATE_APPEARANCE_CANARY|1d20/);
+  expect(withoutGeneratedIds(captured)).not.toMatch(/PRIVATE_REASONING_CANARY|PRIVATE_EXTENSION_CANARY|PRIVATE_APPEARANCE_CANARY|1d20/);
 
   // Capture pins the old precedence while V3 yields to later accepted evidence.
   await repository.applyBatch(scope, { boundary: changed.boundary, idempotencyKey: "location-edit", commands: [{ kind: "override", characterId: created.character.id, field: "state.location", value: "the docks" }] });

@@ -1,4 +1,4 @@
-import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, sha256Hex, z, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
+import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, sha256Hex, z, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
 import { protectedFactSchema, protectedFactSourceCoverageSchema } from "./story-history-facts.js";
 export type { ReviewEvidenceReference } from "@infinite-quest/contracts";
@@ -40,7 +40,14 @@ export const generationBaseIdentityV4Schema = generationBaseIdentityV3ShapeSchem
   castFingerprint: hashSchema, castCoverageStartTurn: ordinalSchema.min(1).nullable(), castTrackedThroughTurn: ordinalSchema.nullable()
 }).strict().superRefine(requireRecentWindowFingerprint);
 export type GenerationBaseIdentityV4 = DeepReadonly<z.infer<typeof generationBaseIdentityV4Schema>>;
-export const generationBaseIdentitySchema = z.union([legacyGenerationBaseIdentitySchema, generationBaseIdentityV3Schema, generationBaseIdentityV4Schema]);
+/** V4 plus the chosen Point-of-View Character. Written only with the point-of-view protocol. */
+export const generationBaseIdentityV5Schema = generationBaseIdentityV3ShapeSchema.extend({
+  version: z.literal("generation-base-v5"), castRevision: ordinalSchema, castTimelineRevision: ordinalSchema,
+  castFingerprint: hashSchema, castCoverageStartTurn: ordinalSchema.min(1).nullable(), castTrackedThroughTurn: ordinalSchema.nullable(),
+  pointOfViewCharacterId: z.string().uuid().nullable(), pointOfViewProfileFingerprint: z.string()
+}).strict().superRefine(requireRecentWindowFingerprint);
+export type GenerationBaseIdentityV5 = DeepReadonly<z.infer<typeof generationBaseIdentityV5Schema>>;
+export const generationBaseIdentitySchema = z.union([legacyGenerationBaseIdentitySchema, generationBaseIdentityV3Schema, generationBaseIdentityV4Schema, generationBaseIdentityV5Schema]);
 export type GenerationBaseIdentity = DeepReadonly<z.infer<typeof generationBaseIdentitySchema>>;
 /** Historical rows remain legacy-shaped; only a stored v3 marker authorizes the new reader. */
 export function readGenerationBaseIdentity(value: unknown): GenerationBaseIdentity {
@@ -52,8 +59,41 @@ export function isGenerationBaseIdentityV3(value: GenerationBaseIdentity): value
 export function isGenerationBaseIdentityV4(value: GenerationBaseIdentity): value is GenerationBaseIdentityV4 {
   return "version" in value && value.version === "generation-base-v4";
 }
-export function hasGenerationCharacterAuthority(value: GenerationBaseIdentity): value is GenerationBaseIdentityV3 | GenerationBaseIdentityV4 {
-  return isGenerationBaseIdentityV3(value) || isGenerationBaseIdentityV4(value);
+export function isGenerationBaseIdentityV5(value: GenerationBaseIdentity): value is GenerationBaseIdentityV5 {
+  return "version" in value && value.version === "generation-base-v5";
+}
+/** The job froze the campaign cast (V4 or V5). */
+export function hasCapturedCast(value: GenerationBaseIdentity): value is GenerationBaseIdentityV4 | GenerationBaseIdentityV5 {
+  return isGenerationBaseIdentityV4(value) || isGenerationBaseIdentityV5(value);
+}
+export function hasGenerationCharacterAuthority(value: GenerationBaseIdentity): value is GenerationBaseIdentityV3 | GenerationBaseIdentityV4 | GenerationBaseIdentityV5 {
+  return isGenerationBaseIdentityV3(value) || isGenerationBaseIdentityV4(value) || isGenerationBaseIdentityV5(value);
+}
+/** Reads the frozen `context_options.pointOfView` job input; absent means none was frozen. */
+export function readFrozenGenerationPointOfView(contextOptions: unknown): { characterId: string | null } | null {
+  if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "pointOfView")) return null;
+  return generationPointOfViewInputSchema.parse((contextOptions as Record<string, unknown>).pointOfView);
+}
+type FrozenPointOfViewMarkers = Readonly<{
+  storyMemoryPolicy: StoryMemoryPolicySnapshot | null;
+  baseIdentity: GenerationBaseIdentity;
+  pointOfView: { characterId: string | null } | null;
+}>;
+/**
+ * A job frozen by a newer binary is held, never run. This binary runs every protocol it can read, so nothing is
+ * held today. The next protocol adds its marker here one release before it is written.
+ */
+export function generationJobNeedsNewerBinary(_input: FrozenPointOfViewMarkers): boolean {
+  return false;
+}
+/** A switched job froze the point-of-view protocol, a V5 base and the same id in both places. Any other mix is corrupt. */
+export function assertGenerationPointOfViewMarkers(input: FrozenPointOfViewMarkers): void {
+  const chosenId = input.pointOfView?.characterId ?? null;
+  const baseId = isGenerationBaseIdentityV5(input.baseIdentity) ? input.baseIdentity.pointOfViewCharacterId : null;
+  const switched = input.storyMemoryPolicy?.promptProtocol === POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION;
+  if (switched !== isGenerationBaseIdentityV5(input.baseIdentity) || switched !== (chosenId !== null) || chosenId !== baseId) {
+    throw new Error("The frozen point of view is incomplete.");
+  }
 }
 
 /** A stored history window may only be interpreted with its frozen policy. */
@@ -70,7 +110,7 @@ export function assertGenerationBaseIdentityRecentWindowCompatibility(
     if (recentWindowTurns !== undefined) throw new Error("Historical context protocols cannot acquire an explicit recent window.");
     return;
   }
-  if (!isGenerationBaseIdentityV4(identity)) throw new Error("History coverage requires captured cast authority.");
+  if (!hasCapturedCast(identity)) throw new Error("History coverage requires captured cast authority.");
   if (storyMemoryPolicy.policy.capability === "r1") {
     if (recentWindowTurns !== undefined || recentWindowFingerprint !== undefined) {
       throw new Error("R1 history coverage cannot acquire a recent-turn window.");
@@ -84,7 +124,7 @@ export function assertGenerationBaseIdentityRecentWindowCompatibility(
 
 /** T04 resolves the complete profile at capture; absent authority is explicit, never synthesized. */
 export const generationCharacterAuthoritySchema = z.object({
-  source: z.enum(["campaign_profile", "origin_snapshot", "legacy_guidance", "none"]),
+  source: z.enum(["campaign_profile", "origin_snapshot", "legacy_guidance", "none", "cast_profile"]),
   name: z.string(), characterText: z.string(), profile: characterProfileSchema.nullable(),
   omittedExtensionFieldCount: z.number().int().nonnegative().optional()
 }).strict();
@@ -96,6 +136,13 @@ export const generationContextAuthoritySchema = z.object({
   currentContinuity: campaignRuntimeStateContentSchema,
   characterAuthority: generationCharacterAuthoritySchema.optional(),
   castSnapshot: castGenerationSnapshotSchema.optional(),
+  /** Read at execution only for a job frozen with `context_options.pointOfView`; never part of the base identity. */
+  pointOfViewSituation: pointOfViewSituationSchema.optional(),
+  /** Only for a V5 base. `pointOfViewSwitch` is present when the chosen character did not lead the base turn. */
+  pointOfViewHistory: pointOfViewHistorySchema.optional(),
+  pointOfViewSwitch: z.object({ name: z.string().min(1).max(200) }).strict().optional(),
+  /** Who led the base turn and the two before it, newest first. Used for ranking and never sent. */
+  recentLeaderIds: z.array(z.uuid()).max(3).optional(),
   /** Pinned world-version JSON only; adapter selection happens in the private v3 planner. */
   worldReferenceSource: z.object({ worldVersionId: z.string().uuid(), worldContent: z.unknown() }).strict().optional(),
   scratchpad: z.string(), openThreads: campaignRuntimeStateContentSchema.shape.openThreads,
@@ -230,7 +277,7 @@ export const memoryGenerationAuthorityContextSchema = z.object({
     context.addIssue({ code: "custom", path: ["recentTurns"], message: "Recent turns exceed the frozen recent-window identity." });
   }
   const cast = value.authority.castSnapshot;
-  if (!isGenerationBaseIdentityV4(value.baseIdentity)) {
+  if (!hasCapturedCast(value.baseIdentity)) {
     if (cast) context.addIssue({ code: "custom", message: "Historical generation bases cannot acquire cast authority." });
     return;
   }

@@ -6,8 +6,9 @@ import type { DatabaseClient } from "./pool.js";
 /** Caller holds the campaign transaction lock. Only rebuildable identity indexes change. */
 export async function refreshCastChronicleMetadata(client: DatabaseClient, rawScope: CastScope, rawSnapshot: CastSnapshot): Promise<void> {
   const scope = castScopeSchema.parse(rawScope), snapshot = castSnapshotSchema.parse(rawSnapshot);
-  const campaign = (await client.query(`SELECT c.world_version_id,c.character_profile,c.character_snapshot,w.content
+  const campaign = (await client.query(`SELECT c.world_version_id,starting.character_profile,c.character_snapshot,w.content
     FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id
+    JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id
     WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
   if (!campaign) throw new Error("Cast metadata campaign not found.");
   const catalog = buildScopedEntityCatalog({ worldContent: campaign.content, worldVersionId: campaign.world_version_id,

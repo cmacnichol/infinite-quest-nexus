@@ -1,3 +1,4 @@
+import { PLAY_MODE_DEFAULT_FIELD_LABEL, playModeOptions } from "@infinite-quest/client-core";
 import { initializeThemeControl, resolveThemeMediaQuery } from "./theme-control";
 import type { ThemeController } from "./theme";
 import type { DisplayPreferencesStore } from "./preferences/display-preferences";
@@ -14,6 +15,11 @@ export interface AppShellOptions {
   readonly displayPreferences?: DisplayPreferencesStore;
 }
 
+const NAVIGATION_TITLES: Readonly<Record<AppNavigation, string>> = {
+  "world-library": "World Library", "world-editor": "World Editor", campaigns: "Campaigns", story: "Story",
+  "data-transfer": "Data Transfer", setup: "Setup", settings: "Settings"
+};
+
 function currentAttribute(current: AppNavigation, item: AppNavigation): string {
   return current === item ? ' aria-current="page"' : "";
 }
@@ -25,6 +31,8 @@ export function renderAppShell(
   options: AppShellOptions = {}
 ): void {
   const storyHref = options.storyHref ?? "/app/story";
+  // index.html ships one static title; every page mounts through here, so name the tab per section.
+  root.ownerDocument.title = `${NAVIGATION_TITLES[currentNavigation]} · Infinite Quest Nexus`;
   root.innerHTML = `
     <div class="app-shell">
       <header class="site-header">
@@ -75,11 +83,9 @@ export function renderAppShell(
             <label class="user-profile-field">Display name<input id="user-profile-display-name" type="text" autocomplete="name" maxlength="120" required /></label>
             <label class="user-profile-check"><input id="user-profile-auto-submit" type="checkbox" />Automatically submit selected story choices</label>
             <label class="user-profile-check"><input id="user-profile-continuous-reading" type="checkbox" />Keep the full story in view while reading</label>
-            <label class="user-profile-field">Default turn-control style
+            <label class="user-profile-field">${PLAY_MODE_DEFAULT_FIELD_LABEL}
               <select id="user-profile-turn-style">
-                <option value="action_only">Actions only</option>
-                <option value="flexible_action">Action</option>
-                <option value="flexible_scene">Story Direction</option>
+                ${playModeOptions({ current: null, activeTurnNumber: 0, includeActionOnly: true }).map((mode) => `<option value="${mode.value}">${mode.label}</option>`).join("")}
               </select>
             </label>
           </fieldset>

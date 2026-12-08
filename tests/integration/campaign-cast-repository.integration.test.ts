@@ -77,7 +77,7 @@ integration("campaign cast PostgreSQL foundation", () => {
     expect(afterReplace).toMatchObject({ id: result.characterId, campaignUse: "both", rpgStats: [{ name: "Strength", value: 3 }], profile: { story: { goals: "" } } });
     await expect(repo.promotionPreview!(f.scope, created.character.id, randomUUID())).rejects.toMatchObject({ code: "cast_world_character_unavailable" });
     const protagonist = (await repo.current(f.scope)).characters.find(item => item.origin.kind === "protagonist")!;
-    await expect(repo.promotionPreview!(f.scope, protagonist.id, worldId)).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+    await expect(repo.promotionPreview!(f.scope, protagonist.id, worldId)).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
     await pool.query("UPDATE worlds SET status='archived' WHERE id=$1", [worldId]);
     await expect(repo.promotionPreview!(f.scope, created.character.id, worldId)).rejects.toMatchObject({ code: "cast_world_character_unavailable" });
     await expect(createPostgresCampaignCastRepository(pool, { editingEnabled: true }).promotionPreview!(f.scope, created.character.id, worldId)).rejects.toMatchObject({ code: "cast_lifecycle_disabled" });
@@ -89,6 +89,20 @@ integration("campaign cast PostgreSQL foundation", () => {
     });
     expect((await pool.query("SELECT revision,content FROM world_drafts WHERE world_id=$1", [worldId])).rows[0]).toEqual(draftBeforeRewind);
     expect(await repo.promote!(f.scope, created.character.id, replace)).toEqual(replaced);
+  });
+
+  it("cast status reports characterTracking setting, effective level and limit", async () => {
+    const f = await fixture();
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, discoveryEnabled: true, castContextEnabled: false });
+    expect((await repo.workspaceRead!(f.scope, true)).status.characterTracking).toEqual({ setting: null, effective: "track_and_use", limitedBy: null });
+    await pool.query("UPDATE campaigns SET character_tracking='track_and_use' WHERE id=$1", [f.scope.campaignId]);
+    // A cached status-only read must see the new setting.
+    expect((await repo.workspaceRead!(f.scope, true)).status.characterTracking).toEqual({ setting: "track_and_use", effective: "track_and_use", limitedBy: "context_disabled" });
+    await pool.query("UPDATE campaigns SET character_tracking='off' WHERE id=$1", [f.scope.campaignId]);
+    expect((await repo.workspaceRead!(f.scope, true)).status.characterTracking).toEqual({ setting: "off", effective: "off", limitedBy: null });
+    const noEditing = createPostgresCampaignCastRepository(pool, { editingEnabled: false, discoveryEnabled: true });
+    await pool.query("UPDATE campaigns SET character_tracking='track' WHERE id=$1", [f.scope.campaignId]);
+    expect((await noEditing.workspaceRead!(f.scope)).status.characterTracking).toEqual({ setting: "track", effective: "off", limitedBy: "editing_disabled" });
   });
 
   it("rejects lifecycle commands through the generic batch path", async () => {
@@ -520,14 +534,18 @@ integration("campaign cast PostgreSQL foundation", () => {
   it("retains protagonist observations through export without editing its existing profile", async () => {
     const source = await fixture(), destination = await fixture(), narration = "Iven wears a red coat.";
     for (const f of [source, destination]) await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.evidence.turnId, narration]);
+    await pool.query("UPDATE campaigns SET character_profile=$2 WHERE id=$1", [source.scope.campaignId, JSON.stringify({ name: "Iven", profile: { story: { role: "courier", goals: "Find home" } } })]);
     const repo = createPostgresCampaignCastRepository(pool);
     const before = await repo.initialize(source.scope), protagonist = before.characters[0]!;
+    expect(protagonist.profile).toMatchObject({ "story.role": "courier", "story.goals": "Find home" });
+    expect(protagonist.fieldSources).toBeUndefined();
     await repo.applyBatch(source.scope, { boundary: source.boundary, idempotencyKey: "protagonist-evidence", commands: [{
       kind: "observe", characterId: protagonist.id, field: "state.clothing", value: "red coat", mode: "fact", speakerCharacterId: null,
       evidence: { ...source.evidence, quote: narration, sourceHash: sha256(narration) }, supersedesObservationId: null
     }] });
     const after = await repo.detail(source.scope, protagonist.id);
-    expect(after.character.profile).toEqual(protagonist.profile);
+    expect(after.character.profile).toEqual({ ...protagonist.profile, "state.clothing": "red coat" });
+    expect(after.character.fieldSources).toMatchObject({ "state.clothing": "observation" });
     expect(after.character.lastObservedTurn).toBe(1);
     expect(after.observations[0]?.value).toBe("red coat");
     await expect(repo.applyBatch(source.scope, { boundary: source.boundary, idempotencyKey: "forbidden-protagonist-edit", commands: [{
@@ -539,7 +557,7 @@ integration("campaign cast PostgreSQL foundation", () => {
     });
     const restored = (await repo.current(destination.scope)).characters[0]!;
     expect(restored.id).not.toBe(protagonist.id);
-    expect(restored.profile).toEqual(protagonist.profile);
+    expect(restored.profile).toMatchObject({ "story.role": "courier", "state.clothing": "red coat" });
     expect((await repo.detail(destination.scope, restored.id)).observations[0]?.value).toBe("red coat");
   });
 

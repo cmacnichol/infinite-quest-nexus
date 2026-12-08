@@ -13,6 +13,7 @@ import type { IllustrationCostPort, IllustrationPromptRefinementPort } from "../
 import { logger } from "../../../packages/logger/src/index.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 import { initialOwnerId, withTransaction } from "../../../packages/database/src/pool.js";
+import { readTurnVisualReference } from "../../../packages/database/src/turn-visual-reference.js";
 import {
   characterVisualReference,
   composeIllustrationProviderPrompt,
@@ -115,7 +116,7 @@ export type IllustrationTextExecutionSnapshot = Readonly<{
   state: "prepared";
   ownerUserId: string;
   operationPrompt: string;
-  providerType: "openrouter" | "openai_compatible";
+  providerType: "openrouter" | "openai_compatible" | "lmstudio";
   requestConfiguration: Readonly<{ httpReferer?: string }>;
   routeBasis: TextExecutionRouteBasis;
   plan: TextExecutionPlan;
@@ -178,7 +179,7 @@ function readIllustrationTextExecutionSnapshot(
   }
   const frozenResponseContracts = readFrozenResponseContractsV2(snapshot.frozenResponseContracts);
   if (snapshot.trustedOperationPrompt !== operationPrompt) throw new Error("The saved illustration text execution snapshot is invalid.");
-  if ((snapshot.providerType !== "openrouter" && snapshot.providerType !== "openai_compatible")
+  if ((snapshot.providerType !== "openrouter" && snapshot.providerType !== "openai_compatible" && snapshot.providerType !== "lmstudio")
     || !snapshot.requestConfiguration || typeof snapshot.requestConfiguration !== "object"
     || Array.isArray(snapshot.requestConfiguration)) {
     throw new Error("The saved illustration text execution snapshot is invalid.");
@@ -898,10 +899,8 @@ async function createTurnSet(
     campaign_id: string;
     turn_number: number;
     narration: string;
-    character_profile: Record<string, unknown> | null;
-    character_snapshot: Record<string, unknown> | null;
   }>(
-    `SELECT turns.campaign_id, turns.turn_number, turns.narration, campaigns.character_profile, campaigns.character_snapshot
+    `SELECT turns.campaign_id, turns.turn_number, turns.narration
        FROM turns JOIN campaigns
          ON campaigns.id = turns.campaign_id AND campaigns.owner_user_id = turns.owner_user_id
       WHERE turns.id = $1 AND turns.owner_user_id = $2 FOR SHARE OF turns, campaigns`,
@@ -956,7 +955,7 @@ async function createTurnSet(
   const promptSnapshot = promptSnapshotForTextExecution(
     await illustrationPrompts(providers, ownerUserId, turn.campaign_id), validatedTextExecutionSnapshot,
   );
-  const visualReference = characterVisualReference(turn.character_profile, turn.character_snapshot);
+  const visualReference = await readTurnVisualReference(client, { ownerUserId, campaignId: turn.campaign_id }, { turnId });
   if (active.rows[0]) {
     await client.query(
       `UPDATE turn_illustration_sets SET is_active = false, status = 'superseded'
@@ -1463,7 +1462,7 @@ export function buildBriefIllustrationStoryContext(context: IllustrationStoryCon
     : context.worldContent;
   const characterDescription = briefFictionText(
     context.characterVisualReference
-      || characterVisualReference(context.characterProfile, context.characterSnapshot),
+      ?? characterVisualReference(context.characterProfile, context.characterSnapshot),
     900
   );
   const lines = [
@@ -1510,14 +1509,20 @@ async function loadBriefIllustrationStoryContext(
     previous_narration: string;
     preceding_excerpt: string;
     art_style: string;
+    target_turn_id: string | null;
+    job_character_id: string | null;
+    base_turn_number: number | null;
   }>(
     `SELECT campaigns.title AS campaign_title, world_versions.content AS world_content,
-            campaigns.character_snapshot, campaigns.character_profile,
+            target.id AS target_turn_id, generation.context_options #>> '{pointOfView,characterId}' AS job_character_id,
+            generation.expected_turn_number - 1 AS base_turn_number,
+            campaigns.character_snapshot, starting.character_profile,
             COALESCE(previous.narration, '') AS previous_narration,
             COALESCE(preceding.source_text, '') AS preceding_excerpt,
             COALESCE(config.art_style, '') AS art_style
        FROM campaigns
        JOIN world_versions ON world_versions.id = campaigns.world_version_id AND world_versions.owner_user_id = campaigns.owner_user_id
+       JOIN campaign_starting_profiles starting ON starting.campaign_id = campaigns.id AND starting.owner_user_id = campaigns.owner_user_id
        LEFT JOIN campaign_illustration_configs config
          ON config.campaign_id = campaigns.id AND config.owner_user_id = campaigns.owner_user_id
        LEFT JOIN turns target
@@ -1540,12 +1545,16 @@ async function loadBriefIllustrationStoryContext(
       segment.illustration_set_id, segment.ordinal]
   );
   const row = result.rows[0];
+  // A set without a saved reference: look again, for the character who leads this turn.
+  const reference = !row ? "" : visualReference || await withTransaction(pool, (client) => readTurnVisualReference(client,
+    { ownerUserId: segment.owner_user_id, campaignId: segment.campaign_id },
+    row.target_turn_id ? { turnId: row.target_turn_id } : { characterId: row.job_character_id, throughTurn: row.base_turn_number ?? 0 }));
   return row ? buildBriefIllustrationStoryContext({
     campaignTitle: row.campaign_title,
     worldContent: row.world_content,
     characterSnapshot: row.character_snapshot,
     characterProfile: row.character_profile,
-    characterVisualReference: visualReference,
+    characterVisualReference: reference,
     previousNarration: row.previous_narration,
     precedingExcerpt: row.preceding_excerpt,
     artStyle: row.art_style

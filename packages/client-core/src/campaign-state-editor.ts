@@ -1,8 +1,21 @@
 import {
   campaignRuntimeStateUpdateRequestSchema,
+  playModeOfTurnControlStyle,
   type CampaignRuntimeStateResponse,
+  type CampaignTurnControlStyle,
   type CampaignRuntimeStateUpdate
 } from "@infinite-quest/contracts";
+
+/** Visible title for the campaign tracker lists and tabs. */
+export const GAME_TRACKERS_TITLE = "Game trackers";
+/** Shown where stats, triggers and Game trackers used to be in a Storyteller campaign. */
+export const GAME_DATA_KEPT_NOTE = "Stats and Game trackers are kept but not used in Storyteller campaigns.";
+
+/** Storyteller campaigns keep stats, triggers and Game trackers stored but do not show or edit them. */
+export function campaignHidesGameData(turnControlStyle: unknown): boolean {
+  return typeof turnControlStyle === "string"
+    && playModeOfTurnControlStyle(turnControlStyle as CampaignTurnControlStyle) === "storyteller";
+}
 
 export type CampaignContinuityDraft = {
   continuitySummary: string;
@@ -101,7 +114,11 @@ export function createCampaignContinuityDraft(
 export function buildCurrentStateUpdate(
   base: CampaignRuntimeStateResponse,
   draft: CampaignContinuityDraft,
-  options?: Readonly<{ trackers?: CampaignRuntimeStateUpdate["trackers"] }>
+  options?: Readonly<{
+    trackers?: CampaignRuntimeStateUpdate["trackers"];
+    /** In a Storyteller campaign the hidden Game data is repeated from the loaded state, never from an editor. */
+    turnControlStyle?: unknown;
+  }>
 ): CampaignRuntimeStateUpdate {
   assertCurrentState(base);
   const continuity = normalizeDraft(draft);
@@ -111,7 +128,7 @@ export function buildCurrentStateUpdate(
     expectedTurnNumber: base.activeTurnNumber,
     effectiveTurnNumber: base.activeTurnNumber,
     expectedRevision: base.revision,
-    trackers: options?.trackers ?? base.trackers,
+    trackers: campaignHidesGameData(options?.turnControlStyle) ? base.trackers : options?.trackers ?? base.trackers,
     rpgStats: base.rpgStats,
     eventTriggers: base.eventTriggers,
     pendingEventTriggers: base.pendingEventTriggers

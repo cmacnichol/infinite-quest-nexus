@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadRuntimeConfig, type RuntimeConfig } from "../../packages/database/src/config.js";
 import type { DatabasePool } from "../../packages/database/src/pool.js";
 import { buildServer } from "../../services/api/src/server.js";
+import { captureEvidence, evidenceEnabled } from "../e2e/helpers/evidence.js";
 import { installLegacyUiFixture, legacyUiFixture } from "../e2e/helpers/legacy-ui-fixtures.js";
 import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 
@@ -111,11 +112,12 @@ async function captureRuntimeEvidence(
   name: string,
   assertions: Readonly<Record<string, unknown>>
 ): Promise<void> {
+  if (!evidenceEnabled) return;
   await mkdir(EVIDENCE_ROOT, { recursive: true });
   const slug = name.replace(/[^a-z0-9-]+/giu, "-").toLowerCase();
   const evidenceId = randomUUID();
   const screenshotPath = resolve(EVIDENCE_ROOT, `${slug}-${evidenceId}.png`);
-  await page.screenshot({ path: screenshotPath, fullPage: true });
+  await captureEvidence(page, { path: screenshotPath, fullPage: true });
   await writeFile(`${screenshotPath.slice(0, -4)}.json`, `${JSON.stringify({ screenshotPath, assertions }, null, 2)}\n`, "utf8");
 }
 

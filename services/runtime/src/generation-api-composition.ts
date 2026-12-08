@@ -10,6 +10,7 @@ import type { PostgresGenerationCommandRepositoryDependencies, PreparedQueuedTex
 import { resolveStoryMemoryPromptSnapshot, resolveStoryPromptSnapshot } from "../../../packages/database/src/prompt-repository.js";
 import type { DatabasePool } from "../../../packages/database/src/pool.js";
 import { resolveStoryMemoryPolicySnapshot, type StoryMemoryOperatorConfig } from "../../../packages/database/src/story-memory-policy-repository.js";
+import { resolveCharacterTracking, type CharacterTrackingSetting } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { effectiveProviderConfigurationFingerprint } from "../../../packages/contracts/src/story-memory-policy.js";
 import { resolveEffectiveContextWindowTokens } from "../../../packages/story-engine/src/index.js";
 import type { ApiGenerationProviderCollaborators } from "./provider-application-composition.js";
@@ -108,7 +109,7 @@ export function createQueuedResponsePolicyResolver(
       const routeConfigHash = capabilityRouteConfigHash(profile.configuration);
       const eligibility = (operation: Parameters<typeof getProviderOutputSchemaV2>[0], streaming: boolean, schema: ProviderOutputSchemaV2) => providers.responseFormatCapabilities.eligibilityV2({
         advertisement: preparedTextExecution.advertisement,
-        providerType: profile.providerType as "openrouter" | "openai_compatible",
+        providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
         endpointIdentity: profile.endpointIdentity ?? "",
         model: selection.modelId,
         routeConfigHash,
@@ -133,7 +134,8 @@ export function createQueuedResponsePolicyResolver(
           const current = eligibility(operation, streaming, schema);
           return current.status === "verified" && Boolean(current.verification);
         }));
-        if (!selected) throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
+        if (!selected) throw new GenerationApplicationError("conflict", { reason: profile.providerType === "lmstudio"
+          ? "required_response_schema_unverified" : "provider_profile_changed_refresh_required" });
         chosenSchemas.set(operation, selected);
       }
       const admission = resolveResponseContractAdmission({
@@ -152,7 +154,7 @@ export function createQueuedResponsePolicyResolver(
         authority: {
           kind: "model_verified" as const,
           providerProfileId: profile.id,
-          providerType: profile.providerType as "openrouter" | "openai_compatible",
+          providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
           endpointIdentity: profile.endpointIdentity ?? "",
           model: selection.modelId,
           providerConfigurationHash: effectiveProviderConfigurationFingerprint({
@@ -286,7 +288,7 @@ function createQueuedTextExecutionPreparation(
                 const advertisement = reviewerAdvertisements.get(reviewerSelection.modelId) ?? null;
                 const eligible = (schema: ProviderOutputSchemaV2) => providers.responseFormatCapabilities.eligibilityV2({
                   advertisement,
-                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible",
+                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
                   model: reviewerSelection.modelId,
                   routeConfigHash,
@@ -298,7 +300,8 @@ function createQueuedTextExecutionPreparation(
                   const result = eligible(candidate);
                   return result.status === "verified" && Boolean(result.verification);
                 });
-                if (!schema) throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
+                if (!schema) throw new GenerationApplicationError("conflict", { reason: defaultProfile.providerType === "lmstudio"
+                  ? "required_response_schema_unverified" : "provider_profile_changed_refresh_required" });
                 return resolveResponseContractAdmission({ selection: reviewerSelection, directEligibility: () => eligible(schema) });
               })();
             const routeConfigHash = capabilityRouteConfigHash(defaultProfile.configuration);
@@ -330,7 +333,7 @@ function createQueuedTextExecutionPreparation(
               eligible: (_operation, _streaming, schema) => {
                 const advertisement = reviewerAdvertisements.get(reviewerSelection.kind === "model" ? reviewerSelection.modelId : "") ?? null;
                 return providers.responseFormatCapabilities.eligibilityV2({ advertisement,
-                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible",
+                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
                   model: reviewerSelection.kind === "model" ? reviewerSelection.modelId : `@preset/${reviewerSelection.slug}`,
                   routeConfigHash, adapterProtocol: "text-schema-adapter-v2", operation: "continuity_review",
@@ -437,17 +440,24 @@ function createQueuedTextExecutionPreparation(
   };
 }
 
+export type ApiGenerationOperatorConfig = StoryMemoryOperatorConfig & Readonly<{
+  /** Cast editing is installed. Independent of cast context and Story Memory (D33, R1c Ruling 5). */
+  pointOfViewContextEnabled?: boolean;
+  /** Installation auto-match; with the other cast flags it resolves the campaign's Character tracking level. */
+  castAutoMatchEnabled?: boolean;
+}>;
+
 export function createApiGenerationApplication(
   pool: DatabasePool,
   providers: ApiGenerationProviderCollaborators,
   factories: ApiGenerationCompositionFactories = productionFactories,
-  operatorConfig?: StoryMemoryOperatorConfig,
+  operatorConfig?: ApiGenerationOperatorConfig,
   /** Task 4/5 owns the production admission gate. Tests may opt in to exercise persistence. */
   nativeTextExecutionPlanAdmission = false
 ): GenerationApplication {
   // Callers may pass already-resolved operator settings. The safe legacy
   // default keeps isolated factory composition from reading process env.
-  const resolvedOperatorConfig = operatorConfig ?? { installedCapability: null, enforceEnabled: false };
+  const resolvedOperatorConfig: ApiGenerationOperatorConfig = operatorConfig ?? { installedCapability: null, enforceEnabled: false };
   const repository = factories === productionFactories
     ? createPostgresGenerationCommandRepository(pool, {
       resolvePromptSnapshot: async (client, ownerUserId, campaignId, storyMemoryPolicy) => storyMemoryPolicy
@@ -462,6 +472,22 @@ export function createApiGenerationApplication(
          castDiscoveryEnabled: resolvedOperatorConfig.castDiscoveryEnabled === true,
          historyCoverageEnabled: resolvedOperatorConfig.historyCoverageEnabled !== false
       }),
+      // The campaign's Character tracking level grants the Point-of-View block and it has its Starting Character cast row.
+      usesPointOfViewContext: async (client, scope) => {
+        const campaign = (await client.query<{ character_tracking: CharacterTrackingSetting | null; has_starting_character: boolean }>(
+          `SELECT campaign.character_tracking, EXISTS (SELECT 1 FROM campaign_cast_characters cast_character
+              WHERE cast_character.owner_user_id = campaign.owner_user_id AND cast_character.campaign_id = campaign.id
+                AND cast_character.origin->>'kind' = 'protagonist') AS has_starting_character
+             FROM campaigns campaign WHERE campaign.owner_user_id = $1 AND campaign.id = $2`,
+          [scope.ownerUserId, scope.campaignId]
+        )).rows[0];
+        return campaign !== undefined && campaign.has_starting_character && resolveCharacterTracking({
+          castEditingEnabled: resolvedOperatorConfig.pointOfViewContextEnabled === true,
+          castDiscoveryEnabled: resolvedOperatorConfig.castDiscoveryEnabled === true,
+          castAutoMatchEnabled: resolvedOperatorConfig.castAutoMatchEnabled === true,
+          castContextEnabled: resolvedOperatorConfig.castContextEnabled === true
+        }, campaign.character_tracking).pointOfView;
+      },
       resolveQueuedResponsePolicy: createQueuedResponsePolicyResolver(providers, nativeTextExecutionPlanAdmission),
       ...(nativeTextExecutionPlanAdmission ? createQueuedTextExecutionPreparation(pool, providers) : {}),
       readTurnReportedCosts: (ownerUserId, campaignId, turnIds) => providers.reads.getTurnCosts({

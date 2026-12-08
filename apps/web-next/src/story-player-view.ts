@@ -1,9 +1,10 @@
-import { PROFILE_FIELDS, generationProviderFailurePresentation, generationDiagnosticPresentation, generationResponseFormatPresentation, generationReviewPresentation, generationReviewTechnicalDiagnosticMessage, type CampaignProjection } from "@infinite-quest/client-core";
-import type { AcceptedTurnCorrectionView, CampaignCharacterProfileUpdate, CampaignRuntimeStateResponse, CampaignSummary, MetaResponse, StoryLengthProfile, StoryMemorySettings } from "@infinite-quest/contracts";
+import { GAME_DATA_KEPT_NOTE, GAME_TRACKERS_TITLE, campaignHidesGameData, generationProviderFailurePresentation, generationDiagnosticPresentation, generationResponseFormatPresentation, generationReviewPresentation, generationReviewTechnicalDiagnosticMessage, type CampaignProjection } from "@infinite-quest/client-core";
+import type { AcceptedTurnCorrectionView, CampaignRuntimeStateResponse, CampaignSummary, MetaResponse, StoryLengthProfile, StoryMemorySettings } from "@infinite-quest/contracts";
 import { storyPlayerPath, type StoryRoute } from "./story-route";
 import type { ReadingWidth, StoryUiState } from "./story-player-model";
 import { alignLatestSpine, latestCampaignSpine } from "./story-player-history";
 import { storyIllustrationCapabilities, type StoryIllustrationState } from "./story-player-illustrations";
+import type { StoryPointOfViewControl } from "./story-point-of-view";
 import type { StoryActivityRecord } from "./story-player-tools";
 import type { CampaignContinuityEditor } from "./campaign-continuity-editor";
 
@@ -30,11 +31,6 @@ export interface StoryPlayerViewState {
   readonly currentStateError: string | null;
   readonly correction: AcceptedTurnCorrectionView | null;
   readonly about: MetaResponse | null;
-  readonly characterProfile: Readonly<{ revision: number; name: string; profile: CampaignCharacterProfileUpdate["profile"] }> | null;
-  readonly characterProfileDraft: Readonly<{ name: string; profileJson: string }> | null;
-  readonly characterProfileError: string | null;
-  readonly characterProfileLocked: boolean;
-  readonly characterProfileSaveInFlight: boolean;
   readonly storyMemorySettings: StoryMemorySettings | null;
   readonly storyMemoryDraft: StoryMemorySettings["level"] | null;
   readonly storyMemoryError: string | null;
@@ -44,6 +40,7 @@ export interface StoryPlayerViewState {
   readonly illustrations: Readonly<StoryIllustrationState>;
   readonly reviewDecisionInFlight: boolean;
   readonly reviewDecisionError: string | null;
+  readonly pointOfView?: StoryPointOfViewControl;
 }
 
 type ReaderTurn = Readonly<{
@@ -254,7 +251,7 @@ function recovery(document: Document, state: StoryPlayerViewState): HTMLElement 
     actions.append(cancel);
   }
   if (failed) {
-    const discard = element(document, "button", undefined, "Discard generation job");
+    const discard = element(document, "button", undefined, diagnostic ? generationDiagnosticPresentation(diagnostic).discardLabel ?? "Discard generation job" : "Discard generation job");
     discard.type = "button";
     discard.dataset.action = "discard-generation";
     actions.append(discard);
@@ -350,7 +347,10 @@ function storyComposer(
   const ui = state.ui;
   const choiceList = element(document, "div", "story-choices");
   choiceList.dataset.storyChoices = "";
-  for (const [index, choice] of choices.entries()) {
+  const pointOfView = state.pointOfView ?? null;
+  // The choices were written for the character who led that turn.
+  const shownChoices = pointOfView?.view.choicesVisible === false ? [] : choices;
+  for (const [index, choice] of shownChoices.entries()) {
     const button = element(document, "button", "story-choice", choice);
     button.type = "button";
     button.dataset.storyChoice = "";
@@ -359,9 +359,10 @@ function storyComposer(
     button.disabled = state.projection.generation !== null;
     choiceList.append(button);
   }
-  if (choices.length) composer.append(choiceList);
+  if (shownChoices.length) composer.append(choiceList);
   if (turnControlStyle !== "flexible_scene") composer.append(composerModeButtons(document, turnControlStyle, ui.requestedInputMode));
   composer.append(composerLengthSelect(document, state.selectedCampaign?.storyLengthProfile ?? "standard", ui.storyLengthProfileOverride));
+  if (pointOfView) composer.append(pointOfView.element);
 
   const field = element(document, "div", "story-draft-field");
   const label = element(document, "label", "story-draft-label", "What happens next?");
@@ -371,6 +372,7 @@ function storyComposer(
   textarea.dataset.storyDraft = "";
   textarea.maxLength = 12_000;
   textarea.value = ui.draft;
+  if (pointOfView) textarea.placeholder = pointOfView.view.placeholder;
   textarea.setAttribute("aria-describedby", "story-draft-help story-draft-count");
   const clear = element(document, "button", "story-clear-draft", "×");
   clear.type = "button";
@@ -860,25 +862,29 @@ function completeHistoryDialog(document: Document, state: StoryPlayerViewState):
       element(document, "h4", undefined, "Scratchpad"),
       element(document, "p", undefined, state.inspectedState.scratchpad || "No scratchpad entry.")
     );
-    appendList("Trackers", state.inspectedState.trackers.map((tracker) => (
-      `${tracker.name}: ${tracker.value}${tracker.rules ? ` — ${tracker.rules}` : ""}`
-    )));
-    appendList("RPG Stats", state.inspectedState.rpgStats.map((stat) => (
-      `${stat.name}: ${stat.value}${stat.note ? ` — ${stat.note}` : ""}`
-    )));
-    appendList("Event Triggers", state.inspectedState.eventTriggers.map((trigger) => (
-      `${trigger.label} (${trigger.timing}): ${trigger.condition} — ${trigger.effect}`
-    )));
-    appendList("Pending Triggers", state.inspectedState.pendingEventTriggers.map((trigger) => (
-      `${trigger.name} (${trigger.timing}): ${trigger.instructions}`
-    )));
-    if (state.inspectedState.recordedResolution !== null) {
-      const resolution = state.inspectedState.recordedResolution;
-      inspector.append(
-        element(document, "h4", undefined, "Resolve Check"),
-        element(document, "p", undefined, `${resolution.statName}: ${resolution.roll} / ${resolution.target} (${resolution.success ? "success" : "failure"})`),
-        element(document, "p", undefined, `Base ${resolution.base}; modifier ${resolution.modifier >= 0 ? "+" : ""}${resolution.modifier}; ${resolution.difficultyLabel}.`)
-      );
+    if (campaignHidesGameData(state.selectedCampaign?.turnControlStyle ?? state.projection.campaign?.turnControlStyle)) {
+      inspector.append(element(document, "p", undefined, GAME_DATA_KEPT_NOTE));
+    } else {
+      appendList(GAME_TRACKERS_TITLE, state.inspectedState.trackers.map((tracker) => (
+        `${tracker.name}: ${tracker.value}${tracker.rules ? ` — ${tracker.rules}` : ""}`
+      )));
+      appendList("RPG Stats", state.inspectedState.rpgStats.map((stat) => (
+        `${stat.name}: ${stat.value}${stat.note ? ` — ${stat.note}` : ""}`
+      )));
+      appendList("Event Triggers", state.inspectedState.eventTriggers.map((trigger) => (
+        `${trigger.label} (${trigger.timing}): ${trigger.condition} — ${trigger.effect}`
+      )));
+      appendList("Pending Triggers", state.inspectedState.pendingEventTriggers.map((trigger) => (
+        `${trigger.name} (${trigger.timing}): ${trigger.instructions}`
+      )));
+      if (state.inspectedState.recordedResolution !== null) {
+        const resolution = state.inspectedState.recordedResolution;
+        inspector.append(
+          element(document, "h4", undefined, "Resolve Check"),
+          element(document, "p", undefined, `${resolution.statName}: ${resolution.roll} / ${resolution.target} (${resolution.success ? "success" : "failure"})`),
+          element(document, "p", undefined, `Base ${resolution.base}; modifier ${resolution.modifier >= 0 ? "+" : ""}${resolution.modifier}; ${resolution.difficultyLabel}.`)
+        );
+      }
     }
     dialog.append(inspector);
   }
@@ -912,12 +918,11 @@ function editorField(document: Document, labelText: string, action: string, valu
 
 function toolDialog(document: Document, state: StoryPlayerViewState): HTMLDialogElement | null {
   const active = state.ui.activeDialog;
-  if (active !== "world" && active !== "current-state" && active !== "character-profile" && active !== "story-memory" && active !== "correction" && active !== "activity" && active !== "about" && !active?.startsWith("restart:")) return null;
+  if (active !== "world" && active !== "current-state" && active !== "story-memory" && active !== "correction" && active !== "activity" && active !== "about" && !active?.startsWith("restart:")) return null;
   const dialog = element(document, "dialog", "story-tool-dialog") as HTMLDialogElement;
   dialog.dataset.storyToolDialog = "";
   const title = element(document, "h2", undefined, active === "world" ? "Current World Setup"
     : active === "current-state" ? "Edit Campaign State"
-      : active === "character-profile" ? "Edit Character Profile"
       : active === "story-memory" ? "Campaign Memory"
       : active === "correction" ? "Edit Response" : "Restart from this turn");
   title.textContent = active === "activity" ? "Activity Log" : active === "about" ? "About Infinite Quest Nexus" : title.textContent;
@@ -991,32 +996,6 @@ function toolDialog(document: Document, state: StoryPlayerViewState): HTMLDialog
       save.dataset.action = "save-current-state";
       save.disabled = state.currentStateLocked;
       dialog.append(reload, save);
-    }
-  } else if (active === "character-profile") {
-    const profile = state.characterProfile;
-    if (profile === null) dialog.append(element(document, "p", "story-status", state.characterProfileError ?? "Loading character profile…"));
-    else {
-      const draft = state.characterProfileDraft ?? { name: profile.name, profileJson: JSON.stringify(profile.profile, null, 2) };
-      dialog.append(element(document, "p", undefined, `Revision ${profile.revision}. Profile edits apply to future turns only.`));
-      if (state.characterProfileLocked) dialog.append(element(document, "p", "story-status", state.characterProfileSaveInFlight
-        ? "Saving character profile. Your story draft is preserved."
-        : "Story generation is active or recovering. Profile edits are temporarily unavailable; your story draft is preserved."));
-      const fields = element(document, "div", "story-character-profile-fields");
-      const profileDraft = JSON.parse(draft.profileJson) as Record<string, unknown>;
-      let sectionName = "";
-      for (const descriptor of PROFILE_FIELDS) {
-        if (sectionName !== descriptor.section) { sectionName = descriptor.section; fields.append(element(document, "h3", undefined, sectionName)); }
-        const control = element(document, descriptor.input === "text" ? "input" : "textarea") as HTMLInputElement | HTMLTextAreaElement;
-        const [part, key] = descriptor.path.split(".");
-        const group = profileDraft[part!] as Record<string, unknown> | undefined;
-        const value = descriptor.path === "name" ? draft.name : key ? group?.[key] : profileDraft[part!];
-        control.value = Array.isArray(value) ? value.join("\n") : typeof value === "string" ? value : "";
-        control.dataset.characterProfileField = descriptor.path; control.dataset.profileList = String(descriptor.input === "list"); control.disabled = state.characterProfileLocked;
-        const label = element(document, "label", "story-tool-field story-character-profile-field", descriptor.label); label.append(control); fields.append(label);
-      }
-      const save = element(document, "button", undefined, "Save Character Profile"); save.type = "button"; save.dataset.action = "save-character-profile"; save.disabled = state.characterProfileLocked;
-      const status = element(document, "p", "story-status", state.characterProfileError ?? ""); status.dataset.storyStatus = ""; status.setAttribute("aria-live", "polite");
-      dialog.append(fields, status, save);
     }
   } else if (active === "story-memory") {
     const campaignId = state.projection.campaign?.id;
@@ -1131,6 +1110,8 @@ export function renderStoryPlayerView(root: HTMLElement, state: StoryPlayerViewS
   const wasFocused = previousDraft !== null && document.activeElement === previousDraft;
   const selectionStart = previousDraft?.selectionStart;
   const selectionEnd = previousDraft?.selectionEnd;
+  const activeElement = document.activeElement as HTMLElement | null;
+  const focusedPointOfView = state.pointOfView?.element.contains(activeElement) ? activeElement : null;
   const content = campaignReader(document, state);
   let nextDraft = content.querySelector<HTMLTextAreaElement>("[data-story-draft]");
   if (previousDraft && nextDraft && state.ui.draftOwnerKey !== null
@@ -1158,6 +1139,7 @@ export function renderStoryPlayerView(root: HTMLElement, state: StoryPlayerViewS
     nativeComposerBindings.set(nextDraft, { ownerKey: state.ui.draftOwnerKey, modeledDraft: state.ui.draft });
   }
   reader.replaceChildren(content);
+  focusedPointOfView?.focus({ preventScroll: true });
   if (wasFocused && nextDraft === previousDraft && !nextDraft.disabled) {
     nextDraft.focus({ preventScroll: true });
     if (typeof selectionStart === "number" && typeof selectionEnd === "number") nextDraft.setSelectionRange(selectionStart, selectionEnd);

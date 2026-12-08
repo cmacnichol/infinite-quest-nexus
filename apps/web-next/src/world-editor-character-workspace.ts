@@ -1,9 +1,12 @@
+import { duplicateNameMessage, duplicateNameOf } from "@infinite-quest/client-core";
 import {
   MAX_PLAYABLE_CHARACTERS,
   playableCharacterSchema,
   type PlayableCharacter
 } from "../../../packages/contracts/src/world-library.js";
+import type { CharacterMethod } from "./character-workspace-model.js";
 import {
+  type CharacterWorkspacePreset,
   type CharacterWorkspaceResult,
   type CharacterWorkspaceSession,
   type CharacterWorkspaceSessionStore
@@ -99,6 +102,7 @@ export function beginWorldEditorCharacterSession(input: {
   revision: number;
   draft: EditableWorldDraft;
   characterId?: string;
+  options?: { preset?: CharacterWorkspacePreset; method?: CharacterMethod };
 }): CharacterWorkspaceSession {
   const snapshot = parseEditableWorldDraft(
     sanitizeCharacterWorkspaceValue(structuredClone(input.draft))
@@ -119,8 +123,18 @@ export function beginWorldEditorCharacterSession(input: {
     parentDraft: snapshot,
     worldContext: snapshot,
     rosterSummaries: roster.map(({ id, name }) => ({ id, name })),
-    candidate
+    candidate,
+    ...(candidate === null && input.options?.preset ? { preset: { ...input.options.preset } } : {}),
+    ...(candidate === null && input.options?.method ? { method: input.options.method } : {})
   });
+}
+
+/** The duplicate-name refusal (Global Constraints), shared with the Nexus editor's wording. */
+export class DuplicateCharacterNameError extends Error {
+  constructor(other: Pick<PlayableCharacter, "name">) {
+    super(duplicateNameMessage(other));
+    this.name = "DuplicateCharacterNameError";
+  }
 }
 
 export function applyWorldEditorCharacterResult(input: {
@@ -132,6 +146,9 @@ export function applyWorldEditorCharacterResult(input: {
   if (input.result.status === "cancelled") return draft;
 
   const candidate = character(input.result.candidate);
+  const roster = draft.playableCharacters.filter((entry): entry is PlayableCharacter => typeof entry === "object" && entry !== null);
+  const duplicate = duplicateNameOf(roster, candidate.name, input.session.mode === "edit" ? candidate.id : undefined);
+  if (duplicate) throw new DuplicateCharacterNameError(duplicate);
   if (input.session.mode === "create") {
     if (draft.playableCharacters.length >= MAX_PLAYABLE_CHARACTERS) {
       throw new RangeError(`A world cannot contain more than ${MAX_PLAYABLE_CHARACTERS} playable characters.`);

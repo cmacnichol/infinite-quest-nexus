@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { generationJobSnapshotSchema, campaignSyncStatusSchema, activityEventSchema, activityPageSchema, ACTIVITY_DIAGNOSTIC_MESSAGES, providerListResponseSchema, type ActivityEvent } from "../../packages/contracts/src/index.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const nextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 const fixture = quietLeafApiPayloads();
@@ -78,6 +80,12 @@ async function open(page: Page) {
   await expect(page.locator("#activityLogList")).toContainText("Generation");
 }
 async function refresh(page: Page) { await page.locator("#btnActivityRefresh").click(); }
+/** A restored page reads the feed when it opens and again after its illustration check. The regular read follows 5 seconds later. */
+async function settledReads(page: Page, api: { activityReads(): number }, previous: number) {
+  await expect.poll(() => api.activityReads()).toBeGreaterThan(previous);
+  for (let reads = -1; reads !== api.activityReads();) { reads = api.activityReads(); await page.waitForTimeout(1_000); }
+  return api.activityReads();
+}
 for (const width of [1440, 390]) {
   test(`legacy activity ${width} renders specific failure, safe selected diagnostics and preserves focus/scroll`, async ({ page }) => {
     const api = await install(page); await page.setViewportSize({ width, height: 844 }); await open(page);
@@ -95,20 +103,20 @@ for (const width of [1440, 390]) {
     if (width === 390) await group.locator("pre").first().evaluate(node => node.scrollIntoView({ block: "start" }));
     const doneBounds = await page.locator("#btnCloseActivityLog").boundingBox();
     expect(doneBounds).not.toBeNull(); expect(doneBounds!.y).toBeGreaterThanOrEqual(0); expect(doneBounds!.y + doneBounds!.height).toBeLessThanOrEqual(844);
-    await page.screenshot({ path: `test-results/review-assets/legacy-activity/error-details-${width}.png`, fullPage: false });
+    await captureEvidence(page, { path: `test-results/review-assets/legacy-activity/error-details-${width}.png`, fullPage: false });
     await page.keyboard.press("Escape"); await expect(page.locator("#activityLogDialog")).not.toBeVisible(); expect(api.errors).toEqual([]); expect(api.writes).toEqual([]);
   });
-  test(`legacy activity ${width} cached delayed reconnect and image failure preserve accepted story`, async ({ page }) => {
+  test(`legacy activity ${width} cached delayed reconnect and image failure preserve accepted story`, phoneNightly(width), async ({ page }) => {
     const api = await install(page); await page.setViewportSize({ width, height: 844 }); await open(page);
     api.events([event(4, { kind: "generation.completed", status: "completed", severity: "success", diagnostic: null }), event(5, { source: "image", kind: "image.failed", jobId: campaignB, status: "failed", diagnostic: { code: "image_failed", message: ACTIVITY_DIAGNOSTIC_MESSAGES.image_failed } })]);
     await page.evaluate(async () => { await (window as any).__activity.returnToLatest(); });
     await expect(page.locator("#activityLogList")).toContainText("Illustration");
     await page.locator("#activityLogFilter").selectOption("illustrations"); await page.locator(".activity-log-entry summary").click();
     await expect(page.locator("#activityLogList")).toContainText("image_failed");
-    await page.screenshot({ path: `test-results/review-assets/legacy-activity/image-failure-${width}.png`, fullPage: false });
+    await captureEvidence(page, { path: `test-results/review-assets/legacy-activity/image-failure-${width}.png`, fullPage: false });
     await page.locator("#activityLogFilter").selectOption("all"); api.offline(true); await refresh(page);
     await expect(page.locator("#activityLogNotices")).toContainText("History may be delayed"); await expect(page.locator("#activityLogNotices")).toContainText("Showing cached activity");
-    await page.screenshot({ path: `test-results/review-assets/legacy-activity/cache-reconnect-${width}.png`, fullPage: false });
+    await captureEvidence(page, { path: `test-results/review-assets/legacy-activity/cache-reconnect-${width}.png`, fullPage: false });
     api.offline(false); await refresh(page); await expect(page.locator("#activityLogNotices")).not.toContainText("History may be delayed");
     await page.keyboard.press("Escape"); await expect(page.locator("#scene-1")).toContainText("The platform is quiet"); expect(api.writes).toEqual([]); expect(api.errors).toEqual([]);
   });
@@ -300,11 +308,10 @@ test("persisted lifecycle revalidates before cache display across cycles and per
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
     await expect.poll(() => api.sessions()).toBeGreaterThan(sessions);
     await expect(page.locator("#activityLogList .activity-log-entry")).toHaveCount(0);
+    const restoredReads = api.activityReads();
     api.releaseSession(); await expect(page.locator("#activityLogList")).toContainText("Generation");
-    await expect.poll(() => page.evaluate(() => (window as any).__activity.getState().syncing)).toBe(false);
-    const before = api.activityReads(); await refresh(page);
-    await expect.poll(() => page.evaluate(() => (window as any).__activity.getState().syncing)).toBe(false);
-    expect(api.activityReads()).toBe(before + 1);
+    const before = await settledReads(page, api, restoredReads); await refresh(page);
+    expect(await settledReads(page, api, before)).toBe(before + 1);
   }
   api.deny();
   await page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });

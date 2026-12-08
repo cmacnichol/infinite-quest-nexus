@@ -110,7 +110,7 @@ Fastify, preserving same-origin browser behavior.
 
 Integration tests automatically provision a dedicated local PostgreSQL 18/pgvector container through Docker Engine. The generated test-only credentials remain in the ignored `.env.test.local` file. See [the integration test database guide](docs/contributing/integration-test-database.md) for the local endpoint, inspection command, and targeted reset procedure. The application and documentation have separate CI build checks.
 
-When this checkout contains nested worktrees, use `pnpm test:unit --exclude '**/.worktrees/**' --exclude '**/.codex/**'` for the root unit suite, then `pnpm test:integration` for isolated database coverage. The unmodified unit script can discover tests in other worktrees. See [selecting and reporting checks](docs/workflows/testing.md#selecting-and-reporting-checks).
+When this checkout contains nested worktrees, use `pnpm test:unit --exclude '**/.worktrees/**' --exclude '**/.codex/**' --exclude '**/.claude/**'` for the root unit suite, then `pnpm test:integration` for isolated database coverage. The unmodified unit script can discover tests in other worktrees. See [Testing](docs/workflows/testing.md#running-tests).
 
 The active code is organized under:
 

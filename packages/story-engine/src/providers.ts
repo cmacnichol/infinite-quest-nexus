@@ -1,8 +1,9 @@
-import { captureProviderFailure } from "./provider-failure-diagnostics.js";
-import type { ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { captureOpenRouterErrorType, captureProviderFailure } from "./provider-failure-diagnostics.js";
+import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 import { createHash } from "node:crypto";
 import type { ProviderType } from "../../contracts/src/generation.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
+import { originalProviderSchemaVersion, validLmStudioOutputStrings } from "../../contracts/src/provider-output-schema.js";
 import { PreparedResponseContractError, classifyResponseFormatFailure } from "./provider-response-format.js";
 import { logger } from "../../logger/src/index.js";
 import { ProviderDestinationNotAllowedError } from "../../security/src/provider-network-policy.js";
@@ -755,6 +756,11 @@ function openAiRoot(baseUrl: string): string {
   return /\/v1$/i.test(root) ? root : `${root}/v1`;
 }
 
+function chatCompletionsUrl(profile: TextProviderProfile): string {
+  const baseUrl = profile.providerType === "lmstudio" ? lmStudioRoot(profile.baseUrl) : profile.baseUrl;
+  return `${openAiRoot(baseUrl)}/chat/completions`;
+}
+
 /** Sends an already measured payload exactly as prepared, without rebuilding it. */
 export async function sendPreparedProviderRequest(
   profile: TextProviderProfile,
@@ -762,9 +768,9 @@ export async function sendPreparedProviderRequest(
   transport: ProviderTransport = defaultProviderTransport(),
   signal?: AbortSignal
 ): Promise<Response> {
-  const url = profile.providerType === "lmstudio"
+  const url = profile.providerType === "lmstudio" && !prepared.lmStudioChatCompletions
     ? `${lmStudioRoot(profile.baseUrl)}/api/v1/chat`
-    : `${openAiRoot(profile.baseUrl)}/chat/completions`;
+    : chatCompletionsUrl(profile);
   return providerFetch(
     profile,
     prepared.operation,
@@ -920,7 +926,8 @@ async function readSseStream(
   profile: TextProviderProfile,
   operation: string,
   url: string,
-  strictResponseContract = false
+  strictResponseContract = false,
+  onStructuredError?: (frame: unknown) => void
 ): Promise<{ content: string; finalData: Record<string, any>; allData: Record<string, any>[]; terminalSignal: boolean }> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Response body stream is not readable.");
@@ -931,6 +938,7 @@ async function readSseStream(
   const allData: Record<string, any>[] = [];
   let receivedBytes = 0;
   let sawDone = false;
+  const nativeLmStudio = profile.providerType === "lmstudio" && new URL(url).pathname.endsWith("/api/v1/chat");
 
   try {
     while (true) {
@@ -956,9 +964,13 @@ async function readSseStream(
             continue;
           }
           try {
-            const parsed = JSON.parse(dataStr);
+            const event = JSON.parse(dataStr);
+            if (nativeLmStudio && typeof event.type === "string" && event.type.startsWith("reasoning.")) continue;
+            const parsed = nativeLmStudio && event.type === "chat.end" && event.result && typeof event.result === "object"
+              ? { ...event.result, type: event.type } : event;
             allData.push(parsed);
             finalData = { ...finalData, ...parsed };
+            if (onStructuredError && isStructuredSseError(parsed)) onStructuredError(parsed);
             let delta = "";
             if (typeof parsed.content === "string" && parsed.type?.includes("delta")) {
               delta = parsed.content;
@@ -1059,8 +1071,8 @@ function responseRefusal(data: Record<string, any> | undefined, allData: Record<
   return values.some((value) => typeof value === "string" && /refusal|content_filter/i.test(value));
 }
 
-function structuredSseError(allData: Record<string, any>[]): Record<string, any> | null {
-  return allData.find((item) => item?.type === "error" || (item?.error && typeof item.error === "object")) ?? null;
+function isStructuredSseError(item: Record<string, any>): boolean {
+  return item?.type === "error" || (item?.error != null && typeof item.error === "object");
 }
 
 function streamHasTerminalFinishReason(allData: Record<string, any>[], finalData: Record<string, any>): boolean {
@@ -1104,11 +1116,12 @@ async function reportResponseHeaders(request: ProviderRequest, response: Respons
 }
 
 async function callLmStudio(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
-  if (request.responseContract) throw new Error("Native LM Studio cannot dispatch a prepared response contract.");
-  const prepared = request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request);
+  const prepared = (request.responseContract ? suppliedPreparedRequest(request) : null) ?? (request.responseContract || request.canonicalBudgeting
+    ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
+  if (prepared.lmStudioChatCompletions) throw new Error("The prepared request does not select native LM Studio chat.");
   await ensureLmStudioModelLoaded(profile, "story generation model loading", transport);
   const url = `${lmStudioRoot(profile.baseUrl)}/api/v1/chat`;
-  const response = await sendPreparedProviderRequest(profile, prepared, transport);
+  const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal);
   await reportResponseHeaders(request, response);
   if (response.ok && request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
     const { content, finalData, allData } = await readSseStream(response, request.onChunk, profile, "story generation", url);
@@ -1161,11 +1174,25 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
   let prepared = suppliedPreparedRequest(request) ?? (request.responseContract
     ? checkedStoryRequest(profile, request)
     : request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
-  const url = `${openAiRoot(profile.baseUrl)}/chat/completions`;
+  if (profile.providerType === "lmstudio" && !prepared.lmStudioChatCompletions) {
+    throw new Error("The prepared request does not select LM Studio Chat Completions.");
+  }
+  const url = chatCompletionsUrl(profile);
+  const validateStrings = (content: string) => {
+    const contract = request.responseContract;
+    if (profile.providerType !== "lmstudio" || contract?.version !== 2
+      || originalProviderSchemaVersion(contract.schemaVersion) === contract.schemaVersion) return;
+    let value: unknown;
+    try { value = JSON.parse(content); } catch { return; }
+    if (!validLmStudioOutputStrings(contract.operation, contract.schemaVersion, value)) {
+      throw new Error("A completed LM Studio response violates a nonblank schema string constraint.");
+    }
+  };
   let response: Response | undefined;
   let evidence = responseContractEvidence();
   let emittedOutput = false;
   let providerFailure: ProviderFailureEvidenceV1 | undefined;
+  let openRouterErrorType: OpenRouterErrorType | null | undefined;
   const capture = (source: ProviderFailureEvidenceV1["source"], body: unknown, bodyStatus: "parsed" | "absent" | "malformed" | "oversized") => captureProviderFailure({
     source, body, bodyStatus, observedAt: new Date(), httpStatus: response?.status ?? null, headers: response?.headers ?? null,
     knownProviderNames: request.knownProviderNames ?? [], successfulResponseStarted: response?.ok ?? false, emittedOutput,
@@ -1216,14 +1243,20 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
     }
   }
   if (response.ok && request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
+    const observeStructuredError = request.responseContract && new URL(url).origin === "https://openrouter.ai"
+      ? (frame: unknown) => {
+        // Once the first error frame is seen, keep its result even if the stream later disconnects.
+        if (openRouterErrorType === undefined) openRouterErrorType = captureOpenRouterErrorType(frame);
+      }
+      : undefined;
     const streamed = await readSseStream(response, async (delta, accumulated) => {
       if (delta) emittedOutput = true;
       await request.onChunk!(delta, accumulated);
-    }, profile, "story generation", url, Boolean(request.responseContract));
+    }, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError);
     const { content, finalData, allData } = streamed;
     evidence = responseContractStreamEvidence(response, allData, finalData, content);
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
-    const sseError = request.responseContract ? structuredSseError(allData) : null;
+    const sseError = request.responseContract ? allData.find(isStructuredSseError) : null;
     if (sseError) {
       providerFailure = capture("sse_error", sseError, "parsed");
       const error = new Error("Provider returned an SSE error event for the prepared response contract.");
@@ -1247,6 +1280,7 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
     }
     const usageObj = allData.findLast((item) => item.usage)?.usage || finalData.usage || {};
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
+    if (!limitReason([finishReason])) validateStrings(content);
     const responseId = String(allData.map((item) => item.id).find(Boolean) || finalData.id || "");
     const modelInstanceId = String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
     return {
@@ -1282,6 +1316,7 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
   const content = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
     ? contentValue.map((part: any) => part?.text || "").join("") : "";
   const finishReason = String(choice.finish_reason || "");
+  if (!limitReason([finishReason])) validateStrings(content);
   return {
     content: content.trim(),
     responseId: String(data.id || ""),
@@ -1314,6 +1349,7 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
       returnedProviderRoute: safeObservedIdentity(source.returnedProviderRoute) ?? evidence.returnedProviderRoute,
       partialContent: typeof source.partialContent === "string" ? source.partialContent : evidence.partialContent,
       diagnosticCode: source.responseFormatDiagnosticCode ?? source.diagnosticCode ?? evidence.diagnosticCode,
+      openRouterErrorType: openRouterErrorType ?? null,
       observedUsage: source.observedUsage ?? null, observedReportedCost: source.observedReportedCost ?? null, ...(providerFailure ? { providerFailure } : {})
     });
   }
@@ -1325,7 +1361,7 @@ export async function callTextProvider(
   transport: ProviderTransport = defaultProviderTransport()
 ): Promise<ProviderResult> {
   profile = { ...profile, maxOutputTokens: effectiveRequestOutputTokens(profile.maxOutputTokens, request) };
-  return profile.providerType === "lmstudio"
+  return profile.providerType === "lmstudio" && request.responseContract?.mode !== "json_schema"
     ? callLmStudio(profile, request, transport)
     : callOpenAiCompatible(profile, request, transport);
 }

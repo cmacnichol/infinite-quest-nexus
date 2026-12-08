@@ -1,3 +1,4 @@
+import { duplicateNameMessage, duplicateNameOf } from "@infinite-quest/client-core";
 import {
   MAX_PLAYABLE_CHARACTERS,
   playableCharacterSchema,
@@ -390,9 +391,17 @@ function characterState(state: WorldCreationState, draft: EditableWorldDraft): W
   };
 }
 
+function refuseDuplicateName(roster: unknown[], candidate: PlayableCharacter, exceptId?: string): void {
+  const characters = roster.filter((entry): entry is PlayableCharacter => typeof entry === "object" && entry !== null);
+  const duplicate = duplicateNameOf(characters, candidate.name, exceptId);
+  if (duplicate) throw new Error(duplicateNameMessage(duplicate));
+}
+
 export function appendCreationCharacter(state: WorldCreationState, candidate: unknown): WorldCreationState {
   const draft = canonicalDraft(state.draft);
-  draft.playableCharacters.push(canonicalCharacter(candidate));
+  const added = canonicalCharacter(candidate);
+  refuseDuplicateName(draft.playableCharacters, added);
+  draft.playableCharacters.push(added);
   draft.playableCharacters = canonicalRoster(draft.playableCharacters);
   return characterState(state, draft);
 }
@@ -409,6 +418,7 @@ export function replaceCreationCharacter(
   if (index < 0) throw new RangeError(`No playable character exists with ID ${characterId}.`);
   const replacement = canonicalCharacter(candidate);
   if (replacement.id !== characterId) throw new Error("A replacement character ID must match the reviewed character ID.");
+  refuseDuplicateName(draft.playableCharacters, replacement, characterId);
   draft.playableCharacters[index] = replacement;
   draft.playableCharacters = canonicalRoster(draft.playableCharacters);
   return characterState(state, draft);

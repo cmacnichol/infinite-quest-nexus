@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { castScopeSchema, type CastScope, type CastCharacter } from "../../contracts/src/campaign-cast.js";
-import { castDiscoveryCandidateSchema, castDiscoverySourceSchema } from "../../contracts/src/campaign-cast-discovery.js";
+import { castPersistedCandidateSchema, castDiscoverySourceSchema } from "../../contracts/src/campaign-cast-discovery.js";
 import { dismissedReviewPageSchema, dismissedReviewQuerySchema, reviewDecisionRequestSchema, reviewDecisionResultSchema, type ReviewDecisionRequest } from "../../contracts/src/campaign-cast-review-decisions.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { canonicalReviewTarget, reviewTargetFingerprint, type ReviewTarget } from "../../domain/src/campaign-cast-review-decisions.js";
@@ -21,7 +21,7 @@ export async function readActiveReviewDismissals(client: DatabaseClient | Databa
   const effective = (id: string) => { const character = characters.find(item => item.id === id); return character ? character.mergedIntoCharacterId ?? character.id : null; };
   const identities = new Map<string, Set<string>>();
   for (const row of bindings) {
-    if (!castDiscoverySourceSchema.safeParse(row.source).success || !castDiscoveryCandidateSchema.safeParse(row.proposal).success) continue;
+    if (!castDiscoverySourceSchema.safeParse(row.source).success || !castPersistedCandidateSchema.safeParse(row.proposal).success) continue;
     const resolved = effective(row.resolution_receipt?.result?.character?.id);
     if (!resolved) continue;
     const key = canonicalReviewTarget(row.source, { kind: "identity", proposal: { ...row.proposal, existingCharacterId: null } });
@@ -46,13 +46,13 @@ function sameTarget(active: ActiveReview, source: any, target: ReviewTarget, oth
 }
 export function isReviewDismissed(active: Awaited<ReturnType<typeof readActiveReviewDismissals>>, source: any, target: ReviewTarget): boolean {
   if (!active.rows.length && (target.kind === "identity" || !active.legacy.length)) return false;
-  if (!castDiscoverySourceSchema.safeParse(source).success || !castDiscoveryCandidateSchema.safeParse(target.proposal).success) return false;
+  if (!castDiscoverySourceSchema.safeParse(source).success || !castPersistedCandidateSchema.safeParse(target.proposal).success) return false;
   const canonical = canonicalReviewTarget(source, target), fingerprint = reviewTargetFingerprint(source, target);
   if (active.rows.some(row => row.target_fingerprint === fingerprint && canonicalReviewTarget(row.source, row.target_payload) === canonical
     || row.target_fingerprint === reviewTargetFingerprint(row.source, row.target_payload)
       && sameTarget(active, source, target, row.source, row.target_payload))) return true;
   return target.kind === "detail" && active.legacy.some(row => {
-    if (!castDiscoverySourceSchema.safeParse(row.source).success || !castDiscoveryCandidateSchema.safeParse(row.proposal).success) return false;
+    if (!castDiscoverySourceSchema.safeParse(row.source).success || !castPersistedCandidateSchema.safeParse(row.proposal).success) return false;
     const observation = row.proposal.observations[row.decision.observationIndex];
     return observation && sameTarget(active, source, target, row.source, { kind: "detail", proposal: row.proposal, observation });
   });
@@ -61,7 +61,7 @@ export async function readReviewRevision(client: DatabaseClient | DatabasePool, 
   return Number((await client.query("SELECT revision FROM campaign_cast_review_sequences WHERE campaign_id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0]?.revision ?? 0);
 }
 function eligible(row: any, target: ReviewTarget, index: number | null): boolean {
-  if (!castDiscoveryCandidateSchema.safeParse(row.proposal).success) return false;
+  if (!castPersistedCandidateSchema.safeParse(row.proposal).success) return false;
   const currentTarget: ReviewTarget | null = target.kind === "identity" ? { kind: "identity", proposal: row.proposal }
     : index !== null && row.proposal.observations[index] ? { kind: "detail", proposal: row.proposal, observation: row.proposal.observations[index] } : null;
   if (!currentTarget || canonicalReviewTarget(row.source, currentTarget) !== canonicalReviewTarget(row.source, target)) return false;
@@ -109,7 +109,7 @@ export async function reviewDecisionWithClient(client: DatabaseClient, scope: Ca
   if (!await currentSource(client, scope, cast, row) || request.sourceHash !== row.source.sourceHash || request.expectedCastRevision !== cast.revision || stableStringify(request.expectedBoundary) !== stableStringify(cast.boundary) || request.expectedReviewRevision !== revision) throw new CampaignCastError("cast_revision_conflict");
   if ((await client.query("SELECT 1 FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2 AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1", [scope.campaignId, scope.ownerUserId])).rowCount) throw new CampaignCastError("cast_generation_active");
   const active = await readActiveReviewDismissals(client, scope, cast.characters);
-  const proposal = castDiscoveryCandidateSchema.parse(row.proposal);
+  const proposal = castPersistedCandidateSchema.parse(row.proposal);
   let target: ReviewTarget, index: number | null, restores: string | null = null;
   if (request.action === "restore") {
     const decision = active.rows.find(item => item.id === request.decisionId && item.candidate_id === id);

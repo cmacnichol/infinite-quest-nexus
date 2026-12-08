@@ -415,3 +415,160 @@ also cannot read these routing shapes: stop intake, drain active work, and verif
 the rollback reader against retained jobs and archives; retain compatible readers
 if necessary. Do not rewrite frozen plans or hashes to force a downgrade. See the
 [routing compatibility evidence](../review/native-openrouter-presets/routing-format-compatibility.md).
+
+## Character tracking R0 reader rollout and rollback
+
+Release R0 adds readers for cast archive format v6, the turn Point-of-View Character id, cast character photos, campaign character settings, world `photoAssetId` references and `story-only-v2` provenance. No code path creates these values yet. Apply migrations `0136_cast_tracked_fields`, `0137_turn_pov_character`, `0138_cast_character_photos` and `0139_campaign_character_settings`; they are additive. Rolling deploys are not supported: replace every API, worker and import node together, then verify convergence before any writer release.
+
+Every campaign's sync token changes once on deploy, because the campaign sync projection now includes `characterTracking`, `autoFleshOutNewCharacters` and `autoPhotoNewCharacters`. Open clients see one spurious change and refetch; no action is needed.
+
+| Reader | R0 behaviour | Needed before |
+| --- | --- | --- |
+| API cast list and detail | Reads format v6 tracked fields, `automation` and photos (`current` and `detail` only) | First R1 cast writer |
+| Worker generation authority and discovery | Reads format v6 tracked fields. Nothing outside branch, transfer and the archives reads the turn Point-of-View Character id in R0 | First R1 tracking writer |
+| Campaign Archive export and import | Reads cast format v5 and v6 and campaign payload v4, v5 and v6. Emits campaign payload v6 only when a turn Point-of-View Character id, cast photos or a non-default character setting is present; otherwise the payload stays v5, byte for byte. Refuses those fields under payload v4 or v5 | Importing any archive with v6 cast data, ids, photos or settings |
+| System Archive export and import, including the `system-archive` CLI | Carries the turn id, photos and settings; defers cast import and id remap to the end of import | Same |
+| Branch, transfer and rewind | Copies the turn id, photos and settings | First R1 writer |
+| Campaign character settings | `character_tracking` stays null and both auto flags stay false: no R0 path sets them, only an imported archive can | First R1 settings writer |
+| World `photoAssetId` | Create and standalone imports strip incoming assignments. Draft updates and publication preserve existing bound roster references; deleting a character drops its link, and other photo changes fail with `photo_change_unsupported`. System Archives carry bound roster and selected-character snapshot photos and omit an unbound snapshot photo instead of failing the export | First photo writer |
+| Story-only protocol readers | Accept `story-only-v1` and `story-only-v2` for provenance and historical turns. R0 binaries execute only `story-only-v1`: a `story-only-v2` job goes to `recoverable` with a `prompt_protocol_upgrade_required` diagnostic and cannot be retried | First `story-only-v2` writer (R1a, see [Tracking R1a: Storyteller mode](#tracking-r1a-storyteller-mode)) |
+
+An R0 archive of a campaign that uses none of the new data stays readable by pre-R0 importers. Pre-R0 importers refuse the rest instead of dropping data: a Campaign Archive with campaign payload v6 fails manifest validation as `archive-format-unrecognized`, and a System Archive whose campaign or turn records carry `castPhotos`, `characterSettings` or `povCharacterId` fails the strict record schema. Down migrations 0136-0139 refuse to run when data would be lost; do not delete data to force a downgrade. Importing into R0 an archive that carries v6 cast data, turn Point-of-View Character ids, cast photos or non-default character settings is therefore itself a rollback boundary for that installation. The first R1 writer is a rollback boundary: after it, older binaries are not a safe target, so retain R0-compatible readers or restore a pre-boundary recovery set and account for later writes. Operational records stay excluded from archives. See [Character tracking R0 readers](campaign-cast.md#character-tracking-r0-readers) and [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).
+
+## Character editor redesign reader rollout and rollback
+
+Phase 2 of the character editor redesign adds readers for cast archive format v7, Campaign Archive payload v7, world and cast Point-of-View eligibility, Learned aliases, the campaign matching setting and Non-character rules, identity policy `confident_v3` and the point-of-view generation job input. Apply migration `0142_campaign_character_matching`; it is additive. No code path creates these values yet.
+
+- **Deploy all nodes together.** Rolling deploys are not supported. Replace every API, worker and import node at once and verify no older image remains, so no older reader meets a value it cannot parse.
+- **The sync token changes once for every campaign.** The campaign sync projection now includes the matching setting and Non-character rules. Open clients see one spurious change and refetch; no action is needed.
+- **Roll back by redeploying this binary, never an older one, after any writer ships.** Phases 4, 5, 7a and 8 each ship the first writer of a new shape. After a rollback from one of those binaries to this reader binary, this binary does the following:
+  - It holds discovery jobs frozen with `confident_v3` as `queued`; they run once a binary that writes `confident_v3` is deployed again. Only the Phase 2 to Phase 6 binaries hold them: Phase 7a and later run them.
+  - It parks a generation job as `recoverable` with `prompt_protocol_upgrade_required` when the job's frozen input has Story Memory protocol `story-v20-point-of-view`, base identity `generation-base-v5` or a `context_options.pointOfView` with a non-null `characterId`. A parked job never runs again, on this binary or a newer one: retry refuses its error code `story_memory_policy_worker_incompatible` on every binary. The player must discard it and submit the turn again, and a turn submitted on this binary loses the chosen Point-of-View Character.
+  - It ignores a campaign's stored matching setting, so a campaign set to `strict` gets the installation's identity policy for new discovery jobs.
+
+  Down migration 0142 refuses to run while any campaign uses the new settings; do not delete data to force a downgrade. If you must go further back, restore a recovery set taken before the first writer.
+- **Importing an archive with the new shapes is a rollback boundary.** Importing into this binary an archive that carries cast format v7 data, a non-default matching setting or Non-character rules, or a world `pointOfViewEligible` is itself a rollback boundary for that installation, as it is for the R0 shapes. To roll back after such an import, restore a recovery set taken before the import and account for later writes.
+
+See [Character editor redesign readers](campaign-cast.md#character-editor-redesign-readers).
+
+### Character editor redesign world editor writer rollback boundary
+
+Phase 4 ships the first writer of the world `pointOfViewEligible` field: the Nexus world character editor and the web-next character workspace show **Available as point of view** in Identity and send the key when the author changes the checkbox. The server stores a key a create, draft update or authoring apply request carries, keeps the stored value by roster id when a draft update omits it, and leaves a new entry without the key when none is sent. An unchanged character saves without the key, so existing worlds keep their bytes.
+
+- **Before deploying this release,** replace every API, worker and import node with a binary that has the Phase 2 readers and verify no older image remains. Rolling deploys are not supported.
+- **After the first world is saved with the field, roll back only by redeploying a binary that has the Phase 2 readers, never an older one.** A binary older than Phase 2 still reads and saves world drafts and versions that carry the field, because its world character schema accepts unknown fields, so no read error warns the operator first. Two things break quietly after the rollback. The owner's System Archive export fails: the older world roster schema is strict and has no `pointOfViewEligible`. A campaign created from such a world copies the roster entry, key included, into its character snapshot, whose older System Archive schema is also strict, so that owner's System Archive export fails too. Campaign Archive export does not validate the snapshot against a strict schema and is not affected. To go further back, restore a recovery set taken before the first save and account for later writes.
+- **Exporting and importing** a world or System Archive that carries the field is unchanged from Phase 2; a binary older than Phase 2 refuses to import a System Archive that carries the field, and importing one into a binary that has the Phase 2 readers is itself a rollback boundary for that installation.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-readers).
+
+### Character editor redesign Starting Character writers rollback boundary
+
+Phase 3 Part 3b ships the first writers of retract, restore and detach on the Starting Character, and lets it accept and confirm review items. It adds no migration. The Starting Character can now retract and restore Observations on its situation fields, accept any pending review item, confirm a situation-field item as a State Edit, and detach an Automatic match attachment; State Edit undo was already allowed. Stable-field confirm still returns `cast_protagonist_read_only`.
+
+- **Before deploying this release,** replace every API, worker and import node with a binary that has Part 3a and verify no older image remains. Rolling deploys are not supported.
+- **After the first such write, roll back only by redeploying a binary that has Part 3a, never an older one.** A binary older than Part 3a still reads and projects the stored journal shapes, so no read error warns the operator first, but it cannot export them: the campaign's Campaign Archive export fails, and so does its owner's whole System Archive export. A binary with Part 3a but without Part 3b reads and exports these shapes and refuses the new writes with `cast_protagonist_read_only`. To go further back, restore a recovery set taken before the first write and account for later writes. Do not delete data to force a downgrade.
+- **`cast_protagonist_read_only` retires one release after Part 3b ships.** Its remaining uses then become `cast_starting_character_fixed` or a field-level code. No client reads either code today.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-writers).
+
+### Character editor redesign point-of-view writer rollback boundary
+
+Phase 5 Part 5b ships the first writer of the cast `pointOfViewEligible` value, the `set_point_of_view_eligible` journal command (cast format v7). It adds no migration. `PATCH /api/v1/campaigns/:campaignId/cast/:characterId` accepts `pointOfViewEligible`, and the character page in Nexus and on the Story page shows **Available as point of view** in Identity. Campaign creation now also writes the command into the seed batch of each Starting Cast Character whose world entry is `playable` or `both` (or stores `true`). The Starting Character's value is never stored.
+
+- **Before deploying this release,** replace every API, worker and import node with a binary that has the Phase 2 readers and verify no older image remains. Rolling deploys are not supported.
+- **After the first write, roll back only to a binary that has the Phase 2 readers, never an older one.** A binary older than Phase 2 cannot parse the v7 journal command, so cast projection, generation and export break for every campaign that holds it. A binary with the Phase 2 readers but without this release reads, projects and exports the value, and refuses new PATCH writes of it as an unknown key. To go further back, restore a recovery set taken before the first write and account for later writes. Do not delete data to force a downgrade.
+- **A campaign-creation seed retried across the deploy gets `cast_idempotency_conflict`.** The extra `set_point_of_view_eligible` command changes the request hash of a seed batch for a `playable` or `both` Starting Cast entry. A campaign-creation seed written by an older binary and retried by this one under the same idempotency key is refused with `cast_idempotency_conflict`. The same holds in reverse after a rollback. The seed key is `campaign-seed:{campaignId}:{entryId}` and the seed runs inside the campaign-creation transaction, which makes a new campaign id each time, so only a seed retried across the deploy for the same campaign is affected; a new campaign-creation request is not. Add from world now also writes the command for a `both` entry (or one that stores `true`), but its idempotency hash covers the request, not the batch, so a retry across the deploy returns the original receipt without a conflict, and a character an older binary added stays unchecked.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-point-of-view-writer).
+
+### Character editor redesign matching writer rollback boundary
+
+Phase 7a ships confident matching and turns it on by default. It adds no migration. It is the first writer of identity policy `confident_v3`, the `learn_alias` and `forget_alias` commands (cast format v7), the campaign matching setting and Non-character rules. Deploy it to production together with Phase 7b, which adds the controls for it.
+
+- **Before deploying this release,** replace every API, worker and import node with a binary that has the Phase 2 readers and verify no older image remains. Rolling deploys are not supported.
+- **Automatic matching turns on at upgrade.** `CAST_AUTO_MATCH_ENABLED` now defaults to `true` in the runtime, `compose.yaml` and `deploy/swarm/stack.yaml`. Set it to `false` first to keep it off in environment mode. Local single-user and managed settings differ; see [Automatic character matching](instance-settings.md#automatic-character-matching). No extra provider calls result: matching uses the discovery call that already runs per accepted turn.
+- **After the first write, roll back only to a binary that has the Phase 2 readers, never an older one.** On a Phase 2 to Phase 6 binary:
+  - `confident_v3` discovery jobs stay `queued`, and later automatic jobs in the same campaign wait behind them. They run once Phase 7a is deployed again. Let discovery finish before the rollback to avoid this. This query lists what is left:
+
+    ```sql
+    SELECT id, owner_user_id, campaign_id, status, created_at
+      FROM campaign_cast_discovery_jobs
+     WHERE execution_snapshot->'admission'->>'identityPolicy' = 'confident_v3'
+       AND status IN ('queued', 'running', 'retry_wait')
+     ORDER BY created_at;
+    ```
+  - Matching ignores the campaign setting, Non-character rules and Learned aliases. The stored values stay.
+  - Undo of a confirmed match does not forget the alias it taught, and an undo that would take a character out of the cast fails.
+  - Campaigns with an alias command on the Starting Character cannot be exported, and their archives are refused; see [the archive notes](campaign-cast.md#character-editor-redesign-matching-writer).
+  - A local single-user installation first started on Phase 7a does not start without `CAST_AUTO_MATCH_ENABLED=true`; see [Automatic character matching](instance-settings.md#automatic-character-matching).
+- **Down migration `0142` refuses** with `campaign matching settings in use` while any campaign has a matching setting or a rule. It does not see the journal commands. Do not delete data to force a downgrade; restore a recovery set taken before the first write and account for later writes.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-matching-writer).
+
+### Character editor redesign point-of-view switching rollback boundary
+
+Phase 8a lets a Storyteller turn be led by a Point-of-View Character other than the Starting Character. It adds no migration. It is the first writer of Story Memory protocol `story-v20-point-of-view`, context policies `current-continuity-v10` and `current-continuity-v11`, base identity `generation-base-v5`, and a non-null `context_options.pointOfView.characterId`. It writes them only when a switch is involved, so a campaign that never switches stores the same jobs as before. Deploy it to production together with Phase 8b, which adds the selector.
+
+- **Before deploying this release,** take a recovery set, replace every API, worker and import node with the new binary, and verify no older image remains. Rolling deploys are not supported: an older worker that claims a switched job holds it for good.
+- **Roll back only to a binary that has the Phase 2 readers, never an older one.** Use the last build before this release; it has them. Before the rollback, stop new turns and let running ones finish. This query lists the switched jobs that are left:
+
+    ```sql
+    SELECT id, owner_user_id, campaign_id, status, error_code, created_at
+      FROM generation_jobs
+     WHERE context_options->'pointOfView'->>'characterId' IS NOT NULL
+       AND status IN ('queued', 'replacement_queued', 'assessing', 'generating', 'validating', 'committing', 'recoverable')
+     ORDER BY created_at;
+    ```
+- **A job held by the older binary does not run again on any build,** including this one after you redeploy it. It parks as `recoverable` with `story_memory_policy_worker_incompatible`, and Retry refuses it. It blocks its campaign until the player discards it and sends the turn again.
+- **The older binary cannot switch.** Every new turn there is led by the Starting Character, also in a campaign whose latest turn was led by somebody else. It does not tell the model who "you" was in the earlier turns, so the story can mix the characters up. Ask players not to continue switched campaigns until this release is back.
+- **Recorded turns keep their character.** `turns.pov_character_id` is not changed by the rollback. Do not clear it to force a downgrade.
+- **To go back further than Phase 2,** restore the recovery set taken before the first write and account for later writes.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-point-of-view-switching).
+
+### Character editor redesign Starting Character profile readers
+
+Phase 9a reads the Starting Character's profile through one database view. Nothing changes for players. Apply migration `0145_campaign_starting_profiles_view`. It creates the view `campaign_starting_profiles` and a partial index on `campaign_cast_events`, and changes no data. Creating the index blocks cast writes while it builds.
+
+- **It is not a rollback boundary.** This release writes nothing new. You can go back to the release before it, and that release ignores the view and the index. Leave migration `0145` applied.
+- **Deploy it everywhere before Phase 9b.** Phase 9b writes the profile to the cast journal, and can go back only to this release. An older binary cannot read a journal that holds the new `set_starting_profile` command.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-profile).
+
+## Tracking R1a: Storyteller mode
+
+Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.
+
+- **It is a rollback boundary.** From this release on, new Story Direction jobs freeze `story-only-v2`; `story-only-v1` jobs still execute as frozen. R0-or-later binaries read v2 but do not run it: they park a v2 job as `recoverable` with `generation_checkpoint_incompatible` and a `prompt_protocol_upgrade_required` diagnostic, and the player must discard it and submit the turn again. Drain or discard Story Direction jobs before rolling back. To find the jobs still in flight, list the unfinished `story-only-v2` jobs. The terminal statuses are `completed`, `failed`, `discarded` and `cancelled`; a `recoverable` job is unfinished because it still waits for the player to discard it.
+
+  ```sql
+  SELECT id, owner_user_id, campaign_id, status, created_at
+    FROM generation_jobs
+   WHERE generation_policy->>'protocolVersion' = 'story-only-v2'
+     AND status NOT IN ('completed', 'failed', 'discarded', 'cancelled')
+   ORDER BY created_at;
+  ```
+- **Down migration 0143 refuses while v2 data exists.** It raises `story-only-v2 policies in use` when any job or turn stores v2. Do not delete data to force a downgrade; restore a recovery set taken before the first v2 write if you must go further back.
+- **After a binary rollback the Play Mode lock is gone.** Older binaries allow Game and Storyteller changes again. No data needs repair: stored stats, triggers and trackers were never deleted.
+
+See [Story-only campaign policy](../architecture/story-only-campaign-policy.md).
+
+## Tracking R1 release 2
+
+Release R1b (Starting Character tracking) is the first writer of the Starting Character shapes that R0 added readers for. Apply migration `0144_starting_character_cast_rows`. It backfills a cast state row and a Starting Character cast row for every campaign, and fills every null `turns.pov_character_id`. Rolling deploys are not supported: replace every API and worker node together, and verify no older image remains.
+
+- **It is a rollback boundary.** From this release on, the generation commit writes `turns.pov_character_id`, and the Starting Character holds State Edits on its situation fields and status, plus Profile Edit Proposals for lasting story changes. Roll back only to a binary that has the R0 readers, never an older one.
+- **Down migration `0144` leaves data in place.** It is a no-op, because the R0 readers already accept the backfilled rows and ids. Do not delete data to force a downgrade; restore a recovery set taken before this release if you must go further back.
+- **Cast down migration 0136 still refuses** while the journal holds a Starting Character situation override or a `state.status` command, as in the R0 section above.
+- **An R0 binary cannot apply a Profile Edit Proposal.** It lists a Starting Character proposal and can only dismiss it (confirm is refused with `cast_protagonist_read_only`). It hides a Starting Cast Character proposal from review and cannot dismiss it (`cast_fixed_field_override`). Both stay pending until an R1b binary is deployed again.
+- **Turns accepted by an R0 node after the rollback have a null Point-of-View id.** Readers treat null as the Starting Character, and the next turn accepted by an R1b binary fills every earlier null in that campaign.
+- **Archives need no new version.** The Campaign Archive payload and the cast block stay at version 6 and carry the ids and overrides; they do not carry pending proposals.
+- **R1c (Point-of-View context) writes only the job marker.** With `CAST_EDITING_ENABLED` on, enqueue writes `context_options.pointOfView = { "characterId": null }` for a campaign with a Starting Character cast row. It adds no new identifier: no migration, context policy, prompt protocol or base identity version. A Phase 2 or R0 rollback binary does not park a marked job; it runs it without the `pointOfViewSituation` block, like an unmarked job.
+- **R1d (Character tracking setting) changes the installation defaults.**
+  - **New defaults.** `CAST_EDITING_ENABLED`, `CAST_DISCOVERY_ENABLED`, `CAST_CONTEXT_ENABLED` and `CAST_PRESETS_ENABLED` now default to `true` when unset. `CAST_BACKFILL_ENABLED` stays `false`. The dependency rules are unchanged: an explicit `CAST_DISCOVERY_ENABLED=false` still turns discovery and dependent context off.
+  - **Environment-mode upgrades turn the features on.** An environment-mode installation that never set these variables turns the features on when it upgrades. Its legacy (null) campaigns then start discovery, which makes one provider call per accepted turn. They also get the Point-of-View block, and they get cast context when enrolled in Story Memory. Set the variables to `false` before upgrading to keep them off.
+  - **Compose and Swarm follow the runtime defaults.** `compose.yaml` and `deploy/swarm/stack.yaml` now default the same four variables to `${CAST_...:-true}` (backfill, lifecycle, auto-match and context-without-discovery stay `:-false` in that release; auto-match becomes `:-true` in [Phase 7a](#character-editor-redesign-matching-writer-rollback-boundary)). A Compose or Swarm deployment that does not set them in its environment file therefore turns the features on at upgrade, as above; set them to `false` there first to keep them off.
+  - **Stored settings keep their values.** Managed-settings revisions and local single-user settings keep their stored values; only a fresh local installation seeds the new defaults.
+  - **First `character_tracking` writer.** New campaigns store `track_and_use` unless the request names another value. Down migration `0139` refuses to run while any `character_tracking` value exists, so do not delete data to force a downgrade. New campaigns export as campaign payload v6.
+
+See [Character tracking R1b writers](campaign-cast.md#character-tracking-r1b-writers).

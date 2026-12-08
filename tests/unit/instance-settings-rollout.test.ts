@@ -28,12 +28,12 @@ it("builds a conservative policy from all reviewed role seeds and exports only t
   const policy = createSeedPolicy([seed, seed], runtimePolicy().installationId);
   expect(policy.expectedRoles).toEqual([{ ...seed.role, replicas: 2 }]);
   expect(policy.numericBounds.workerPollIntervalMs).toEqual({ min: seed.snapshot.workerPollIntervalMs, max: seed.snapshot.workerPollIntervalMs });
-  expect(policy.featureGates.castDiscoveryEnabled).toBe(false);
+  expect(policy.featureGates.castDiscoveryEnabled).toBe(true);
   expect(() => createSeedPolicy([{ ...seed, digest: "0".repeat(64) }], policy.installationId)).toThrow();
   const entries = exportCompatibilityEnvironment(seed.snapshot);
   expect(Object.keys(entries)).toHaveLength(43);
   expect(entries.CAST_LIFECYCLE_ENABLED).toBe("false");
-  expect(entries.CAST_AUTO_MATCH_ENABLED).toBe("false");
+  expect(entries.CAST_AUTO_MATCH_ENABLED).toBe("true");
   expect(entries.CAMPAIGN_ARCHIVE_MAX_ENTRIES).toBe(String(seed.snapshot.campaignArchiveLimits.maxEntries));
   expect(JSON.stringify(entries)).not.toMatch(/postgres|secret|credential|password/i);
 });
@@ -125,4 +125,31 @@ it("requires an explicit lifecycle permission on v3 policies and preserves v2 po
   delete policy.featureGates.castLifecycleEnabled;
   expect(deploymentSettingsPolicySchema.parse(policy)).toEqual(policy);
   expect(deploymentSettingsPolicySchema.safeParse({ ...policy, version: 3 }).success).toBe(false);
+});
+
+it.each([1, 2, 3] as const)("permits automatic matching on an implicit local v%s policy without changing its digest", async version => {
+  const { deriveSettingsPolicyForLocalMode } = await import("../../packages/domain/src/instance-settings.js");
+  const policy = { ...runtimePolicy(), version };
+  policy.featureGates.castAutoMatchEnabled = false;
+  const digest = settingsDigest(policy);
+  expect(deriveSettingsPolicyForLocalMode(policy, true).featureGates.castAutoMatchEnabled).toBe(true);
+  expect(deriveSettingsPolicyForLocalMode(policy, false).featureGates.castAutoMatchEnabled).toBe(false);
+  expect(settingsDigest(policy)).toBe(digest);
+});
+
+it.each(["local-single-user", "protected"] as const)("keeps automatic matching under the mounted policy and environment in %s mode", accessMode => {
+  const config = { ...bootstrap(), instanceSettingsAccessMode: accessMode, instanceSettingsPolicyFile: "managed-policy.json" };
+  const resolve = (gate: boolean, stored: boolean, environment: boolean) => {
+    const policy = runtimePolicy();
+    policy.featureGates.castAutoMatchEnabled = gate;
+    const active = { ...exportSettingsSeed(config).snapshot, castAutoMatchEnabled: stored };
+    return resolveRuntimeSettingsState({ mode: "database", active, activeRevision: "1", requested: active, requestedRevision: "1",
+      policyDigest: settingsDigest(policy), installationId: policy.installationId, schemaVersion: 1, activationEpoch: "1" },
+    { ...config, castAutoMatchEnabled: environment }, policy).config.castAutoMatchEnabled;
+  };
+  expect(resolve(false, false, true)).toBe(false);
+  expect(resolve(false, true, true)).toBe(false);
+  expect(resolve(true, false, true)).toBe(false);
+  expect(resolve(true, true, true)).toBe(true);
+  expect(() => resolve(true, true, false)).toThrow("settings_deployment_divergence");
 });

@@ -11,6 +11,7 @@ import {
 } from "../../packages/contracts/src/index.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const webNextOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
@@ -493,7 +494,7 @@ async function openNewWorld(page: Page, title: string, capture?: JourneyScreensh
   await expect(page.locator("#worldTitle")).toHaveValue(title);
   if (capture) await capture("world-basics");
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   await page.locator("#characterName").fill("Mira Vale");
   await page.locator("#characterRole").fill("A patient guide");
   await expect(page.locator("#characterName")).toHaveValue("Mira Vale");
@@ -586,7 +587,7 @@ test("whole_journey_no_lost_draft: new world, character, publish, campaign, relo
   const api = await installJourneyApi(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   const captureJourneyState: JourneyScreenshot = async name => {
-    await page.screenshot({ path: testInfo.outputPath(`whole-${name}.png`), fullPage: true });
+    await captureEvidence(page, { path: testInfo.outputPath(`whole-${name}.png`), fullPage: true });
   };
   await createAndPublishJourneyWorld(page, "T35 Journey World", captureJourneyState);
   const campaignId = await startJourneyCampaign(page, api, "T35 First Campaign", captureJourneyState);
@@ -597,14 +598,14 @@ test("whole_journey_no_lost_draft: new world, character, publish, campaign, relo
   expect(acceptedTurns.map(turn => Number(turn.turnNumber))).toEqual([1, 2, 3]);
   const latestTurnId = String(acceptedTurns[2]?.id ?? "");
   expect(latestTurnId).not.toBe("");
-  await page.screenshot({ path: testInfo.outputPath("whole-accepted-reader.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("whole-accepted-reader.png"), fullPage: true });
   await page.locator("#freeAction").fill("Keep this next action for after the history check.");
   await expect(page.locator("#autosaveStatus")).toHaveText("Draft saved");
   await page.reload();
   await expect(page.locator("#freeAction")).toHaveValue("Keep this next action for after the history check.");
   await expect(page.locator("#scene-3 .scene-narration")).toContainText("Synthetic accepted scene 3.");
   await expect(page.locator("#readerTurnCount")).toHaveText("Turn 3 of 3");
-  await page.screenshot({ path: testInfo.outputPath("whole-reloaded-unsent-draft.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("whole-reloaded-unsent-draft.png"), fullPage: true });
 
   await page.locator("[data-story-reader-toolbar]").getByRole("button", { name: "History" }).click();
   const firstTurn = page.locator('#turnHistoryModalList .history-card[data-turn-number="1"]');
@@ -615,7 +616,7 @@ test("whole_journey_no_lost_draft: new world, character, publish, campaign, relo
   await page.locator("#btnTurnHistoryJump").click();
   await expect(page.locator("#readerTurnCount")).toHaveText("Turn 1 of 3");
   await expect(page.locator("#freeAction")).toHaveValue("Keep this next action for after the history check.");
-  await page.screenshot({ path: testInfo.outputPath("whole-history-older.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("whole-history-older.png"), fullPage: true });
   await page.locator("[data-story-reader-toolbar]").getByRole("button", { name: "History" }).click();
   await page.locator("#btnTurnHistoryJumpLatest").click();
   await expect(page.locator("#readerTurnCount")).toHaveText("Turn 3 of 3");
@@ -623,7 +624,7 @@ test("whole_journey_no_lost_draft: new world, character, publish, campaign, relo
   await expect(page.locator("#freeAction")).toHaveValue("Keep this next action for after the history check.");
   await expect.poll(() => readSavedReaderPosition(page, String((api.fixture.session.user as Record<string, unknown>).id), campaignId))
     .toEqual({ turnId: latestTurnId, turnNumber: 3 });
-  await page.screenshot({ path: testInfo.outputPath("whole-latest-resume.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("whole-latest-resume.png"), fullPage: true });
   expect(api.generationCreates).toHaveLength(3);
   expect(api.campaign(campaignId)?.worldVersionId).toBe(versionOneId);
 });
@@ -653,7 +654,7 @@ test("existing_campaign_version_unchanged: publishing edits creates a new pin wi
   expect(api.campaignCreates[1]?.body.worldVersionId).toBe(versionTwoId);
   expect(api.campaign(newCampaignId ?? "")?.worldVersionId).toBe(versionTwoId);
   expect(api.campaign(oldCampaignId ?? "")?.worldVersionNumber).toBe(1);
-  await page.screenshot({ path: testInfo.outputPath("published-v2-existing-campaign-pins.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("published-v2-existing-campaign-pins.png"), fullPage: true });
 
   if (!oldCampaignId) throw new Error("The first synthetic campaign was not created.");
   await page.goto(`${legacyOrigin}/story/${oldCampaignId}`);
@@ -671,7 +672,7 @@ test("existing_campaign_version_unchanged: publishing edits creates a new pin wi
   await expect(page.locator("#storySetupMenu")).toBeVisible();
   await page.locator("#btnOpenWorldSetup").click();
   await expect(page.locator("#setupWorldVersion")).toHaveText("T35 Versioned World v1");
-  await page.screenshot({ path: testInfo.outputPath("existing-campaign-v1-setup.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("existing-campaign-v1-setup.png"), fullPage: true });
 });
 
 test("duplicate_create_and_generation_guard: a held submit produces one campaign and one generation", async ({ page }) => {
@@ -749,7 +750,7 @@ test("cross_campaign_public_scenes_and_private_state_stay_scoped: public scenes 
   await expect(page.locator("body")).not.toContainText("Draft belonging only to campaign A.");
   await expect.poll(() => api.privateStateReads.includes(secondCampaignId)).toBe(true);
   expect(api.privateStateCanaryResponses).toContainEqual({ campaignId: secondCampaignId, scratchpad: privateCanary });
-  await page.screenshot({ path: testInfo.outputPath("campaign-b-public-scene-private-hidden.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("campaign-b-public-scene-private-hidden.png"), fullPage: true });
 
   await page.goto(`${legacyOrigin}/story/${firstCampaignId}`);
   await expect(page.locator("#freeAction")).toHaveValue("Draft belonging only to campaign A.");
@@ -848,7 +849,7 @@ test("advanced_experience_edit_and_save: mechanics edits persist in a saved draf
   const reopenedStat = page.locator("#characterStats .character-edit-row").last();
   await expect(reopenedStat.locator('[data-character-field="name"]')).toHaveValue("Resolve");
   await expect(reopenedStat.locator('[data-character-field="value"]')).toHaveValue("17");
-  await page.screenshot({ path: testInfo.outputPath("advanced-mechanics-saved-and-reopened.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("advanced-mechanics-saved-and-reopened.png"), fullPage: true });
 });
 
 test("explicit_reader_window_bounds: startup and older-scene paging stay bounded for 0, 1, 50, 317 and 2000 turns", async ({ browser }) => {

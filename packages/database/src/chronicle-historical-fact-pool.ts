@@ -1,3 +1,4 @@
+import { weightedLexicalScoreCtes } from "./chronicle-lexical-score.js";
 import { normalizeEntityTerm, type EntityReference } from "../../domain/src/entity-references.js";
 
 /** Only scoped, unambiguous aliases may boost an unlinked fact. No identity is inferred or persisted. */
@@ -18,21 +19,21 @@ export function historicalFactAliasPatterns(catalog: readonly EntityReference[],
 
 /** Parameters: owner, campaign, world, cutoff, pool size, bounded queries, entity IDs, alias patterns, explicit source turn, excluded fact IDs. */
 export const HISTORICAL_FACT_POOL_SQL = `WITH
-  query_terms AS MATERIALIZED (
-    SELECT DISTINCT unnest(tsvector_to_array(to_tsvector('english', fragment))) AS term
-      FROM unnest($6::text[]) fragment
-  ), query AS MATERIALIZED (
-    SELECT to_tsquery('english', COALESCE(string_agg(quote_literal(term), ' | ' ORDER BY term), '')) AS value FROM query_terms
-  ), eligible AS MATERIALIZED (
-    SELECT fact.id, source_turn_number, source_fact_index,
-      ts_rank_cd(to_tsvector('english', content), query.value) AS lexical_score,
+  facts AS MATERIALIZED (
+    SELECT fact.id, source_turn_number, source_fact_index, to_tsvector('english', content) AS document,
       (entity_ids && $7::text[] OR (cardinality(entity_ids)=0 AND EXISTS (
         SELECT 1 FROM unnest($8::text[]) pattern WHERE lower(normalize(content, NFKC)) ~ pattern
       ))) AS entity_match
-    FROM campaign_canonical_facts fact CROSS JOIN query
+    FROM campaign_canonical_facts fact
     WHERE owner_user_id=$1 AND campaign_id=$2 AND world_version_id=$3
       AND valid_from_turn <= $4 AND (valid_until_turn IS NULL OR valid_until_turn > $4)
       AND NOT (fact.id::text = ANY($10::text[]))
+  ), ${weightedLexicalScoreCtes({ source: "facts",
+    fragments: "SELECT ordinality AS fragment_ordinal,value AS fragment FROM unnest($6::text[]) WITH ORDINALITY bounded(value,ordinality)" })},
+  eligible AS MATERIALIZED (
+    SELECT facts.id, source_turn_number, source_fact_index, entity_match,
+      COALESCE(lexical_best.score, 0::real) AS lexical_score
+    FROM facts LEFT JOIN lexical_best ON lexical_best.id=facts.id
   ), lexical_lane AS (
     SELECT id, row_number() OVER (ORDER BY lexical_score DESC, source_turn_number DESC, source_fact_index, id) AS lane_rank
     FROM eligible WHERE lexical_score>0

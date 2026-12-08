@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { castBoundarySchema, castWriteBase } from "./campaign-cast.js";
-import { castDiscoveryCandidateSchema, castDiscoverySourceSchema } from "./campaign-cast-discovery.js";
+import { castPersistedCandidateSchema, castDiscoverySourceSchema } from "./campaign-cast-discovery.js";
 
 const ordinal = z.number().int().nonnegative();
 const index = ordinal.max(19);
@@ -16,8 +16,8 @@ export const reviewDecisionResultSchema = z.object({ decisionId: z.uuid(), candi
 export const dismissedReviewQuerySchema = z.object({ cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(50).default(20) }).strict();
 export const dismissedReviewItemSchema = z.object({ decisionId: z.uuid(), candidateId: z.uuid(),
   source: castDiscoverySourceSchema, target: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("identity"), proposal: castDiscoveryCandidateSchema }).strict(),
-    z.object({ kind: z.literal("detail"), observationIndex: index, observation: castDiscoveryCandidateSchema.shape.observations.element }).strict()
+    z.object({ kind: z.literal("identity"), proposal: castPersistedCandidateSchema }).strict(),
+    z.object({ kind: z.literal("detail"), observationIndex: index, observation: castPersistedCandidateSchema.shape.observations.element }).strict()
   ]), canRestore: z.boolean() }).strict();
 export const dismissedReviewPageSchema = z.object({ reviewRevision: ordinal, revision: ordinal, boundary: castBoundarySchema,
   decisions: z.array(dismissedReviewItemSchema).max(50), nextCursor: z.uuid().nullable() }).strict();

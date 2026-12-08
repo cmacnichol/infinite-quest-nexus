@@ -283,8 +283,8 @@ they are available and fit. Incremental diversity scoring avoids repeatedly
 comparing the same vector pairs as these pools grow.
 
 In cutoff-aware chunk retrieval, valid historical facts participate in lexical,
-entity, recency, importance, kind, and temporal rank fusion before diversity
-selection. They are no longer assigned a rank below every narrative candidate.
+entity, and recency rank fusion before diversity selection. Temporal rank also
+applies when the player names an accepted turn. They are no longer assigned a rank below every narrative candidate.
 Only actual chunk IDs enter vector queries; historical fact candidates use the
 scoped canonical projection and do not invent semantic embeddings. A smaller
 prompt may prioritize recent history while larger budgets admit more optional

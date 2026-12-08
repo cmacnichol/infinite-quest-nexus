@@ -6,6 +6,7 @@ import {
   parseEditableWorldDraft,
   type EditableWorldDraft
 } from "./world-editor-model.js";
+import type { CharacterMethod } from "./character-workspace-model.js";
 import { sanitizeCharacterWorkspaceValue } from "./character-workspace-sanitizer.js";
 
 export type CharacterWorkspaceOrigin = "world-creation" | "world-editor";
@@ -28,8 +29,14 @@ export interface CharacterWorkspaceSession {
   worldContext: EditableWorldDraft;
   rosterSummaries: readonly CharacterSummary[];
   candidate: PlayableCharacter | null;
+  /** Placement a new character starts with, from the world roster list whose Add was used. */
+  preset?: CharacterWorkspacePreset;
+  /** Creation method to preselect on the method stage. */
+  method?: CharacterMethod;
   expiresAt: number;
 }
+
+export type CharacterWorkspacePreset = Pick<PlayableCharacter, "campaignUse" | "startingCastDefault">;
 
 export type CharacterWorkspaceResult =
   | { status: "accepted"; candidate: PlayableCharacter }
@@ -106,6 +113,8 @@ const SESSION_FIELDS = new Set([
   "worldContext",
   "rosterSummaries",
   "candidate",
+  "preset",
+  "method",
   "expiresAt"
 ]);
 
@@ -198,6 +207,9 @@ function parseSession(value: unknown, expectedKey: string, now: number): Charact
       (value.candidate !== null && candidate === null)) {
     return null;
   }
+  const preset = parsePreset(value.preset);
+  if (value.preset !== undefined && preset === null) return null;
+  if (value.method !== undefined && value.method !== "manual" && value.method !== "ai") return null;
   return {
     version: 1,
     key: value.key,
@@ -210,8 +222,19 @@ function parseSession(value: unknown, expectedKey: string, now: number): Charact
     worldContext,
     rosterSummaries: summaries as CharacterSummary[],
     candidate,
+    ...(preset ? { preset } : {}),
+    ...(value.method ? { method: value.method } : {}),
     expiresAt: value.expiresAt
   };
+}
+
+function parsePreset(value: unknown): CharacterWorkspacePreset | null {
+  if (!isRecord(value)) return null;
+  const use = playableCharacterSchema.shape.campaignUse.safeParse(value.campaignUse);
+  const starts = playableCharacterSchema.shape.startingCastDefault.safeParse(value.startingCastDefault);
+  return use.success && starts.success && value.campaignUse !== undefined && value.startingCastDefault !== undefined
+    ? { campaignUse: use.data, startingCastDefault: starts.data }
+    : null;
 }
 
 function parseResult(value: unknown): CharacterWorkspaceResult | null {

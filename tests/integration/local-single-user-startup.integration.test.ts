@@ -14,7 +14,7 @@ it("initializes once and preserves a pending revision and stable policy on resta
   const [policy] = await Promise.all([initializeLocalSingleUserSettings(pool, config), initializeLocalSingleUserSettings(pool, config)]);
   const repo = createInstanceSettingsRepository(pool);
   const first = await repo.read();
-  expect(first).toMatchObject({ mode: "database", activeRevision: "1", requestedRevision: "1", activationEpoch: "1" });
+  expect(first).toMatchObject({ mode: "database", activeRevision: "1", requestedRevision: "1", activationEpoch: "1", active: { castAutoMatchEnabled: true } });
   const actor = { userId: await initialOwnerId(pool), localSingleUser: true as const };
   await repo.propose({ expectedRequestedRevision: "1", snapshot: { ...first.requested!, logLevel: "debug" }, policyDigest: settingsDigest(policy), actor, reason: "test" });
   expect(await initializeLocalSingleUserSettings(pool, config)).toEqual(policy);

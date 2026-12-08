@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { originalProviderSchemaVersion } from "./provider-output-schema.js";
 
 /** Frozen pre-Story-Memory identity retained for captured jobs and overrides. */
 export const LEGACY_STORY_PROMPT_PROTOCOL_VERSION = "story-v13-current-state-corrections";
@@ -26,7 +27,7 @@ export const STORY_OUTPUT_ENCODING_CONTRACT_V3 = [
 
 /** Returns the v3 encoding contract only when the job's frozen story schema is story-native-v3; otherwise "" so v2 prompts stay byte-identical. */
 export function storyOutputEncodingContract(storySchemaVersion: string | null | undefined): string {
-  return storySchemaVersion === STORY_PARAGRAPH_WIRE_SCHEMA_VERSION ? STORY_OUTPUT_ENCODING_CONTRACT_V3 : "";
+  return storySchemaVersion && originalProviderSchemaVersion(storySchemaVersion) === STORY_PARAGRAPH_WIRE_SCHEMA_VERSION ? STORY_OUTPUT_ENCODING_CONTRACT_V3 : "";
 }
 
 /** Appends the encoding contract last, after every other composed instruction; a no-op when contract is "". */
@@ -54,9 +55,22 @@ export const HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuit
 export const CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION = "story-v19-state-edit-precedence";
 export const CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v8";
 export const HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v9";
+/** Written only when a switch of the Point-of-View Character is involved. */
+export const POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION = "story-v20-point-of-view";
+export const POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v10";
+export const HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v11";
 export const CAST_STORY_AUTHORITY_CONTRACT = "Campaign cast authority: use only the selected cast records and supplied evidence. User field overrides govern current portrayal from their effective turn, including intentional empty values. Older conflicting facts remain dated historical evidence; do not restore them as current attributes or treat compliance with a correction as a contradiction. Immutable world rules still apply; unresolved conflicts require uncertainty. Cast coverage is bounded: when tracking is incomplete, use accepted recent history for intervening events, and never infer that an omitted character or field is absent. Aliases identify the supplied stable character only when unambiguous. Prose relationship guidance is not a structured relationship record.";
 export const CAST_V2_STORY_AUTHORITY_CONTRACT = `${CAST_STORY_AUTHORITY_CONTRACT} Authored fields and deliberate campaign edits guide portrayal. Observations are lower-authority dated evidence. When discovery is off, use last-known observations with accepted history; during a tracking gap, an authored goal takes precedence over an older observed goal unless a user override applies. An authored appearance summary and an observed appearance are distinct.`;
 export const CAST_V3_STORY_AUTHORITY_CONTRACT = CAST_V2_STORY_AUTHORITY_CONTRACT.replace("User field overrides govern current portrayal from their effective turn, including intentional empty values.", "User corrections govern current portrayal from their effective turn, including intentional empty values; user state edits govern until later story evidence.").replace("Observations are lower-authority dated evidence.", "Older conflicting observations are lower-authority dated evidence.");
+export const POINT_OF_VIEW_STORY_CONTRACT = [
+  "The Point-of-View Character is the person in `selectedCharacterAuthority`. Second person (\"you\") addresses only them. Write every other character in the third person, including the character the campaign started with.",
+  "`pointOfViewHistory` lists who led which turns. When it is present, \"you\" in a turn's narration, and \"I\", \"me\" or \"my\" in that turn's player direction, mean the character who led that turn. Words inside quoted dialogue belong to the speaker.",
+  "The turn number is `turnNumber` in recent turns, facts and the ledger, and `ordinal` in `chronicle` records. `currentScene` and `currentContinuity` have no turn number: in them, \"you\" means `latestTurnCharacter`. The exception is `canonicalFacts` inside `currentContinuity`: a \"you\" there may be any earlier leader, so do not assume who it is.",
+  "Never carry one character's memories, knowledge, injuries or possessions over to another.",
+  "Write `continuity_summary`, `canonical_facts`, `open_threads` and `scratchpad` with character names, never \"you\".",
+  "When a line says the point of view changes, move the scene to that character, starting from their last known situation, and do not explain the change."
+].join(" ");
+export const POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT = `${CAST_V3_STORY_AUTHORITY_CONTRACT}\n${POINT_OF_VIEW_STORY_CONTRACT}`;
 export const MAX_CONTINUITY_OPEN_THREADS = 500;
 
 /**
@@ -195,7 +209,8 @@ const diagnosticActionByCode = {
   context_ready: "adjust_context",
   source_validation_failed: "repair_authority",
   continuity_review_conflict: "discard_and_reenqueue",
-  continuity_review_unavailable: "discard_and_reenqueue"
+  continuity_review_unavailable: "discard_and_reenqueue",
+  pov_character_unavailable: "discard_and_reenqueue"
 } as const;
 
 const safeDiagnosticReasonCodeSchema = z.enum([
@@ -375,8 +390,32 @@ export function castV3StoryMemoryPromptCompatibilityIdentity(): string {
   return `${CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION}|${STORY_PROMPT_SCHEMA_VERSION}|${CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION}`;
 }
 
-export function castStoryMemoryProtocolVersion(promptProtocol: string): "v1" | "v2" | "v3" {
+export function pointOfViewStoryMemoryPromptCompatibilityIdentity(): string {
+  return `${POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION}|${STORY_PROMPT_SCHEMA_VERSION}|${POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION}`;
+}
+
+export type CastStoryMemoryProtocolVersion = "v1" | "v2" | "v3" | "v4";
+export function castStoryMemoryProtocolVersion(promptProtocol: string): CastStoryMemoryProtocolVersion {
+  if (isPointOfViewStoryProtocol(promptProtocol)) return "v4";
   return promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION ? "v3" : promptProtocol === CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION ? "v1" : "v2";
+}
+
+/** The story is written for a chosen Point-of-View Character (v20). */
+export function isPointOfViewStoryProtocol(promptProtocol: string | undefined): boolean {
+  return promptProtocol === POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION;
+}
+
+/** The context is built around a chosen Point-of-View Character (v10, v11). */
+export function isPointOfViewContextProtocol(contextProtocol: string | undefined): boolean {
+  return contextProtocol === POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION
+    || contextProtocol === HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION;
+}
+
+/** A user's State Edit yields to later story evidence (v8 and newer). Earlier protocols keep it locked. */
+export function usesYieldingStateEdits(contextProtocol: string | undefined): boolean {
+  return contextProtocol === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION
+    || contextProtocol === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION
+    || isPointOfViewContextProtocol(contextProtocol);
 }
 
 export function previousStoryMemoryPromptCompatibilityIdentity(): string {
@@ -384,6 +423,7 @@ export function previousStoryMemoryPromptCompatibilityIdentity(): string {
 }
 
 export function storyMemoryMandatoryContract(promptProtocol: string = STORY_MEMORY_PROMPT_PROTOCOL_VERSION): string {
+  if (isPointOfViewStoryProtocol(promptProtocol)) return `${STORY_MEMORY_MANDATORY_CONTRACT}\n${POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT}`;
   if (promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) return `${STORY_MEMORY_MANDATORY_CONTRACT}\n${CAST_V3_STORY_AUTHORITY_CONTRACT}`;
   if (promptProtocol === CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) return `${STORY_MEMORY_MANDATORY_CONTRACT}\n${CAST_V2_STORY_AUTHORITY_CONTRACT}`;
   if (promptProtocol === CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) return `${STORY_MEMORY_MANDATORY_CONTRACT}\n${CAST_STORY_AUTHORITY_CONTRACT}`;

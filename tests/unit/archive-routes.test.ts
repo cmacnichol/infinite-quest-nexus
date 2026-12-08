@@ -10,6 +10,7 @@ import { ZipArchive } from "archiver";
 import { describe, expect, it, vi } from "vitest";
 import { bindExportArtifactCleanup, commitPortableCampaignArchive, createLegacyArchiveAssetSource, openPortableCampaignExport, registerArchiveRoutes } from "../../services/api/src/archive-routes.js";
 import { ArchiveError } from "../../services/api/src/archive-io.js";
+import { CampaignArchiveVersionUnsupportedError } from "../../services/runtime/src/portable-import-export-composition.js";
 
 const TEST_ARCHIVE_LIMITS = Object.freeze({
   maxCompressedBytes: 1024,
@@ -111,6 +112,59 @@ describe("campaign archive route helpers", () => {
     }
   });
 
+  it.each([
+    [new Error("archive_format_invalid"), "archive-format-unrecognized", {}],
+    [new CampaignArchiveVersionUnsupportedError("cast_photos_version_unsupported"), "archive-version-unsupported", { diagnostic: "cast_photos_version_unsupported" }],
+    [new Error("campaign_archive_character_tracking_version_invalid"), "archive-format-unrecognized", { diagnostic: "campaign_archive_character_tracking_version_invalid" }],
+  ])("maps a commit-time archive failure %s to a 400 %s", async (failure, publicCode, details) => {
+    const app = Fastify();
+    await app.register(fastifyMultipart);
+    app.setErrorHandler((error, _request, reply) => {
+      if (error instanceof ArchiveError) return reply.code(error.statusCode).send({ error: error.code, message: error.message, details: error.details ?? {} });
+      throw error;
+    });
+    await app.register(registerArchiveRoutes, {
+      pool: {} as never, config: { security: { apiImportBodyLimitBytes: 1024 } } as never,
+      assetStore: {} as never, memory: {} as never,
+      portable: { commit: async () => { throw failure; } } as never,
+      resolveOwner: async () => ({ ownerUserId: "44444444-4444-4444-8444-444444444444" }),
+    });
+    try {
+      const response = await app.inject({ method: "POST", url: "/api/v1/imports/campaign-archive", payload: { previewToken: "a".repeat(43), destination: { kind: "embedded" } } });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: publicCode, details });
+    } finally { await app.close(); }
+  });
+  it("maps an unsupported extension version on preview to an explicit 400 that names the code", async () => {
+    const archiveRoot = await mkdtemp(join(tmpdir(), "iqn-campaign-preview-version-"));
+    const app = Fastify();
+    await app.register(fastifyMultipart);
+    app.setErrorHandler((error, _request, reply) => {
+      if (error instanceof ArchiveError) return reply.code(error.statusCode).send({ error: error.code, message: error.message, details: error.details ?? {} });
+      throw error;
+    });
+    try {
+      await app.register(registerArchiveRoutes, {
+        pool: { query: vi.fn() } as never,
+        config: { archiveStorageRoot: archiveRoot, security: { apiImportBodyLimitBytes: 1024 }, campaignArchiveLimits: TEST_ARCHIVE_LIMITS } as never,
+        assetStore: {} as never, memory: {} as never,
+        portable: {
+          stageInput: async (input: { source: AsyncIterable<Uint8Array> }) => { for await (const _chunk of input.source) { /* consume */ } return { stagedInput: "staged" }; },
+          previewCampaignZip: async () => { throw new CampaignArchiveVersionUnsupportedError("cast_archive_version_unsupported"); },
+        } as never,
+        resolveOwner: async () => ({ ownerUserId: "44444444-4444-4444-8444-444444444444" }),
+      } as never);
+      const boundary = "campaign-preview-version-boundary";
+      const response = await app.inject({ method: "POST", url: "/api/v1/imports/campaign-archive/preview",
+        headers: { "content-type": `multipart/form-data; boundary=${boundary}` }, payload: campaignArchiveMultipart(boundary, await validZipBytes()) });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: "archive-version-unsupported", details: { diagnostic: "cast_archive_version_unsupported" } });
+      expect(response.json().message).toContain("cast_archive_version_unsupported");
+    } finally {
+      await app.close();
+      await rm(archiveRoot, { recursive: true, force: true });
+    }
+  });
   it("stages a multipart Campaign Archive preview into durable portable authority", async () => {
     const archiveRoot = await mkdtemp(join(tmpdir(), "iqn-campaign-preview-"));
     const app = Fastify();

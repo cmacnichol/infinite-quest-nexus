@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const evidence = "test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T09";
 const fix1Evidence = "test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T09-fix1";
@@ -95,7 +96,7 @@ test("next_advances_from_an_older_history_turn", async ({ page }) => {
     await expect(toolbar.locator("[data-reader-turn-count]")).toHaveText(`Turn ${turnNumber} of 100`);
     await expect(page.locator(`#scene-${turnNumber}`)).toBeVisible();
   }
-  await page.screenshot({ path: "test-results/legacy-next-history-turn.png", fullPage: false });
+  await captureEvidence(page, { path: "test-results/legacy-next-history-turn.png", fullPage: false });
   await toolbar.getByRole("button", { name: "Jump to latest" }).click();
   await expect(toolbar.locator("[data-reader-turn-count]")).toHaveText("Turn 100 of 100");
   expect(api.writes.filter(write => write.method === "POST")).toEqual([]);
@@ -229,7 +230,7 @@ test("keyboard_focus_not_obscured_at_desktop_and_200_percent_zoom", async ({ pag
   for (const name of ["Previous turn", "Next turn", "History", "Jump to latest"]) {
     await expect(toolbar.getByRole("button", { name })).toBeVisible();
   }
-  await page.screenshot({ path: `${evidence}/reader-200-percent-640x400.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidence}/reader-200-percent-640x400.png`, fullPage: false });
 });
 
 test("long_scene_reader_toolbar_stays_available_without_scrolling_to_composer", async ({ page }) => {
@@ -250,7 +251,7 @@ test("long_scene_reader_toolbar_stays_available_without_scrolling_to_composer", 
   const toolbarBounds = await toolbar.boundingBox();
   const headerBounds = await page.locator(".universal-nav").boundingBox();
   expect(toolbarBounds?.y).toBeGreaterThanOrEqual((headerBounds?.height ?? 0) - 1);
-  await page.screenshot({ path: `${evidence}/long-scene-reader-1280x800.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidence}/long-scene-reader-1280x800.png`, fullPage: false });
 });
 
 test("settled_navigation_keeps_each_long_scene_anchor_below_both_sticky_layers", async ({ page }) => {
@@ -284,7 +285,7 @@ test("settled_navigation_keeps_each_long_scene_anchor_below_both_sticky_layers",
     await toolbar.getByRole("button", { name: "Jump to latest" }).click();
     await expect(toolbar.locator("[data-reader-turn-count]")).toHaveText("Turn 6 of 6");
     await expectSelectedSceneBelowReaderToolbar(page, 6);
-    await page.screenshot({ path: `${fix1Evidence}/long-scene-anchor-${fix1EvidenceRun}-${viewport.width}x${viewport.height}.png`, fullPage: false });
+    await captureEvidence(page, { path: `${fix1Evidence}/long-scene-anchor-${fix1EvidenceRun}-${viewport.width}x${viewport.height}.png`, fullPage: false });
 
     // Native paging must not skip text hidden underneath the sticky bars.
     const start = await page.evaluate(() => ({

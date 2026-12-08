@@ -103,6 +103,15 @@ describe("sheet writes", () => {
     expect(sheetFieldLimit({ kind: "cast", detail: detail() }, "story.role").maxLength).toBe(2000);
     expect(sheetFieldLimit({ kind: "cast", detail: detail() }, "story.goals").maxLength).toBe(20000);
   });
+  it("caps the Starting Character's goals State Edit at what the Point-of-View block sends", () => {
+    const starting = detail(); starting.character.origin = { kind: "protagonist", selectedCharacterId: null };
+    const profile = { name: "Mira", profile: characterProfileSchema.parse({ story: { goals: "Stay" } }), revision: 2 };
+    // The main sheet routes goals to the Starting Character's cast row, so the cast cap applies.
+    expect(sheetFieldLimit({ kind: "main", profile, detail: starting }, "story.goals").maxLength).toBe(600);
+    expect(sheetFieldLimit({ kind: "cast", detail: starting }, "story.goals").maxLength).toBe(600);
+    // Without a cast row the goals edit stays a profile edit with the profile limit.
+    expect(sheetFieldLimit({ kind: "main", profile, detail: null }, "story.goals").maxLength).toBe(20000);
+  });
   it("clears a current-state edit saved empty instead of sending an empty override", () => {
     const request = sheetRequest({ kind: "cast", detail: detail() }, { kind: "field", path: "state.location", value: "" }, "k");
     expect(request.body).toMatchObject({ clearOverrides: ["state.location"] }); expect(request.body).not.toHaveProperty("setOverrides");

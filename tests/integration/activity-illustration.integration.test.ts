@@ -9,7 +9,7 @@ import { apiProviderGraph, createProvider } from "../helpers/provider-applicatio
 import { getIllustrationConfig, insertImageJob, retryImageJob, runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import { createPostgresActivityMaintenanceRepository } from "../../packages/database/src/activity-maintenance-repository.js";
 import { createPostgresIllustrationAssetPublicationRepository, type PrivateIllustrationAttachedPublication } from "../../packages/database/src/illustration-asset-publication-repository.js";
-import { createProvisionalSet, createProvisionalSegment, loadConfig, runIllustrationPromptJob } from "../../services/runtime/src/illustration-segment-job-adapter.js";
+import { createProvisionalSet, createProvisionalSegment, loadConfig, regenerateSegmentIllustration, removeSegmentIllustrationVariant, runIllustrationPromptJob } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { runIllustrationResolutionJob } from "../../services/runtime/src/illustration-resolution-job-adapter.js";
 import { illustrationConfigSchema } from "../../packages/contracts/src/generation.js";
 import { setIllustrationConfig } from "../../services/runtime/src/illustration-image-job-adapter.js";
@@ -212,6 +212,54 @@ integration("Persistent illustration activity producers", () => {
     await runImageJob(pool,"activity-image",60,ports,{} as PrivateIllustrationAssetPublicationCoordinator);
     expect((await events(job.id)).map(row=>row.snapshot.kind)).toEqual(["image.queued","image.generating","image.provider_pending","image.retry_queued"]);
     expect((await pool.query("SELECT attempts,activity_revision::text FROM image_jobs WHERE id=$1",[job.id])).rows[0]).toEqual({attempts:1,activity_revision:"4"});
+  });
+  it("polls the submitted provider job instead of paying for it twice, and starts a new request only after it fails", async () => {
+    const { job } = await setup();
+    await pool.query("UPDATE image_jobs SET max_attempts=3, image_count=2 WHERE id=$1", [job.id]);
+    const requests: unknown[] = [];
+    const pending = { status: "pending", remoteJobId: "remote-1", progress: 40, queuePosition: 2, etaSeconds: 10, pollAfterMs: 1000, generationTimeoutMs: 60000, metadata: {} };
+    const ports = { imageProvider: { executeImage: async ({ idempotencyKey, remoteJobId, imageCount }: { idempotencyKey: string; remoteJobId: string | null; imageCount: number }) => {
+      requests.push({ idempotencyKey, remoteJobId, imageCount });
+      if (requests.length === 3) throw Object.assign(new Error("remote failure"), { code: "remote_failed", remoteTerminal: true });
+      return requests.length > 3 ? { ...pending, remoteJobId: "remote-2" } : pending;
+    } } } as unknown as IllustrationWorkerPorts;
+    const run = async () => {
+      await pool.query("UPDATE image_jobs SET next_poll_at=now(), next_attempt_at=now() WHERE id=$1", [job.id]);
+      await runImageJob(pool, "activity-image", 60, ports, {} as PrivateIllustrationAssetPublicationCoordinator);
+      return (await pool.query("SELECT status, remote_job_id, provider_queue_position FROM image_jobs WHERE id=$1", [job.id])).rows[0];
+    };
+    expect(await run()).toEqual({ status: "provider_pending", remote_job_id: "remote-1", provider_queue_position: 2 });
+    expect(await run()).toEqual({ status: "provider_pending", remote_job_id: "remote-1", provider_queue_position: 2 });
+    expect(await run()).toEqual({ status: "queued", remote_job_id: null, provider_queue_position: null });
+    expect(await run()).toEqual({ status: "provider_pending", remote_job_id: "remote-2", provider_queue_position: 2 });
+
+    const first = (await pool.query<{ generation_revision: number }>("SELECT generation_revision FROM image_jobs WHERE id=$1", [job.id])).rows[0]!.generation_revision - 1;
+    expect(requests).toEqual([
+      { idempotencyKey: `${job.id}:${first}`, remoteJobId: null, imageCount: 2 },
+      { idempotencyKey: `${job.id}:${first}`, remoteJobId: "remote-1", imageCount: 2 },
+      { idempotencyKey: `${job.id}:${first}`, remoteJobId: "remote-1", imageCount: 2 },
+      { idempotencyKey: `${job.id}:${first + 1}`, remoteJobId: null, imageCount: 2 }
+    ]);
+  });
+  it("replaces and removes images only on the current turn", async () => {
+    const { campaignId } = await setup();
+    const turns = (await pool.query<{ id: string }>("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [campaignId])).rows;
+    expect(turns.length).toBeGreaterThan(1);
+    await setIllustrationConfig(pool, campaignId, illustrationConfigSchema.parse({ enabled: true, sourcePolicy: "generate_only", providerProfileId, model: "activity-image" }));
+    const attach = async (turnId: string) => {
+      const segmentId = await segment(campaignId, turnId);
+      await pool.query("INSERT INTO turn_illustration_segment_assets(owner_user_id,segment_id,variant_index,asset_id) VALUES ($1,$2,0,$3)", [ownerUserId, segmentId, await asset()]);
+      return segmentId;
+    };
+    const request = { prompt: "A quiet silver forest at dusk.", variantIndex: 0 as const };
+    const earlier = await attach(turns[0]!.id);
+    await expect(regenerateSegmentIllustration(pool, earlier, request, providers())).rejects.toMatchObject({ statusCode: 409 });
+    await expect(removeSegmentIllustrationVariant(pool, earlier, 0)).rejects.toMatchObject({ statusCode: 404 });
+    expect((await pool.query("SELECT 1 FROM turn_illustration_segment_assets WHERE segment_id=$1", [earlier])).rows).toHaveLength(1);
+
+    const current = await attach(turns.at(-1)!.id);
+    await expect(removeSegmentIllustrationVariant(pool, current, 0)).resolves.toMatchObject({ segmentId: current, retainedInLibrary: true });
+    await expect(regenerateSegmentIllustration(pool, current, request, providers())).resolves.toMatchObject({ segmentId: current, status: "queued" });
   });
   it("lost image lease creates no failure events or child mutation",async()=>{
     const {job,campaignId,turnId}=await setup();

@@ -17,7 +17,7 @@ export interface LegacyTabGroupBinding {
 }
 
 function isUnavailable(item: LegacyTabItem): boolean {
-  if (item.tab.disabled || item.tab.getAttribute("aria-disabled") === "true") return true;
+  if (item.tab.hidden || item.tab.disabled || item.tab.getAttribute("aria-disabled") === "true") return true;
   return Boolean(item.tab.closest('[aria-busy="true"], [inert]'));
 }
 

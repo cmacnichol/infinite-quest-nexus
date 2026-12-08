@@ -1,3 +1,5 @@
+import { GAME_DATA_KEPT_NOTE, GAME_TRACKERS_TITLE, campaignHidesGameData } from "@infinite-quest/client-core";
+
 export const CAMPAIGN_SECTIONS = [
   "overview", "character", "state", "history", "chronicle", "illustrations", "world-transfer", "data"
 ] as const;
@@ -87,14 +89,15 @@ function stateCollection(title: string, value: unknown): string {
   }).join("")}</div></section>`;
 }
 
-export function campaignStateInspectorMarkup(state: CampaignStateInspector): string {
+export function campaignStateInspectorMarkup(state: CampaignStateInspector, options: Readonly<{ turnControlStyle?: unknown }> = {}): string {
+  const hidesGameData = campaignHidesGameData(options.turnControlStyle);
   const viewedTurnNumber = Number(state.viewedTurnNumber ?? 0);
   const isCurrent = state.isCurrent === true;
   const campaignId = String(state.campaignId ?? "");
   const notice = isCurrent
     ? `<p>Current state after turn ${escapeCampaignText(viewedTurnNumber)}. Changes that affect future generations belong on the Current State page.</p><a class="primary-action" href="${campaignEditorPath(campaignId, "state")}">Edit current state</a>`
     : `<p>Historical state after turn ${escapeCampaignText(viewedTurnNumber)}. This saved snapshot is immutable and cannot be edited.</p>`;
-  return `<div class="turn-state-inspector"><section class="turn-state-notice" data-state="${isCurrent ? "current" : "historical"}">${notice}</section><div class="turn-state-metadata">${readonlyStateField("Viewed turn", viewedTurnNumber)}${readonlyStateField("State revision", state.revision)}${readonlyStateField("Snapshot time", state.updatedAt)}</div><section class="turn-state-narrative"><h4>Narrative continuity</h4>${readonlyStateField("Continuity summary", state.continuitySummary, true)}${readonlyStateField("Open threads", state.openThreads, true)}${readonlyStateField("Canonical facts", state.canonicalFacts, true)}${readonlyStateField("Private continuity scratchpad", state.scratchpad, true)}</section>${stateCollection("Trackers", state.trackers)}${stateCollection("RPG stats", state.rpgStats)}${stateCollection("Event triggers", state.eventTriggers)}${stateCollection("Pending event triggers", state.pendingEventTriggers)}</div>`;
+  return `<div class="turn-state-inspector"><section class="turn-state-notice" data-state="${isCurrent ? "current" : "historical"}">${notice}</section><div class="turn-state-metadata">${readonlyStateField("Viewed turn", viewedTurnNumber)}${readonlyStateField("State revision", state.revision)}${readonlyStateField("Snapshot time", state.updatedAt)}</div><section class="turn-state-narrative"><h4>Narrative continuity</h4>${readonlyStateField("Continuity summary", state.continuitySummary, true)}${readonlyStateField("Open threads", state.openThreads, true)}${readonlyStateField("Canonical facts", state.canonicalFacts, true)}${readonlyStateField("Private continuity scratchpad", state.scratchpad, true)}</section>${hidesGameData ? `<p class="turn-state-empty" data-game-data-note>${GAME_DATA_KEPT_NOTE}</p>` : `${stateCollection(GAME_TRACKERS_TITLE, state.trackers)}${stateCollection("RPG stats", state.rpgStats)}${stateCollection("Event triggers", state.eventTriggers)}${stateCollection("Pending event triggers", state.pendingEventTriggers)}`}</div>`;
 }
 
 export interface CampaignActionButtonState {

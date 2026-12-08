@@ -6,6 +6,13 @@ import { projectGenerationFailureDiagnostic } from "../../packages/contracts/src
 import { generationProviderFailurePresentation, generationDiagnosticPresentation, generationResponseFormatPresentation, generationReviewPresentation } from "../../packages/client-core/src/generation/projection.js";
 
 describe("safe public generation diagnostics", () => {
+  it("offers to choose again when the point-of-view character is gone", () => {
+    expect(generationDiagnosticPresentation({ code: "pov_character_unavailable", operation: "story_generation", action: "discard_and_reenqueue" }))
+      .toMatchObject({ retryable: false, discardLabel: "Discard and choose again" });
+    expect(generationDiagnosticPresentation({ code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue" }))
+      .not.toHaveProperty("discardLabel");
+  });
+
   it("projects fixed timeout and empty-output failure messages without private error details", () => {
     const privateMessage = "https://private.example/token?key=SECRET PRIVATE_NARRATION";
     expect(projectGenerationFailureDiagnostic({

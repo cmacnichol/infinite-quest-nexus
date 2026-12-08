@@ -14,6 +14,7 @@ import {
 import { projectSafeGenerationDiagnostic } from "../../contracts/src/story-prompt.js";
 import { portableAcceptedTurnModelMetadata } from "../../contracts/src/campaign-generation-policy.js";
 import { storyContextBudgetTokensSchema } from "../../contracts/src/story-settings.js";
+import { characterMatchingSettingSchema, characterTrackingSettingSchema, nonCharacterRulesSchema, type CharacterMatchingSetting, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { z } from "zod";
 import { generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
 import { generationResponseFormatProjection } from "./generation-response-format-projection.js";
@@ -55,7 +56,8 @@ import {
 } from "./canonical-fact-reference-remapping.js";
 import { readTurnPage } from "./play-loop-read-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
-import { applyCastBoundaryChange, copyCampaignCast } from "./campaign-cast-lifecycle.js";
+import { readStartingProfile } from "./starting-profile-repository.js";
+import { applyCastBoundaryChange, copyCampaignCast, copyTurnPovCharacters } from "./campaign-cast-lifecycle.js";
 import {
   createPostgresWorldCampaignTransactionPort,
   worldCampaignDatabaseClient
@@ -108,6 +110,11 @@ const branchCampaignRowSchema = z.object({
   storyLengthProfile: z.enum(["brief", "standard", "long", "extended"]),
   storyContextBudgetTokens: storyContextBudgetTokensSchema,
   turnControlStyle: z.enum(["action_only", "flexible_auto", "flexible_action", "flexible_scene"]),
+  characterTracking: characterTrackingSettingSchema.nullable(),
+  autoFleshOutNewCharacters: z.boolean(),
+  autoPhotoNewCharacters: z.boolean(),
+  characterMatching: characterMatchingSettingSchema.nullable(),
+  nonCharacterRules: nonCharacterRulesSchema,
   selectedCharacterId: z.string().nullable(),
   selectedCharacterWorldId: z.uuid().nullable(),
   characterSnapshot: z.record(z.string(), z.unknown()).nullable(),
@@ -655,10 +662,12 @@ function createPostgresCampaignAuthorityRepository(
                 c.story_length_profile AS "storyLengthProfile",
                 c.story_context_budget_tokens AS "storyContextBudgetTokens",
                 c.turn_control_style AS "turnControlStyle",
+                c.character_tracking AS "characterTracking",
+                c.auto_flesh_out_new_characters AS "autoFleshOutNewCharacters",
+                c.auto_photo_new_characters AS "autoPhotoNewCharacters",
+                c.character_matching AS "characterMatching", c.non_character_rules AS "nonCharacterRules",
                 c.selected_character_id AS "selectedCharacterId", c.selected_character_world_id AS "selectedCharacterWorldId",
                 c.character_snapshot AS "characterSnapshot",
-                c.character_profile AS "characterProfile",
-                c.character_profile_revision AS "characterProfileRevision",
                 c.first_appearance_eligible AS "firstAppearanceEligible",
                 c.legacy_settings AS "legacySettings",
                 c.text_provider_profile_id AS "textProviderProfileId",
@@ -676,9 +685,10 @@ function createPostgresCampaignAuthorityRepository(
       if (!sourceResult.rows[0]) {
         return failure("campaign_not_found", { campaignId: scope.campaignId });
       }
+      const starting = await readStartingProfile(client, scope);
       const source = parseBoundary(
         branchCampaignRowSchema,
-        sourceResult.rows[0],
+        { ...sourceResult.rows[0], characterProfile: starting.stored, characterProfileRevision: starting.revision },
         "unavailable",
         scope
       );
@@ -776,8 +786,10 @@ function createPostgresCampaignAuthorityRepository(
            owner_user_id, world_version_id, title, status, active_turn_number,
            story_length_profile, story_context_budget_tokens, turn_control_style, selected_character_id,
            character_snapshot, character_profile, character_profile_revision,
-           legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id
-         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+           legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
+           character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters,
+           character_matching, non_character_rules
+         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb)
          RETURNING id`,
         [
           scope.ownerUserId,
@@ -795,7 +807,12 @@ function createPostgresCampaignAuthorityRepository(
           source.textProviderProfileId,
           source.imageProviderProfileId,
           source.firstAppearanceEligible,
-          source.selectedCharacterWorldId
+          source.selectedCharacterWorldId,
+          source.characterTracking,
+          source.autoFleshOutNewCharacters,
+          source.autoPhotoNewCharacters,
+          source.characterMatching,
+          json(source.nonCharacterRules)
         ]
       );
       const branchCampaignId = branchCampaign.rows[0]?.id;
@@ -1183,8 +1200,11 @@ function createPostgresCampaignAuthorityRepository(
         [branchCampaignId, scope.campaignId, scope.ownerUserId]
       );
 
-      await copyCampaignCast(client, scope, { ownerUserId: scope.ownerUserId, campaignId: branchCampaignId },
-        parsed.targetTurnNumber, new Map(normalizedTurns.map((turn) => [turn.sourceId, turn.id])));
+      const branchTurnIds = new Map(normalizedTurns.map((turn) => [turn.sourceId, turn.id]));
+      const branchCast = { ownerUserId: scope.ownerUserId, campaignId: branchCampaignId };
+      const { characterIds: branchCharacterIds } = await copyCampaignCast(client, scope, branchCast,
+        parsed.targetTurnNumber, branchTurnIds);
+      await copyTurnPovCharacters(client, scope, branchCast, branchTurnIds, branchCharacterIds);
       const memoryScope = {
         ownerUserId: scope.ownerUserId,
         campaignId: branchCampaignId,
@@ -1538,6 +1558,11 @@ type CampaignSyncRow = {
   storyLengthProfile: "brief" | "standard" | "long" | "extended";
   storyContextBudgetTokens: 32_000 | 64_000 | 128_000 | 256_000 | 1_000_000 | 2_000_000 | 4_000_000;
   turnControlStyle: "action_only" | "flexible_auto" | "flexible_action" | "flexible_scene";
+  characterTracking: CharacterTrackingSetting | null;
+  autoFleshOutNewCharacters: boolean;
+  autoPhotoNewCharacters: boolean;
+  characterMatching: CharacterMatchingSetting | null;
+  nonCharacterRules: string[];
   updatedAt: Date | string;
   selectedCharacterId: string | null;
   characterSnapshot: Record<string, unknown> | null;
@@ -1597,9 +1622,13 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
                 c.story_length_profile AS "storyLengthProfile",
                 c.story_context_budget_tokens AS "storyContextBudgetTokens",
                 c.turn_control_style AS "turnControlStyle",
+                c.character_tracking AS "characterTracking",
+                c.auto_flesh_out_new_characters AS "autoFleshOutNewCharacters",
+                c.auto_photo_new_characters AS "autoPhotoNewCharacters",
+                c.character_matching AS "characterMatching", c.non_character_rules AS "nonCharacterRules",
                 c.updated_at AS "updatedAt",
                 c.selected_character_id AS "selectedCharacterId", c.character_snapshot AS "characterSnapshot",
-                c.character_profile AS "characterProfile", c.character_profile_revision AS "characterProfileRevision",
+                starting.character_profile AS "characterProfile", starting.character_profile_revision AS "characterProfileRevision",
                 c.legacy_settings AS "legacySettings", c.status,
                 w.id AS "worldId", w.title AS "worldTitle", wv.version_number AS "worldVersionNumber",
                 wv.content AS "worldContent", cs.rpg_stats AS "rpgStats",
@@ -1633,6 +1662,7 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
            JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
            JOIN worlds w ON w.id = wv.world_id AND w.owner_user_id = c.owner_user_id
            LEFT JOIN campaign_state cs ON cs.campaign_id = c.id AND cs.owner_user_id = c.owner_user_id
+           JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
            LEFT JOIN LATERAL (
               WITH selected_job AS MATERIALIZED (
                 SELECT id, status, action, operation_kind, replacement_turn_id,
@@ -1698,6 +1728,11 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
         storyLengthProfile: row.storyLengthProfile,
         storyContextBudgetTokens: row.storyContextBudgetTokens,
         turnControlStyle: row.turnControlStyle,
+        characterTracking: row.characterTracking,
+        autoFleshOutNewCharacters: row.autoFleshOutNewCharacters,
+        autoPhotoNewCharacters: row.autoPhotoNewCharacters,
+        characterMatching: row.characterMatching,
+        nonCharacterRules: row.nonCharacterRules,
         updatedAt: row.updatedAt,
         selectedCharacterId: row.selectedCharacterId,
         selectedCharacterName: effectiveCharacter.name,

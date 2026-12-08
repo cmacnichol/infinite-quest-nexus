@@ -13,6 +13,15 @@ const gate = {
 };
 
 describe("source world proposal", () => {
+  it("enforces source mapping bounds even when the provider grammar omits them", () => {
+    const selection = { source, boundaryParagraphId: "paragraph:0", acceptedFacts: [],
+      selectedCharacterFactIds: [], characterIdentityGroups: [], mode: "faithful" as const };
+    const field = { path: "world.rules", value: "fixture", supportingFactIds: [iris.id] };
+    expect(() => assembleSourceWorldProposal(selection, {
+      fields: Array.from({ length: 2_001 }, () => field), characterFields: []
+    })).toThrow(expect.objectContaining({ issues: expect.arrayContaining([expect.objectContaining({ path: ["fields"], code: "too_big" })]) }));
+  });
+
   it("builds a one-character faithful draft and rejects unsupported generated rules", () => {
     expect(() => assembleSourceWorldProposal({
       source, boundaryParagraphId: "paragraph:0", acceptedFacts: [iris, gate], selectedCharacterFactIds: [iris.id],

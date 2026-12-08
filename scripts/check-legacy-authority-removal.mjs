@@ -3,7 +3,6 @@ import {
   isPrivateStorageInventorySource,
   parseProductionSourceAst,
 } from "./check-private-storage-boundaries.mjs";
-import { readPrivateCompositionParitySources } from "./check-private-composition-parity-boundaries.mjs";
 
 const RETIRED_API_AUTHORITIES = new Set([
   "services/api/src/asset-service.ts",
@@ -44,10 +43,6 @@ function walk(node, visit) {
       walk(value, visit);
     }
   }
-}
-
-export function readLegacyAuthoritySources(root) {
-  return readPrivateCompositionParitySources(root);
 }
 
 /**

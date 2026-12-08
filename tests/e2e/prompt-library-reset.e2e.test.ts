@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}`;
 
@@ -48,7 +49,7 @@ test("Prompt Library confirms campaign resets and accepts longer writer instruct
   expect(writes[1]).toEqual({ key: "story_system", scope: "application", allCampaigns: true });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
-    await page.locator("#promptLibraryEditor").screenshot({ path: join(tmpdir(), `prompt-library-reset-${width}.png`) });
+    await captureEvidence(page.locator("#promptLibraryEditor"), { path: join(tmpdir(), `prompt-library-reset-${width}.png`) });
   }
   await content.fill("Unsaved application edits");
   await reset.click();

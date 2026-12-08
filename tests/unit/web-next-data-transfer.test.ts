@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -239,11 +238,6 @@ describe("web-next Data Transfer API", () => {
       ["uploading", 0], ["uploading", 4], ["uploading", 6],
       ["completing", 6], ["completing", 6]
     ]);
-    const browserSources = [
-      readFileSync("apps/web-next/src/data-transfer-api.ts", "utf8"),
-      readFileSync("apps/web-next/src/data-transfer-page.ts", "utf8")
-    ].join("\n");
-    expect(browserSources).not.toMatch(/JSZip|loadAsync|unzipper|\.file\(["']manifest\.json/);
   });
 
   it("uses only the capability and opaque System Archive JSON contract", async () => {

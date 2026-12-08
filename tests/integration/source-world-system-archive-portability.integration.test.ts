@@ -80,6 +80,12 @@ integration("source world System Archive portability", () => {
     await worlds.transaction.command((transaction) => worlds.worlds.publishWorld(
       transaction, { ownerUserId: sourceOwnerUserId, worldId: created.value.id }, { expectedRevision: created.value.draftRevision, releaseNotes: "source archive" }
     ));
+    const photoAssetId = randomUUID();
+    for (const table of ["world_versions", "world_drafts"]) {
+      await pool.query(`UPDATE ${table} SET content=jsonb_set(jsonb_set(content,'{playableCharacters,0,photoAssetId}',to_jsonb($2::text),true),
+        '{assets}',jsonb_build_array(jsonb_build_object('assetId',$2::text,'role','world_version_asset')),true) WHERE world_id=$1`,
+        [created.value.id, photoAssetId]);
+    }
 
     const exporter = createPostgresSystemArchiveExportRepository(pool, { pageSize: 10, sourceApplicationVersion: "0.1.0" });
     const records = await exporter.withOwnerSnapshot({ ownerUserId: sourceOwnerUserId }, async (snapshot) => {
@@ -139,5 +145,19 @@ integration("source world System Archive portability", () => {
     expect(restored.rows).toHaveLength(2);
     expect(restored.rows.every((row) => row.owner_user_id === initialOwnerUserId)).toBe(true);
     expect(restored.rows.map((row) => worldContentSchema.parse(row.content).sourceMaterial)).toEqual([material, material]);
+    const version = records.find((record) => record.domain === "world-versions")!;
+    const campaign = await worlds.transaction.command((transaction) => worlds.campaigns.createCampaign(transaction,
+      { ownerUserId: initialOwnerUserId }, { worldVersionId: version.sourceId, title: "Restored photo campaign",
+        storyLengthProfile: "standard", storyContextBudgetTokens: 32000, turnControlStyle: "flexible_action", selectedCharacterId: characterId }));
+    expect(campaign.ok).toBe(true);
+    const campaignRecords = await exporter.withOwnerSnapshot({ ownerUserId: initialOwnerUserId }, async (snapshot) => {
+      const result = [];
+      for await (const record of snapshot.streamDomain("campaigns")) result.push(record);
+      return result;
+    });
+    expect(campaignRecords).toHaveLength(1);
+    const campaignRecord = campaignRecords[0]!;
+    if (campaignRecord.domain !== "campaigns") throw new Error("Expected a campaign record.");
+    expect(campaignRecord.record.characterSnapshot).toMatchObject({ photoAssetId });
   });
 });

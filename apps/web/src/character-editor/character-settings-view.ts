@@ -1,0 +1,183 @@
+import { CHARACTER_MATCHING_FIELD_LABEL, CHARACTER_MATCHING_HELP, CHARACTER_TRACKING_DEFAULT_LABEL, CHARACTER_TRACKING_FIELD_LABEL, EDITING_OFF_REASON, matchingSettingView, trackingSettingView } from "@infinite-quest/client-core";
+import type { CampaignCastApi } from "@infinite-quest/client-web";
+import type { CharacterMatchingSetting, CharactersWorkspaceStatus, CharacterTrackingSetting } from "@infinite-quest/contracts";
+
+type Settings = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null };
+type Choice = { characterTracking?: CharacterTrackingSetting; characterMatching?: CharacterMatchingSetting };
+export type CharacterSettingsOptions = {
+  campaignId: string;
+  /** The host's cached campaign. `refresh` reads it again, so it has to follow the host's own changes. */
+  current: Settings;
+  api: Pick<CampaignCastApi, "workspaceStatus" | "nonCharacterRules">;
+  /** Saves one choice and updates the cached campaign. */
+  save(patch: Choice): Promise<void>;
+  /** False once the campaign is no longer shown: nothing is drawn or read after that. */
+  isCurrent(): boolean;
+};
+const LABELS = { characterTracking: CHARACTER_TRACKING_FIELD_LABEL, characterMatching: CHARACTER_MATCHING_FIELD_LABEL };
+const KEYS = ["characterTracking", "characterMatching"] as const;
+
+/** Character tracking and matching: both settings save at once, one after the other. `refresh` reads the status and the rules; the host calls it when the section opens. */
+export function mountCharacterSettings(host: HTMLElement, options: CharacterSettingsOptions): { refresh(): Promise<void>; dispose(): void } {
+  const doc = host.ownerDocument, { api, campaignId } = options;
+  const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") => { const result = doc.createElement(tag); result.textContent = text; if (className) result.className = className; return result; };
+  const button = (text: string, action: () => void) => { const result = node("button", text, "button secondary secondary-action"); result.type = "button"; result.addEventListener("click", action); return result; };
+  const note = (text = "", id = "") => { const result = node("p", text, "field-note campaign-field-hint"); if (id) result.id = id; return result; };
+  const resultLine = (name: string) => { const result = note(); result.dataset.result = name; result.setAttribute("role", "status"); return result; };
+  let disposed = false;
+  const live = () => !disposed && options.isCurrent();
+  const problem = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+  /** `saved` is what the server holds; `chosen` is a newer choice that is still being saved. */
+  const cached = (): Settings => ({ characterTracking: options.current.characterTracking ?? null, characterMatching: options.current.characterMatching ?? null });
+  const saved = cached();
+  let seen = cached();
+  const chosen: Choice = {}, refused: Choice = {}, latest = { characterTracking: 0, characterMatching: 0 };
+  let status: CharactersWorkspaceStatus | undefined, statusRead = 0, statusSettled = false, pending = 0, queue = Promise.resolve(), drawnTracking = "";
+  let rules: string[] | null = null, rulesFailed = false, rulesRead = 0, removing = false, drawnRules = "";
+
+  const title = node("h3", "Character tracking and matching"); title.id = "character-settings-title";
+  const trackingLabel = node("label", "", "campaign-field"), select = node("select"), trackingHelp = note("", "character-settings-tracking-help"), trackingLine = note("", "character-settings-tracking-line");
+  trackingLabel.append(node("span", CHARACTER_TRACKING_FIELD_LABEL), select); select.setAttribute("aria-describedby", `${trackingHelp.id} ${trackingLine.id}`);
+  const matching = node("fieldset"), matchingHelp = note(CHARACTER_MATCHING_HELP, "character-settings-matching-help"), matchingLine = note("", "character-settings-matching-line"), radios = new Map<CharacterMatchingSetting, HTMLInputElement>();
+  matching.append(node("legend", CHARACTER_MATCHING_FIELD_LABEL)); matching.setAttribute("aria-describedby", `${matchingHelp.id} ${matchingLine.id}`);
+  for (const option of matchingSettingView(undefined, null).options) {
+    const label = node("label", "", "character-settings-choice"), radio = node("input"), help = note(option.help, `character-settings-${option.value}-help`);
+    radio.type = "radio"; radio.name = "characterMatching"; radio.value = option.value; radio.setAttribute("aria-describedby", help.id);
+    radio.addEventListener("change", () => { if (radio.checked) choose("characterMatching", option.value); });
+    radios.set(option.value, radio); label.append(radio, node("span", option.label)); matching.append(label, help);
+  }
+  const ruleSection = node("section"), ruleHeading = node("h4", "Not characters"), ruleList = node("div");
+  ruleHeading.id = "character-settings-rules"; ruleHeading.tabIndex = -1; ruleSection.setAttribute("aria-labelledby", ruleHeading.id);
+  const results = { characterTracking: resultLine("tracking"), characterMatching: resultLine("matching"), rules: resultLine("rules") };
+  matching.append(matchingHelp, matchingLine, results.characterMatching);
+  ruleSection.append(ruleHeading, note("These exact phrases are never suggested as new characters. Longer phrases and known names are not affected."), results.rules, ruleList);
+  host.classList.add("character-settings"); host.setAttribute("aria-labelledby", title.id);
+  host.replaceChildren(title, trackingLabel, trackingHelp, trackingLine, results.characterTracking, matching, ruleSection);
+  select.addEventListener("change", () => {
+    const option = trackingSettingView(undefined, null).options.find(item => item.value === select.value);
+    if (option) choose("characterTracking", option.value);
+  });
+
+  function drawSettings() {
+    const tracking = trackingSettingView(status?.characterTracking, chosen.characterTracking ?? saved.characterTracking), reason = tracking.options.find(option => option.disabledReason)?.disabledReason ?? null;
+    // A campaign without a level shows Installation default until one is chosen; it cannot go back to it.
+    const choices: { value: string; label: string; disabled: boolean }[] = [...(tracking.value === null ? [{ value: "", label: CHARACTER_TRACKING_DEFAULT_LABEL, disabled: true }] : []), ...tracking.options.map(option => ({ ...option, disabled: option.disabledReason !== null }))];
+    // Unchanged options stay, so a list the user has open is not drawn again.
+    const drawn = JSON.stringify([choices, tracking.value]);
+    if (drawn !== drawnTracking || select.value !== (tracking.value ?? "")) select.replaceChildren(...choices.map(choice => { const option = node("option", choice.label); option.value = choice.value; option.disabled = choice.disabled; if (choice.value === (tracking.value ?? "")) option.setAttribute("selected", ""); return option; }));
+    drawnTracking = drawn; select.disabled = reason !== null; trackingHelp.textContent = tracking.help; trackingLine.textContent = reason ?? (status?.characterTracking?.setting === tracking.value ? tracking.statusLine : "");
+    const choice = chosen.characterMatching ?? saved.characterMatching, view = matchingSettingView(status?.characterMatching, choice);
+    for (const option of view.options) { const radio = radios.get(option.value)!; radio.checked = option.value === view.value; radio.disabled = option.disabledReason !== null; }
+    // A status from before the shown choice says nothing about it.
+    matchingLine.textContent = status?.characterMatching?.setting === choice ? view.statusLine : "";
+  }
+  const savedLine = (key: keyof Settings) => `${LABELS[key]} saved. It applies to turns from now on.`;
+  function choose<K extends keyof Settings>(key: K, value: NonNullable<Settings[K]>) {
+    const mine = ++latest[key], patch = { [key]: value } as Choice;
+    // A status read from before this choice has nothing to say about it; a new one follows the last save.
+    pending++; statusRead++; delete refused[key]; Object.assign(chosen, patch); results[key].textContent = "Saving…"; drawSettings();
+    queue = queue.then(async () => {
+      let error: unknown = null;
+      try { await options.save(patch); Object.assign(saved, patch); seen = cached(); } catch (reason) { error = reason ?? new Error("The request failed."); }
+      pending--;
+      if (mine === latest[key]) {
+        delete chosen[key];
+        if (error) Object.assign(refused, patch);
+        if (live()) results[key].textContent = error ? `${LABELS[key]} was not saved: ${problem(error)}` : savedLine(key);
+      }
+      if (!live()) return;
+      drawSettings();
+      if (!pending) void readStatus();
+    });
+  }
+  async function readStatus() {
+    const read = ++statusRead;
+    const next = await api.workspaceStatus(campaignId).catch(() => undefined);
+    if (read !== statusRead || !live()) return;
+    // A failed read keeps the limits that are known.
+    status = next ?? status; statusSettled = true;
+    if (next?.characterTracking) saved.characterTracking = next.characterTracking.setting;
+    if (next?.characterMatching) saved.characterMatching = next.characterMatching.setting;
+    // A save that reported an error can still have reached the server.
+    for (const key of KEYS) { if (next && refused[key] !== undefined && refused[key] === saved[key]) results[key].textContent = savedLine(key); delete refused[key]; }
+    drawSettings(); drawRules();
+  }
+
+  const editingOff = () => status?.characterTracking?.limitedBy === "editing_disabled" || status?.capabilities.editing === false;
+  const removeButtons = () => [...ruleList.querySelectorAll<HTMLButtonElement>("button[data-remove]")];
+  function drawRules() {
+    const removable = statusSettled && !editingOff(), drawn = JSON.stringify([rules, rulesFailed, removable, editingOff()]);
+    if (drawn !== drawnRules) {
+      drawnRules = drawn;
+      if (rulesFailed) ruleList.replaceChildren(node("p", "Could not load the phrases."), button("Retry", () => { void retryRules(); }));
+      else if (!rules) ruleList.replaceChildren(node("p", "Loading phrases…"));
+      else if (!rules.length) ruleList.replaceChildren(node("p", "No phrases yet. Answer “Not a character” in Needs attention to add one."));
+      else {
+        const list = node("ul", "", "character-settings-rules");
+        rules.forEach((phrase, index) => {
+          const item = node("li"), remove = button("Remove", () => { void removeRule(phrase, index); });
+          remove.dataset.remove = ""; remove.setAttribute("aria-label", `Remove “${phrase}”`);
+          item.append(node("span", phrase), ...(removable ? [remove] : [])); list.append(item);
+        });
+        ruleList.replaceChildren(...(editingOff() ? [node("p", EDITING_OFF_REASON)] : []), list);
+      }
+    }
+    for (const item of removeButtons()) item.disabled = removing;
+  }
+  async function readRules() {
+    const read = ++rulesRead;
+    let next: string[] | null = null;
+    try { next = (await api.nonCharacterRules.list(campaignId)).rules; } catch { /* Shown with Retry. */ }
+    if (read !== rulesRead || !live()) return;
+    rules = next; rulesFailed = next === null; drawRules();
+  }
+  /** Moves focus on from a control that went away, unless the user is somewhere else by now. */
+  function refocus(target: HTMLElement) {
+    const active = doc.activeElement;
+    if (!active || active === doc.body || ruleSection.contains(active)) target.focus();
+  }
+  async function retryRules() {
+    rules = null; rulesFailed = false; drawRules(); ruleHeading.focus();
+    await readRules();
+    if (live() && rulesFailed) refocus(ruleList.querySelector("button")!);
+  }
+  async function removeRule(phrase: string, index: number) {
+    if (removing) return;
+    removing = true; results.rules.textContent = "Removing…"; drawRules();
+    let error: unknown = null;
+    try {
+      const next = await api.nonCharacterRules.remove(campaignId, phrase);
+      // This answer is newer than any list read still on its way.
+      rulesRead++; rules = next.rules; rulesFailed = false;
+    } catch (reason) {
+      error = reason ?? new Error("The request failed.");
+      if (live()) await readRules();
+    }
+    removing = false;
+    if (!live()) return;
+    drawRules();
+    const kept = error !== null && (rules === null || rules.includes(phrase));
+    results.rules.textContent = kept ? `“${phrase}” was not removed: ${problem(error)}` : `“${phrase}” can be suggested again.`;
+    const buttons = removeButtons();
+    refocus(rulesFailed ? ruleList.querySelector("button")! : buttons[kept ? Math.max(0, rules!.indexOf(phrase)) : Math.min(index, buttons.length - 1)] ?? ruleHeading);
+  }
+
+  async function refresh() {
+    if (!live()) return;
+    // A running save or removal reads what it needs when it ends.
+    if (!pending) {
+      // Only a value the host changed since replaces what the server last said.
+      const next = cached();
+      if (next.characterTracking !== seen.characterTracking) saved.characterTracking = next.characterTracking;
+      if (next.characterMatching !== seen.characterMatching) saved.characterMatching = next.characterMatching;
+      seen = next; drawSettings();
+    }
+    await Promise.all([...(pending ? [] : [readStatus()]), ...(removing ? [] : [readRules()])]);
+  }
+  /** Back can restore this page as it was left, after the settings changed on the Story page. */
+  const restored = (event: Event) => { if ((event as PageTransitionEvent).persisted) void refresh(); };
+  doc.defaultView?.addEventListener("pageshow", restored);
+  drawSettings(); drawRules();
+  return { refresh, dispose() { disposed = true; doc.defaultView?.removeEventListener("pageshow", restored); host.replaceChildren(); } };
+}

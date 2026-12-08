@@ -31,6 +31,7 @@ import {
   normalizeGeneratedPlayableCharacter,
   playableCharacterRecoveryInput
 } from "../../packages/domain/src/character-authoring.js";
+import { castSeedProfileSchema } from "../../packages/contracts/src/campaign-cast.js";
 import { PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
 import type { WorldGenerationProviderCollaborators } from "../../services/runtime/src/provider-application-composition.js";
 import {
@@ -614,10 +615,29 @@ describe("playable character campaign readiness", () => {
       ready: false,
       issues: [
         { code: "duplicate-character-id", characterIndex: 1, characterId: "duplicate" },
-        { code: "missing-character-name", characterIndex: 1, characterId: "duplicate" },
+        { code: "missing-character-name", characterIndex: 1, characterId: "duplicate" }
+      ],
+      warnings: [
         { code: "missing-character-text", characterIndex: 1, characterId: "duplicate" }
       ]
     });
+  });
+
+  it("warns about a name-only playable character without blocking campaigns", () => {
+    for (const campaignUse of ["playable", "both"] as const) {
+      const content = worldContentSchema.parse({
+        world: { title: "Thin Roster" },
+        playableCharacters: [
+          { id: "hero", name: "Hero", characterText: "Hero guidance" },
+          { id: "thin", name: "Thin", characterText: "", campaignUse }
+        ]
+      });
+      expect(assessWorldCampaignReadiness(content)).toEqual({
+        ready: true,
+        issues: [],
+        warnings: [{ code: "missing-character-text", message: "Character 2 is missing character guidance.", characterIndex: 1, characterId: "thin" }]
+      });
+    }
   });
 
   it("accepts a complete structured roster", () => {
@@ -797,5 +817,43 @@ describe("playable character selection", () => {
     });
     expect(JSON.stringify(metadata)).not.toContain("Private prompt marker");
     expect(JSON.stringify(metadata)).not.toContain("Private lore marker");
+  });
+});
+
+describe("world roster character photo references", () => {
+  const photoAssetId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const emptyProfile = characterProfileSchema.parse({});
+
+  it("playable character accepts photoAssetId uuid", () => {
+    const content = worldContentSchema.parse({
+      world: { title: "Photo World" },
+      playableCharacters: [
+        { id: "hero", name: "Hero", characterText: "Guidance", photoAssetId },
+        { id: "cleared", name: "Cleared", characterText: "Guidance", photoAssetId: null },
+        { id: "plain", name: "Plain", characterText: "Guidance" }
+      ]
+    });
+    expect(content.playableCharacters[0]!.photoAssetId).toBe(photoAssetId);
+    expect(content.playableCharacters[1]!.photoAssetId).toBeNull();
+    expect(content.playableCharacters[2]).not.toHaveProperty("photoAssetId");
+  });
+
+  it("rejects non-uuid photoAssetId", () => {
+    expect(worldContentSchema.safeParse({
+      world: { title: "Photo World" },
+      playableCharacters: [{ id: "hero", name: "Hero", characterText: "Guidance", photoAssetId: "not-a-uuid" }]
+    }).success).toBe(false);
+  });
+
+  it("seed profile accepts photoAssetId", () => {
+    const seed = {
+      seedEventId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", worldVersionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      entityId: "hero", rosterName: "Hero", rosterAliases: [], legacyCharacterText: "",
+      profile: emptyProfile,
+      evidence: { kind: "world", worldVersionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", sourcePath: "/playableCharacters/0" }
+    };
+    expect(castSeedProfileSchema.parse({ ...seed, photoAssetId }).photoAssetId).toBe(photoAssetId);
+    expect(castSeedProfileSchema.safeParse({ ...seed, photoAssetId: "nope" }).success).toBe(false);
+    expect(castSeedProfileSchema.safeParse(seed).success).toBe(true);
   });
 });
