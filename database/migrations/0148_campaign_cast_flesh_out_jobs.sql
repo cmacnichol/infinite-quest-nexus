@@ -11,6 +11,8 @@ CREATE TABLE campaign_cast_flesh_out_jobs (
   execution_snapshot jsonb,
   dispatched_at timestamptz,
   proposals jsonb,
+  -- The answer to a dismissal, which writes no cast event: {requestHash, result}. A repeated request gets it again.
+  dismissal_receipt jsonb,
   diagnostic_code text,
   lease_token uuid,
   lease_owner text,

@@ -46,6 +46,7 @@ import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.
 import { queueAutomaticPhoto } from "./campaign-cast-auto-photo-repository.js";
 import { automationCommands, newCharacterAutomation, queueAutomaticFleshOut, readFleshOutJob, readFleshOutReviewItems, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
 import { castAutomationRequestSchema, createSceneCharacterSchema, resolveFleshOutSchema } from "../../contracts/src/campaign-cast-flesh-out.js";
+import { readPointOfViewSelection } from "./point-of-view-repository.js";
 import { addScenePin, endScenePin } from "./campaign-cast-scene-pin-repository.js";
 import { isNewSceneName } from "../../domain/src/cast-scene.js";
 
@@ -1620,9 +1621,11 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         if (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision || campaign.active_turn_number !== request.expectedBoundary.turnNumber) throw new CampaignCastError("cast_revision_conflict");
         if ((await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2 AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
         const cast = await snapshot(client, scope, campaign, state, request.expectedBoundary);
+        // The scene is where the next turn's character is, by the rules the selector uses.
+        const { selectedCharacterId } = await readPointOfViewSelection(client, scope, { castEditingEnabled: true, castContextEnabled: options.castContextEnabled === true, storyMemoryCapability: options.storyMemoryCapability ?? null });
         return { boundary: request.expectedBoundary, castRevision: state.revision, knownNames: await readCastKnownNames(client, scope, cast),
           nonCharacterRules: (await readCampaignMatchingSettings(client, scope)).nonCharacterRules,
-          location: cast.characters.find(person => person.origin.kind === "protagonist")?.profile["state.location"] ?? "", ...await readSceneSource(client, scope) };
+          location: cast.characters.find(person => person.id === selectedCharacterId)?.profile["state.location"] ?? "", ...await readSceneSource(client, scope) };
       });
     },
     /** Auto flesh out never runs for this character: it has just been written. */
@@ -1900,9 +1903,10 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       const scope = castScopeSchema.parse(rawScope), jobId = z.uuid().parse(rawJobId), request = resolveFleshOutSchema.parse(rawRequest);
       return withTransaction(pool, async (client) => {
         await lockCampaign(client, scope);
-        const job = await readFleshOutJob(client, scope, jobId);
+        const job = await readFleshOutJob(client, scope, jobId), dismissalHash = sha256(stableStringify({ dismissFleshOut: jobId, request }));
         if (!job) throw new CampaignCastError("cast_not_found");
         if (job.status === "resolved") {
+          if (job.dismissal?.requestHash === dismissalHash) return job.dismissal.result;
           const stored = (await client.query("SELECT receipt FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND idempotency_key=$3", [scope.campaignId, scope.ownerUserId, request.idempotencyKey])).rows[0];
           const prior = stored && castBatchReceiptSchema.parse(stored.receipt).result;
           if (prior?.character.id === job.characterId) return prior;
@@ -1910,8 +1914,12 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const { campaign, state } = await openWrite(client, scope, request, "");
         if (job.status !== "ready") throw new CampaignCastError("cast_revision_conflict");
         const person = await readEditable(client, scope, campaign, state, job.characterId);
+        if (!request.accept.length) {
+          const result = { character: person, revision: state.revision, boundary: request.expectedBoundary };
+          await resolveFleshOutJob(client, jobId, { requestHash: dismissalHash, result });
+          return result;
+        }
         await resolveFleshOutJob(client, jobId);
-        if (!request.accept.length) return { character: person, revision: state.revision, boundary: request.expectedBoundary };
         const { observedPaths } = await fleshOutContext(client, scope, campaign, state, person.id), open = fleshOutEligiblePaths(person, null, observedPaths);
         const closed = request.accept.filter(({ path }) => !open.includes(path) || !job.proposals.some(item => item.path === path));
         if (closed.length) throw new CampaignCastError("cast_invalid_request", closed.map(({ path }) => ({ path, code: "unavailable" })));

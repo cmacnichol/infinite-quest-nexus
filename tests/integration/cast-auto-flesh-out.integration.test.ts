@@ -215,9 +215,13 @@ integration("automatic Flesh out", () => {
       expect(await f.events()).toBe(before + 1); expect(await f.jobs()).toMatchObject([{ status: "resolved" }]);
       expect((await f.answer(f.jobId, [])).statusCode).toBe(409);
     });
-    it("dismisses with an empty list and changes nothing", async () => {
-      const f = await ready(), before = await f.events();
-      expect((await f.answer(f.jobId, [])).statusCode).toBe(200); expect(await f.events()).toBe(before); expect(await f.jobs()).toMatchObject([{ status: "resolved" }]);
+    it("dismisses with an empty list, changes nothing, and answers a repeated request the same way", async () => {
+      const f = await ready(), before = await f.events(), payload = { ...await f.write(), accept: [] }, url = `${f.base}/flesh-out/${f.jobId}/resolve`;
+      const first = await f.app.inject({ method: "POST", url, payload }); expect(first.statusCode, first.body).toBe(200);
+      expect(await f.events()).toBe(before); expect(await f.jobs()).toMatchObject([{ status: "resolved" }]);
+      await f.add("Somebody later");
+      expect((await f.app.inject({ method: "POST", url, payload })).json()).toEqual(first.json());
+      for (const other of [{ ...payload, idempotencyKey: randomUUID() }, { ...payload, accept: [{ path: "story.role", value: "Captain" }] }]) expect((await f.app.inject({ method: "POST", url, payload: other })).statusCode).toBe(409);
     });
     it("refuses a field the player filled in, one that was never proposed, and a quote that was corrected, and keeps the run", async () => {
       const f = await ready();

@@ -16,8 +16,8 @@ integration("New character for this scene", () => {
   afterAll(async () => { await pool?.end(); });
 
   const corin = { name: "Corin Vale", role: "Ferry pilot", personality: "Talks to the river more than to people." };
-  async function fixture() {
-    const f = await castFleshOutFixture(pool, ownerUserId); open.push({ close: () => f.app.close(), campaignId: f.campaignId });
+  async function fixture(context: Parameters<typeof castFleshOutFixture>[3] = {}) {
+    const f = await castFleshOutFixture(pool, ownerUserId, undefined, context); open.push({ close: () => f.app.close(), campaignId: f.campaignId });
     const answer = (seeds: unknown[]) => f.execute.mockResolvedValue({ content: JSON.stringify({ seeds }), responseId: "r", finishReason: "stop", outputLimited: false } as never);
     const suggest = async (extra: Record<string, unknown> = {}) => f.app.inject({ method: "POST", url: `${f.base}/scene-suggestions`, payload: { ...await f.fences(), ...extra } });
     const create = async (suggestion = corin, extra: Record<string, unknown> = {}) => f.app.inject({ method: "POST", url: `${f.base}/scene-characters`, payload: { ...await f.write(), suggestion, ...extra } });
@@ -57,6 +57,21 @@ integration("New character for this scene", () => {
     const input = JSON.parse(f.execute.mock.calls[0]![0].input);
     expect(input).toMatchObject({ count: 4, direction: "Someone from the river", latestScene: f.narration }); expect(input.existingNames).toEqual(expect.arrayContaining(["Iven", "Ilya", "Dana Reeve", "Edda Marsh"]));
     expect(JSON.stringify(f.execute.mock.calls)).not.toMatch(/STAT-CANARY|\b41\b/);
+  });
+
+  it("sends the location of the character the next turn follows", async () => {
+    const f = await fixture({ castContextEnabled: true, storyMemoryCapability: "r3" }), mara = await f.add(); f.answer([]);
+    await pool.query("UPDATE campaigns SET turn_control_style='flexible_scene' WHERE id=$1", [f.campaignId]);
+    await pool.query("INSERT INTO campaign_story_memory_enrollments(campaign_id,owner_user_id,capability,review_mode) VALUES($1,$2,'r3','off') ON CONFLICT(campaign_id) DO UPDATE SET capability='r3'", [f.campaignId, ownerUserId]);
+    const starting = (await f.people()).find(person => person.origin.kind === "protagonist")!.id;
+    const place = (characterId: string, value: string) => ({ kind: "override" as const, characterId, field: "state.location" as const, value });
+    await f.repository.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: randomUUID(), commands: [place(starting, "The lighthouse"), place(mara, "The flooded market")] });
+    expect((await f.app.inject({ method: "PATCH", url: `${f.base}/${mara}`, payload: { ...await f.write(), expectedCharacterRevision: (await f.detail(mara)).character.revision, pointOfViewEligible: true } })).statusCode).toBe(200);
+    const location = async () => { const reply = await f.suggest(); expect(reply.statusCode, reply.body).toBe(200); return JSON.parse(f.execute.mock.calls.at(-1)![0].input).location; };
+    expect(await location()).toBe("The lighthouse");
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE id=$1", [f.turnId, mara]); expect(await location()).toBe("The flooded market");
+    // Without the context, the next turn goes back to the Starting Character.
+    await pool.query("DELETE FROM campaign_story_memory_enrollments WHERE campaign_id=$1", [f.campaignId]); expect(await location()).toBe("The lighthouse");
   });
 
   it("refuses an old revision, an active generation, an installation without a provider, and another owner", async () => {
