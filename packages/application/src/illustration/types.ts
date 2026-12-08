@@ -79,12 +79,16 @@ export type IllustrationImageJobStatus =
   | "cancelled"
   | "expired";
 
+/** The image job targets this build runs. Both claim queries name them, so a target from a newer build stays queued. */
+export const RUNNABLE_IMAGE_JOB_TARGETS = ["turn_illustration", "world_cover", "streaming_illustration"] as const;
+export type RunnableImageJobTarget = typeof RUNNABLE_IMAGE_JOB_TARGETS[number];
+
 export type IllustrationImageJob = Readonly<{
   id: string;
   campaignId: string | null;
   turnId: string | null;
   worldId: string | null;
-  targetType: "turn_illustration" | "world_cover" | "streaming_illustration";
+  targetType: RunnableImageJobTarget;
   segmentId: string | null;
   generationJobId: string | null;
   imageCount: 1 | 2;

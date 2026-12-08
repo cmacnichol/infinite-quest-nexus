@@ -1,6 +1,6 @@
 import { castPersistedCandidateSchema } from "../../contracts/src/campaign-cast-discovery.js";
 import { castEffectiveAliases, castFieldSchema } from "../../contracts/src/campaign-cast.js";
-import { CAST_DISCOVERY_PROTOCOL, castDiscoveryOutputSchema, castDiscoverySourceSchema, type CastDiscoveryCandidate, type CastDiscoveryIdentitySnapshot, type CastDiscoverySource, type CastIdentityPolicy, type CastIdentityBasis } from "../../contracts/src/campaign-cast-discovery.js";
+import { CAST_DISCOVERY_PROTOCOL, castDiscoveryOutputSchema, castDiscoveryOutputSchemaFor, castDiscoverySourceSchema, type CastDiscoveryCandidate, type CastPersistedCandidate, type CastDiscoveryIdentitySnapshot, type CastDiscoverySource, type CastFactPolicy, type CastIdentityPolicy, type CastIdentityBasis } from "../../contracts/src/campaign-cast-discovery.js";
 import type { CastCharacter, CastField, CastOrigin } from "../../contracts/src/campaign-cast.js";
 import { estimateTokens, sha256, stableStringify } from "./text.js";
 import { projectCastFictionText } from "./character-fiction-authority.js";
@@ -102,7 +102,7 @@ type ValidatedCandidate = CastDiscoveryCandidate & { resolvedOrigin: CastOrigin;
 export type CastDiscoveryValidation = {
   accepted: ValidatedCandidate[];
   rejected: { localKey: string; code: string }[];
-  unresolved: { candidate: CastDiscoveryCandidate; code: string }[];
+  unresolved: { candidate: CastPersistedCandidate; code: string }[];
 };
 const fieldCues: Record<CastField, RegExp> = {
   "identity.pronouns": /\b(?:pronouns?|he|she|they|him|her|them)\b/iu,
@@ -253,6 +253,8 @@ type DiscoveryValidationInput = {
   pointOfViewCharacterId?: string;
   /** Phrases the campaign marked as not a character. They apply under every policy, never to a known name or an explicit identity. */
   nonCharacterRules?: readonly string[];
+  /** Chooses the output parser. The `sentence_v2` fact rules come with the release that writes it. */
+  factPolicy?: CastFactPolicy | undefined;
   /** Which `worldCharacters` a Cast member already represents; the others are world-only. */
   worldIdentityOwners?: readonly { entityId: string; characterId: string }[];
 };
@@ -309,7 +311,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
   const nonCharacterRules = explicitIdentity ? [] : input.nonCharacterRules ?? [];
   const worldIdentities = confident || nonCharacterRules.length ? castWorldNames(input.worldCharacters ?? [], input.worldIdentityOwners ?? []) : [];
   const knownNames = [...castIdentities, ...worldIdentities].flatMap((identity) => identity.names).concat((input.historicalNames ?? []).map((item) => item.name));
-  const source = castDiscoverySourceSchema.parse(input.source), output = castDiscoveryOutputSchema.parse(input.output);
+  const source = castDiscoverySourceSchema.parse(input.source), output = castDiscoveryOutputSchemaFor(input.factPolicy).parse(input.output);
   const paragraphs = new Map(source.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]));
   const known = new Map(knownCharacters.map((person) => [person.id, person]));
   const result: CastDiscoveryValidation = { accepted: [], rejected: [], unresolved: [] };
@@ -405,7 +407,7 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     let invalid: string | null = null;
     for (const observation of candidate.observations) {
       const context = paragraphs.get(observation.paragraphId)!;
-      if (!contains(observation.quote, observation.value) || !fieldCues[observation.field].test(observation.quote)) invalid = "unsupported_field";
+      if (!contains(observation.quote, observation.value) || !(fieldCues as Partial<Record<string, RegExp>>)[observation.field]?.test(observation.quote)) invalid = "unsupported_field";
       // On a "you" identity, named attribution may use only the Point-of-View Character's own names.
       const attributionNames = [candidate.name, ...candidate.aliases].filter(term => !secondPersonIdentity || pointOfViewNames.has(normalizeEntityTerm(term)));
       const named = directlyAttributes(observation.quote, attributionNames, observation.value);
@@ -434,7 +436,8 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const identityBasis: CastIdentityBasis = explicitIdentity ? "user_confirmed" : candidate.existingCharacterId
       ? secondPersonIdentity || campaignCorroborated && !confident ? "corroborated" : "unique_name"
       : world && input.worldVersionId ? worldCorroborated && !confident ? "corroborated" : "unique_world_name" : "new_identity";
-    result.accepted.push({ ...candidate, identityBasis, resolvedOrigin: candidate.existingCharacterId ? known.get(candidate.existingCharacterId)!.origin
+    // Only a field with a cue gets here, and every cue belongs to a `castFieldSchema` field.
+    result.accepted.push({ ...candidate as CastDiscoveryCandidate, identityBasis, resolvedOrigin: candidate.existingCharacterId ? known.get(candidate.existingCharacterId)!.origin
       : world && input.worldVersionId ? { kind: "world", worldVersionId: input.worldVersionId, entityId: world.entityId } : { kind: "discovered" } });
   }
   return result;

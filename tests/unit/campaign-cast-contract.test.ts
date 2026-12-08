@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { castAuthoredValuesSchema, castBoundarySchema, castCharacterSchema, castEvidenceSchema, castObservationSchema, castProfileSchema, castScopeSchema, castCommandSchema, castDetailProfileSchema, castOverrideProfileSchema, castOverrideSchema, castTrackedFieldSchema, CAST_STATUS_VALUES, editCastCharacterSchema, portableCampaignCastSchema, SUPPORTED_CAST_ARCHIVE_VERSIONS, castArchiveNeedsV7 } from "../../packages/contracts/src/campaign-cast.js";
+import { Ajv } from "ajv";
+import { castContextFictionFieldSchema, castGenerationSnapshotSchema } from "../../packages/contracts/src/campaign-cast-context.js";
+import { castDiscoveryFrozenIdentitySchema, castDiscoveryOutputSchemaFor, castFactPolicyOutputSchemaVersion } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { sha256Hex } from "../../packages/contracts/src/hash.js";
+import { castDiscoveryTrustedPrompt } from "../../packages/contracts/src/prompt-library.js";
+import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { validateCampaignArchiveCast } from "../../packages/contracts/src/archives.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -323,4 +329,45 @@ describe("set_starting_profile", () => {
     expect(portableCampaignCastSchema.safeParse(archive).success).toBe(true);
     expect(portableCampaignCastSchema.safeParse({ ...archive, events: [...archive.events, event(2, [{ command: command(characterId) }])] }).success).toBe(false);
   });
+});
+
+it("cast-context-v2 fiction fields still refuse status", () => {
+  expect(castContextFictionFieldSchema.safeParse("state.status").success).toBe(false);
+  const snapshot = (version: string) => ({ version, scope: { ownerUserId: id, campaignId: id }, worldVersionId: id, revision: 1, boundary: { turnNumber: 1, timelineRevision: 0 },
+    coverageStartTurn: 1, trackedThroughTurn: 1, discoveryStatus: "current", details: [{ characterId: id, observations: [], overrides: [] }],
+    characters: [{ id, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 1, lastObservedTurn: 1 }],
+    fiction: [{ characterId: id, fields: [{ field: "state.status", value: "dead", source: "observation", evidenceKind: "turn", evidenceId: "e1", effectiveTurn: 1 }] }] });
+  expect(castGenerationSnapshotSchema.safeParse(snapshot("cast-context-v3")).success).toBe(true);
+  expect(castGenerationSnapshotSchema.safeParse(snapshot("cast-context-v2")).success).toBe(false);
+  expect(castGenerationSnapshotSchema.safeParse(snapshot("cast-context-v1")).success).toBe(false);
+  const { fiction: _fiction, ...without } = snapshot("cast-context-v3");
+  expect(castGenerationSnapshotSchema.safeParse(without).success).toBe(false);
+});
+
+it("the three identity prompts are byte-identical to the recorded text", () => {
+  // Recorded on the release before fact policies. A frozen job binds its plan hash to these bytes.
+  expect((["cast-discovery-prompt-v1", "cast-discovery-prompt-v2", "cast-discovery-prompt-v3"] as const).map(name => sha256Hex(castDiscoveryTrustedPrompt(name)))).toEqual([
+    "4ed8cdd9301f58675fc626d315571b1a97e77e8550735ea1bbf6b0db40222b68",
+    "dae6f6fd0fa232dc9bb51751aeff8104b12968e1cc5872f4e37958bd473450ec",
+    "fd168e4f01cadc6e91db4df651b684a9548dab02c68d6e4419b74627455bbbb6"
+  ]);
+});
+
+it("chooses the discovery output by fact policy and never adds the policy to a strict admission", () => {
+  const strict = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy: "confident_v3", promptIdentifier: "cast-discovery-prompt-v3" });
+  // A build from before fact policies refuses an admission with the extra key.
+  expect(Object.keys(strict)).not.toContain("factPolicy");
+  expect(castDiscoveryFrozenIdentitySchema.safeParse({ ...strict, factPolicy: "sentence_v3" }).success).toBe(false);
+  const output = (version: number, field: string) => ({ version, characters: [{ localKey: "a", name: "Mara", aliases: [], existingCharacterId: null,
+    identityEvidence: [{ paragraphId: "p1", quote: "Mara" }], observations: [{ paragraphId: "p1", quote: "Mara is dead", field, value: "dead", mode: "fact", speakerCharacterId: null }] }] });
+  for (const policy of ["strict", "sentence_v2"] as const) {
+    const schema = castDiscoveryOutputSchemaFor(policy), version = policy === "strict" ? 1 : 2;
+    const wire = new Ajv({ strict: false, formats: { uuid: true } }).compile(getProviderOutputSchemaV2("cast_discovery", castFactPolicyOutputSchemaVersion[policy]).schema);
+    for (const [value, accepted] of [[output(version, "state.location"), true], [output(version, "state.status"), policy === "sentence_v2"], [output(3 - version, "state.location"), false]] as const) {
+      expect(schema.safeParse(value).success).toBe(accepted);
+      expect(wire(value)).toBe(accepted);
+    }
+  }
+  // Presets and probes take the first version, so it stays v1.
+  expect(getProviderOutputSchemaV2("cast_discovery").version).toBe("cast-discovery-v1");
 });

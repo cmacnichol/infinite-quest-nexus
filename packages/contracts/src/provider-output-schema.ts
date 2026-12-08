@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sha256Hex } from "./hash.js";
-import { castFieldSchema } from "./campaign-cast.js";
+import { castFieldSchema, castTrackedFieldSchema } from "./campaign-cast.js";
 
 /**
  * Provider-facing response envelopes for new version-two execution contracts.
@@ -213,15 +213,15 @@ function entry(operation: ProviderOutputSchemaOperationV2, version: string, name
 }
 
 const castEvidence = { paragraphId: string(1, 200), quote: string(1, 1000) };
-const castDiscovery = closed({ version: { const: 1 }, characters: { type: "array", maxItems: 20, items: closed({
+const castDiscoverySchema = (version: 1 | 2, fields: readonly string[]) => closed({ version: { const: version }, characters: { type: "array", maxItems: 20, items: closed({
   localKey: string(1, 100), name: text(200), aliases: stringList(20, 200), existingCharacterId: { anyOf: [uuidSchema, { type: "null" }] },
   identityEvidence: { type: "array", minItems: 1, maxItems: 8, items: closed(castEvidence) },
-  observations: { type: "array", maxItems: 20, items: closed({ ...castEvidence, field: { enum: castFieldSchema.options }, value: string(1, 2000),
+  observations: { type: "array", maxItems: 20, items: closed({ ...castEvidence, field: { enum: fields }, value: string(1, 2000),
     mode: { enum: ["fact", "claim"] }, speakerCharacterId: { anyOf: [uuidSchema, { type: "null" }] } }) }
 }) } });
 
 const preferredRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, ProviderOutputSchemaV2>> = deepFreeze({
-  cast_discovery: entry("cast_discovery", "cast-discovery-v1", "infinite_quest_cast_discovery_v1", castDiscovery),
+  cast_discovery: entry("cast_discovery", "cast-discovery-v1", "infinite_quest_cast_discovery_v1", castDiscoverySchema(1, castFieldSchema.options)),
   story: entry("story", "story-native-v2", "infinite_quest_story_native_v2", story, true),
   choices: entry("choices", "choices-v2", "infinite_quest_choices_v2", choices),
   continuity_review: entry("continuity_review", "continuity-review-v2", "infinite_quest_continuity_review_v2", continuityReview),
@@ -248,6 +248,8 @@ const preferredRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, Provid
 const baseVersionedRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, readonly ProviderOutputSchemaV2[]>> = {
   ...(Object.fromEntries(Object.entries(preferredRegistry).map(([operation, schema]) => [operation, [schema]])) as Record<ProviderOutputSchemaOperationV2, ProviderOutputSchemaV2[]>),
   story: [entry("story", "story-native-v3", "infinite_quest_story_paragraphs_v3", storyParagraphs, true), preferredRegistry.story],
+  // The fact policy names its version, so v2 is never picked by preference. v1 stays first for every other reader.
+  cast_discovery: [preferredRegistry.cast_discovery, entry("cast_discovery", "cast-discovery-v2", "infinite_quest_cast_discovery_v2", castDiscoverySchema(2, castTrackedFieldSchema.options))],
   source_synthesis: [preferredRegistry.source_synthesis, entry("source_synthesis", "source-synthesis-grammar-v2", "infinite_quest_source_synthesis_grammar_v2", sourceSynthesisLocal)],
   source_character: [preferredRegistry.source_character, entry("source_character", "source-character-grammar-v2", "infinite_quest_source_character_grammar_v2", sourceSynthesisLocal)]
 };

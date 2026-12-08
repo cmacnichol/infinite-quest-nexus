@@ -11,6 +11,7 @@ import type {
   IllustrationWorkerPorts
 } from "../../../packages/application/src/index.js";
 import type { PrivateIllustrationAssetPublicationCoordinator } from "../../../packages/application/src/illustration/private-illustration-asset-publication.js";
+import { RUNNABLE_IMAGE_JOB_TARGETS, type RunnableImageJobTarget } from "../../../packages/application/src/illustration/types.js";
 import { Agent, Dispatcher1Wrapper } from "undici";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 import { initialOwnerId, withTransaction } from "../../../packages/database/src/pool.js";
@@ -61,7 +62,7 @@ type ImageJobRow = {
   campaign_id: string | null;
   turn_id: string | null;
   world_id: string | null;
-  target_type: "turn_illustration" | "world_cover" | "streaming_illustration";
+  target_type: RunnableImageJobTarget;
   segment_id: string | null;
   generation_job_id: string | null;
   image_count: 1 | 2;
@@ -551,15 +552,16 @@ async function claimImageJob(pool: DatabasePool, workerId: string, leaseSeconds:
     const result = await client.query<ImageJobRow & { previous_status: string; previous_remote_job_id: string | null }>(
       `WITH candidate AS (
          SELECT id, status AS previous_status, remote_job_id AS previous_remote_job_id FROM image_jobs
-          WHERE (status = 'queued' AND next_attempt_at <= now())
+          WHERE target_type = ANY($3::text[])
+            AND ((status = 'queued' AND next_attempt_at <= now())
              OR (status = 'provider_pending' AND next_poll_at <= now())
-             OR (status IN ('generating', 'downloading') AND lease_expires_at < now())
+             OR (status IN ('generating', 'downloading') AND lease_expires_at < now()))
           ORDER BY COALESCE(next_poll_at, next_attempt_at), created_at FOR UPDATE SKIP LOCKED LIMIT 1
        )
        UPDATE image_jobs j SET status = 'generating', attempts = attempts + CASE WHEN remote_job_id IS NULL THEN 1 ELSE 0 END, lease_owner = $1,
          lease_expires_at = now() + ($2::text || ' seconds')::interval, updated_at = now()
        FROM candidate WHERE j.id = candidate.id RETURNING j.*, candidate.previous_status, candidate.previous_remote_job_id`,
-      [workerId, leaseSeconds]
+      [workerId, leaseSeconds, RUNNABLE_IMAGE_JOB_TARGETS]
     );
     const row = result.rows[0];
     if (row && row.previous_status === "queued" && !row.previous_remote_job_id) await captureImageActivity(client, row.id, row.owner_user_id, "image.generating");

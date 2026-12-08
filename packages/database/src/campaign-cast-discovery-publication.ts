@@ -1,4 +1,4 @@
-import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
+import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchemaFor, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
 import { type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
 import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
@@ -64,12 +64,13 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   if (fullSource.sourceHash !== claim.source.sourceHash) throw new Error("Discovery source changed.");
   const captured = claim.identities;
   const identityPolicy = claim.execution.admission?.identityPolicy ?? "strict";
+  const factPolicy = claim.execution.admission?.factPolicy ?? "strict";
   const validationWorldCharacters = [...captured.worldCharacters, ...(captured.representedWorldCharacters ?? [])];
   const worldIdentityOwners = (captured.representedWorldCharacters ?? []).map(({ entityId, characterId }) => ({ entityId, characterId }));
   let current = await initializeCastWithClient(client, claim.scope);
   // Read at publication and under the campaign lock, so every rule saved before this transaction applies.
   const { nonCharacterRules } = await readCampaignMatchingSettings(client, claim.scope);
-  const output = castDiscoveryOutputSchema.parse(claim.output);
+  const output = castDiscoveryOutputSchemaFor(factPolicy).parse(claim.output);
   const resolvedOutput = { ...output, characters: output.characters.map(candidate => {
     if (candidate.existingCharacterId) return candidate;
     const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
@@ -83,7 +84,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const sourceTurn = (await client.query<{ pov_character_id: string | null }>("SELECT pov_character_id FROM turns WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3",
     [claim.source.turnId, claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
   const capturedPointOfView = sourceTurn ? sourceTurn.pov_character_id ?? captured.characters.find(person => person.origin.kind === "protagonist")?.id : undefined;
-  const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, knownCharacters: captured.characters,
+  const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, factPolicy, knownCharacters: captured.characters,
     worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
     nonCharacterRules, worldIdentityOwners, ...(capturedPointOfView ? { pointOfViewCharacterId: capturedPointOfView } : {}) });
   const pinned = (await client.query(`SELECT c.world_version_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
@@ -150,7 +151,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const effectiveNow = now?.mergedIntoCharacterId ?? now?.id;
     const pointOfViewNow = current.characters.find(person => person.id === capturedPointOfView);
     const currentPointOfView = pointOfViewNow?.mergedIntoCharacterId ?? pointOfViewNow?.id ?? capturedPointOfView;
-    const checked = validateCastDiscovery({ source: claim.source, output: { version: 1, characters: [{ ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId }] }, knownCharacters: reconciled,
+    const checked = validateCastDiscovery({ source: claim.source, factPolicy, output: { version: output.version, characters: [{ ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId }] }, knownCharacters: reconciled,
       worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
       nonCharacterRules, worldIdentityOwners, ...(currentPointOfView ? { pointOfViewCharacterId: currentPointOfView } : {}) });
     if (!checked.accepted.length) { rejected.push(...checked.rejected); unresolved.push(...checked.unresolved); continue; }

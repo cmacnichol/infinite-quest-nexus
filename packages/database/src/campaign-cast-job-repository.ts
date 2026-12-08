@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { CAST_DISCOVERY_PROTOCOL, castDiscoveryFrozenIdentitySchema, isCastDiscoveryTimeout, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, castDiscoverySourceSchema, type CastDiscoverySource } from "../../contracts/src/campaign-cast-discovery.js";
+import { CAST_DISCOVERY_PROTOCOL, castDiscoveryFrozenIdentitySchema, isCastDiscoveryTimeout, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchemaFor, CAST_RUNNABLE_FACT_POLICIES, castFactPolicyOutputSchemaVersion, castDiscoverySourceSchema, type CastFactPolicy, type CastDiscoverySource } from "../../contracts/src/campaign-cast-discovery.js";
 import { castScopeSchema, type CastScope } from "../../contracts/src/campaign-cast.js";
 import { resolveCharacterTracking, type CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { deriveTextExecutionPlan, readTextExecutionPlan, readTextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
 import { assertDirectResponseContractRouteBasisAuthority, bindFrozenResponseContractInvocationV2, readFrozenResponseContractsV2 } from "../../contracts/src/generation-response-contract.js";
+import { originalProviderSchemaVersion } from "../../contracts/src/provider-output-schema.js";
 import { castDiscoveryTrustedPrompt } from "../../contracts/src/prompt-library.js";
 import { buildCastDiscoverySource, chunkCastDiscoverySource } from "../../domain/src/campaign-cast-discovery.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
@@ -35,16 +36,25 @@ export async function assertCampaignTracksDiscovery(client: DatabaseClient, scop
   if (!campaignLevelGrantsDiscovery(campaign.character_tracking)) throw new CampaignCastError("campaign_tracking_off");
 }
 
+/** The frozen fact policy of a discovery job or scan as SQL text. Read without parsing the rest, which a newer build may have written. */
+export const castFactPolicySql = (alias: string) => `COALESCE(${alias}.execution_snapshot->'admission'->>'factPolicy','strict')`;
+
+/** Work frozen under a fact policy this build does not run is held: never parsed, never changed, never failed. */
+export function isHeldCastDiscoverySnapshot(snapshot: unknown, factPolicies: readonly CastFactPolicy[] = CAST_RUNNABLE_FACT_POLICIES): boolean {
+  const policy = (snapshot as { admission?: { factPolicy?: unknown } } | null)?.admission?.factPolicy ?? "strict";
+  return !(factPolicies as readonly unknown[]).includes(policy);
+}
+
 export function readCastDiscoveryExecution(value: unknown): CastDiscoveryExecution {
   const parsed = z.object({ providerProfileId: z.uuid(), plan: z.unknown(), admission: z.object({
     routeBasis: z.unknown(), frozenResponseContracts: z.unknown(), providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]),
     configuration: z.record(z.string(), z.unknown()),
-    identityPolicy: z.unknown().optional(), promptIdentifier: z.unknown().optional(), castPresetsEnabled: z.boolean().optional() }).strict().optional() }).strict().parse(value);
+    identityPolicy: z.unknown().optional(), factPolicy: z.unknown().optional(), promptIdentifier: z.unknown().optional(), castPresetsEnabled: z.boolean().optional() }).strict().optional() }).strict().parse(value);
   const providerProfileId = parsed.providerProfileId;
   const plan = readTextExecutionPlan(parsed.plan);
   if (!plan || plan.protocolVersion !== CAST_DISCOVERY_PROTOCOL || !isCastDiscoveryTimeout(plan.requestTimeoutMs)) throw new Error("Invalid cast discovery execution snapshot.");
   if (!parsed.admission) return { providerProfileId, plan };
-  const identity = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy: parsed.admission.identityPolicy, promptIdentifier: parsed.admission.promptIdentifier });
+  const identity = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy: parsed.admission.identityPolicy, factPolicy: parsed.admission.factPolicy, promptIdentifier: parsed.admission.promptIdentifier });
   const trustedPrompt = castDiscoveryTrustedPrompt(identity.promptIdentifier);
   const routeBasis = readTextExecutionRouteBasis(parsed.admission.routeBasis);
   const frozenResponseContracts = readFrozenResponseContractsV2(parsed.admission.frozenResponseContracts);
@@ -55,9 +65,12 @@ export function readCastDiscoveryExecution(value: unknown): CastDiscoveryExecuti
     assertDirectResponseContractRouteBasisAuthority(frozenResponseContracts.queuedPolicy, routeBasis);
     if (deriveTextExecutionPlan(routeBasis, trustedPrompt).planHash !== plan.planHash) throw new Error("Invalid cast discovery plan binding.");
   }
-  bindFrozenResponseContractInvocationV2({ frozen: frozenResponseContracts, routeBasis, plan,
+  const contract = bindFrozenResponseContractInvocationV2({ frozen: frozenResponseContracts, routeBasis, plan,
     invocationKey: "cast_discovery:nonstream", operation: "cast_discovery", trustedOperationPrompt: trustedPrompt });
-  return { providerProfileId, plan, admission: { ...parsed.admission, ...identity, routeBasis, frozenResponseContracts } };
+  if (originalProviderSchemaVersion(contract.schemaVersion) !== castFactPolicyOutputSchemaVersion[identity.factPolicy ?? "strict"]) {
+    throw new Error("Invalid cast discovery response schema for the frozen fact policy.");
+  }
+  return { providerProfileId, plan, admission: { ...parsed.admission, ...identity, factPolicy: identity.factPolicy, routeBasis, frozenResponseContracts } };
 }
 
 const readExecution = readCastDiscoveryExecution;
@@ -117,9 +130,10 @@ export async function reconcileCastDiscoveryBoundary(client: DatabaseClient, sco
       await client.query(`UPDATE campaign_cast_discovery_jobs SET status='cancelled',lease_token=NULL,lease_owner=NULL,
         lease_expires_at=NULL,updated_at=clock_timestamp() WHERE id=$1`, [job.id]);
       await client.query("UPDATE campaign_cast_discovery_candidates SET status='cancelled' WHERE job_id=$1 AND status='pending'", [job.id]);
-      // A changed source keeps its frozen admission.
+      // A changed source keeps its frozen admission. A held one is copied as it is, because this build may not be able to read it.
       if (retained) await enqueueFrozenDiscovery(client, { scope, turnId: job.turn_id, admissionUnavailable: job.execution_snapshot.unavailable === true,
-        execution: job.execution_snapshot.unavailable === true ? { unavailable: true } : readExecution(job.execution_snapshot) });
+        execution: job.execution_snapshot.unavailable === true ? { unavailable: true }
+          : isHeldCastDiscoverySnapshot(job.execution_snapshot) ? job.execution_snapshot : readExecution(job.execution_snapshot) });
       continue;
     }
     // Revoke in-flight work without resetting spent attempts or replaying published chunks.
@@ -158,8 +172,8 @@ function claimFromRow(value: unknown): CastDiscoveryClaim {
   const row = z.object({ id: z.uuid(), campaign_id: z.uuid(), owner_user_id: z.uuid(), turn_id: z.uuid(), turn_number: ordinal,
     narration_revision: ordinal, timeline_revision: ordinal, source_hash: z.string(), source: castDiscoverySourceSchema,
     chunks: z.array(castDiscoverySourceSchema).min(1).max(32), chunk_ordinal: ordinal, attempt: ordinal.max(2), retry_generation: ordinal,
-    lease_token: z.uuid(), checkpoint: castDiscoveryOutputSchema.nullable(), execution_snapshot: z.unknown(), identity_snapshot: castDiscoveryIdentitySnapshotSchema }).parse(value);
-  const chunks = row.chunks;
+    lease_token: z.uuid(), checkpoint: z.unknown(), execution_snapshot: z.unknown(), identity_snapshot: castDiscoveryIdentitySnapshotSchema }).parse(value);
+  const chunks = row.chunks, execution = readExecution(row.execution_snapshot);
   const bound = (source: CastDiscoverySource) => source.turnId === row.turn_id && source.turnNumber === row.turn_number
     && source.scope.ownerUserId === row.owner_user_id && source.scope.campaignId === row.campaign_id
     && source.narrationRevision === row.narration_revision && source.timelineRevision === row.timeline_revision && source.sourceHash === row.source_hash;
@@ -170,8 +184,8 @@ function claimFromRow(value: unknown): CastDiscoveryClaim {
   }
   if (!chunks[row.chunk_ordinal]) throw new Error("Invalid discovery chunk checkpoint.");
   return { id: z.uuid().parse(row.id), scope: castScopeSchema.parse({ ownerUserId: row.owner_user_id, campaignId: row.campaign_id }),
-    source: chunks[row.chunk_ordinal]!, chunkOrdinal: row.chunk_ordinal, chunkCount: chunks.length, execution: readExecution(row.execution_snapshot),
-    attempt: row.attempt, retryGeneration: row.retry_generation, leaseToken: z.uuid().parse(row.lease_token), output: row.checkpoint === null ? null : castDiscoveryOutputSchema.parse(row.checkpoint), identities: row.identity_snapshot };
+    source: chunks[row.chunk_ordinal]!, chunkOrdinal: row.chunk_ordinal, chunkCount: chunks.length, execution,
+    attempt: row.attempt, retryGeneration: row.retry_generation, leaseToken: z.uuid().parse(row.lease_token), output: row.checkpoint === null ? null : castDiscoveryOutputSchemaFor(execution.admission?.factPolicy).parse(row.checkpoint), identities: row.identity_snapshot };
 }
 
 async function lockLiveClaim(client: DatabaseClient, claim: CastDiscoveryClaim) {
@@ -183,7 +197,8 @@ async function lockLiveClaim(client: DatabaseClient, claim: CastDiscoveryClaim) 
   return row ? { row, campaign } : null;
 }
 
-export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: () => boolean, scansEnabled = () => false, presetsEnabled = () => false) {
+export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: () => boolean, scansEnabled = () => false, presetsEnabled = () => false,
+  factPolicies: readonly CastFactPolicy[] = CAST_RUNNABLE_FACT_POLICIES) {
   return {
     /** Explicit user retry. Any replacement admission must be prepared before this transaction. */
     async retryFailed(rawScope: CastScope, rawId: string, rawRequest: RetryCastDiscovery, replacement?: CastDiscoveryExecution, transactionClient?: DatabaseClient) {
@@ -216,6 +231,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
         if (!job.chunks.length || job.chunk_ordinal >= job.chunks.length) throw new CampaignCastError("cast_invalid_request");
         if (job.execution_snapshot.unavailable && !replacement) throw new CampaignCastError("cast_discovery_admission_required");
+        if (isHeldCastDiscoverySnapshot(replacement ?? job.execution_snapshot, factPolicies)) throw new CampaignCastError("cast_discovery_unavailable");
         const execution = readExecution(replacement ?? job.execution_snapshot);
         if (job.execution_snapshot.unavailable && execution.admission) execution.admission.castPresetsEnabled = false;
         const generation = job.retry_generation + 1;
@@ -239,6 +255,8 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         // budget or cancelling it when the user cancels the scan.
         // Automatic jobs run in turn order, but a job that has failed for good is a
         // reported gap awaiting explicit retry: it must not stop later turns.
+        // Work frozen by a newer build is never picked: it keeps its place and its attempts, later automatic
+        // jobs of its campaign wait behind it, and every other campaign runs.
         const candidate = (await client.query(`SELECT c.id, pick.job_id FROM campaigns c
           LEFT JOIN LATERAL (
             SELECT s.id, head.source FROM campaign_cast_scans s
@@ -255,6 +273,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
               AND (scan.source->>'narrationRevision')::int=j.narration_revision
               AND scan.source->>'sourceHash'=j.source_hash AND j.protocol=$2), false) AS priority) requested
             WHERE j.campaign_id=c.id AND j.owner_user_id=c.owner_user_id
+              AND ${castFactPolicySql("j")}=ANY($3::text[])
               AND ((j.status IN ('queued','retry_wait') AND j.available_at<=clock_timestamp())
                 OR (j.status='running' AND j.lease_expires_at<=clock_timestamp()))
               AND (requested.priority OR (j.scan_id IS NULL AND NOT EXISTS (
@@ -265,16 +284,17 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           ) pick
           WHERE NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs live WHERE live.campaign_id=c.id
             AND live.status='running' AND live.lease_expires_at>clock_timestamp())
-          ORDER BY pick.priority DESC,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [scansEnabled(), CAST_DISCOVERY_PROTOCOL])).rows[0];
+          ORDER BY pick.priority DESC,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [scansEnabled(), CAST_DISCOVERY_PROTOCOL, factPolicies])).rows[0];
         if (!candidate || !enabled()) return null;
         // Recheck eligibility under the campaign lock: another worker may have
         // finished the selected job just before we obtained the lock.
         const job = (await client.query(`SELECT * FROM campaign_cast_discovery_jobs j WHERE campaign_id=$1 AND id=$2
+          AND ${castFactPolicySql("j")}=ANY($3::text[])
           AND ((status IN ('queued','retry_wait') AND available_at<=clock_timestamp())
             OR (status='running' AND lease_expires_at<=clock_timestamp()))
           AND (scan_id IS NULL OR EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.id=j.scan_id AND s.status IN ('queued','running')))
           AND NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs live WHERE live.campaign_id=$1 AND live.status='running'
-            AND live.lease_expires_at>clock_timestamp()) FOR UPDATE`, [candidate.id, candidate.job_id])).rows[0];
+            AND live.lease_expires_at>clock_timestamp()) FOR UPDATE`, [candidate.id, candidate.job_id, factPolicies])).rows[0];
         if (!job) return null;
         // Release the unique running slot if an expired lease belonged to another job.
         await client.query(`UPDATE campaign_cast_discovery_jobs SET status='queued',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
@@ -293,7 +313,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
       });
     },
     async checkpoint(claim: CastDiscoveryClaim, value: unknown): Promise<boolean> {
-      const output = castDiscoveryOutputSchema.parse(value);
+      const output = castDiscoveryOutputSchemaFor(claim.execution.admission?.factPolicy).parse(value);
       return withTransaction(pool, async (client) => {
         const live = await lockLiveClaim(client, claim);
         if (!live) return false;

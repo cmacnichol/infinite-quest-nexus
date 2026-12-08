@@ -1,5 +1,5 @@
 import { isPointOfViewContextProtocol, usesYieldingStateEdits } from "../../contracts/src/story-prompt.js";
-import { castContextFictionFieldSchema, castGenerationSnapshotSchema, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
+import { castContextStatusFictionFieldSchema, castGenerationSnapshotSchema, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
 import { castFieldSchema, stateEditReplacement, type CastEvidence, type CastField } from "../../contracts/src/campaign-cast.js";
 import { castEvidenceOrder, projectCastProfile, validateCastFiction } from "./campaign-cast.js";
 import { buildScopedEntityCatalog, findEntityReferences } from "./entity-references.js";
@@ -61,7 +61,7 @@ export function selectCastContext(input: {
   recentLeaderIds?: readonly string[];
 }): CastContextSelection {
   const snapshot = castGenerationSnapshotSchema.parse(input.snapshot);
-  if (snapshot.version === "cast-context-v2") return selectCastContextV2(snapshot, input);
+  if (snapshot.version !== "cast-context-v1") return selectCastContextV2(snapshot, input);
   const retractedObservationIds = snapshot.retractedObservationIds ? new Set(snapshot.retractedObservationIds) : input.retractedObservationIds;
   const budget = Number.isFinite(input.budgetTokens) ? Math.max(0, Math.floor(input.budgetTokens)) : 0;
   const baseTurn = snapshot.boundary.turnNumber;
@@ -155,7 +155,7 @@ export function selectCastContext(input: {
 
 /** A v2 provider projection, already ranked by relevance and stripped of non-fiction. */
 export type CastFictionCandidate = { characterId: string; name: string; revision?: number; fields: readonly { field: string; value: string; source: string; evidenceKind?: "turn" | "user" | "world" | "historical_world" | undefined; evidenceId?: string | undefined; effectiveTurn?: number | undefined }[] };
-const CAST_FICTION_FIELD_ORDER = castContextFictionFieldSchema.options;
+const CAST_FICTION_FIELD_ORDER = castContextStatusFictionFieldSchema.options;
 /** Admit the smallest identities first, then allocate one field per character per round. */
 export function allocateCastFictionContext(candidates: readonly CastFictionCandidate[], headroom: number, notice = "", coverage: CastContextSelection["coverage"] = { fromTurn: null, throughTurn: null, baseTurn: 0, current: false }, overridesFirst = false): {
   content: string; estimatedTokens: number; omittedCharacterIds: string[]; omittedFieldCount: number; omittedFields: { characterId: string; field: string; reason: "budget" }[];

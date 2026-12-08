@@ -10,7 +10,8 @@ import {
   CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION,
   CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
   HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION,
-  POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION
+  POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION,
+  STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, isStatusContextProtocol
 } from "./story-prompt.js";
 
 type DeepReadonly<T> = T extends readonly (infer U)[] ? readonly DeepReadonly<U>[]
@@ -123,12 +124,18 @@ export const HISTORY_COVERAGE_POLICY = {
 
 export function isCastV2ContextProtocol(value: unknown): boolean {
   return value === CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION || value === HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION || value === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION || value === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION
-    || value === POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION || value === HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION;
+    || value === POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION || value === HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION
+    || isStatusContextProtocol(value);
+}
+
+/** The only place that chooses the cast snapshot version. Enqueue, claim and commit must agree, or a paid job ends as stale. */
+export function castContextVersionForProtocol(contextProtocol: unknown): "cast-context-v1" | "cast-context-v2" | "cast-context-v3" {
+  return isStatusContextProtocol(contextProtocol) ? "cast-context-v3" : isCastV2ContextProtocol(contextProtocol) ? "cast-context-v2" : "cast-context-v1";
 }
 
 export function isHistoryCoverageContextProtocol(value: unknown): boolean {
   return value === HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION || value === HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION || value === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION
-    || value === HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION;
+    || value === HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION || value === HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION;
 }
 
 export function defaultStoryMemoryPolicy(capability: StoryMemoryCapability): StoryMemoryPolicy {
@@ -206,7 +213,8 @@ export const storyMemoryPolicySnapshotSchema = z.object({
     z.literal(STORY_MEMORY_CONTEXT_POLICY_VERSION),
     z.literal(CAST_STORY_MEMORY_CONTEXT_POLICY_VERSION),
     z.literal(HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION), z.literal(CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION), z.literal(HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION), z.literal(CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION), z.literal(HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION),
-    z.literal(POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION), z.literal(HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION)
+    z.literal(POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION), z.literal(HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION),
+    z.literal(STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION), z.literal(HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION)
   ]),
   castContext: z.literal(true).optional(),
   castDiscoveryEnabled: z.boolean().optional(),
@@ -214,7 +222,7 @@ export const storyMemoryPolicySnapshotSchema = z.object({
     z.literal(LEGACY_STORY_MEMORY_PROMPT_PROTOCOL_VERSION),
     z.literal(PREVIOUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION),
     z.literal(STORY_MEMORY_PROMPT_PROTOCOL_VERSION), z.literal(CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION), z.literal(CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION), z.literal(CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION),
-    z.literal(POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)
+    z.literal(POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION), z.literal(STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)
   ]),
   providerConfigurationFingerprint: z.string().regex(/^[a-f0-9]{64}$/)
 }).strict().superRefine((value, context) => {
@@ -223,9 +231,11 @@ export const storyMemoryPolicySnapshotSchema = z.object({
   const newCast = value.contextProtocol === CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION || value.contextProtocol === HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION;
   const v3Cast = value.contextProtocol === CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION || value.contextProtocol === HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION;
   const pointOfViewCast = value.contextProtocol === POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION || value.contextProtocol === HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION;
-  if ((newCast || v3Cast || pointOfViewCast) !== (value.castDiscoveryEnabled !== undefined)) context.addIssue({ code: "custom", message: "Cast v2 requires a frozen discovery setting." });
-  if (cast !== (oldCast || newCast || v3Cast || pointOfViewCast) || oldCast !== (value.promptProtocol === CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) || newCast !== (value.promptProtocol === CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) || v3Cast !== (value.promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)
-    || pointOfViewCast !== (value.promptProtocol === POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)) {
+  const statusCast = isStatusContextProtocol(value.contextProtocol);
+  if ((newCast || v3Cast || pointOfViewCast || statusCast) !== (value.castDiscoveryEnabled !== undefined)) context.addIssue({ code: "custom", message: "Cast v2 requires a frozen discovery setting." });
+  if (cast !== (oldCast || newCast || v3Cast || pointOfViewCast || statusCast) || oldCast !== (value.promptProtocol === CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) || newCast !== (value.promptProtocol === CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) || v3Cast !== (value.promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)
+    || pointOfViewCast !== (value.promptProtocol === POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)
+    || statusCast !== (value.promptProtocol === STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)) {
     context.addIssue({ code: "custom", message: "Cast context requires matching frozen capability and protocols." });
   }
   if (storyMemoryPolicyHash(value.policy) !== value.policyHash) context.addIssue({ code: "custom", path: ["policyHash"], message: "Policy hash does not match the frozen policy." });

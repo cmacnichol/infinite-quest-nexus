@@ -13,7 +13,7 @@ import { buildCastDiscoverySource, supportsCastDraftFact, extractCastDraftFactSp
 import { castMatchConfirmation, castMatchedName, castRangesOverlap, heldLearnedAlias, isConfirmationMarker, isMatchHeldByMerge, projectCastAttachments } from "../../domain/src/campaign-cast-attachments.js";
 import { randomUUID } from "node:crypto";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
-import { castContextFictionFieldSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, POINT_OF_VIEW_SITUATION_VERSION, pointOfViewSituationSchema, type CastGenerationSnapshot, type PointOfViewSituation } from "../../contracts/src/campaign-cast-context.js";
+import { castContextFictionFieldSchema, castContextStatusFictionFieldSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, POINT_OF_VIEW_SITUATION_VERSION, pointOfViewSituationSchema, type CastGenerationSnapshot, type PointOfViewSituation } from "../../contracts/src/campaign-cast-context.js";
 import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { NON_CHARACTER_RULE_LIMIT, characterMatchingSettingSchema, characterTrackingSettingSchema, effectiveCharacterTrackingLevel, nonCharacterRuleRequestSchema, normalizeNonCharacterPhrase, resolveCharacterMatching, resolveCharacterTracking, type CharacterMatchingSetting, type CharacterTrackingSetting, type NonCharacterRuleList } from "../../contracts/src/campaign-character-settings.js";
 import { createCastReviewDecisionRepository } from "./campaign-cast-review-decision-repository.js";
@@ -592,20 +592,24 @@ export async function readPointOfViewCastWithClient(client: DatabaseClient, rawS
     characters: projected.snapshot.characters, situation: (person: CastCharacter) => pointOfViewSituation(projected, person, boundary) };
 }
 
+/** The latest fact that holds a projected value. Mirrors projectCastProfile: a superseded death (or user-evidenced status) still holds the status. */
+function currentFieldObservation(observations: readonly CastObservation[], retracted: ReadonlySet<string>, field: string, value: string): CastObservation | undefined {
+  const superseded = new Set(observations.flatMap(item => item.supersedesObservationId ? [item.supersedesObservationId] : []));
+  return observations.filter(item => item.field === field && item.value === value && item.mode === "fact" && !retracted.has(item.id)
+    && (!superseded.has(item.id) || field === "state.status" && (item.value === "dead" || item.evidence.kind === "user")))
+    .sort((a, b) => { const left = castEvidenceOrder(a.evidence), right = castEvidenceOrder(b.evidence); return left[0] - right[0] || left[1] - right[1]; }).at(-1);
+}
+
 function pointOfViewSituation(projected: Awaited<ReturnType<typeof snapshotProjection>>, person: CastCharacter, boundary: CastBoundary): PointOfViewSituation {
   const detail = projected.details.find(item => item.characterId === person.id);
   const observations = detail?.observations ?? [];
-  const superseded = new Set(observations.flatMap(item => item.supersedesObservationId ? [item.supersedesObservationId] : []));
   const fields: PointOfViewSituation["fields"] = [];
   for (const field of CAST_POV_SITUATION_FIELDS) {
     const raw = person.profile[field], source = person.fieldSources?.[field];
     if (raw === undefined) continue;
     let evidence: CastEvidence | undefined;
     if (source === "override") evidence = detail?.overrides.find(item => item.field === field)?.evidence;
-    // Mirrors projectCastProfile: a superseded death (or user-evidenced status) still holds the status.
-    if (source === "observation") evidence = observations.filter(item => item.field === field && item.value === raw && item.mode === "fact" && !projected.retractedObservationIds.has(item.id)
-      && (!superseded.has(item.id) || field === "state.status" && (item.value === "dead" || item.evidence.kind === "user")))
-      .sort((a, b) => { const left = castEvidenceOrder(a.evidence), right = castEvidenceOrder(b.evidence); return left[0] - right[0] || left[1] - right[1]; }).at(-1)?.evidence;
+    if (source === "observation") evidence = currentFieldObservation(observations, projected.retractedObservationIds, field, raw)?.evidence;
     const value = projectCastFictionText(raw);
     if (!value || (evidence?.kind !== "turn" && evidence?.kind !== "user")) continue;
     fields.push({ field, value, source: evidence.kind === "user" ? "user_edit" : "observation", turnNumber: castEvidenceOrder(evidence)[0] });
@@ -616,7 +620,7 @@ function pointOfViewSituation(projected: Awaited<ReturnType<typeof snapshotProje
 
 /** Caller owns the transaction. Lock and read retained authority without initializing cast rows. */
 export async function captureCastGenerationSnapshotWithClient(client: DatabaseClient, rawScope: CastScope,
-  options: { discoveryEnabled: boolean; boundary?: CastBoundary; turnNumber?: number; version?: "cast-context-v1" | "cast-context-v2"; contextProtocol?: StoryMemoryPolicySnapshot["contextProtocol"]; pointOfViewCharacterId?: string }): Promise<{ snapshot: CastGenerationSnapshot; fingerprint: string; pointOfViewCharacter?: CastCharacter }> {
+  options: { discoveryEnabled: boolean; boundary?: CastBoundary; turnNumber?: number; version?: CastGenerationSnapshot["version"]; contextProtocol?: StoryMemoryPolicySnapshot["contextProtocol"]; pointOfViewCharacterId?: string }): Promise<{ snapshot: CastGenerationSnapshot; fingerprint: string; pointOfViewCharacter?: CastCharacter }> {
   const scope = castScopeSchema.parse(rawScope);
   const campaign = await lockCampaign(client, scope), state = await readState(client, scope);
   const boundary = options.boundary ?? { turnNumber: options.turnNumber ?? campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 };
@@ -625,7 +629,8 @@ export async function captureCastGenerationSnapshotWithClient(client: DatabaseCl
   const status = await readCastDiscoveryStatus(client, scope, options.discoveryEnabled, projected.snapshot);
   const coverageStartTurn = status.coverageStartTurn !== null && status.coverageStartTurn <= boundary.turnNumber ? status.coverageStartTurn : null;
   const trackedThroughTurn = coverageStartTurn === null || status.trackedThroughTurn === null ? null : Math.min(status.trackedThroughTurn, boundary.turnNumber);
-  const modern = options.version === "cast-context-v2";
+  const modern = options.version !== undefined && options.version !== "cast-context-v1";
+  const fictionFields = options.version === "cast-context-v3" ? castContextStatusFictionFieldSchema : castContextFictionFieldSchema;
   // After a switch the Starting Character can be sent as a Supporting Character. Its authored fields live in the campaign
   // profile and have no journal evidence, so they are captured here with the profile revision as their source.
   const starting = options.pointOfViewCharacterId === undefined ? undefined : {
@@ -645,14 +650,12 @@ export async function captureCastGenerationSnapshotWithClient(client: DatabaseCl
       if (value && evidenceId) fields.push({ field, value, source, ...(evidenceKind ? { evidenceKind } : {}), ...(evidenceId ? { evidenceId } : {}), ...(effectiveTurn !== undefined ? { effectiveTurn } : {}) });
     };
     for (const [field, raw] of Object.entries(person.profile)) {
-      // Tracked fields outside the fiction enum (such as state.status) are not captured; widening the enum would break rollback.
-      if (!castContextFictionFieldSchema.safeParse(field).success) continue;
+      // Tracked fields outside this version's fiction enum are not captured. Only v3 takes state.status; widening v2 would break rollback.
+      if (!fictionFields.safeParse(field).success) continue;
       const override = detail.overrides.find(item => item.field === field);
       const source: string = person.fieldSources?.[field as keyof typeof person.fieldSources] ?? (override ? "override" : "observation");
       const value = raw;
-      const superseded = new Set(detail.observations.flatMap(item => item.supersedesObservationId ? [item.supersedesObservationId] : []));
-      const observation = detail.observations.filter(item => !superseded.has(item.id) && !projected.retractedObservationIds.has(item.id) && item.field === field && item.value === value && item.mode === "fact")
-        .sort((a, b) => { const left = castEvidenceOrder(a.evidence), right = castEvidenceOrder(b.evidence); return left[0] - right[0] || left[1] - right[1]; }).at(-1);
+      const observation = currentFieldObservation(detail.observations, projected.retractedObservationIds, field, value);
       const evidence = source === "override" ? override?.evidence : source === "observation" ? observation?.evidence : undefined;
       if (starting && person.origin.kind === "protagonist" && !person.fieldSources?.[field as keyof typeof person.fieldSources]) {
         // The appearance summary below replaces this mirror of the same profile.
