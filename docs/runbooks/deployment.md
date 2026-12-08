@@ -430,7 +430,7 @@ Every campaign's sync token changes once on deploy, because the campaign sync pr
 | System Archive export and import, including the `system-archive` CLI | Carries the turn id, photos and settings; defers cast import and id remap to the end of import | Same |
 | Branch, transfer and rewind | Copies the turn id, photos and settings | First R1 writer |
 | Campaign character settings | `character_tracking` stays null and both auto flags stay false: no R0 path sets them, only an imported archive can | First R1 settings writer |
-| World `photoAssetId` | Create and standalone imports strip incoming assignments. Draft updates and publication preserve existing bound roster references; deleting a character drops its link, and other photo changes fail with `photo_change_unsupported`. System Archives carry bound roster and selected-character snapshot photos and omit an unbound snapshot photo instead of failing the export | First photo writer |
+| World `photoAssetId` | Create and standalone imports strip incoming assignments. Draft updates and publication preserve existing bound roster references; deleting a character drops its link, and other photo changes fail with `photo_change_unsupported` before release 10d. System Archives carry bound roster and selected-character snapshot photos and omit an unbound snapshot photo instead of failing the export | First photo writer |
 | Story-only protocol readers | Accept `story-only-v1` and `story-only-v2` for provenance and historical turns. R0 binaries execute only `story-only-v1`: a `story-only-v2` job goes to `recoverable` with a `prompt_protocol_upgrade_required` diagnostic and cannot be retried | First `story-only-v2` writer (R1a, see [Tracking R1a: Storyteller mode](#tracking-r1a-storyteller-mode)) |
 
 An R0 archive of a campaign that uses none of the new data stays readable by pre-R0 importers. Pre-R0 importers refuse the rest instead of dropping data: a Campaign Archive with campaign payload v6 fails manifest validation as `archive-format-unrecognized`, and a System Archive whose campaign or turn records carry `castPhotos`, `characterSettings` or `povCharacterId` fails the strict record schema. Down migrations 0136-0139 refuse to run when data would be lost; do not delete data to force a downgrade. Importing into R0 an archive that carries v6 cast data, turn Point-of-View Character ids, cast photos or non-default character settings is therefore itself a rollback boundary for that installation. The first R1 writer is a rollback boundary: after it, older binaries are not a safe target, so retain R0-compatible readers or restore a pre-boundary recovery set and account for later writes. Operational records stay excluded from archives. See [Character tracking R0 readers](campaign-cast.md#character-tracking-r0-readers) and [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).
@@ -590,6 +590,26 @@ Release 10c suggests details for characters and new characters for a scene. Appl
 - **After a rollback,** queued automatic jobs stay queued, and suggestions that wait for review stay stored but are not shown. Both come back when you go forward again. A character that was added for a scene stays pinned until the player unpins them.
 - **Before production,** use **Flesh out** and **New character for this scene** a few times with the real text model. The automated tests use a fixture provider.
 - **Provider cost.** Nothing runs by itself until a player turns on **Auto flesh out**. See the [campaign cast runbook](campaign-cast.md#character-tracking-r3-flesh-out).
+
+### Character tracking R4 reference photos
+
+Release 10d gives characters a reference photo. Apply migrations `0150_character_portrait_jobs` and `0151_campaign_cast_auto_photos`. They add columns to `image_jobs` and one table. Deploy release 10c everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
+
+- **It is a rollback boundary.** You can go back only to release 10c, 10b or 10a. Leave both migrations applied.
+- **Before a rollback,** turn off automatic photos, and wait until no portrait is running:
+
+  ```sql
+  UPDATE campaigns SET auto_photo_new_characters = false WHERE auto_photo_new_characters;
+
+  SELECT id, campaign_id, world_id, status FROM image_jobs
+   WHERE target_type IN ('character_portrait', 'world_character_portrait') AND status IN ('queued', 'generating', 'provider_pending', 'recoverable');
+  ```
+
+- **After a rollback,** the photos stay stored, and archives, branches and transfers still carry them. The older build has no control for them. It holds queued portraits until you go forward again, and these can block a transfer, a deletion or an import. It refuses a world draft save that changes a photo.
+- **A reverse proxy must accept requests of a little more than 10 MB** on `/api/v1/campaigns/*/cast/*/photo/upload` and `/api/v1/worlds/*/characters/*/photo/upload`. The application sets its own limit there. The Compose and Swarm files in this repository set no limit of their own.
+- **Storage.** Plan for more pictures in the asset store and in backups. Each is stored at no more than 2,048 pixels on a side, and earlier photos are kept.
+- **Before production,** generate a few portraits with the real image provider. The automated tests use a fixture provider.
+- **Provider cost.** Nothing runs by itself until a player turns on **Auto photo**. See the [campaign cast runbook](campaign-cast.md#character-tracking-r4-reference-photos).
 
 ## Tracking R1a: Storyteller mode
 
