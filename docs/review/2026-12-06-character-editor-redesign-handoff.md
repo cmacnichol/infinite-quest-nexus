@@ -41,6 +41,19 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 2. **The fixes in PR 242 have not been tried in the running app.** Integration and browser tests were not run locally for them either. They cover adding a character with a removed character's name, and applying a story draft with nothing ticked.
 3. **Review items whose paragraph contains "if" cannot be attached.** The server permanently refuses them (422) because of `prospective` in `packages/domain/src/campaign-cast-discovery.ts`, even for "as if". *Accept all suggestions* skips such an item with a note, so it does not block a run. [PR 214](https://github.com/cmacnichol/infinite-quest-nexus/pull/214) fixed the "as if" case, but the user decided on 2026-12-06 to close it without merging because it is too dated. Do not revive it. Phase 10 plans a new fix for new discovery jobs (its Ruling 4 and Task 2).
 
+## Merge and release order
+
+Merge the remaining pull requests in this order: **10b, 10c, 10d, 9c**. Each branch starts from the one before it, so a later one cannot be merged first. Merging is not releasing. Before each release:
+
+| Release | Branch | Before it is released | It can go back to |
+| --- | --- | --- | --- |
+| 8a and 8b | on `main` | Release them together, after a switched campaign is played on a real text model | |
+| 9b | on `main` | 9a is deployed wherever 9b goes, and the rollback is rehearsed on a copy of a real database (not done yet) | 9a |
+| 10b | `feat/character-facts` | 10a is deployed everywhere | 10a |
+| 10c | `feat/flesh-out` | 10b is deployed everywhere | 10b |
+| 10d | `feat/reference-photos` | 10c is deployed everywhere | 10c |
+| 9c | `feat/starting-profile-cleanup` | 9b has run for one release, the user confirms, and a backup exists. Do not merge it before that, because it removes columns | a backup only |
+
 ## Next steps, in order
 
 1. Confirm that CI on `main` is green. Fix it before anything else if it is not. It was green on `59ffec93` on 2026-12-06. All six phases of the test redesign are on `main` since PR 249 (2026-12-07).

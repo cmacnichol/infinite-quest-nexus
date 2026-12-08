@@ -378,7 +378,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
           for (const key of ["name", "aliases", "pinned", "ignored"]) if (key in input) person[key] = input[key];
           const current = overrides.get(id!) ?? {}; Object.assign(current, input.setOverrides ?? {});
           for (const field of input.clearOverrides ?? []) delete current[field]; overrides.set(id!, current);
-          person.profile = { "appearance.description": "blue eyes", ...current }; person.revision++;
+          person.profile = { "appearance.eyes": "blue eyes", ...current }; person.revision++;
         }
         return send(route, { character: person, revision, boundary }, id ? 200 : 201);
       }
@@ -442,7 +442,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
         characters.push(person);
       }
       person.revision++;
-      person.profile = { "appearance.description": "blue eyes", "story.role": "gatekeeper", ...overrides.get(person.id) };
+      person.profile = { "appearance.eyes": "blue eyes", "story.role": "gatekeeper", ...overrides.get(person.id) };
     },
     finishTracking: () => { trackingComplete = true; }, trackingUnavailable: () => { trackingUnavailable = true; } };
 }
@@ -498,10 +498,10 @@ test("legacy renders completed discovery and preserves edited and ignored charac
   await dialog.getByRole("button", { name: "Mara", exact: true }).click();
   const appearance = dialog.locator('.character-page-section[data-section="Appearance"]');
   await appearance.getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(appearance.getByLabel("Appearance", { exact: true })).toHaveValue("blue eyes");
-  await appearance.getByLabel("Appearance", { exact: true }).fill("green eyes");
+  await expect(appearance.getByLabel("Eyes", { exact: true })).toHaveValue("blue eyes");
+  await appearance.getByLabel("Eyes", { exact: true }).fill("green eyes");
   await appearance.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(appearance.getByRole("status")).toContainText("Saved Appearance.");
+  await expect(appearance.getByRole("status")).toContainText("Saved Eyes.");
   await dialog.getByRole("button", { name: "More actions", exact: true }).click();
   await dialog.getByRole("menuitem", { name: "Ignore", exact: true }).click();
   await expect.poll(() => api.writes.length).toBe(2);
@@ -548,9 +548,9 @@ for (const width of [1440, 390]) test(`legacy cast add, edit, reset, conflict an
   await identity.getByRole("button", { name: "Save", exact: true }).click();
   await expect(identity.getByRole("status")).toContainText("Saved Aliases.");
   await appearance.getByRole("button", { name: "Edit", exact: true }).click();
-  await appearance.getByLabel("Appearance", { exact: true }).fill("green eyes");
+  await appearance.getByLabel("Eyes", { exact: true }).fill("green eyes");
   await appearance.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(appearance.getByRole("status")).toContainText("Saved Appearance.");
+  await expect(appearance.getByRole("status")).toContainText("Saved Eyes.");
   await dialog.getByRole("button", { name: "Pin", exact: true }).click();
   await expect.poll(() => api.characters[1].pinned).toBe(true);
   await dialog.getByRole("button", { name: "More actions", exact: true }).click();
@@ -559,7 +559,7 @@ for (const width of [1440, 390]) test(`legacy cast add, edit, reset, conflict an
   // Clearing the author's appearance edit falls back to what the story recorded.
   await appearance.getByRole("button", { name: "Edit", exact: true }).click();
   await appearance.getByRole("button", { name: "Clear my edit", exact: true }).click();
-  await expect.poll(() => api.writes.at(-1)?.clearOverrides).toEqual(["appearance.description"]);
+  await expect.poll(() => api.writes.at(-1)?.clearOverrides).toEqual(["appearance.eyes"]);
   await appearance.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(appearance).toContainText("blue eyes");
   if (screenshotRoot) await captureEvidence(dialog, { path: `${screenshotRoot}/detail-${width}.png` });
