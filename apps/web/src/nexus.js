@@ -216,7 +216,8 @@ function showCampaignCharacterSettings(campaign) {
     api: campaignCastApi,
     current: {
       get characterTracking() { return selectedCampaign?.characterTracking ?? null; },
-      get characterMatching() { return selectedCampaign?.characterMatching ?? null; }
+      get characterMatching() { return selectedCampaign?.characterMatching ?? null; },
+      get autoFleshOutNewCharacters() { return selectedCampaign?.autoFleshOutNewCharacters ?? null; }
     },
     isCurrent: () => selectedCampaign?.id === campaignId,
     save: async (patch) => {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { castCharacterSchema, castFieldSchema, castTrackedFieldSchema, castScopeSchema, castBoundarySchema, castWriteBase, castWriteResultSchema, type CastAuthoredPath, type CastTrackedField } from "./campaign-cast.js";
+import { fleshOutReviewItemSchema } from "./campaign-cast-flesh-out.js";
 
 export const CAST_DISCOVERY_PROTOCOL = "cast-discovery-v1";
 export const castIdentityPolicySchema = z.enum(["strict", "unique_name", "confident_v3"]);
@@ -132,7 +133,9 @@ export const castPendingCandidateSchema = z.object({ id: z.uuid(), reason: z.str
 export const castCandidateListSchema = z.object({ revision: z.number().int().nonnegative(), boundary: castBoundarySchema,
   candidates: z.array(castPendingCandidateSchema).max(50), nextCursor: z.uuid().nullable(),
   /** Every actionable item in the campaign, whatever the view or page. `details` counts observations. */
-  counts: z.object({ identities: z.number().int().nonnegative(), details: z.number().int().nonnegative() }).strict().optional() }).strict();
+  counts: z.object({ identities: z.number().int().nonnegative(), details: z.number().int().nonnegative() }).strict().optional(),
+  /** Finished automatic Flesh out runs, on the first page of the `review` view only. */
+  fleshOut: z.array(fleshOutReviewItemSchema).max(200).optional() }).strict();
 export const resolveCastCandidateSchema = z.discriminatedUnion("action", [
   z.object({ ...castWriteBase, expectedReviewRevision: z.number().int().nonnegative().optional(), action: z.literal("attach"), characterId: z.uuid() }).strict(),
   z.object({ ...castWriteBase, expectedReviewRevision: z.number().int().nonnegative().optional(), action: z.literal("create") }).strict()

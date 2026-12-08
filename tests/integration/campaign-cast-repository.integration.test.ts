@@ -702,7 +702,7 @@ integration("campaign cast PostgreSQL foundation", () => {
       if (context.evidence.length) {
         expect(context.evidence[0]?.quote).toBe(narration);
         await pool.query(`INSERT INTO turn_narration_corrections(owner_user_id,campaign_id,turn_id,revision,narration,previous_effective_narration_hash,source,created_by_user_id) VALUES($1,$2,$3,1,'Mara leaves.',$4,'user_edit',$1)`, [ownerUserId, f.scope.campaignId, source.turnId, source.sourceHash]);
-        await expect(repo.edit(f.scope, id, { ...request, idempotencyKey: randomUUID(), setOverrides: { "appearance.description": "blue eyes" }, draftEvidenceFences: [{ path: "appearance.description", value: "blue eyes", evidence: context.evidence }] })).rejects.toMatchObject({ code: "cast_draft_evidence_changed" });
+        await expect(repo.edit(f.scope, id, { ...request, idempotencyKey: randomUUID(), setOverrides: { "appearance.eyes": "blue eyes" }, draftEvidenceFences: [{ path: "appearance.eyes", value: "blue eyes", evidence: context.evidence }] })).rejects.toMatchObject({ code: "cast_draft_evidence_changed" });
       }
     }
   });
@@ -718,7 +718,7 @@ integration("campaign cast PostgreSQL foundation", () => {
     const preview = await repo.draftPreviewContext!(f.scope, id, request);
     expect(preview.evidence).toHaveLength(1);
     await repo.detachAttachment(f.scope, id, attachment.eventId, { ...request, idempotencyKey: randomUUID() });
-    await expect(repo.edit(f.scope, id, { ...request, idempotencyKey: randomUUID(), setOverrides: { "appearance.description": "blue eyes" }, draftEvidenceFences: [{ path: "appearance.description", value: "blue eyes", evidence: preview.evidence }] })).rejects.toMatchObject({ code: "cast_draft_evidence_changed" });
+    await expect(repo.edit(f.scope, id, { ...request, idempotencyKey: randomUUID(), setOverrides: { "appearance.eyes": "blue eyes" }, draftEvidenceFences: [{ path: "appearance.eyes", value: "blue eyes", evidence: preview.evidence }] })).rejects.toMatchObject({ code: "cast_draft_evidence_changed" });
     const current = await repo.detail(f.scope, id);
     const after = await repo.draftPreviewContext!(f.scope, id, { expectedCastRevision: current.revision, expectedCharacterRevision: current.character.revision, expectedBoundary: current.boundary });
     expect(after.evidence).toEqual([]);

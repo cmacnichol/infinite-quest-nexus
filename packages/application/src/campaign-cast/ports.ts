@@ -3,6 +3,16 @@ import type { CastScope, CastBoundary, CastSnapshot, CastBatch, CastBatchReceipt
 import type { CreateCastCharacter, EditCastCharacter, CastWriteResult, CastDetail, CastDiscoveryStatus,
   CastCandidateList, CastCandidateQuery, ResolveCastCandidate, CastCandidateResolution } from "@infinite-quest/contracts";
 
+/** What Flesh out may read about one character. `starting` is the effective profile of the Starting Character, and null for anyone else. */
+export type CastFleshOutContext = { character: import("@infinite-quest/contracts").CastCharacter; boundary: CastBoundary; castRevision: number;
+  evidence: import("@infinite-quest/contracts").CastDraftPreviewResponse["evidence"]; observedPaths: string[];
+  starting: { profile: import("@infinite-quest/contracts").CharacterProfile; revision: number } | null;
+  textProviderProfileId: string | null; worldContent: unknown; storyStyle: string; latestScene: string };
+
+/** What scene suggestions may read. `knownNames` holds every name in the campaign and its world, also of ignored and removed characters. */
+export type CastSceneContext = { boundary: CastBoundary; castRevision: number; knownNames: string[]; nonCharacterRules: string[]; location: string;
+  textProviderProfileId: string | null; worldContent: unknown; storyStyle: string; latestScene: string };
+
 export interface CampaignCastWritePort {
   previewObservationDecision?(scope: CastScope, characterId: string, observationId: string, request: import("@infinite-quest/contracts").ObservationDecisionRequest): Promise<import("@infinite-quest/contracts").ObservationDecisionPreview>;
   applyObservationDecision?(scope: CastScope, characterId: string, observationId: string, request: import("@infinite-quest/contracts").ObservationDecisionRequest): Promise<import("@infinite-quest/contracts").ObservationDecisionResult>;
@@ -13,7 +23,10 @@ export interface CampaignCastWritePort {
   merge?(scope: CastScope, targetId: string, request: import("@infinite-quest/contracts").CastMergeRequest): Promise<CastWriteResult>;
   unmerge?(scope: CastScope, targetId: string, request: import("@infinite-quest/contracts").CastUnmergeRequest): Promise<CastWriteResult>;
   changeRemoval?(scope: CastScope, id: string, action: "remove" | "restore", request: import("@infinite-quest/contracts").CastLifecycleChange): Promise<CastWriteResult>;
-  draftPreviewContext?(scope: CastScope, id: string, input: import("@infinite-quest/contracts").CastDraftPreviewRequest): Promise<{ character: import("@infinite-quest/contracts").CastCharacter; boundary: CastBoundary; evidence: import("@infinite-quest/contracts").CastDraftPreviewResponse["evidence"]; observedPaths: string[]; textProviderProfileId: string | null; worldContent: unknown }>;
+  /** `expectedCharacterRevision` is absent for Flesh out: the cast revision already covers the character. */
+  draftPreviewContext?(scope: CastScope, id: string, input: { expectedCastRevision: number; expectedBoundary: CastBoundary; expectedCharacterRevision?: number | undefined }): Promise<CastFleshOutContext>;
+  sceneContext(scope: CastScope, input: { expectedCastRevision: number; expectedBoundary: CastBoundary }): Promise<CastSceneContext>;
+  createSceneCharacter(scope: CastScope, request: import("@infinite-quest/contracts").CreateSceneCharacter): Promise<CastWriteResult>;
   worldChoices?(scope: CastScope): Promise<import("@infinite-quest/contracts").CastWorldChoices>;
   fromWorldPreview?(scope: CastScope, input: import("@infinite-quest/contracts").CastFromWorldPreviewQuery): Promise<import("@infinite-quest/contracts").CastFromWorldPreview>;
   fromWorld?(scope: CastScope, input: import("@infinite-quest/contracts").CastFromWorld): Promise<CastWriteResult>;
@@ -36,6 +49,10 @@ export interface CampaignCastWritePort {
   edit(scope: CastScope, id: string, request: EditCastCharacter): Promise<CastWriteResult>;
   current(scope: CastScope): Promise<CastSnapshot>;
   detail(scope: CastScope, id: string): Promise<CastDetail>;
+  /** The finished automatic run of one character, or null. */
+  fleshOutReview(scope: CastScope, id: string): Promise<import("@infinite-quest/contracts").FleshOutReviewItem | null>;
+  setAutomation(scope: CastScope, id: string, request: import("@infinite-quest/contracts").CastAutomationRequest): Promise<CastWriteResult>;
+  resolveFleshOut(scope: CastScope, jobId: string, request: import("@infinite-quest/contracts").ResolveFleshOut): Promise<CastWriteResult>;
   matches(scope: CastScope, query: Partial<import("@infinite-quest/contracts").CastMatchQuery>): Promise<import("@infinite-quest/contracts").CastMatchPage>;
 }
 

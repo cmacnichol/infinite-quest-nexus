@@ -62,11 +62,20 @@
 
 .cast-dialog .cast-choice { display: flex; align-items: center; gap: .55rem; min-height: 44px; }
 .cast-dialog .cast-choice input[type="checkbox"], .cast-dialog .cast-choice input[type="radio"] { width: auto; margin: 0; flex: none; order: -1; }
-.story-draft-review fieldset, .cast-suggestions fieldset {
+.cast-flesh-out fieldset, .cast-suggestions fieldset {
   min-width: 0; margin-block: .85rem; padding: .8rem 1rem;
   border: 1px solid var(--border, #536075); border-radius: .75rem;
 }
-.story-draft-review blockquote { margin: .65rem 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--accent, #d8b4fe); }
+.cast-automation label { display: inline-flex; align-items: center; gap: .6rem; min-height: 44px; cursor: pointer; }
+.cast-automation input { width: 1.15rem; min-width: 0; height: 1.15rem; min-height: 0; margin: 0; flex: none; }
+.cast-automation p { margin: 0; }
+.cast-automation p:empty { display: none; }
+.cast-flesh-out blockquote { margin: .65rem 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--accent, #d8b4fe); }
+
+.cast-scene textarea { width: 100%; box-sizing: border-box; }
+.cast-scene-results article { margin-block: .85rem; padding: .8rem 1rem; border: 1px solid var(--border, #536075); border-radius: .75rem; overflow-wrap: anywhere; }
+.cast-scene-results h2 { margin: 0; font-size: 1.1rem; }
+.cast-scene-results .cast-scene-role { font-weight: 600; }
 
 /* Add character and New character. The gap keeps the focus ring of the name off its label. */
 .cast-dialog .cast-add { margin-top: .85rem; }
@@ -102,7 +111,7 @@
 .character-settings fieldset { display: grid; gap: .4rem; min-width: 0; margin: 0; padding: 0; border: 0; }
 .character-settings legend { padding: 0; font-weight: 600; }
 .character-settings .character-settings-choice { display: flex; align-items: center; gap: .6rem; min-height: 44px; cursor: pointer; }
-.character-settings .character-settings-choice input[type=radio] { width: 1.15rem; min-width: 0; height: 1.15rem; min-height: 0; margin: 0; padding: 0; flex: none; }
+.character-settings .character-settings-choice :is(input[type=radio],input[type=checkbox]) { width: 1.15rem; min-width: 0; height: 1.15rem; min-height: 0; margin: 0; padding: 0; flex: none; }
 .character-settings .character-settings-choice + p { margin-inline-start: 1.75rem; }
 .character-settings [role=status]:empty, .character-settings p:empty { display: none; }
 .character-settings > section { display: grid; gap: .6rem; min-width: 0; }

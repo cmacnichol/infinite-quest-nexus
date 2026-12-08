@@ -233,7 +233,7 @@ export function mountStoryPlayerPage(
       if (choiceSelection.length && pointOfView.control()?.view.choicesVisible === false) ui.setChoiceDraft({ baseText: choiceBaseText, selectedIndexes: [] }, choiceBaseText);
       else render();
     },
-    onOpenCharacter: (characterId, opener) => openCharacters(characterId, opener)
+    onOpenCharacter: (characterId, opener, fleshOut) => openCharacters(characterId, opener, fleshOut)
   });
   const generation = createStoryGenerationController({
     workflow: composition.workflow,
@@ -1389,7 +1389,7 @@ export function mountStoryPlayerPage(
   const charactersButton = root.querySelector<HTMLButtonElement>("[data-story-characters]");
   /** The shared Characters panel, created on first open so a page that never opens it adds no dialog, listener or poll. */
   let characters: ReturnType<typeof createCampaignCharacters> | null = null;
-  const openCharacters = (target: "starting" | string | null, opener: HTMLElement | null): void => {
+  const openCharacters = (target: "starting" | string | null, opener: HTMLElement | null, fleshOut = false): void => {
     if (disposed || !projection.campaign) return;
     characters ??= createCampaignCharacters({
       api: composition.api,
@@ -1402,7 +1402,7 @@ export function mountStoryPlayerPage(
       onShown: consumePendingCharacters,
       onClosed: () => { void pointOfView.refresh(); }
     });
-    void characters.open(target, opener);
+    void characters.open(target, opener, { fleshOut });
   };
   const runCampaignCommand = (action: string): void => {
     if (disposed) return;

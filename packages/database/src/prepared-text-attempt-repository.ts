@@ -154,8 +154,14 @@ function safeFailureDiagnostic(completion: Parameters<PhysicalAttemptRepository[
     ?? projectProviderFailureEvidence({ ...fallback, observedAt: new Date().toISOString() });
 }
 
-/** Caller holds the discovery job lock from hasLiveReservation; count all logical retries. */
-async function hasDiscoveryDispatchBudget(client: DatabaseClient, value: LogicalReservation): Promise<boolean> {
+/** Counts all requests of one piece of work. The caller holds the discovery job lock from hasLiveReservation. */
+async function hasDispatchBudget(client: DatabaseClient, value: LogicalReservation): Promise<boolean> {
+  if (value.kind === "direct" && value.singleDispatch) {
+    // Two callers with one scope id wait here, so the second one sees the first one's dispatch.
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`single-dispatch:${value.requestScopeId}`]);
+    return (await client.query(`SELECT 1 FROM prepared_text_physical_attempts WHERE owner_user_id=$1 AND logical_kind='direct'
+      AND logical_reservation->>'requestScopeId'=$2 AND dispatched_at IS NOT NULL LIMIT 1`, [value.ownerUserId, value.requestScopeId])).rowCount === 0;
+  }
   if (value.kind !== "cast_discovery") return true;
   const row = (await client.query(`SELECT count(*)::integer AS dispatched FROM prepared_text_physical_attempts
     WHERE owner_user_id=$1 AND logical_kind='cast_discovery' AND logical_reservation->>'jobId'=$2
@@ -235,6 +241,13 @@ async function lockCampaignCostAttribution(
     const row = result.rows[0];
     return row ? { campaignId: row.campaign_id, turnId: row.turn_id, providerProfileId: row.provider_profile_id,
       providerType: row.provider_type, generationJobId: null, category: "story", operation: "cast_discovery" } : null;
+  }
+  if (reservation.kind === "direct" && reservation.campaign) {
+    const { campaignId, providerProfileId, operation } = reservation.campaign;
+    const campaign = await client.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR KEY SHARE", [campaignId, reservation.ownerUserId]);
+    const profile = (await client.query<{ provider_type: string }>("SELECT provider_type FROM provider_profiles WHERE id=$1 AND owner_user_id=$2 AND provider_role='text' FOR KEY SHARE",
+      [providerProfileId, reservation.ownerUserId])).rows[0];
+    return campaign.rowCount && profile ? { campaignId, providerProfileId, providerType: profile.provider_type, generationJobId: null, turnId: null, category: "story", operation } : null;
   }
   if (reservation.kind !== "story" && reservation.kind !== "illustration") return null;
   const parent = reservation.kind === "story"
@@ -386,7 +399,7 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
             || stableStringify(prior.provider_policy) !== stableStringify(input.candidate.providerPolicy)) return null;
           return record(prior);
         }
-        if (!await hasDiscoveryDispatchBudget(client, input.logicalReservation)) return null;
+        if (!await hasDispatchBudget(client, input.logicalReservation)) return null;
         const inserted = await client.query<AttemptRow>(
           `INSERT INTO prepared_text_physical_attempts (
              owner_user_id,logical_kind,reservation_key,logical_reservation,plan_hash,
@@ -409,7 +422,7 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
     async markDispatched(reservation, attemptId, expectedPayloadHash) {
       return withTransaction(pool, async (client) => {
         if (!await hasLiveReservation(client, reservation, true)) return null;
-        if (!await hasDiscoveryDispatchBudget(client, reservation)) return null;
+        if (!await hasDispatchBudget(client, reservation)) return null;
         const updated = await client.query<{ id: string }>(
           `UPDATE prepared_text_physical_attempts SET status='dispatched',dispatched_at=clock_timestamp()
             WHERE id=$1 AND owner_user_id=$2 AND logical_kind=$3 AND reservation_key=$4

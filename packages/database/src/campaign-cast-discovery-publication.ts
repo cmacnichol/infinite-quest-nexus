@@ -1,3 +1,4 @@
+import { createsAutomaticFleshOut, queueAutomaticFleshOut } from "./campaign-cast-flesh-out-repository.js";
 import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchemaFor, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
 import { type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
@@ -209,7 +210,9 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
         }
       }
     }
+    let fleshOut = false;
     if (!characterId) {
+      fleshOut = resolvedOrigin.kind === "discovered" && await createsAutomaticFleshOut(client, claim.scope, { discoveryJobId: claim.id });
       const receipt = await applyCastBatchWithClient(client, claim.scope, { boundary: current.boundary, idempotencyKey: `${key}:identity`,
         commands: [{ kind: "create", name: candidate.name, aliases: candidate.aliases, origin: resolvedOrigin, evidence: evidence(candidate.identityEvidence[0]!) }] },
       { deferMetadataRefresh: true });
@@ -222,8 +225,10 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
       // Every range of an attachment needs a command that cites it.
       ...(automatic ? candidate.identityEvidence : candidate.identityEvidence.slice(0, 1)).map(citation => ({ kind: "mention" as const, characterId: characterId!, evidence: evidence(citation) })),
       ...split.observe.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
-        mode: observation.mode, speakerCharacterId: observation.speakerCharacterId, evidence: evidence(observation), supersedesObservationId: null }))
+        mode: observation.mode, speakerCharacterId: observation.speakerCharacterId, evidence: evidence(observation), supersedesObservationId: null })),
+      ...(fleshOut ? [{ kind: "set_automation" as const, characterId, autoFleshOut: true }] : [])
     ] }, automatic && sourceRanges ? { suppressRetractedFacts: true, attachment: { characterId, basis: identityBasis, sourceRanges } } : { suppressRetractedFacts: true });
+    if (fleshOut) await queueAutomaticFleshOut(client, claim.scope, characterId);
     observationIds.push(...receipt.observationIds);
     accepted++;
     current = await initializeCastWithClient(client, claim.scope);

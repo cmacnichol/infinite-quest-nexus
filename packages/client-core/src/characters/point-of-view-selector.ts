@@ -45,7 +45,7 @@ function noticeFor(state: PointOfViewSelectorState, selected: Candidate): PointO
   }
   if (unavailable) return { kind: "unavailable", text: unavailable };
   if (selected.thin && !selected.startingCharacter && selected.characterId) {
-    return { kind: "thin", text: "Only a name so far. The narrator will invent the rest.", characterLinkId: selected.characterId };
+    return { kind: "thin", text: "Only a name so far.", characterLinkId: selected.characterId };
   }
   return null;
 }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CharacterMatchingSetting, CharacterTrackingSetting } from "../../packages/contracts/src/index.js";
 import { mountCharacterSettings } from "../../apps/web/src/character-editor/character-settings-view.js";
 
-type Current = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null };
+type Current = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null; autoFleshOutNewCharacters?: boolean };
 const deferred = <T = void>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; };
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const statusOf = ({ characterTracking, characterMatching }: Current, extra: { tracking?: object; matching?: object; editing?: boolean } = {}) => ({
@@ -34,6 +34,18 @@ async function mounted(options: { current?: Partial<Current>; rules?: string[]; 
 }
 
 describe("Character tracking and matching settings", () => {
+  it("shows and saves Auto flesh out for new characters, with the calls made so far", async () => {
+    const view = await mounted({ status: async () => ({ ...statusOf(view?.stored ?? { characterTracking: null, characterMatching: null }), newCharacters: { autoFleshOut: view?.stored.autoFleshOutNewCharacters ?? false, autoPhoto: false }, automaticCalls: { fleshOut: 3, photo: 0 } }), refresh: false });
+    const box = () => view.host.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+    expect(box().closest("div")!.hidden).toBe(true);
+    await view.view.refresh();
+    expect(box().closest("div")!.hidden).toBe(false); expect(box().checked).toBe(false);
+    expect(box().closest("div")!.textContent).toContain("Makes one provider call for each new character. You review the result."); expect(view.host.textContent).toContain("Automatic calls in this campaign: 3 Flesh out, 0 photos.");
+    box().checked = true; box().dispatchEvent(new (view.document.defaultView as never as { Event: typeof Event }).Event("change")); await settle(); await settle();
+    expect(view.save).toHaveBeenCalledWith({ autoFleshOutNewCharacters: true }); expect(box().checked).toBe(true);
+    expect(view.host.querySelector('[data-result="auto-flesh-out"]')!.textContent).toBe("Auto flesh out for new characters saved. It applies to characters added from now on.");
+  });
+
   it("shows the tracking select, the matching options and the rules", async () => {
     const view = await mounted({ current: { characterTracking: "track", characterMatching: "strict" }, rules: ["the crowd", "Guards"] });
     expect(view.host.querySelector("h3")?.textContent).toBe("Character tracking and matching");
@@ -49,7 +61,7 @@ describe("Character tracking and matching settings", () => {
     expect(view.phrases()).toEqual(["the crowd", "Guards"]); expect(view.buttons("Remove")).toHaveLength(2);
     expect(view.buttons("Remove")[0]!.getAttribute("aria-label")).toBe("Remove “the crowd”");
     // Rules come from review: there is nothing to type here, and no form.
-    expect(view.host.querySelector("form, textarea, input:not([type=radio])")).toBeNull();
+    expect(view.host.querySelector("form, textarea, input:not([type=checkbox]):not([type=radio])")).toBeNull();
     expect(view.focused).toEqual([]);
   });
 

@@ -296,7 +296,7 @@ export function characterMatchingJourneys(host: MatchingHost) {
     const { dialog, campaign, errors } = await start(page);
     const shoot = async (name: string, shown: Locator) => {
       expect(await fits(shown)).toBe(true);
-      for (const control of await shown.locator("button:visible, select:visible, input:not([type=radio]):visible, .cast-choice, .character-settings-choice").all())
+      for (const control of await shown.locator("button:visible, select:visible, input:not([type=radio], [type=checkbox]):visible, .cast-choice, .character-settings-choice").all())
         expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await mkdir(screenshotRoot, { recursive: true });
       await captureEvidence(page, { path: resolve(screenshotRoot, `${host.name}-${name}-${width}${theme ? `-${theme}` : ""}.png`) });

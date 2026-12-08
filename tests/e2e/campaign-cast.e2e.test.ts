@@ -1325,12 +1325,11 @@ for (const surface of ["Story", "Nexus"]) for (const seeded of [false, true]) te
   const fence = { path, value, evidence: [span] };
   let previews = 0, rejected = false;
   const previewBodies: any[] = [];
-  await page.route("**/draft-preview", async route => {
+  await page.route("**/flesh-out-preview", async route => {
     previews++; previewBodies.push(route.request().postDataJSON());
-    await route.fulfill({ json: { boundary: { turnNumber: 1, timelineRevision: 0 }, characterRevision: 0,
-      proposals: [{ path, value, evidenceIds: [span.evidenceId], draftEvidenceFence: fence },
-        ...(seeded ? [{ path: "story.otherGuidance", value: "Let the tide set the mood.", evidenceIds: [] }] : [])],
-      evidence: [span], omitted: [{ path: "story.role", reason: "already_observed" }] } });
+    await route.fulfill({ json: { boundary: { turnNumber: 1, timelineRevision: 0 }, castRevision: 0, characterRevision: 0, profileRevision: null,
+      proposals: [{ path, value, tag: "story", evidence: [span] }, ...(seeded ? [{ path: "story.otherGuidance", value: "Let the tide set the mood.", tag: "suggested", evidence: [] }] : [])],
+      omitted: [{ path: "story.role", reason: "unavailable" }] } });
   });
   const rejectedBodies: any[] = [];
   await page.route(seeded ? "**/authored-profile" : `**/cast/${candidateId}`, async route => {
@@ -1341,8 +1340,8 @@ for (const surface of ["Story", "Nexus"]) for (const seeded of [false, true]) te
   });
   const dialog = page.locator("#campaignCastDialog");
   await expect(dialog.locator(".character-page h1")).toHaveText("Mara");
-  await dialog.locator(".character-page-actions").getByRole("button", { name: "Draft from story", exact: true }).click();
-  const region = dialog.locator(".cast-story-draft"), draft = region.getByRole("button", { name: "Draft from story", exact: true });
+  await dialog.locator(".character-page-actions").getByRole("button", { name: "Flesh out", exact: true }).click();
+  const region = dialog.locator(".cast-flesh-out"), draft = region.getByRole("button", { name: /^(Suggest details|Suggest again|Try again)$/ });
   await region.getByLabel("Direction (optional)").fill("Early years");
   if (surface === "Story") {
     // Drafting re-reads the generation lock first and does not read the story while it is held.
@@ -1350,45 +1349,42 @@ for (const surface of ["Story", "Nexus"]) for (const seeded of [false, true]) te
     await expect(region).toContainText("Finish or resolve the current generation before editing characters.");
     await expect(draft).toBeDisabled();
     expect(previews).toBe(0); api.setLock(false);
-    // Story polls the lock while the page is open, and Draft from story follows it.
+    // Story polls the lock while the page is open, and Flesh out follows it.
     await expect(draft).toBeEnabled({ timeout: 7000 });
   }
   await draft.click();
   await expect(region.getByText(quote, { exact: true })).toBeVisible(); await expect(region.getByRole("button", { name: "Turn 1", exact: true }).first()).toBeVisible();
-  await expect(region.getByText("Current: Blank", { exact: true }).first()).toBeVisible();
-  if (seeded) await expect(region.getByText("Creative guidance: Let the tide set the mood.")).toBeVisible();
-  expect(previewBodies[0]).toMatchObject({ expectedCastRevision: 0, expectedCharacterRevision: 0, direction: "Early years" });
-  await region.getByRole("button", { name: "Apply selected suggestions" }).scrollIntoViewIfNeeded();
-  await captureEvidence(page, { path: `test-results/review-assets/unified-character-editor-phase-5/story-draft-${seeded ? "preset" : "supporting"}.png` });
-  await region.getByRole("button", { name: "Apply selected suggestions" }).click();
-  await expect(region).toContainText("The cited story evidence changed. Run Draft from story again to review fresh evidence.");
+  await expect(region.getByText("From the story", { exact: true })).toBeVisible();
+  const tickSuggested = async () => { if (seeded) { const row = region.locator('[data-path="story.otherGuidance"]'); await expect(row).toContainText("Suggested"); await expect(row.getByRole("checkbox")).not.toBeChecked(); await row.getByRole("checkbox").check(); } };
+  await tickSuggested();
+  expect(previewBodies[0]).toEqual({ expectedCastRevision: 0, expectedBoundary: { turnNumber: 1, timelineRevision: 0 }, direction: "Early years" });
+  await region.getByRole("button", { name: "Save selected" }).scrollIntoViewIfNeeded();
+  await captureEvidence(page, { path: `test-results/review-assets/unified-character-editor-phase-5/flesh-out-${seeded ? "preset" : "supporting"}.png` });
+  await region.getByRole("button", { name: "Save selected" }).click();
+  await expect(region).toContainText("The story or this character changed. Suggest details again.");
   expect(rejectedBodies[0].draftEvidenceFences).toEqual([fence]); expect(api.writes).toEqual([]);
+  if (seeded) await region.locator('[data-path="story.otherGuidance"]').getByRole("checkbox").uncheck();
   await draft.click();
-  await expect(region.getByText(quote, { exact: true })).toBeVisible();
+  await expect.poll(() => previews).toBe(2); await expect(region).toContainText("Choose what to keep.");
+  await tickSuggested();
   // The retry reads the character as it is now, not as it was before the rejection.
-  expect(previewBodies[1]).toMatchObject({ expectedCastRevision: seeded ? 0 : 1, expectedCharacterRevision: 0 });
-  await region.getByRole("button", { name: "Apply selected suggestions" }).click();
-  await expect(region).toContainText("Saved the selected suggestions.");
+  expect(previewBodies[1]).toMatchObject({ expectedCastRevision: seeded ? 0 : 1 });
+  await region.getByRole("button", { name: "Save selected" }).click();
+  await expect(dialog.locator(".character-page > .character-page-notice")).toContainText("Saved Background"); await expect(region).toBeHidden();
   await expect.poll(() => api.writes.length).toBe(1);
   expect(api.writes[0].draftEvidenceFences).toEqual([fence]); expect(previews).toBe(2);
   if (seeded) expect(api.writes[0].set["story.otherGuidance"]).toBe("Let the tide set the mood.");
 });
 
-for (const eligible of [false, true]) test(`Story keeps manual editing available with ${eligible ? "an offline provider" : "no eligible evidence"}`, async ({ page }) => {
-  const api = await fixture(page, false, true, false, false, false, true, eligible);
+test("Story keeps manual editing available with an offline provider", async ({ page }) => {
+  const api = await fixture(page, false, true, false, false, false, true, false);
   let previews = 0;
-  await page.route("**/draft-preview", route => {
-    previews++; return route.fulfill({ status: 503, json: { code: "cast_discovery_unavailable" } });
-  });
+  await page.route("**/flesh-out-preview", route => { previews++; return route.fulfill({ status: 503, json: { code: "cast_discovery_unavailable" } }); });
   const dialog = page.locator("#campaignCastDialog");
   await expect(dialog.locator(".character-page h1")).toHaveText("Mara");
-  await dialog.locator(".character-page-actions").getByRole("button", { name: "Draft from story", exact: true }).click();
-  const region = dialog.locator(".cast-story-draft"), draft = region.getByRole("button", { name: "Draft from story", exact: true });
-  if (eligible) {
-    await draft.click(); await expect(region).toContainText("Check the campaign text provider");
-  } else {
-    await expect(draft).toBeDisabled(); await expect(region).toContainText("An eligible story citation is required");
-  }
+  await dialog.locator(".character-page-actions").getByRole("button", { name: "Flesh out", exact: true }).click();
+  const region = dialog.locator(".cast-flesh-out");
+  await region.getByRole("button", { name: "Suggest details" }).click(); await expect(region).toContainText("Check the campaign's text provider"); await expect(region.getByRole("button", { name: "Try again" })).toBeEnabled();
   expect(api.writes).toEqual([]);
   const story = dialog.locator('.character-page-section[data-section="Story"]'), field = story.getByLabel("Background", { exact: true });
   await story.getByRole("button", { name: "Edit", exact: true }).click();
@@ -1396,7 +1392,7 @@ for (const eligible of [false, true]) test(`Story keeps manual editing available
   await story.getByRole("button", { name: "Save", exact: true }).click();
   await expect(story.getByRole("status")).toContainText("Saved Background.");
   await expect.poll(() => api.writes.length).toBe(1); expect(api.writes[0].draftEvidenceFences).toBeUndefined();
-  expect(previews).toBe(Number(eligible));
+  expect(previews).toBe(1);
 });
 
 for (const width of [1280, 390]) test(`lifecycle review, merge, undo, remove and promotion at ${width}`, async ({ page }) => {
@@ -1689,22 +1685,22 @@ test("Nexus Starting Cast page refuses an empty name without losing the section 
   await expect(identity.getByRole('status')).toContainText('Saved Name and Role.');
 });
 
-for (const seeded of [false, true]) test(`Nexus ${seeded ? 'Starting Cast' : 'supporting'} page ignores a late story draft after switching character`, async ({ page }) => {
+for (const seeded of [false, true]) test(`Nexus ${seeded ? 'Starting Cast' : 'supporting'} page ignores a late Flesh out answer after switching character`, async ({ page }) => {
   await fixture(page, false, true, false, false, seeded, false, true); await openNexusCampaignCharacters(page);
   const dialog = page.locator('#campaignCastDialog');
   await dialog.getByRole('button', { name: 'Mara', exact: true }).click();
-  await dialog.locator('.character-page-actions').getByRole('button', { name: 'Draft from story', exact: true }).click();
+  await dialog.locator('.character-page-actions').getByRole('button', { name: 'Flesh out', exact: true }).click();
   let release!: () => void; let started = false;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  await page.route('**/draft-preview', async route => { started = true; await gate; await route.fulfill({ json: { boundary: { turnNumber: 1, timelineRevision: 0 }, characterRevision: 0, proposals: [{ path: 'story.otherGuidance', value: 'Late old-character advice', evidenceIds: [] }], evidence: [], omitted: [] } }); });
-  await dialog.locator('.cast-story-draft').getByRole('button', { name: 'Draft from story', exact: true }).click();
+  await page.route('**/flesh-out-preview', async route => { started = true; await gate; await route.fulfill({ json: { boundary: { turnNumber: 1, timelineRevision: 0 }, castRevision: 0, characterRevision: 0, profileRevision: null, proposals: [{ path: 'story.otherGuidance', value: 'Late old-character advice', tag: 'suggested', evidence: [] }], omitted: [] } }); });
+  await dialog.locator('.cast-flesh-out').getByRole('button', { name: 'Suggest details', exact: true }).click();
   await expect.poll(() => started).toBe(true);
   await dialog.getByRole('button', { name: 'Back to characters', exact: true }).click();
   await dialog.getByRole('button', { name: 'Iven', exact: true }).click();
   release();
   await expect(dialog.locator('.character-page h1')).toHaveText('Iven');
   await expect(dialog).not.toContainText('Late old-character advice');
-  await expect(dialog.getByRole('button', { name: 'Apply selected suggestions', exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Save selected', exact: true })).toHaveCount(0);
 });
 
 test("Nexus Add needs a name before it saves", async ({ page }) => {

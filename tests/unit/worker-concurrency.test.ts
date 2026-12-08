@@ -367,6 +367,19 @@ describe("worker concurrency scheduler", () => {
     }
   });
 
+  it("runs automatic Flesh out one at a time while story work continues, and only with character editing", async () => {
+    for (const enabled of [false, true]) {
+      const controller = new AbortController(), pending = deferred<boolean>(), castFleshOut = { runNext: vi.fn(() => pending.promise) };
+      const generation = { claimNext: vi.fn(async () => null), executeClaimed: vi.fn(async () => false) };
+      const running = runWorker(pool, { ...workerConfig(1), castEditingEnabled: enabled }, controller.signal, {
+        generation, illustration: inertWorkerIllustration, memory: inertWorkerMemory, castFleshOut, optionalLanes: idleOptionalLanes() });
+      try {
+        await vi.waitFor(() => expect(generation.claimNext.mock.calls.length).toBeGreaterThan(2));
+        expect(castFleshOut.runNext).toHaveBeenCalledTimes(enabled ? 1 : 0);
+      } finally { controller.abort(); pending.resolve(true); await running; }
+    }
+  });
+
   it("waits one poll interval before refilling cleanup while other lanes still run with authoring disabled", async () => {
     const controller = new AbortController();
     const cleanup = vi.fn(async () => true);

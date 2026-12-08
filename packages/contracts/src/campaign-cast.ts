@@ -319,7 +319,8 @@ export const editStartingProfileSchema = campaignCharacterProfileSchema.extend({
   situation: z.array(z.discriminatedUnion("action", [
     z.object({ action: z.literal("set"), field: situationFieldSchema, value: z.string().min(1).max(2000) }).strict(),
     z.object({ action: z.literal("clear"), field: situationFieldSchema }).strict()
-  ])).max(CAST_POV_SITUATION_FIELDS.length).optional()
+  ])).max(CAST_POV_SITUATION_FIELDS.length).optional(),
+  draftEvidenceFences: castDraftEvidenceFencesSchema.optional()
 }).strict().refine((value) => new Set(value.situation?.map((item) => item.field)).size === (value.situation?.length ?? 0), "Change each situation field once.")
   .refine((value) => value.editSource !== "ai_organized" || value.organizerProtocolVersion !== undefined, "An organized profile names its organizer.");
 export const editStartingProfileResultSchema = castWriteResultSchema.extend({ startingProfile: startingProfileViewSchema });

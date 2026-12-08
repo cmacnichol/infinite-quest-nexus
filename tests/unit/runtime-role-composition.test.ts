@@ -185,6 +185,15 @@ describe("runtime role generation composition", () => {
     expect(createApiCast).toHaveBeenCalledWith(pool, roleConfig, apiGenerationProviders);
     expect(values.buildServer).toHaveBeenCalledWith(expect.objectContaining({ cast }));
   });
+  it.each(["worker", "all"] as const)("wires automatic Flesh out only with character editing in the %s role", async (role) => {
+    for (const enabled of [false, true]) {
+      const controller = new AbortController(), { values } = dependencies(controller), castFleshOut = { runNext: vi.fn(async () => false) };
+      const factory = vi.fn(() => castFleshOut), startWorker = vi.fn<RuntimeRoleDependencies["runWorker"]>(async () => undefined);
+      await dispatchRuntimeRole({ ...config(role), castEditingEnabled: enabled }, pool, controller.signal, { ...values, runWorker: startWorker, createWorkerCastFleshOut: factory }, providerTransport, generationEvents);
+      expect(factory).toHaveBeenCalledTimes(enabled ? 1 : 0);
+      expect(startWorker.mock.calls[0]![3].castFleshOut).toBe(enabled ? castFleshOut : undefined);
+    }
+  });
   it.each(["worker", "all"] as const)("wires the discovery worker only when enabled in the %s role", async (role) => {
     for (const enabled of [false, true]) {
       const controller = new AbortController(), { values } = dependencies(controller);

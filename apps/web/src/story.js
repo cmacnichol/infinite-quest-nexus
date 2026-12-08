@@ -2757,7 +2757,7 @@ function renderPointOfView() {
   if (host && !pointOfViewSelector) {
     pointOfViewSelector = mountPointOfViewSelector(host, {
       onChoose: (characterId) => pointOfView.choose(characterId),
-      onOpenCharacter: (characterId, opener) => { void castPanel?.open(characterId, opener); }
+      onOpenCharacter: (characterId, opener, fleshOut) => { void castPanel?.open(characterId, opener, { fleshOut }); }
     });
   }
   setTurnInputMode(state.turnInputMode, { refreshPlaceholder: true });

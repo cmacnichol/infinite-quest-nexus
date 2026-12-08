@@ -10,7 +10,7 @@ export interface StoryPointOfViewOptions {
   /** The open campaign, or null while none is loaded. `replacing` is true while the latest turn is edited or written again. */
   scope(): Readonly<{ campaignId: string; storyteller: boolean; hasAcceptedTurn: boolean; generating: boolean; replacing: boolean; latestTurnCharacterId: string | null }> | null;
   onChange(): void;
-  onOpenCharacter(characterId: string, opener: HTMLElement): void;
+  onOpenCharacter(characterId: string, opener: HTMLElement, fleshOut: boolean): void;
 }
 
 /**

@@ -281,7 +281,7 @@ integration("cast observation decisions", () => {
     const after = await f.repo.draftPreviewContext!(f.scope, f.characterId, request);
     expect(after.evidence.some(e => e.evidenceId === mentioned.eventId)).toBe(false);
     expect(after.evidence.some(e => e.evidenceId === other.eventId)).toBe(true);
-    await expect(f.repo.edit(f.scope, f.characterId, { ...request, idempotencyKey: randomUUID(), setOverrides: { "appearance.description": "blue hair" }, draftEvidenceFences: [{ path: "appearance.description", value: "blue hair", evidence: [staleEvidence] }] })).rejects.toMatchObject({ code: "cast_draft_evidence_changed" });
+    await expect(f.repo.edit(f.scope, f.characterId, { ...request, idempotencyKey: randomUUID(), setOverrides: { "appearance.hair": "blue hair" }, draftEvidenceFences: [{ path: "appearance.hair", value: "blue hair", evidence: [staleEvidence] }] })).rejects.toMatchObject({ code: "cast_draft_evidence_changed" });
   });
 
   it("does not treat a superseded predecessor as an observed path when its successor is retracted", async () => {
