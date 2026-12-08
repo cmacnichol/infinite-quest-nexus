@@ -76,8 +76,8 @@ integration("submitting a turn with a point of view", () => {
         await pool.query("UPDATE campaigns SET active_turn_number=$2 WHERE id=$1", [campaignId, turns]);
       },
       eligible: async (characterId: string, pointOfViewEligible: boolean) => { await repo.edit(scope, characterId, { ...await fences(), expectedCharacterRevision: await revision(characterId), pointOfViewEligible } as never); },
-      async create(name: string, eligible = true) {
-        const characterId = (await repo.create(scope, { ...await fences(), name, aliases: [], profile: { "story.role": "harbor keeper" } })).character.id;
+      async create(name: string, eligible = true, profile: Record<string, string> = { "story.role": "harbor keeper" }) {
+        const characterId = (await repo.create(scope, { ...await fences(), name, aliases: [], profile })).character.id;
         if (eligible) await this.eligible(characterId, true);
         return characterId;
       },
@@ -321,7 +321,7 @@ integration("submitting a turn with a point of view", () => {
     // A worker claims the oldest job of any campaign.
     beforeEach(async () => { await pool.query("UPDATE generation_jobs SET status='cancelled' WHERE status='queued'"); });
     const disabledIllustrations = { enabled: false, sourcePolicy: "off", matchingScope: "world", confidenceProfile: "balanced", repetitionWindow: 5, providerProfileId: null, model: "",
-      size: "1024x1024", aspectRatio: "1:1", quality: "auto", outputFormat: "png", maxAttempts: 3, segmentWordCount: 500, imagesPerSegment: 1, segmentPromptMode: "direct",
+      size: "1024x1024", aspectRatio: "1:1", quality: "auto", outputFormat: "png", maxAttempts: 3, segmentWordCount: 10, imagesPerSegment: 1, segmentPromptMode: "direct",
       refinementPrompt: "disabled", defaultRefinementPrompt: "disabled", artStyle: "", negativePrompt: "", defaultNegativePrompt: "", updatedAt: null,
       campaignImageProviderProfileId: null, campaignTextProviderProfileId: null };
     const story = (narration: string) => JSON.stringify({ narration, choices: ["Knock.", "Wait.", "Call out.", "Leave."], custom_action_suggestion: "Listen at the door.",
@@ -330,19 +330,22 @@ integration("submitting a turn with a point of view", () => {
 
     /** Runs the campaign's queued job with a synthetic provider. `during` runs while the provider is answering. */
     async function run(jobId: string, options: { during?: () => Promise<void>; narration?: string } = {}) {
-      const requests: string[] = [], repository = createPostgresGenerationExecutionRepository(pool), workerId = "point-of-view";
+      const requests: string[] = [], streamed: string[] = [], repository = createPostgresGenerationExecutionRepository(pool), workerId = "point-of-view";
       // The executor compares the provider with what submission froze.
-      const profile = (await pool.query("SELECT base_url,request_timeout_ms FROM provider_profiles WHERE id=$1", [providerProfileId])).rows[0];
+      const profile = (await pool.query("SELECT base_url,request_timeout_ms,configuration FROM provider_profiles WHERE id=$1", [providerProfileId])).rows[0];
       const collaborators = {
         memory: memoryGeneration(pool, credentialSecret),
-        illustration: { loadStreamingIllustrationConfig: async () => disabledIllustrations, createProvisionalSet: async () => null, createProvisionalSegment: async () => false,
+        illustration: { loadStreamingIllustrationConfig: async () => disabledIllustrations,
+          createProvisionalSet: async (_pool: unknown, _scope: unknown, input: { visualReference: string }) => { streamed.push(input.visualReference); return null; }, createProvisionalSegment: async () => false,
           promoteProvisionalSet: async () => undefined, orphanProvisionalSet: async () => undefined, enqueueAcceptedTurnIllustrationSegments: async () => null },
         loadTextExecution: async () => ({ id: providerProfileId, name: "Point of view", providerRole: "text", providerType: "openai_compatible", model: "pov-test", contextWindowTokens: 32_768,
-          maxOutputTokens: 4_096, temperature: 0, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration({}), endpointIdentity: sha256(profile.base_url),
-          execute: async (request: { input?: string }) => {
+          maxOutputTokens: 4_096, temperature: 0, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration(profile.configuration), endpointIdentity: sha256(profile.base_url),
+          execute: async (request: { input?: string; onChunk?: (delta: string, accumulated: string) => Promise<void> }) => {
             requests.push(String(request.input));
+            const content = story(options.narration ?? "You open the harbor door, and Alden steps in from the rain.");
+            await request.onChunk?.(content, content);
             await options.during?.();
-            return { content: story(options.narration ?? "You open the harbor door, and Alden steps in from the rain."), responseId: randomUUID(), finishReason: "stop", outputLimited: false,
+            return { content, responseId: randomUUID(), finishReason: "stop", outputLimited: false,
               modelInstanceId: "synthetic", usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 }, reportedCost: null, rawMetadata: {} };
           } }),
         promptFromSnapshot: (snapshot: Record<string, { content?: string }> | undefined, key: PromptTemplateKey) => snapshot?.[key]?.content ?? PROMPT_TEMPLATE_CATALOG[key].defaultContent,
@@ -351,7 +354,7 @@ integration("submitting a turn with a point of view", () => {
       const claim = await repository.claimNext({ workerId, leaseSeconds: 60 });
       expect(claim?.jobId).toBe(jobId);
       await createGenerationExecutor({ pool, repository, collaborators }).execute({ workerId, leaseSeconds: 60, claim: claim! });
-      return { requests, job: (await pool.query("SELECT status,error_code,recovery_metadata,result_turn_id FROM generation_jobs WHERE id=$1", [jobId])).rows[0] };
+      return { requests, streamed, job: (await pool.query("SELECT status,error_code,recovery_metadata,result_turn_id FROM generation_jobs WHERE id=$1", [jobId])).rows[0] };
     }
     const enqueue = async (f: Campaign, characterId?: string) => (await f.jobs.enqueueAppend(f.scope, request(characterId))).id;
     const leaders = async (f: Campaign) => (await pool.query("SELECT pov_character_id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [f.scope.campaignId])).rows.map((row) => row.pov_character_id);
@@ -389,6 +392,19 @@ integration("submitting a turn with a point of view", () => {
       expect(back.job.status).toBe("completed");
       expect(back.requests[0]).toContain("Point of view changes to Alden.");
       expect(await leaders(f)).toEqual([f.alden, f.alden, mara, f.alden]);
+    });
+
+    it("streamed illustrations show the character the job froze", async () => {
+      const f = await campaign(), mara = await f.create("Mara", true, { "appearance.hair": "short black hair" });
+      await pool.query("UPDATE campaigns SET character_profile=$2 WHERE id=$1", [f.scope.campaignId, JSON.stringify({ name: "Alden", profile: { appearance: { hair: "copper braid" } } })]);
+      await f.turn(f.alden);
+      const shown = async (characterId: string) => [...new Set((await run(await enqueue(f, characterId))).streamed)];
+      await pool.query(`UPDATE provider_profiles SET configuration='{"streaming":true}' WHERE id=$1`, [providerProfileId]);
+      try {
+        expect(await shown(f.alden)).toEqual(["Name: Alden Hair: copper braid"]);
+        expect(await shown(mara)).toEqual(["Name: Mara Hair: short black hair"]);
+        expect(await shown(f.alden)).toEqual(["Name: Alden Hair: copper braid"]);
+      } finally { await pool.query("UPDATE provider_profiles SET configuration='{}' WHERE id=$1", [providerProfileId]); }
     });
 
     it("commits a job without a switch as before", async () => {

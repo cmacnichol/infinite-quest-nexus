@@ -671,10 +671,12 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - A failure to read the reference must not fail the story. Catch it at the existing illustration boundary, and use an empty reference.
 - This task changes only the existing single reference. Other recurring characters have their own plan (D-R28).
 
-- [ ] **Step 1: Write the failing tests:** `a switched turn uses the chosen character's appearance`; `an older turn keeps the Starting Character after a switch`; `a character without appearance sends no reference`; `an unswitched campaign sends the same prompt as before`; `a failed reference read still accepts the turn`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** Replace all the call sites that `rg "characterVisualReference\(" services` lists.
-- [ ] **Step 4: Run the files and `tests/integration/illustration-repository.integration.test.ts`.**
-- [ ] **Step 5: Commit.** `feat(illustrations): show the character who led the turn`
+- [x] **Step 1: Write the failing tests:** `a switched turn uses the chosen character's appearance`; `an older turn keeps the Starting Character after a switch`; `a character without appearance sends no reference`; `an unswitched campaign sends the same prompt as before`; `a failed reference read still accepts the turn`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** Replace all the call sites that `rg "characterVisualReference\(" services` lists.
+- [x] **Step 4: Run the files and `tests/integration/illustration-repository.integration.test.ts`.**
+- [x] **Step 5: Commit.** `feat(illustrations): show the character who led the turn`
+
+**As built:** A chosen character is shown as they looked in that turn. An appearance first written later is used when the turn has none. The brief sent to prompt refinement also fell back to the Starting Character when a saved reference was empty. It now reads the reference of the character who led the turn. A failed read is logged and gives an empty reference.
 
 ### Task 8: What the clients read
 

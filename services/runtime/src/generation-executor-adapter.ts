@@ -68,6 +68,8 @@ import type {
 } from "../../../packages/database/src/generation-execution-repository.js";
 import { POINT_OF_VIEW_UNAVAILABLE_MESSAGE, pointOfViewRecoveryMetadata } from "../../../packages/database/src/point-of-view-repository.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
+import { withTransaction } from "../../../packages/database/src/pool.js";
+import { readTurnVisualReference } from "../../../packages/database/src/turn-visual-reference.js";
 import type { IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
 import {
   activatedEventsFromResponse,
@@ -3196,6 +3198,12 @@ async function executeLoadedGeneration(
       }
       return streamingIllustrationTextExecutionSnapshot;
     };
+    let visualReference: Promise<string> | undefined;
+    /** Streamed pictures show the character this job froze, because no turn exists yet. */
+    const streamingVisualReference = () => visualReference ??= frozenPointOfView?.characterId
+      ? withTransaction(pool, (client) => readTurnVisualReference(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id },
+        { characterId: frozenPointOfView.characterId, throughTurn: job.expected_turn_number - 1 }))
+      : Promise.resolve(characterVisualReference(inputs.characterProfile, inputs.characterSnapshot));
     let singleSectionDetected = false;
     let lastPartialUpdate = 0;
     let lastPartialContent = "";
@@ -3259,7 +3267,7 @@ async function executeLoadedGeneration(
             provisionalSetId = await collaborators.illustration.createProvisionalSet(
               pool,
               { ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id },
-              { visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot) }
+              { visualReference: await streamingVisualReference() }
             );
             if (!provisionalSetId) {
               throw Object.assign(new Error(
@@ -3288,7 +3296,7 @@ async function executeLoadedGeneration(
             {
               segment,
               config: illustrationConfig,
-              visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot),
+              visualReference: await streamingVisualReference(),
               ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
             }
           );
@@ -3306,7 +3314,7 @@ async function executeLoadedGeneration(
             provisionalSetId = await collaborators.illustration.createProvisionalSet(
               pool,
               { ownerUserId: job.owner_user_id, campaignId: job.campaign_id, generationJobId: job.id },
-              { visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot) }
+              { visualReference: await streamingVisualReference() }
             );
             if (!provisionalSetId) {
               throw Object.assign(new Error(
@@ -3343,7 +3351,7 @@ async function executeLoadedGeneration(
                 text: narration
               },
               config: illustrationConfig,
-              visualReference: characterVisualReference(inputs.characterProfile, inputs.characterSnapshot),
+              visualReference: await streamingVisualReference(),
               ...(streamingIllustrationTextExecutionSnapshot ? { textExecutionSnapshot: streamingIllustrationTextExecutionSnapshot } : {})
             }
           );
