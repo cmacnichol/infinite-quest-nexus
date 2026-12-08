@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { characterProfileSchema } from "./world-library.js";
+import { campaignCharacterProfileSchema, characterProfileSchema } from "./world-library.js";
 import { castPhotoSourceSchema } from "./campaign-cast-photos.js";
 
 const ordinal = z.number().int().nonnegative();
@@ -206,7 +206,12 @@ export const castCommandSchema = z.discriminatedUnion("kind", [
   // Format v7 readers. The projection ignores a value for the Starting Character (always a Point-of-View Candidate).
   z.object({ kind: z.literal("set_point_of_view_eligible"), characterId: z.uuid(), value: z.boolean() }).strict(),
   z.object({ kind: z.literal("learn_alias"), characterId: z.uuid(), alias: name, turnNumber: ordinal.min(1) }).strict(),
-  z.object({ kind: z.literal("forget_alias"), characterId: z.uuid(), alias: name }).strict()
+  z.object({ kind: z.literal("forget_alias"), characterId: z.uuid(), alias: name }).strict(),
+  // The Starting Character's whole campaign profile, stored at turn 0 so a rewind keeps it. Read through the
+  // campaign_starting_profiles view. Archives never carry it: they hold the profile in their own campaign record.
+  z.object({ kind: z.literal("set_starting_profile"), characterId: z.uuid(), profileRevision: z.number().int().min(1),
+    campaignProfile: campaignCharacterProfileSchema,
+    editSource: z.enum(["world_version_seed", "manual", "ai_organized", "imported", "branch", "transfer"]) }).strict()
 ]);
 export const castBatchSchema = z.object({
   boundary: castBoundarySchema, idempotencyKey: z.string().min(1).max(200),
@@ -499,6 +504,7 @@ export const portableCampaignCastSchema = z.object({
     if (command.kind === "restore") { if (!removed.has(command.characterId) || characters.get(command.characterId)?.origin.kind === "protagonist") fail(); removed.delete(command.characterId); }
     if (value.formatVersion < 3 && (command.kind === "seed_profile" || command.kind === "edit_authored_profile"
       || command.kind === "override" && command.field === "story.goals" && command.value.length > 2000)) fail();
+    if (command.kind === "set_starting_profile") fail();
     if (command.kind === "seed_profile") {
       if (seeds.has(command.characterId)) fail();
       const evidence = command.evidence;

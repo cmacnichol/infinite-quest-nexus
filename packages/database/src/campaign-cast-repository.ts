@@ -310,6 +310,12 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
       person.revision++;
       continue;
     }
+    if (command.kind === "set_starting_profile") {
+      // Its content reaches the projection through protagonistProfile. Here it only counts as a change of that row.
+      if (person.origin.kind !== "protagonist") throw new Error("Invalid persisted cast identity.");
+      person.revision++;
+      continue;
+    }
     if (command.kind === "remove" || command.kind === "restore") { person.removed = command.kind === "remove"; person.revision++; continue; }
     if (command.kind === "set_point_of_view_eligible" || command.kind === "learn_alias" || command.kind === "forget_alias") {
       // A Learned alias is never visible before the turn that taught it, even if its event is stored at an earlier boundary.
@@ -819,6 +825,7 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   beforeUndo?: CastSnapshot): Promise<CastBatchReceipt> {
   if (!validatedObservationDecision && batch.commands.some(command => command.kind === "retract_observation" || command.kind === "restore_observation"))
     throw new Error("Observation decisions require the dedicated workflow.");
+  if (batch.commands.some(command => command.kind === "set_starting_profile")) throw new Error("Starting Character profile writes require the dedicated workflow.");
   const payload: StoredCommand[] = batch.commands.map((command) => ({ command,
     ...(command.kind === "create" ? { characterId: publicCharacterId ?? randomUUID() } : {}),
     ...(command.kind === "observe" ? { observationId: randomUUID() } : {}) }));
