@@ -8,7 +8,7 @@ import { CampaignCastError } from "../../packages/application/src/campaign-cast/
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
 import { supportsSecureGeneratedArchiveStaging } from "../../services/api/src/archive-io.js";
-import type { CharacterPhotoPublication } from "../../services/runtime/src/character-photo-composition.js";
+import type { CharacterPhotoPublication } from "../../services/runtime/src/character-photo-publication.js";
 import { createPrivateCharacterPhotoPublicationComposition } from "../../services/runtime/src/character-photo-publication-composition.js";
 import { characterPhotoFixture } from "../helpers/character-photo-fixture.js";
 

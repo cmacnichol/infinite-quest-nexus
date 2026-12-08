@@ -16,6 +16,7 @@ import type {
 } from "../../../packages/application/src/illustration/private-illustration-asset-publication.js";
 import {
   createPostgresIllustrationAssetPublicationRepository,
+  portableContextTarget,
   type PrivateIllustrationAttachedPublication,
   type PrivateIllustrationPublicationJob
 } from "../../../packages/database/src/illustration-asset-publication-repository.js";
@@ -261,15 +262,17 @@ function publicationRequest(
 ): PrivateNormalizedAssetPublicationRequest {
   const contextIntentKey = `illustration-context-${variantIndex}`;
   const referenceIntentKey = `illustration-reference-${variantIndex}`;
+  const portrait = job.targetType === "character_portrait" || job.targetType === "world_character_portrait";
   const library = Object.freeze({
-    title: job.targetType === "world_cover" ? "World Cover" : "Turn Illustration",
+    title: portrait ? `Portrait of ${job.characterName}`.slice(0, 200) : job.targetType === "world_cover" ? "World Cover" : "Turn Illustration",
     caption: "",
     notes: "",
-    tags: Object.freeze(["illustration", "generated"]),
+    tags: Object.freeze(portrait ? ["character", "portrait", "generated"] : ["illustration", "generated"]),
     origin: "generated" as const,
     reviewStatus: "eligible" as const,
-    reuseScope: job.targetType === "world_cover" ? "world" as const : "campaign" as const,
-    automaticReuseEnabled: true,
+    reuseScope: job.targetType === "world_cover" || job.targetType === "world_character_portrait" ? "world" as const : "campaign" as const,
+    // A library-only campaign must not show a portrait in a story turn.
+    automaticReuseEnabled: !portrait,
     contentCategories: Object.freeze([]) as readonly string[],
     favorite: false
   });
@@ -299,7 +302,7 @@ function publicationRequest(
     },
     contextIntents: [{
       intentKey: contextIntentKey,
-      targetType: job.targetType,
+      targetType: portableContextTarget(job.targetType),
       variantIndex,
       worldId: job.worldId,
       worldVersionId: job.worldVersionId,
@@ -307,7 +310,7 @@ function publicationRequest(
       turnId: job.turnId,
       fictionPromptIdentity: job.promptHash
     }],
-    referencePolicy: job.campaignId
+    referencePolicy: job.campaignId && !portrait
       ? {
         mode: "attach",
         intents: [{
@@ -330,6 +333,9 @@ function sameCompletionAuthority(
     && expected.generationRevision === actual.generationRevision
     && expected.imageCount === actual.imageCount
     && expected.targetType === actual.targetType
+    && expected.characterId === actual.characterId
+    && expected.characterKey === actual.characterKey
+    && expected.expectedPhotoAssetId === actual.expectedPhotoAssetId
     && expected.segmentId === actual.segmentId
     && expected.generationJobId === actual.generationJobId
     && expected.campaignId === actual.campaignId

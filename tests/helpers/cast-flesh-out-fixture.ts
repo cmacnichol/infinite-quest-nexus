@@ -14,7 +14,7 @@ export const fleshOutAnswer = (proposals: unknown) => ({ content: JSON.stringify
 export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: string, extend?: (app: FastifyInstance, resolveOwner: () => Promise<{ ownerUserId: string }>) => Promise<void>) {
   const worldId = randomUUID(), versionId = randomUUID(), campaignId = randomUUID(), turnId = randomUUID(), narration = "Mara has blue eyes. Ilya waits.";
   const scope = { ownerUserId, campaignId }, boundary = { turnNumber: 1, timelineRevision: 0 };
-  const content = worldContentSchema.parse({ world: { title: "Fixture", premise: "A drowned coast.", tone: "Quiet", genre: "Mystery" }, rpgStats: [{ id: "grit", name: "STAT-CANARY", value: 41, min: 0, max: 99 }],
+  const content = worldContentSchema.parse({ world: { title: "Fixture", premise: "A drowned coast.", tone: "Quiet", genre: "Mystery" }, rpgStats: [{ id: "grit", name: "STAT-CANARY", value: 41, min: 0, max: 99, note: "" }],
     playableCharacters: [{ id: "ilya", name: "Ilya", campaignUse: "supporting", characterText: "", profile: characterProfileSchema.parse({ story: { role: "Keeper" } }) }] });
   await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Flesh out')", [worldId, ownerUserId]);
   await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [versionId, worldId, ownerUserId, JSON.stringify(content)]);

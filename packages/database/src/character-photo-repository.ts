@@ -49,6 +49,10 @@ async function assertReachableImage(client: DatabaseClient, scope: CastScope, as
   if (!found.rows.length) throw new CampaignCastError("cast_photo_not_found");
 }
 
+async function isPortraitOf(client: DatabaseClient, scope: CastScope, input: { characterId: string; assetId: string }): Promise<boolean> {
+  return (await client.query("SELECT 1 FROM image_jobs WHERE campaign_id=$1 AND owner_user_id=$2 AND character_id=$3 AND asset_id=$4 LIMIT 1", [scope.campaignId, scope.ownerUserId, input.characterId, input.assetId])).rows.length > 0;
+}
+
 /** Links a picture the player chose. A picture the character had before keeps its source. */
 export async function chooseCharacterPhoto(client: DatabaseClient, scope: CastScope,
   input: { characterId: string; assetId: string; expectedAssetId: string | null; source?: CastPhotoSource }): Promise<CastCharacterPhoto> {
@@ -56,7 +60,7 @@ export async function chooseCharacterPhoto(client: DatabaseClient, scope: CastSc
   await readPhotoTarget(client, scope, input.characterId);
   await assertReachableImage(client, scope, input.assetId);
   const earlier = input.source ? undefined : (await readCastPhotoHistory(client, scope, input.characterId)).findLast(photo => photo.assetId === input.assetId);
-  return setCastPhoto(client, scope, { characterId: input.characterId, assetId: input.assetId, source: input.source ?? earlier?.source ?? "library", expectedAssetId: input.expectedAssetId });
+  return setCastPhoto(client, scope, { characterId: input.characterId, assetId: input.assetId, source: input.source ?? earlier?.source ?? (await isPortraitOf(client, scope, input) ? "generated" : "library"), expectedAssetId: input.expectedAssetId });
 }
 
 export async function removeCharacterPhoto(client: DatabaseClient, scope: CastScope, input: { characterId: string; expectedAssetId: string | null }): Promise<void> {
@@ -65,8 +69,19 @@ export async function removeCharacterPhoto(client: DatabaseClient, scope: CastSc
   await clearCastPhoto(client, scope, input);
 }
 
-/** Each picture once, the most recent first. */
-export async function readCharacterPhotoHistory(client: DatabaseClient, scope: CastScope, characterId: string): Promise<CastPhotoHistory> {
+/**
+ * Links a finished portrait, unless the player chose another photo or the character went away in the meantime.
+ * Then the picture stays in the list of earlier photos. The caller's transaction holds the campaign row.
+ */
+export async function linkGeneratedPortrait(client: DatabaseClient, scope: CastScope, input: { characterId: string; assetId: string; expectedAssetId: string | null }): Promise<boolean> {
+  const person = (await readCastSnapshotWithClient(client, scope)).characters.find(item => item.id === input.characterId);
+  if (!person || person.removed || person.mergedIntoCharacterId || await readCurrentPhotoAssetId(client, scope, input.characterId) !== input.expectedAssetId) return false;
+  await setCastPhoto(client, scope, { ...input, source: "generated" });
+  return true;
+}
+
+/** Each picture once, the most recent first. A finished portrait that was not linked is in the list too. */
+export async function readCharacterPhotoHistory(client: DatabaseClient, scope: CastScope, characterId: string): Promise<CastPhotoHistory["photos"]> {
   await readPhotoCharacter(client, scope, characterId);
   const seen = new Set<string>(), photos: CastPhotoHistory["photos"] = [];
   for (const photo of (await readCastPhotoHistory(client, scope, characterId)).reverse()) {
@@ -74,5 +89,8 @@ export async function readCharacterPhotoHistory(client: DatabaseClient, scope: C
     seen.add(photo.assetId);
     photos.push({ assetId: photo.assetId, source: photo.source, setAt: photo.setAt, current: !photo.supersededAt });
   }
-  return { photos };
+  const unused = await client.query<{ asset_id: string; at: string }>(`SELECT asset_id,to_char(completed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at FROM image_jobs
+    WHERE campaign_id=$1 AND owner_user_id=$2 AND character_id=$3 AND status='completed' AND asset_id IS NOT NULL ORDER BY completed_at DESC LIMIT 50`, [scope.campaignId, scope.ownerUserId, characterId]);
+  for (const { asset_id: assetId, at } of unused.rows) if (!seen.has(assetId)) { seen.add(assetId); photos.push({ assetId, source: "generated", setAt: at, current: false }); }
+  return photos.sort((a, b) => Number(b.current) - Number(a.current) || b.setAt.localeCompare(a.setAt));
 }

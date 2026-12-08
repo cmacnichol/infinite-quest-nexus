@@ -157,7 +157,8 @@ import { registerActivityRoutes } from "./activity-routes.js";
 import { registerArchiveRoutes } from "./archive-routes.js";
 import { registerCampaignCastRoutes } from "./campaign-cast-routes.js";
 import { registerCharacterPhotoRoutes } from "./character-photo-routes.js";
-import { createCharacterPhotoApplication, type CharacterPhotoPublication } from "../../runtime/src/character-photo-composition.js";
+import { createCharacterPhotoApplication } from "../../runtime/src/character-photo-composition.js";
+import type { CharacterPhotoPublication } from "../../runtime/src/character-photo-publication.js";
 import { createPrivateCharacterPhotoPublicationComposition } from "../../runtime/src/character-photo-publication-composition.js";
 import type { CampaignCastApplication } from "../../../packages/application/src/campaign-cast/index.js";
 import { registerAuthoringRoutes } from "./authoring-routes.js";
@@ -204,6 +205,8 @@ export type BuildServerOptions = {
   /** Provider-free durable proposal commands, composed by the runtime role. */
   authoring?: AuthoringApplication;
   cast?: CampaignCastApplication;
+  /** Finds the image provider for portraits. Without it, Generate is unavailable. */
+  portraitImageProvider?: import("../../runtime/src/character-portrait-jobs.js").ImageProviderResolver;
   createApiAssets?: (pool: DatabasePool, roots: Readonly<{ archiveRoot: string; assetRoot: string }>) => Promise<ApiAssetComposition>;
   createApiPortable?: (options: ApiPortableImportExportCompositionOptions) => Promise<ApiPortableImportExportComposition>;
   createApiSystemArchive?: (options: Readonly<{
@@ -710,6 +713,7 @@ export async function buildServer({
   infiniteWorldsProviders,
   authoring,
   cast,
+  portraitImageProvider,
   createApiAssets = createApiAssetComposition,
   createApiPortable = createApiPortableImportExportComposition,
   createApiSystemArchive = createApiSystemArchiveComposition,
@@ -937,7 +941,7 @@ export async function buildServer({
   const openPhotoPublication = () => photoPublication ??= createPrivateCharacterPhotoPublicationComposition(pool, { archiveRoot: config.archiveStorageRoot, assetRoot: config.assetStorageRoot })
     .catch((error: unknown) => { photoPublication = undefined; throw error; });
   if (cast) await app.register(registerCharacterPhotoRoutes, {
-    application: createCharacterPhotoApplication(pool, { editingEnabled: config.castEditingEnabled === true, publication: openPhotoPublication }),
+    application: createCharacterPhotoApplication(pool, { editingEnabled: config.castEditingEnabled === true, publication: openPhotoPublication, ...(portraitImageProvider ? { imageProvider: portraitImageProvider } : {}) }),
     resolveOwner: async () => ({ ownerUserId: await initialOwnerId(pool) })
   });
   if (authoring) {

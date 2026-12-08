@@ -1,18 +1,11 @@
 import { CampaignCastError } from "../../../packages/application/src/campaign-cast/index.js";
 import { castScopeSchema, type CastScope } from "../../../packages/contracts/src/campaign-cast.js";
-import { clearCastPhotoSchema, setCastPhotoSchema, type CastPhotoHistory, type CastPhotoResult } from "../../../packages/contracts/src/campaign-cast-photos.js";
+import { clearCastPhotoSchema, generateCastPhotoSchema, setCastPhotoSchema, type CastPhotoHistory, type CastPhotoJob, type CastPhotoResult } from "../../../packages/contracts/src/campaign-cast-photos.js";
 import { checkPhotoUpload, chooseCharacterPhoto, readCharacterPhotoHistory, removeCharacterPhoto } from "../../../packages/database/src/character-photo-repository.js";
 import { withTransaction, type DatabasePool } from "../../../packages/database/src/pool.js";
-
+import { campaignImageProvider, enqueueCharacterPortrait, readPortraitGeneration, type ImageProviderResolver } from "./character-portrait-jobs.js";
+import type { CharacterPhotoPublication } from "./character-photo-publication.js";
 import { prepareUploadedPhoto } from "./character-photo-upload-image.js";
-import type { PrivateNormalizedImageArtifact } from "./private-image-normalization.js";
-
-export type CharacterPhotoTarget = Readonly<{ ownerUserId: string; campaignId: string; worldId?: undefined } | { ownerUserId: string; worldId: string; campaignId?: undefined }>;
-export type CharacterPhotoPublication = Readonly<{
-  /** Stores one checked picture. It returns only when the file is final, so a link never points at a missing file. */
-  publish(target: CharacterPhotoTarget, name: string, artifact: PrivateNormalizedImageArtifact): Promise<string>;
-  close(): Promise<void>;
-}>;
 
 export interface CharacterPhotoApplication {
   history(scope: CastScope, characterId: string): Promise<CastPhotoHistory>;
@@ -20,13 +13,21 @@ export interface CharacterPhotoApplication {
   remove(scope: CastScope, characterId: string, request: unknown): Promise<CastPhotoResult>;
   /** Checks the campaign and the character before the server reads the file. */
   admitUpload(scope: CastScope, characterId: string): Promise<void>;
+  generate(scope: CastScope, characterId: string, request: unknown): Promise<{ job: CastPhotoJob }>;
   upload(scope: CastScope, characterId: string, bytes: Uint8Array, request: unknown): Promise<CastPhotoResult>;
 }
 
-export function createCharacterPhotoApplication(pool: DatabasePool, options: { editingEnabled: boolean; publication?: () => Promise<Pick<CharacterPhotoPublication, "publish">> }): CharacterPhotoApplication {
+export function createCharacterPhotoApplication(pool: DatabasePool, options: { editingEnabled: boolean; publication?: () => Promise<Pick<CharacterPhotoPublication, "publish">>; imageProvider?: ImageProviderResolver }): CharacterPhotoApplication {
   const requireEditing = () => { if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled"); };
   return {
-    history: (scope, characterId) => withTransaction(pool, client => readCharacterPhotoHistory(client, castScopeSchema.parse(scope), characterId)),
+    async history(scope, characterId) {
+      const parsed = castScopeSchema.parse(scope), provider = await campaignImageProvider(pool, parsed, options.imageProvider);
+      return withTransaction(pool, async client => ({ photos: await readCharacterPhotoHistory(client, parsed, characterId), generation: await readPortraitGeneration(client, parsed, characterId, provider !== null) }));
+    },
+    async generate(scope, characterId, request) {
+      requireEditing();
+      return { job: await enqueueCharacterPortrait(pool, castScopeSchema.parse(scope), characterId, generateCastPhotoSchema.parse(request), options.imageProvider) };
+    },
     async choose(scope, characterId, request) {
       requireEditing();
       const input = setCastPhotoSchema.parse(request);

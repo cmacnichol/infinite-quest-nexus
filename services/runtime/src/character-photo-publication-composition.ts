@@ -4,7 +4,7 @@ import { toAssetMutationIdempotencyKey } from "../../../packages/application/src
 import { CampaignCastError } from "../../../packages/application/src/campaign-cast/index.js";
 import { withTransaction, type DatabasePool } from "../../../packages/database/src/pool.js";
 import { createPrivateNormalizedAssetPublicationComposition } from "./normalized-asset-publication-composition.js";
-import type { CharacterPhotoPublication, CharacterPhotoTarget } from "./character-photo-composition.js";
+import type { CharacterPhotoPublication, CharacterPhotoTarget } from "./character-photo-publication.js";
 import type { PrivateNormalizedImageArtifact } from "./private-image-normalization.js";
 
 /** Publishes uploaded photos. Automatic reuse is off, so library matching never puts one in a story turn. */

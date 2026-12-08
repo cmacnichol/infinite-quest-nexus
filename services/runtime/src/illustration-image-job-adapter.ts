@@ -98,7 +98,7 @@ type ImageJobRow = {
   completed_at: Date | null;
 };
 
-function publicConfig(row?: IllustrationConfigRow) {
+export function publicConfig(row?: IllustrationConfigRow) {
   const sourcePolicy = row?.source_policy ?? (row?.enabled ? "generate_only" : "off");
   return {
     enabled: sourcePolicy !== "off",
@@ -253,6 +253,7 @@ export async function insertImageJob(
     segmentId?: string | null;
     generationJobId?: string | null;
     targetVariantIndex?: number | null;
+    portrait?: { characterId?: string; characterKey?: string; name: string; expectedAssetId: string | null; requestKey: string | null };
     prompt: string;
     config: ReturnType<typeof publicConfig>;
   }
@@ -266,7 +267,8 @@ export async function insertImageJob(
        id, owner_user_id, campaign_id, turn_id, world_id, target_type, segment_id, image_count,
        provider_profile_id, requested_model, prompt, prompt_hash,
        size, aspect_ratio, quality, output_format, max_attempts, provider_type, provider_request_metadata,
-       generation_job_id, negative_prompt
+       generation_job_id, negative_prompt,
+       character_id, character_key, character_name, expected_photo_asset_id, portrait_request_key
      ) SELECT $1::uuid,$2,$3,$4,$5,$6,$7::uuid,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, provider_type,
               jsonb_build_object(
                 'idempotencyKey', ($1::uuid)::text || ':0',
@@ -275,14 +277,15 @@ export async function insertImageJob(
                 'segmentId', ($7::uuid)::text,
                 'targetVariantIndex', $18::integer
               ),
-              $19::uuid, $20
+              $19::uuid, $20, $21::uuid, $22, $23, $24::uuid, $25::uuid
          FROM provider_profiles WHERE id = $9 AND owner_user_id = $2
      RETURNING ${jobColumns}`,
     [jobId, values.ownerUserId, values.campaignId ?? null, values.turnId ?? null, values.worldId ?? null,
       values.targetType ?? "turn_illustration", values.segmentId ?? null, values.config.imagesPerSegment,
       values.config.providerProfileId, values.config.model, prompt, sha256(prompt), values.config.size,
       values.config.aspectRatio, values.config.quality, values.config.outputFormat, values.config.maxAttempts,
-      values.targetVariantIndex ?? null, values.generationJobId ?? null, values.config.negativePrompt.trim()]
+      values.targetVariantIndex ?? null, values.generationJobId ?? null, values.config.negativePrompt.trim(),
+      values.portrait?.characterId ?? null, values.portrait?.characterKey ?? null, values.portrait?.name ?? null, values.portrait?.expectedAssetId ?? null, values.portrait?.requestKey ?? null]
   );
   if (result.rows[0]) await captureImageActivity(client, result.rows[0].id, values.ownerUserId, "image.queued");
   return result.rows[0] || null;
@@ -307,7 +310,7 @@ export async function enqueueWorldCover(
     if (world.status === "archived") throw Object.assign(new Error("Restore the world before generating its cover."), { statusCode: 409 });
     const existing = await client.query<ImageJobRow>(
       `SELECT ${jobColumns} FROM image_jobs
-        WHERE world_id = $1 AND owner_user_id = $2 ORDER BY created_at DESC LIMIT 1`,
+        WHERE world_id = $1 AND owner_user_id = $2 AND target_type = 'world_cover' ORDER BY created_at DESC LIMIT 1`,
       [worldId, ownerUserId]
     );
     if (existing.rows[0] && (["queued", "generating", "provider_pending", "downloading"].includes(existing.rows[0].status)
@@ -488,7 +491,7 @@ export async function listCampaignImageJobs(pool: DatabasePool, campaignId: stri
   );
   loadOrNotFound(campaign, "Campaign");
   const result = await pool.query<ImageJobRow>(
-    `SELECT ${jobColumns} FROM image_jobs WHERE campaign_id = $1 AND owner_user_id = $2 ORDER BY created_at DESC LIMIT 100`,
+    `SELECT ${jobColumns} FROM image_jobs WHERE campaign_id = $1 AND owner_user_id = $2 AND character_id IS NULL ORDER BY created_at DESC LIMIT 100`,
     [campaignId, ownerUserId]
   );
   return result.rows.map(publicJob);

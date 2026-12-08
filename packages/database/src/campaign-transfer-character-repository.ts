@@ -312,7 +312,7 @@ async function transferCounts(client: DatabaseClient, scope: CampaignScope): Pro
        (SELECT count(*)::int FROM generation_jobs WHERE owner_user_id = $1 AND campaign_id = $2
           AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable')) AS active_generation_count,
        (SELECT count(*)::int FROM image_jobs WHERE owner_user_id = $1 AND campaign_id = $2
-          AND status IN ('queued','generating','provider_pending','downloading','recoverable')) AS active_image_count`,
+          AND target_type <> 'character_portrait' AND status IN ('queued','generating','provider_pending','downloading','recoverable')) AS active_image_count`,
     [scope.ownerUserId, scope.campaignId],
   );
   const parsed = countRowSchema.safeParse(result.rows[0]);

@@ -2,16 +2,18 @@ import { randomUUID } from "node:crypto";
 import fastifyMultipart from "@fastify/multipart";
 import type { DatabasePool } from "../../packages/database/src/pool.js";
 import { registerCharacterPhotoRoutes } from "../../services/api/src/character-photo-routes.js";
-import { createCharacterPhotoApplication, type CharacterPhotoPublication } from "../../services/runtime/src/character-photo-composition.js";
+import { createCharacterPhotoApplication } from "../../services/runtime/src/character-photo-composition.js";
+import type { CharacterPhotoPublication } from "../../services/runtime/src/character-photo-publication.js";
+import type { ImageProviderResolver } from "../../services/runtime/src/character-portrait-jobs.js";
 import { castFleshOutFixture } from "./cast-flesh-out-fixture.js";
 
 export type PhotoAnswer = { assetId: string; source: string; setAt: string; current: boolean };
 
 /** The cast fixture with the photo routes, and pictures that exist only as rows. */
-export async function characterPhotoFixture(pool: DatabasePool, ownerUserId: string, publication?: Pick<CharacterPhotoPublication, "publish">) {
+export async function characterPhotoFixture(pool: DatabasePool, ownerUserId: string, publication?: Pick<CharacterPhotoPublication, "publish">, imageProvider?: ImageProviderResolver) {
   const fixture = await castFleshOutFixture(pool, ownerUserId, async (app, resolveOwner) => {
     await app.register(fastifyMultipart);
-    await app.register(registerCharacterPhotoRoutes, { application: createCharacterPhotoApplication(pool, { editingEnabled: true, ...(publication ? { publication: async () => publication } : {}) }), resolveOwner });
+    await app.register(registerCharacterPhotoRoutes, { application: createCharacterPhotoApplication(pool, { editingEnabled: true, ...(publication ? { publication: async () => publication } : {}), ...(imageProvider ? { imageProvider } : {}) }), resolveOwner });
   });
   const { app, base, scope } = fixture;
   async function insertAsset(input: { owner?: string; reuseScope?: string; campaignId?: string | null; mimeType?: string } = {}) {

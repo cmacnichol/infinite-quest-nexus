@@ -53,5 +53,6 @@ export async function registerCharacterPhotoRoutes(app: FastifyInstance, options
     const { bytes, value } = await receivePhotoUpload(request, "expectedAssetId");
     return reply.code(201).send(await options.application.upload(scope, id, bytes, { expectedAssetId: value || null }));
   }));
+  app.post(`${base}/photo/generate`, { bodyLimit: 16 * 1024 }, handle(async (scope, id, request, reply) => reply.code(202).send(await options.application.generate(scope, id, request.body))));
   app.delete(`${base}/photo`, { bodyLimit: 16 * 1024 }, handle((scope, id, request) => options.application.remove(scope, id, request.body)));
 }

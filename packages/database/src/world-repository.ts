@@ -1014,7 +1014,7 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
             WHERE mc.owner_user_id = $2
               AND mc.world_version_id IN (SELECT id FROM world_versions WHERE world_id = $1 AND owner_user_id = $2)) AS model_chains,
            (SELECT count(*)::int FROM image_jobs ij
-            WHERE ij.world_id = $1 AND ij.owner_user_id = $2
+            WHERE ij.world_id = $1 AND ij.owner_user_id = $2 AND ij.target_type <> 'world_character_portrait'
               AND ij.status IN ('queued','generating','provider_pending','downloading')) AS active_cover_jobs`,
         [scope.worldId, scope.ownerUserId]
       );
@@ -1509,7 +1509,7 @@ function createPostgresCampaignRepository(
               AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable')
            UNION ALL
            SELECT 'illustration' AS kind FROM image_jobs
-            WHERE campaign_id = $1 AND owner_user_id = $2
+            WHERE campaign_id = $1 AND owner_user_id = $2 AND target_type <> 'character_portrait'
               AND status IN ('queued','generating','provider_pending','downloading')
            UNION ALL
            SELECT 'illustration_resolution' AS kind FROM illustration_resolution_jobs
