@@ -20,8 +20,8 @@ integration("0146 Starting Character profile journal migration", () => {
     pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 4);
     await migrateDatabase(pool, resolve("database/migrations"));
     ownerUserId = await initialOwnerId(pool);
-    // 0153 drops the columns that this migration reads.
-    await pool.query((await readFile(resolve("database/migrations/0153_drop_campaign_character_profile_columns.sql"), "utf8")).split("-- Down Migration")[1]!);
+    // 0154 drops the columns that this migration reads.
+    await pool.query((await readFile(resolve("database/migrations/0154_drop_campaign_character_profile_columns.sql"), "utf8")).split("-- Down Migration")[1]!);
     [up, down] = (await readFile(resolve("database/migrations/0146_starting_profile_journal.sql"), "utf8")).split("-- Down Migration") as [string, string];
   }, 60_000);
   afterAll(async () => { await pool?.end(); });

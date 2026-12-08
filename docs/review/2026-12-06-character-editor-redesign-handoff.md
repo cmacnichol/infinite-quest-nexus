@@ -6,7 +6,7 @@ Baseline: `main` at `1c17a47a`, the merge of [PR 239](https://github.com/cmacnic
 
 ## Status
 
-Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8, releases 9a and 9b, and release 10a are merged. The rest is built and waits in four open pull requests.** See [Merge and release order](#merge-and-release-order). The [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) has three parts. Part 8.0, the Chronicle retrieval repair, merged as PR 250, 8a, the server side, as PR 251, and 8b, the selector in both clients, as PR 252 (all 2026-12-07). Release 9a of the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md), the readers, merged as PR 253 on 2026-12-07. Release 9b, the writer, merged as PR 254. Release 10a of the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), the readers, merged as PR 255. Open are 10b, better facts and status ([256](https://github.com/cmacnichol/infinite-quest-nexus/pull/256)), 10c, Flesh out ([257](https://github.com/cmacnichol/infinite-quest-nexus/pull/257)), 10d, reference photos ([258](https://github.com/cmacnichol/infinite-quest-nexus/pull/258)), and 9c, the removal of the old profile storage ([259](https://github.com/cmacnichol/infinite-quest-nexus/pull/259), a draft).
+Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8, releases 9a and 9b, and all of Phase 10 are merged. Only 9c is still open, as a draft on purpose.** See [Merge and release order](#merge-and-release-order). The [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) has three parts. Part 8.0, the Chronicle retrieval repair, merged as PR 250, 8a, the server side, as PR 251, and 8b, the selector in both clients, as PR 252 (all 2026-12-07). Release 9a of the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md), the readers, merged as PR 253 on 2026-12-07. Release 9b, the writer, merged as PR 254. Release 10a of the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), the readers, merged as PR 255. 10b, better facts and status ([256](https://github.com/cmacnichol/infinite-quest-nexus/pull/256)), 10c, Flesh out ([257](https://github.com/cmacnichol/infinite-quest-nexus/pull/257)), and 10d, reference photos ([258](https://github.com/cmacnichol/infinite-quest-nexus/pull/258)), merged on 2026-12-08. Open is 9c, the removal of the old profile storage ([259](https://github.com/cmacnichol/infinite-quest-nexus/pull/259), a draft). Its base is `main`.
 
 Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07 after the repair was merged in. Their findings were fixed in the plans. The fixes from the second review have not been reviewed again. The user accepted the rulings in all three plans on 2026-12-07, including Phase 8 Rulings 8 to 10, which were added later.
 
@@ -25,7 +25,7 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 | Two misleading messages in the Characters panel | Merged with this page | [242](https://github.com/cmacnichol/infinite-quest-nexus/pull/242) |
 | Phase 8: point-of-view selector and generation | **Merged.** [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md). 8.0 (PR 250), 8a (PR 251), 8b (PR 252). A real text model has not been tried yet | |
 | Phase 9: Starting Character profile moves into the cast journal | [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md). 9a merged (PR 253); 9b merged (PR 254); 9c built (PR 259, a draft until its release condition is met) | |
-| Phase 10: Flesh out, photos, Auto toggles, status behaviour | [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which includes tracking R2 to R4. 10a merged (PR 255); 10b on `feat/character-facts` (PR 256); 10c on `feat/flesh-out` (PR 257); 10d on `feat/reference-photos` (PR 258) | |
+| Phase 10: Flesh out, photos, Auto toggles, status behaviour | [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which includes tracking R2 to R4. **Merged:** 10a (PR 255), 10b (PR 256), 10c (PR 257), 10d (PR 258). Real text and image providers have not been tried yet | |
 
 **Deployment, as the user last reported it on 2026-12-06:** Phase 3b was deployed outside production. Production ran a build older than the whole redesign. Nothing is recorded about the deployment of Phases 5 to 7. Ask before you rely on it.
 
@@ -37,30 +37,37 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 
 ## Open right now
 
-1. **CI on `main`** for the latest commit (`20944ce6` on 2026-12-07).
+1. **CI on `main`** for the latest commit. It was green on `7a7e752d` on 2026-12-08, which has everything up to 10d.
 2. **The fixes in PR 242 have not been tried in the running app.** Integration and browser tests were not run locally for them either. They cover adding a character with a removed character's name, and applying a story draft with nothing ticked.
 3. **Review items whose paragraph contains "if" cannot be attached.** The server permanently refuses them (422) because of `prospective` in `packages/domain/src/campaign-cast-discovery.ts`, even for "as if". *Accept all suggestions* skips such an item with a note, so it does not block a run. [PR 214](https://github.com/cmacnichol/infinite-quest-nexus/pull/214) fixed the "as if" case, but the user decided on 2026-12-06 to close it without merging because it is too dated. Do not revive it. Phase 10 plans a new fix for new discovery jobs (its Ruling 4 and Task 2).
 
 ## Merge and release order
 
-Merge the remaining pull requests in this order: **10b, 10c, 10d, 9c**. Each branch starts from the one before it, so a later one cannot be merged first. Merging is not releasing. Before each release:
+Only 9c is left to merge. Merging is not releasing. `main` already has every release up to 10d, so deploying it directly skips the order below. Deploy the commits one after another instead, and outside production first. Before each release:
 
-| Release | Branch | Before it is released | It can go back to |
+| Release | Commit to deploy | Before it is released | It can go back to |
 | --- | --- | --- | --- |
-| 8a and 8b | on `main` | Release them together, after a switched campaign is played on a real text model | |
-| 9b | on `main` | 9a is deployed wherever 9b goes, and the rollback is rehearsed on a copy of a real database (not done yet) | 9a |
-| 10b | `feat/character-facts`, [256](https://github.com/cmacnichol/infinite-quest-nexus/pull/256) | 10a is deployed everywhere | 10a |
-| 10c | `feat/flesh-out`, [257](https://github.com/cmacnichol/infinite-quest-nexus/pull/257) | 10b is deployed everywhere | 10b |
-| 10d | `feat/reference-photos`, [258](https://github.com/cmacnichol/infinite-quest-nexus/pull/258) | 10c is deployed everywhere | 10c |
-| 9c | `feat/starting-profile-cleanup`, [259](https://github.com/cmacnichol/infinite-quest-nexus/pull/259) (draft) | 9b has run for one release, the user confirms, and a backup exists. Do not merge it before that, because it removes columns | a backup only |
+| 8a and 8b | `47e469e2` | Release them together, after a switched campaign is played on a real text model | |
+| 9a | `7baffdfa` | | |
+| 9b | `2d2c732e` | 9a is deployed wherever 9b goes, and the rollback is rehearsed on a copy of a real database (not done yet) | 9a |
+| 10a | `323646f6` | | |
+| 10b | `d3730237` | 10a is deployed everywhere | 10a |
+| 10c | `1dfb30d7` | 10b is deployed everywhere | 10b |
+| 10d | `7a7e752d` | 10c is deployed everywhere | 10c |
+| 9c | not merged, `feat/starting-profile-cleanup`, [259](https://github.com/cmacnichol/infinite-quest-nexus/pull/259) (draft) | 10d is deployed everywhere, 9b has run for one release, the user confirms, and a backup exists. Do not merge it before that, because it removes columns | a backup only |
+
+- **The deletion fix** (migration `0153_image_job_publication_deletion`, [260](https://github.com/cmacnichol/infinite-quest-nexus/pull/260), merged on 2026-12-08 as `c10b1c96`) comes after 10d. Earlier builds can run on its schema.
+- **The migration of 9c is `0154_drop_campaign_character_profile_columns`.** It was renumbered after the deletion fix merged.
+- **Databases that ran an unmerged branch.** During review, `0148` got a new column and the migration in 9c got a new number more than once. If a database was used with the branch of 10c, 10d or 9c before that branch merged, check it before you update it.
 
 ## Next steps, in order
 
-1. Confirm that CI on `main` is green. Fix it before anything else if it is not. It was green on `59ffec93` on 2026-12-06. All six phases of the test redesign are on `main` since PR 249 (2026-12-07).
+1. Confirm that CI on `main` is green. Fix it before anything else if it is not. It was green on `7a7e752d` on 2026-12-08. All six phases of the test redesign are on `main` since PR 249 (2026-12-07).
 2. The user deploys 7a and 7b together outside production and tries the screens on a real campaign. No automated test runs the browser, server and database together, so this is the first end-to-end check. Watch for wrong automatic matches, and try the two cases from PR 242.
 3. Release 8a and 8b together. Before production, play a switched campaign with a real text provider, as Step 2 of Task 14 in the [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) describes. The automated tests use a fixture provider, so they show what is sent and stored, not how well a model keeps one character's secrets from another.
 4. Deploy 9a wherever 9b will go, and only then release 9b. Rehearse the rollback on a copy of a real database first (Task 7 of the plan), because 9b can go back only to 9a. 9c needs 9b to have run for one release and the user's confirmation. Deploy 10a everywhere before 10b. The details are in the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md) (releases 9a to 9c) and the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md) (releases 10a to 10d). Each plan gives its release order, rollback boundaries and how its tests fit the split CI jobs.
-5. Illustrations of recurring characters get their own plan, separate from Phase 8 (D-R28). Its place in this order is not decided.
+5. While Phase 10 is rolled out, try **Flesh out** with a real text model (10c), and generate a few portraits with a real image provider (10d).
+6. Illustrations of recurring characters get their own plan, separate from Phase 8 (D-R28). Its place in this order is not decided.
 
 ## Production rollout
 
@@ -195,4 +202,4 @@ The panel guards every asynchronous step with state such as `epoch`, `writes`, `
 
 ## Starting prompt for the next agent
 
-> Continue the character editor redesign. Read `docs/review/2026-12-06-character-editor-redesign-handoff.md`, then sections 7.6, 7.7, 8 and 9 of `docs/superpowers/specs/2026-12-02-character-editor-redesign-design.md`, and ADRs 0046 and 0049. First check that CI on `main` is green and tell me what has changed since the handoff. Follow the decisions under "Decided by the user on 2026-12-06", and the accepted rulings in `docs/superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md`. Part 8.0, the Chronicle retrieval repair, is implemented on `fix/chronicle-retrieval-repair`. Check that it has merged, then carry out Part 8a from that `main`. Do not push or open a PR without asking.
+> Continue the character editor redesign. Read `docs/review/2026-12-06-character-editor-redesign-handoff.md`, then sections 7.6, 7.7, 8 and 9 of `docs/superpowers/specs/2026-12-02-character-editor-redesign-design.md`, and ADRs 0046 and 0049. First check that CI on `main` is green and tell me what has changed since the handoff. Follow the decisions under "Decided by the user on 2026-12-06", and the accepted rulings in `docs/superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md`. Everything is built, and only 9c (PR 259) is not merged. Follow "Merge and release order" in the handoff, and ask me which releases are deployed where. Do not push or open a PR without asking.
