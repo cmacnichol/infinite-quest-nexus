@@ -592,7 +592,7 @@ export function hasPortraitAppearance(person: CastCharacter): boolean;
 - **The photo control is one module for both clients and for campaigns and worlds:** `apps/web/src/character-editor/photo-control.ts`. The library picker is the image library that Nexus already has.
 - **The D16 test** is `tests/unit/storyteller-game-data-exclusion.test.ts`. The file that Task 14 names does not exist.
 - **No body limit was found** in the Compose or Swarm files. The runbook says what a reverse proxy needs.
-- **An existing problem that portraits make more common:** a campaign with a published generated picture cannot be deleted, because `image_job_asset_publications` refuses every deletion. It is not changed here.
+- **An existing problem that portraits make more common:** a campaign with a published generated picture cannot be deleted, because `image_job_asset_publications` refuses every deletion. It is not changed here. Migration `0153_image_job_publication_deletion` fixed it afterwards.
 
 ---
 
