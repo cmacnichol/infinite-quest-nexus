@@ -22,7 +22,7 @@ function port<Result>(http: NexusHttpClient, base: string, fence: (shown: string
     async upload(file, shown) {
       const value = new FormData(), [field, held] = Object.entries(fence(shown))[0]!;
       // The server checks the field before it stores the file.
-      value.append(field, held === null ? "" : String(held)); value.append("file", file, "photo");
+      value.set(field, held === null ? "" : String(held)); value.set("file", file, "photo");
       return settle(await http.request({ method: "POST", path: `${base}/photo/upload`, body: { kind: "form-data", value }, responseSchema: schema }));
     },
     choose: (assetId, shown) => change("PUT", { assetId, ...fence(shown) }),
