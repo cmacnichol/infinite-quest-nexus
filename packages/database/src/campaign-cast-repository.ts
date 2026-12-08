@@ -1710,8 +1710,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         if (own || profileEvent) {
           const result = castBatchReceiptSchema.parse((own ?? profileEvent).receipt).result;
           if (!result) throw new CampaignCastError("cast_idempotency_conflict");
+          // Without a profile event the request held the profile as it was then. The campaign may hold a later one now. Revision 0 reads the world snapshot.
           return { ...result, startingProfile: profileEvent ? startingProfileView(next, request.expectedProfileRevision + 1, campaign.character_snapshot)
-            : startingProfileView(campaign.character_profile ?? null, request.expectedProfileRevision, campaign.character_snapshot) };
+            : startingProfileView(request.expectedProfileRevision === 0 ? null : next, request.expectedProfileRevision, campaign.character_snapshot) };
         }
         if (state.revision !== request.expectedCastRevision || stableStringify(boundary) !== stableStringify(request.expectedBoundary)
           || campaign.character_profile_revision !== request.expectedProfileRevision) throw new CampaignCastError("cast_revision_conflict");

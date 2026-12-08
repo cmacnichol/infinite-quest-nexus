@@ -413,6 +413,18 @@ integration("Starting Character lifecycle and identity refusals", () => {
       expect(await f.stored()).toMatchObject({ events: before.events + 2, edits: before.edits + 1 });
     });
 
+    it.each(["edited", "inherited"])("a retry of a situation-only save returns its own result after a later edit of the %s profile", async (kind) => {
+      const f = await opened();
+      if (kind === "inherited") await pool.query("UPDATE campaigns SET character_profile=NULL,character_profile_revision=0,character_snapshot=$2 WHERE id=$1",
+        [f.campaignId, JSON.stringify({ id: "iven", name: "Iven", profile: { story: { background: "From the world." } } })]);
+      const placed = await f.request({ situation: [{ action: "set", field: "state.location", value: "The harbor" }] }), saved = await f.save(placed);
+      expect(saved.startingProfile).toMatchObject({ revision: kind === "inherited" ? 0 : 1, inheritedFromSnapshot: kind === "inherited" });
+      await f.save(await f.request({ background: "Written later." }));
+      const after = await f.stored();
+      expect(await f.save(placed)).toEqual(saved);
+      expect(await f.stored()).toEqual(after);
+    });
+
     it("a stale cast revision, boundary or profile revision saves nothing", async () => {
       const f = await opened(), before = await f.stored();
       const request = await f.request({ background: "Lost.", situation: [{ action: "set", field: "state.clothing", value: "Lost" }] });
