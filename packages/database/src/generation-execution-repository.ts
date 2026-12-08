@@ -111,6 +111,7 @@ import {
   type GenerationBaseIdentity
 } from "./generation-authority.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
+import { readStartingProfile } from "./starting-profile-repository.js";
 import { normalizeCampaignEventTriggers } from "../../domain/src/campaign-event-triggers.js";
 import { withTransaction } from "./pool.js";
 import { deriveTextExecutionPlan, textExecutionPlanSchema, textExecutionRouteBasisSchema, type TextExecutionPlan, type TextExecutionRouteBasis } from "../../contracts/src/text-execution-plan.js";
@@ -1607,11 +1608,10 @@ async function commitAcceptedTurn(
     active_turn_number: number;
     world_version_id: string;
     character_snapshot: Record<string, unknown> | null;
-    character_profile: Record<string, unknown> | null;
     character_tracking: CharacterTrackingSetting | null;
     world_content: Record<string, unknown>;
   }>(
-    `SELECT c.active_turn_number, c.world_version_id, c.character_snapshot, c.character_profile, c.character_tracking,
+    `SELECT c.active_turn_number, c.world_version_id, c.character_snapshot, c.character_tracking,
             wv.content AS world_content
        FROM campaigns c
        JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
@@ -1621,10 +1621,11 @@ async function commitAcceptedTurn(
   );
   const campaign = campaignResult.rows[0];
   if (!campaign) throw new Error("Campaign disappeared before story commit.");
+  const starting = await readStartingProfile(client, { ownerUserId: job.owner_user_id, campaignId: job.campaign_id });
   const entityCatalog = buildScopedEntityCatalog({
     worldContent: campaign.world_content,
     characterSnapshot: campaign.character_snapshot,
-    characterProfile: campaign.character_profile
+    characterProfile: starting.stored
   });
   const isReplacement = job.operation_kind === "replace_latest";
   const expectedCampaignTurn = isReplacement ? job.expected_turn_number : job.expected_turn_number - 1;
@@ -2008,13 +2009,14 @@ export function createPostgresGenerationExecutionRepository(
                 j.requested_model, j.context_options, j.prompt_protocol_version, j.prompt_snapshot,
                 j.generation_base_identity, j.generation_policy,
                 j.attempts, j.orchestration_private, j.streaming_segments_state,
-                wv.world_id, c.world_version_id, c.legacy_settings, c.character_profile, c.character_snapshot,
+                wv.world_id, c.world_version_id, c.legacy_settings, starting.character_profile, c.character_snapshot,
                 cs.rpg_stats, cs.event_triggers, cs.pending_event_triggers,
                 latest.state_snapshot_private
            FROM generation_jobs j
            JOIN campaigns c ON c.id = j.campaign_id AND c.owner_user_id = j.owner_user_id
            JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
            JOIN campaign_state cs ON cs.campaign_id = c.id AND cs.owner_user_id = c.owner_user_id
+           JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
            LEFT JOIN LATERAL (
              SELECT state_snapshot_private FROM turns
               WHERE campaign_id = c.id AND owner_user_id = c.owner_user_id

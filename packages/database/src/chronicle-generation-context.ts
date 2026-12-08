@@ -101,11 +101,12 @@ export async function loadPostgresChronicleGenerationAuthorityContext(
     initial_state_snapshot: unknown; scratchpad_private: string;
   }>(
     `SELECT /* generation_context_state */ wv.content AS world_content, c.selected_character_id,
-            c.character_profile, c.character_snapshot, c.character_profile_revision,
+            starting.character_profile, c.character_snapshot, starting.character_profile_revision,
             cs.initial_state_snapshot, cs.scratchpad_private
        FROM campaigns c
        JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
        JOIN campaign_state cs ON cs.campaign_id = c.id AND cs.owner_user_id = c.owner_user_id
+       JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
       WHERE c.id = $1 AND c.owner_user_id = $2 AND c.world_version_id = $3`,
     [scope.campaignId, scope.ownerUserId, scope.worldVersionId]
   );

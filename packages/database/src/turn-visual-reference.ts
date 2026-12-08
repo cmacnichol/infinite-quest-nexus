@@ -27,10 +27,11 @@ export async function readTurnVisualReference(client: DatabaseClient, scope: Cas
 
 async function readReference(client: DatabaseClient, scope: CastScope, input: TurnVisualReferenceInput, limit: number): Promise<string> {
   const row = (await client.query<{ character_profile: unknown; character_snapshot: unknown; leader: string | null; through_turn: number; starting: boolean }>(
-    `SELECT campaign.character_profile, campaign.character_snapshot, led.leader, led.through_turn,
+    `SELECT starting.character_profile, campaign.character_snapshot, led.leader, led.through_turn,
             (led.leader IS NULL OR EXISTS(SELECT 1 FROM campaign_cast_characters person WHERE person.id=led.leader AND person.campaign_id=campaign.id
               AND person.owner_user_id=campaign.owner_user_id AND person.origin->>'kind'='protagonist')) AS starting
        FROM campaigns campaign
+       JOIN campaign_starting_profiles starting ON starting.campaign_id=campaign.id AND starting.owner_user_id=campaign.owner_user_id
        JOIN LATERAL (${"turnId" in input
       ? "SELECT pov_character_id AS leader, turn_number AS through_turn FROM turns WHERE id=$3 AND campaign_id=campaign.id AND owner_user_id=campaign.owner_user_id"
       : "SELECT $3::uuid AS leader, $4::integer AS through_turn"}) led ON true

@@ -3,9 +3,9 @@ import { CAST_POV_SITUATION_FIELDS, type CastBoundary, type CastCharacter, type 
 import { castCandidateResolutionSchema, type CastDiscoverySource, type CastPersistedCandidate } from "../../contracts/src/campaign-cast-discovery.js";
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
 import { authoredValueForCastField, partitionAuthoredObservations, PROFILE_EDIT_PROPOSAL_REASON, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
-import { effectiveCampaignCharacter } from "../../domain/src/world-characters.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import type { DatabaseClient } from "./pool.js";
+import { readStartingProfile } from "./starting-profile-repository.js";
 
 /** The Starting Character's effective profile: the stored campaign profile, or the snapshot it inherits until first edited. */
 export async function readEffectiveStartingProfile(client: DatabaseClient, scope: CastScope): Promise<CharacterProfile | undefined> {
@@ -14,8 +14,8 @@ export async function readEffectiveStartingProfile(client: DatabaseClient, scope
 
 /** The effective Starting Character profile with the campaign profile revision it was read at, for fencing a Profile Edit Proposal's Apply. */
 export async function readEffectiveStartingProfileAt(client: DatabaseClient, scope: CastScope): Promise<{ profile: CharacterProfile | undefined; revision: number }> {
-  const row = (await client.query("SELECT character_profile,character_snapshot,character_profile_revision FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
-  return { profile: effectiveCampaignCharacter(row?.character_profile, row?.character_snapshot).profile ?? undefined, revision: Number(row?.character_profile_revision ?? 0) };
+  const starting = await readStartingProfile(client, scope);
+  return { profile: starting.effective.profile ?? undefined, revision: starting.revision };
 }
 
 /**

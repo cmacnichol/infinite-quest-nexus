@@ -118,6 +118,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
       } }] };
       if (sql.includes("effective_turn_narrations effective") && sql.includes("turn_row.action")) return { rows: [{ action: "Open the gate.", narration: "The warden dies at dawn." }] };
       if (sql.includes("FROM campaign_canonical_facts") || sql.includes("FROM chronicle_memories")) return { rows: [] };
+      if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
       throw new Error(`Unexpected query: ${sql}`);
       })
     } as unknown as DatabaseClient;
@@ -151,6 +152,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
         if (sql.includes("FROM turns") && sql.includes("state_snapshot_private")) return { rows: [{ state_snapshot_private: { continuitySummary: "The warden is dead.", scratchpad: "late password: moonfall", openThreads: ["Bury the warden."], canonicalFacts: [] } }] };
         if (sql.includes("effective_turn_narrations effective") && sql.includes("turn_row.action")) return { rows: [{ action: "Open the gate.", narration: "The warden dies at dawn." }] };
         if (sql.includes("FROM campaign_canonical_facts") || sql.includes("FROM chronicle_memories")) return { rows: [] };
+        if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
         throw new Error(`Unexpected query: ${sql}`);
       })
     } as unknown as DatabaseClient;
@@ -188,6 +190,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
         if (sql.includes("FROM campaign_memory_configs")) return { rows: [{ embedding_enabled: true, embedding_provider_profile_id: "missing-provider", embedding_model: "embed-v1", embedding_batch_size: 8, embedding_document_prefix: null, embedding_query_prefix: null, retrieval_implementation: "legacy_hybrid", retrieval_shadow_enabled: false }] };
         if (/^(?:SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT) chronicle_retrieval_/.test(sql)) return { rows: [] };
         if (sql.includes("estimated_tokens") && sql.includes("memory_count")) return { rows: [{ turns: "0", characters: "0", estimated_tokens: "0", memory_count: "0", memory_tokens: "0", embedded_memories: "0", turn_memory_tokens: "0", recent_turn_tokens: "0", summary_tokens: "0" }] };
+        if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
         throw new Error(`Unexpected query: ${sql}`);
       });
     const embeddings = embeddingPort({ resolve: vi.fn(async () => ({ status: "unconfigured" as const, resolutionSource: "none" as const, resolvedRole: null })) });
@@ -248,6 +251,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
         }] };
       }
       if (sql.includes("embedding <=>")) return { rows: [] };
+      if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const transaction = createPostgresChronicleGenerationTransactionPort({
@@ -294,6 +298,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
         }] };
       }
       if (sql.includes("ORDER BY edit.revision DESC")) return { rows: [] };
+      if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const embeddings = embeddingPort({ resolve: vi.fn() });
@@ -321,6 +326,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
           throw new Error("private generation candidates must not use the public preview campaign query");
         }
         if (sql.includes("FROM campaign_canonical_facts")) return { rows: [] };
+        if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
         throw new Error(`Unexpected query: ${sql}`);
       })
     } as unknown as DatabaseClient;
@@ -431,6 +437,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
         inserted = values;
         return { rows: [], rowCount: 1 };
       }
+      if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const transaction = createPostgresChronicleGenerationTransactionPort({
@@ -496,6 +503,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
         memoryWrites.push({ sql, values });
         return { rows: [], rowCount: 1 };
       }
+      if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const transaction = createPostgresChronicleGenerationTransactionPort({
@@ -540,6 +548,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
         memoryWrites.push({ sql, values });
         return { rows: [{ id: "correction-memory" }], rowCount: 1 };
       }
+      if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const transaction = createPostgresChronicleGenerationTransactionPort({ embeddings: embeddingPort() });
@@ -592,6 +601,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
         memoryWrites.push(values);
         return { rows: [], rowCount: 1 };
       }
+      if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const transaction = createPostgresChronicleGenerationTransactionPort({ embeddings: embeddingPort() });
@@ -658,6 +668,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
       if (sql.includes("DELETE FROM") || sql.includes("INSERT INTO chronicle_memories")) {
         return { rows: [], rowCount: 1 };
       }
+      if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const transaction = createPostgresChronicleGenerationTransactionPort({
@@ -720,6 +731,7 @@ describe("PostgreSQL Chronicle generation transaction port", () => {
       }
       if (sql.includes("SELECT id,memory_kind,turn_id,content") && sql.includes("FROM chronicle_memories")) return { rows: [] };
       if (sql.includes("DELETE FROM")) return { rows: [], rowCount: 1 };
+      if (sql.includes("campaign_starting_profiles")) return { rows: [{ stored: null, revision: 0, snapshot: null }] };
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const transaction = createPostgresChronicleGenerationTransactionPort({

@@ -137,9 +137,11 @@ SELECT c.id AS campaign_id, c.owner_user_id,
 - The view's columns keep the names the readers use today, so most changes are one join.
 - Before creating the view, check whether the current fixture or restore tools copy views. System Archive and the portability registry list tables and columns, so register the view if they count views.
 
-- [ ] **Step 1: Write the failing tests:** `parses the command and refuses it for another character`; `an archive with the command is refused`; `an export of a campaign with the command imports cleanly`; `a branch and a transfer of a campaign with the command at revision 7 show an edit made afterwards on the column`; `the view returns the column without an event, the journal when equal, and whichever has the higher revision`; `null profile and revision 0 stay so`; `two owners never see each other's rows`; `the query plan uses the index on a campaign with 5,000 events` (assert the index name in `EXPLAIN (FORMAT JSON)` with sequential scans disabled).
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement,** with a Down migration that drops the view and the index.
-- [ ] **Step 4: Run the files and `pnpm check`.** **Step 5: Commit.** `feat(cast): read the Starting Character profile from the journal`
+- [x] **Step 1: Write the failing tests:** `parses the command and refuses it for another character`; `an archive with the command is refused`; `an export of a campaign with the command imports cleanly`; `a branch and a transfer of a campaign with the command at revision 7 show an edit made afterwards on the column`; `the view returns the column without an event, the journal when equal, and whichever has the higher revision`; `null profile and revision 0 stay so`; `two owners never see each other's rows`; `the query plan uses the index on a campaign with 5,000 events` (assert the index name in `EXPLAIN (FORMAT JSON)` with sequential scans disabled).
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement,** with a Down migration that drops the view and the index.
+- [x] **Step 4: Run the files and `pnpm check`.** **Step 5: Commit.** `feat(cast): read the Starting Character profile from the journal`
+
+**As built:** `StartingProfile.stored` is the raw stored object, not a parsed profile, because each reader already decides what an invalid profile means. `persistBatch` refuses the command, so Task 3 must open that door for its own writer only. The portable schema refuses the command for every character. The System Archive registry names tables and columns, so the view needs no registration.
 
 ### Task 2: Move the readers
 
@@ -156,11 +158,19 @@ SELECT c.id AS campaign_id, c.owner_user_id,
 - **Retrieval must not change.** `loadContextCampaign` gives the retrieval catalog its profile. The Starting Character's aliases, and the old `character:<snapshot id>` in `equivalentIds`, must be the same from the view as from the column. The snapshot id comes from `character_snapshot`, which stays on `campaigns`.
 - Leave the write sites alone in this release: `INSERT INTO campaigns`, the imports and the branch copy.
 
-- [ ] **Step 1: Record the baseline.** A test that captures `generation_base_identity` for the same campaign, once with the profile in the column and once with the equal profile in the journal, and expects equal `characterProfileRevision` and `characterProfileFingerprint`, plus an equal `pointOfViewProfileFingerprint` for V5. The cast revision and fingerprint of V4 and V5 do differ, because the journal has one more event. Run it and confirm that it fails.
-- [ ] **Step 2: Write one failing test per reader group** that puts a newer revision in the journal and expects it: prompt authority, cast projection, Organize, entity catalog, archive field, illustration reference, profile proposals, transfer preview, and the retrieval catalog (a direction with the new name finds a turn that character led). Add `a save that waited for another save's lock gets the revision conflict, not a server error`.
-- [ ] **Step 3: Implement.** Check every result of `rg "character_profile\b|character_profile_revision"` and of `rg "c\.\*|campaigns\.\*|campaign\.\*"` in `packages` and `services`. Allowed leftovers: writes to `campaigns`, reads from the view, `starting-profile-repository.ts`, `campaign_character_profile_edits`, and keys with the same name in prompts and token reports. Put the list in the pull request text.
-- [ ] **Step 4: Run** `pnpm check`, `pnpm test:unit` and `pnpm test:integration`.
-- [ ] **Step 5: Runbook:** 9a has no writers and can go back to the previous release. **Commit.** `refactor(cast): read every Starting Character profile through one view`. Review, then ask the user before pushing.
+- [x] **Step 1: Record the baseline.** A test that captures `generation_base_identity` for the same campaign, once with the profile in the column and once with the equal profile in the journal, and expects equal `characterProfileRevision` and `characterProfileFingerprint`, plus an equal `pointOfViewProfileFingerprint` for V5. The cast revision and fingerprint of V4 and V5 do differ, because the journal has one more event. Run it and confirm that it fails.
+- [x] **Step 2: Write one failing test per reader group** that puts a newer revision in the journal and expects it: prompt authority, cast projection, Organize, entity catalog, archive field, illustration reference, profile proposals, transfer preview, and the retrieval catalog (a direction with the new name finds a turn that character led). Add `a save that waited for another save's lock gets the revision conflict, not a server error`.
+- [x] **Step 3: Implement.** Check every result of `rg "character_profile\b|character_profile_revision"` and of `rg "c\.\*|campaigns\.\*|campaign\.\*"` in `packages` and `services`. Allowed leftovers: writes to `campaigns`, reads from the view, `starting-profile-repository.ts`, `campaign_character_profile_edits`, and keys with the same name in prompts and token reports. Put the list in the pull request text.
+- [x] **Step 4: Run** `pnpm check`, `pnpm test:unit` and `pnpm test:integration`.
+- [x] **Step 5: Runbook:** 9a has no writers and can go back to the previous release. **Commit.** `refactor(cast): read every Starting Character profile through one view`. Review, then ask the user before pushing.
+
+**As built:**
+- The fingerprint already came from the parsed value through `stableStringify`, so nothing changed there.
+- `lockCampaign` locks, then calls a new lock-free `readCampaign`, which the three unlocked reads share. Profile saves use `lockStartingProfile` the same way.
+- `loadExecutionPayload` joins the view in a query that locks only the job row, as it joined `campaigns` before. No query that locks `campaigns` joins the view.
+- `campaign-cast-context-preview.ts` selects `c.*` but uses no profile column, so it stays.
+- `unswitched-retrieval.json` changed in its first query only, because that query now joins the view.
+- The push and the pull request wait for the user.
 
 ---
 

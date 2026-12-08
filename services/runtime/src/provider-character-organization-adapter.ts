@@ -395,7 +395,7 @@ export async function organizeCampaignCharacterProfileForOwner(
     turn_control_style: string;
     world_id: string;
   }>(
-    `SELECT campaigns.character_profile_revision, campaigns.text_provider_profile_id,
+    `SELECT starting.character_profile_revision, campaigns.text_provider_profile_id,
             campaigns.turn_control_style,
             world_versions.world_id,
             world_versions.content AS world_content, campaign_state.rpg_stats,
@@ -406,6 +406,9 @@ export async function organizeCampaignCharacterProfileForOwner(
        JOIN campaign_state
          ON campaign_state.campaign_id = campaigns.id
         AND campaign_state.owner_user_id = campaigns.owner_user_id
+       JOIN campaign_starting_profiles starting
+         ON starting.campaign_id = campaigns.id
+        AND starting.owner_user_id = campaigns.owner_user_id
       WHERE campaigns.id = $1 AND campaigns.owner_user_id = $2`,
     [campaignId, ownerUserId]
   );

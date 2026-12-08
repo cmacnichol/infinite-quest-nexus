@@ -526,6 +526,15 @@ Phase 8a lets a Storyteller turn be led by a Point-of-View Character other than 
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-point-of-view-switching).
 
+### Character editor redesign Starting Character profile readers
+
+Phase 9a reads the Starting Character's profile through one database view. Nothing changes for players. Apply migration `0145_campaign_starting_profiles_view`. It creates the view `campaign_starting_profiles` and a partial index on `campaign_cast_events`, and changes no data. Creating the index blocks cast writes while it builds.
+
+- **It is not a rollback boundary.** This release writes nothing new. You can go back to the release before it, and that release ignores the view and the index. Leave migration `0145` applied.
+- **Deploy it everywhere before Phase 9b.** Phase 9b writes the profile to the cast journal, and can go back only to this release. An older binary cannot read a journal that holds the new `set_starting_profile` command.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-profile).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

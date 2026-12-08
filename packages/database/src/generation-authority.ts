@@ -5,6 +5,7 @@ import { effectiveCampaignCharacter } from "../../domain/src/world-characters.js
 import { characterFictionAuthority } from "../../domain/src/character-fiction-authority.js";
 import { castCharacterAuthority, pointOfViewProfileFingerprint } from "../../domain/src/point-of-view-authority.js";
 import type { DatabaseClient } from "./pool.js";
+import { readStartingProfile } from "./starting-profile-repository.js";
 import { captureCastGenerationSnapshotWithClient } from "./campaign-cast-repository.js";
 import type { StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import type { CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
@@ -116,13 +117,10 @@ export async function resolveGenerationAuthoritySnapshot(
     world_version_id: string;
     revision: number;
     selected_character_id: string | null;
-    character_profile: unknown;
-    character_profile_revision: number;
     character_snapshot: unknown;
   }>(
     `SELECT campaign.active_turn_number, campaign.world_version_id, state.revision,
-            campaign.selected_character_id, campaign.character_profile,
-            campaign.character_profile_revision, campaign.character_snapshot
+            campaign.selected_character_id, campaign.character_snapshot
        FROM campaigns campaign
        JOIN campaign_state state ON state.campaign_id = campaign.id AND state.owner_user_id = campaign.owner_user_id
       WHERE campaign.id = $1 AND campaign.owner_user_id = $2
@@ -131,6 +129,7 @@ export async function resolveGenerationAuthoritySnapshot(
   );
   const campaign = campaignResult.rows[0];
   if (!campaign) throw new Error("Generation authority campaign was not found.");
+  const starting = await readStartingProfile(client, request);
   const baseTurnNumber = request.operationKind === "append"
     ? campaign.active_turn_number
     : request.expectedTurnNumber - 1;
@@ -260,9 +259,9 @@ export async function resolveGenerationAuthoritySnapshot(
         ...(request.recentWindowTurns === undefined ? {} : { recentWindowTurns: request.recentWindowTurns }) } : {}),
       ...characterAuthorityIdentity(
         campaign.selected_character_id,
-        campaign.character_profile,
+        starting.stored,
         campaign.character_snapshot,
-        campaign.character_profile_revision
+        starting.revision
       )
     }
     : legacyIdentity;
@@ -277,7 +276,7 @@ export async function resolveGenerationAuthoritySnapshot(
     });
     // The Starting Character keeps the campaign profile as its only authority, also after a switch back.
     return person.origin.kind === "protagonist"
-      ? characterFictionAuthority(campaign.character_profile, campaign.character_snapshot)
+      ? characterFictionAuthority(starting.stored, campaign.character_snapshot)
       : castCharacterAuthority(person);
   })() : undefined;
   const castBase = cast ? {

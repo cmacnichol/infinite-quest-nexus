@@ -56,6 +56,7 @@ import {
 } from "./canonical-fact-reference-remapping.js";
 import { readTurnPage } from "./play-loop-read-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
+import { readStartingProfile } from "./starting-profile-repository.js";
 import { applyCastBoundaryChange, copyCampaignCast, copyTurnPovCharacters } from "./campaign-cast-lifecycle.js";
 import {
   createPostgresWorldCampaignTransactionPort,
@@ -667,8 +668,6 @@ function createPostgresCampaignAuthorityRepository(
                 c.character_matching AS "characterMatching", c.non_character_rules AS "nonCharacterRules",
                 c.selected_character_id AS "selectedCharacterId", c.selected_character_world_id AS "selectedCharacterWorldId",
                 c.character_snapshot AS "characterSnapshot",
-                c.character_profile AS "characterProfile",
-                c.character_profile_revision AS "characterProfileRevision",
                 c.first_appearance_eligible AS "firstAppearanceEligible",
                 c.legacy_settings AS "legacySettings",
                 c.text_provider_profile_id AS "textProviderProfileId",
@@ -686,9 +685,10 @@ function createPostgresCampaignAuthorityRepository(
       if (!sourceResult.rows[0]) {
         return failure("campaign_not_found", { campaignId: scope.campaignId });
       }
+      const starting = await readStartingProfile(client, scope);
       const source = parseBoundary(
         branchCampaignRowSchema,
-        sourceResult.rows[0],
+        { ...sourceResult.rows[0], characterProfile: starting.stored, characterProfileRevision: starting.revision },
         "unavailable",
         scope
       );
@@ -1628,7 +1628,7 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
                 c.character_matching AS "characterMatching", c.non_character_rules AS "nonCharacterRules",
                 c.updated_at AS "updatedAt",
                 c.selected_character_id AS "selectedCharacterId", c.character_snapshot AS "characterSnapshot",
-                c.character_profile AS "characterProfile", c.character_profile_revision AS "characterProfileRevision",
+                starting.character_profile AS "characterProfile", starting.character_profile_revision AS "characterProfileRevision",
                 c.legacy_settings AS "legacySettings", c.status,
                 w.id AS "worldId", w.title AS "worldTitle", wv.version_number AS "worldVersionNumber",
                 wv.content AS "worldContent", cs.rpg_stats AS "rpgStats",
@@ -1662,6 +1662,7 @@ function createPostgresCampaignSyncRepository(): CampaignSyncRepositoryPort {
            JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
            JOIN worlds w ON w.id = wv.world_id AND w.owner_user_id = c.owner_user_id
            LEFT JOIN campaign_state cs ON cs.campaign_id = c.id AND cs.owner_user_id = c.owner_user_id
+           JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
            LEFT JOIN LATERAL (
               WITH selected_job AS MATERIALIZED (
                 SELECT id, status, action, operation_kind, replacement_turn_id,

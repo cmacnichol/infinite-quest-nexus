@@ -6,7 +6,7 @@ Baseline: `main` at `1c17a47a`, the merge of [PR 239](https://github.com/cmacnic
 
 ## Status
 
-Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8 is in progress, and Phases 9 and 10 are planned and not started.** The [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) has three parts. Part 8.0, the Chronicle retrieval repair, merged as PR 250, and 8a, the server side, merged as PR 251 (both 2026-12-07). Part 8b, the selector in both clients, is built on the branch `feat/point-of-view-selector` and waits for its pull request.
+Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8 is merged, Phase 9 is in progress, and Phase 10 is planned and not started.** The [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) has three parts. Part 8.0, the Chronicle retrieval repair, merged as PR 250, 8a, the server side, as PR 251, and 8b, the selector in both clients, as PR 252 (all 2026-12-07). Release 9a of the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md), the readers, is built on the branch `feat/starting-profile-readers` and waits for its pull request.
 
 Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07 after the repair was merged in. Their findings were fixed in the plans. The fixes from the second review have not been reviewed again. The user accepted the rulings in all three plans on 2026-12-07, including Phase 8 Rulings 8 to 10, which were added later.
 
@@ -23,8 +23,8 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 | Phase 7b: matching and review screens | Merged | [239](https://github.com/cmacnichol/infinite-quest-nexus/pull/239) |
 | Player guide for the current character editor | Merged | [240](https://github.com/cmacnichol/infinite-quest-nexus/pull/240) |
 | Two misleading messages in the Characters panel | Merged with this page | [242](https://github.com/cmacnichol/infinite-quest-nexus/pull/242) |
-| Phase 8: point-of-view selector and generation | **In progress.** [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md). 8.0 merged (PR 250), 8a merged (PR 251), 8b built on `feat/point-of-view-selector` | |
-| Phase 9: Starting Character profile moves into the cast journal | [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md), not started | |
+| Phase 8: point-of-view selector and generation | **Merged.** [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md). 8.0 (PR 250), 8a (PR 251), 8b (PR 252). A real text model has not been tried yet | |
+| Phase 9: Starting Character profile moves into the cast journal | [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md). 9a built on `feat/starting-profile-readers`; 9b and 9c not started | |
 | Phase 10: Flesh out, photos, Auto toggles, status behaviour | [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which includes tracking R2 to R4. Not started | |
 
 **Deployment, as the user last reported it on 2026-12-06:** Phase 3b was deployed outside production. Production ran a build older than the whole redesign. Nothing is recorded about the deployment of Phases 5 to 7. Ask before you rely on it.
@@ -45,8 +45,8 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 
 1. Confirm that CI on `main` is green. Fix it before anything else if it is not. It was green on `59ffec93` on 2026-12-06. All six phases of the test redesign are on `main` since PR 249 (2026-12-07).
 2. The user deploys 7a and 7b together outside production and tries the screens on a real campaign. No automated test runs the browser, server and database together, so this is the first end-to-end check. Watch for wrong automatic matches, and try the two cases from PR 242.
-3. Merge 8b. Release 8a and 8b together. Before production, play a switched campaign with a real text provider, as Step 2 of Task 14 in the [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) describes. The automated tests use a fixture provider, so they show what is sent and stored, not how well a model keeps one character's secrets from another.
-4. Then the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md) (releases 9a to 9c) and the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md) (releases 10a to 10d). Each plan gives its release order, rollback boundaries and how its tests fit the split CI jobs. Check each plan against the code again before starting it, because the earlier phases change the same files.
+3. Release 8a and 8b together. Before production, play a switched campaign with a real text provider, as Step 2 of Task 14 in the [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) describes. The automated tests use a fixture provider, so they show what is sent and stored, not how well a model keeps one character's secrets from another.
+4. Merge 9a and deploy it wherever 9b will go. Do not start 9b before that. Then the rest of the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md) (releases 9a to 9c) and the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md) (releases 10a to 10d). Each plan gives its release order, rollback boundaries and how its tests fit the split CI jobs. Check each plan against the code again before starting it, because the earlier phases change the same files.
 5. Illustrations of recurring characters get their own plan, separate from Phase 8 (D-R28). Its place in this order is not decided.
 
 ## Production rollout

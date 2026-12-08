@@ -446,10 +446,11 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
         `SELECT c.id, c.title, c.status, c.active_turn_number AS "activeTurnNumber",
                 c.world_version_id AS "worldVersionId", wv.version_number AS "worldVersionNumber",
                 c.selected_character_id AS "selectedCharacterId",
-                COALESCE(c.character_profile->>'name', c.character_snapshot->>'name') AS "selectedCharacterName",
+                COALESCE(starting.character_profile->>'name', c.character_snapshot->>'name') AS "selectedCharacterName",
                 c.turn_control_style AS "turnControlStyle", c.updated_at AS "updatedAt"
            FROM campaigns c
            JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
+           JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
           WHERE wv.world_id = $1 AND c.owner_user_id = $2
           ORDER BY c.updated_at DESC`,
         [scope.worldId, scope.ownerUserId]
@@ -1173,7 +1174,7 @@ function createPostgresCampaignRepository(
                 c.auto_photo_new_characters AS "autoPhotoNewCharacters",
                 c.character_matching AS "characterMatching", c.non_character_rules AS "nonCharacterRules",
                 c.selected_character_id AS "selectedCharacterId",
-                COALESCE(c.character_profile->>'name', c.character_snapshot->>'name') AS "selectedCharacterName",
+                COALESCE(starting.character_profile->>'name', c.character_snapshot->>'name') AS "selectedCharacterName",
                 w.id AS "worldId", w.title AS "worldTitle", c.world_version_id AS "worldVersionId",
                 c.text_provider_profile_id AS "textProviderProfileId",
                 c.image_provider_profile_id AS "imageProviderProfileId",
@@ -1183,6 +1184,7 @@ function createPostgresCampaignRepository(
            FROM campaigns c
            JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
            JOIN worlds w ON w.id = wv.world_id AND w.owner_user_id = c.owner_user_id
+           JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
            JOIN LATERAL (
              SELECT version_number FROM world_versions
               WHERE world_id = w.id AND owner_user_id = c.owner_user_id

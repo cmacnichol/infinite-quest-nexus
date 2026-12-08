@@ -418,6 +418,20 @@ Phase 8a lets another Cast member lead a turn in a Storyteller campaign. This is
 
 **Rollback boundary.** See [Point-of-view switching rollback boundary](deployment.md#character-editor-redesign-point-of-view-switching-rollback-boundary).
 
+## Character editor redesign Starting Character profile
+
+Phase 9a prepares the move of the Starting Character's profile into the cast journal. Every reader now uses the view `campaign_starting_profiles`. To see the profile a campaign really uses, query the view, not `campaigns.character_profile`:
+
+```sql
+SELECT character_profile, character_profile_revision
+  FROM campaign_starting_profiles
+ WHERE campaign_id = '<campaign id>';
+```
+
+- **Where the profile comes from.** The view compares the campaign row with the latest `set_starting_profile` command in `campaign_cast_events`. The higher profile revision wins, and the journal wins when they are equal. This release never writes that command, so today the view always returns the campaign row. A null profile still means that the campaign reads its world snapshot.
+- **Copies and archives.** Campaign Archives, System Archives, branches and transfers leave the command out. They carry the profile itself, as before, and archive formats do not change. An archive that holds the command is refused.
+- **Deployment.** See [Starting Character profile readers](deployment.md#character-editor-redesign-starting-character-profile-readers).
+
 ## Character tracking R1b writers
 
 Release R1b of [character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) is the first release to write the Starting Character shapes that R0 only read. It adds no new persisted shape: every value below is one the R0 readers already accept. See [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).
