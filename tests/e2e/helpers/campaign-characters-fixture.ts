@@ -4,7 +4,7 @@ import { tsImport } from "tsx/esm/api";
 import type { ZodType } from "zod";
 import {
   applyCastPointOfViewAndAliasCommand, campaignSummarySchema, campaignUpdateSchema, castCandidateListSchema, castCandidateResolutionSchema, castEffectiveAliases, castMatchPageSchema,
-  castWriteResultSchema, charactersWorkspaceStatusSchema, detachCastAttachmentResultSchema, detachCastAttachmentSchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
+  castWriteResultSchema, charactersWorkspaceStatusSchema, editStartingProfileResultSchema, editStartingProfileSchema, detachCastAttachmentResultSchema, detachCastAttachmentSchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
   normalizeCastAlias, normalizeNonCharacterPhrase, pointOfViewSelectionSchema, resolveCastCandidateSchema, resolveCharacterMatching, reviewDecisionRequestSchema, reviewDecisionResultSchema, type CharacterMatchingSetting
 } from "../../../packages/contracts/src/index.js";
 import type { SuggestibleIdentity } from "../../../packages/domain/src/campaign-cast-name-matching.js";
@@ -116,7 +116,8 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
       : id === ids.starting ? { "story.role": starting.profile.story?.role ?? "" } : {};
     return { ...person, profile: Object.fromEntries(Object.entries({ ...authored, ...observed[id], ...overrides[id] }).filter(([, value]) => value)) };
   };
-  const detail = (id: string) => ({ character: character(id), revision: castRevision, boundary,
+  const startingProfile = () => ({ name: starting.name, profile: starting.profile, revision: starting.revision, inheritedFromSnapshot: false, legacyCharacterText: "Iven" });
+  const detail = (id: string) => ({ character: character(id), revision: castRevision, boundary, ...(id === ids.starting ? { startingProfile: startingProfile() } : {}),
     observations: Object.entries(observed[id] ?? {}).map(([field, value]) => observation(id, field, value)),
     overrides: Object.entries(overrides[id] ?? {}).map(([field, value]) => ({ field, value, evidence: { kind: "user", editId: crypto.randomUUID(), effectiveTurnNumber: 1 } })),
     autoMatches: matches.filter(match => match.characterId === id && !match.detached).map(match => ({ eventId: match.eventId, characterId: id, basis: "unique_name",
@@ -222,6 +223,13 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
       const [id, action] = tail.split("/");
       if (!characters[id!]) return send(route, { code: "cast_not_found" }, 404);
       if (method === "GET" && !action) return send(route, detail(id!));
+      if (method === "PUT" && action === "starting-profile") {
+        const input = editStartingProfileSchema.parse(request.postDataJSON()), refused = refusal(input);
+        if (refused || input.expectedProfileRevision !== starting.revision) return refuse(route, refused ?? "cast_revision_conflict");
+        starting.name = input.name; starting.profile = input.profile; starting.revision++; characters[id!].name = input.name;
+        for (const item of input.situation ?? []) { if (item.action === "set") overrides[id!]![item.field] = item.value; else delete overrides[id!]![item.field]; }
+        return reply(route, editStartingProfileResultSchema, { ...bump(id!), startingProfile: startingProfile() });
+      }
       const body = request.postDataJSON(), refused = refusal(body, characters[id!]);
       if (refused) return refuse(route, refused);
       if (method === "PATCH" && !action) {
@@ -252,7 +260,7 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     if (path.endsWith("/character-profile/organize")) return send(route, { candidate: { ...starting.profile, story: { ...starting.profile.story, motivations: "Keep the letter safe" } },
       evidence: [{ path: "story.motivations", source: "Personality", quote: "Quiet" }], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "fixture-1" });
     if (path.endsWith("/character-profile")) {
-      if (method === "PUT") { const body = request.postDataJSON(); starting.name = body.name; starting.profile = body.profile; starting.revision++; return send(route, { campaignId, name: starting.name, profile: starting.profile, revision: starting.revision }); }
+      if (method === "PUT") { const body = request.postDataJSON(); starting.name = body.name; starting.profile = body.profile; starting.revision++; bump(ids.starting); return send(route, { campaignId, name: starting.name, profile: starting.profile, revision: starting.revision }); }
       return send(route, profileView());
     }
     if (path.endsWith("/memory/metrics")) return send(route, { turns: 1, estimatedCompleteHistoryTokens: 10, memoryCount: 0, embeddedMemories: 0, semanticHealth: { indexedMemories: 0, jobStatus: "idle" } });

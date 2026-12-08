@@ -1,3 +1,4 @@
+import { editStartingProfileResultSchema, editStartingProfileSchema, type EditStartingProfile } from "@infinite-quest/contracts";
 import { observationDecisionRequestSchema, observationDecisionPreviewSchema, observationDecisionResultSchema, type ObservationDecisionRequest } from "@infinite-quest/contracts";
 import { reviewDecisionRequestSchema, reviewDecisionResultSchema, dismissedReviewQuerySchema, dismissedReviewPageSchema, type ReviewDecisionRequest } from "@infinite-quest/contracts";
 import { castPromotionPreviewSchema, castPromoteSchema, castPromoteResultSchema, type CastPromote } from "@infinite-quest/contracts";
@@ -72,6 +73,10 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
     },
     async detachAttachment(scope: CastScope, characterId: string, eventId: string, input: DetachCastAttachment) {
       return detachCastAttachmentResultSchema.parse(await repository.detachAttachment(castScopeSchema.parse(scope), characterId, eventId, detachCastAttachmentSchema.parse(input)));
+    },
+    async editStartingProfile(scope: CastScope, characterId: string, input: EditStartingProfile) {
+      if (!repository.editStartingProfile) throw new CampaignCastError("cast_editing_disabled");
+      return editStartingProfileResultSchema.parse(await repository.editStartingProfile(castScopeSchema.parse(scope), characterId, editStartingProfileSchema.parse(input)));
     },
     async forgetAlias(scope: CastScope, characterId: string, input: ForgetCastAlias) {
       return castWriteResultSchema.parse(await repository.forgetAlias(castScopeSchema.parse(scope), characterId, forgetCastAliasSchema.parse(input)));
