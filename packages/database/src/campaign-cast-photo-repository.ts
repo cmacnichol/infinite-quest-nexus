@@ -44,6 +44,10 @@ async function readCurrentPhoto(client: DatabaseClient, scope: CastScope, charac
   return (await readCastPhotoHistory(client, scope, characterId)).find(photo => !photo.supersededAt);
 }
 
+export async function readCurrentPhotoAssetId(client: DatabaseClient, scope: CastScope, characterId: string): Promise<string | null> {
+  return (await readCurrentPhoto(client, scope, characterId))?.assetId ?? null;
+}
+
 /**
  * Ends the current link and adds the new one. The caller holds the campaign lock and has checked the character and the asset.
  * A link starts at least a microsecond after the one before, because the archive contract refuses equal times.

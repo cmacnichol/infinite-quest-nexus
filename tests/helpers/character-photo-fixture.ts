@@ -1,15 +1,17 @@
 import { randomUUID } from "node:crypto";
+import fastifyMultipart from "@fastify/multipart";
 import type { DatabasePool } from "../../packages/database/src/pool.js";
 import { registerCharacterPhotoRoutes } from "../../services/api/src/character-photo-routes.js";
-import { createCharacterPhotoApplication } from "../../services/runtime/src/character-photo-composition.js";
+import { createCharacterPhotoApplication, type CharacterPhotoPublication } from "../../services/runtime/src/character-photo-composition.js";
 import { castFleshOutFixture } from "./cast-flesh-out-fixture.js";
 
 export type PhotoAnswer = { assetId: string; source: string; setAt: string; current: boolean };
 
 /** The cast fixture with the photo routes, and pictures that exist only as rows. */
-export async function characterPhotoFixture(pool: DatabasePool, ownerUserId: string) {
+export async function characterPhotoFixture(pool: DatabasePool, ownerUserId: string, publication?: Pick<CharacterPhotoPublication, "publish">) {
   const fixture = await castFleshOutFixture(pool, ownerUserId, async (app, resolveOwner) => {
-    await app.register(registerCharacterPhotoRoutes, { application: createCharacterPhotoApplication(pool, { editingEnabled: true }), resolveOwner });
+    await app.register(fastifyMultipart);
+    await app.register(registerCharacterPhotoRoutes, { application: createCharacterPhotoApplication(pool, { editingEnabled: true, ...(publication ? { publication: async () => publication } : {}) }), resolveOwner });
   });
   const { app, base, scope } = fixture;
   async function insertAsset(input: { owner?: string; reuseScope?: string; campaignId?: string | null; mimeType?: string } = {}) {
@@ -19,7 +21,14 @@ export async function characterPhotoFixture(pool: DatabasePool, ownerUserId: str
     await pool.query("UPDATE asset_library_entries SET reuse_scope=$2 WHERE asset_id=$1", [id, input.reuseScope ?? "owner_library"]);
     return id;
   }
-  return { ...fixture, insertAsset,
+  async function upload(id: string, file: Uint8Array, expectedAssetId: string | null = null) {
+    const form = new FormData();
+    form.append("file", new Blob([file as Uint8Array<ArrayBuffer>]), "photo.png");
+    if (expectedAssetId) form.append("expectedAssetId", expectedAssetId);
+    const body = new Response(form);
+    return app.inject({ method: "POST", url: `${base}/${id}/photo/upload`, headers: { "content-type": body.headers.get("content-type")! }, payload: Buffer.from(await body.arrayBuffer()) });
+  }
+  return { ...fixture, insertAsset, upload,
     choose: (id: string, assetId: string, expectedAssetId: string | null = null) => app.inject({ method: "PUT", url: `${base}/${id}/photo`, payload: { assetId, expectedAssetId } }),
     clear: (id: string, expectedAssetId: string | null) => app.inject({ method: "DELETE", url: `${base}/${id}/photo`, payload: { expectedAssetId } }),
     history: async (id: string) => (await app.inject({ url: `${base}/${id}/photos` })).json().photos as PhotoAnswer[],

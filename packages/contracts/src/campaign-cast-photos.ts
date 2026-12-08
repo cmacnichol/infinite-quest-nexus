@@ -46,6 +46,20 @@ export const portableCastPhotosSchema = z.object({
   if (issue) context.addIssue({ code: "custom", message: issue });
 });
 
+export const CAST_PHOTO_MAXIMUM_BYTES = 10 * 1024 * 1024;
+export const CAST_PHOTO_MAXIMUM_EDGE = 8000;
+export const CAST_PHOTO_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+/** What the player reads when a photo is refused. */
+export const castPhotoErrorMessages = {
+  cast_photo_conflict: "The photo changed in another tab. Check it and try again.",
+  cast_photo_not_found: "This picture is not available for this character.",
+  cast_photo_file_required: "Choose one picture to upload.",
+  cast_photo_too_large: "The picture is larger than 10 MB.",
+  cast_photo_type: "Choose a PNG, JPEG or WebP picture that is not animated.",
+  cast_photo_unreadable: "The picture could not be read. Choose a PNG, JPEG or WebP picture.",
+  cast_photo_dimensions: "The picture is larger than 8,000 pixels on one side.",
+  cast_photo_storage_failed: "The picture could not be stored. The photo did not change."
+} as const;
 /** `expectedAssetId` is the photo the client showed, so two tabs cannot replace each other's photo unseen. */
 export const clearCastPhotoSchema = z.object({ expectedAssetId: z.uuid().nullable() }).strict();
 export const setCastPhotoSchema = clearCastPhotoSchema.extend({ assetId: z.uuid() }).strict();

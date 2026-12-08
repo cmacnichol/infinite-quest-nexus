@@ -2,7 +2,7 @@ import { CampaignCastError } from "../../application/src/campaign-cast/index.js"
 import { castScopeSchema, type CastCharacter, type CastScope } from "../../contracts/src/campaign-cast.js";
 import type { CastCharacterPhoto, CastPhotoHistory, CastPhotoSource } from "../../contracts/src/campaign-cast-photos.js";
 import { readCastSnapshotWithClient } from "./campaign-cast-repository.js";
-import { clearCastPhoto, readCastPhotoHistory, setCastPhoto } from "./campaign-cast-photo-repository.js";
+import { clearCastPhoto, readCastPhotoHistory, readCurrentPhotoAssetId, setCastPhoto } from "./campaign-cast-photo-repository.js";
 import type { DatabaseClient } from "./pool.js";
 
 /** Locks the campaign, so photo writes run one after the other. They never raise the cast revision. */
@@ -22,6 +22,14 @@ export async function readPhotoTarget(client: DatabaseClient, scope: CastScope, 
   const person = await readPhotoCharacter(client, scope, characterId);
   if (person.removed) throw new CampaignCastError("cast_character_removed");
   if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
+  return person;
+}
+
+/** Refuses an upload that could not be linked, before anything is stored. Without `expectedAssetId` it checks only the character. */
+export async function checkPhotoUpload(client: DatabaseClient, scope: CastScope, input: { characterId: string; expectedAssetId?: string | null }): Promise<CastCharacter> {
+  await lockPhotoCampaign(client, scope);
+  const person = await readPhotoTarget(client, scope, input.characterId);
+  if (input.expectedAssetId !== undefined && input.expectedAssetId !== await readCurrentPhotoAssetId(client, scope, input.characterId)) throw new CampaignCastError("cast_photo_conflict");
   return person;
 }
 

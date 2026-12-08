@@ -157,7 +157,8 @@ import { registerActivityRoutes } from "./activity-routes.js";
 import { registerArchiveRoutes } from "./archive-routes.js";
 import { registerCampaignCastRoutes } from "./campaign-cast-routes.js";
 import { registerCharacterPhotoRoutes } from "./character-photo-routes.js";
-import { createCharacterPhotoApplication } from "../../runtime/src/character-photo-composition.js";
+import { createCharacterPhotoApplication, type CharacterPhotoPublication } from "../../runtime/src/character-photo-composition.js";
+import { createPrivateCharacterPhotoPublicationComposition } from "../../runtime/src/character-photo-publication-composition.js";
 import type { CampaignCastApplication } from "../../../packages/application/src/campaign-cast/index.js";
 import { registerAuthoringRoutes } from "./authoring-routes.js";
 import { registerReaderHistoryRoutes } from "./reader-history-routes.js";
@@ -930,8 +931,13 @@ export async function buildServer({
     application: cast, enabled: config.castEditingEnabled === true, lifecycleEnabled: config.castLifecycleEnabled === true, presetsEnabled: config.castPresetsEnabled === true,
     resolveOwner: async () => ({ ownerUserId: await initialOwnerId(pool) })
   });
+  // Opened by the first upload, because most servers start without one.
+  let photoPublication: Promise<CharacterPhotoPublication> | undefined;
+  app.addHook("onClose", async () => { await (await photoPublication?.catch(() => undefined))?.close(); });
+  const openPhotoPublication = () => photoPublication ??= createPrivateCharacterPhotoPublicationComposition(pool, { archiveRoot: config.archiveStorageRoot, assetRoot: config.assetStorageRoot })
+    .catch((error: unknown) => { photoPublication = undefined; throw error; });
   if (cast) await app.register(registerCharacterPhotoRoutes, {
-    application: createCharacterPhotoApplication(pool, { editingEnabled: config.castEditingEnabled === true }),
+    application: createCharacterPhotoApplication(pool, { editingEnabled: config.castEditingEnabled === true, publication: openPhotoPublication }),
     resolveOwner: async () => ({ ownerUserId: await initialOwnerId(pool) })
   });
   if (authoring) {

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { CampaignCastError, type CampaignCastApplication } from "../../../packages/application/src/campaign-cast/index.js";
+import { castPhotoErrorMessages } from "../../../packages/contracts/src/campaign-cast-photos.js";
 import { registerCampaignCastScanRoutes } from "./campaign-cast-scan-routes.js";
 
 /** Every cast route answers a refused request in the same way. An unknown error goes on to the server's own handler. */
@@ -8,9 +9,10 @@ export function sendCastError(error: unknown, request: FastifyRequest, reply: Fa
   if (error instanceof z.ZodError) return reply.code(422).send({ code: "cast_invalid_request",
     error: "CastValidationError", message: "Check the character fields and request limits.", correlationId: request.id, details: { fields: error.issues.map(issue => ({ path: issue.path.join("."), code: issue.code })) } });
   if (!(error instanceof CampaignCastError)) throw error;
-  const status = ["cast_not_found", "cast_world_character_unavailable", "cast_photo_not_found"].includes(error.code) ? 404 : ["cast_lifecycle_disabled", "cast_presets_disabled", "cast_editing_disabled", "cast_discovery_disabled", "cast_discovery_admission_required", "cast_discovery_unavailable"].includes(error.code) ? 503
-    : ["cast_merge_invalid", "cast_invalid_request", "cast_protagonist_read_only", "cast_starting_character_fixed", "cast_not_starting_character", "cast_invalid_field_class", "cast_not_seeded", "cast_fixed_field_override", "cast_non_character_known_name"].includes(error.code) ? 422 : 409;
-  return reply.code(status).send({ code: error.code, error: "CampaignCastError", message: error.message,
+  const status = ["cast_not_found", "cast_world_character_unavailable", "cast_photo_not_found"].includes(error.code) ? 404 : ["cast_lifecycle_disabled", "cast_presets_disabled", "cast_editing_disabled", "cast_discovery_disabled", "cast_discovery_admission_required", "cast_discovery_unavailable", "cast_photo_storage_failed"].includes(error.code) ? 503
+    : ["cast_merge_invalid", "cast_invalid_request", "cast_protagonist_read_only", "cast_starting_character_fixed", "cast_not_starting_character", "cast_invalid_field_class", "cast_not_seeded", "cast_fixed_field_override", "cast_non_character_known_name", "cast_photo_file_required", "cast_photo_type", "cast_photo_unreadable", "cast_photo_dimensions"].includes(error.code) ? 422
+    : error.code === "cast_photo_too_large" ? 413 : 409;
+  return reply.code(status).send({ code: error.code, error: "CampaignCastError", message: error.code in castPhotoErrorMessages ? castPhotoErrorMessages[error.code as keyof typeof castPhotoErrorMessages] : error.message,
     correlationId: request.id, details: { code: error.code, ...(error.fields.length ? { fields: error.fields } : {}) }, ...(error.code === "cast_protagonist_read_only"
     ? { editorDestination: `/api/v1/campaigns/${(request.params as { campaignId: string }).campaignId}/character-profile` } : {}) });
 }
