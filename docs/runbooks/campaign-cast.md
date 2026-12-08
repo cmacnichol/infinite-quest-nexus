@@ -522,13 +522,13 @@ Release 10d gives campaign characters and world characters a reference photo. Th
 | **Auto photo** (worker) | One image for each character. It is sent once and never again | A new picture, linked only if the character still has no photo |
 
 - **Links have a history.** `campaign_cast_character_photos` keeps one row for each photo a character had. A change or a removal sets `superseded_at` and deletes nothing. The links are not part of the cast journal, so a rewind does not change them.
-- **World photos are part of the draft.** Each change makes a new draft revision. Publishing freezes the photo, and a campaign copies it when it adds the character. Later changes in the world do not reach that campaign.
+- **World photos are part of the draft.** Each change makes a new draft revision. Publishing freezes the photo, and a campaign copies it when it adds the character. Later changes in the world do not reach that campaign. `world_character_photo_history` remembers each photo that a draft change replaced or removed, so **Earlier photos** also has the ones that were never published.
 - **Uploads.** PNG, JPEG and WebP up to 10 MB and 8,000 pixels on a side. Each one is encoded again without metadata, such as a location, and stored at no more than 2,048 pixels on a side. The upload counts towards the generation request limit, not the import limit.
 - **Portrait jobs** are `image_jobs` with the target `character_portrait` or `world_character_portrait`. They use the campaign's image provider, or the owner's default, also when illustrations are off. They do not block a turn, a transfer or a deletion. **A System Archive import waits for them,** as for every unfinished image job.
 - **Automatic jobs** have no `portrait_request_key`. `campaign_cast_auto_photos` holds one row for each character. A worker sets `dispatched_at` before it calls the provider. If it stops after that, the job ends as `failed` and is not sent again. The retry route refuses these jobs (409). Do not delete the row to retry. The player can use **Generate**.
 - **Cost.** `campaigns.auto_photo_new_characters` is off by default. History scans never start a picture. The campaign settings show the number of calls, which counts rows with `dispatched_at`, also failed ones.
 - **Storage and backups.** Earlier photos stay in the asset store and in both archives, so they add to the size of a backup. The image library can archive a picture, but it cannot delete one. A picture in a published world version therefore stays available.
-- **Archives.** The Campaign Archive carries the campaign's links and their pictures. It still removes `photoAssetId` from world characters. The System Archive carries both. `campaign_cast_auto_photos` is in neither.
+- **Archives.** The Campaign Archive carries the campaign's links and their pictures. It still removes `photoAssetId` from world characters. The System Archive carries both. `campaign_cast_auto_photos` and `world_character_photo_history` are in neither, so an imported world lists only its current and published photos under **Earlier photos**.
 
 To see what automatic photos did:
 

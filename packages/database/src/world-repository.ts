@@ -53,7 +53,7 @@ import {
 } from "../../domain/src/world-characters.js";
 import { withWorldCharacterPhotos, worldCharacterPhoto } from "../../domain/src/world-character-photos.js";
 import { linkWorldCharacterPhoto } from "./campaign-cast-photo-repository.js";
-import { readableWorldPhotos } from "./world-character-photo-repository.js";
+import { keepReplacedWorldPhotos, readableWorldPhotos } from "./world-character-photo-repository.js";
 import type { DatabasePool } from "./pool.js";
 import { writeStartingCharacterProfile } from "./starting-profile-repository.js";
 import {
@@ -808,6 +808,7 @@ export function createPostgresWorldRepository(): PostgresWorldRepository {
           code: "photo_unavailable", message: "This picture is not available. Choose or upload another one.",
           characterIndex: error.characterIndex, field: "photoAssetId" }] } : {}) });
       }
+      await keepReplacedWorldPhotos(client, scope, canonicalizeWorldContent(current.content), content);
       const updated = await client.query<{ revision: number; updatedAt: Date }>(
         `UPDATE world_drafts
             SET content = $3, revision = revision + 1, updated_at = now()

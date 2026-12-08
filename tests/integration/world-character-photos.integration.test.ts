@@ -81,7 +81,22 @@ integration("World character photos", () => {
     expect((await w.draft()).content.assets).toEqual([{ assetId: first, role: "world_version_asset" }, { assetId: second, role: "world_version_asset" }]);
     expect((await w.send("DELETE", "joss", {})).json()).toMatchObject({ photoAssetId: null });
     expect((await w.draft()).content.assets).toEqual([{ assetId: second, role: "world_version_asset" }]);
-    expect((await w.list("ilya"))).toMatchObject({ photos: [{ assetId: second, current: true }], generation: { available: true, hasAppearance: true, job: null } });
+    expect((await w.list("ilya"))).toMatchObject({ photos: [{ assetId: second, current: true }, { assetId: first, current: false }], generation: { available: true, hasAppearance: true, job: null } });
+  });
+
+  it("keeps a photo that was never published among the earlier ones, whichever way it was replaced", async () => {
+    const w = await world(), first = await asset(), second = await asset(), third = await asset();
+    const earlier = async (id = "ilya") => (await w.list(id)).photos.filter((photo: { current: boolean }) => !photo.current).map((photo: { assetId: string }) => photo.assetId).sort();
+    await w.choose("ilya", first); await w.choose("ilya", second); expect(await earlier()).toEqual([first]);
+    await w.send("DELETE", "ilya", {}); expect(await earlier()).toEqual([first, second].sort());
+    // A picture the library has since limited to another campaign can still be chosen again.
+    await pool.query("UPDATE asset_library_entries SET reuse_scope='campaign' WHERE asset_id=$1", [first]);
+    expect((await w.choose("ilya", first)).statusCode).toBe(200); expect(await earlier()).toEqual([second]);
+    const { content, revision } = await w.draft();
+    await updateWorldDraft(pool, w.worldId, { expectedRevision: revision, title: w.title, content: { ...content, playableCharacters: content.playableCharacters.map(entry => entry.id === "ilya" ? { ...entry, photoAssetId: third } : entry) } } as never);
+    expect((await w.photos()).ilya).toBe(third); expect(await earlier()).toEqual([first, second].sort()); expect(await earlier("joss")).toEqual([]);
+    await pool.query("DELETE FROM worlds WHERE id=$1", [w.worldId]);
+    expect((await pool.query("SELECT 1 FROM world_character_photo_history WHERE world_id=$1", [w.worldId])).rows).toEqual([]);
   });
 
   it("refuses an old revision, an unsaved character, another owner's picture and another owner's world", async () => {

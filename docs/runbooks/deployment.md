@@ -593,9 +593,9 @@ Release 10c suggests details for characters and new characters for a scene. Appl
 
 ### Character tracking R4 reference photos
 
-Release 10d gives characters a reference photo. Apply migrations `0150_character_portrait_jobs` and `0151_campaign_cast_auto_photos`. They add columns to `image_jobs` and one table. Deploy release 10c everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
+Release 10d gives characters a reference photo. Apply migrations `0150_character_portrait_jobs`, `0151_campaign_cast_auto_photos` and `0152_world_character_photo_history`. They add columns to `image_jobs` and two tables. Deploy release 10c everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
 
-- **It is a rollback boundary.** You can go back only to release 10c, 10b or 10a. Leave both migrations applied.
+- **It is a rollback boundary.** You can go back only to release 10c, 10b or 10a. Leave the three migrations applied.
 - **Before a rollback,** turn off automatic photos, and wait until no portrait is running:
 
   ```sql
