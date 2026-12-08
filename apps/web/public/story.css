@@ -203,6 +203,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 #storyContainer .story-area label,
 #storyContainer .input-action label,
 #storyContainer .story-area .turn-input-guidance,
+#storyContainer .input-action .point-of-view-selector,
 #storyContainer .story-area .turn-length-override { color: var(--reader-muted); }
 #storyContainer .story-area .pill,
 #storyContainer .story-area .story-illustration-heading,
@@ -434,6 +435,15 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .turn-length-override select { min-height: 34px; padding: 6px 30px 6px 10px; border-color: rgba(255,255,255,.14); border-radius: 10px; background: rgba(0,0,0,.18); color: var(--text); font: inherit; }
 .turn-length-override select:hover { border-color: rgba(201,156,255,.42); }
 .turn-length-override select:focus-visible { border-color: var(--accent); outline: 2px solid rgba(201,156,255,.32); outline-offset: 2px; }
+.point-of-view-selector { display: grid; gap: 6px; color: var(--dim); font-size: .88rem; }
+.point-of-view-selector[hidden], .point-of-view-selector [hidden] { display: none !important; }
+.point-of-view-caption { font-weight: 700; }
+.point-of-view-control { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.point-of-view-initials { display: grid; flex: 0 0 38px; height: 38px; place-items: center; border: 1px solid rgba(201,156,255,.42); border-radius: 999px; font-size: .82rem; font-weight: 800; }
+.point-of-view-select { min-width: 0; max-width: 520px; width: 100%; min-height: 44px; text-overflow: ellipsis; }
+.point-of-view-detail { margin: 0; overflow-wrap: anywhere; }
+.point-of-view-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.point-of-view-notice-link { min-height: 44px; padding: 4px 8px; border-color: transparent; background: none; color: inherit; text-decoration: underline; }
 .turn-input-guidance { display: flex; justify-content: space-between; gap: 12px; color: var(--dim); font-size: .8rem; line-height: 1.4; }
 .turn-input-guidance span:last-child { flex: 0 0 auto; }
 .generation-recovery { display: grid; gap: 9px; padding: 12px 14px; border: 1px solid rgba(241,194,50,.4); border-radius: 14px; background: rgba(241,194,50,.08); color: #fff4c5; }

@@ -80,10 +80,13 @@ export function createLegacyCastPanel(options: {
   onMatchingChanged?(campaign: string, value: CharacterMatchingSetting): void;
   /** The list or a character page is shown, by any route. A list that `open` only passes on its way to a page does not count. */
   onShown?(): void;
+  /** The panel closed, so the host can read again what the user may have changed in it. */
+  onClosed?(): void;
 }) {
   const dialog = document.createElement("dialog");
   dialog.id = "campaignCastDialog"; dialog.className = "cast-dialog";
   dialog.setAttribute("aria-labelledby", "cast-title"); document.body.append(dialog);
+  dialog.addEventListener("close", () => { if (dialog.isConnected) options.onClosed?.(); });
   let campaign = "", epoch = 0, openings = 0, list: List | null = null;
   let enabled = false, query = "", filter: CharacterFilter = "all", returnFocus: HTMLElement | null = null;
   let lockedByServer = false;
