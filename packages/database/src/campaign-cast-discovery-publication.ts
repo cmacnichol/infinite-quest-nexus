@@ -3,7 +3,7 @@ import { type CastCharacter, type CastEvidence, type CastScope, type CastSnapsho
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
 import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
 import type { AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
-import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient } from "./campaign-cast-profile-proposal-split.js";
+import { assertStartingCharacterObservations, createAuthoredObservationSplitter, heldProposals, insertHeldDetailsWithClient, type HeldCastDetail } from "./campaign-cast-profile-proposal-split.js";
 import { castDiscoveryCharacterHints, castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
@@ -13,7 +13,7 @@ import { characterProfileSchema, playableCharacterSchema } from "../../contracts
 import { readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
 import { readCampaignMatchingSettings } from "./campaign-cast-matching-repository.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
-import { applyCastBatchWithClient, initializeCastWithClient, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
+import { applyCastBatchWithClient, readCastStatusesAtWithClient, initializeCastWithClient, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
 import type { CastDiscoveryClaim } from "./campaign-cast-job-repository.js";
 import type { DatabaseClient } from "./pool.js";
@@ -84,7 +84,10 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const sourceTurn = (await client.query<{ pov_character_id: string | null }>("SELECT pov_character_id FROM turns WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3",
     [claim.source.turnId, claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
   const capturedPointOfView = sourceTurn ? sourceTurn.pov_character_id ?? captured.characters.find(person => person.origin.kind === "protagonist")?.id : undefined;
-  const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, factPolicy, knownCharacters: captured.characters,
+  // The sources of a scan are older than the current cast, so a death counts only from its own turn on.
+  const currentStatuses = output.characters.some(candidate => candidate.observations.some(observation => observation.field === "state.status"))
+    ? await readCastStatusesAtWithClient(client, claim.scope, claim.source.turnNumber) : undefined;
+  const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, factPolicy, currentStatuses, knownCharacters: captured.characters,
     worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
     nonCharacterRules, worldIdentityOwners, ...(capturedPointOfView ? { pointOfViewCharacterId: capturedPointOfView } : {}) });
   const pinned = (await client.query(`SELECT c.world_version_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
@@ -105,20 +108,22 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const evidence = (citation: { paragraphId: string; quote: string }): Extract<CastEvidence, { kind: "turn" }> => ({ kind: "turn", turnId: claim.source.turnId,
     turnNumber: claim.source.turnNumber, narrationRevision: claim.source.narrationRevision, sourceHash: claim.source.sourceHash,
     paragraphId: castSourceParagraphId(citation.paragraphId), quote: citation.quote });
-  const proposeProfileEdits = async (id: string, candidate: typeof first.accepted[number], proposed: typeof first.accepted[number]["observations"], proposal: Omit<typeof first.accepted[number], "resolvedOrigin" | "identityBasis">) => {
-    if (!proposed.length) return;
+  const holdDetails = async (id: string, candidate: typeof first.accepted[number], held: HeldCastDetail[], proposal: Omit<typeof first.accepted[number], "resolvedOrigin" | "identityBasis" | "review">) => {
+    if (!held.length) return;
     const person = current.characters.find(item => item.id === id);
     const target = current.characters.find(item => item.id === person?.mergedIntoCharacterId) ?? person;
     if (!target) return;
-    await insertProfileEditProposalWithClient(client, { scope: claim.scope, jobId: claim.id, chunkOrdinal: claim.chunkOrdinal, localKey: candidate.localKey,
-      source: claim.source, proposal, character: target, revision: current.revision, boundary: current.boundary, observations: proposed });
+    await insertHeldDetailsWithClient(client, { scope: claim.scope, jobId: claim.id, chunkOrdinal: claim.chunkOrdinal, localKey: candidate.localKey,
+      source: claim.source, proposal, character: target, revision: current.revision, boundary: current.boundary, held });
   };
   for (const candidate of first.accepted) {
-    const { resolvedOrigin, identityBasis, ...proposal } = candidate;
+    const { resolvedOrigin, identityBasis, review, ...supported } = candidate;
+    // An identity that is held after all keeps every fact a person may still decide.
+    const proposal = { ...supported, observations: [...supported.observations, ...review.map(item => item.observation)] };
     const originalProposal = output.characters.find(item => item.localKey === candidate.localKey)!;
     if (isReviewDismissed(activeDismissals, claim.source, { kind: "identity", proposal: originalProposal })) continue;
-    const eligibleObservations = candidate.observations.filter(observation =>
-      !isReviewDismissed(activeDismissals, claim.source, { kind: "detail", proposal: originalProposal, observation }));
+    const notDismissed = (observation: typeof supported.observations[number]) =>
+      !isReviewDismissed(activeDismissals, claim.source, { kind: "detail", proposal: originalProposal, observation });
     const representedId = resolvedOrigin.kind === "world" ? captured.representedWorldCharacters?.find(person => [person.entityId, ...person.equivalentEntityIds ?? []].includes(resolvedOrigin.entityId))?.characterId : undefined;
     if (resolvedOrigin.kind === "world" && captured.worldVersionId !== pinned.world_version_id) {
       const before = validationWorldCharacters.filter(person => person.entityId === resolvedOrigin.entityId).map(person => ({ entityId: person.entityId, ...(person.equivalentEntityIds ? { equivalentEntityIds: person.equivalentEntityIds } : {}), name: person.name, aliases: person.aliases, ...(person.identityHints ? { identityHints: person.identityHints } : {}) }));
@@ -151,10 +156,15 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const effectiveNow = now?.mergedIntoCharacterId ?? now?.id;
     const pointOfViewNow = current.characters.find(person => person.id === capturedPointOfView);
     const currentPointOfView = pointOfViewNow?.mergedIntoCharacterId ?? pointOfViewNow?.id ?? capturedPointOfView;
-    const checked = validateCastDiscovery({ source: claim.source, factPolicy, output: { version: output.version, characters: [{ ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId }] }, knownCharacters: reconciled,
+    const checked = validateCastDiscovery({ source: claim.source, factPolicy, currentStatuses, output: { version: output.version, characters: [{ ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId }] }, knownCharacters: reconciled,
       worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
       nonCharacterRules, worldIdentityOwners, ...(currentPointOfView ? { pointOfViewCharacterId: currentPointOfView } : {}) });
-    if (!checked.accepted.length) { rejected.push(...checked.rejected); unresolved.push(...checked.unresolved); continue; }
+    const recheck = checked.accepted[0];
+    if (!recheck) { rejected.push(...checked.rejected); unresolved.push(...checked.unresolved); continue; }
+    // Today's cast can make a fact ambiguous or put it behind a death, but never proves more than the captured cast did.
+    const same = (a: unknown, b: unknown) => stableStringify(a) === stableStringify(b);
+    const eligibleObservations = supported.observations.filter(observation => notDismissed(observation) && recheck.observations.some(item => same(item, observation)));
+    const reviewed: HeldCastDetail[] = recheck.review.filter(item => notDismissed(item.observation));
     let characterId = candidate.existingCharacterId;
     if (!characterId && resolvedOrigin.kind === "world") {
       characterId = current.characters.find((person) => person.id === representedId || (person.origin.kind === "world"
@@ -195,7 +205,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
             ] });
           characterIds.push(characterId); observationIds.push(...receipt.observationIds); accepted++;
           current = await initializeCastWithClient(client, claim.scope);
-          await proposeProfileEdits(characterId, candidate, seedSplit.propose, proposal); continue;
+          await holdDetails(characterId, candidate, [...heldProposals(seedSplit.propose), ...reviewed], proposal); continue;
         }
       }
     }
@@ -217,7 +227,7 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     observationIds.push(...receipt.observationIds);
     accepted++;
     current = await initializeCastWithClient(client, claim.scope);
-    await proposeProfileEdits(characterId, candidate, split.propose, proposal);
+    await holdDetails(characterId, candidate, [...heldProposals(split.propose), ...reviewed], proposal);
   }
   // Refresh once using the complete roster, so shared aliases remain ambiguous.
   if (characterIds.length) await refreshCastChronicleMetadata(client, claim.scope, current);

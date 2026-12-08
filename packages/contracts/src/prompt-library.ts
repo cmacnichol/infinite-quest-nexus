@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sha256Hex } from "./hash.js";
-import type { CastDiscoveryPromptIdentifier } from "./campaign-cast-discovery.js";
+import type { CastDiscoveryPromptIdentifier, CastFactPolicy } from "./campaign-cast-discovery.js";
 import { ILLUSTRATION_REFINEMENT_DEFAULT } from "./illustration-refinement-default.js";
 import {
   LEGACY_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
@@ -51,7 +51,18 @@ export const CAST_DISCOVERY_SYSTEM_PROMPT_V3 = CAST_DISCOVERY_SYSTEM_PROMPT_V2.r
   "Report named identifiable people and consequential unnamed individuals using their exact evidence-based labels. Skip incidental crowds.",
   'Report named identifiable people. Report someone known only by a role or relation, such as "the manager" or "your father", only when that phrase is a supplied name or alias. Skip incidental crowds.'
 );
-export function castDiscoveryTrustedPrompt(identifier: CastDiscoveryPromptIdentifier): string {
+/** Added to whichever identity prompt the job froze. The identity prompts themselves never change. */
+export const CAST_DISCOVERY_SENTENCE_FACTS_BLOCK = `For this job the response format is cast-discovery-v2, with version 2. The facts below follow these rules.
+Copy every value word for word from its quote, as the shortest phrase that states it. Keep a quote to the sentence that states the value, with the sentence that names the person when a pronoun stands for them.
+Report the situation the narration leaves a person in: state.location, state.condition, state.clothing and story.goals. Ignore what is only planned, feared, dreamed, remembered, compared or conditional.
+Report state.status only when it changes, with the value dead, missing, departed or alive. These four words need not appear in the quote. Use dead for a completed death, missing when nobody knows where the person is, departed when the person leaves for good, and alive when a missing or departed person is back. Dying, sleeping, leaving a room or being tired is not a status. A status that a speaker only asserts has mode claim.
+Report lasting looks in the matching appearance field, such as appearance.hair, appearance.eyes, appearance.build or appearance.distinguishingFeatures, and only when one sentence names the person and states the detail. Use appearance.description only when no other appearance field fits.`;
+
+export function castDiscoveryTrustedPrompt(identifier: CastDiscoveryPromptIdentifier, factPolicy: CastFactPolicy = "strict"): string {
+  const prompt = identityPrompt(identifier);
+  return factPolicy === "sentence_v2" ? `${prompt}\n${CAST_DISCOVERY_SENTENCE_FACTS_BLOCK}` : prompt;
+}
+function identityPrompt(identifier: CastDiscoveryPromptIdentifier): string {
   switch (identifier) {
     case "cast-discovery-prompt-v1": return CAST_DISCOVERY_SYSTEM_PROMPT_V1;
     case "cast-discovery-prompt-v2": return CAST_DISCOVERY_SYSTEM_PROMPT_V2;

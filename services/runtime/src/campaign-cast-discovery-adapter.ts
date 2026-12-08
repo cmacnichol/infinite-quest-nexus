@@ -1,5 +1,5 @@
 import { CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, CAST_DISCOVERY_MAX_OUTPUT_TOKENS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castFactPolicyOutputSchemaVersion, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
-  assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, readTextExecutionPlan, type CastFactPolicy, type CastIdentityPolicy } from "@infinite-quest/contracts";
+  assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, originalProviderSchemaVersion, readTextExecutionPlan, selectProviderOutputSchemaV2, type CastFactPolicy, type CastIdentityPolicy } from "@infinite-quest/contracts";
 import { CastDiscoveryExtractionError, type CastDiscoveryExecution, type CastDiscoveryExtractorPort } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { buildCastDiscoveryInput } from "../../../packages/domain/src/campaign-cast-discovery.js";
 import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
@@ -15,8 +15,8 @@ import type { TextExecutionPlanDiscoveryPorts } from "./provider-preset-resoluti
 export async function prepareCastDiscoveryExecution(input: {
   ownerUserId: string; execution: RuntimeTextExecution; ports: TextExecutionPlanDiscoveryPorts;
   responseFormatCapabilities?: DirectAuthoringTextPlanOptions["responseFormatCapabilities"]; identityPolicy?: CastIdentityPolicy;
-  /** No caller passes this yet: new admissions stay strict until the release that runs `sentence_v2`. */
-  factPolicy?: Exclude<CastFactPolicy, "strict">; castPresetsEnabled?: boolean;
+  /** Absent: `sentence_v2`, or `strict` for a direct model whose route has verified only the older response schema. */
+  factPolicy?: CastFactPolicy; castPresetsEnabled?: boolean;
 }): Promise<CastDiscoveryExecution> {
   if (input.execution.providerRole !== "text" || !["openrouter", "openai_compatible"].includes(input.execution.providerType)) {
     throw new Error("Cast discovery requires a schema-capable text provider.");
@@ -24,18 +24,29 @@ export async function prepareCastDiscoveryExecution(input: {
   const execution = { ...input.execution, requestTimeoutMs: CAST_DISCOVERY_TIMEOUT_MS,
     maxOutputTokens: Math.min(input.execution.maxOutputTokens, CAST_DISCOVERY_MAX_OUTPUT_TOKENS) };
   const identityPolicy = input.identityPolicy ?? "strict";
-  const identity = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy, promptIdentifier: castDiscoveryPolicyPrompt[identityPolicy],
-    ...(input.factPolicy === undefined ? {} : { factPolicy: input.factPolicy }) });
-  const prompt = castDiscoveryTrustedPrompt(identity.promptIdentifier);
+  const promptIdentifier = castDiscoveryPolicyPrompt[identityPolicy];
+  const promptFor = (factPolicy: CastFactPolicy) => castDiscoveryTrustedPrompt(promptIdentifier, factPolicy);
+  let factPolicy = input.factPolicy ?? "sentence_v2";
   const prepared = await prepareAuthoringTextExecution({ ownerUserId: input.ownerUserId, execution, ports: input.ports,
-    protocolVersion: CAST_DISCOVERY_PROTOCOL, operationPrompts: { cast_discovery: prompt } });
+    protocolVersion: CAST_DISCOVERY_PROTOCOL, operationPrompts: { cast_discovery: promptFor(factPolicy) } });
   const admission = prepareTextResponseContractAdmission({ execution, selection: prepared.routeBasis.selection,
     routeBasis: prepared.routeBasis, invocationKeys: ["cast_discovery:nonstream"], modelAdvertisements: prepared.modelAdvertisements,
     ...(input.responseFormatCapabilities === undefined ? {} : { capabilities: input.responseFormatCapabilities }) });
-  const frozenResponseContracts = resolveGenerationResponseContractsV2({ queuedPolicy: admission.queuedPolicy,
-    schemaVersions: { cast_discovery: castFactPolicyOutputSchemaVersion[identity.factPolicy ?? "strict"] },
+  const contractsFor = (policy: CastFactPolicy) => resolveGenerationResponseContractsV2({ queuedPolicy: admission.queuedPolicy,
+    schemaVersions: { cast_discovery: castFactPolicyOutputSchemaVersion[policy] },
     capabilityEvidenceHash: admission.capabilityEvidenceHash, ...(admission.eligible === undefined ? {} : { eligible: admission.eligible }) });
-  return { providerProfileId: execution.id, plan: prepared.plans.cast_discovery!, admission: {
+  const isVerified = (policy: CastFactPolicy) => selectProviderOutputSchemaV2("cast_discovery", schema =>
+    originalProviderSchemaVersion(schema.version) === castFactPolicyOutputSchemaVersion[policy] && admission.eligible?.("cast_discovery", false, schema).status === "verified") !== null;
+  let plan = prepared.plans.cast_discovery!;
+  // An upgrade must not stop discovery on a direct model that was verified before the newer schema existed.
+  if (input.factPolicy === undefined && admission.eligible && !isVerified(factPolicy) && isVerified("strict")) {
+    factPolicy = "strict";
+    plan = deriveTextExecutionPlan(prepared.routeBasis, promptFor(factPolicy));
+  }
+  const frozenResponseContracts = contractsFor(factPolicy);
+  // A strict admission has no key, so an older build can still read it.
+  const identity = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy, promptIdentifier, ...(factPolicy === "strict" ? {} : { factPolicy }) });
+  return { providerProfileId: execution.id, plan, admission: {
     routeBasis: prepared.routeBasis, frozenResponseContracts, providerType: execution.providerType as "openrouter" | "openai_compatible" | "lmstudio",
     configuration: structuredClone(execution.configuration), ...identity, castPresetsEnabled: input.castPresetsEnabled === true } };
 }
@@ -48,10 +59,11 @@ export function createCastDiscoveryExtractor(input: { executor: PreparedAuthorin
       throw new CastDiscoveryExtractionError("provider_failed");
     }
     const identity = castDiscoveryFrozenIdentitySchema.safeParse({
+      ...(admission.factPolicy === undefined ? {} : { factPolicy: admission.factPolicy }),
       ...(admission.identityPolicy === undefined ? {} : { identityPolicy: admission.identityPolicy }),
       ...(admission.promptIdentifier === undefined ? {} : { promptIdentifier: admission.promptIdentifier }) });
     if (!identity.success) throw new CastDiscoveryExtractionError("provider_failed");
-    const prompt = castDiscoveryTrustedPrompt(identity.data.promptIdentifier);
+    const prompt = castDiscoveryTrustedPrompt(identity.data.promptIdentifier, identity.data.factPolicy);
     if (plan.selection.kind === "model") {
       const basis = assertDirectResponseContractRouteBasisAuthority(admission.frozenResponseContracts.queuedPolicy, admission.routeBasis);
       if (deriveTextExecutionPlan(basis, prompt).planHash !== plan.planHash) {

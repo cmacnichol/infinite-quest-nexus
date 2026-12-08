@@ -534,8 +534,7 @@ export const SHEET_FIELD_DESCRIPTORS: readonly CharacterEditorFieldDescriptor[] 
 export const WORLD_EDITOR_FIELDS = CHARACTER_FIELD_DESCRIPTORS.filter((field) => field.world);
 
 // Side-by-side views (merge, promotion) list paths from every section at once, so labels that
-// are unambiguous inside one section must be qualified, and tracked fields that have no editor
-// descriptor yet (status is read-only until its writer ships) still need a readable name.
+// are unambiguous inside one section must be qualified. Status is on the cast record only.
 const CAST_COMPARISON_LABELS: Readonly<Record<string, string>> = {
   "state.status": "Status",
   "state.clothing": "Current clothing",

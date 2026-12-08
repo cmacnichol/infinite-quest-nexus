@@ -716,6 +716,20 @@ export async function readCastSnapshotWithClient(client: DatabaseClient, scope: 
   return (await readCastProjection(client, scope, turnNumber)).snapshot;
 }
 
+/**
+ * Each character's status from evidence up to a turn. A merged character has its target's. This is not the snapshot at
+ * that turn: a character added later can still be in an older source.
+ */
+export async function readCastStatusesAtWithClient(client: DatabaseClient, scope: CastScope, turnNumber: number): Promise<Map<string, string>> {
+  const { snapshot: cast, details, retractedObservationIds } = await readCastProjection(client, scope);
+  const until = <T extends { field: string; evidence: CastEvidence }>(items: readonly T[]) => items.filter((item) => item.field === "state.status" && castEvidenceOrder(item.evidence)[0] <= turnNumber);
+  const statuses = new Map(details.map((item) => [item.characterId, projectCastProfile({ observations: until(item.observations), overrides: until(item.overrides), retractedObservationIds })["state.status"]]));
+  return new Map(cast.characters.flatMap((person) => {
+    const status = statuses.get(person.mergedIntoCharacterId ?? person.id);
+    return status ? [[person.id, status] as const] : [];
+  }));
+}
+
 /** The current cast and its journal, without a lock or a write. */
 async function readCastProjection(client: DatabaseClient, scope: CastScope, turnNumber?: number) {
   const campaign = await readCampaign(client, scope), state = await readState(client, scope);
@@ -1058,7 +1072,7 @@ export async function applyAuthoredProfileEditWithClient(client: DatabaseClient,
   await verifyDraftFences(client, scope, campaign, state, request.expectedBoundary, person, request.draftEvidenceFences, { ...request.set, ...request.setOverrides });
   if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
   if (!person.originProfile || !person.campaignProfile) throw new CampaignCastError("cast_not_seeded");
-  const allowed = ["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"];
+  const allowed = ["story.goals", "state.location", "state.condition", "state.clothing", "state.status", "appearance.description"];
   const invalidOverrides = [...Object.keys(request.setOverrides ?? {}), ...(request.clearOverrides ?? [])].filter(path => !allowed.includes(path));
   if (invalidOverrides.length) throw new CampaignCastError("cast_invalid_field_class", invalidOverrides.map(path => ({ path, code: "invalid_field_class" })));
   const updated = structuredClone(person.campaignProfile) as Record<string, any>;

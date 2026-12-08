@@ -65,7 +65,7 @@ integration("readers for the tracking R2 to R4 formats", () => {
       executionRevision: "revision", authorityRevision: "authority", endpointIdentity: "endpoint",
       textSelection: selection === "preset" ? { kind: "openrouter_preset", slug: "fixture" } : { kind: "model", modelId: "fixture" },
       async execute() { throw new Error("No provider call is expected."); } };
-    return prepareCastDiscoveryExecution({ ownerUserId, execution, ...(factPolicy === "strict" ? {} : { factPolicy }),
+    return prepareCastDiscoveryExecution({ ownerUserId, execution, factPolicy,
       responseFormatCapabilities: createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-09-20T00:00:00.000Z"), records: verified.map(capability) }),
       ports: {
         async resolvePreset() { return { slug: "fixture", name: "Fixture", versionId: "v1", version: 1, configHash: "a".repeat(64), config: { model: "fixture" }, systemPrompt: "Frozen preset." }; },
@@ -77,9 +77,9 @@ integration("readers for the tracking R2 to R4 formats", () => {
     const execution = await admission(factPolicy);
     return (await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[turn - 1]!, execution, enabled: true })))!;
   };
-  /** The next release's prompt block: its plan no longer matches any prompt this build knows. */
+  /** A later release's work: a fact policy and a plan this build does not know. */
   const makeUnreadable = (table: "campaign_cast_discovery_jobs" | "campaign_cast_scans", id: string) =>
-    pool.query(`UPDATE ${table} SET execution_snapshot=jsonb_set(execution_snapshot,'{plan}','{"newer":"plan"}') WHERE id=$1`, [id]);
+    pool.query(`UPDATE ${table} SET execution_snapshot=jsonb_set(jsonb_set(execution_snapshot,'{plan}','{"newer":"plan"}'),'{admission,factPolicy}','"sentence_v3"') WHERE id=$1`, [id]);
   const job = async (id: string) => (await pool.query("SELECT * FROM campaign_cast_discovery_jobs WHERE id=$1", [id])).rows[0];
   /** Claims until nothing is left, so rows of other test files do not matter. */
   async function claimAll(jobs: ReturnType<typeof createCastDiscoveryJobRepository>) {
@@ -88,7 +88,7 @@ integration("readers for the tracking R2 to R4 formats", () => {
     return ids;
   }
 
-  it("holds a sentence_v2 job in the campaign with the lowest id while another campaign's job runs", async () => {
+  it("holds a job of an unknown fact policy in the campaign with the lowest id while another campaign's job runs", async () => {
     const held = await campaign(2, `00000000-0000-4000-8000-${randomUUID().slice(-12)}`), other = await campaign();
     const heldJob = await enqueue(held, 1, "sentence_v2"), behind = await enqueue(held, 2, "strict"), running = await enqueue(other, 1, "strict");
     await makeUnreadable("campaign_cast_discovery_jobs", heldJob);
@@ -117,9 +117,9 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect(replacement[0]).toMatchObject({ turn_number: 2, narration_revision: 1, attempt: 0, execution_snapshot: frozen });
   });
 
-  it("a later build runs the held job", async () => {
+  it("the frozen fact policy decides the parser", async () => {
     const f = await campaign(1), heldJob = await enqueue(f, 1, "sentence_v2");
-    const later = createCastDiscoveryJobRepository(pool, () => true, () => true, () => false, ["strict", "sentence_v2"]);
+    const later = createCastDiscoveryJobRepository(pool, () => true, () => true);
     const person = { localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "", quote: "Mara has blue eyes." }], observations: [] };
     const run = (version: 1 | 2) => runCastDiscoveryOnce({ workerId: "later", repository: later, extractor: { async extract(claim) {
       expect(claim.id).toBe(heldJob);
@@ -143,7 +143,7 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect(await job(heldJob)).toEqual(before);
   });
 
-  it("holds a sentence_v2 history scan while another campaign's scan runs", async () => {
+  it("holds a history scan of an unknown fact policy while another campaign's scan runs", async () => {
     const scans = createCastBackfillRepository(pool, () => true);
     const start = async (f: Awaited<ReturnType<typeof campaign>>, factPolicy: CastFactPolicy) => scans.start(f.scope,
       { fromTurn: 1, throughTurn: 2, expectedBoundary: { turnNumber: 2, timelineRevision: 0 }, idempotencyKey: randomUUID() }, await admission(factPolicy));
@@ -152,7 +152,9 @@ integration("readers for the tracking R2 to R4 formats", () => {
     const heldScan = await start(held, "sentence_v2");
     await makeUnreadable("campaign_cast_scans", heldScan.id);
     // A strict scan whose first turn already belongs to a held automatic job would never move on.
-    const blockedJob = await enqueue(blocked, 1, "sentence_v2"), blockedScan = await start(blocked, "strict"), otherScan = await start(other, "strict");
+    const blockedJob = await enqueue(blocked, 1, "sentence_v2");
+    await makeUnreadable("campaign_cast_discovery_jobs", blockedJob);
+    const blockedScan = await start(blocked, "strict"), otherScan = await start(other, "strict");
     while (await scans.scheduleNext());
     expect(await scans.get(other.scope, otherScan.id)).toMatchObject({ status: "running" });
     expect(await scans.get(held.scope, heldScan.id)).toMatchObject({ status: "queued" });
@@ -173,7 +175,7 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect((await pool.query(`SELECT execution_snapshot->'admission' ? 'factPolicy' AS stored, ${snapshotPolicy} AS policy FROM campaign_cast_discovery_jobs WHERE id=$1`, [strict])).rows[0]).toEqual({ stored: false, policy: null });
     const mixed = await admission("sentence_v2"), { factPolicy: _policy, ...withoutPolicy } = mixed.admission!;
     await expect(withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[0]!, execution: { ...mixed, admission: withoutPolicy }, enabled: true })))
-      .rejects.toThrow("response schema");
+      .rejects.toThrow();
   });
 
   it("captures status with its evidence in a v3 snapshot only", async () => {

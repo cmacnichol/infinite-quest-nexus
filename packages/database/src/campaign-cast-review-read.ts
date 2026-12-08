@@ -11,7 +11,7 @@ import { isReviewDismissed, readActiveReviewDismissals } from "./campaign-cast-r
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
 import type { DatabaseClient } from "./pool.js";
 
-type CastReviewRow = { id: string; reason: string; proposal: CastPersistedCandidate; source: CastDiscoverySource;
+type CastReviewRow = { id: string; job_id: string | null; reason: string; proposal: CastPersistedCandidate; source: CastDiscoverySource;
   resolution_receipt: { result?: any } | null; pending_indexes: number[] };
 /** `characterId` is the current character after merges, absent when the snapshot has none. `pendingIndexes` are the visible pending details of a resolved row. */
 export type CastReviewItem = { id: string; characterId?: string; kind: "identity" | "details"; pendingIndexes: number[]; row: CastReviewRow };
@@ -52,7 +52,7 @@ export async function readCastReviewItems(client: DatabaseClient, scope: CastSco
 
 /** `readCastReviewItems` with the active dismissals it applied. */
 export async function readCastReview(client: DatabaseClient, scope: CastScope, snapshot: CastSnapshot): Promise<{ items: CastReviewItem[]; active: Awaited<ReturnType<typeof readActiveReviewDismissals>> }> {
-  const rows: CastReviewRow[] = (await client.query(`SELECT p.id,p.reason,p.proposal,p.source,p.resolution_receipt,
+  const rows: CastReviewRow[] = (await client.query(`SELECT p.id,p.job_id,p.reason,p.proposal,p.source,p.resolution_receipt,
     ARRAY(SELECT (pending.item->>'index')::integer FROM (${pendingCastDetailSql}) pending) AS pending_indexes
     FROM campaign_cast_discovery_candidates p
     JOIN effective_turn_narrations n ON n.turn_id=(p.source->>'turnId')::uuid AND n.campaign_id=p.campaign_id AND n.owner_user_id=p.owner_user_id
