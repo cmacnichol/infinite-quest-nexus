@@ -12,6 +12,7 @@ import {
   type GenerationStreamSnapshot
 } from "../../packages/contracts/src/index.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const storyDialogHeadings = [
@@ -19,7 +20,6 @@ const storyDialogHeadings = [
   ["branchStoryDialog", "branchStoryTitle"],
   ["gettingStartedDialog", "gettingStartedTitle"],
   ["worldSetupDialog", "worldSetupTitle"],
-  ["editCharacterProfileDialog", "editCharacterProfileTitle"],
   ["editStateDialog", "editStateTitle"],
   ["turnHistoryDialog", "turnHistoryTitle"],
   ["activityLogDialog", "activityLogTitle"],
@@ -88,7 +88,8 @@ test("every_open_dialog_has_accessible_name", async ({ page }) => {
   const openedDialogs = [
     ["#btnOpenWorldSetup", "worldSetupDialog", "Current World Setup"],
     ["#btnOpenEditState", "editStateDialog", "Edit State"],
-    ["#btnOpenEditCharacterProfile", "editCharacterProfileDialog", "Edit Character Profile"],
+    // The Characters workspace dialog, opened from the story view.
+    ["#btnOpenCast", "campaignCastDialog", "Characters"],
     ["#btnReaderHistory", "turnHistoryDialog", "Turn History & State"],
     ["#btnOpenActivityLog", "activityLogDialog", "Activity Log"],
     ["#btnOpenUserProfile", "userProfileDialog", "User Profile"]
@@ -98,7 +99,7 @@ test("every_open_dialog_has_accessible_name", async ({ page }) => {
     if (trigger === "#btnOpenActivityLog") {
       await page.locator(".nav-menu-trigger").filter({ hasText: "About" }).click();
       await page.locator(`#storyAboutMenu ${trigger}`).click();
-    } else if (trigger === "#btnOpenUserProfile") {
+    } else if (trigger === "#btnOpenUserProfile" || trigger === "#btnOpenCast") {
       await page.locator(trigger).click();
     } else if (trigger.startsWith("#btnOpen")) {
       await page.locator(".nav-menu-trigger").filter({ hasText: "Setup" }).click();
@@ -221,7 +222,7 @@ test("focus_returns_to_trigger", async ({ page }, testInfo) => {
   await page.keyboard.press("Enter");
   const currentCard = page.locator(`#turnHistoryModalList .history-card[data-turn-number="${turnNumber}"]`);
   await expect(currentCard).toBeFocused();
-  await page.screenshot({ path: testInfo.outputPath("history-keyboard-focus.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("history-keyboard-focus.png"), fullPage: true });
   await page.locator("#btnTurnHistoryDone").click();
   await expect(page.locator("#turnHistoryDialog")).toBeHidden();
   await expect(historyTrigger).toBeFocused();
@@ -1060,7 +1061,7 @@ test("reduced_motion_no_smooth_scroll", async ({}, testInfo) => {
       bodyBehavior: getComputedStyle(document.body).scrollBehavior
     }));
     await writeFile(testInfo.outputPath("t34-reduced-motion-evidence.json"), JSON.stringify({ story: storyScroll }, null, 2));
-    await page.screenshot({ path: testInfo.outputPath("t34-reduced-motion-story.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-reduced-motion-story.png"), fullPage: false });
 
     await page.goto(`${origin}/nexus/index.html#dashboard`);
     await expect(page.locator("#managementInteractiveRoot")).not.toHaveAttribute("inert", "");
@@ -1081,7 +1082,7 @@ test("reduced_motion_no_smooth_scroll", async ({}, testInfo) => {
     expect(["auto", "instant"]).toContain(storyScroll.bodyBehavior);
     expect(nexusScroll.calls.filter(call => call.method === "scrollBy" && call.behavior === "smooth")).toEqual([]);
     expect(["auto", "instant"]).toContain(nexusScroll.carouselBehavior);
-    await page.screenshot({ path: testInfo.outputPath("t34-reduced-motion-nexus.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-reduced-motion-nexus.png"), fullPage: false });
   });
 });
 
@@ -1094,27 +1095,27 @@ test("focus_not_hidden_by_sticky_toolbar", async ({}, testInfo) => {
     const desktopStoryZoom = await setZoomAfterNavigation(`/story/${fixture.campaignId}`, "focus-story-desktop", 1);
     await focusByKeyboard(page, "#btnReaderHistory");
     const desktopHistoryFocus = await expectFocusReachable(page, "#btnReaderHistory");
-    await page.screenshot({ path: testInfo.outputPath("t34-focus-story-desktop.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-focus-story-desktop.png"), fullPage: false });
     const zoom = await setZoomAfterNavigation(`/story/${fixture.campaignId}`, "focus-story-200");
     await focusByKeyboard(page, "#btnReaderHistory");
     const historyFocus = await expectFocusReachable(page, "#btnReaderHistory");
-    await page.screenshot({ path: testInfo.outputPath("t34-focus-story-200.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-focus-story-200.png"), fullPage: false });
 
     await page.goto(`${origin}/nexus/index.html#world-library`);
     await expect(page.locator("#managementInteractiveRoot")).not.toHaveAttribute("inert", "");
     const desktopNexusZoom = await setZoomAfterNavigation("/nexus/index.html", "focus-nexus-desktop", 1);
     await focusByKeyboard(page, "#navSetup");
     const desktopSetupFocus = await expectFocusReachable(page, "#navSetup");
-    await page.screenshot({ path: testInfo.outputPath("t34-focus-nexus-desktop.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-focus-nexus-desktop.png"), fullPage: false });
     await setZoomAfterNavigation("/nexus/index.html", "focus-nexus-200");
     await focusByKeyboard(page, "#navSetup");
     const setupFocus = await expectFocusReachable(page, "#navSetup");
-    await page.screenshot({ path: testInfo.outputPath("t34-focus-nexus-200.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-focus-nexus-200.png"), fullPage: false });
     await page.locator("#newWorld").click();
     await expect(page.locator("#worldAuthorDialog")).toBeVisible();
     await focusBackwardFrom(page, "#worldTitle", "#worldAuthorTabBasics", "#worldAuthorDialog");
     const authorTabFocus = await expectFocusReachable(page, "#worldAuthorTabBasics");
-    await page.screenshot({ path: testInfo.outputPath("t34-focus-world-author-tab-200.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-focus-world-author-tab-200.png"), fullPage: false });
     await page.locator("#cancelWorldAuthor").click();
     await expect(page.locator("#worldAuthorDialog")).toBeHidden();
 
@@ -1127,7 +1128,7 @@ test("focus_not_hidden_by_sticky_toolbar", async ({}, testInfo) => {
     expect(narrowZoom.innerWidth).toBe(390);
     await focusByKeyboard(narrowPage, "#btnReaderHistory");
     const narrowHistoryFocus = await expectFocusReachable(narrowPage, "#btnReaderHistory");
-    await narrowPage.screenshot({ path: testInfo.outputPath("t34-focus-story-390.png"), fullPage: false });
+    await captureEvidence(narrowPage, { path: testInfo.outputPath("t34-focus-story-390.png"), fullPage: false });
     await writeFile(testInfo.outputPath("t34-focus-geometry.json"), JSON.stringify({
       desktopStoryZoom,
       desktopNexusZoom,
@@ -1176,7 +1177,7 @@ test("controls_no_overlap_at_zoom", async ({}, testInfo) => {
     );
     expect(refreshGeometry[0]?.height).toBeGreaterThanOrEqual(44);
     storyRects.push(...refreshGeometry);
-    await page.screenshot({ path: testInfo.outputPath("t34-controls-story-200.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-controls-story-200.png"), fullPage: false });
     await page.locator("#btnReaderHistory").click();
     await expect(page.locator("#turnHistoryDialog")).toBeVisible();
     await page.locator("#btnTurnHistoryDone").click();
@@ -1197,7 +1198,7 @@ test("controls_no_overlap_at_zoom", async ({}, testInfo) => {
     await expect(page.locator("#nexusUserProfileDialog")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator("#nexusUserProfileDialog")).toBeHidden();
-    await page.screenshot({ path: testInfo.outputPath("t34-controls-nexus-200.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-controls-nexus-200.png"), fullPage: false });
     const shortfallList = [...storyRects, ...nexusRects].filter(target => target.comfort44 !== true);
     await writeFile(testInfo.outputPath("t34-target-geometry.json"), JSON.stringify({
       targetGroups: { story: storyRects, nexus: nexusRects },
@@ -1229,14 +1230,14 @@ test("narrow_page_no_horizontal_overflow", async ({ page }, testInfo) => {
   await expect.poll(() => worldRail.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
   await expect(cards.last()).toBeInViewport();
   await expectPageHasNoHorizontalOverflow(page, "Nexus 390x844 after rail navigation");
-  await page.screenshot({ path: testInfo.outputPath("t34-narrow-nexus-world-rail.png"), fullPage: false });
+  await captureEvidence(page, { path: testInfo.outputPath("t34-narrow-nexus-world-rail.png"), fullPage: false });
 
   await page.goto(`${origin}/story/${fixture.campaignId}`);
   await expect(page.locator("#storySyncStatus")).toHaveText("Story synced");
   const storyWidth = await expectPageHasNoHorizontalOverflow(page, "Story 390x844");
   await expect(page.locator("#btnReaderHistory")).toBeVisible();
   await expect(page.locator("#btnNext")).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("t34-narrow-story.png"), fullPage: false });
+  await captureEvidence(page, { path: testInfo.outputPath("t34-narrow-story.png"), fullPage: false });
   await writeFile(testInfo.outputPath("t34-narrow-geometry.json"), JSON.stringify({ viewport: { width: 390, height: 844 }, nexusWidth, railDimensions, storyWidth }, null, 2));
 });
 
@@ -1252,7 +1253,7 @@ test("dialog_actions_reachable", async ({}, testInfo) => {
     await expect(page.locator("#turnHistoryDialog")).toBeVisible();
     await focusByKeyboard(page, "#btnTurnHistoryDone", "#turnHistoryDialog");
     const historyDone = await expectFocusReachable(page, "#btnTurnHistoryDone");
-    await page.screenshot({ path: testInfo.outputPath("t34-dialog-history-done-200.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-dialog-history-done-200.png"), fullPage: false });
     await page.keyboard.press("Enter");
     await expect(page.locator("#turnHistoryDialog")).toBeHidden();
     await expect(historyTrigger).toBeFocused();
@@ -1264,7 +1265,7 @@ test("dialog_actions_reachable", async ({}, testInfo) => {
     await expect(page.locator("#worldAuthorDialog")).toBeVisible();
     await focusByKeyboard(page, "#cancelWorldAuthor", "#worldAuthorDialog");
     const worldAuthorCancel = await expectFocusReachable(page, "#cancelWorldAuthor");
-    await page.screenshot({ path: testInfo.outputPath("t34-dialog-world-author-cancel-200.png"), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath("t34-dialog-world-author-cancel-200.png"), fullPage: false });
     await page.keyboard.press("Enter");
     await expect(page.locator("#worldAuthorDialog")).toBeHidden();
 
@@ -1298,7 +1299,7 @@ test("dialog_actions_reachable", async ({}, testInfo) => {
     await expect(narrowPage.locator("#turnHistoryDialog")).toBeVisible();
     await focusByKeyboard(narrowPage, "#btnTurnHistoryDone", "#turnHistoryDialog");
     const narrowHistoryDone = await expectFocusReachable(narrowPage, "#btnTurnHistoryDone");
-    await narrowPage.screenshot({ path: testInfo.outputPath("t34-dialog-history-done-390.png"), fullPage: false });
+    await captureEvidence(narrowPage, { path: testInfo.outputPath("t34-dialog-history-done-390.png"), fullPage: false });
     await narrowPage.keyboard.press("Enter");
     await expect(narrowPage.locator("#turnHistoryDialog")).toBeHidden();
     await writeFile(testInfo.outputPath("t34-dialog-geometry.json"), JSON.stringify({ historyDone, worldAuthorCancel, narrowHistoryDone, zoomBaseline: baseline }, null, 2));
@@ -1353,7 +1354,7 @@ test("zero_turn_and_optional_image_theme_contrast", async ({ page, context }, te
       samples.push(await measureCompositedTextContrast(page, selector, theme));
       await writeFile(testInfo.outputPath("t34-composited-theme-contrast.json"), JSON.stringify(samples, null, 2));
     }
-    await page.screenshot({ path: testInfo.outputPath(`t34-zero-turn-${theme}.png`), fullPage: false });
+    await captureEvidence(page, { path: testInfo.outputPath(`t34-zero-turn-${theme}.png`), fullPage: false });
   }
 
   const imagePage = await context.newPage();
@@ -1386,7 +1387,7 @@ test("zero_turn_and_optional_image_theme_contrast", async ({ page, context }, te
       await writeFile(testInfo.outputPath("t34-composited-theme-contrast.json"), JSON.stringify(samples, null, 2));
     }
     if (theme === "dark") await writeFile(testInfo.outputPath("t34-segment-footer-geometry.json"), JSON.stringify({ rowGeometry, imageControl }, null, 2));
-    await imagePage.screenshot({ path: testInfo.outputPath(`t34-optional-image-${theme}.png`), fullPage: false });
+    await captureEvidence(imagePage, { path: testInfo.outputPath(`t34-optional-image-${theme}.png`), fullPage: false });
   }
   expect(samples).toHaveLength(15);
   for (const sample of samples) {

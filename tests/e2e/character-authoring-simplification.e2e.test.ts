@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence } from "./helpers/evidence.js";
+import { phoneNightly } from "../helpers/test-scope.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? 43174}`;
 const screenshots = process.env.CAST_SCREENSHOT_ROOT;
@@ -16,8 +18,9 @@ for (const width of [1440, 390]) {
     await page.locator("#characterName").fill("Mira");
     await page.locator("#characterRole").fill("Guide");
     await page.locator("#saveCharacter").click();
-    await expect(page.getByRole("button", { name: "Edit Mira", exact: true })).toContainText("Playable · Guide");
-    await page.screenshot({ path: screenshots ? `${screenshots}/roster-role-${width}.png` : info.outputPath("roster-role.png") });
+    // The list a card sits in names its use (Phase 4a), so the card detail starts with the authored role.
+    await expect(page.locator("#playableCharacterRoster").getByRole("button", { name: "Edit Mira", exact: true })).toContainText("Guide · ");
+    await captureEvidence(page, { path: screenshots ? `${screenshots}/roster-role-${width}.png` : info.outputPath("roster-role.png") });
   });
 
   for (const existing of [false, true]) test(`Nexus keeps ${existing ? "edited" : "new"} mechanics through Supporting save and reopen at ${width}px`, async ({ page }, info) => {
@@ -26,7 +29,7 @@ for (const width of [1440, 390]) {
     const saved = await installManualWorld(page, width);
     await page.locator("#characterName").fill("Mira");
     await page.locator("#characterRole").fill("Guide");
-    const dialog = page.locator("#characterDialog");
+    const dialog = page.locator("#worldCharacterEditor");
     await section(page, "Mechanics");
     await dialog.locator("#characterMechanics").evaluate((node: HTMLDetailsElement) => { node.open = true; });
     await dialog.locator("#addCharacterStat").click();
@@ -43,24 +46,24 @@ for (const width of [1440, 390]) {
     }
     await dialog.locator("#characterStats [data-character-field=value]").fill("55");
     await dialog.locator("#characterTrackers [data-character-field=value]").fill("edited");
-    await section(page, "Overview");
-    await dialog.locator("#characterCampaignUse").selectOption("supporting");
+    await section(page, "Identity");
+    await dialog.locator("#worldCharacterStoryStarts").check(); await dialog.locator("#worldCharacterCanStartAs").uncheck();
     await expect(dialog.locator("#characterMechanics")).toBeHidden();
     await dialog.locator("#saveCharacter").click();
     await page.getByRole("button", { name: "Edit Mira", exact: true }).click();
-    await section(page, "Overview");
-    await dialog.locator("#characterCampaignUse").selectOption("playable");
+    await section(page, "Identity");
+    await dialog.locator("#worldCharacterCanStartAs").check(); await dialog.locator("#worldCharacterStoryNone").check();
     await section(page, "Mechanics");
     await dialog.locator("#characterMechanics").evaluate((node: HTMLDetailsElement) => { node.open = true; });
     await expect(dialog.locator("#characterStats [data-character-field=value]")).toHaveValue("55");
     await expect(dialog.locator("#characterTrackers [data-character-field=value]")).toHaveValue("edited");
-    await page.screenshot({ path: screenshots ? `${screenshots}/mechanics-${existing ? "edited" : "new"}-${width}.png` : info.outputPath("mechanics.png") });
+    await captureEvidence(page, { path: screenshots ? `${screenshots}/mechanics-${existing ? "edited" : "new"}-${width}.png` : info.outputPath("mechanics.png") });
     if (width === 390) {
       await dialog.locator("#characterTrackers [data-character-field=value]").scrollIntoViewIfNeeded();
-      await page.screenshot({ path: screenshots ? `${screenshots}/tracker-${existing ? "edited" : "new"}-${width}.png` : info.outputPath("tracker.png") });
+      await captureEvidence(page, { path: screenshots ? `${screenshots}/tracker-${existing ? "edited" : "new"}-${width}.png` : info.outputPath("tracker.png") });
     }
-    await section(page, "Overview");
-    await dialog.locator("#characterCampaignUse").selectOption("supporting");
+    await section(page, "Identity");
+    await dialog.locator("#worldCharacterStoryStarts").check(); await dialog.locator("#worldCharacterCanStartAs").uncheck();
     await dialog.locator("#cancelCharacter").click();
     await page.locator("#saveWorldDraft").click();
     await expect.poll(() => saved.body).toBeTruthy();
@@ -91,7 +94,7 @@ async function installManualWorld(page: import("@playwright/test").Page, width: 
   await page.locator("#newWorld").click();
   await page.locator("#worldTitle").fill("Mechanics preservation");
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
   return saved;
 }
 
@@ -115,14 +118,14 @@ for (const width of [1440, 390]) test(`legacy AI draft is a secondary creation t
   await page.locator("#newWorld").click();
   await page.locator("#worldTitle").fill("Fixture world");
   await page.locator('[data-world-author-step="character"]').click();
-  await page.locator("#addPlayableCharacter").click();
-  const dialog = page.locator("#characterDialog");
+  await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
+  const dialog = page.locator("#worldCharacterEditor");
   const draftId = await dialog.getAttribute("data-character-draft-id");
   await expect(dialog.locator("#characterGenerator")).toHaveJSProperty("open", false);
   await dialog.locator("#characterGenerator > summary").click();
   await expect(dialog.locator("#characterGeneratorPrompt")).toBeVisible();
   await dialog.locator("#characterGeneratorPrompt").fill("A patient guide with green eyes");
-  if (screenshots) await page.screenshot({ path: `${screenshots}/legacy-ai-character-${width}.png`, fullPage: true });
+  if (screenshots) await captureEvidence(page, { path: `${screenshots}/legacy-ai-character-${width}.png`, fullPage: true });
   await dialog.locator("#generateCharacter").click();
   await expect(dialog.locator("#characterName")).toHaveValue("Mira");
   await expect(dialog.locator("#characterRole")).toHaveValue("Guide");
@@ -135,7 +138,7 @@ for (const width of [1440, 390]) test(`legacy AI draft is a secondary creation t
   expect(await dialog.getAttribute("data-character-draft-id")).toBe(draftId);
   await section(page, "Appearance");
   await expect(dialog.locator("#characterEyes")).toHaveValue("Green");
-  await page.screenshot({ path: `C:/Users/chris/.codex/visualizations/2026/11/14/01a1db9c-7f55-7bb1-86e2-0339be08b829/world-generated-detail-${width}.png` });
+  await captureEvidence(page, { path: `C:/Users/chris/.codex/visualizations/2026/11/14/01a1db9c-7f55-7bb1-86e2-0339be08b829/world-generated-detail-${width}.png` });
   const actionBox = await dialog.locator("#saveCharacter").boundingBox();
   expect(actionBox && actionBox.y + actionBox.height <= 900).toBe(true);
   await dialog.locator("#saveCharacter").dblclick();
@@ -169,7 +172,7 @@ for (const width of [1440, 390]) test(`AI character creation goes from concept t
   await page.evaluate(() => navigator.clipboard.writeText("A patient guide with green eyes"));
   await page.getByRole("button", { name: "Paste character concept", exact: true }).first().click();
   await expect(page.getByRole("button", { name: "Generate character", exact: true })).toBeEnabled();
-  if (screenshots) await page.screenshot({ path: `${screenshots}/character-concept-${width}.png`, fullPage: true });
+  if (screenshots) await captureEvidence(page, { path: `${screenshots}/character-concept-${width}.png`, fullPage: true });
   await page.getByRole("button", { name: "Generate character", exact: true }).click();
   const review = page.locator("[data-character-review]");
   await expect(review).toContainText("Patient");
@@ -184,7 +187,7 @@ for (const width of [1440, 390]) test(`AI character creation goes from concept t
     await expect(exit).toBeInViewport();
     await exit.click({ trial: true });
   }
-  if (screenshots) await page.screenshot({ path: `${screenshots}/character-review-${width}.png`, fullPage: width !== 390 });
+  if (screenshots) await captureEvidence(page, { path: `${screenshots}/character-review-${width}.png`, fullPage: width !== 390 });
   await page.locator('[data-character-edit-stage="mechanics"]').click();
   await page.getByRole("button", { name: "Remove Resolve" }).click();
   await expect(page.locator('[data-mechanics-table="rpgStats"]').getByRole("textbox", { name: "Name for row 1" })).toHaveCount(0);
@@ -196,7 +199,7 @@ for (const width of [1440, 390]) test(`AI character creation goes from concept t
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-for (const width of [1440, 390]) test(`Nexus reviews, stops and retries cast suggestions locally at ${width}px`, async ({ page }) => {
+for (const width of [1440, 390]) test(`Nexus reviews, stops and retries cast suggestions locally at ${width}px`, phoneNightly(width), async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   let hasProvider = false, seedRequests = 0, release!: () => void;
   const expansions: string[] = [], writes: string[] = [];
@@ -235,7 +238,7 @@ for (const width of [1440, 390]) test(`Nexus reviews, stops and retries cast sug
   const visit = async () => {
     await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#world-library`);
     await page.locator("#newWorld").click(); await page.locator("#worldTitle").fill("Unsaved world");
-    await page.locator('[data-world-author-step="character"]').click(); await page.getByRole("button", { name: "Suggest cast" }).click();
+    await page.locator('[data-world-author-step="character"]').click(); await page.locator("#addStartsInStory").click(); await page.getByRole("menuitem", { name: "Suggest cast" }).click();
   };
   await visit();
   const dialog = page.getByRole("dialog", { name: "Suggest cast" });
@@ -258,7 +261,7 @@ for (const width of [1440, 390]) test(`Nexus reviews, stops and retries cast sug
   await page.locator("#characterName").fill("Mira Edited"); await page.getByRole("button", { name: "Apply to suggestion" }).click();
   await expect(rows.first().getByLabel("Name", { exact: true })).toHaveValue("Mira Edited");
   page.once("dialog", confirm => confirm.dismiss()); await page.keyboard.press("Escape"); await expect(dialog).toBeVisible();
-  await page.screenshot({ path: `test-results/review-assets/unified-character-editor-phase-5/suggest-cast-${width}.png` });
+  await captureEvidence(page, { path: `test-results/review-assets/unified-character-editor-phase-5/suggest-cast-${width}.png` });
   await dialog.getByRole("button", { name: "Add selected to draft" }).click(); await expect(dialog).toBeHidden();
   await expect(page.locator("#worldAuthorDialog")).toContainText("Mira Edited");
   expect(expansions).toEqual(["Mira", "Vale Renamed", "Vale Renamed"]); expect(writes).toEqual([]);
@@ -291,10 +294,11 @@ for (const existing of [false, true]) test(`Web-Next Supporting preview preserve
   await page.goto(`${origin}/app/characters/supporting-proof`);
   if (!existing) { await page.getByRole("radio", { name: "Manual" }).check(); await page.getByRole("button", { name: "Continue", exact: true }).click(); }
   else await page.locator('[data-character-stage="identity"]').click();
-  await page.locator("[data-character-use]").selectOption("supporting");
+  await page.getByLabel("Starts in the story").check();
+  await page.getByLabel("Can start as").uncheck();
   if (!existing && screenshots) {
-    await page.locator("[data-character-use]").evaluate(element => element.scrollIntoView({ block: "center" }));
-    await page.screenshot({ path: `${screenshots}/web-next-supporting-generation-390.png` });
+    await page.locator("[data-character-placement]").evaluate(element => element.scrollIntoView({ block: "center" }));
+    await captureEvidence(page, { path: `${screenshots}/web-next-supporting-generation-390.png` });
   }
   await page.locator('[data-character-stage="method"]').click();
   await page.locator('[name="characterMethod"][value="ai"]').check();
@@ -324,8 +328,8 @@ for (const existing of [false, true]) test(`Nexus Supporting generation preserve
   });
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/index.html#world-library`);
   await page.locator("#newWorld").click(); await page.locator("#worldTitle").fill("Supporting test");
-  await page.locator('[data-world-author-step="character"]').click(); await page.locator("#addPlayableCharacter").click();
-  const dialog = page.locator("#characterDialog");
+  await page.locator('[data-world-author-step="character"]').click(); await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
+  const dialog = page.locator("#worldCharacterEditor");
   if (existing) {
     await dialog.locator("#characterGenerator > summary").click();
     await dialog.locator("#characterGeneratorPrompt").fill("Initial guide");
@@ -334,7 +338,7 @@ for (const existing of [false, true]) test(`Nexus Supporting generation preserve
     await dialog.locator("#saveCharacter").click();
     await page.getByRole("button", { name: "Edit Mira" }).click();
   }
-  await dialog.locator("#characterCampaignUse").selectOption("supporting");
+  await dialog.locator("#worldCharacterStoryStarts").check(); await dialog.locator("#worldCharacterCanStartAs").uncheck();
   await dialog.locator("#characterGenerator").evaluate((node: HTMLDetailsElement) => { node.open = true; });
   await dialog.locator("#characterGeneratorPrompt").fill("A new guide");
   if (existing) page.once("dialog", confirm => confirm.accept());

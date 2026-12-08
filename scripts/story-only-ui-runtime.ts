@@ -44,7 +44,7 @@ try {
     if (!isRunning()) return;
     await mkdir(resolve(root, "tmp/story-only-test"), { recursive: true });
     if (!isRunning()) return;
-    await writeFile(statePath, `${JSON.stringify({ baseUrl: fixture.baseUrl, campaignId: fixture.campaignId, emptyStoryCampaignId: fixture.emptyStoryCampaignId, emptyStoryCampaignMobileId: fixture.emptyStoryCampaignMobileId, emptyNewUiStoryCampaignId: fixture.emptyNewUiStoryCampaignId, emptyNewUiStoryCampaignMobileId: fixture.emptyNewUiStoryCampaignMobileId, actionOnlyCampaignId: fixture.actionOnlyCampaignId, databaseName: fixture.databaseName, renderer: fixture.renderer })}\n`, "utf8");
+    await writeFile(statePath, `${JSON.stringify({ baseUrl: fixture.baseUrl, campaignId: fixture.campaignId, emptyStoryCampaignId: fixture.emptyStoryCampaignId, emptyStoryCampaignMobileId: fixture.emptyStoryCampaignMobileId, emptyNewUiStoryCampaignId: fixture.emptyNewUiStoryCampaignId, emptyNewUiStoryCampaignMobileId: fixture.emptyNewUiStoryCampaignMobileId, actionOnlyCampaignId: fixture.actionOnlyCampaignId, storytellerCampaignId: fixture.storytellerCampaignId, databaseName: fixture.databaseName, renderer: fixture.renderer })}\n`, "utf8");
     if (!isRunning()) { await rm(statePath, { force: true }); return; }
     process.stdout.write(`${JSON.stringify(summary)}\n`);
     keepAlive = setInterval(() => undefined, 60_000);

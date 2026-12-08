@@ -46,6 +46,13 @@ export function projectCastFictionText(value: unknown, maximum = 600): string {
   try { return validateCastFiction(safe); } catch { return ""; }
 }
 
+/** A player-written name as cast fiction: mechanics notation is cut out so the rest of the name still works. Empty when nothing usable is left. */
+export function projectCastName(value: string, maximum = 200): string {
+  const name = value.replace(/<(think|analysis|scratchpad)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/giu, " ")
+    .replace(/\b\d+d\d+\b|\bDC\s*\d+\b/giu, " ").replace(/[([{]\s*[)\]}]/gu, " ").replace(/\s+/gu, " ").trim();
+  return projectCastFictionText(name, maximum);
+}
+
 function fictionStrings(value: unknown): string[] {
   return Array.isArray(value) ? value.map(fictionText).filter(Boolean) : [];
 }

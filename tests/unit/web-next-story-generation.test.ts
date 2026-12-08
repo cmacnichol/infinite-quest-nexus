@@ -202,6 +202,27 @@ describe("StoryGenerationController", () => {
     });
   });
 
+  it("sends the point-of-view character with a new turn and never with a replacement", async () => {
+    const submitted: GenerationSubmissionInput[] = [];
+    const replacementTurnId = "33333333-3333-4333-8333-333333333333", pointOfViewCharacterId = "44444444-4444-4444-8444-444444444444";
+    const controller = () => createStoryGenerationController({
+      workflow: {
+        submit: vi.fn(async (_campaignId, input) => { submitted.push(input); return input.operationKind === "append" ? run() : { ...run(), operationKind: "replace_latest" as const, replacementTurnId }; }),
+        resume: vi.fn()
+      },
+      campaignStore: { attachGeneration: vi.fn(() => ({ campaignId, jobId, apply: vi.fn(), retryResult: vi.fn() })) } as never,
+      idFactory: { create: () => "point-of-view-key" },
+      currentCampaign: () => ({ id: campaignId, activeTurnNumber: 4 })
+    });
+    const submission = { action: "Look outside.", requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "explicit", pointOfViewCharacterId } as const;
+
+    await controller().submitAppend(submission);
+    await controller().submitReplacement(replacementTurnId, submission);
+
+    expect(submitted[0]!.request).toMatchObject({ pointOfViewCharacterId });
+    expect(submitted[1]!.request).not.toHaveProperty("pointOfViewCharacterId");
+  });
+
   it("keeps streamed narration non-authoritative until the completed result reaches the store", async () => {
     const events: GenerationEvent[] = [
       { type: "narration", text: "The observatory opened." },

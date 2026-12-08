@@ -1216,7 +1216,7 @@ integration("PostgreSQL generation command repository", () => {
     const queued = await commands.enqueueAppend({ ownerUserId, campaignId: imported.campaignId }, scene);
     const stored = await commands.getJob({ ownerUserId, jobId: queued.id });
     expect(stored.generationPolicy).toMatchObject({
-      version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v1",
+      version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2",
       prompts: { systemSupplementHash: expect.stringMatching(/^[a-f0-9]{64}$/) }
     });
     expect(stored.requestedInputMode).toBe("scene");
@@ -1231,6 +1231,19 @@ integration("PostgreSQL generation command repository", () => {
     }))).rejects.toMatchObject({ details: { reason: "turn_input_classification_removed" } });
   });
 
+  it("enqueues Story Direction jobs under story-only-v2", async () => {
+    const imported = await campaign();
+    await pool.query("UPDATE campaigns SET turn_control_style = 'flexible_scene' WHERE id = $1 AND owner_user_id = $2", [imported.campaignId, ownerUserId]);
+    const queued = await repository().enqueueAppend({ ownerUserId, campaignId: imported.campaignId }, generationRequestSchema.parse({
+      action: "The lamp gutters.", providerProfileId, idempotencyKey: crypto.randomUUID(),
+      requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "explicit",
+      context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
+    }));
+    const stored = (await pool.query("SELECT generation_policy FROM generation_jobs WHERE id = $1", [queued.id])).rows[0]!;
+    expect(stored.generation_policy.protocolVersion).toBe("story-only-v2");
+    expect(stored.generation_policy.prompts.systemSupplement).toContain("Game trackers are inactive for this turn.");
+  });
+
   it.each(["scene", "action"] as const)("persists a fresh Story Direction replacement policy for %s input", async (inputMode) => {
     const imported = await campaign();
     await pool.query("UPDATE campaigns SET turn_control_style = 'flexible_scene' WHERE id = $1", [imported.campaignId]);
@@ -1238,7 +1251,7 @@ integration("PostgreSQL generation command repository", () => {
       ...replacementRequest("Replace the observatory scene."), requestedInputMode: inputMode, resolvedInputMode: inputMode, inputModeSource: "explicit"
     }));
     const stored = (await pool.query("SELECT generation_policy, prompt_protocol_version, requested_input_mode, resolved_input_mode, input_mode_source FROM generation_jobs WHERE id = $1", [replacement.id])).rows[0]!;
-    expect(stored).toMatchObject({ generation_policy: { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v1", prompts: { systemSupplementHash: expect.stringMatching(/^[a-f0-9]{64}$/), choiceRepairSystemHash: expect.stringMatching(/^[a-f0-9]{64}$/) } }, requested_input_mode: "scene", resolved_input_mode: "scene", input_mode_source: "explicit" });
+    expect(stored).toMatchObject({ generation_policy: { version: 1, playMode: "story_only", turnControlStyle: "flexible_scene", protocolVersion: "story-only-v2", prompts: { systemSupplementHash: expect.stringMatching(/^[a-f0-9]{64}$/), choiceRepairSystemHash: expect.stringMatching(/^[a-f0-9]{64}$/) } }, requested_input_mode: "scene", resolved_input_mode: "scene", input_mode_source: "explicit" });
     await pool.query("UPDATE campaigns SET turn_control_style = 'flexible_action' WHERE id = $1", [imported.campaignId]);
     await expect(pool.query("SELECT generation_policy, prompt_protocol_version FROM generation_jobs WHERE id = $1", [replacement.id])).resolves.toMatchObject({ rows: [{ generation_policy: stored.generation_policy, prompt_protocol_version: stored.prompt_protocol_version }] });
   });

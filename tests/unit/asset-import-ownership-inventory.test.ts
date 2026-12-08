@@ -24,7 +24,7 @@ const removedAuthorityFiles = [
   "services/api/src/service-helpers.ts",
 ] as const;
 
-describe("Task 14e asset/import ownership inventory", () => {
+describe("asset/import ownership inventory", () => {
   it("freezes every current production caller and its 14e disposition", () => {
     expect(productionCallerDisposition).toHaveLength(8);
     for (const [path, disposition] of productionCallerDisposition) {

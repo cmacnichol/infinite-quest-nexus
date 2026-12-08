@@ -13,6 +13,7 @@ import { CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, HISTORY_STORY_MEMORY_CONTEXT
 import { CONTINUITY_REVIEW_PROMPT_CATALOG, PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
 import { sha256 } from "../../packages/domain/src/index.js";
 import { buildStoryMemoryUserPrompt, estimatedInputSafetyAllowanceTokens, estimateStoryTokens } from "../../packages/story-engine/src/index.js";
+import { fullScope } from "../helpers/test-scope.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe.sequential : describe.skip;
 
@@ -394,7 +395,7 @@ integration("history coverage intent authority", () => {
     // These are the only supported envelopes able to carry all 512 protected
     // facts. The 1m row must exercise candidate trimming; the 4m row must
     // retain the complete actual retrieved source set.
-    const budgets = [1_000_000, 4_000_000] as const;
+    const budgets = fullScope ? [1_000_000, 4_000_000] : [1_000_000];
     const metrics: unknown[] = [];
     let retrievalQueries = 0;
     let retrievalRows = 0;
@@ -480,7 +481,7 @@ integration("history coverage intent authority", () => {
     expect(authority.authority.protectedFacts).toHaveLength(512);
     expect(authority.authority.storyLedger?.entries).toHaveLength(512);
     expect(authorityLockMs).toBeLessThan(15_000);
-    expect(metrics).toHaveLength(2);
+    expect(metrics).toHaveLength(budgets.length);
     process.stderr.write(`${JSON.stringify({ historyCoverageLeaseSerializerMetrics: metrics })}\n`);
   }, 60_000);
 

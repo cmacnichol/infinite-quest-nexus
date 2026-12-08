@@ -7,6 +7,7 @@ import {
   generationResultSchema,
   readerSceneWindowResponseSchema
 } from "../../packages/contracts/src/index.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const alternateTurnId = "99999999-9999-4999-8999-999999999999";
@@ -430,7 +431,7 @@ test("restores an accepted turn outside the recent window once and explains a re
   expect(firstLookupCount).toBe(1);
   expect(instrumentation.requests.filter((request) => request.path.includes("/turns?before=")).map((request) => request.path)).toEqual([]);
   await mkdir(screenshotDirectory, { recursive: true });
-  await page.screenshot({ path: `${screenshotDirectory}/reader-resumed-turn-12-390x844.png`, fullPage: true });
+  await captureEvidence(page, { path: `${screenshotDirectory}/reader-resumed-turn-12-390x844.png`, fullPage: true });
 
   const desktopPage = await page.context().newPage();
   await desktopPage.setViewportSize({ width: 1280, height: 800 });
@@ -469,7 +470,7 @@ test("restores an accepted turn outside the recent window once and explains a re
     return available > 0 ? (window.scrollY + inset - (rect.top + window.scrollY)) / available : 0;
   });
   expect(resizedReloadRatio).toBeCloseTo(0.5, 1);
-  await desktopPage.screenshot({ path: `${screenshotDirectory}/reader-resumed-turn-12-1280x800.png`, fullPage: true });
+  await captureEvidence(desktopPage, { path: `${screenshotDirectory}/reader-resumed-turn-12-1280x800.png`, fullPage: true });
   expect(desktopLookupCount()).toBe(1);
 
   replaceTurn = true;
@@ -664,7 +665,7 @@ test("a native scrollbar drag cancels a pending exact-turn restore", async () =>
     expect(before.scrollHeight).toBeGreaterThan(before.clientHeight);
     expect(before.clientWidth).toBeLessThan(before.innerWidth);
     await mkdir(screenshotDirectory, { recursive: true });
-    await page.screenshot({ path: `${screenshotDirectory}/native-scrollbar-before.png`, fullPage: false });
+    await captureEvidence(page, { path: `${screenshotDirectory}/native-scrollbar-before.png`, fullPage: false });
     const thumbHeight = Math.max(18, before.clientHeight * before.clientHeight / before.scrollHeight);
     const thumbTop = before.scrollY / (before.scrollHeight - before.clientHeight) * (before.clientHeight - thumbHeight);
     const startY = thumbTop + thumbHeight / 2;
@@ -680,7 +681,7 @@ test("a native scrollbar drag cancels a pending exact-turn restore", async () =>
       turn: document.getElementById("readerTurnCount")?.textContent,
       events: (window as Window & { __nativeScrollbarEvents?: Array<{ type: string; x: number; y: number; target: string; trusted: boolean }> }).__nativeScrollbarEvents
     }));
-    await page.screenshot({ path: `${screenshotDirectory}/native-scrollbar-after-drag.png`, fullPage: false });
+    await captureEvidence(page, { path: `${screenshotDirectory}/native-scrollbar-after-drag.png`, fullPage: false });
     releaseLookup();
     await lookupFulfilled;
     await page.evaluate(async () => { for (let frame = 0; frame < 8; frame++) await new Promise(requestAnimationFrame); });
@@ -689,7 +690,7 @@ test("a native scrollbar drag cancels a pending exact-turn restore", async () =>
       turn: document.getElementById("readerTurnCount")?.textContent,
       notice: document.getElementById("readerPositionNotice")?.textContent
     }));
-    await page.screenshot({ path: `${screenshotDirectory}/native-scrollbar-after-lookup.png`, fullPage: false });
+    await captureEvidence(page, { path: `${screenshotDirectory}/native-scrollbar-after-lookup.png`, fullPage: false });
     await writeFile(`${screenshotDirectory}/native-scrollbar-result.json`, JSON.stringify({
       launch: { headless: true, ignoreDefaultArgs: ["--hide-scrollbars"] }, before, drag: { x, startY, targetY, thumbHeight, thumbTop }, afterDrag, afterLookup,
       pageErrors, canonicalWrites: instrumentation.writes

@@ -144,8 +144,11 @@ describe("worker generation application adapter", () => {
     }));
     expect(log.error).toHaveBeenCalledWith(expect.objectContaining({
       event: "worker_generation_error",
-      message: "synthetic execution failure"
+      generationJobId: "job-failed",
+      jobAttempt: 1,
+      errorCode: "generation_execution_error"
     }));
+    expect(JSON.stringify(log.error.mock.calls)).not.toContain("synthetic execution failure");
 
     secondExecution.resolve(true);
     await running;

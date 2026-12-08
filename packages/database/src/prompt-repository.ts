@@ -21,7 +21,7 @@ import {
   CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
   STORY_OUTPUT_ENCODING_CONTRACT_V3,
   STORY_PROMPT_SCHEMA_VERSION,
-  castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity, castV3StoryMemoryPromptCompatibilityIdentity, CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
+  castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity, castV3StoryMemoryPromptCompatibilityIdentity, pointOfViewStoryMemoryPromptCompatibilityIdentity, type CastStoryMemoryProtocolVersion, CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
   storyPromptCompatibilityIdentity,
   storyPromptProtocolIdentity
 } from "../../contracts/src/story-prompt.js";
@@ -39,8 +39,11 @@ import {
   buildSceneCoveragePrompt,
   buildStoryUserPrompt,
   composeEffectiveStorySystemPrompt,
-  storyOnlyPromptSnapshot
+  currentStoryOnlyGenerationPolicy,
+  POINT_OF_VIEW_SITUATION_INSTRUCTION
 } from "../../story-engine/src/index.js";
+import { readPointOfViewSituationWithClient } from "./campaign-cast-repository.js";
+import { resolvePointOfViewDefault } from "./point-of-view-repository.js";
 import type { DatabaseClient } from "./pool.js";
 
 const CATALOG_VERSION = "prompt-library-v1";
@@ -178,11 +181,11 @@ export async function resolveStoryMemoryPromptSnapshot(
   scope: PromptScope,
   continuityReviewMode: "off" | "observe" | "enforce" = "off",
   castContext = false,
-  castProtocol: "v1" | "v2" | "v3" = "v2"
+  castProtocol: CastStoryMemoryProtocolVersion = "v2"
 ): Promise<PromptSnapshotV2> {
   const templates = await resolveSnapshot(database, scope, true, "story_memory");
   const storyMemoryCompatibility = {
-    protocolIdentity: castContext ? (castProtocol === "v1" ? castStoryMemoryPromptCompatibilityIdentity() : castProtocol === "v3" ? castV3StoryMemoryPromptCompatibilityIdentity() : castV2StoryMemoryPromptCompatibilityIdentity()) : storyMemoryPromptCompatibilityRequirement("story_system")!.protocolIdentity,
+    protocolIdentity: castContext ? (castProtocol === "v1" ? castStoryMemoryPromptCompatibilityIdentity() : castProtocol === "v4" ? pointOfViewStoryMemoryPromptCompatibilityIdentity() : castProtocol === "v3" ? castV3StoryMemoryPromptCompatibilityIdentity() : castV2StoryMemoryPromptCompatibilityIdentity()) : storyMemoryPromptCompatibilityRequirement("story_system")!.protocolIdentity,
     templateHashes: {
       story_system: templates.story_system.hash,
       event_extension: templates.event_extension.hash
@@ -256,6 +259,42 @@ function establishedPromptPreview(key: PromptTemplateKey, content: string) {
 type PromptPreviewOptions = Readonly<{ castContextEnabled?: boolean; castEditingEnabled?: boolean }>;
 
 /**
+ * The Point-of-View situation a new job for this campaign would send, as of its next base turn.
+ * It uses the same gate as the enqueue marker: cast editing on and a Starting Character cast row.
+ */
+async function pointOfViewPreviewSection(
+  database: DatabaseClient,
+  ownerUserId: string,
+  campaignId: string,
+  options: PromptPreviewOptions
+): Promise<PromptPreviewView["sections"][number] | null> {
+  if (options.castEditingEnabled !== true) return null;
+  const gate = await database.query<{ active_turn_number: number; timeline_revision: number; story_only: boolean }>(
+    `SELECT c.active_turn_number, COALESCE(c.turn_control_style='flexible_scene', false) AS story_only, COALESCE(s.timeline_revision, 0) AS timeline_revision
+       FROM campaign_cast_characters p
+       JOIN campaigns c ON c.id = p.campaign_id AND c.owner_user_id = p.owner_user_id
+       LEFT JOIN campaign_cast_state s ON s.campaign_id = c.id AND s.owner_user_id = c.owner_user_id
+      WHERE p.campaign_id=$1 AND p.owner_user_id=$2 AND p.origin->>'kind' = 'protagonist'
+      LIMIT 1`,
+    [campaignId, ownerUserId]
+  );
+  const row = gate.rows[0];
+  if (!row) return null;
+  // The character a submission without a choice would use next.
+  const { characterId } = await resolvePointOfViewDefault(database, { ownerUserId, campaignId }, { throughTurn: row.active_turn_number, contextAvailable: row.story_only });
+  const situation = await readPointOfViewSituationWithClient(database, { ownerUserId, campaignId }, {
+    characterId,
+    boundary: { turnNumber: row.active_turn_number, timelineRevision: row.timeline_revision }
+  });
+  if (!situation) return null;
+  return {
+    label: "Point-of-View situation",
+    role: "input",
+    content: `${JSON.stringify({ pointOfViewSituation: situation }, null, 2)}\n\n${POINT_OF_VIEW_SITUATION_INSTRUCTION}`
+  };
+}
+
+/**
  * Adds the effective (post-composition) writer system prompt to a story_system
  * preview for a specific campaign, a note naming the Story Memory protocol
  * source for an enrolled campaign, and a note when the campaign's text profile
@@ -300,7 +339,7 @@ async function withEffectiveStorySystemPreview(
   const usesPreset = selection.success && selection.data.kind === "openrouter_preset";
 
   const storyOnlyPolicy = campaign.turn_control_style === "flexible_scene"
-    ? { version: 1 as const, playMode: "story_only" as const, turnControlStyle: "flexible_scene" as const, protocolVersion: "story-only-v1" as const, prompts: storyOnlyPromptSnapshot() }
+    ? currentStoryOnlyGenerationPolicy()
     : null;
   const storyPromptContractProtocol = !enrolled && content !== PROMPT_TEMPLATE_CATALOG.story_system.defaultContent
     ? storyPromptCompatibilityIdentity()
@@ -335,6 +374,8 @@ async function withEffectiveStorySystemPreview(
       content: "Output encoding is selected when the turn is queued using the direct model's verified capabilities. This preview omits that contract; story-native-v3 adds paragraph-array and typographic-quotation rules."
     }])
   ];
+  const pointOfView = await pointOfViewPreviewSection(database, ownerUserId, campaignId, options);
+  if (pointOfView) sections.push(pointOfView);
   return {
     ...base,
     sections,

@@ -20,6 +20,8 @@ import {
 import { normalizeTextSelection, selectionCompatibilityId } from "../../../packages/contracts/src/provider-selection.js";
 import type { ProviderRequest, ProviderResult } from "../../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
+import { getProviderOutputSchemaV2, selectProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
+import type { ResponseFormatEligibilityV2Input } from "../../../packages/application/src/providers/response-format.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../../packages/contracts/src/provider-capability-identity.js";
 import type { ModelParameterAdvertisement, ResponseSchemaOperation } from "../../../packages/contracts/src/text-response-format.js";
 import { projectSafePresetDetail, projectSafePresetPage } from "../../../packages/contracts/src/provider-presets.js";
@@ -55,7 +57,11 @@ type ProviderApiComposition = Readonly<{
   responseFormatCapabilities?: Readonly<{
     registryDigest: string;
     now?: () => string;
-    eligibility(input: Readonly<{ advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible"; endpointIdentity: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1"; operation: ResponseSchemaOperation; schemaHash: string; streaming: boolean; now: string; nativeOpenTrackerObjects: boolean }>): Readonly<{ status: string; reason: string; verification: Readonly<{ verifiedAt: string; expiresAt: string }> | null }>;
+    nativeTextExecutionPlanAdmission?: boolean;
+    eligibilityV2?(input: Omit<ResponseFormatEligibilityV2Input, "verifications">): Readonly<{
+      status: string; reason: string; verification: Readonly<{ verifiedAt: string; expiresAt: string }> | null
+    }>;
+    eligibility(input: Readonly<{ advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible" | "lmstudio"; endpointIdentity: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1"; operation: ResponseSchemaOperation; schemaHash: string; streaming: boolean; now: string; nativeOpenTrackerObjects: boolean }>): Readonly<{ status: string; reason: string; verification: Readonly<{ verifiedAt: string; expiresAt: string }> | null }>;
   }>;
   transaction<T>(work: (binding: Readonly<{
     application: ProviderApplication;
@@ -65,11 +71,26 @@ type ProviderApiComposition = Readonly<{
 
 function responseFormatCapability(profile: ProviderProfileView, model: string, advertisement: ModelParameterAdvertisement | null | undefined, capabilities: ProviderApiComposition["responseFormatCapabilities"]) {
   if (profile.providerRole !== "text" || !capabilities) return undefined;
-  const supportedProvider = profile.providerType === "openrouter" || profile.providerType === "openai_compatible";
+  const supportedProvider = profile.providerType === "openrouter" || profile.providerType === "openai_compatible" || profile.providerType === "lmstudio";
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
+  const useLmStudioV2 = profile.providerType === "lmstudio" && capabilities.nativeTextExecutionPlanAdmission
+    && (profile.configuration.textResponseFormatPolicy === "required" || profile.configuration.textResponseFormatPolicy === undefined);
   const operations = ([
     ["story", true], ["story", false], ["choices", false], ["continuity_review", false]
   ] as const).map(([operation, streaming]) => {
+    const eligibilityV2 = capabilities.eligibilityV2;
+    if (useLmStudioV2 && eligibilityV2) {
+      const eligible = (schemaHash: string) => eligibilityV2({
+        advertisement: advertisement ?? null, providerType: "lmstudio", endpointIdentity, model,
+        routeConfigHash: capabilityRouteConfigHash(profile.configuration), adapterProtocol: "text-schema-adapter-v2",
+        operation, schemaHash, streaming, now: capabilities.now?.() ?? new Date().toISOString()
+      });
+      const schema = selectProviderOutputSchemaV2(operation, candidate => eligible(candidate.schemaHash).status === "verified")
+        ?? getProviderOutputSchemaV2(operation);
+      const result = eligible(schema.schemaHash);
+      return { operation, streaming, status: result.status, reason: result.reason, schemaVersion: schema.version,
+        schemaHash: schema.schemaHash, verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };
+    }
     const schema = getProviderOutputSchema(operation);
     const result = supportedProvider ? capabilities.eligibility({ advertisement: advertisement ?? null, providerType: profile.providerType, endpointIdentity, model, routeConfigHash: capabilityRouteConfigHash(profile.configuration), adapterProtocol: "text-schema-adapter-v1", operation, schemaHash: schema.schemaHash, streaming, now: capabilities.now?.() ?? new Date().toISOString(), nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects }) : { status: "unknown", reason: "discovery_unavailable", verification: null };
     return { operation, streaming, status: result.status, reason: result.reason, schemaVersion: schema.version, schemaHash: schema.schemaHash, verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };

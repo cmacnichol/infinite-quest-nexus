@@ -1,3 +1,4 @@
+import { PLAY_MODE_DEFAULT_FIELD_LABEL, playModeOptions } from "@infinite-quest/client-core";
 import { mountReaderPreferenceFields } from "../../../shared-ui/profile/profile-controls.js";
 import {
   userProfileUpdateSchema,
@@ -61,16 +62,12 @@ export function mountProfileEditor(document: Document, port: ProfilePort): Profi
   appliesOnNextLoad.textContent = "Applies when Story next loads.";
 
   const turnStyle = document.createElement("wa-select") as ValueControl;
-  turnStyle.setAttribute("label", "Default turn controls");
+  turnStyle.setAttribute("label", PLAY_MODE_DEFAULT_FIELD_LABEL);
   turnStyle.dataset.profile = "turn-control-style";
-  for (const [value, label] of [
-    ["action_only", "Actions only"],
-    ["flexible_action", "Action"],
-    ["flexible_scene", "Story Direction"]
-  ] as const) {
+  for (const mode of playModeOptions({ current: null, activeTurnNumber: 0, includeActionOnly: true })) {
     const option = document.createElement("wa-option");
-    option.setAttribute("value", value);
-    option.textContent = label;
+    option.setAttribute("value", mode.value);
+    option.textContent = mode.label;
     turnStyle.append(option);
   }
   const reader = mountReaderPreferenceFields(document);

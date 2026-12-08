@@ -1,0 +1,44 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    uses: ./.github/workflows/test-suite.yml
+    with:
+      scope: full
+
+  report-failure:
+    needs: tests
+    if: ${{ !cancelled() && needs.tests.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the nightly failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          message="The nightly tests failed for ${GITHUB_SHA::12}: $RUN_URL"
+          gh label create nightly-failure --color B60205 --description "The nightly test run failed" --force
+          issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --body "$message"
+          else
+            gh issue create --title "Nightly tests are failing" --label nightly-failure --body "$message
+
+          Close this issue when a nightly run passes."
+          fi

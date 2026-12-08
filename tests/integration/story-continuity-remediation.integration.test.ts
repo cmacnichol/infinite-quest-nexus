@@ -242,7 +242,8 @@ integration("prompt-memory remediation composed workflow", () => {
     expect(JSON.parse(persistedResult.requestBody!)).toEqual(writerRequest);
     expect(persistedResult.chronicleRetrieval).toMatchObject({ effectiveMode: "lexical_only", fallbackCode: "semantic_retrieval_unavailable" });
     expect(persistedResult.contextDiagnostics?.layers?.history?.version).toBe("history-coverage-diagnostics-v1");
-    expect(persistedResult.contextDiagnostics?.layers?.history?.candidates).toMatchObject({ selectedCount: 1, fallbackReason: "semantic_retrieval_unavailable" });
+    // The fact, the turn that recorded it, and the summary all share words with the direction.
+    expect(persistedResult.contextDiagnostics?.layers?.history?.candidates).toMatchObject({ selectedCount: 3, fallbackReason: "semantic_retrieval_unavailable" });
     expect(persistedEvidence.rows[0]?.manifest.entries?.some((entry) => entry.canonicalFactId === oldFactId
       && entry.source?.kind === "canonical_fact")).toBe(true);
     expect(factPaths).toHaveLength(1);

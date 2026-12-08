@@ -2,6 +2,7 @@ import { chromium, expect, test } from "@playwright/test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { evidenceEnabled } from "./helpers/evidence.js";
 
 test("actual Nexus world editor supports native Chromium 200 percent tab zoom", async ({}, info) => {
   const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
@@ -25,7 +26,7 @@ test("actual Nexus world editor supports native Chromium 200 percent tab zoom", 
     await page.locator("#newWorld").click();
     await page.locator("#worldTitle").fill("Native zoom destination");
     await page.locator('[data-world-author-step="character"]').click();
-    await page.locator("#addPlayableCharacter").click();
+    await page.locator("#addCanStartAs").click(); await page.locator("#addCanStartAsBlank").click();
     await page.locator("#characterName").fill("Zoom traveler");
     await page.locator("#characterRole").fill("Guide at native zoom");
     await page.getByRole("button", { name: "Continue in detailed editor" }).click();
@@ -46,7 +47,7 @@ test("actual Nexus world editor supports native Chromium 200 percent tab zoom", 
     await page.getByLabel("Section", { exact: true }).selectOption("identity");
     const aliases = page.locator('[data-character-profile-path="identity.aliases"]');
     await aliases.fill("Retained zoom alias");
-    await expect(page.getByLabel("Section", { exact: true }).locator("option:checked")).toHaveText("Identity · 1 detail");
+    await expect(page.getByLabel("Section", { exact: true }).locator("option:checked")).toHaveText("Identity · 3 details");
     await aliases.focus();
     await expect(aliases).toBeFocused();
     await expect(aliases).toBeInViewport();
@@ -81,6 +82,7 @@ test("actual Nexus world editor supports native Chromium 200 percent tab zoom", 
     const screenshotRoot = process.env.CAST_SCREENSHOT_ROOT ?? info.outputDir;
     await mkdir(screenshotRoot, { recursive: true });
     const capture = async (name: string) => {
+      if (!evidenceEnabled) return;
       const cdp = await context.newCDPSession(page);
       try {
         const screenshot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
@@ -95,7 +97,7 @@ test("actual Nexus world editor supports native Chromium 200 percent tab zoom", 
     await page.getByRole("button", { name: "Return to editing" }).click();
     await expect(aliases).toHaveValue("Retained zoom alias");
     await page.locator("#saveCharacter").click();
-    await expect(page.locator("#characterDialog")).toBeHidden();
+    await expect(page.locator("#worldCharacterEditor")).toBeHidden();
     await expect(page.getByRole("button", { name: "Edit Zoom traveler", exact: true })).toBeVisible();
     await capture("nexus-native-zoom-200-applied.png");
   } finally {

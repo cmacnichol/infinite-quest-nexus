@@ -1,10 +1,16 @@
-import { providerFailureEvidenceSchema, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { openRouterErrorTypeSchema, providerFailureEvidenceSchema, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 
 const codes = new Set(["rate_limit_exceeded", "provider_overloaded", "provider_unavailable", "in_flight_budget_exhausted", "weight_exceeds_budget", "insufficient_credits", "invalid_api_key", "permission_denied"]);
 const sources = new Set(["openrouter_platform", "upstream_provider", "upstream_provider_shared_pool", "openrouter_in_flight_budget", "openrouter_key_limit", "openrouter_credits"]);
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
+
+export function captureOpenRouterErrorType(frame: unknown): OpenRouterErrorType | null {
+  const metadata = record(record(record(frame).error).metadata);
+  return openRouterErrorTypeSchema.safeParse(metadata.error_type).data ?? null;
+}
+
 function status(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
 }

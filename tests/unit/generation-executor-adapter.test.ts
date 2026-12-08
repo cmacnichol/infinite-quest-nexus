@@ -19,7 +19,7 @@ import { canonicalEvidenceJson, readStoryEvidenceFromSource } from "../../packag
 import { ContextBudgetError } from "../../packages/story-engine/src/context-budget.js";
 import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine/src/provider-request.js";
 import { continuityReviewCheckpointSchema, reviewBindingHash } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
-import { generationExecutionProtocolIdentity, PreparedResponseContractError, serializeProviderRequest, storyOnlyPromptSnapshot } from "../../packages/story-engine/src/index.js";
+import { currentStoryOnlyGenerationPolicy, generationExecutionProtocolIdentity, PreparedResponseContractError, serializeProviderRequest, storyOnlyPromptSnapshot } from "../../packages/story-engine/src/index.js";
 import {
   createGenerationExecutor,
   castAdmissionFailureReason,
@@ -769,15 +769,19 @@ describe("generation executor adapter", () => {
     expect(completed).not.toHaveBeenCalled();
   });
 
-  it("does not replace completed response provenance when a post-success cost write fails", async () => {
+  it.each(["provider_response_contract", "provider_accounting"] as const)("correlates a %s failure after the provider returns", async (phase) => {
+    const info = vi.spyOn(logger, "info").mockImplementation(() => undefined);
     const warnings = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
     const { job, provider, dependencies, completed } = contractDispatchFixture();
     provider.execute = vi.fn(async (request: any) => {
       const preparedRequest = serializeProviderRequest({ ...provider, baseUrl: "" }, request);
       return { content: "{}", responseId: "result", finishReason: "stop", outputLimited: false, modelInstanceId: "test", usage: {}, reportedCost: null, rawMetadata: {}, returnedModel: "returned", returnedProviderRoute: "route", preparedRequest };
     });
-    dependencies.collaborators.recordProfileCost.mockRejectedValueOnce(new Error("cost write failed"));
-    await expect(callCampaignTextProvider(dependencies, provider as never, job, "story_generation", { systemPrompt: "rules", input: "action" })).rejects.toThrow("cost write failed");
+    const injectedError = Object.assign(new Error("PRIVATE_WRITE_CANARY"), { code: "40001" });
+    if (phase === "provider_accounting") dependencies.collaborators.recordProfileCost.mockRejectedValueOnce(injectedError);
+    else completed.mockRejectedValueOnce(injectedError);
+    await expect(callCampaignTextProvider(dependencies, provider as never, job, "story_generation", { systemPrompt: "rules", input: "action" })).rejects.toBe(injectedError);
     expect(completed).toHaveBeenCalledTimes(1);
     expect(completed).toHaveBeenCalledWith(expect.any(Object), expect.any(String), {
       returnedModel: "returned",
@@ -785,13 +789,32 @@ describe("generation executor adapter", () => {
       diagnosticCode: null,
       resultHash: null
     });
-    expect(warnings.mock.calls.map(([event]) => event)).toContainEqual(expect.objectContaining({
-      event: "turn_generation_accounting_failed"
-    }));
+    if (phase === "provider_accounting") {
+      expect(warnings).toHaveBeenCalledWith(expect.objectContaining({ event: "turn_generation_accounting_failed" }));
+    } else expect(dependencies.collaborators.recordProfileCost).not.toHaveBeenCalled();
     expect(warnings.mock.calls.map(([event]) => event)).not.toContainEqual(expect.objectContaining({
       event: "turn_generation_provider_failed"
     }));
+    const receipts = info.mock.calls.filter(([event]) => (event as { event?: string }).event === "turn_generation_provider_result_received");
+    expect(receipts).toEqual([[expect.objectContaining({
+      event: "turn_generation_provider_result_received",
+      generationJobId: job.id,
+      campaignId: job.campaign_id,
+      jobAttempt: job.attempts,
+      storyOperation: "story_generation",
+      invocationId: "b".repeat(64),
+      providerResponseId: "result"
+    })]]);
+    const receipt = info.mock.calls.findIndex(([event]) => (event as { event?: string }).event === "turn_generation_provider_result_received");
+    expect(info.mock.invocationCallOrder[receipt]).toBeLessThan(completed.mock.invocationCallOrder[0]!);
+    expect(errors).toHaveBeenCalledWith(expect.objectContaining({
+      event: "turn_generation_post_response_failed", phase, errorCode: "40001", storyOperation: "story_generation",
+      generationJobId: job.id, jobAttempt: job.attempts, invocationId: "b".repeat(64), providerResponseId: "result"
+    }));
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("PRIVATE_WRITE_CANARY");
+    info.mockRestore();
     warnings.mockRestore();
+    errors.mockRestore();
   });
 
   it("labels historical v1 post-response cost failure as accounting failure", async () => {
@@ -1223,6 +1246,23 @@ describe("generation executor adapter", () => {
     expect(repository.markFailed).not.toHaveBeenCalled();
   });
 
+  it("executes a story-only-v2 policy instead of parking it for a protocol upgrade", async () => {
+    const job = completeGenerationExecutionPayload();
+    const policy = currentStoryOnlyGenerationPolicy();
+    job.generation_policy = policy;
+    job.prompt_protocol_version = generationExecutionProtocolIdentity(snapshotProtocolIdentity(job.prompt_snapshot), policy);
+    const repository = { ...guardedRepository(), loadExecutionPayload: vi.fn(async () => job), markRecoverable: vi.fn(async () => true) };
+    const collaborators = rejectedCollaborators();
+
+    // The guarded fixture refuses any durable work, so execution gets past the policy gate and then stops.
+    await createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+      .execute({ workerId: "story-only-v2", leaseSeconds: 30, claim }).catch(() => undefined);
+
+    expect(repository.markRecoverable).not.toHaveBeenCalledWith(expect.objectContaining({
+      errorMessage: "Saved generation policy requires a newer protocol."
+    }));
+  });
+
   it("marks a schema-invalid non-null policy recoverable before provider work", async () => {
     const job = completeGenerationExecutionPayload();
     job.generation_policy = { version: 1, playMode: "legacy", turnControlStyle: "flexible_scene" } as never;
@@ -1436,32 +1476,153 @@ describe("generation executor adapter", () => {
     expect(JSON.stringify(vi.mocked(repository.markFailed).mock.calls)).not.toContain("PRIVATE_PROVIDER_CANARY");
   });
 
-  it("records a fatal diagnostic against the phase that actually failed", async () => {
+  it.each(["applied", "exception"] as const)("logs a typed OpenRouter error when the job failure write is %s", async recordingOutcome => {
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    const warnings = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     const job = completeGenerationExecutionPayload();
+    const markFailed = vi.fn(async () => {
+      if (recordingOutcome === "exception") throw new Error("PRIVATE_RECORDING_CANARY");
+      return true;
+    });
     const repository = {
       loadExecutionPayload: vi.fn(async () => job), renewLease: vi.fn(async () => true), markGenerating: vi.fn(async () => true),
       saveOrchestration: vi.fn(async () => true), savePartialNarration: vi.fn(async () => true), saveStreamingSegments: vi.fn(async () => true),
-      recordAttempt: vi.fn(async () => { throw Object.assign(new Error("persisted validation attempt failed"), { code: "invalid_schema" }); }),
-      markRecoverable: vi.fn(async () => true), markValidating: vi.fn(async () => true), markCommitting: vi.fn(async () => true),
-      commitAcceptedTurn: vi.fn(async () => ({ turnId: "unexpected" })), markFailed: vi.fn(async () => true)
+      markFailed, commitAcceptedTurn: vi.fn()
+    } as unknown as GenerationExecutionRepository;
+    const providerFailure = {
+      version: 1, source: "sse_error", observedAt: "2026-10-03T12:00:00.000Z", httpStatus: 200, upstreamStatus: 400,
+      reason: "unknown", limitSource: "unknown", upstreamCode: null, providerName: null, retryAfterMs: null, retryAt: null,
+      rateLimit: null, successfulResponseStarted: true, emittedOutput: false, metadataStatus: "recognized"
+    };
+    const terminal = new PreparedRouteTerminalError("prepared_route_terminal", "unknown", "PRIVATE_PROVIDER_CANARY", "physical-id",
+      undefined, { providerFailure: { ...providerFailure, raw: "PRIVATE_RAW_CANARY" }, providerResponseId: "gen-stream", openRouterErrorType: "invalid_request" });
+    const provider = {
+      id: claim.providerProfileId, name: "Text provider", providerRole: "text", providerType: "openrouter", configuration: {},
+      model: "test-model", contextWindowTokens: 16_000, maxOutputTokens: 2_000, temperature: 0, requestTimeoutMs: 1_000,
+      execute: vi.fn(async () => { throw new Error("Provider call failed", { cause: terminal }); })
+    };
+    const collaborators = {
+      memory: { loadGenerationContext: vi.fn(async () => ({ authority: {}, candidates: [], baseIdentity: job.generation_base_identity, chronicleRetrieval: DEDICATED_CHUNKED_AUDIT })) },
+      illustration: { loadStreamingIllustrationConfig: vi.fn(async () => null) }, loadTextExecution: vi.fn(async () => provider),
+      promptFromSnapshot: vi.fn(() => "Write fiction."), recordProfileCost: vi.fn(), attributeGenerationCostsToTurn: vi.fn()
+    } as unknown as GenerationExecutionCollaborators;
+
+    try {
+      const execution = createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+        .execute({ workerId: "typed-error-worker", leaseSeconds: 30, claim });
+      if (recordingOutcome === "exception") await expect(execution).rejects.toThrow("PRIVATE_RECORDING_CANARY");
+      else await expect(execution).resolves.toBe(true);
+
+      const correlation = {
+        generationJobId: job.id, physicalAttemptId: "physical-id", providerResponseId: "gen-stream",
+        providerFailureOpenRouterErrorType: "invalid_request"
+      };
+      const records = errors.mock.calls.map(([record]) => record as { event?: string });
+      const observation = records.findIndex(record => record.event === "turn_generation_failure_observed");
+      expect(warnings).toHaveBeenCalledWith(expect.objectContaining({ event: "turn_generation_provider_failed", ...correlation }));
+      expect(records[observation]).toMatchObject({ ...correlation, providerFailureHttpStatus: 200, providerFailureUpstreamStatus: 400 });
+      expect(errors.mock.invocationCallOrder[observation]).toBeLessThan(markFailed.mock.invocationCallOrder[0]!);
+      expect(records.filter(record => record.event === "turn_generation_failed")).toEqual(recordingOutcome === "applied"
+        ? [expect.objectContaining(correlation)] : []);
+      expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ lastFailureDiagnostic: expect.objectContaining({ providerFailure }) }));
+      expect(JSON.stringify(markFailed.mock.calls)).not.toMatch(/invalid_request|PRIVATE_/);
+      expect(JSON.stringify([records, warnings.mock.calls])).not.toContain("PRIVATE_");
+      expect(repository.commitAcceptedTurn).not.toHaveBeenCalled();
+      expect(provider.execute).toHaveBeenCalledOnce();
+    } finally {
+      errors.mockRestore();
+      warnings.mockRestore();
+    }
+  });
+
+  it.each([
+    ["primary_result_checkpoint", "applied"],
+    ["primary_result_checkpoint", "not_applied"],
+    ["primary_result_checkpoint", "exception"],
+    ["generation_validation_record", "applied"],
+    ["generation_review_checkpoint", "applied"],
+    ["provider_accounting", "applied"],
+    ["turn_commit_entry", "applied"],
+    ["turn_commit", "applied"]
+  ] as const)("preserves a %s failure when recording is %s", async (failedPhase, recordingOutcome) => {
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    const job = completeGenerationExecutionPayload();
+    job.generation_base_identity = { ...job.generation_base_identity!, stateFingerprint: "a".repeat(64) };
+    const markFailed = vi.fn(async () => {
+      if (recordingOutcome === "exception") throw new Error("PRIVATE_RECORDING_CANARY");
+      return recordingOutcome === "applied";
+    });
+    const repository = {
+      loadExecutionPayload: vi.fn(async () => job), renewLease: vi.fn(async () => true), markGenerating: vi.fn(async () => true),
+      saveOrchestration: vi.fn(async (_scope, value) => {
+        if (failedPhase === "primary_result_checkpoint" && value.primaryResult) {
+          throw Object.assign(new Error("PRIVATE_CHECKPOINT_CANARY"), { code: "40001" });
+        }
+        return true;
+      }), savePartialNarration: vi.fn(async () => true), saveStreamingSegments: vi.fn(async () => true),
+      recordAttempt: vi.fn(async () => {
+        if (failedPhase === "generation_validation_record") {
+          throw Object.assign(new Error("PRIVATE_VALIDATION_CANARY"), { code: "invalid_schema" });
+        }
+      }),
+      pauseForReview: vi.fn(async () => { throw Object.assign(new Error("PRIVATE_REVIEW_CANARY"), { code: "40001" }); }),
+      markRecoverable: vi.fn(async () => true), markValidating: vi.fn(async () => true),
+      markCommitting: vi.fn(async () => {
+        if (failedPhase === "turn_commit_entry") throw Object.assign(new Error("PRIVATE_COMMIT_ENTRY_CANARY"), { code: "40001" });
+        return true;
+      }),
+      commitAcceptedTurn: vi.fn(async () => { throw Object.assign(new Error("PRIVATE_COMMIT_CANARY"), { code: "40001" }); }), markFailed
     } as unknown as GenerationExecutionRepository;
     const provider = {
       id: claim.providerProfileId, name: "Validation phase provider", providerRole: "text" as const, providerType: "openai_compatible" as const,
       model: "test-model", contextWindowTokens: 16_000, maxOutputTokens: 2_000, temperature: 0, requestTimeoutMs: 1_000, configuration: {},
-      execute: vi.fn(async () => ({ content: JSON.stringify({ narration: "The moonlit observatory opens.", choices: ["Enter.", "Wait.", "Study.", "Call."], custom_action_suggestion: "Study the lens.", scratchpad: "", tracker_updates: [], image_prompt: "A moonlit observatory.", continuity_summary: "The observatory opens.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: [] }), responseId: "validation-phase", finishReason: "stop", outputLimited: false, modelInstanceId: "test", usage: {}, reportedCost: null, rawMetadata: {} }))
+      execute: vi.fn(async () => ({
+        content: failedPhase === "generation_review_checkpoint" ? "{" : JSON.stringify({
+          narration: "The moonlit observatory opens.", choices: ["Enter.", "Wait.", "Study.", "Call."],
+          custom_action_suggestion: "Study the lens.", scratchpad: "", tracker_updates: [], image_prompt: "A moonlit observatory.",
+          continuity_summary: "The observatory opens.", canonical_facts: [], superseded_facts: [], canonical_fact_updates: [], open_threads: []
+        }),
+        responseId: "validation-phase", finishReason: "stop", outputLimited: false, modelInstanceId: "test",
+        usage: {}, reportedCost: null, rawMetadata: {}
+      }))
     };
     const collaborators = {
       memory: { loadGenerationContext: vi.fn(async () => ({ authority: {}, candidates: [], baseIdentity: job.generation_base_identity, chronicleRetrieval: DEDICATED_CHUNKED_AUDIT })) },
       illustration: { loadStreamingIllustrationConfig: vi.fn(async () => null) }, loadTextExecution: vi.fn(async () => provider), promptFromSnapshot: vi.fn(() => "Write fiction."),
-      recordProfileCost: vi.fn(async () => undefined), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
+      recordProfileCost: vi.fn(async () => {
+        if (failedPhase === "provider_accounting") throw Object.assign(new Error("PRIVATE_ACCOUNTING_CANARY"), { code: "40001" });
+      }), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
     } as unknown as GenerationExecutionCollaborators;
 
-    await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
-      .execute({ workerId: "validation-phase", leaseSeconds: 30, claim })).resolves.toBe(true);
+    const execution = createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+      .execute({ workerId: "validation-phase", leaseSeconds: 30, claim });
+    if (recordingOutcome === "exception") await expect(execution).rejects.toThrow("PRIVATE_RECORDING_CANARY");
+    else await expect(execution).resolves.toBe(true);
 
     expect(repository.markFailed).toHaveBeenCalledWith(expect.objectContaining({
-      lastFailureDiagnostic: expect.objectContaining({ category: "format", code: "invalid_schema", phase: "story_validation", attemptNumber: 1 })
+      lastFailureDiagnostic: expect.objectContaining({
+        phase: failedPhase, attemptNumber: 1,
+        ...(failedPhase === "generation_validation_record" ? { category: "format", code: "invalid_schema" } : {})
+      })
     }));
+    const records = errors.mock.calls.map(([record]) => record as { event?: string });
+    const observation = records.findIndex(record => record.event === "turn_generation_failure_observed");
+    expect(records[observation]).toMatchObject({
+      generationJobId: job.id, campaignId: job.campaign_id, jobAttempt: 1, phase: failedPhase,
+      errorCode: failedPhase === "generation_validation_record" ? "invalid_schema" : "40001",
+      ...(failedPhase === "provider_accounting" ? { storyOperation: "story_generation", providerResponseId: "validation-phase" } : {})
+    });
+    expect(errors.mock.invocationCallOrder[observation]).toBeLessThan(markFailed.mock.invocationCallOrder[0]!);
+    expect(records.filter(record => record.event === "turn_generation_failed")).toHaveLength(recordingOutcome === "applied" ? 1 : 0);
+    if (recordingOutcome !== "applied") {
+      expect(records).toContainEqual(expect.objectContaining({
+        event: "turn_generation_failure_recording_failed", phase: failedPhase, outcome: recordingOutcome
+      }));
+    }
+    expect(JSON.stringify(records)).not.toContain("CANARY");
+    expect(repository.commitAcceptedTurn).toHaveBeenCalledTimes(failedPhase === "turn_commit" ? 1 : 0);
+    expect(provider.execute).toHaveBeenCalledTimes(1);
+    errors.mockRestore();
   });
 
   it.each([
@@ -1818,6 +1979,7 @@ describe("generation executor adapter", () => {
     ["resolved Auto", "auto", "action", "auto"],
     ["new Action policy", "action", "action", "explicit"]
   ] as const)("reclaims a captured complete %s result without another narration call", async (label, requestedInputMode, resolvedInputMode, inputModeSource) => {
+    const info = vi.spyOn(logger, "info").mockImplementation(() => undefined);
     const job = completeGenerationExecutionPayload();
     job.requested_input_mode = requestedInputMode;
     job.resolved_input_mode = resolvedInputMode;
@@ -1897,6 +2059,15 @@ describe("generation executor adapter", () => {
     job.attempts = 2;
     await expect(executor.execute({ workerId: "worker-b", leaseSeconds: 30, claim: { ...claim, attempts: 2 } })).resolves.toBe(true);
 
+    const events = info.mock.calls.map(([event]) => event);
+    info.mockRestore();
+    expect(events).toContainEqual(expect.objectContaining({
+      event: "turn_generation_checkpoint_reused", generationJobId: job.id, jobAttempt: 2,
+      checkpoint: "primary_result", producingJobAttempt: 1, providerResponseId: "first-response"
+    }));
+    expect(events).not.toContainEqual(expect.objectContaining({
+      event: "turn_generation_provider_result_received", jobAttempt: 2, storyOperation: "story_generation"
+    }));
     const mainNarrationCalls = (provider.execute as ReturnType<typeof vi.fn>).mock.calls
       .filter(([request]) => request.systemPrompt === "story_system");
     expect(mainNarrationCalls).toHaveLength(1);
@@ -2629,6 +2800,8 @@ describe("generation executor adapter", () => {
     else expect(vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0]).not.toHaveProperty("castDiscoveryExecution");
     if (discovery === "disabled") expect(collaborators.prepareCastDiscoveryExecution).toBeUndefined();
     else expect(collaborators.prepareCastDiscoveryExecution).toHaveBeenCalledTimes(discovery === "saved" || discovery === "saved-unavailable" ? 0 : 1);
+    if (discovery === "unavailable") expect(collaborators.prepareCastDiscoveryExecution)
+      .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId, execution: provider });
     if (warningLogs) {
       expect(JSON.stringify(warningLogs.mock.calls)).not.toContain("CAST_PRIVATE_SECRET_STORY_CANARY");
       expect(JSON.stringify(warningLogs.mock.calls)).toContain("provider_unavailable");
@@ -2890,6 +3063,22 @@ describe("generation executor adapter", () => {
       .execute({ workerId: "v3-mismatch", leaseSeconds: 30, claim })).resolves.toBe(false);
     expect(collaborators.loadTextExecution).not.toHaveBeenCalled();
     expect(repository.markRecoverable).toHaveBeenCalledWith(expect.objectContaining({ errorCode: "generation_prompt_snapshot_invalid" }));
+  });
+
+  it.each(["policy", "identity", "pointOfView"] as const)("rejects a job with only part of a point of view (%s) before any provider call", async (marker) => {
+    const policy = defaultStoryMemoryPolicy("r2");
+    const job = completeGenerationExecutionPayload();
+    const v19 = { policy, policyHash: storyMemoryPolicyHash(policy), castContext: true, castDiscoveryEnabled: true,
+      contextProtocol: "current-continuity-v8", promptProtocol: "story-v19-state-edit-precedence", providerConfigurationFingerprint: "a".repeat(64) };
+    job.generation_base_identity = { ...job.generation_base_identity, version: marker === "identity" ? "generation-base-v5" : "generation-base-v4" } as never;
+    job.context_options = { ...job.context_options,
+      storyMemoryPolicy: marker === "policy" ? { ...v19, contextProtocol: "current-continuity-v10", promptProtocol: "story-v20-point-of-view" } : v19,
+      ...(marker === "pointOfView" ? { pointOfView: { characterId: "11111111-1111-4111-8111-111111111111" } } : {}) } as never;
+    const repository = { ...guardedRepository(), loadExecutionPayload: vi.fn(async () => job), markRecoverable: vi.fn(async () => true) };
+    const collaborators = rejectedCollaborators();
+    await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+      .execute({ workerId: "partial-point-of-view", leaseSeconds: 30, claim })).rejects.toMatchObject({ code: "generation_checkpoint_incompatible" });
+    expect(collaborators.loadTextExecution).not.toHaveBeenCalled();
   });
 
   it("raises generation_cancelled when malformed snapshot recovery loses its lease", async () => {

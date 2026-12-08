@@ -1,4 +1,5 @@
 import type { CastCharacter, CharacterFilter } from "@infinite-quest/contracts";
+import { campaignOrigin } from "./subject.js";
 
 /** Accepted-turn window behind the Recent filter when a server does not report one. */
 export const DEFAULT_RECENT_WINDOW_TURNS = 10;
@@ -24,7 +25,7 @@ export function matchesLocalCharacterFilter(person: CastCharacter, filter: Chara
   if (filter === "ignored") return person.ignored;
   if (person.ignored) return false;
   switch (filter) {
-    case "main": return person.origin.kind === "protagonist";
+    case "main": return campaignOrigin(person) === "starting";
     case "pinned": return person.pinned;
     case "recent": return isRecentCharacter(person, boundaryTurn, windowTurns);
     case "needs_review": case "conflicts": return false;
@@ -33,6 +34,9 @@ export function matchesLocalCharacterFilter(person: CastCharacter, filter: Chara
 }
 
 /** Short provenance label shared by both roster renderers. */
-export function characterProvenanceLabel(person: Pick<CastCharacter, "origin">): string {
-  return person.origin.kind === "protagonist" ? "Main character" : person.origin.kind === "manual" ? "Added by you" : person.origin.kind === "world" ? "From world" : "Discovered";
+export function characterProvenanceLabel(person: Pick<CastCharacter, "origin"> & Partial<Pick<CastCharacter, "originProfile">>): string {
+  const origin = campaignOrigin({ origin: person.origin, originProfile: person.originProfile });
+  // World provenance reads "From world" with or without an authored profile; only the Starting Character is relabelled.
+  if (origin === "starting") return "Starting character";
+  return origin === "startingCast" || person.origin.kind === "world" ? "From world" : origin === "added" ? "Added by you" : "Discovered";
 }

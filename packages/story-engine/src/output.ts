@@ -99,8 +99,13 @@ export function isNarrationFieldComplete(raw: string): boolean {
   return false;
 }
 
-function storyTextFields(story: StoryTurnOutput): Array<[string, string]> {
-  return [
+export interface StoryOutputOptions {
+  /** True for Storyteller (story-only-v2): tracker_updates is ignored at commit, so it is not scanned for mechanics language. */
+  readonly trackersInactive?: boolean;
+}
+
+function storyTextFields(story: StoryTurnOutput, options: StoryOutputOptions = {}): Array<[string, string]> {
+  const fields: Array<[string, string]> = [
     ["narration", story.narration],
     ...story.choices.map((choice, index) => [`choices[${index}]`, choice] as [string, string]),
     ["custom_action_suggestion", story.custom_action_suggestion],
@@ -116,16 +121,17 @@ function storyTextFields(story: StoryTurnOutput): Array<[string, string]> {
     ["canonical_fact_updates", story.canonical_fact_updates.map((update) => update.content).join("\n")],
     ["open_threads", JSON.stringify(story.open_threads)]
   ];
+  return options.trackersInactive ? fields.filter(([field]) => field !== "tracker_updates") : fields;
 }
 
-export function mechanicsLeakFields(story: StoryTurnOutput): string[] {
-  return storyTextFields(story)
+export function mechanicsLeakFields(story: StoryTurnOutput, options: StoryOutputOptions = {}): string[] {
+  return storyTextFields(story, options)
     .filter(([, value]) => containsMechanicsLanguage(value))
     .map(([field]) => field);
 }
 
-export function mechanicsLeakErrors(story: StoryTurnOutput): string[] {
-  return storyTextFields(story).flatMap(([field, value]) => {
+export function mechanicsLeakErrors(story: StoryTurnOutput, options: StoryOutputOptions = {}): string[] {
+  return storyTextFields(story, options).flatMap(([field, value]) => {
     const matches = mechanicsLanguageMatches(value);
     if (!matches.length) return [];
     const terms = [...new Set(matches.map((match) => match.text))].slice(0, 5);
@@ -182,7 +188,7 @@ function normalizeProviderStoryOutput(parsed: unknown): unknown {
   };
 }
 
-export function parseStoryOutput(content: string, memoryDefaults: StoryMemoryDefaults = {}): StoryParseResult {
+export function parseStoryOutput(content: string, memoryDefaults: StoryMemoryDefaults = {}, options: StoryOutputOptions = {}): StoryParseResult {
   let parsed: unknown;
   try {
     parsed = extractJsonObject(content);
@@ -199,7 +205,7 @@ export function parseStoryOutput(content: string, memoryDefaults: StoryMemoryDef
     ...validated.data,
     narration: formatNarrationParagraphs(validated.data.narration)
   };
-  const leakErrors = mechanicsLeakErrors(story);
+  const leakErrors = mechanicsLeakErrors(story, options);
   if (leakErrors.length) return { ok: false, code: "mechanics_leak", errors: leakErrors };
   return { ok: true, story, formatSignals: narrationFormatSignals(validated.data.narration, story.narration) };
 }

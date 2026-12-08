@@ -142,7 +142,6 @@ integration("PostgreSQL portable import repository", () => {
     expiresInMs = 60_000,
   ) {
     const operationScopeId = `staged-${crypto.randomUUID()}`;
-    const expiresAt = new Date(Date.now() + expiresInMs).toISOString();
     const operationId = await durableOperation(
       scopedOwner,
       "portable_staging",
@@ -150,6 +149,8 @@ integration("PostgreSQL portable import repository", () => {
       fingerprint,
       512,
     );
+    // Start the lifetime after the setup writes, so a slow database cannot use it up.
+    const expiresAt = new Date(Date.now() + expiresInMs).toISOString();
     const stagedInput = await repository.registerStagedInput({
       ownerUserId: scopedOwner,
       filesystemOperationId: operationId,
@@ -344,7 +345,7 @@ integration("PostgreSQL portable import repository", () => {
     expect(persisted.rows[0]!.handle_token_hash).toBe(hash(staged.stagedInput));
     expect(persisted.rows[0]!.handle_token_hash).not.toBe(staged.stagedInput);
 
-    const expiring = await stagedInput(ownerUserId, hash(crypto.randomUUID()), 100);
+    const expiring = await stagedInput(ownerUserId, hash(crypto.randomUUID()), 500);
     await expect.poll(async () => ({
       applicationExpired: Date.now() >= Date.parse(expiring.expiresAt),
       databaseExpired: (await pool.query<{ expired: boolean }>(

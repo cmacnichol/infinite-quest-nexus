@@ -40,3 +40,12 @@ it("rejects correction commands in all supported old archive formats", () => {
     ]) expect(portableCampaignCastSchema.safeParse({ ...archive, events: [...archive.events, { id: id(4), effectiveTurnNumber: 0, revision: 2, commands: [{ command }] }] }).success).toBe(false);
   }
 });
+
+describe("observation decision preview of tracked fields", () => {
+  it.each([["state.status", "dead"], ["appearance.hair", "red"]] as const)("parses a preview for a %s observation", (field, value) => {
+    const source = { id: id(2), characterId: id(1), field, value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
+      evidence: { kind: "turn", turnId: id(3), turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: "q" } };
+    expect(observationDecisionPreviewSchema.safeParse({ field, currentValue: value, projectedValue: null, currentConflict: false, projectedConflict: false,
+      source, castRevision: 1, characterRevision: 1, boundary }).success).toBe(true);
+  });
+});

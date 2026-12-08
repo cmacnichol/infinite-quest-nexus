@@ -1,6 +1,7 @@
 export * from "./imports.js";
 export * from "./memory.js";
 export * from "./generation.js";
+export * from "./point-of-view.js";
 export * from "./provider-selection.js";
 export * from "./physical-text-accounting.js";
 export * from "./token-estimate.js";
@@ -55,3 +56,5 @@ export * from "./campaign-cast-promotion.js";
 export * from "./campaign-cast-review-decisions.js";
 
 export * from "./campaign-cast-observation-decisions.js";
+export * from "./campaign-cast-photos.js";
+export * from "./campaign-character-settings.js";

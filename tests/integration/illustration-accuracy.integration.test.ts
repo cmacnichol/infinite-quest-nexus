@@ -7,13 +7,16 @@ import { illustrationConfigSchema } from "../../packages/contracts/src/generatio
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { createPostgresIllustrationAssetPublicationRepository } from "../../packages/database/src/illustration-asset-publication-repository.js";
 import { createPostgresIllustrationRepositories } from "../../packages/database/src/illustration-repository.js";
+import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
+import { readTurnVisualReference } from "../../packages/database/src/turn-visual-reference.js";
+import { characterVisualReference } from "../../packages/domain/src/world-characters.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
-import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
+import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { segmentIllustrationText } from "../../packages/domain/src/illustrations.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 import { createIllustrationRepositoryFactories } from "../../services/runtime/src/illustration-repository-bindings.js";
 import { createIllustrationWorkerPorts } from "../../services/runtime/src/illustration-composition.js";
-import { runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
+import { enqueueIllustration, runImageJob } from "../../services/runtime/src/illustration-image-job-adapter.js";
 import { runIllustrationResolutionJob } from "../../services/runtime/src/illustration-resolution-job-adapter.js";
 import {
   generateTurnIllustrationSegments,
@@ -404,5 +407,86 @@ integration("illustration accuracy", () => {
       .loadClaimedPublication({ imageJobId: image.id, workerId: "accuracy-publisher" });
 
     expect(claimed?.id).toBe(image.id);
+  });
+
+  describe("the character who led the turn", () => {
+    async function led() {
+      const imported = await campaign({ segmentPromptMode: "direct" }), scope = { ownerUserId, campaignId: imported.campaignId };
+      await pool.query("UPDATE campaigns SET character_profile=$2 WHERE id=$1", [scope.campaignId, JSON.stringify({ name: "Alden", profile: { appearance: { hair: "copper braid" } } })]);
+      await pool.query("UPDATE turns SET image_prompt='A ferry at dusk.', narration=$2 WHERE campaign_id=$1", [scope.campaignId, acceptedNarration]);
+      const turns = (await pool.query<{ id: string }>("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [scope.campaignId])).rows.map((row) => row.id);
+      const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
+      const fences = async () => { const current = await repo.current(scope); return { expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: crypto.randomUUID() }; };
+      const revision = async (id: string) => (await repo.detail(scope, id)).character.revision;
+      return {
+        scope, turns,
+        create: async (name: string, profile: Record<string, string>) => (await repo.create(scope, { ...await fences(), name, aliases: [], profile })).character.id,
+        remove: async (id: string) => { await repo.changeRemoval!(scope, id, "remove", { ...await fences(), expectedCharacterRevision: await revision(id) }); },
+        merge: async (sourceCharacterId: string, targetId: string) => { await repo.merge!(scope, targetId, { ...await fences(), expectedCharacterRevision: await revision(targetId),
+          expectedSourceCharacterRevision: await revision(sourceCharacterId), sourceCharacterId, reviewedAliases: [], choices: {} }); },
+        lead: async (turnId: string, id: string) => { await pool.query("UPDATE turns SET pov_character_id=$2 WHERE id=$1", [turnId, id]); },
+        reference: (turnId: string) => withTransaction(pool, (client) => readTurnVisualReference(client, scope, { turnId })),
+        async prompts(turnId: string) {
+          const manual = (await enqueueIllustration(pool, turnId, { replace: true } as never, providers())).id;
+          const { setId } = await generateTurnIllustrationSegments(pool, turnId, { mode: "rebuild" }, providers()) as { setId: string };
+          return {
+            manual: (await pool.query("SELECT prompt FROM image_jobs WHERE id=$1", [manual])).rows[0].prompt as string,
+            segment: (await pool.query("SELECT character_visual_reference AS reference FROM turn_illustration_sets WHERE id=$1", [setId])).rows[0].reference as string
+          };
+        }
+      };
+    }
+
+    it("uses the chosen character's appearance and leaves an older turn to the Starting Character", async () => {
+      const f = await led(), mara = await f.create("Mara", { "appearance.hair": "short black hair" });
+      await f.lead(f.turns[1]!, mara);
+      const switched = await f.prompts(f.turns[1]!), older = await f.prompts(f.turns[0]!);
+      for (const text of Object.values(switched)) { expect(text).toContain("short black hair"); expect(text).not.toContain("copper braid"); }
+      for (const text of Object.values(older)) { expect(text).toContain("copper braid"); expect(text).not.toContain("short black hair"); }
+      // The Starting Character's reference is the one sent before point-of-view switching.
+      expect(older.segment).toBe(characterVisualReference({ name: "Alden", profile: { appearance: { hair: "copper braid" } } },
+        (await pool.query("SELECT character_snapshot FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0].character_snapshot));
+    });
+
+    it("sends no reference for a character without an appearance", async () => {
+      const f = await led(), mara = await f.create("Mara", { "story.role": "harbor keeper" });
+      await f.lead(f.turns[1]!, mara);
+      const { manual, segment } = await f.prompts(f.turns[1]!);
+      expect(segment).toBe("");
+      expect(manual).not.toMatch(/copper braid|Alden|Mara/u);
+      // The refinement reads the empty reference again and must not take the Starting Character's.
+      await application().setIllustrationConfig(f.scope, illustrationConfigSchema.parse({ enabled: true, sourcePolicy: "generate_only", providerProfileId: imageProviderId,
+        model: "accuracy-image-model", segmentWordCount: 100, segmentPromptMode: "ai_refined" }));
+      const generation = await streamingGeneration(f.scope.campaignId);
+      await pool.query("UPDATE generation_jobs SET context_options=$2 WHERE id=$1", [generation.id, JSON.stringify({ pointOfView: { characterId: mara } })]);
+      const { segmentIds } = await provisionalSegments(f.scope.campaignId, generation.id, ["She steps onto the rope bridge above the black river."]);
+      await queuePromptJob(f.scope.campaignId, generation.id, segmentIds[0]!);
+      const refinement = capturingRefinement();
+      await runIllustrationPromptJob(pool, "accuracy-worker", 30, refinement.port, noCosts, providers());
+      expect(refinement.requests).toHaveLength(1);
+      expect(refinement.requests[0]!.storyContext).not.toContain("copper braid");
+    });
+
+    it("follows a merge and keeps a removed character's last appearance", async () => {
+      const f = await led(), mara = await f.create("Mara", { "appearance.hair": "short black hair" }), double = await f.create("The keeper", {});
+      await f.lead(f.turns[1]!, double);
+      expect(await f.reference(f.turns[1]!)).toBe("");
+      await f.merge(double, mara);
+      expect(await f.reference(f.turns[1]!)).toContain("short black hair");
+      await f.lead(f.turns[1]!, mara);
+      await f.remove(mara);
+      expect(await f.reference(f.turns[1]!)).toContain("short black hair");
+    });
+
+    it("a failed read gives no reference and leaves the transaction usable", async () => {
+      const f = await led(), mara = await f.create("Mara", { "appearance.hair": "short black hair" });
+      await f.lead(f.turns[1]!, mara);
+      await withTransaction(pool, async (client) => {
+        const broken = new Proxy(client, { get: (target, key) => key !== "query" ? Reflect.get(target, key)
+          : (text: string, values?: unknown[]) => target.query(text.includes("campaign_cast_state") ? "SELECT no_such_column" : text, text.includes("campaign_cast_state") ? [] : values) });
+        expect(await readTurnVisualReference(broken, f.scope, { turnId: f.turns[1]! })).toBe("");
+        expect((await client.query("SELECT 1 AS usable")).rows).toEqual([{ usable: 1 }]);
+      });
+    });
   });
 });

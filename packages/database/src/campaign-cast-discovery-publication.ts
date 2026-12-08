@@ -1,13 +1,17 @@
-import { castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
-import type { CastCharacter, CastEvidence, CastScope } from "../../contracts/src/campaign-cast.js";
+import { castCandidateResolutionSchema, castDiscoveryIdentitySnapshotSchema, castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot } from "../../contracts/src/campaign-cast-discovery.js";
+import { type CastCharacter, type CastEvidence, type CastScope, type CastSnapshot } from "../../contracts/src/campaign-cast.js";
 import { buildCastDiscoverySource, validateCastDiscovery } from "../../domain/src/campaign-cast-discovery.js";
+import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
+import type { AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient } from "./campaign-cast-profile-proposal-split.js";
 import { castDiscoveryCharacterHints, castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { stableStringify } from "../../domain/src/text.js";
 import { randomUUID } from "node:crypto";
-import { playableCharacterSchema } from "../../contracts/src/world-library.js";
+import { characterProfileSchema, playableCharacterSchema } from "../../contracts/src/world-library.js";
 import { readActiveReviewDismissals, isReviewDismissed } from "./campaign-cast-review-decision-repository.js";
+import { readCampaignMatchingSettings } from "./campaign-cast-matching-repository.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
 import { applyCastBatchWithClient, initializeCastWithClient, seedCampaignCastWithClient } from "./campaign-cast-repository.js";
 import { refreshCastChronicleMetadata } from "./campaign-cast-chronicle-metadata.js";
@@ -28,9 +32,9 @@ export function compactCastDiscoveryCharacters(cast: CastCharacter[]) {
   return { characters, historicalNames, identityHints: castDiscoveryCharacterHints(cast.filter(person => !person.mergedIntoCharacterId)), seedActivations };
 }
 
-/** Capture once per chunk, before the first physical extraction attempt. */
-export async function captureCastDiscoveryIdentities(client: DatabaseClient, scope: CastScope): Promise<CastDiscoveryIdentitySnapshot> {
-  const cast = await initializeCastWithClient(client, scope);
+/** Capture once per chunk, before the first physical extraction attempt. A caller that already has the cast passes it, and nothing is written. */
+export async function captureCastDiscoveryIdentities(client: DatabaseClient, scope: CastScope, snapshot?: CastSnapshot): Promise<CastDiscoveryIdentitySnapshot> {
+  const cast = snapshot ?? await initializeCastWithClient(client, scope);
   const world = (await client.query(`SELECT c.world_version_id,c.selected_character_id,c.selected_character_world_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id
     WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
   const origins = cast.characters.flatMap(person => [
@@ -58,10 +62,13 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   if (!row || row.correction_revision !== claim.source.narrationRevision) throw new Error("Discovery source changed.");
   const fullSource = buildCastDiscoverySource({ ...claim.source, narration: row.effective_narration });
   if (fullSource.sourceHash !== claim.source.sourceHash) throw new Error("Discovery source changed.");
-  const sourceParagraphId = (id: string) => id.replace(/\.s\d+$/u, "");
   const captured = claim.identities;
   const identityPolicy = claim.execution.admission?.identityPolicy ?? "strict";
   const validationWorldCharacters = [...captured.worldCharacters, ...(captured.representedWorldCharacters ?? [])];
+  const worldIdentityOwners = (captured.representedWorldCharacters ?? []).map(({ entityId, characterId }) => ({ entityId, characterId }));
+  let current = await initializeCastWithClient(client, claim.scope);
+  // Read at publication and under the campaign lock, so every rule saved before this transaction applies.
+  const { nonCharacterRules } = await readCampaignMatchingSettings(client, claim.scope);
   const output = castDiscoveryOutputSchema.parse(claim.output);
   const resolvedOutput = { ...output, characters: output.characters.map(candidate => {
     if (candidate.existingCharacterId) return candidate;
@@ -71,9 +78,14 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     const ids = [...new Set([...historical, ...matches])];
     return historical.length && ids.length === 1 ? { ...candidate, existingCharacterId: ids[0]! } : candidate;
   }) };
+  // "You" in narration names the source turn's Point-of-View Character (D41). A turn from before R1b has none recorded: that was the Starting Character.
+  // Without the source turn row there is no Point-of-View Character at all.
+  const sourceTurn = (await client.query<{ pov_character_id: string | null }>("SELECT pov_character_id FROM turns WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3",
+    [claim.source.turnId, claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
+  const capturedPointOfView = sourceTurn ? sourceTurn.pov_character_id ?? captured.characters.find(person => person.origin.kind === "protagonist")?.id : undefined;
   const first = validateCastDiscovery({ source: claim.source, output: resolvedOutput, knownCharacters: captured.characters,
-    worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames });
-  let current = await initializeCastWithClient(client, claim.scope);
+    worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
+    nonCharacterRules, worldIdentityOwners, ...(capturedPointOfView ? { pointOfViewCharacterId: capturedPointOfView } : {}) });
   const pinned = (await client.query(`SELECT c.world_version_id,w.world_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [claim.scope.campaignId, claim.scope.ownerUserId])).rows[0];
   const capturedWorld = (await client.query("SELECT world_id FROM world_versions WHERE id=$1 AND owner_user_id=$2", [captured.worldVersionId, claim.scope.ownerUserId])).rows[0];
   const roster = (Array.isArray(pinned.content?.playableCharacters) ? pinned.content.playableCharacters : []).map((entry: unknown) => playableCharacterSchema.safeParse(entry)).map((entry: ReturnType<typeof playableCharacterSchema.safeParse>) => entry.success ? entry.data : null);
@@ -82,9 +94,24 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
   const activeDismissals = await readActiveReviewDismissals(client, claim.scope, current.characters);
   const characterIds: string[] = [], observationIds: string[] = [];
   let accepted = 0;
+  /** Situation fields and unauthored characters record Observations; lasting changes to an authored profile become proposals. */
+  const splitAuthored = createAuthoredObservationSplitter(client, claim.scope);
+  const subjectFor = (id: string | null | undefined): AuthoredSubject | null => {
+    const person = current.characters.find(item => item.id === id);
+    const target = current.characters.find(item => item.id === person?.mergedIntoCharacterId) ?? person;
+    return target ? { origin: target.origin, campaignProfile: target.campaignProfile ? characterProfileSchema.parse(target.campaignProfile) : undefined } : null;
+  };
   const evidence = (citation: { paragraphId: string; quote: string }): Extract<CastEvidence, { kind: "turn" }> => ({ kind: "turn", turnId: claim.source.turnId,
     turnNumber: claim.source.turnNumber, narrationRevision: claim.source.narrationRevision, sourceHash: claim.source.sourceHash,
-    paragraphId: sourceParagraphId(citation.paragraphId), quote: citation.quote });
+    paragraphId: castSourceParagraphId(citation.paragraphId), quote: citation.quote });
+  const proposeProfileEdits = async (id: string, candidate: typeof first.accepted[number], proposed: typeof first.accepted[number]["observations"], proposal: Omit<typeof first.accepted[number], "resolvedOrigin" | "identityBasis">) => {
+    if (!proposed.length) return;
+    const person = current.characters.find(item => item.id === id);
+    const target = current.characters.find(item => item.id === person?.mergedIntoCharacterId) ?? person;
+    if (!target) return;
+    await insertProfileEditProposalWithClient(client, { scope: claim.scope, jobId: claim.id, chunkOrdinal: claim.chunkOrdinal, localKey: candidate.localKey,
+      source: claim.source, proposal, character: target, revision: current.revision, boundary: current.boundary, observations: proposed });
+  };
   for (const candidate of first.accepted) {
     const { resolvedOrigin, identityBasis, ...proposal } = candidate;
     const originalProposal = output.characters.find(item => item.localKey === candidate.localKey)!;
@@ -110,13 +137,22 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
     }
     // Manual value overrides do not erase old evidence or turn an identity hint into a new model assertion.
     // Recheck identity collisions against today's roster, retaining the captured hint values for the same IDs.
+    // A full name follows its person through a merge. A confident_v3 name part does not: as an alias it would skip the uniqueness check.
+    // A taught form follows as a Learned alias, so one taught word keeps its own checks.
+    const isCandidateName = (name: string) => normalizeEntityTerm(name) === normalizeEntityTerm(candidate.name);
+    const followsMerge = identityPolicy !== "confident_v3" || !!now && [now.name, ...now.aliases].some(isCandidateName);
+    const followingAliases = identityPolicy === "confident_v3" && !followsMerge ? (now?.learnedAliases ?? []).filter(entry => isCandidateName(entry.alias)) : [];
     const reconciled = current.characters.filter(person => !person.mergedIntoCharacterId).map((person) => ({ ...person,
-      aliases: now?.mergedIntoCharacterId === person.id && ![person.name, ...person.aliases].some(name => normalizeEntityTerm(name) === normalizeEntityTerm(candidate.name))
+      aliases: followsMerge && now?.mergedIntoCharacterId === person.id && ![person.name, ...person.aliases].some(isCandidateName)
         ? [...person.aliases.slice(0, 19), candidate.name] : person.aliases,
+      ...(followingAliases.length && now?.mergedIntoCharacterId === person.id ? { learnedAliases: [...person.learnedAliases ?? [], ...followingAliases] } : {}),
       profile: captured.characters.find((old) => old.id === person.id)?.profile ?? person.profile }));
     const effectiveNow = now?.mergedIntoCharacterId ?? now?.id;
+    const pointOfViewNow = current.characters.find(person => person.id === capturedPointOfView);
+    const currentPointOfView = pointOfViewNow?.mergedIntoCharacterId ?? pointOfViewNow?.id ?? capturedPointOfView;
     const checked = validateCastDiscovery({ source: claim.source, output: { version: 1, characters: [{ ...proposal, existingCharacterId: effectiveNow ?? proposal.existingCharacterId }] }, knownCharacters: reconciled,
-      worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames });
+      worldCharacters: validationWorldCharacters, worldVersionId: captured.worldVersionId, identityPolicy, identityHints: captured.identityHints, historicalNames: captured.historicalNames,
+      nonCharacterRules, worldIdentityOwners, ...(currentPointOfView ? { pointOfViewCharacterId: currentPointOfView } : {}) });
     if (!checked.accepted.length) { rejected.push(...checked.rejected); unresolved.push(...checked.unresolved); continue; }
     let characterId = candidate.existingCharacterId;
     if (!characterId && resolvedOrigin.kind === "world") {
@@ -124,14 +160,8 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
         && person.origin.worldVersionId === resolvedOrigin.worldVersionId && person.origin.entityId === resolvedOrigin.entityId))?.id ?? null;
     }
     const automatic = identityBasis === "unique_name" || identityBasis === "unique_world_name";
-    const sourceRanges = candidate.identityEvidence.flatMap((citation) => {
-      const paragraph = fullSource.paragraphs.find((item) => item.id === sourceParagraphId(citation.paragraphId));
-      const start = paragraph?.text.indexOf(citation.quote) ?? -1;
-      if (!paragraph || start < 0 || paragraph.text.indexOf(citation.quote, start + 1) !== -1) return [];
-      return [{ turnId: claim.source.turnId, narrationRevision: claim.source.narrationRevision,
-        sourceHash: claim.source.sourceHash, paragraphId: sourceParagraphId(citation.paragraphId), start, end: start + citation.quote.length }];
-    });
-    if (automatic && sourceRanges.length !== candidate.identityEvidence.length) {
+    const sourceRanges = castCitationRanges(fullSource, candidate.identityEvidence);
+    if (automatic && !sourceRanges) {
       unresolved.push({ candidate: proposal, code: "identity_changed" }); continue;
     }
     const key = `discovery:${claim.id}:${claim.chunkOrdinal}:${candidate.localKey}`;
@@ -151,17 +181,20 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
         if (decision === "review") { unresolved.push({ candidate: proposal, code: "identity_changed" }); continue; }
         if (decision === "protagonist") { characterId = current.characters.find(person => person.origin.kind === "protagonist")?.id ?? null; if (!characterId) { unresolved.push({ candidate: proposal, code: "identity_changed" }); continue; } }
         if (decision === "seed") {
-          if (sourceRanges.length !== candidate.identityEvidence.length) { unresolved.push({ candidate: proposal, code: "identity_changed" }); continue; }
+          if (!sourceRanges) { unresolved.push({ candidate: proposal, code: "identity_changed" }); continue; }
           characterId = randomUUID();
+          const seedSplit = await splitAuthored({ origin: { kind: "world", worldVersionId: pinned.world_version_id, entityId: entry.id },
+            campaignProfile: entry.profile ?? characterProfileSchema.parse({ unclassifiedNotes: entry.characterText }) }, eligibleObservations);
           const receipt = await seedCampaignCastWithClient(client, claim.scope, { characterId, worldVersionId: pinned.world_version_id, entry, index, boundary: current.boundary,
             idempotencyKey: `${key}:seed`, narrationAlias: candidate.name,
             attachment: { basis: "unique_world_name", sourceRanges }, evidenceCommands: [
-              { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
-              ...eligibleObservations.map(observation => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
+              ...candidate.identityEvidence.map(citation => ({ kind: "mention" as const, characterId: characterId!, evidence: evidence(citation) })),
+              ...seedSplit.observe.map(observation => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
                 mode: observation.mode, speakerCharacterId: observation.speakerCharacterId, evidence: evidence(observation), supersedesObservationId: null }))
             ] });
           characterIds.push(characterId); observationIds.push(...receipt.observationIds); accepted++;
-          current = await initializeCastWithClient(client, claim.scope); continue;
+          current = await initializeCastWithClient(client, claim.scope);
+          await proposeProfileEdits(characterId, candidate, seedSplit.propose, proposal); continue;
         }
       }
     }
@@ -171,14 +204,19 @@ export async function applyValidatedCastDiscovery(client: DatabaseClient, claim:
       { deferMetadataRefresh: true });
       characterId = receipt.characterIds[0]!; characterIds.push(characterId);
     }
+    const subject = subjectFor(characterId);
+    const split = subject ? await splitAuthored(subject, eligibleObservations) : { observe: eligibleObservations, propose: [] };
+    assertStartingCharacterObservations(subject, split.observe);
     const receipt = await applyCastBatchWithClient(client, claim.scope, { boundary: current.boundary, idempotencyKey: `${key}:observations`, commands: [
-      { kind: "mention", characterId, evidence: evidence(candidate.identityEvidence[0]!) },
-      ...eligibleObservations.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
+      // Every range of an attachment needs a command that cites it.
+      ...(automatic ? candidate.identityEvidence : candidate.identityEvidence.slice(0, 1)).map(citation => ({ kind: "mention" as const, characterId: characterId!, evidence: evidence(citation) })),
+      ...split.observe.map((observation) => ({ kind: "observe" as const, characterId: characterId!, field: observation.field, value: observation.value,
         mode: observation.mode, speakerCharacterId: observation.speakerCharacterId, evidence: evidence(observation), supersedesObservationId: null }))
-    ] }, automatic ? { suppressRetractedFacts: true, attachment: { characterId, basis: identityBasis, sourceRanges } } : { suppressRetractedFacts: true });
+    ] }, automatic && sourceRanges ? { suppressRetractedFacts: true, attachment: { characterId, basis: identityBasis, sourceRanges } } : { suppressRetractedFacts: true });
     observationIds.push(...receipt.observationIds);
     accepted++;
     current = await initializeCastWithClient(client, claim.scope);
+    await proposeProfileEdits(characterId, candidate, split.propose, proposal);
   }
   // Refresh once using the complete roster, so shared aliases remain ambiguous.
   if (characterIds.length) await refreshCastChronicleMetadata(client, claim.scope, current);

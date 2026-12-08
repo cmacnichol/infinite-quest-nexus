@@ -1,4 +1,4 @@
-import { validCampaignRosterAuthority } from "../../contracts/src/archives.js";
+import { assertCampaignPayloadCharacterTrackingVersion, CURRENT_CAMPAIGN_PAYLOAD_VERSIONS, validCampaignRosterAuthority } from "../../contracts/src/archives.js";
 import { archivePolicySnapshotSchema, historicalArchivePolicy, requireCompatibleArchivePreview, type ArchivePolicySnapshot } from "../../contracts/src/archive-policy.js";
 import { createHash, randomUUID } from "node:crypto";
 import { ILLUSTRATION_NEGATIVE_PROMPT_DEFAULT } from "../../contracts/src/illustration-refinement-default.js";
@@ -40,6 +40,8 @@ import {
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
+import { importCastPhotos } from "./campaign-cast-photo-repository.js";
+import { CAMPAIGN_CHARACTER_SETTING_KEYS, parsePortableCampaignCharacterSettings } from "../../contracts/src/campaign-character-settings.js";
 import {
   preseedAcceptedTurnSnapshotFactIds,
   remapAcceptedTurnSnapshotFactReferences,
@@ -993,6 +995,34 @@ function portableDate(value: unknown): string {
   return Number.isNaN(parsed.valueOf()) ? new Date().toISOString() : parsed.toISOString();
 }
 
+function withoutPhotoAssetId(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value) || !("photoAssetId" in value)) return value;
+  const { photoAssetId: _photoAssetId, ...rest } = value as Record<string, unknown>;
+  return rest;
+}
+
+/**
+ * Ruling R7: R0 does not carry world `photoAssetId` through Campaign Archives, because the manifest has no binding or
+ * remap for it yet. Drop it from the world content and campaign character snapshot before storage.
+ * Cast receipt references are validated against the asset inventory and remapped separately.
+ */
+export function withoutCampaignArchivePhotoAssetIds<Payload extends Readonly<Record<string, unknown>>>(payload: Payload): Payload {
+  const world = unknownRecord(payload.world);
+  const content = unknownRecord(world.content);
+  const campaignPayload = unknownRecord(payload.campaign);
+  const campaign = unknownRecord(campaignPayload.campaign);
+  return {
+    ...payload,
+    ...(payload.world === undefined ? {} : { world: { ...world, ...(Array.isArray(content.playableCharacters)
+      ? { content: { ...content, playableCharacters: content.playableCharacters.map(withoutPhotoAssetId) } } : {}) } }),
+    ...(payload.campaign === undefined ? {} : { campaign: {
+      ...campaignPayload,
+      ...(campaignPayload.campaign === undefined ? {} : { campaign: campaign.characterSnapshot == null ? campaign
+        : { ...campaign, characterSnapshot: withoutPhotoAssetId(campaign.characterSnapshot) } })
+    } })
+  };
+}
+
 function rewritePortableAssetPointers(value: unknown, assetIds: ReadonlyMap<string, string>): unknown {
   if (Array.isArray(value)) return value.map((child) => rewritePortableAssetPointers(child, assetIds));
   if (value && typeof value === "object") {
@@ -1256,13 +1286,15 @@ async function commitRichPortableCampaign(
     createdWorld: boolean;
   }>,
 ): Promise<PrivatePortableFamilyMutationResult> {
-  const campaignPayload = unknownRecord(input.payload.campaign);
-  const worldPayload = unknownRecord(input.payload.world);
-  const chronicle = unknownRecord(input.payload.chronicle);
+  const strippedPayload = withoutCampaignArchivePhotoAssetIds(input.payload);
+  const campaignPayload = unknownRecord(strippedPayload.campaign);
+  const worldPayload = unknownRecord(strippedPayload.world);
+  const chronicle = unknownRecord(strippedPayload.chronicle);
   const sourceCampaign = unknownRecord(campaignPayload.campaign);
   const archiveRecords = unknownRecord(campaignPayload.archiveRecords);
   const campaignFormatVersion = campaignPayload.formatVersion;
-  const hasGenerationPolicy = campaignFormatVersion === 4 || campaignFormatVersion === 5;
+  const hasGenerationPolicy = CURRENT_CAMPAIGN_PAYLOAD_VERSIONS.includes(campaignFormatVersion as number);
+  assertCampaignPayloadCharacterTrackingVersion(campaignPayload);
   if (!validCampaignRosterAuthority(sourceCampaign, campaignFormatVersion)) {
     throw new Error("portable_import_payload_invalid");
   }
@@ -1293,13 +1325,18 @@ async function commitRichPortableCampaign(
   const settings: Record<string, unknown> = !hasGenerationPolicy && historicalTurnControlStyle === "flexible_auto"
     ? { ...sourceSettings, turnControlStyle: normalizeHistoricalTurnControlStyle(historicalTurnControlStyle) }
     : { ...sourceSettings };
+  let characterSettings: ReturnType<typeof parsePortableCampaignCharacterSettings>;
+  try { characterSettings = parsePortableCampaignCharacterSettings(sourceSettings); } catch { throw new Error("portable_import_payload_invalid"); }
+  // The character settings live in columns, not in the free-form legacy settings.
+  for (const key of CAMPAIGN_CHARACTER_SETTING_KEYS) delete settings[key];
   const activeTurnNumber = Math.max(0, ...turns.map((turn) => Number(unknownRecord(turn).turnNumber ?? 0)));
   const campaignId = input.targetPlan?.campaignId ?? randomUUID();
   await database.query(
     `INSERT INTO campaigns (
        id,owner_user_id,world_version_id,title,active_turn_number,legacy_settings,story_length_profile,story_context_budget_tokens,
-       turn_control_style,selected_character_id,character_snapshot,character_profile,character_profile_revision,first_appearance_eligible,selected_character_world_id
-     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14,$15)`,
+       turn_control_style,selected_character_id,character_snapshot,character_profile,character_profile_revision,first_appearance_eligible,selected_character_world_id,
+       character_tracking,auto_flesh_out_new_characters,auto_photo_new_characters,character_matching,non_character_rules
+     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17,$18,$19,$20::jsonb)`,
     [campaignId, input.owner.ownerUserId, input.destination.worldVersionId,
       typeof sourceCampaign.title === "string" && sourceCampaign.title.trim() ? sourceCampaign.title : "Imported campaign",
       activeTurnNumber, JSON.stringify(settings),
@@ -1312,7 +1349,9 @@ async function commitRichPortableCampaign(
       sourceCampaign.characterProfile == null ? null : JSON.stringify(sourceCampaign.characterProfile),
       Number(sourceCampaign.characterProfileRevision ?? 0), sourceCampaign.firstAppearanceEligible === true,
       sourceCampaign.selectedCharacterWorldId && sourceCampaign.selectedCharacterWorldId === worldPayload.sourceWorldId
-        ? input.destination.worldId : sourceCampaign.selectedCharacterWorldId ?? null]
+        ? input.destination.worldId : sourceCampaign.selectedCharacterWorldId ?? null,
+      characterSettings.characterTracking, characterSettings.autoFleshOutNewCharacters, characterSettings.autoPhotoNewCharacters,
+      characterSettings.characterMatching, JSON.stringify(characterSettings.nonCharacterRules)]
   );
   const maps: RichIdMaps = {
     campaign: new Map([[String(sourceCampaign.sourceCampaignId ?? "source-campaign"), campaignId]]),
@@ -1549,8 +1588,18 @@ async function commitRichPortableCampaign(
     database, input.owner.ownerUserId, input.destination.worldId, input.destination.worldVersionId,
     campaignId, maps, input.publishedAssets,
   );
-  await importCampaignCast(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.cast,
-    { turns: maps.turn, worlds: new Map([[String(worldPayload.sourceWorldVersionId), input.destination.worldVersionId]]) });
+  const { characterIds: castCharacterIds } = await importCampaignCast(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.cast,
+    { turns: maps.turn, worlds: new Map([[String(worldPayload.sourceWorldVersionId), input.destination.worldVersionId]]), assets: restoredAssets.assetIds });
+  await importCastPhotos(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.castPhotos,
+    { characters: castCharacterIds, assets: restoredAssets.assetIds });
+  for (const turnValue of turns) {
+    const turn = unknownRecord(turnValue);
+    if (turn.povCharacterId === undefined || turn.povCharacterId === null) continue;
+    const mappedCharacter = typeof turn.povCharacterId === "string" ? castCharacterIds.get(turn.povCharacterId) : undefined;
+    if (!mappedCharacter) throw new Error("archive_format_invalid");
+    await database.query("UPDATE turns SET pov_character_id=$1 WHERE id=$2 AND campaign_id=$3 AND owner_user_id=$4",
+      [mappedCharacter, requireRichId(maps.turn, turn.id), campaignId, input.owner.ownerUserId]);
+  }
   if (input.createdWorld) {
     await database.query(
       "UPDATE world_versions SET content=$2::jsonb WHERE id=$1 AND owner_user_id=$3",
@@ -1684,7 +1733,8 @@ async function commitPortableCampaign(
     && campaignSeed.selectedCharacterId.trim()
     ? campaignSeed.selectedCharacterId.trim()
     : null;
-  const characterSnapshot = selectedCharacterId ? unknownRecord(campaignSeed.characterSnapshot) : null;
+  // Ruling R7: archived character snapshots never carry a world photo reference in R0.
+  const characterSnapshot = selectedCharacterId ? unknownRecord(withoutPhotoAssetId(campaignSeed.characterSnapshot)) : null;
   const characterProfile = campaignSeed.characterProfile && typeof campaignSeed.characterProfile === "object"
     && !Array.isArray(campaignSeed.characterProfile)
     ? campaignSeed.characterProfile

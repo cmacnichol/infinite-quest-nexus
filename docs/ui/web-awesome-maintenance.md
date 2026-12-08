@@ -54,18 +54,11 @@ try {
 }
 ```
 
-For Core verification, keep `VITE_UI_COMPONENTS=web-awesome` and build both the Core app and fixture before running the focused Core/CSP fixture or complete mocked browser set:
+The Quiet Leaf and Web Awesome browser suites were removed on 2026-12-06 because no CI job ran them. The linkedom unit tests (`tests/unit/web-next-quiet-leaf-*.test.ts`) remain. Before enabling Core by default, or upgrading it, restore or replace the browser coverage for CSP, focus, keyboard, navigation, preferences, and composer geometry. The removed files are in Git history at `1c17a47a`.
 
-```powershell
-pnpm exec playwright test --config playwright.web-awesome.config.ts tests/e2e/web-awesome-core.e2e.test.ts
-pnpm exec playwright test --config playwright.web-awesome.config.ts
-```
+For interactive catalogue inspection, build the Core app and the fixture, run `pnpm exec tsx scripts/serve-ui-test-build.ts` in a dedicated terminal, and open [the catalogue](http://127.0.0.1:43175/ui-test/?catalogue=1). Add `&panel=automatic`, `comfortable`, `wide`, or `full` to inspect one panel. Do not rebuild bundles while the helper is running. Restore any previous `VITE_UI_COMPONENTS` value when finished.
 
-For a native-built app with `VITE_UI_COMPONENTS=native`, run only `pnpm exec playwright test --config playwright.web-awesome.config.ts tests/e2e/quiet-leaf-navigation.e2e.test.ts`. That file includes native composer geometry. Its native-only case is intentionally skipped in the full Core run. Rebuild Core plus the fixture when returning to the Core preview; do not run Core-only Story selectors against native markup.
-
-The test configuration starts and stops its own loopback-only helper at port 43175. For interactive catalogue inspection, run `pnpm exec tsx scripts/serve-ui-test-build.ts` in a dedicated terminal and open [the catalogue](http://127.0.0.1:43175/ui-test/?catalogue=1). Add `&panel=automatic`, `comfortable`, `wide`, or `full` to inspect one panel. Stop that helper before running Playwright; the configuration deliberately refuses to reuse an unknown server. Do not start another helper or rebuild bundles while tests are running. Restore any previous `VITE_UI_COMPONENTS` value when finished.
-
-The catalogue uses fictional test-only content. It is not a live campaign, and its mocked API tests do not prove durable generation or provider parity. Record exact commands, candidate SHA, browser versions, and results in the acceptance record; these commands collect evidence, not release approval. The separate runtime configuration and [Story smoke checklist](../workflows/story-interface-smoke-test.md) remain required before default-on.
+The catalogue uses fictional test-only content. It is not a live campaign, and it does not prove durable generation or provider parity. Record exact commands, candidate SHA, browser versions, and results in the acceptance record; these commands collect evidence, not release approval. The [Story smoke checklist](../workflows/story-interface-smoke-test.md) remains required before default-on.
 
 ## Docker and release boundary
 

@@ -60,6 +60,14 @@ export function assessCampaignTransferCompatibility(input: CompatibilityInput): 
       message: issue.message
     });
   }
+  for (const warning of readiness.warnings ?? []) {
+    findings.push({
+      code: `target_${warning.code.replaceAll("-", "_")}`,
+      severity: "warning",
+      scope: "world",
+      message: warning.message
+    });
+  }
   if (input.sourceContent.schemaVersion !== input.targetContent.schemaVersion) {
     findings.push({
       code: "world_schema_version_changed",

@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import sharp from "sharp";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 for (const surface of ["legacy", "web-next"] as const) {
   test(`${surface} refreshes invalid illustration data into a visible stored image without generation`, async ({ page }) => {
@@ -56,6 +57,6 @@ for (const surface of ["legacy", "web-next"] as const) {
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
     await mkdir("test-results/review-assets/illustration-repair", { recursive: true });
-    await page.screenshot({ path: `test-results/review-assets/illustration-repair/${surface}-recovered.png`, fullPage: true });
+    await captureEvidence(page, { path: `test-results/review-assets/illustration-repair/${surface}-recovered.png`, fullPage: true });
   });
 }

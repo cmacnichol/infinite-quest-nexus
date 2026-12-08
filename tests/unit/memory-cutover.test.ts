@@ -20,7 +20,7 @@ async function productionTypeScript(directory: string): Promise<readonly Readonl
   return files;
 }
 
-describe("Task 14b3 Chronicle consumer cutover", () => {
+describe("Chronicle consumer cutover", () => {
   it("leaves no production or test path to the retired Chronicle implementations", async () => {
     const scanned = (await Promise.all([
       productionTypeScript("services/api/src"),

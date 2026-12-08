@@ -10,6 +10,7 @@
 .cast-dialog::backdrop { background: #0009; backdrop-filter: blur(6px); }
 .cast-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .cast-heading h2 { margin: 0; }
+.cast-heading button { flex: none; }
 .cast-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 20px 0; }
 .cast-toolbar input { flex: 1; min-width: 140px; }
 .cast-roster { list-style: none; padding: 0; }
@@ -60,9 +61,52 @@
 .cast-dialog .cast-world-pin input[type="checkbox"] { width: auto; flex: none; margin: 0; }
 
 .cast-dialog .cast-choice { display: flex; align-items: center; gap: .55rem; min-height: 44px; }
-.cast-dialog .cast-choice input[type="checkbox"] { width: auto; margin: 0; flex: none; order: -1; }
+.cast-dialog .cast-choice input[type="checkbox"], .cast-dialog .cast-choice input[type="radio"] { width: auto; margin: 0; flex: none; order: -1; }
 .story-draft-review fieldset, .cast-suggestions fieldset {
   min-width: 0; margin-block: .85rem; padding: .8rem 1rem;
   border: 1px solid var(--border, #536075); border-radius: .75rem;
 }
 .story-draft-review blockquote { margin: .65rem 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--accent, #d8b4fe); }
+
+/* Add character and New character. The gap keeps the focus ring of the name off its label. */
+.cast-dialog .cast-add { margin-top: .85rem; }
+.cast-dialog .cast-add label { display: grid; gap: .65rem; }
+.cast-dialog .cast-add input { width: 100%; min-height: 44px; box-sizing: border-box; }
+
+/* Needs attention: one card per review group. */
+.review-result, .review-accept-all, .review-group-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+.review-accept-all { margin-block: .75rem; }
+.review-group { margin-block: .85rem; padding: .8rem 1rem; border: 1px solid var(--border, #536075); border-radius: .75rem; }
+.review-group h4 { margin: 0; }
+.review-group fieldset { min-width: 0; margin: .75rem 0; padding: 0; border: 0; }
+.review-group legend { padding: 0; font-weight: 600; }
+.review-group select { width: 100%; box-sizing: border-box; }
+.review-preview p { margin-block: .3rem; }
+.review-passage blockquote, .review-create blockquote { margin: .65rem 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--accent, #d8b4fe); }
+.review-create ul { padding: 0; list-style: none; }
+
+/* Matched automatically: one card per match. */
+.match-row { margin-block: .85rem; padding: .8rem 1rem; border: 1px solid var(--border, #536075); border-radius: .75rem; }
+.match-row h4 { margin: 0; }
+.match-row blockquote { margin: .65rem 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--accent, #d8b4fe); }
+
+/* The upgrade notice on the roster. */
+.cast-matching-notice > div:not(:empty) { margin-block: .85rem; padding: .4rem 1rem .8rem; border: 1px solid var(--border, #536075); border-radius: .75rem; }
+.cast-matching-notice > p:empty { display: none; }
+
+/* Character tracking and matching, in the campaign settings of both apps. */
+.character-settings { display: grid; gap: .75rem; min-width: 0; }
+.character-settings p, .character-settings h3, .character-settings h4 { margin: 0; }
+.character-settings .campaign-field { display: grid; gap: .45rem; }
+.character-settings select { min-height: 44px; }
+.character-settings fieldset { display: grid; gap: .4rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.character-settings legend { padding: 0; font-weight: 600; }
+.character-settings .character-settings-choice { display: flex; align-items: center; gap: .6rem; min-height: 44px; cursor: pointer; }
+.character-settings .character-settings-choice input[type=radio] { width: 1.15rem; min-width: 0; height: 1.15rem; min-height: 0; margin: 0; padding: 0; flex: none; }
+.character-settings .character-settings-choice + p { margin-inline-start: 1.75rem; }
+.character-settings [role=status]:empty, .character-settings p:empty { display: none; }
+.character-settings > section { display: grid; gap: .6rem; min-width: 0; }
+.character-settings-rules { margin: 0; padding: 0; list-style: none; }
+.character-settings-rules li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem; min-height: 44px; padding-block: .3rem; }
+.character-settings-rules span { min-width: 0; overflow-wrap: anywhere; }
+.character-settings button { min-height: 44px; justify-self: start; }

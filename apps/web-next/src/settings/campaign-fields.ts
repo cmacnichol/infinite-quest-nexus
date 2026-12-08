@@ -1,4 +1,5 @@
-import type { StoryMemorySettings } from "@infinite-quest/contracts";
+import type { CampaignTurnControlStyle, StoryMemorySettings } from "@infinite-quest/contracts";
+import { PLAY_MODE_FIELD_LABEL, PLAY_MODE_LOCKED_NOTE, PLAY_MODE_NOTE, playModeOptions } from "@infinite-quest/client-core";
 import type { CampaignSummary } from "../campaign-editor-api";
 import { escapeCampaignText } from "../campaign-editor-model";
 export type JsonRecord = Record<string, unknown>;
@@ -86,8 +87,12 @@ export function storyMemorySettingsMarkup(settings: StoryMemorySettings | null, 
 
 
 export function storyBehaviorFields(c: CampaignSummary, providers: ProviderSummary[], includeProvider = true): string {
-  const visibleTurnControlStyle = c.turnControlStyle === "flexible_scene" ? "flexible_scene" : "flexible_action";
-  return `${includeProvider ? field("Text provider profile", `<select name="textProviderProfileId">${providerOptions(providers, "text", c.textProviderProfileId, "Select a text provider")}</select>`) : ""}${field("Turn input style", `<select name="turnControlStyle">${option("flexible_action", "Action", visibleTurnControlStyle)}${option("flexible_scene", "Story Direction", visibleTurnControlStyle)}</select>`)}${field("Response length", `<select name="storyLengthProfile">${["brief", "standard", "long", "extended"].map((v) => option(v, v[0].toUpperCase() + v.slice(1), c.storyLengthProfile)).join("")}</select>`)}${field("Story context", `<select name="storyContextBudgetTokens" title="Target context for future Story generation. Provider limits still apply.">${[[32000, "32k"], [64000, "64k"], [128000, "128k"], [256000, "256k"], [1000000, "1m"], [2000000, "2m"], [4000000, "4m"]].map(([value, label]) => option(String(value), String(label), String(c.storyContextBudgetTokens))).join("")}</select>`)}`;
+  const current: CampaignTurnControlStyle = c.turnControlStyle === "flexible_scene" || c.turnControlStyle === "action_only" ? c.turnControlStyle : "flexible_action";
+  const playModes = playModeOptions({ current, activeTurnNumber: c.activeTurnNumber, includeActionOnly: true });
+  const locked = playModes.some((mode) => mode.disabled);
+  const playModeControl = `<select name="turnControlStyle" aria-describedby="play-mode-note">${playModes.map((mode) => `<option value="${mode.value}"${mode.value === current ? " selected" : ""}${mode.disabled ? " disabled" : ""}>${escapeCampaignText(mode.label)}</option>`).join("")}</select>`;
+  const playModeNote = `<p id="play-mode-note" class="campaign-field-hint" data-play-mode-note>${escapeCampaignText(PLAY_MODE_NOTE)}${locked ? ` <span data-play-mode-locked>${escapeCampaignText(PLAY_MODE_LOCKED_NOTE)}</span>` : ""}</p>`;
+  return `${includeProvider ? field("Text provider profile", `<select name="textProviderProfileId">${providerOptions(providers, "text", c.textProviderProfileId, "Select a text provider")}</select>`) : ""}${field(PLAY_MODE_FIELD_LABEL, playModeControl)}${playModeNote}${field("Response length", `<select name="storyLengthProfile">${["brief", "standard", "long", "extended"].map((v) => option(v, v[0].toUpperCase() + v.slice(1), c.storyLengthProfile)).join("")}</select>`)}${field("Story context", `<select name="storyContextBudgetTokens" title="Target context for future Story generation. Provider limits still apply.">${[[32000, "32k"], [64000, "64k"], [128000, "128k"], [256000, "256k"], [1000000, "1m"], [2000000, "2m"], [4000000, "4m"]].map(([value, label]) => option(String(value), String(label), String(c.storyContextBudgetTokens))).join("")}</select>`)}`;
 }
 
 export function semanticRetrievalHealthView(health: JsonRecord): Record<string, string> {

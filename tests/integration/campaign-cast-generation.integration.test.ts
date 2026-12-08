@@ -26,6 +26,7 @@ import { sha256 } from "../../packages/domain/src/text.js";
 import { CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { selectCastContext } from "../../packages/domain/src/campaign-cast-context.js";
 import type { StreamingIllustrationConfig } from "../../packages/application/src/illustration/types.js";
+import { withoutGeneratedIds } from "../helpers/generated-ids.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 const secret = "cast-generation-test-secret";
@@ -158,6 +159,12 @@ integration("campaign cast composed generation", () => {
     expect(changed.castRevision).toBe(updated.revision); expect(changed.castRevision).not.toBe(value.castRevision);
     expect(changed.omitted).toContainEqual({ characterId: person.character.id, reason: "ignored" });
     expect((await createCastContextPreview(pool, { castContextEnabled: false, storyMemoryCapability: "r3" })(scope.ownerUserId, scope.campaignId, { query: "Mara", inputMode: "action" })).disabledReason).toContain("disabled");
+    for (const level of ["off", "track"]) {
+      await pool.query("UPDATE campaigns SET character_tracking=$2 WHERE id=$1", [scope.campaignId, level]);
+      expect((await preview(scope.ownerUserId, scope.campaignId, { query: "Ask Mara.", inputMode: "action" })).disabledReason)
+        .toBe("Character tracking for this campaign does not send supporting characters to the story.");
+    }
+    await pool.query("UPDATE campaigns SET character_tracking=NULL WHERE id=$1", [scope.campaignId]);
     await saveStoryMemoryEnrollment(pool, scope, { capability: "r1", reviewMode: "off" }, { installedCapability: "r3", enforceEnabled: true });
     const providerBefore = (await pool.query("SELECT provider_type,text_selection,default_model FROM provider_profiles WHERE id=$1", [providerProfileId])).rows[0];
     try {
@@ -239,6 +246,7 @@ integration("campaign cast composed generation", () => {
     const requests: { operation: string; input: string; previousResponseId: unknown }[] = [];
     let operation = "";
     const collaborators: GenerationExecutionCollaborators = {
+      characterTracking: { castEditingEnabled: true, castDiscoveryEnabled: true, castAutoMatchEnabled: true, castContextEnabled: true },
       memory: memoryGeneration(pool, secret),
       illustration: { loadStreamingIllustrationConfig: async () => disabledIllustration,
         createProvisionalSet: async () => null, createProvisionalSegment: async () => false,
@@ -339,7 +347,7 @@ integration("campaign cast composed generation", () => {
       ]));
       expect(outgoing.input).toContain("A safe keeper");
       expect(outgoing.input).toContain("silver");
-      expect(outgoing.input).not.toMatch(/PRIVATE_REASONING_CANARY|PRIVATE_CREDENTIAL_CANARY|PRIVATE_EXTENSION_CANARY|PRIVATE_VISUAL_CANARY|1d20/);
+      expect(withoutGeneratedIds(outgoing.input)).not.toMatch(/PRIVATE_REASONING_CANARY|PRIVATE_CREDENTIAL_CANARY|PRIVATE_EXTENSION_CANARY|PRIVATE_VISUAL_CANARY|1d20/);
     }
     expect(outgoing.input).not.toContain("FOREIGN_CAST_SECRET");
     expect(outgoing.input).not.toContain("FOREIGN_CAST_PROFILE");

@@ -68,6 +68,7 @@ export function createGenerationExecutionCollaborators(
   return {
     ...(providers.prepareCastDiscoveryExecution ? { prepareCastDiscoveryExecution: providers.prepareCastDiscoveryExecution } : {}),
     ...(providers.castLexicalMentionsEnabled === true ? { castLexicalMentionsEnabled: true } : {}),
+    ...(providers.characterTracking ? { characterTracking: providers.characterTracking } : {}),
     memory: memory.generation,
     illustration: illustration.generation,
     prepareIllustrationTextExecution: async ({ ownerUserId, campaignId, operationPrompt }) => {
@@ -142,7 +143,7 @@ export function createGenerationExecutionCollaborators(
           eligible: (operation, streaming, schema) => {
             const result = providers.responseFormatCapabilities.eligibilityV2({
               advertisement: advertised as never,
-              providerType: profile.providerType as "openrouter" | "openai_compatible",
+              providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
               endpointIdentity: profile.endpointIdentity ?? "",
               model: profile.model,
               routeConfigHash: authority.routeConfigHash,
@@ -190,7 +191,7 @@ export function createGenerationExecutionCollaborators(
         throw new ResponseContractPreflightError("response_contract_identity_mismatch", "The provider profile changed during response-contract discovery.");
       }
       const verificationEvidence: unknown[] = [];
-      const responseProfile = { ...profile, providerType: profile.providerType as "openrouter" | "openai_compatible" };
+      const responseProfile = { ...profile, providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio" };
       const eligibility = (operation: Parameters<typeof getProviderOutputSchema>[0], streaming: boolean) => {
         const schema = getProviderOutputSchema(operation);
         const result = providers.responseFormatCapabilities.eligibility({

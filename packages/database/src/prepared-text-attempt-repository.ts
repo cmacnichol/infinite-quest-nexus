@@ -6,7 +6,7 @@ import type {
   PresetRouteFailureReason
 } from "../../story-engine/src/index.js";
 import type { TextRouteCandidate } from "../../contracts/src/text-execution-plan.js";
-import { projectProviderFailureEvidence, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { openRouterErrorTypeSchema, projectProviderFailureEvidence, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 import { stableStringify } from "../../domain/src/text.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
@@ -30,6 +30,7 @@ type AttemptRow = Readonly<{
   emitted_output: boolean;
   response_started_at: Date | string | null;
   failure_diagnostic: unknown;
+  openrouter_error_type: unknown;
 }>;
 
 type CampaignCostAttribution = Readonly<{
@@ -114,6 +115,7 @@ function record(row: AttemptRow): PhysicalAttemptRecord {
     request: { body: row.request_body, payloadHash: row.request_payload_hash },
     responseStarted: row.response_started_at !== null,
     failureDiagnostic: projectProviderFailureEvidence(row.failure_diagnostic),
+    openRouterErrorType: openRouterErrorTypeSchema.safeParse(row.openrouter_error_type).data ?? null,
     providerResponseId: row.provider_response_id,
     returnedModel: row.returned_model,
     returnedProviderRoute: row.returned_provider_route,
@@ -337,7 +339,7 @@ async function loadAttempt(client: DatabaseClient, attemptId: string): Promise<P
   const result = await client.query<AttemptRow>(
     `SELECT id,status,logical_reservation,plan_hash,requested_preset_slug,requested_preset_version_id,
             requested_preset_config_hash,candidate_ordinal,requested_model,provider_policy,
-            request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic
+            request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type
        FROM prepared_text_physical_attempts WHERE id=$1`,
     [attemptId]
   );
@@ -368,7 +370,7 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
         const existing = await client.query<AttemptRow>(
           `SELECT id,status,logical_reservation,plan_hash,requested_preset_slug,requested_preset_version_id,
                   requested_preset_config_hash,candidate_ordinal,requested_model,provider_policy,
-                  request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic
+                  request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type
              FROM prepared_text_physical_attempts
             WHERE logical_kind=$1 AND reservation_key=$2 AND candidate_ordinal=$3 FOR UPDATE`,
           [input.logicalReservation.kind, key, input.candidateOrdinal]
@@ -393,7 +395,7 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
            ) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)
            RETURNING id,status,logical_reservation,plan_hash,requested_preset_slug,requested_preset_version_id,
                      requested_preset_config_hash,candidate_ordinal,requested_model,provider_policy,
-                     request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic`,
+                     request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type`,
           [input.logicalReservation.ownerUserId, input.logicalReservation.kind, key, JSON.stringify(input.logicalReservation),
             input.planProvenance.planHash, input.planProvenance.preset?.slug ?? null,
             input.planProvenance.preset?.versionId ?? null, input.planProvenance.preset?.configHash ?? null,
@@ -458,11 +460,15 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
         const attribution = await lockCampaignCostAttribution(client, reservation);
         if ((reservation.kind === "story" || reservation.kind === "illustration" || reservation.kind === "cast_discovery") && !attribution) return null;
         const failureDiagnostic = safeFailureDiagnostic(completion);
+        const openRouterErrorType = completion.outcome === "failed"
+          ? openRouterErrorTypeSchema.safeParse(completion.openRouterErrorType).data ?? null
+          : null;
         const updated = await client.query<{ id: string }>(
           `UPDATE prepared_text_physical_attempts
               SET status='completed',outcome=$5,failure_reason=$6,provider_response_id=coalesce(provider_response_id,$7),
                   returned_model=coalesce(returned_model,$8),returned_provider_route=coalesce(returned_provider_route,$9),
-                  usage=$10::jsonb,reported_cost=$11::jsonb,emitted_output=(emitted_output OR $12),failure_diagnostic=$13::jsonb,completed_at=clock_timestamp()
+                  usage=$10::jsonb,reported_cost=$11::jsonb,emitted_output=(emitted_output OR $12),failure_diagnostic=$13::jsonb,
+                  openrouter_error_type=$14,completed_at=clock_timestamp()
             WHERE id=$1 AND owner_user_id=$2 AND logical_kind=$3 AND reservation_key=$4 AND status='dispatched'
               AND (provider_response_id IS NULL OR provider_response_id IS NOT DISTINCT FROM $7)
               AND (returned_model IS NULL OR returned_model IS NOT DISTINCT FROM $8)
@@ -472,13 +478,13 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
             completion.failureReason ?? null, completion.providerResponseId, completion.returnedModel,
             completion.returnedProviderRoute, completion.usage === null ? null : JSON.stringify(completion.usage),
             completion.reportedCost === null ? null : JSON.stringify(completion.reportedCost), completion.emittedOutput,
-            failureDiagnostic === null ? null : JSON.stringify(failureDiagnostic)]
+            failureDiagnostic === null ? null : JSON.stringify(failureDiagnostic), openRouterErrorType]
         );
         if (!updated.rows[0]) return null;
         const attempt = await client.query<AttemptRow>(
           `SELECT id,status,logical_reservation,plan_hash,requested_preset_slug,requested_preset_version_id,
                   requested_preset_config_hash,candidate_ordinal,requested_model,provider_policy,
-                  request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic
+                  request_payload_hash,request_body,provider_response_id,returned_model,returned_provider_route,emitted_output,response_started_at,failure_diagnostic,openrouter_error_type
              FROM prepared_text_physical_attempts WHERE id=$1`,
           [attemptId]
         );

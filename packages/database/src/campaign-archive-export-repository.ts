@@ -3,7 +3,9 @@ import { archiveAssetRecordSchema, sanitizePortableMetadata } from "../../contra
 import type { WorldContent } from "../../contracts/src/world-library.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { exportCampaignCast } from "./campaign-cast-portability.js";
-import type { PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
+import { portableCastReceiptAssetIds, type PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
+import type { PortableCastPhotos } from "../../contracts/src/campaign-cast-photos.js";
+import { exportCastPhotos } from "./campaign-cast-photo-repository.js";
 
 type SnapshotCampaign = Record<string, any> & {
   id: string;
@@ -52,6 +54,7 @@ export type CampaignArchiveExportAssetInventory = Readonly<{
 export type CampaignArchiveExportSnapshot = Readonly<{
   ownerUserId: string;
   cast?: PortableCampaignCast;
+  castPhotos?: PortableCastPhotos;
   campaign: SnapshotCampaign;
   turns: readonly Record<string, any>[];
   profileEdits: readonly unknown[];
@@ -112,6 +115,7 @@ async function collectAssets(
   campaignId: string,
   worldVersionId: string,
   worldId: string,
+  photoAssetIds: readonly string[] = [],
 ): Promise<CampaignArchiveExportAssetInventory> {
   type BindingRow = { asset_id: string; binding: ArchiveAssetBinding };
   const references = await client.query<BindingRow>(`SELECT r.asset_id,
@@ -162,6 +166,7 @@ async function collectAssets(
   for (const result of [references, segmentAssets, worldCover, generationContexts]) {
     for (const row of result.rows) add(row.asset_id, row.binding);
   }
+  for (const assetId of photoAssetIds) add(assetId, { role: "campaign_asset", campaignId });
   for (const job of imageJobs.rows) {
     add(job.asset_id, job.target_type === "turn_illustration"
       ? { role: "turn_illustration", campaignId: job.campaign_id, turnId: job.turn_id! }
@@ -232,20 +237,22 @@ export async function loadCampaignArchiveExportSnapshot(
   const client = await pool.connect();
   try {
     await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const campaign = (await client.query<SnapshotCampaign>(`SELECT c.*,w.id AS world_id,w.title AS world_title,wv.version_number,wv.content,cs.*,cs.revision AS state_revision
+    const campaign = (await client.query<SnapshotCampaign>(`SELECT c.*,starting.character_profile,starting.character_profile_revision,w.id AS world_id,w.title AS world_title,wv.version_number,wv.content,cs.*,cs.revision AS state_revision
       FROM campaigns c JOIN world_versions wv ON wv.id=c.world_version_id AND wv.owner_user_id=c.owner_user_id
       JOIN worlds w ON w.id=wv.world_id AND w.owner_user_id=c.owner_user_id
       JOIN campaign_state cs ON cs.campaign_id=c.id AND cs.owner_user_id=c.owner_user_id
+      JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id
      WHERE c.id=$1 AND c.owner_user_id=$2`, [campaignId, ownerUserId])).rows[0];
     if (!campaign) throw Object.assign(new Error("Campaign not found."), { statusCode: 404, expose: true });
     const turns = (await client.query<Record<string, any>>(`SELECT id,turn_number,action,input_mode,input_mode_source,narration,choices,custom_action_suggestion,image_prompt,image_url,
-      mechanics_private,state_snapshot_private,model_metadata,generation_policy,accepted_at FROM turns
+      mechanics_private,state_snapshot_private,model_metadata,generation_policy,pov_character_id,accepted_at FROM turns
       WHERE campaign_id=$1 AND owner_user_id=$2 AND accepted_at IS NOT NULL ORDER BY turn_number`, [campaignId, ownerUserId])).rows;
     if (Number(turns.at(-1)?.turn_number ?? 0) !== Number(campaign.active_turn_number)) {
       throw exportError("Accepted turns do not match the campaign active turn number.");
     }
     const values = [ownerUserId, campaignId] as const;
     const cast = await exportCampaignCast(client, { ownerUserId, campaignId });
+    const castPhotos = cast ? await exportCastPhotos(client, { ownerUserId, campaignId }) : undefined;
     const profileEdits = await queryRows(client, "SELECT id,revision,previous_profile,next_profile,edit_source,created_at FROM campaign_character_profile_edits WHERE owner_user_id=$1 AND campaign_id=$2 ORDER BY revision", values);
     const stateEdits = await queryRows(client, "SELECT id,effective_turn_number,revision,state_snapshot_private,changed_fields,created_at FROM campaign_state_edits WHERE owner_user_id=$1 AND campaign_id=$2 ORDER BY revision", values);
     const narrationCorrections = await queryRows(client, `SELECT id,turn_id,revision,narration,
@@ -262,12 +269,13 @@ export async function loadCampaignArchiveExportSnapshot(
     const memories = await queryRows(client, "SELECT id,turn_id,memory_kind,ordinal,content,token_estimate,importance,entities,entity_ids,metadata,created_at,updated_at FROM chronicle_memories WHERE owner_user_id=$1 AND campaign_id=$2 ORDER BY ordinal,id", values);
     const summaries = await queryRows(client, "SELECT id,summary_kind,through_turn,content,created_at FROM summary_checkpoints WHERE owner_user_id=$1 AND campaign_id=$2 ORDER BY through_turn,id", values);
     const legacy = await client.query<{ content: unknown; through_turn: number }>("SELECT content,through_turn FROM summary_checkpoints WHERE owner_user_id=$1 AND campaign_id=$2 AND summary_kind='legacy_full_history' ORDER BY through_turn DESC,created_at DESC LIMIT 1", [...values]);
-    const assets = await collectAssets(client, ownerUserId, campaignId, campaign.world_version_id, campaign.world_id);
+    const assets = await collectAssets(client, ownerUserId, campaignId, campaign.world_version_id, campaign.world_id,
+      [...(castPhotos?.photos.map((photo) => photo.assetId) ?? []), ...(cast ? portableCastReceiptAssetIds(cast) : [])]);
     const latestStateRevision = Math.max(0, ...stateEdits.map((edit) => Number((edit as { revision?: unknown }).revision ?? 0)));
     if (latestStateRevision > Number(campaign.state_revision)) throw exportError("Campaign state revision does not match the captured state edit ledger.");
     await client.query("COMMIT");
     return {
-      ownerUserId, campaign, turns, profileEdits, stateEdits, narrationCorrections, migrations, ...(cast ? { cast } : {}),
+      ownerUserId, campaign, turns, profileEdits, stateEdits, narrationCorrections, migrations, ...(cast ? { cast } : {}), ...(castPhotos ? { castPhotos } : {}),
       illustrationConfig: illustrationConfigs[0] ?? null, illustrationSets, illustrationSegments,
       costs, memories, summaries, legacyHistory: legacy.rows[0] ?? null, assets,
     };
