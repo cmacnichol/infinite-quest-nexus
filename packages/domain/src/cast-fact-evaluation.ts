@@ -50,7 +50,7 @@ export function evaluateCastFacts(fixture: CastFactFixture, factPolicy: CastFact
         knownCharacters: people, identityPolicy: "confident_v3", factPolicy, pointOfViewCharacterId: idOf(paragraph.pointOfView) });
       const accepted = validation.accepted[0];
       return { paragraphId: paragraph.id, character: proposal.character, field: proposal.field, value: proposal.value, label: proposal.label,
-        result: accepted?.observations.length ? "published" : validation.unresolved.length ? "review" : "dropped" };
+        result: accepted?.observations.length ? "published" : validation.unresolved.length || accepted?.review.length ? "review" : "dropped" };
     });
   });
 }

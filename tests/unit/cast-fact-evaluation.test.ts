@@ -19,4 +19,13 @@ describe("character fact evaluation", () => {
   it("the old policy still gives the recorded baseline", () => {
     expect({ all: score(fixture, "strict"), heldBack: score(heldBack, "strict") }).toEqual(fixture.baseline);
   });
+
+  it.each([["all paragraphs", fixture], ["the held-back paragraphs", heldBack]] as const)("sentence_v2 meets the gate on %s", (name, part) => {
+    const before = score(part, "strict"), after = score(part, "sentence_v2");
+    const numbers = `${name}: ${JSON.stringify({ strict: before, sentence_v2: after })}`;
+    expect(after.situation.falseRate, numbers).toBeLessThanOrEqual(0.05);
+    expect(after.stable.precision, numbers).toBeGreaterThanOrEqual(before.stable.precision);
+    expect(after.reviewItemsPerParagraph, numbers).toBeLessThanOrEqual(before.reviewItemsPerParagraph);
+    expect(after.situation.correct, numbers).toBeGreaterThan(before.situation.correct);
+  });
 });
