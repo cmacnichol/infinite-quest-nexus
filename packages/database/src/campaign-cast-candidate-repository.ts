@@ -2,7 +2,6 @@ import { reviewCastDetailSchema, reviewCastDetailResultSchema, type ReviewCastDe
 import { isSeededFixedCandidateHidden, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { z } from "zod";
 import { campaignCharacterProfileSchema, characterProfileSchema, playableCharacterSchema } from "../../contracts/src/world-library.js";
-import { writeStartingCharacterProfile } from "./campaign-transfer-character-repository.js";
 import { randomUUID } from "node:crypto";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
@@ -17,7 +16,7 @@ import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWithClient, retractedDiscoveryFactFilterWithClient } from "./campaign-cast-repository.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
-import { readStartingProfile } from "./starting-profile-repository.js";
+import { readStartingProfile, writeStartingCharacterProfile } from "./starting-profile-repository.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { countCastReviewItems, readCastReview, readCastReviewNames } from "./campaign-cast-review-read.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
@@ -171,7 +170,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           if (character.origin.kind === "protagonist") {
             await client.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId]);
             const stored = await readStartingProfile(client, scope);
-            // The cast fence does not move when the profile is edited elsewhere, so Apply also fences on the profile
+            // An older release edits the profile without moving the cast fence, so Apply also fences on the profile
             // revision the proposal was shown at; a newer profile edit is never silently overwritten.
             if (request.action !== "confirm" || request.expectedProfileRevision === undefined
               || stored.revision !== request.expectedProfileRevision) throw new CampaignCastError("cast_revision_conflict");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCampaignCastApi } from "../../packages/client-web/src/campaign-cast-api.js";
 import Fastify from "fastify";
+import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { turnSummarySchema } from "../../packages/contracts/src/client-api.js";
 import { registerCampaignCastRoutes } from "../../services/api/src/campaign-cast-routes.js";
 import { dismissedReviewPageSchema, reviewDecisionResultSchema } from "../../packages/contracts/src/campaign-cast-review-decisions.js";
@@ -146,6 +147,21 @@ describe("cast browser adapter", () => {
     await expect(api.nonCharacterRules.add("campaign", "x".repeat(121))).rejects.toMatchObject({ phase: "request" });
     await expect(api.setCharacterMatching("campaign", "sometimes" as never)).rejects.toMatchObject({ phase: "request" });
     expect(sent).toEqual([]);
+  });
+  it("saves the Starting Character's profile and situation in one validated request", async () => {
+    const id = "11111111-1111-4111-8111-111111111111", boundary = { turnNumber: 3, timelineRevision: 0 }, profile = characterProfileSchema.parse({ story: { background: "Sailor" } });
+    const character = { id, name: "Iven", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null }, profile: {}, revision: 2, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0 };
+    const result = { character, revision: 6, boundary, startingProfile: { revision: 3, name: "Iven", profile, inheritedFromSnapshot: false, legacyCharacterText: "" } };
+    const sent: { method: string; path: string; body: unknown }[] = [];
+    const api = createCampaignCastApi({ basePath: "/api/v1", session: { authorization: async () => ({}), onUnauthorized: async () => false },
+      fetchImpl: async (url, init) => { sent.push({ method: init!.method!, path: String(url), body: JSON.parse(String(init!.body)) }); return new Response(JSON.stringify(result), { headers: { "content-type": "application/json" } }); } });
+    const request = { expectedCastRevision: 4, expectedBoundary: boundary, idempotencyKey: "key", expectedProfileRevision: 2, name: "Iven", profile, editSource: "manual" as const,
+      situation: [{ action: "set" as const, field: "state.clothing" as const, value: "A cloak" }, { action: "clear" as const, field: "state.status" as const }] };
+    expect(await api.editStartingProfile("campaign", id, request)).toMatchObject(result);
+    expect(sent).toEqual([{ method: "PUT", path: `/api/v1/campaigns/campaign/cast/${id}/starting-profile`, body: request }]);
+    for (const bad of [{ ...request, situation: [request.situation[0]!, { action: "clear" as const, field: "state.clothing" as const }] }, { ...request, editSource: "ai_organized" as const },
+      { ...request, situation: [{ action: "set" as const, field: "story.background" as never, value: "x" }] }]) await expect(api.editStartingProfile("campaign", id, bad)).rejects.toMatchObject({ phase: "request" });
+    expect(sent).toHaveLength(1);
   });
   it("validates scan ranges before dispatch and preserves explicit Start keys", async () => {
     const sent: unknown[] = [];

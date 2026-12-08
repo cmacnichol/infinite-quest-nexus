@@ -7,6 +7,10 @@ import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../pac
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createCampaignCastApplication } from "../../packages/application/src/campaign-cast/use-cases.js";
 import { registerCampaignCastRoutes } from "../../services/api/src/campaign-cast-routes.js";
+import { campaignCharacterProfileUpdateSchema } from "../../packages/contracts/src/world-library.js";
+import type { EditStartingProfile } from "../../packages/contracts/src/campaign-cast.js";
+import { createPostgresCharacterProfileRepository } from "../../packages/database/src/campaign-transfer-character-repository.js";
+import { createPostgresWorldCampaignTransactionPort } from "../../packages/database/src/world-campaign-transaction.js";
 import { sha256 } from "../../packages/domain/src/text.js";
 
 type Origin = "Added" | "Discovered" | "Starting Cast";
@@ -356,6 +360,123 @@ integration("Starting Character lifecycle and identity refusals", () => {
         expect(readOnly.statusCode).toBe(422);
         expect(readOnly.json()).toMatchObject({ code: "cast_protagonist_read_only", editorDestination: `/api/v1/campaigns/${t.campaignId}/character-profile` });
       } finally { await t.app.close(); }
+    });
+  });
+
+  describe("the combined save", () => {
+    /** Opens the Starting Character as its page does, and returns a request that changes nothing yet. */
+    async function opened() {
+      const f = await fixture();
+      await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2)", [f.campaignId, ownerUserId]);
+      await pool.query("UPDATE campaigns SET character_profile_revision=1 WHERE id=$1", [f.campaignId]);
+      const hero = await f.protagonist();
+      const request = async (change: Partial<EditStartingProfile> & { background?: string } = {}): Promise<EditStartingProfile> => {
+        const { background, ...rest } = change, detail = await f.repo.detail(f.scope, hero.id), shown = detail.startingProfile!;
+        return { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, idempotencyKey: randomUUID(), expectedProfileRevision: shown.revision,
+          name: shown.name, profile: { ...shown.profile, story: { ...shown.profile.story, ...(background === undefined ? {} : { background }) } }, editSource: "manual", ...rest };
+      };
+      const save = (value: unknown, id = hero.id) => f.repo.editStartingProfile!(f.scope, id, value as EditStartingProfile);
+      const stored = async () => (await pool.query(`SELECT c.character_profile,c.character_profile_revision,s.revision,
+          (SELECT count(*)::int FROM campaign_cast_events WHERE campaign_id=c.id) AS events, (SELECT count(*)::int FROM campaign_character_profile_edits WHERE campaign_id=c.id) AS edits
+        FROM campaigns c JOIN campaign_cast_state s ON s.campaign_id=c.id WHERE c.id=$1`, [f.campaignId])).rows[0];
+      return { ...f, hero, request, save, stored };
+    }
+
+    it("saves profile and situation together and returns one new revision", async () => {
+      const f = await opened(), before = await f.stored();
+      const request = await f.request({ background: "A sailor.", situation: [{ action: "set", field: "state.clothing", value: "A wet cloak" }] });
+      const result = await f.save(request);
+      expect(result).toMatchObject({ revision: before.revision + 2, startingProfile: { revision: 2, name: "Iven", inheritedFromSnapshot: false, profile: { story: { background: "A sailor." } } },
+        character: { profile: { "state.clothing": "A wet cloak", "story.background": "A sailor." } } });
+      expect(await f.stored()).toMatchObject({ events: before.events + 2, edits: before.edits + 1, revision: result.revision, character_profile_revision: 2 });
+      const detail = await f.repo.detail(f.scope, f.hero.id);
+      expect(detail).toMatchObject({ revision: result.revision, character: result.character, startingProfile: result.startingProfile });
+      // Sending the same request again returns the stored result and writes nothing.
+      const after = await f.stored();
+      expect(await f.save(request)).toEqual(result);
+      expect(await f.stored()).toEqual(after);
+      await expect(f.save({ ...request, name: "Other" })).rejects.toMatchObject({ code: "cast_idempotency_conflict" });
+    });
+
+    it("writes only the part that changed, and a retry of a profile-only save finds it", async () => {
+      const f = await opened(), before = await f.stored();
+      const same = await f.save(await f.request());
+      expect(same).toMatchObject({ revision: before.revision, startingProfile: { revision: 1 } });
+      expect(await f.stored()).toEqual(before);
+      const profileOnly = await f.request({ background: "A pilot." }), saved = await f.save(profileOnly);
+      expect(await f.stored()).toMatchObject({ events: before.events + 1 });
+      expect(await f.save(profileOnly)).toEqual(saved);
+      const situation = [{ action: "set" as const, field: "state.location" as const, value: "The harbor" }];
+      const placed = await f.save(await f.request({ situation }));
+      expect(placed).toMatchObject({ revision: saved.revision + 1, startingProfile: { revision: 2 } });
+      expect(await f.save(await f.request({ situation }))).toMatchObject({ revision: placed.revision });
+      expect(await f.stored()).toMatchObject({ events: before.events + 2, edits: before.edits + 1 });
+    });
+
+    it("a stale cast revision, boundary or profile revision saves nothing", async () => {
+      const f = await opened(), before = await f.stored();
+      const request = await f.request({ background: "Lost.", situation: [{ action: "set", field: "state.clothing", value: "Lost" }] });
+      for (const stale of [{ expectedCastRevision: request.expectedCastRevision + 1 }, { expectedProfileRevision: 0 }, { expectedProfileRevision: 9 },
+        { expectedBoundary: { turnNumber: 0, timelineRevision: 0 } }, { expectedBoundary: { turnNumber: 1, timelineRevision: 4 } }]) {
+        await expect(f.save({ ...request, ...stale }), JSON.stringify(stale)).rejects.toMatchObject({ code: "cast_revision_conflict" });
+      }
+      // A refused situation value takes the profile part with it.
+      await expect(f.save({ ...request, situation: [{ action: "set", field: "state.status", value: "asleep" }] })).rejects.toMatchObject({ code: "cast_invalid_request" });
+      await expect(f.save({ ...request, situation: [{ action: "set", field: "story.goals", value: "x".repeat(601) }] })).rejects.toMatchObject({ code: "cast_invalid_request" });
+      expect(await f.stored()).toEqual(before);
+    });
+
+    it("clears a State Edit and changes the background in one request", async () => {
+      const f = await opened();
+      await f.save(await f.request({ situation: [{ action: "set", field: "state.clothing", value: "A wet cloak" }] }));
+      const result = await f.save(await f.request({ background: "Dry again.", situation: [{ action: "clear", field: "state.clothing" }] }));
+      expect(result.character.profile).not.toHaveProperty("state.clothing");
+      expect(result.startingProfile.profile.story.background).toBe("Dry again.");
+      expect((await f.repo.detail(f.scope, f.hero.id)).overrides).toEqual([]);
+    });
+
+    it("refuses a Supporting Character, another owner, a held generation and disabled editing", async () => {
+      const f = await opened(), request = await f.request({ background: "No." });
+      const other = await f.added(), current = await f.request({ background: "No." }), before = await f.stored();
+      await expect(f.save(current, other)).rejects.toMatchObject({ code: "cast_not_starting_character" });
+      await expect(f.save(current, randomUUID())).rejects.toMatchObject({ code: "cast_not_found" });
+      await expect(f.repo.editStartingProfile!({ ownerUserId: randomUUID(), campaignId: f.campaignId }, f.hero.id, current)).rejects.toMatchObject({ code: "cast_not_found" });
+      await expect(createPostgresCampaignCastRepository(pool, {}).editStartingProfile!(f.scope, f.hero.id, current)).rejects.toMatchObject({ code: "cast_editing_disabled" });
+      await expect(f.save(request)).rejects.toMatchObject({ code: "cast_revision_conflict" });
+      const provider = (await pool.query("INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url,default_model) VALUES($1,$2,'lmstudio','text','http://provider.invalid','m') RETURNING id", [ownerUserId, randomUUID()])).rows[0].id;
+      await pool.query("INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status) VALUES($1,$2,$3,$4,2,'Go.','recoverable')", [ownerUserId, f.campaignId, provider, randomUUID()]);
+      await expect(f.save(current)).rejects.toMatchObject({ code: "cast_generation_active" });
+      expect(await f.stored()).toEqual(before);
+    });
+
+    it("the old route and the new route see each other's saves", async () => {
+      const f = await opened(), old = createPostgresCharacterProfileRepository(), transactions = createPostgresWorldCampaignTransactionPort(pool);
+      await f.save(await f.request({ background: "From the new route." }));
+      const read = await transactions.read((transaction) => old.getCampaignCharacterProfile(transaction, f.scope));
+      expect(read).toMatchObject({ revision: 2, profile: { story: { background: "From the new route." } } });
+      // The body an older client sends.
+      const body = campaignCharacterProfileUpdateSchema.parse({ expectedRevision: 2, name: "Iven", profile: { ...read.profile, story: { ...read.profile.story, background: "From the old route." } }, editSource: "manual" });
+      const stale = await f.request({ background: "Too late." });
+      expect(await transactions.command((transaction) => old.updateCampaignCharacterProfile(transaction, f.scope, body))).toMatchObject({ ok: true, value: { revision: 3 } });
+      expect((await f.repo.detail(f.scope, f.hero.id)).startingProfile).toMatchObject({ revision: 3, profile: { story: { background: "From the old route." } } });
+      await expect(f.save(stale)).rejects.toMatchObject({ code: "cast_revision_conflict" });
+    });
+
+    it("answers over HTTP, with 422 for another character and 404 for another owner", async () => {
+      const f = await opened(), app = Fastify(); let owner = ownerUserId;
+      await app.register(registerCampaignCastRoutes, { application: createCampaignCastApplication(f.repo), enabled: true, resolveOwner: async () => ({ ownerUserId: owner }) });
+      try {
+        const url = (id: string) => `/api/v1/campaigns/${f.campaignId}/cast/${id}/starting-profile`;
+        const saved = await app.inject({ method: "PUT", url: url(f.hero.id), payload: await f.request({ background: "Over HTTP." }) });
+        expect(saved.statusCode).toBe(200);
+        expect(saved.json()).toMatchObject({ startingProfile: { revision: 2, profile: { story: { background: "Over HTTP." } } } });
+        const other = await f.added(), request = await f.request({ background: "No." });
+        const refused = await app.inject({ method: "PUT", url: url(other), payload: request });
+        expect([refused.statusCode, refused.json().code]).toEqual([422, "cast_not_starting_character"]);
+        expect((await app.inject({ method: "PUT", url: url(f.hero.id), payload: { ...request, editSource: "ai_organized" } })).statusCode).toBe(422);
+        owner = randomUUID();
+        expect((await app.inject({ method: "PUT", url: url(f.hero.id), payload: request })).statusCode).toBe(404);
+      } finally { await app.close(); }
     });
   });
 });
