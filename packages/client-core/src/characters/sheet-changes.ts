@@ -1,6 +1,6 @@
-import { CAST_POV_SITUATION_FIELDS, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, castEvidenceOrder, castPointOfViewEligible, castFieldSchema, castTrackedFieldSchema, observationDecisionRequestSchema, stateEditReplacement,
+import { CAST_POV_SITUATION_FIELDS, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, castEvidenceOrder, castPointOfViewEligible, castFieldSchema, castTrackedFieldSchema, editStartingProfileSchema, observationDecisionRequestSchema, stateEditReplacement,
   type CampaignCharacterProfile, type CampaignCharacterProfileUpdate, type CastBoundary, type CastDetail, type CastTrackedField,
-  type EditAuthoredCastProfile, type EditCastCharacter, type ObservationDecisionRequest } from "@infinite-quest/contracts";
+  type EditAuthoredCastProfile, type EditCastCharacter, type EditStartingProfile, type ObservationDecisionRequest } from "@infinite-quest/contracts";
 import { changeCastEditor, createCastEditor, prepareCastSubmission, setCastEditorField } from "../campaign-cast-editor.js";
 import { buildPresetRequest, changePresetField, createPresetDraft, presetField } from "./preset-editor.js";
 import { CHARACTER_FIELD_DESCRIPTORS, buildProfileUpdate, createProfileDraft, seededCharacterFieldPolicy, setProfileDraftField } from "./profile-fields.js";
@@ -13,7 +13,9 @@ import { campaignOrigin, campaignSubject, startingSubject, type CampaignSubject 
 /** `pointOfViewEligible` is *Available as point of view*, a cast-edit field of Identity; pin and ignore are header actions. */
 export type SheetToggleKey = "pinned" | "ignored" | "pointOfViewEligible";
 export type SheetChange = { kind: "field"; path: string; value: string | string[] | null } | { kind: "toggle"; key: SheetToggleKey; value: boolean } | { kind: "restore"; path: "name" | "story.goals" };
-export type SheetRequest = { endpoint: "edit"; body: EditCastCharacter } | { endpoint: "editAuthoredProfile"; body: EditAuthoredCastProfile } | { endpoint: "profile"; body: CampaignCharacterProfileUpdate };
+export type SheetRequest = { endpoint: "edit"; body: EditCastCharacter } | { endpoint: "editAuthoredProfile"; body: EditAuthoredCastProfile } | { endpoint: "profile"; body: CampaignCharacterProfileUpdate }
+  /** The Starting Character's profile and State Edits, saved together. */
+  | { endpoint: "startingProfile"; body: EditStartingProfile };
 /** A Starting Character target may carry its cast record: its situation and status are State Edits there, the rest stays on the profile. */
 export type SheetTarget = { kind: "cast"; detail: CastDetail } | { kind: "main"; profile: CampaignCharacterProfile & { revision: number }; detail?: CastDetail | null };
 export type SheetWriteFence = { kind: "cast"; revision: number; characterRevision: number; boundary: CastBoundary } | { kind: "main"; revision: number };
@@ -84,6 +86,16 @@ function castEditRequest(detail: CastDetail, changes: readonly SheetChange[], id
   }
   return { endpoint: "edit", body: prepareCastSubmission(draft, idempotencyKey).submission as EditCastCharacter };
 }
+/** One save for the Starting Character. `situation` changes are the State Edits the cast record would take on its own. */
+function startingProfileRequest(subject: CampaignSubject, changes: readonly SheetChange[], situation: readonly SheetChange[], idempotencyKey: string): SheetRequest {
+  const { detail } = subject, profile = profileRequest(subject, changes);
+  if (!detail || profile.endpoint !== "profile") throw new Error(INVALID_CHANGE);
+  const cast = situation.length ? castEditRequest(detail, situation, idempotencyKey) : null, edits = cast?.endpoint === "edit" ? cast.body : null;
+  const { expectedRevision, name, profile: next } = profile.body;
+  return { endpoint: "startingProfile", body: editStartingProfileSchema.parse({ expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, idempotencyKey,
+    expectedProfileRevision: expectedRevision, name, profile: next, editSource: "manual",
+    ...(edits ? { situation: [...Object.entries(edits.setOverrides ?? {}).map(([field, value]) => ({ action: "set", field, value })), ...(edits.clearOverrides ?? []).map(field => ({ action: "clear", field }))] } : {}) }) };
+}
 /** Groups and builds only; locks and editability are `sectionRequest`'s job. */
 function buildSectionRequest(subject: CampaignSubject, changes: readonly SheetChange[], idempotencyKey: string, startingCharacterCastWrites = false): SheetRequest {
   const targets = sectionWriteTargets(subject, changes, startingCharacterCastWrites);
@@ -109,7 +121,7 @@ function changeRefusal(subject: CampaignSubject, change: SheetChange, context: C
   const policy = fieldPolicy(subject, change.path, context);
   return policy.editable ? null : policy.lockedReason ?? "This field can't be edited here.";
 }
-/** Profile, then authored profile, then cast edit; each request holds only its own changes. Never throws. */
+/** The Starting Character's one save, or authored profile, then cast edit; each request holds only its own changes. Never throws. */
 function planRequests(subject: CampaignSubject, changes: readonly SheetChange[], context: CharacterPolicyContext, idempotencyKey: string, derive: boolean): SectionRequests {
   if (!changes.length) return { ok: false, reason: "There are no changes to save." };
   for (const change of changes) {
@@ -126,6 +138,9 @@ function planRequests(subject: CampaignSubject, changes: readonly SheetChange[],
   // A cast write needs the cast record, which loads after the profile.
   if ((groups["authored-profile"].length || groups["cast-edit"].length) && !subject.detail) return { ok: false, reason: "This character is still loading." };
   try {
+    // With its cast record, the Starting Character saves in one step. Without it (cast editing is off), only its profile can be saved.
+    if (subject.origin === "starting" && subject.detail && castWrites && groups.profile.length)
+      return { ok: true, requests: [startingProfileRequest(subject, groups.profile, groups["cast-edit"], idempotencyKey)] };
     const requests: SheetRequest[] = [];
     if (groups.profile.length) requests.push(profileRequest(subject, groups.profile));
     for (const [target, suffix] of [["authored-profile", "authored-profile"], ["cast-edit", "cast"]] as const) {
@@ -137,7 +152,7 @@ function planRequests(subject: CampaignSubject, changes: readonly SheetChange[],
     return { ok: false, reason: INVALID_CHANGE };
   }
 }
-/** Up to three ordered requests, each with its own derived key. */
+/** One request, or the ordered requests of a Starting Cast Character's section, each with its own derived key. */
 export function sectionRequests(subject: CampaignSubject, changes: readonly SheetChange[], context: CharacterPolicyContext, idempotencyKey: string): SectionRequests {
   return planRequests(subject, changes, context, idempotencyKey, true);
 }

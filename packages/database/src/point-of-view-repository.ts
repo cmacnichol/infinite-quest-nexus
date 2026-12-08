@@ -228,7 +228,7 @@ export async function readPointOfViewSelection(client: DatabaseClient, scope: Ca
   return pointOfViewSelectionSchema.parse({
     playMode: campaign.story_only ? "story_only" : "game", available, unavailableReason,
     startingCharacterId: starting?.id ?? null, selectedCharacterId: chosen?.characterId ?? null, fallback: chosen?.fallback ?? null,
-    candidates: [starting ? candidate(starting) : { characterId: null, name: projectCastFictionText(cast.startingAuthority.name, 200) || "Main character", startingCharacter: true,
+    candidates: [starting ? candidate(starting) : { characterId: null, name: projectCastFictionText(cast.startingAuthority.name, 200) || "Unnamed character", startingCharacter: true,
       status: null, thin: isThinAuthority(cast.startingAuthority), lastKnownLocation: null }, ...listed]
   });
 }

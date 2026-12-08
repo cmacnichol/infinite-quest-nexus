@@ -64,35 +64,41 @@ describe("character page view", () => {
     expect(Array.from(root.querySelectorAll("button")).some(b => /^Edit ./u.test(b.textContent ?? ""))).toBe(false);
   });
 
-  it("saves a mixed Story section in order and reports a partial failure", async () => {
-    const write = vi.fn(async (request: SheetRequest) => {
-      if (request.endpoint === "profile") return { subject: starting({ personality: "Stern" }, 4) };
-      throw { statusCode: 503, message: "The cast service is unavailable." };
-    });
-    const { root, clickIn, input, type, buttons } = setup({ write });
+  it("saves a mixed Story section in one request", async () => {
+    const write = vi.fn(async (_request: SheetRequest) => ({ subject: starting({ personality: "Stern" }, 4) }));
+    const { root, clickIn, type, buttons } = setup({ write });
     clickIn("Story", "Edit"); type("story.personality", "Stern"); type("story.goals", "Reach the tower");
     clickIn("Story", "Save"); await flush();
-    expect(write.mock.calls.map(([request]) => request.endpoint)).toEqual(["profile", "edit"]);
-    expect(write.mock.calls[0]![0].body).toMatchObject({ profile: { story: { personality: "Stern", goals: "Find the map" } } });
-    expect(write.mock.calls[1]![0].body).toMatchObject({ setOverrides: { "story.goals": "Reach the tower" } });
-    expect(root.textContent).toMatch(/Saved Personality\. Goals were not saved: The cast service is unavailable\./u);
-    expect(input("story.goals").value).toBe("Reach the tower");
+    expect(write).toHaveBeenCalledOnce();
+    expect(write.mock.calls[0]![0]).toMatchObject({ endpoint: "startingProfile", body: { profile: { story: { personality: "Stern", goals: "Find the map" } }, situation: [{ action: "set", field: "story.goals", value: "Reach the tower" }] } });
+    expect(root.textContent).toContain("Saved "); expect(root.textContent).toMatch(/Personality/u); expect(root.textContent).not.toContain("not saved");
+    expect(buttons("Save")).toHaveLength(0);
+    // Undo takes both back in one request as well.
+    clickIn("Story", "Undo"); await flush();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1]![0]).toMatchObject({ endpoint: "startingProfile", body: { expectedProfileRevision: 4, profile: { story: { personality: "Calm" } }, situation: [{ action: "clear", field: "story.goals" }] } });
+  });
+
+  it("a fence mismatch on a mixed section keeps every typed value and saves nothing", async () => {
+    const write = vi.fn(async (_request: SheetRequest): Promise<{ subject: CampaignSubject }> => { throw { statusCode: 409, message: "stale" }; });
+    const { root, clickIn, type, input, buttons } = setup({ write });
+    clickIn("Story", "Edit"); type("story.personality", "Stern"); type("story.goals", "Reach the tower"); clickIn("Story", "Save"); await flush();
+    expect(write).toHaveBeenCalledOnce();
+    expect(root.textContent).toContain("This character changed. Your edit is kept; compare the latest before saving.");
+    expect(root.textContent).not.toContain("Saved ");
+    expect([input("story.personality").value, input("story.goals").value]).toEqual(["Stern", "Reach the tower"]);
     expect(buttons("Save")).toHaveLength(1);
-    // A retry sends only what is still unsaved, against the saved profile.
-    write.mockImplementation(async () => ({ subject: starting({ personality: "Stern" }, 4) }));
-    clickIn("Story", "Save"); await flush();
-    expect(write.mock.calls.slice(2).map(([request]) => request.endpoint)).toEqual(["edit"]);
   });
 
   it("shows Undo after a save and writes the inverse", async () => {
-    const write = vi.fn(async (request: SheetRequest) => ({ subject: request.endpoint === "profile" && (request.body as { profile: { story: { personality: string } } }).profile.story.personality === "Stern" ? starting({ personality: "Stern" }, 4) : starting(undefined, 5) }));
+    const write = vi.fn(async (request: SheetRequest) => ({ subject: request.endpoint === "startingProfile" && (request.body as { profile: { story: { personality: string } } }).profile.story.personality === "Stern" ? starting({ personality: "Stern" }, 4) : starting(undefined, 5) }));
     const { root, clickIn, type, buttons } = setup({ write });
     clickIn("Story", "Edit"); type("story.personality", "Stern"); clickIn("Story", "Save"); await flush();
     expect(root.textContent).toContain("Saved Personality.");
     expect(buttons("Save")).toHaveLength(0);
     clickIn("Story", "Undo"); await flush();
     expect(write).toHaveBeenCalledTimes(2);
-    expect(write.mock.calls[1]![0]).toMatchObject({ endpoint: "profile", body: { expectedRevision: 4, profile: { story: { personality: "Calm" } } } });
+    expect(write.mock.calls[1]![0]).toMatchObject({ endpoint: "startingProfile", body: { expectedProfileRevision: 4, profile: { story: { personality: "Calm" } } } });
     expect(root.textContent).toContain("Undone.");
   });
 
@@ -142,7 +148,7 @@ describe("character page view", () => {
     expect(root.querySelector('[data-path="story.personality"]')!.textContent).toContain("Latest: Wary");
     write.mockImplementation(async () => ({ subject: starting({ personality: "Stern" }, 10) }));
     clickIn("Story", "Save"); await flush();
-    expect(write.mock.calls.at(-1)![0]).toMatchObject({ endpoint: "profile", body: { expectedRevision: 9 } });
+    expect(write.mock.calls.at(-1)![0]).toMatchObject({ endpoint: "startingProfile", body: { expectedProfileRevision: 9 } });
     expect(buttons("Save")).toHaveLength(0);
   });
 
@@ -259,7 +265,7 @@ describe("character page view", () => {
     type("story.personality", "Stern"); expect(page.dirty()).toBe(true);
     clickIn("Story", "Save"); await flush();
     expect(write).toHaveBeenCalledOnce();
-    expect(write.mock.calls[0]![0]).toMatchObject({ endpoint: "profile", body: { expectedRevision: 4, profile: { story: { personality: "Stern", motivations: "Revenge" } } } });
+    expect(write.mock.calls[0]![0]).toMatchObject({ endpoint: "startingProfile", body: { expectedProfileRevision: 4, profile: { story: { personality: "Stern", motivations: "Revenge" } } } });
   });
 
   it("Compare latest shows only edited fields and keeps the reloaded untouched values", async () => {
@@ -273,7 +279,7 @@ describe("character page view", () => {
     expect(input("story.motivations").value).toBe("Revenge");
     write.mockImplementation(async () => ({ subject: starting({ personality: "Stern", motivations: "Revenge" }, 10) }));
     clickIn("Story", "Save"); await flush();
-    expect(write.mock.calls.at(-1)![0]).toMatchObject({ body: { expectedRevision: 9, profile: { story: { personality: "Stern", motivations: "Revenge" } } } });
+    expect(write.mock.calls.at(-1)![0]).toMatchObject({ body: { expectedProfileRevision: 9, profile: { story: { personality: "Stern", motivations: "Revenge" } } } });
     expect(page.dirty()).toBe(false);
   });
 

@@ -52,7 +52,7 @@ Writes require `expectedCastRevision`, `expectedBoundary` (turn number and timel
 
 Create accepts a name, aliases, and a sparse profile. Edit supports name/aliases, `setOverrides`, `clearOverrides`, `pinned`, `ignored`, and `pointOfViewEligible` (from Phase 5; see [Character editor redesign point-of-view writer](#character-editor-redesign-point-of-view-writer)). Setting a field to an empty string deliberately overrides any discovered value; clearing that override restores the supported discovered value, or leaves the field unknown when none exists. Names are not identity keys, so two characters can share a name. There is no public delete operation.
 
-Detail returns observations, current overrides, identity-event evidence, automatic attachments, and `unresolvedCandidateIds`. Writes to the Starting Character (the protagonist) are refused with one of two codes, listed after the table below; its profile authority stays in the existing protagonist system. Pin/ignore flags influence selection when the separate character-context gate is enabled.
+Detail returns observations, current overrides, identity-event evidence, automatic attachments, and `unresolvedCandidateIds`. Writes to the Starting Character (the protagonist) are refused with one of two codes, listed after the table below; its profile is saved with its own route (see [Character editor redesign Starting Character profile](#character-editor-redesign-starting-character-profile)). Pin/ignore flags influence selection when the separate character-context gate is enabled.
 
 | Response | Meaning |
 | --- | --- |
@@ -420,7 +420,9 @@ Phase 8a lets another Cast member lead a turn in a Storyteller campaign. This is
 
 ## Character editor redesign Starting Character profile
 
-Phase 9a prepares the move of the Starting Character's profile into the cast journal. Every reader now uses the view `campaign_starting_profiles`. To see the profile a campaign really uses, query the view, not `campaigns.character_profile`:
+The Starting Character's profile moves into the cast journal in three releases. Phase 9a only reads it there. Phase 9b writes it there and keeps a copy on the campaign row. Phase 9c will remove the copy. [ADR 0051](../architecture/0051-cast-journal-owns-starting-character-profile.md) records the decision.
+
+Every reader uses the view `campaign_starting_profiles`. To see the profile a campaign really uses, query the view, not `campaigns.character_profile`:
 
 ```sql
 SELECT character_profile, character_profile_revision
@@ -428,9 +430,13 @@ SELECT character_profile, character_profile_revision
  WHERE campaign_id = '<campaign id>';
 ```
 
-- **Where the profile comes from.** The view compares the campaign row with the latest `set_starting_profile` command in `campaign_cast_events`. The higher profile revision wins, and the journal wins when they are equal. This release never writes that command, so today the view always returns the campaign row. A null profile still means that the campaign reads its world snapshot.
-- **Copies and archives.** Campaign Archives, System Archives, branches and transfers leave the command out. They carry the profile itself, as before, and archive formats do not change. An archive that holds the command is refused.
-- **Deployment.** See [Starting Character profile readers](deployment.md#character-editor-redesign-starting-character-profile-readers).
+- **Where the profile comes from.** The view compares the campaign row with the latest `set_starting_profile` command in `campaign_cast_events`. The higher profile revision wins, and the journal wins when they are equal. From Phase 9b each save writes both, so they are equal. They differ after a rollback to Phase 9a, which edits the row only. That edit has the higher revision, so it wins when Phase 9b returns. A null profile still means that the campaign reads its world snapshot.
+- **Saving (Phase 9b).** `PUT /api/v1/campaigns/:campaignId/cast/:characterId/starting-profile` saves the profile and the State Edits of one section together. Both are written, or neither. Send `expectedCastRevision`, `expectedBoundary`, `expectedProfileRevision`, an `idempotencyKey`, the whole `name` and `profile`, `editSource`, and optionally `situation`, a list of `set` and `clear` actions on situation fields. The body limit is 4 MiB. Another character returns 422 `cast_not_starting_character`. A change to the cast or the profile since the page was read returns 409 `cast_revision_conflict` and saves nothing.
+- **The old route.** `PUT /api/v1/campaigns/:campaignId/character-profile` still works and writes the same event. It now sends the header `Deprecation: true`. The clients use it for Organize with AI and while cast editing is off.
+- **What a save does.** It raises the profile revision and the cast revision by one, adds an edit record, ends the active model chains, and is refused during an unfinished generation. Its event has the effective turn 0, so a rewind does not undo it.
+- **Copies and archives.** Campaign Archives and System Archives leave the command out. They carry the profile itself, as before, and archive formats do not change, so Phase 9a can import them. An import writes the profile into the new campaign's journal at the same revision. A branch or a transfer writes it at revision 1. An archive that holds the command is refused.
+- **Names that cannot be shown.** A Starting Character without a usable name now reads as "Unnamed character". An unfinished generation of such a campaign becomes stale once.
+- **Deployment.** See [Starting Character profile readers](deployment.md#character-editor-redesign-starting-character-profile-readers) and [Starting Character profile writer](deployment.md#character-editor-redesign-starting-character-profile-writer).
 
 ## Character tracking R1b writers
 

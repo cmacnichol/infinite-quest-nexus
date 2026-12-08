@@ -31,6 +31,9 @@ import {
 import { castLifecycleChangeSchema, castWriteResultSchema as lifecycleWriteResultSchema, createCastCharacterSchema, editCastCharacterSchema, type CreateCastCharacter, type EditCastCharacter, type CastWriteResult } from "../../contracts/src/campaign-cast.js";
 import { CampaignCastError, type CampaignCastRepositoryPort, type CampaignCastWritePort } from "../../application/src/campaign-cast/index.js";
 import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeededFixedCandidateHidden, projectCastAutomation, projectCastProfile, resolveSeededCastProfile, validateCastFiction } from "../../domain/src/campaign-cast.js";
+import { writeStartingCharacterProfile } from "./starting-profile-repository.js";
+import { editStartingProfileSchema, startingProfileViewSchema, type StartingProfileView } from "../../contracts/src/campaign-cast.js";
+import { effectiveCampaignCharacter } from "../../domain/src/world-characters.js";
 import { characterProfileSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../contracts/src/world-library.js";
 import { characterFictionAuthority, projectCastFictionText, projectCastName } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
@@ -90,6 +93,13 @@ export async function ensureStartingCharacterCastRow(client: DatabaseClient, raw
 async function initialize(client: DatabaseClient, scope: CastScope, _campaign: Campaign): Promise<State> {
   await ensureStartingCharacterCastRow(client, scope);
   return (await readState(client, scope))!;
+}
+
+/** The profile as the Starting Character's editor shows it. */
+function startingProfileView(stored: unknown, revision: number, characterSnapshot: unknown): StartingProfileView {
+  const effective = effectiveCampaignCharacter(stored, characterSnapshot);
+  return { revision, name: effective.name, profile: effective.profile ?? characterProfileSchema.parse({}),
+    inheritedFromSnapshot: stored === null && effective.profile !== null, legacyCharacterText: effective.legacyGuidance };
 }
 
 function assertBoundary(campaign: Campaign, state: State | null, boundary: CastBoundary, writing = false): void {
@@ -162,7 +172,7 @@ function protagonistProfile(campaign: Campaign): { name: string; aliases: string
   // The player writes this name freely, so it must never make the whole cast unreadable. Aliases that are not fiction are left out.
   const valid = (value: string) => { try { validateCastFiction(value); return true; } catch { return false; } };
   const name = truncateAtBoundary(authority.name, 200);
-  return { name: (valid(name) ? name : projectCastName(authority.name)) || "Main character",
+  return { name: (valid(name) ? name : projectCastName(authority.name)) || "Unnamed character",
     aliases: (authority.profile?.identity.aliases ?? []).slice(0, 20).map((alias) => truncateAtBoundary(alias, 200)).filter(valid), profile };
 }
 
@@ -760,7 +770,7 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
   // observationDecision admits retract and restore for situation-field observations only; detachAttachment admits a detach of its own match only.
   await assertSupportingCharacter(client, scope, command.characterId, command.kind === "observe" || command.kind === "mention"
     || command.kind === "retract_observation" || command.kind === "restore_observation" || command.kind === "detach"
-    || command.kind === "learn_alias" || command.kind === "forget_alias"
+    || command.kind === "learn_alias" || command.kind === "forget_alias" || command.kind === "set_starting_profile"
     || (command.kind === "override" || command.kind === "clear_override") && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(command.field));
   // Seed and authored-profile writes require the dedicated fenced workflow (3E).
   // Until that workflow is installed, generic batch callers cannot create authority.
@@ -820,10 +830,12 @@ async function applyCommand(client: DatabaseClient, scope: CastScope, campaign: 
 async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State,
   batch: CastBatch, requestHash: string, publicCharacterId?: string, deferMetadataRefresh = false, attachmentInput?: { characterId: string; basis: "unique_name" | "unique_world_name"; sourceRanges: import("../../contracts/src/campaign-cast.js").CastSourceRange[] }, trustedAuthored = false, eventId = randomUUID(), validatedObservationDecision = false,
   /** The cast before an undo. Only an undo may take away the last support of a character, who then leaves the cast. */
-  beforeUndo?: CastSnapshot): Promise<CastBatchReceipt> {
+  beforeUndo?: CastSnapshot,
+  /** Set by `appendStartingProfileWithClient` only. The event is stored at turn 0, so a rewind keeps it. Everything else uses the batch's turn. */
+  startingProfile = false): Promise<CastBatchReceipt> {
   if (!validatedObservationDecision && batch.commands.some(command => command.kind === "retract_observation" || command.kind === "restore_observation"))
     throw new Error("Observation decisions require the dedicated workflow.");
-  if (batch.commands.some(command => command.kind === "set_starting_profile")) throw new Error("Starting Character profile writes require the dedicated workflow.");
+  if (!startingProfile && batch.commands.some(command => command.kind === "set_starting_profile")) throw new Error("Starting Character profile writes require the dedicated workflow.");
   const payload: StoredCommand[] = batch.commands.map((command) => ({ command,
     ...(command.kind === "create" ? { characterId: publicCharacterId ?? randomUUID() } : {}),
     ...(command.kind === "observe" ? { observationId: randomUUID() } : {}) }));
@@ -831,7 +843,7 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
     characterIds: payload.flatMap((item) => item.characterId ? [item.characterId] : []),
     observationIds: payload.flatMap((item) => item.observationId ? [item.observationId] : []) };
   await client.query(`INSERT INTO campaign_cast_events(id,owner_user_id,campaign_id,effective_turn_number,timeline_revision,idempotency_key,request_hash,payload,receipt)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [receipt.eventId, scope.ownerUserId, scope.campaignId, batch.boundary.turnNumber,
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [receipt.eventId, scope.ownerUserId, scope.campaignId, startingProfile ? 0 : batch.boundary.turnNumber,
     batch.boundary.timelineRevision, batch.idempotencyKey, requestHash, JSON.stringify(payload), JSON.stringify(receipt)]);
   const evidenceTurns = batch.commands.flatMap(command => (command.kind === "mention" || command.kind === "observe") && command.evidence.kind === "turn" ? [command.evidence.turnNumber] : []);
   const earliestEvidenceTurn = evidenceTurns.length ? Math.min(...evidenceTurns) : undefined;
@@ -858,7 +870,7 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   const value = await snapshot(client, scope, campaign, { ...state, revision: receipt.revision }, batch.boundary);
   await cacheSnapshot(client, scope, value);
   const someoneLeft = beforeUndo?.characters.some((person) => !value.characters.some((item) => item.id === person.id));
-  if (!deferMetadataRefresh && (someoneLeft || batch.commands.some((command) => ["create", "identity", "merge", "unmerge", "remove", "restore"].includes(command.kind)))) {
+  if (!deferMetadataRefresh && (someoneLeft || batch.commands.some((command) => ["create", "identity", "merge", "unmerge", "remove", "restore", "set_starting_profile"].includes(command.kind)))) {
     await refreshCastChronicleMetadata(client, scope, value);
   }
   if (publicCharacterId) {
@@ -877,6 +889,25 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
     await client.query("UPDATE campaign_cast_events SET receipt=$2 WHERE id=$1", [receipt.eventId, JSON.stringify(receipt)]);
   }
   return receipt;
+}
+
+/**
+ * Appends the Starting Character's profile to the cast journal. Only `starting-profile-repository` calls it: the copy on the
+ * campaign row and the edit record belong to the same write.
+ */
+export async function appendStartingProfileWithClient(client: DatabaseClient, rawScope: CastScope,
+  input: Omit<Extract<CastCommand, { kind: "set_starting_profile" }>, "kind" | "characterId">,
+  /** Identifies the API request, so that sending it again returns the stored result. */
+  requestHash?: string): Promise<{ castRevision: number; result?: CastWriteResult | undefined }> {
+  const scope = castScopeSchema.parse(rawScope), campaign = await lockCampaign(client, scope);
+  const characterId = await ensureStartingCharacterCastRow(client, scope), state = (await readState(client, scope))!;
+  const batch = castBatchSchema.parse({ boundary: { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision },
+    idempotencyKey: `starting-profile:${input.profileRevision}`, commands: [{ kind: "set_starting_profile", characterId, ...input }] });
+  // The projection reads the profile from the campaign, so give it the one this event stores.
+  const written = { ...campaign, character_profile: input.campaignProfile, character_profile_revision: input.profileRevision };
+  const receipt = await persistBatch(client, scope, written, state, batch, requestHash ?? sha256(stableStringify(batch)),
+    requestHash ? characterId : undefined, false, undefined, false, undefined, false, undefined, true);
+  return { castRevision: receipt.revision, result: receipt.result };
 }
 
 // Filter only imported discovery evidence; explicit edits and confirmations retain their own semantics.
@@ -1658,6 +1689,56 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         }
       });
     },
+    async editStartingProfile(rawScope, rawCharacterId, rawRequest) {
+      const scope = castScopeSchema.parse(rawScope), characterId = z.uuid().parse(rawCharacterId);
+      const request = editStartingProfileSchema.parse(rawRequest), next = { name: request.name, profile: request.profile };
+      return withTransaction(pool, async (client) => {
+        const campaign = await lockCampaign(client, scope);
+        if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled");
+        const state = await initialize(client, scope, campaign);
+        const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
+        const projected = await snapshotProjection(client, scope, campaign, state, boundary);
+        const person = projected.snapshot.characters.find((item) => item.id === characterId);
+        if (!person) throw new CampaignCastError("cast_not_found");
+        if (person.origin.kind !== "protagonist") throw new CampaignCastError("cast_not_starting_character");
+        // The situation event holds the request's key. The profile event's key is its revision, so it is found by that and the request's hash.
+        const hash = sha256(stableStringify({ startingProfile: characterId, request })), profileKey = `starting-profile:${request.expectedProfileRevision + 1}`;
+        const prior = (await client.query("SELECT idempotency_key,request_hash,receipt FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND idempotency_key=ANY($3)",
+          [scope.campaignId, scope.ownerUserId, [request.idempotencyKey, profileKey]])).rows;
+        const own = prior.find((row) => row.idempotency_key === request.idempotencyKey), profileEvent = prior.find((row) => row.idempotency_key === profileKey && row.request_hash === hash);
+        if (own && own.request_hash !== hash) throw new CampaignCastError("cast_idempotency_conflict");
+        if (own || profileEvent) {
+          const result = castBatchReceiptSchema.parse((own ?? profileEvent).receipt).result;
+          if (!result) throw new CampaignCastError("cast_idempotency_conflict");
+          // Without a profile event the request held the profile as it was then. The campaign may hold a later one now. Revision 0 reads the world snapshot.
+          return { ...result, startingProfile: profileEvent ? startingProfileView(next, request.expectedProfileRevision + 1, campaign.character_snapshot)
+            : startingProfileView(request.expectedProfileRevision === 0 ? null : next, request.expectedProfileRevision, campaign.character_snapshot) };
+        }
+        if (state.revision !== request.expectedCastRevision || stableStringify(boundary) !== stableStringify(request.expectedBoundary)
+          || campaign.character_profile_revision !== request.expectedProfileRevision) throw new CampaignCastError("cast_revision_conflict");
+        if ((await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+          AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
+        const shown = startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot);
+        const details = projected.details.find((item) => item.characterId === characterId);
+        const commands = (request.situation ?? []).flatMap((change): CastCommand[] => {
+          const edit = details?.overrides.find((item) => item.field === change.field);
+          if (change.action === "clear") return edit ? [{ kind: "clear_override", characterId, field: change.field }] : [];
+          // Its goals reach the story only through the Point-of-View block, which sends at most 600 characters.
+          if (change.field === "story.goals" && change.value.length > POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH) throw new CampaignCastError("cast_invalid_request", [{ path: change.field, code: "too_big" }]);
+          const command = castCommandSchema.safeParse({ kind: "override", characterId, field: change.field, value: change.value });
+          try { validateCastFiction(change.value); } catch { throw new CampaignCastError("cast_invalid_request", [{ path: change.field, code: "invalid_fiction" }]); }
+          if (!command.success) throw new CampaignCastError("cast_invalid_request", [{ path: change.field, code: "invalid_value" }]);
+          // The same value is a change only when a later story fact has replaced the edit.
+          return edit?.value === change.value && !stateEditReplacement(edit, details!.observations, projected.retractedObservationIds) ? [] : [command.data];
+        });
+        const unchanged = stableStringify({ name: shown.name, profile: shown.profile }) === stableStringify(next);
+        const profileWrite = unchanged ? null : await writeStartingCharacterProfile(client, scope, next, request.editSource, request.organizerProtocolVersion, hash);
+        const written = await readCampaign(client, scope), current = (await readState(client, scope))!;
+        const startingProfile = startingProfileView(written.character_profile ?? null, written.character_profile_revision, written.character_snapshot);
+        if (commands.length) return { ...(await persistBatch(client, scope, written, current, { boundary, idempotencyKey: request.idempotencyKey, commands }, hash, characterId)).result!, startingProfile };
+        return { ...(profileWrite?.result ?? { character: person, revision: state.revision, boundary }), startingProfile };
+      });
+    },
     async forgetAlias(rawScope, rawCharacterId, rawRequest) {
       const scope = castScopeSchema.parse(rawScope), characterId = z.uuid().parse(rawCharacterId);
       const request = forgetCastAliasSchema.parse(rawRequest);
@@ -1861,9 +1942,13 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
             : character.origin.kind === "protagonist" && !(CAST_POV_SITUATION_FIELDS as readonly string[]).includes(item.field) ? "protagonist" : isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), item.field) || character.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(item.field) ? "fixed_field" : item.mode !== "fact" || item.evidence.kind !== "turn" ? "not_turn_fact" : null;
           return { observationId: item.id, state: reason ? "read_only" : retractionEventId ? "retracted" : "eligible", retractionEventId, reason };
         });
+        // A stored profile that cannot be shown leaves the block out, so the rest of the character stays readable.
+        const startingProfile = character.origin.kind === "protagonist"
+          ? startingProfileViewSchema.safeParse(startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot)).data : undefined;
         const unresolvedCandidateIds = (await readCastReviewItems(client, scope, value)).filter(item => item.characterId === id).map(item => item.id);
         return { character, revision: value.revision, boundary, draftFromStoryEligible, observations, observationDecisionStatus, retractedObservationHistory, overrides: activeOverrides, autoMatches, identityEvents, authoredHistory, unresolvedCandidateIds,
-          editorDestination: character.origin.kind === "protagonist" ? `/api/v1/campaigns/${scope.campaignId}/character-profile` : null };
+          editorDestination: character.origin.kind === "protagonist" ? `/api/v1/campaigns/${scope.campaignId}/character-profile` : null,
+          ...(startingProfile ? { startingProfile } : {}) };
       });
     },
     async initialize(rawScope) {

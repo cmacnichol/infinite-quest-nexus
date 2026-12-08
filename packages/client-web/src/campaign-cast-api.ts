@@ -10,6 +10,7 @@ import { castFromWorldPreviewQuerySchema, castFromWorldPreviewSchema, castFromWo
 import { castContextPreviewRequestSchema, castContextExplanationSchema, type CastContextPreviewRequest } from "@infinite-quest/contracts";
 import { reviewCastDetailSchema, reviewCastDetailResultSchema, type ReviewCastDetail } from "@infinite-quest/contracts";
 import { detachCastAttachmentSchema, detachCastAttachmentResultSchema, type DetachCastAttachment } from "@infinite-quest/contracts";
+import { editStartingProfileSchema, editStartingProfileResultSchema, type EditStartingProfile } from "@infinite-quest/contracts";
 import { z } from "zod";
 import { NexusApiError } from "@infinite-quest/client-core";
 import { charactersWorkspaceStatusSchema } from "@infinite-quest/contracts";
@@ -203,6 +204,10 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
       const path = `${pathFor(campaignId)}/matches`, query = validatedRequest(castMatchQuerySchema, input, "GET", path);
       const search = new URLSearchParams({ limit: String(query.limit), ...(query.cursor ? { cursor: query.cursor } : {}) });
       return http.request({ method: "GET", path: `${path}?${search}`, responseSchema: castMatchPageSchema });
+    },
+    async editStartingProfile(campaignId: string, characterId: string, input: EditStartingProfile) {
+      const path = `${characterPath(campaignId, characterId)}/starting-profile`, value = validatedRequest(editStartingProfileSchema, input, "PUT", path);
+      return http.request({ method: "PUT", path, body: { kind: "json", value }, responseSchema: editStartingProfileResultSchema });
     },
     async forgetAlias(campaignId: string, characterId: string, input: ForgetCastAlias) {
       const path = `${characterPath(campaignId, characterId)}/forget-alias`, value = validatedRequest(forgetCastAliasSchema, input, "POST", path);

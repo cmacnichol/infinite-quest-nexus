@@ -57,13 +57,15 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe("web-next campaign Characters", () => {
   it("wires the panel to web-next's API", async () => {
     const { api } = nexusApi();
-    const { characters, dialog, click, editSection, type, pageTitle } = setup({ api });
+    const editStartingProfile = vi.fn(async (_campaign: string, _character: string, body: { name: string; profile: unknown }) => ({ revision: 2, boundary, character: { ...starting(), name: body.name }, startingProfile: { name: body.name, profile: body.profile, revision: 2 } }));
+    const { characters, dialog, click, editSection, type, pageTitle } = setup({ api, cast: { ...castApi([starting(), person(MARA, "Mara")]), editStartingProfile } });
     await characters.open("starting");
     await vi.waitFor(() => expect(pageTitle()).toBe("Iven Ash"));
     expect(api.campaigns.getCharacterProfile).toHaveBeenCalledWith("campaign");
     editSection("Identity"); type("name", "Iven Vale"); click("Save");
-    await vi.waitFor(() => expect(api.campaigns.updateCharacterProfile).toHaveBeenCalledTimes(1));
-    expect(api.campaigns.updateCharacterProfile.mock.calls[0]![1]).toMatchObject({ name: "Iven Vale", expectedRevision: 1 });
+    await vi.waitFor(() => expect(editStartingProfile).toHaveBeenCalledTimes(1));
+    expect(editStartingProfile.mock.calls[0]).toMatchObject(["campaign", IVEN, { name: "Iven Vale", expectedProfileRevision: 1 }]);
+    expect(api.campaigns.updateCharacterProfile).not.toHaveBeenCalled();
     expect(api.generation.syncStatus).toHaveBeenCalledWith("campaign");
     await vi.waitFor(() => expect(find(dialog, "Organize with AI")).toBeDefined());
     click("Organize with AI");

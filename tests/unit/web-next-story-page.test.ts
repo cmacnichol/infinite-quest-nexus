@@ -2107,6 +2107,8 @@ describe("Story Characters", () => {
       detail: vi.fn(async (_campaign: string, id: string) => ({ revision: 1, boundary: castBoundary, capabilities: { castEditing: true }, character: people.find(item => item.id === id)!, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null })),
       candidates: async () => ({ revision: 1, boundary: castBoundary, capabilities: { castEditing: true }, candidates: [], nextCursor: null }),
       discoveryStatus: async () => null,
+      editStartingProfile: vi.fn(async (_campaign: string, id: string, body: { name: string; profile: unknown }) => ({ revision: 2, boundary: castBoundary,
+        character: { ...people.find(item => item.id === id)!, name: body.name }, startingProfile: { name: body.name, profile: body.profile, revision: 2 } })),
       workspaceStatus: async () => { throw new Error("unavailable"); }
     };
   }
@@ -2366,7 +2368,7 @@ describe("Story Characters", () => {
   });
 
   it("the story draft is unchanged after opening Characters, saving and closing", async () => {
-    const { page, story, cast, profiles, dialog, pageTitle, button } = charactersFixture();
+    const { page, story, cast, dialog, pageTitle, button } = charactersFixture();
     const mounted = mountStoryPlayerPage(page.root, { campaignId, turnNumber: null }, story, { uiImplementation: "native", cast: cast as never });
     const characters = page.root.querySelector<HTMLButtonElement>("[data-story-characters]")!;
     await vi.waitFor(() => expect(characters.disabled).toBe(false));
@@ -2383,7 +2385,7 @@ describe("Story Characters", () => {
     name.value = "Iven Vale";
     name.dispatchEvent(new page.window.Event("input"));
     button("Save")!.click();
-    await vi.waitFor(() => expect(profiles.updateCharacterProfile).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(cast.editStartingProfile).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(button("Save")).toBeUndefined());
     button("Close")!.click();
     expect(dialog()?.hasAttribute("open")).toBe(false);
