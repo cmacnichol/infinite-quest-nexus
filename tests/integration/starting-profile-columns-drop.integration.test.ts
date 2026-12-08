@@ -12,13 +12,13 @@ import { importLegacyStory } from "../helpers/memory-aware-services.js";
 import { storeStartingProfile, storedStartingProfile } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
-integration("0152 drop of the campaign character profile columns", () => {
+integration("0153 drop of the campaign character profile columns", () => {
   let pool: DatabasePool, ownerUserId: string, up: string, down: string;
   beforeAll(async () => {
     pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 4);
     await migrateDatabase(pool, resolve("database/migrations"));
     ownerUserId = await initialOwnerId(pool);
-    [up, down] = (await readFile(resolve("database/migrations/0152_drop_campaign_character_profile_columns.sql"), "utf8")).split("-- Down Migration") as [string, string];
+    [up, down] = (await readFile(resolve("database/migrations/0153_drop_campaign_character_profile_columns.sql"), "utf8")).split("-- Down Migration") as [string, string];
   }, 60_000);
   // Each test starts as release 9b leaves the database, without campaigns of an earlier test.
   beforeEach(async () => {
@@ -33,8 +33,8 @@ integration("0152 drop of the campaign character profile columns", () => {
   /** A campaign with this profile on its row. `journal` is the profile in its journal, at its own revision. */
   async function campaign(row: unknown, revision: number, journal: { profile: unknown; revision: number } | null = null) {
     const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));
-    story.world.title = `0152 ${randomUUID()}`;
-    const { campaignId } = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "0152.story", story }));
+    story.world.title = `0153 ${randomUUID()}`;
+    const { campaignId } = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "0153.story", story }));
     await createPostgresCampaignCastRepository(pool).initialize({ ownerUserId, campaignId });
     await storeStartingProfile(pool, campaignId, journal?.profile ?? null, journal?.revision);
     await pool.query("UPDATE campaigns SET character_profile=$2,character_profile_revision=$3 WHERE id=$1", [campaignId, row === null ? null : JSON.stringify(row), revision]);
@@ -69,7 +69,7 @@ integration("0152 drop of the campaign character profile columns", () => {
   it.each(["queued", "recoverable"])("refuses with a %s generation and changes nothing", async status => {
     const id = await campaign(person("Waiting"), 3), other = await campaign(person("Other"), 2);
     const provider = (await pool.query(`INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url,default_model)
-      VALUES($1,$2,'openai_compatible','text','http://provider.invalid','model') RETURNING id`, [ownerUserId, `0152 ${randomUUID()}`])).rows[0].id;
+      VALUES($1,$2,'openai_compatible','text','http://provider.invalid','model') RETURNING id`, [ownerUserId, `0153 ${randomUUID()}`])).rows[0].id;
     await pool.query(`INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status)
       SELECT $1,id,$3,$4,active_turn_number+1,'Walk on.',$5 FROM campaigns WHERE id=$2`, [ownerUserId, id, provider, randomUUID(), status]);
     await expect(migrate(up)).rejects.toThrow(`these campaigns have an unfinished generation: ${id}`);

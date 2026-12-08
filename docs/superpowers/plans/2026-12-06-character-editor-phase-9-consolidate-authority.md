@@ -365,7 +365,7 @@ startingProfile: { revision, name, profile, inheritedFromSnapshot: boolean, lega
 #### As built (9c)
 
 - **Built before its condition is met.** The user asked on 2026-12-08 for one pull request for every remaining phase. The code is on `feat/starting-profile-cleanup`, after 10d, as a draft. The condition above now applies to the merge: 9b has run for one release in every environment the user keeps, and the user confirms.
-- The migration is `0152_drop_campaign_character_profile_columns`. It also gives cast rows to a campaign without them, because `0146` moved only campaigns that had them. Its readable-profile check is the one in `0146`.
+- The migration is `0153_drop_campaign_character_profile_columns`. It also gives cast rows to a campaign without them, because `0146` moved only campaigns that had them. Its readable-profile check is the one in `0146`.
 - A profile in the journal has revision 1 or higher. An old Campaign Archive can hold a profile at revision 0, and an import stores it at 1. System Archives already refused revision 0.
 - Every import, branch and transfer stores the profile with `adoptStartingProfile`, once the cast exists.
 - The page reads the profile from the cast detail and the stats from `GET .../state`. With cast editing off, it finds the character with the list filter `main`.

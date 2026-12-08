@@ -584,7 +584,7 @@ export function hasPortraitAppearance(person: CastCharacter): boolean;
 **As built (10d):**
 
 - **Uploads are stored at no more than 2,048 pixels on a side,** and encoded again without metadata. The upload routes count as *generation* in `request-admission.ts`, because the import limit is only four requests a minute.
-- **A finished world portrait is applied by the open editor,** because a draft changes only at a revision that the editor holds. If the editor is closed, the picture waits under **Earlier photos**. The server keeps the list of pictures in the draft.
+- **A finished world portrait is applied by the open editor,** because a draft changes only at a revision that the editor holds. If the editor is closed, the picture waits under **Earlier photos**. The server keeps the list of pictures in the draft. `world_character_photo_history` (migration `0152`) remembers each photo that a draft change replaced or removed.
 - **A new world character gets a photo after the draft is saved once.** A draft save waits for a photo change that is on its way.
 - **The asset library has no deletion,** only archiving. A picture in a published version therefore stays.
 - **An automatic portrait is an ordinary portrait job with an empty request key.** Its row in `campaign_cast_auto_photos` (migration `0151`) prevents a second call. A cancelled automatic job is not shown on the page.

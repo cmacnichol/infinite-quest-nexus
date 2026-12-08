@@ -593,9 +593,9 @@ Release 10c suggests details for characters and new characters for a scene. Appl
 
 ### Character tracking R4 reference photos
 
-Release 10d gives characters a reference photo. Apply migrations `0150_character_portrait_jobs` and `0151_campaign_cast_auto_photos`. They add columns to `image_jobs` and one table. Deploy release 10c everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
+Release 10d gives characters a reference photo. Apply migrations `0150_character_portrait_jobs`, `0151_campaign_cast_auto_photos` and `0152_world_character_photo_history`. They add columns to `image_jobs` and two tables. Deploy release 10c everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
 
-- **It is a rollback boundary.** You can go back only to release 10c, 10b or 10a. Leave both migrations applied.
+- **It is a rollback boundary.** You can go back only to release 10c, 10b or 10a. Leave the three migrations applied.
 - **Before a rollback,** turn off automatic photos, and wait until no portrait is running:
 
   ```sql
@@ -613,7 +613,7 @@ Release 10d gives characters a reference photo. Apply migrations `0150_character
 
 ### Character editor redesign Starting Character profile cleanup
 
-Phase 9c removes the old copy of the Starting Character's profile. Nothing changes for players. Migration `0152_drop_campaign_character_profile_columns` moves every profile that is still on a campaign row into the cast journal. It then drops the columns `character_profile` and `character_profile_revision` from `campaigns`. Deploy release 10d everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
+Phase 9c removes the old copy of the Starting Character's profile. Nothing changes for players. Migration `0153_drop_campaign_character_profile_columns` moves every profile that is still on a campaign row into the cast journal. It then drops the columns `character_profile` and `character_profile_revision` from `campaigns`. Deploy release 10d everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
 
 - **Wait for one release of Phase 9b** in every environment you keep. Until then you may still need to go back to Phase 9a, and Phase 9a needs the columns.
 - **Take a backup first. Going back needs it.** Every earlier build reads and writes the dropped columns, so it cannot run on this schema. To go back, restore the backup and start the earlier build. Everything written after the backup is lost.

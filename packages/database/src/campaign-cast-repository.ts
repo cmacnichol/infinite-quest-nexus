@@ -47,6 +47,7 @@ import { queueAutomaticPhoto } from "./campaign-cast-auto-photo-repository.js";
 import { automationCommands, newCharacterAutomation, queueAutomaticFleshOut, readFleshOutJob, readFleshOutReviewItems, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
 import { castAutomationRequestSchema, createSceneCharacterSchema, resolveFleshOutSchema } from "../../contracts/src/campaign-cast-flesh-out.js";
 import { readPointOfViewSelection } from "./point-of-view-repository.js";
+import { keepReplacedWorldPhotos } from "./world-character-photo-repository.js";
 import { addScenePin, endScenePin } from "./campaign-cast-scene-pin-repository.js";
 import { isNewSceneName } from "../../domain/src/cast-scene.js";
 
@@ -1565,6 +1566,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         // The photo goes along. A replaced entry keeps its own when the character has none.
         const photo = await readCurrentPhotoAssetId(client, scope, id);
         const content = photo ? withWorldCharacterPhotos(promoted, new Map(promoted.playableCharacters.map(entry => [entry.id, entry.id === character.id ? photo : worldCharacterPhoto(promoted, entry)]))) : promoted;
+        await keepReplacedWorldPhotos(client, { ownerUserId: scope.ownerUserId, worldId: request.worldId }, context.content, content);
         const result = { worldId: request.worldId, draftRevision: context.draft.revision + 1, characterId: character.id };
         await client.query("UPDATE world_drafts SET content=$3,revision=$4,updated_at=now() WHERE world_id=$1 AND owner_user_id=$2", [request.worldId, scope.ownerUserId, JSON.stringify(content), result.draftRevision]);
         await client.query("INSERT INTO campaign_cast_promotion_receipts(owner_user_id,world_id,idempotency_key,request_fingerprint,result) VALUES($1,$2,$3,$4,$5)", [scope.ownerUserId, request.worldId, request.idempotencyKey, fingerprint, JSON.stringify(result)]);
