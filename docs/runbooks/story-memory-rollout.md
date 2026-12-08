@@ -203,6 +203,25 @@ Use the following terms consistently in release material:
   support.
 
 
+## Measure prompt caching
+
+Many providers keep the start of a recent prompt. When the next prompt starts the same way, that part costs less or is processed faster. The worker stores the number of cached input tokens with each request, when the provider reports it. This query shows the cached share of story input for each day, model and provider route of one owner. It reads no story text.
+
+```sql
+SELECT date_trunc('day', completed_at) AS day, returned_model, returned_provider_route,
+       count(*) AS reported_attempts,
+       round(100.0 * sum((usage->>'cachedInputTokens')::bigint) / nullif(sum((usage->>'inputTokens')::bigint), 0), 1) AS cached_percent
+  FROM prepared_text_physical_attempts
+ WHERE owner_user_id = '<owner user id>' AND logical_kind = 'story' AND outcome = 'succeeded'
+   AND usage ? 'cachedInputTokens' AND usage ? 'inputTokens'
+ GROUP BY 1, 2, 3
+ ORDER BY 1 DESC;
+```
+
+- **It counts every request of a story job,** also repairs and reviews. Character tracking (`cast_discovery`) and Flesh out (`direct`) are not included.
+- **Missing rows are not misses.** Requests from before this release, and requests to a provider that reports no cached count, are left out.
+- **For a local model,** compare `firstOutputMs` in the `turn_generation_provider_completed` log instead. See [Logs and correlation](../operations/logs-and-correlation.md#turn-generation).
+
 ## Rollback and downgrade
 
 1. Stop intake and inventory every frozen Story Memory job plus every active

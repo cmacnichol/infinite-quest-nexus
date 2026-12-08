@@ -67,7 +67,7 @@ integration("durable preset physical attempts", () => {
     const first = await execute(firstScope);
     const second = await execute(secondScope, vi.fn(async ({ candidate, preparedRequest }) => ({
       content: "separate", responseId: "response-separate", returnedModel: candidate.modelId,
-      returnedProviderRoute: "route-a", usageReported: true, usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
+      returnedProviderRoute: "route-a", usageReported: true, usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5, cachedInputTokens: 1 },
       reportedCost: { amount: "0.001", currency: "USD" }, preparedRequest
     })));
 
@@ -89,7 +89,7 @@ integration("durable preset physical attempts", () => {
         plan_hash: planProvenance.planHash, emitted_output: false })
     ]);
     expect(rows.rows.find((row) => row.reservation_key.startsWith(secondScope.requestScopeId))).toMatchObject({
-      candidate_ordinal: 0, outcome: "succeeded", usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
+      candidate_ordinal: 0, outcome: "succeeded", usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5, cachedInputTokens: 1 },
       reported_cost: { amount: "0.001", currency: "USD" }
     });
   });

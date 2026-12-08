@@ -1651,6 +1651,22 @@ export function appendFactFormatRepairApplication(
   return prior ?? [application];
 }
 
+/**
+ * Measures the time from `startedAt` to the first streamed text. It wraps a callback only when there is one, because its
+ * presence makes the request a streamed request.
+ */
+function timeFirstOutput(request: Pick<ProviderRequest, "onChunk">, startedAt: number) {
+  const { onChunk } = request;
+  let firstOutputMs: number | undefined;
+  return {
+    request: onChunk ? { onChunk: (delta: string, accumulated: string) => {
+      if (delta) firstOutputMs ??= Date.now() - startedAt;
+      return onChunk(delta, accumulated);
+    } } : {},
+    logFields: () => firstOutputMs === undefined ? {} : { firstOutputMs }
+  };
+}
+
 export async function callCampaignTextProvider(
   dependencies: GenerationExecutorDependencies,
   provider: GenerationTextProvider,
@@ -1805,6 +1821,7 @@ export async function callCampaignTextProvider(
     }
     let result: ProviderResult;
     const startedAt = Date.now();
+    const firstOutput = timeFirstOutput(preparedRequest, startedAt);
     logger.info({
       event: "turn_generation_provider_started",
       ...generationLogContext(job), storyOperation: operation, providerType: provider.providerType,
@@ -1814,6 +1831,7 @@ export async function callCampaignTextProvider(
       dependencies.collaborators.onProviderDispatch?.(operation);
       const transportRequest = {
         ...preparedRequest,
+        ...firstOutput.request,
         canonicalBudgeting: true,
         effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job)
       };
@@ -1937,11 +1955,13 @@ export async function callCampaignTextProvider(
       modelInstanceId: result.modelInstanceId || null, inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens, totalTokens: result.usage.totalTokens,
       ...(result.usage.cachedInputTokens === undefined ? {} : { cachedInputTokens: result.usage.cachedInputTokens }),
+      ...firstOutput.logFields(),
       durationMs: Date.now() - startedAt
     });
     return result;
   }
   const startedAt = Date.now();
+  const firstOutput = timeFirstOutput(preparedRequest, startedAt);
   logger.info({
     event: "turn_generation_provider_started",
     ...generationLogContext(job),
@@ -1956,6 +1976,7 @@ export async function callCampaignTextProvider(
     dependencies.collaborators.onProviderDispatch?.(operation);
     const transportRequest = {
       ...preparedRequest,
+      ...firstOutput.request,
       // Every generation operation is serialized and checked before transport.
       // The transport adapter sends these prepared bytes without rebuilding them.
       canonicalBudgeting: true,
@@ -2008,6 +2029,7 @@ export async function callCampaignTextProvider(
       outputTokens: result.usage.outputTokens,
       totalTokens: result.usage.totalTokens,
       ...(result.usage.cachedInputTokens === undefined ? {} : { cachedInputTokens: result.usage.cachedInputTokens }),
+      ...firstOutput.logFields(),
       durationMs: Date.now() - startedAt
     });
     return result;
