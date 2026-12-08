@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { castGenerationSnapshotSchema, castGenerationSnapshotFingerprint } from "../../packages/contracts/src/campaign-cast-context.js";
 import { selectCastContext } from "../../packages/domain/src/campaign-cast-context.js";
-import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
+import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { estimateTokens } from "../../packages/domain/src/text.js";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -360,4 +360,43 @@ it("a v3 snapshot uses the modern selector", () => {
     fiction: [{ characterId: id(1), fields: [{ ...field, field: "state.location", value: "the gate" }, { ...field, field: "state.status", value: "missing" }] }] };
   // The v1 selector reads `details`, which is empty here.
   expect(select(v3).records[0]!.fields.map(item => [item.field, item.value])).toEqual([["state.status", "missing"], ["state.location", "the gate"]]);
+});
+
+describe("a character who is dead or gone", () => {
+  const status = [STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION];
+  const earlier = [CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION];
+  function run(value: string, contextProtocol: string, options: { direction?: string; currentScene?: string; openThreads?: string[]; leaders?: string[]; pinned?: boolean; version?: string } = {}) {
+    const input = fixture(), field = { source: "observation", evidenceKind: "turn", evidenceId: "e1", effectiveTurn: 4 };
+    const starting = { ...input.characters[0]!, id: id(2), name: "Alden", aliases: [], profile: {}, origin: { kind: "protagonist", selectedCharacterId: null } };
+    const snapshot = castGenerationSnapshotSchema.parse({ ...input, version: options.version ?? "cast-context-v3", characters: [{ ...input.characters[0]!, pinned: options.pinned ?? true }, starting],
+      details: [id(1), id(2)].map(characterId => ({ characterId, observations: [], overrides: [] })),
+      fiction: [{ characterId: id(1), fields: [{ ...field, field: "state.location", value: "the gate" }, ...(options.version ? [] : [{ ...field, field: "state.status", value }])] }, { characterId: id(2), fields: [] }] });
+    return selectCastContext({ snapshot, budgetTokens: 3000, direction: options.direction ?? "Wait.", currentScene: options.currentScene ?? "", openThreads: options.openThreads ?? [],
+      contextProtocol, pointOfViewCharacterId: id(2), recentLeaderIds: options.leaders ?? [] });
+  }
+
+  it.each(status)("omits a dead pinned character and includes one named in the direction (%s)", (protocol) => {
+    for (const value of ["dead", "departed"]) {
+      const omitted = run(value, protocol);
+      expect(omitted.records).toEqual([]);
+      expect(omitted.content).toBe("");
+      expect(omitted.explanation).toMatchObject({ selected: [], omitted: [{ characterId: id(1), reason: "status" }] });
+      for (const named of [{ direction: "Bury Mara." }, { currentScene: "Mara lies by the gate." }, { openThreads: ["Who killed Mara?"] }, { leaders: [id(1)] }]) {
+        const sent = run(value, protocol, { ...named, pinned: false });
+        expect(sent.explanation.omitted).toEqual([]);
+        // The status is first, so a small budget keeps it.
+        expect(sent.records[0]!.fields[0]).toEqual({ field: "state.status", value, authority: "observation", evidenceId: "e1", source: { kind: "turn", turnNumber: 4 } });
+      }
+      // They led an earlier turn. That is recency, not a mention.
+      expect(run(value, protocol, { leaders: [id(2), id(1)] }).records).toEqual([]);
+    }
+  });
+
+  it.each(status)("ranks a missing or living character as any other (%s)", (protocol) => {
+    for (const value of ["missing", "alive"]) expect(run(value, protocol).records.map(record => record.characterId)).toEqual([id(1)]);
+  });
+
+  it.each(earlier)("v19 and v20 jobs select as before (%s)", (protocol) => {
+    expect(run("dead", protocol, { version: "cast-context-v2" }).records.map(record => record.characterId)).toEqual([id(1)]);
+  });
 });

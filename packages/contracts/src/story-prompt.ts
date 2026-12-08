@@ -55,11 +55,11 @@ export const HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuit
 export const CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION = "story-v19-state-edit-precedence";
 export const CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v8";
 export const HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v9";
-/** Written only when a switch of the Point-of-View Character is involved. */
+/** Frozen reader only. Release 8b wrote it when a switch of the Point-of-View Character was involved. */
 export const POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION = "story-v20-point-of-view";
 export const POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v10";
 export const HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v11";
-/** Reader-only until the release that sends a character's status to the story. A job with one of these is held. */
+/** Every new job with cast editing and cast context. The story is told who is dead, missing or gone. */
 export const STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION = "story-v21-character-status";
 export const STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v12";
 export const HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v13";
@@ -75,6 +75,13 @@ export const POINT_OF_VIEW_STORY_CONTRACT = [
   "When a line says the point of view changes, move the scene to that character, starting from their last known situation, and do not explain the change."
 ].join(" ");
 export const POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT = `${CAST_V3_STORY_AUTHORITY_CONTRACT}\n${POINT_OF_VIEW_STORY_CONTRACT}`;
+export const STATUS_STORY_CONTRACT = [
+  "A character's `state.status` is `alive`, `dead`, `missing` or `departed`, as of its turn. No status means that none is recorded.",
+  "A dead character does not act or speak in the present. Memories, letters, dreams and remains are allowed.",
+  "A departed character is not in the scene unless the story brings them back. Nobody in the story knows where a missing character is unless the story says so.",
+  "The player decides what a dead Point-of-View Character does next. Do not end the story because of it."
+].join(" ");
+export const STATUS_STORY_AUTHORITY_CONTRACT = `${POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT}\n${STATUS_STORY_CONTRACT}`;
 export const MAX_CONTINUITY_OPEN_THREADS = 500;
 
 /**
@@ -402,8 +409,9 @@ export function statusStoryMemoryPromptCompatibilityIdentity(): string {
   return `${STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION}|${STORY_PROMPT_SCHEMA_VERSION}|${STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION}`;
 }
 
-export type CastStoryMemoryProtocolVersion = "v1" | "v2" | "v3" | "v4";
+export type CastStoryMemoryProtocolVersion = "v1" | "v2" | "v3" | "v4" | "v5";
 export function castStoryMemoryProtocolVersion(promptProtocol: string): CastStoryMemoryProtocolVersion {
+  if (promptProtocol === STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) return "v5";
   if (isPointOfViewStoryProtocol(promptProtocol)) return "v4";
   return promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION ? "v3" : promptProtocol === CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION ? "v1" : "v2";
 }
@@ -439,6 +447,7 @@ export function previousStoryMemoryPromptCompatibilityIdentity(): string {
 }
 
 export function storyMemoryMandatoryContract(promptProtocol: string = STORY_MEMORY_PROMPT_PROTOCOL_VERSION): string {
+  if (promptProtocol === STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) return `${STORY_MEMORY_MANDATORY_CONTRACT}\n${STATUS_STORY_AUTHORITY_CONTRACT}`;
   if (isPointOfViewStoryProtocol(promptProtocol)) return `${STORY_MEMORY_MANDATORY_CONTRACT}\n${POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT}`;
   if (promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) return `${STORY_MEMORY_MANDATORY_CONTRACT}\n${CAST_V3_STORY_AUTHORITY_CONTRACT}`;
   if (promptProtocol === CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION) return `${STORY_MEMORY_MANDATORY_CONTRACT}\n${CAST_V2_STORY_AUTHORITY_CONTRACT}`;

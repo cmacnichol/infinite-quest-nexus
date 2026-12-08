@@ -1,5 +1,5 @@
 import { castContextVersionForProtocol } from "../../../packages/contracts/src/story-memory-policy.js";
-import { CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, castStoryMemoryProtocolVersion } from "../../../packages/contracts/src/story-prompt.js";
+import { isPointOfViewStoryProtocol, castStoryMemoryProtocolVersion } from "../../../packages/contracts/src/story-prompt.js";
 import { resolveCharacterTracking } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { randomUUID } from "node:crypto";
 import { estimateContinuityReviewPlanningTokens } from "./story-continuity-review-adapter.js";
@@ -86,17 +86,15 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
       contextWindowTokens: Math.min(baseProvider.contextWindowTokens, route.candidates[0]!.contextWindowTokens),
       maxOutputTokens: route.candidates[0]!.maxOutputTokens, temperature: route.parameters.temperature ?? 0, requestTimeoutMs: route.requestTimeoutMs } : baseProvider;
     const installedCapability = config.storyMemoryCapability;
-    const resolvePolicy = (pointOfViewSwitched: boolean) => resolveStoryMemoryPolicySnapshot(client, { ownerUserId, campaignId, providerProfileId: provider.id, requestedModel: provider.model,
-      ...(route ? { textExecutionRouteBasis: route } : {}), ...(pointOfViewSwitched ? { pointOfViewSwitched } : {}) }, {
+    const policy = await resolveStoryMemoryPolicySnapshot(client, { ownerUserId, campaignId, providerProfileId: provider.id, requestedModel: provider.model,
+      ...(route ? { textExecutionRouteBasis: route } : {}), }, {
       installedCapability, enforceEnabled: config.storyMemoryEnforceEnabled === true,
       castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true, castDiscoveryEnabled: config.castDiscoveryEnabled === true, historyCoverageEnabled: config.historyCoverageEnabled !== false });
     const { storyOnlyPolicy, trackersInactive } = castPreviewPolicy(campaign.turn_control_style);
-    const unswitchedPolicy = await resolvePolicy(false);
     // The character the next turn would use by default, as a submission without a choice decides it.
     const pointOfViewCharacterId = await resolveJobPointOfView(client, { ownerUserId, campaignId }, { baseTurnNumber: campaign.active_turn_number,
       playMode: storyOnlyPolicy ? "story_only" : "game",
-      contextAvailable: unswitchedPolicy?.castContext === true && unswitchedPolicy.promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION });
-    const policy = pointOfViewCharacterId === null ? unswitchedPolicy : await resolvePolicy(true);
+      contextAvailable: policy?.castContext === true && isPointOfViewStoryProtocol(policy.promptProtocol) });
     if (!policy?.castContext) return disabled("Character context is unavailable for the current Story Memory settings.");
     if (policy.policy.continuityReview !== "off" && providerRow.configuration.continuityReviewExecutionPolicy && !reviewer) {
       return disabled("Preview needs locally saved settings for the configured continuity reviewer.");

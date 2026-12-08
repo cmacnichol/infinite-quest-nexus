@@ -4,7 +4,7 @@ import { storyTurnOutputSchema } from "../../packages/contracts/src/story-prompt
 import { describe, expect, it } from "vitest";
 import { planGenerationPromptContext, storyDirection } from "../../services/runtime/src/generation-context-planner.js";
 import { storyMemoryPolicySchema, defaultStoryMemoryPolicy } from "../../packages/contracts/src/story-memory-policy.js";
-import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
+import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { estimateStoryTokens, estimatedInputSafetyAllowanceTokens, serializeProviderRequest } from "../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
 import { sha256, stableStringify } from "../../packages/domain/src/index.js";
@@ -1150,7 +1150,8 @@ describe("Point-of-View situation block", () => {
   });
 });
 
-describe("a chosen Point-of-View Character", () => {
+describe.each([[HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, "cast-context-v2"], [HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, "cast-context-v3"]] as const)(
+  "a chosen Point-of-View Character (%s)", (contextProtocol, castVersion) => {
   const mara = "44444444-4444-4444-8444-444444444444", alden = "33333333-3333-4333-8333-333333333333";
   const history = (latestTurnCharacter: string) => ({ version: "point-of-view-history-v1", latestTurnCharacter,
     runs: [{ name: "Alden", fromTurn: 1, toTurn: 3 }, ...(latestTurnCharacter === "Mara" ? [{ name: "Mara", fromTurn: 4, toTurn: 4 }] : [{ name: "Alden", fromTurn: 4, toTurn: 4 }])], earlier: null });
@@ -1160,7 +1161,7 @@ describe("a chosen Point-of-View Character", () => {
   function chosen(latest: "Alden" | "Mara", as: "Alden" | "Mara" = "Mara") {
     const context: any = recentContext(), characterId = as === "Mara" ? mara : alden;
     const person = (id: string, name: string, origin: unknown) => ({ id, name, aliases: [], origin, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0 });
-    const snapshot = { version: "cast-context-v2", scope: { ownerUserId: alden, campaignId: alden }, worldVersionId: alden,
+    const snapshot = { version: castVersion, scope: { ownerUserId: alden, campaignId: alden }, worldVersionId: alden,
       revision: 1, boundary: { turnNumber: 4, timelineRevision: 0 }, coverageStartTurn: null, trackedThroughTurn: null, discoveryStatus: "off",
       characters: [person(alden, "Alden", { kind: "protagonist", selectedCharacterId: null }), person(mara, "Mara", { kind: "manual" })],
       details: [alden, mara].map((characterId) => ({ characterId, observations: [], overrides: [] })),
@@ -1174,7 +1175,7 @@ describe("a chosen Point-of-View Character", () => {
     return context;
   }
   const plan = (context: any, budget = 32_000) => planGenerationPromptContext(context, plannerProvider(), "System", "Open the door.", [], { profile: "brief", minWords: 100, maxWords: 120 },
-    "scene", budget, budget - 100, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"), undefined, undefined, undefined, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, true);
+    "scene", budget, budget - 100, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"), undefined, undefined, undefined, contextProtocol, true);
   const sent = (planned: ReturnType<typeof plan>) => JSON.parse(planned.storyInput).authoritative_context as any;
 
   it("puts the chosen character in protected authority and the previous leader among the others", () => {

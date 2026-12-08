@@ -145,12 +145,15 @@ describe("point-of-view generation readers", () => {
     expect(isPointOfViewContextProtocol(protocol)).toBe(pointOfView);
   });
 
-  it("holds a v21 generation job", () => {
+  it("runs a v21 generation job with v12 or v13 only", () => {
     expect(isPointOfViewStoryProtocol(STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)).toBe(true);
     const status = { ...pov, promptProtocol: STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION };
     for (const contextProtocol of [STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION]) {
       const storyMemoryPolicy = storyMemoryPolicySnapshotSchema.parse({ ...status, contextProtocol });
-      expect(generationJobNeedsNewerBinary({ storyMemoryPolicy, baseIdentity: readGenerationBaseIdentity(v5), pointOfView: { characterId: uuid } })).toBe(true);
+      const markers = { storyMemoryPolicy, baseIdentity: readGenerationBaseIdentity(v5), pointOfView: { characterId: uuid } };
+      expect(generationJobNeedsNewerBinary(markers)).toBe(false);
+      expect(() => assertGenerationPointOfViewMarkers(markers)).not.toThrow();
+      expect(() => assertGenerationPointOfViewMarkers({ ...markers, pointOfView: { characterId: null } })).toThrow();
       // v21 pairs only with v12 and v13, and they only with v21.
       expect(storyMemoryPolicySnapshotSchema.safeParse({ ...pov, contextProtocol }).success).toBe(false);
       const { castDiscoveryEnabled: _discovery, ...withoutDiscovery } = { ...status, contextProtocol };

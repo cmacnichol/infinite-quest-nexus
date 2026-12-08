@@ -15,8 +15,9 @@ import type { DatabaseClient } from "./pool.js";
 import { castGenerationSnapshotSchema } from "../../contracts/src/campaign-cast-context.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
 import { readPointOfViewSituationWithClient } from "./campaign-cast-repository.js";
-import { readPointOfViewContext } from "./point-of-view-repository.js";
+import { involvesPointOfViewSwitch, readPointOfViewContext } from "./point-of-view-repository.js";
 import { characterFictionAuthority, stableStringify, stripMechanicsLeakage } from "../../domain/src/index.js";
+import { isStatusContextProtocol } from "../../contracts/src/story-prompt.js";
 import { isHistoryCoverageContextProtocol, castContextVersionForProtocol } from "../../contracts/src/story-memory-policy.js";
 import { loadPostgresChronicleGenerationCandidates } from "./chronicle-context-repository.js";
 import type { ChronicleGenerationTransactionDependencies } from "./chronicle-repository.js";
@@ -183,7 +184,10 @@ export async function loadPostgresChronicleGenerationAuthorityContext(
       ...(chosenCharacterId ? { characterId: chosenCharacterId } : {})
     })
     : null;
-  const pointOfView = chosenCharacterId
+  // Who led which turns matters only when somebody other than the Starting Character leads or has led.
+  const explainsLeaders = chosenCharacterId !== null && (!isStatusContextProtocol(scope.storyMemoryPolicy?.contextProtocol)
+    || await involvesPointOfViewSwitch(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, { characterId: chosenCharacterId, baseTurnNumber }));
+  const pointOfView = chosenCharacterId && explainsLeaders
     ? await readPointOfViewContext(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, { characterId: chosenCharacterId, baseTurnNumber })
     : null;
   return memoryGenerationAuthorityContextSchema.parse({

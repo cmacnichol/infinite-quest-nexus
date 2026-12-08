@@ -36,7 +36,7 @@ import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
 import { PointOfViewError, readPointOfViewMerges, resolveJobPointOfView } from "./point-of-view-repository.js";
-import { CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION } from "../../contracts/src/story-prompt.js";
+import { isPointOfViewStoryProtocol } from "../../contracts/src/story-prompt.js";
 import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, castContextVersionForProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { continuityReviewTechnicalDiagnosticProjection, generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
 import { generationReviewTechnicalDiagnosticSchema } from "../../contracts/src/generation-review.js";
@@ -147,8 +147,6 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     /** Native v2 supplies the revision-fenced route capture so memory review
      * binds its final commit to the same frozen settings as dispatch. */
     textExecutionRouteBasis?: TextExecutionRouteBasis;
-    /** The turn involves a Point-of-View Character other than the Starting Character, now or earlier. */
-    pointOfViewSwitched?: boolean;
   }>) => Promise<StoryMemoryPolicySnapshot | null>;
   /** Whether a new job freezes the Point-of-View marker (`context_options.pointOfView`). Absent means never. */
   usesPointOfViewContext?: (client: DatabaseClient, scope: Readonly<{ ownerUserId: string; campaignId: string }>) => Promise<boolean>;
@@ -459,7 +457,7 @@ export function createPostgresGenerationCommandRepository(
   const usesPointOfViewContext = async (client: DatabaseClient, scope: Readonly<{ ownerUserId: string; campaignId: string }>) =>
     dependencies.usesPointOfViewContext !== undefined
       && await dependencies.usesPointOfViewContext(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId });
-  /** Decides the Point-of-View Character from the resolved policy, then resolves the policy again when a switch is involved. */
+  /** Resolves the policy, and the Point-of-View Character that its protocol needs. Null without one. */
   const resolvePolicyAndPointOfView = async (
     client: DatabaseClient,
     scope: Parameters<NonNullable<PostgresGenerationCommandRepositoryDependencies["resolveStoryMemoryPolicySnapshot"]>>[1],
@@ -472,14 +470,13 @@ export function createPostgresGenerationCommandRepository(
     try {
       pointOfViewCharacterId = await resolveJobPointOfView(client, { ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }, {
         ...turn, playMode: generationPolicy.playMode === "story_only" ? "story_only" : "game",
-        contextAvailable: storyMemoryPolicy?.castContext === true && storyMemoryPolicy.promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION
+        contextAvailable: storyMemoryPolicy?.castContext === true && isPointOfViewStoryProtocol(storyMemoryPolicy.promptProtocol)
       });
     } catch (error) {
       if (error instanceof PointOfViewError) throw new GenerationApplicationError("invalid_state", { reason: error.code });
       throw error;
     }
-    return pointOfViewCharacterId === null ? { storyMemoryPolicy, pointOfViewCharacterId }
-      : { storyMemoryPolicy: await resolvePolicy!(client, { ...scope, pointOfViewSwitched: true }), pointOfViewCharacterId };
+    return { storyMemoryPolicy, pointOfViewCharacterId };
   };
   return {
     async enqueueAppend(scope, request) {

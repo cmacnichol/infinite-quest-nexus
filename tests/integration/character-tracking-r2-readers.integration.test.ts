@@ -194,31 +194,6 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect(await capture("cast-context-v3")).toEqual([{ field: "state.status", value: "dead", source: "observation", evidenceKind: "turn", evidenceId: `${death}:state.status`, effectiveTurn: 1 }]);
   });
 
-  it("holds a v21 generation job at claim and leaves its input alone", async () => {
-    const f = await campaign(1), providerProfileId = randomUUID();
-    await pool.query("UPDATE campaigns SET character_tracking='track_and_use' WHERE id=$1", [f.scope.campaignId]);
-    await pool.query("INSERT INTO campaign_story_memory_enrollments(campaign_id,owner_user_id,capability,review_mode) VALUES($1,$2,'r3','off') ON CONFLICT(campaign_id) DO UPDATE SET capability='r3',review_mode='off'", [f.scope.campaignId, ownerUserId]);
-    await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,provider_role,base_url,default_model,context_window_tokens,max_output_tokens,temperature,configuration)
-      VALUES($1,$2,$3,'openai_compatible','text','http://127.0.0.1:9911','reader-test',32768,4096,0,'{}')`, [providerProfileId, ownerUserId, `Reader ${providerProfileId}`]);
-    const queued = await createApiGenerationApplication(pool, apiProviderGraph(pool, "reader-test-secret").generation, undefined, { installedCapability: "r3", enforceEnabled: false,
-      pointOfViewContextEnabled: true, castEditingEnabled: true, castDiscoveryEnabled: false, castContextEnabled: true }).enqueueAppend(f.scope, generationRequestSchema.parse({
-      action: "Open the door.", requestedInputMode: "scene", resolvedInputMode: "scene", providerProfileId, idempotencyKey: randomUUID(), context: { budgetTokens: 16_000 } }));
-    const input = async () => (await pool.query("SELECT context_options,generation_base_identity,prompt_snapshot,prompt_protocol_version,action FROM generation_jobs WHERE id=$1", [queued.id])).rows[0];
-    const stored = await input(), characterId = (await createPostgresCampaignCastRepository(pool).current(f.scope)).characters[0]!.id;
-    // Fixture data only: this build never freezes these markers.
-    await pool.query("UPDATE generation_jobs SET context_options=$2,generation_base_identity=$3 WHERE id=$1", [queued.id,
-      JSON.stringify({ ...stored.context_options, pointOfView: { characterId }, storyMemoryPolicy: { ...stored.context_options.storyMemoryPolicy,
-        promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" } }),
-      JSON.stringify({ ...stored.generation_base_identity, version: "generation-base-v5", pointOfViewCharacterId: characterId, pointOfViewProfileFingerprint: "c".repeat(64) })]);
-    const frozen = await input(), repository = createPostgresGenerationExecutionRepository(pool);
-    const claim = await repository.claimNext({ workerId: "reader", leaseSeconds: 30 });
-    expect(claim?.jobId).toBe(queued.id);
-    expect(await repository.loadExecutionPayload({ claim: claim!, workerId: "reader", leaseSeconds: 30 })).toBeNull();
-    expect((await pool.query("SELECT status,error_code,lease_owner FROM generation_jobs WHERE id=$1", [queued.id])).rows[0])
-      .toEqual({ status: "recoverable", error_code: "story_memory_policy_worker_incompatible", lease_owner: null });
-    expect(await input()).toEqual(frozen);
-  });
-
   it("leaves a portrait image job queued and runs a cover job beside it", async () => {
     const f = await campaign(1), providerProfileId = randomUUID();
     await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,provider_role,base_url,default_model,context_window_tokens,max_output_tokens,temperature,configuration)

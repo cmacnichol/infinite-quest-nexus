@@ -69,6 +69,15 @@ describe("frozen cast generation protocol", () => {
     expect(rules).toContain('`currentScene` and `currentContinuity` have no turn number: in them, "you" means `latestTurnCharacter`');
     expect(rules).toContain("The exception is `canonicalFacts` inside `currentContinuity`");
   });
+  it("the v21 contract keeps every v20 rule and adds what a status means", () => {
+    const v20 = prompts.storyMemoryMandatoryContract(prompts.POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION);
+    const v21 = prompts.storyMemoryMandatoryContract(prompts.STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION);
+    expect(v21.startsWith(`${v20}\n`)).toBe(true);
+    const rules = v21.slice(v20.length);
+    expect(rules).toContain("A dead character does not act or speak in the present. Memories, letters, dreams and remains are allowed.");
+    expect(rules).toContain("Do not end the story because of it.");
+    expect(v20).not.toContain("state.status");
+  });
   it("every context protocol newer than v7 uses yielding state edits", () => {
     const protocols = Object.entries(prompts).filter(([name, value]) => name.endsWith("CONTEXT_POLICY_VERSION") && typeof value === "string").map(([, value]) => value as string);
     expect(protocols).toHaveLength(new Set(protocols).size);
@@ -88,8 +97,8 @@ describe("frozen cast generation protocol", () => {
     }
   });
   it("names the cast protocol version of each prompt protocol", () => {
-    expect(["story-v17-campaign-cast", "story-v18-fiction-cast", "story-v19-state-edit-precedence", "story-v20-point-of-view"].map(prompts.castStoryMemoryProtocolVersion))
-      .toEqual(["v1", "v2", "v3", "v4"]);
+    expect(["story-v17-campaign-cast", "story-v18-fiction-cast", "story-v19-state-edit-precedence", "story-v20-point-of-view", "story-v21-character-status"].map(prompts.castStoryMemoryProtocolVersion))
+      .toEqual(["v1", "v2", "v3", "v4", "v5"]);
     expect(prompts.isPointOfViewStoryProtocol("story-v20-point-of-view")).toBe(true);
     expect(prompts.isPointOfViewStoryProtocol("story-v19-state-edit-precedence")).toBe(false);
     expect(prompts.isPointOfViewStoryProtocol(undefined)).toBe(false);

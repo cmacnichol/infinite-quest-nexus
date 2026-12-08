@@ -21,7 +21,7 @@ import {
   CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
   STORY_OUTPUT_ENCODING_CONTRACT_V3,
   STORY_PROMPT_SCHEMA_VERSION,
-  castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity, castV3StoryMemoryPromptCompatibilityIdentity, pointOfViewStoryMemoryPromptCompatibilityIdentity, type CastStoryMemoryProtocolVersion, CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
+  castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity, castV3StoryMemoryPromptCompatibilityIdentity, pointOfViewStoryMemoryPromptCompatibilityIdentity, statusStoryMemoryPromptCompatibilityIdentity, type CastStoryMemoryProtocolVersion, STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
   storyPromptCompatibilityIdentity,
   storyPromptProtocolIdentity
 } from "../../contracts/src/story-prompt.js";
@@ -185,7 +185,7 @@ export async function resolveStoryMemoryPromptSnapshot(
 ): Promise<PromptSnapshotV2> {
   const templates = await resolveSnapshot(database, scope, true, "story_memory");
   const storyMemoryCompatibility = {
-    protocolIdentity: castContext ? (castProtocol === "v1" ? castStoryMemoryPromptCompatibilityIdentity() : castProtocol === "v4" ? pointOfViewStoryMemoryPromptCompatibilityIdentity() : castProtocol === "v3" ? castV3StoryMemoryPromptCompatibilityIdentity() : castV2StoryMemoryPromptCompatibilityIdentity()) : storyMemoryPromptCompatibilityRequirement("story_system")!.protocolIdentity,
+    protocolIdentity: castContext ? (castProtocol === "v1" ? castStoryMemoryPromptCompatibilityIdentity() : castProtocol === "v5" ? statusStoryMemoryPromptCompatibilityIdentity() : castProtocol === "v4" ? pointOfViewStoryMemoryPromptCompatibilityIdentity() : castProtocol === "v3" ? castV3StoryMemoryPromptCompatibilityIdentity() : castV2StoryMemoryPromptCompatibilityIdentity()) : storyMemoryPromptCompatibilityRequirement("story_system")!.protocolIdentity,
     templateHashes: {
       story_system: templates.story_system.hash,
       event_extension: templates.event_extension.hash
@@ -323,7 +323,7 @@ async function withEffectiveStorySystemPreview(
   );
   const enrolled = enrollmentResult.rows.length > 0;
   const storyMemoryPromptProtocol = enrolled
-    ? options.castContextEnabled === true ? options.castEditingEnabled === true ? CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION : CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION : STORY_MEMORY_PROMPT_PROTOCOL_VERSION
+    ? options.castContextEnabled === true ? options.castEditingEnabled === true ? STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION : CAST_V2_STORY_MEMORY_PROMPT_PROTOCOL_VERSION : STORY_MEMORY_PROMPT_PROTOCOL_VERSION
     : null;
 
   const providerResult = campaign.text_provider_profile_id

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { assertContinuityReviewPromptSnapshot, CONTINUITY_REPAIR_PROTOCOL_V2 } from "../../../packages/contracts/src/prompt-library.js";
-import { CAST_STORY_AUTHORITY_CONTRACT, CAST_V2_STORY_AUTHORITY_CONTRACT, POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT, pointOfViewStoryMemoryPromptCompatibilityIdentity, CAST_V3_STORY_AUTHORITY_CONTRACT, castV3StoryMemoryPromptCompatibilityIdentity, castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity } from "../../../packages/contracts/src/story-prompt.js";
+import { CAST_STORY_AUTHORITY_CONTRACT, CAST_V2_STORY_AUTHORITY_CONTRACT, POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT, STATUS_STORY_AUTHORITY_CONTRACT, statusStoryMemoryPromptCompatibilityIdentity, pointOfViewStoryMemoryPromptCompatibilityIdentity, CAST_V3_STORY_AUTHORITY_CONTRACT, castV3StoryMemoryPromptCompatibilityIdentity, castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity } from "../../../packages/contracts/src/story-prompt.js";
 import { generationEvidenceManifestHash, generationEvidenceManifestSchema, type GenerationEvidenceManifest } from "../../../packages/application/src/memory/generation-context.js";
 import type { StoryTurnOutput } from "../../../packages/contracts/src/story-prompt.js";
 import { sha256, stableStringify } from "../../../packages/domain/src/text.js";
@@ -89,7 +89,8 @@ export function continuityReviewUnavailableReason(error: unknown): ContinuityRev
   return "provider_failed";
 }
 function castAuthorityContract(protocolIdentity: string | undefined, manifest: GenerationEvidenceManifest): string {
-  const contract = protocolIdentity === pointOfViewStoryMemoryPromptCompatibilityIdentity() ? POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT
+  const contract = protocolIdentity === statusStoryMemoryPromptCompatibilityIdentity() ? STATUS_STORY_AUTHORITY_CONTRACT
+    : protocolIdentity === pointOfViewStoryMemoryPromptCompatibilityIdentity() ? POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT
     : protocolIdentity === castV3StoryMemoryPromptCompatibilityIdentity() ? CAST_V3_STORY_AUTHORITY_CONTRACT
       : protocolIdentity === castV2StoryMemoryPromptCompatibilityIdentity() ? CAST_V2_STORY_AUTHORITY_CONTRACT
         : protocolIdentity === castStoryMemoryPromptCompatibilityIdentity() ? CAST_STORY_AUTHORITY_CONTRACT : null;
