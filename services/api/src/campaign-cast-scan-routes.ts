@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { CastBackfillRangeError } from "../../../packages/application/src/campaign-cast/backfill.js";
 import { CampaignCastError, type CastBackfillApplication } from "../../../packages/application/src/campaign-cast/index.js";
 
 export async function registerCampaignCastScanRoutes(app: FastifyInstance, options: {
@@ -24,13 +25,14 @@ export async function registerCampaignCastScanRoutes(app: FastifyInstance, optio
         return await application.control(scope, ids.scanId!, operation);
       } catch (caught) {
         let error = caught;
+        const explanation = caught instanceof CastBackfillRangeError ? caught.explanation : null;
         if (error instanceof Error && error.message === "cast_stale_boundary") error = new CampaignCastError("cast_revision_conflict");
         if (error instanceof Error && ["cast_history_gap", "cast_disjoint_coverage"].includes(error.message)) error = new CampaignCastError("cast_invalid_request");
         if (error instanceof z.ZodError) error = new CampaignCastError("cast_invalid_request");
         if (!(error instanceof CampaignCastError)) throw error;
         const status = error.code === "cast_not_found" ? 404 : error.code === "cast_invalid_request" ? 422
           : ["cast_discovery_disabled", "cast_discovery_unavailable"].includes(error.code) ? 503 : 409;
-        return reply.code(status).send({ code: error.code, error: "CampaignCastError", message: error.message, correlationId: request.id, details: { code: error.code } });
+        return reply.code(status).send({ code: error.code, error: "CampaignCastError", message: explanation ?? error.message, correlationId: request.id, details: { code: error.code } });
       }
     } });
   }

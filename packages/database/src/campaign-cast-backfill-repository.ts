@@ -136,19 +136,22 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
             return true;
           }
           const source = castDiscoverySourceSchema.parse(item.source);
-          const existing = (await client.query(`SELECT id,status FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+          const existing = (await client.query(`SELECT id,status,scan_id,chunk_ordinal<jsonb_array_length(chunks) AS runnable,execution_snapshot->'unavailable' IS NOT NULL AS unavailable FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND owner_user_id=$2
             AND turn_id=$3 AND narration_revision=$4 AND timeline_revision=$5 AND source_hash=$6 AND protocol=$7`,
           [scope.campaignId, scope.ownerUserId, source.turnId, source.narrationRevision, source.timelineRevision, source.sourceHash, CAST_DISCOVERY_PROTOCOL])).rows[0];
           if (existing?.status === "complete") {
             await client.query("UPDATE campaign_cast_scan_sources SET status='complete' WHERE scan_id=$1 AND turn_number=$2", [scan.id, source.turnNumber]);
             continue;
           }
-          if (existing?.status === "failed") {
+          // A failure left from before this scan is queued once more: starting the scan asked for that turn. A failure of
+          // the scan's own attempt stops it, as does a turn with nothing that can be sent.
+          const staleFailure = existing?.status === "failed" && existing.scan_id !== scan.id && existing.runnable;
+          if (existing?.status === "failed" && !staleFailure) {
             await client.query("UPDATE campaign_cast_scan_sources SET status='failed' WHERE scan_id=$1 AND turn_number=$2", [scan.id, source.turnNumber]);
             await client.query("UPDATE campaign_cast_scans SET status='failed',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
             return true;
           }
-          if (existing && existing.status !== "cancelled") return false;
+          if (existing && existing.status !== "cancelled" && !staleFailure) return false;
           // A campaign switched to Off enqueues no new scan work. Pausing keeps progress so a later level can resume it.
           if (!campaignLevelGrantsDiscovery(campaign.character_tracking)) {
             await client.query("UPDATE campaign_cast_scans SET status='paused',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
@@ -158,10 +161,20 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
             execution: readCastDiscoveryExecution(scan.execution_snapshot), enabled: true });
           // A new user-requested scan may adopt cancelled work under its newly
           // frozen plan. Keep paid checkpoints and all retry/attempt accounting.
+          const execution = readCastDiscoveryExecution(scan.execution_snapshot);
+          // As with an explicit retry, a turn admitted without a provider gains no first-appearance permission afterwards.
+          if (staleFailure && existing.unavailable && execution.admission) execution.admission.castPresetsEnabled = false;
+          // A re-queued failure gets a new retry generation, so its paid-call allowance is fresh and earlier calls stay counted.
           await client.query(`UPDATE campaign_cast_discovery_jobs SET scan_id=$2,
-            execution_snapshot=CASE WHEN status='cancelled' AND checkpoint IS NULL THEN $3::jsonb ELSE execution_snapshot END,
-            status=CASE WHEN status='cancelled' THEN 'queued' ELSE status END,
-            updated_at=clock_timestamp() WHERE id=$1`, [jobId, scan.id, JSON.stringify(readCastDiscoveryExecution(scan.execution_snapshot))]);
+            execution_snapshot=CASE WHEN status IN ('cancelled','failed') AND checkpoint IS NULL THEN $3::jsonb ELSE execution_snapshot END,
+            identity_snapshot=CASE WHEN status='failed' AND checkpoint IS NULL THEN NULL ELSE identity_snapshot END,
+            attempt=CASE WHEN status='failed' THEN 0 ELSE attempt END,
+            retry_generation=retry_generation+CASE WHEN status='failed' THEN 1 ELSE 0 END,
+            diagnostic_code=CASE WHEN status='failed' THEN NULL ELSE diagnostic_code END,
+            available_at=CASE WHEN status='failed' THEN clock_timestamp() ELSE available_at END,
+            dismissed_at=NULL,
+            status=CASE WHEN status IN ('cancelled','failed') THEN 'queued' ELSE status END,
+            updated_at=clock_timestamp() WHERE id=$1`, [jobId, scan.id, JSON.stringify(execution)]);
           await client.query(`UPDATE campaign_cast_state SET coverage_start_turn=LEAST(coverage_start_turn,$2) WHERE campaign_id=$1`, [scope.campaignId, scan.from_turn]);
           await client.query("UPDATE campaign_cast_scans SET status='running',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
           return true;
