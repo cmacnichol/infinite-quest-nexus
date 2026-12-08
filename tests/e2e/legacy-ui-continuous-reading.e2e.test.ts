@@ -6,6 +6,7 @@ import {
   readerSceneWindowResponseSchema
 } from "../../packages/contracts/src/index.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const timestamp = "2026-10-03T12:00:00.000Z";
@@ -272,8 +273,7 @@ for (const turnCount of [317, 2000]) {
     await expect(page.locator(`#scene-${turnCount}`)).toBeVisible();
     if (turnCount === 317) {
       const desktopPath = testInfo.outputPath("t16-continuous-startup-desktop-317.png");
-      await page.screenshot({ path: desktopPath });
-      await testInfo.attach("continuous-startup-desktop-317", { path: desktopPath, contentType: "image/png" });
+      if (await captureEvidence(page, { path: desktopPath })) await testInfo.attach("continuous-startup-desktop-317", { path: desktopPath, contentType: "image/png" });
 
       await page.setViewportSize({ width: 390, height: 844 });
       const narrowScene = page.locator("#scene-317");
@@ -285,8 +285,7 @@ for (const turnCount of [317, 2000]) {
       }));
       await expect(narrowScene).toBeInViewport();
       const narrowPath = testInfo.outputPath("t16-continuous-startup-narrow-390.png");
-      await page.screenshot({ path: narrowPath });
-      await testInfo.attach("continuous-startup-narrow-390", { path: narrowPath, contentType: "image/png" });
+      if (await captureEvidence(page, { path: narrowPath })) await testInfo.attach("continuous-startup-narrow-390", { path: narrowPath, contentType: "image/png" });
     }
   });
 }

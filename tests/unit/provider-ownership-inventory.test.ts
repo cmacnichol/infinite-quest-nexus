@@ -74,7 +74,7 @@ function currentLegacyImports(): Record<string, LegacyModule[]> {
   return output;
 }
 
-describe("Task 14d provider/prompt/intent/cost ownership inventory", () => {
+describe("provider/prompt/intent/cost ownership inventory", () => {
   it("leaves zero production imports or callable files for legacy provider authority", () => {
     expect(currentLegacyImports()).toEqual({});
     for (const path of removedLegacyFiles) {

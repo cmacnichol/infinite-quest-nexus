@@ -15,6 +15,14 @@ export {
 export type {
   StoryContextBudgetTokens
 } from "./story-context-budget.js";
+export {
+  PLAY_MODE_DEFAULT_FIELD_LABEL,
+  PLAY_MODE_FIELD_LABEL,
+  PLAY_MODE_LOCKED_NOTE,
+  PLAY_MODE_NOTE,
+  playModeOptions
+} from "./play-mode.js";
+export type { PlayModeOption } from "./play-mode.js";
 export type { Immutable, Store } from "./store.js";
 export {
   CampaignProjectionProtocolError,
@@ -77,7 +85,10 @@ export {
 } from "./story-turn-window.js";
 export type { StoryCampaignWindow, StoryTurn } from "./story-turn-window.js";
 export {
+  GAME_DATA_KEPT_NOTE,
+  GAME_TRACKERS_TITLE,
   buildCurrentStateUpdate,
+  campaignHidesGameData,
   createCampaignContinuityDraft,
   hasCampaignContinuityChanges
 } from "./campaign-state-editor.js";
@@ -100,7 +111,7 @@ export type {
 export * from "./campaign-cast-editor.js";
 export { createEditSession } from "./edit-session.js";
 export type { EditSession } from "./edit-session.js";
-export { buildCampaignCreateRequest, createCampaignCreationDraft } from "./campaign-creation-draft.js";
+export { buildCampaignCreateRequest, createCampaignCreationDraft, defaultStartingCastTick, STARTING_CAST_DEFAULT_LIMIT } from "./campaign-creation-draft.js";
 export type {
   CampaignCreationDraft,
   CampaignCreationUserSettings,
@@ -182,12 +193,23 @@ export * from "./activity/cache.js";
 export { createActivityController } from "./activity/controller.js";
 export * from "./characters/profile-fields.js";
 export * from "./characters/preset-editor.js";
+export * from "./characters/tracking-setting.js";
+export * from "./characters/matching-setting.js";
 export * from "./characters/sheet.js";
 export * from "./characters/workspace.js";
 export * from "./settings-session.js";
 export * from "./characters/editor-model.js";
+export * from "./characters/editor-fields.js";
+export * from "./characters/subject.js";
+export * from "./characters/field-policy.js";
+export * from "./characters/action-policy.js";
+export * from "./characters/character-page.js";
 export * from "./characters/entity-conversion.js";
 export * from "./characters/authoring-presentation.js";
 export * from "./characters/roster-presentation.js";
 export * from "./characters/sheet-changes.js";
 export * from "./characters/section-refine.js";
+export * from "./characters/world-roster.js";
+export * from "./characters/point-of-view-eligibility.js";
+export * from "./characters/character-cards.js";
+export * from "./characters/point-of-view-selector.js";

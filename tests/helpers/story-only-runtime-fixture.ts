@@ -94,6 +94,7 @@ export type StoryOnlyRuntimeFixture = Readonly<{
   emptyNewUiStoryCampaignId: string;
   emptyNewUiStoryCampaignMobileId: string;
   actionOnlyCampaignId: string;
+  storytellerCampaignId: string;
   databaseName: string;
   renderer: StoryOnlyRuntimeRenderer;
   provider: StoryOnlySyntheticProvider;
@@ -417,6 +418,8 @@ export async function startStoryOnlyRuntime(options: Readonly<{ databaseUrl: str
     const emptyStoryMobile = await importLegacyStory(pool, fixtureStory("Empty Story Direction Mobile Fixture", "flexible_scene", []), memoryGeneration(pool, CREDENTIAL_SECRET));
     const emptyNewUiStory = await importLegacyStory(pool, fixtureStory("Empty New UI Story Direction Fixture", "flexible_scene", []), memoryGeneration(pool, CREDENTIAL_SECRET));
     const emptyNewUiStoryMobile = await importLegacyStory(pool, fixtureStory("Empty New UI Story Direction Mobile Fixture", "flexible_scene", []), memoryGeneration(pool, CREDENTIAL_SECRET));
+    // Play Mode locks after the first turn, so Storyteller scenarios need their own campaign that already has a turn.
+    const storyteller = await importLegacyStory(pool, fixtureStory("Storyteller Fixture", "flexible_scene", [{ id: "storyteller-runtime-turn-1", turnNumber: 1, action: "Begin.", narration: "The safe Storyteller fixture begins at a quiet station.", choices: ["Continue"] }]), memoryGeneration(pool, CREDENTIAL_SECRET));
     const actionOnly = await importLegacyStory(pool, fixtureStory("Action-only Fixture", "action_only", [{ id: "action-only-runtime-turn-1", turnNumber: 1, action: "Begin.", narration: "The action fixture begins.", choices: ["Continue"] }]), memoryGeneration(pool, CREDENTIAL_SECRET));
     await pool.end();
     pool = undefined;
@@ -466,7 +469,7 @@ export async function startStoryOnlyRuntime(options: Readonly<{ databaseUrl: str
       async () => { await rm(resolve(root, "tmp/story-only-test/archives", databaseName), { recursive: true, force: true }); }
     ]);
     return Object.freeze({
-      baseUrl: runtimeBaseUrl, campaignId: imported.campaignId, emptyStoryCampaignId: emptyStory.campaignId, emptyStoryCampaignMobileId: emptyStoryMobile.campaignId, emptyNewUiStoryCampaignId: emptyNewUiStory.campaignId, emptyNewUiStoryCampaignMobileId: emptyNewUiStoryMobile.campaignId, actionOnlyCampaignId: actionOnly.campaignId, databaseName, renderer, provider: activeProvider,
+      baseUrl: runtimeBaseUrl, campaignId: imported.campaignId, emptyStoryCampaignId: emptyStory.campaignId, emptyStoryCampaignMobileId: emptyStoryMobile.campaignId, emptyNewUiStoryCampaignId: emptyNewUiStory.campaignId, emptyNewUiStoryCampaignMobileId: emptyNewUiStoryMobile.campaignId, actionOnlyCampaignId: actionOnly.campaignId, storytellerCampaignId: storyteller.campaignId, databaseName, renderer, provider: activeProvider,
       summary: async () => safeStoryOnlyRuntimeSummary({ databaseUrl, provider: await activeProvider.summary(), renderer, runtimeBaseUrl }),
       close
     });

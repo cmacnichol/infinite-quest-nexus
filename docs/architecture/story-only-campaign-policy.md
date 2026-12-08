@@ -23,11 +23,28 @@ the exact choice-repair text, and their hashes before dispatch. A worker uses
 this durable snapshot rather than deriving policy from the campaign's current
 setting.
 
+New jobs freeze `story-only-v2`. Its system supplement is the v1 supplement plus
+one final line, `Game trackers are inactive for this turn. Return tracker_updates
+as an empty array and do not mention trackers.` Its choice-repair text equals v1.
+Both protocols are executable: a `story-only-v1` job, frozen before the upgrade,
+replays with its stored prompt bytes and keeps its original behavior (it still
+receives Game trackers in context and applies `tracker_updates` at commit). The
+`prompt_protocol_upgrade_required` park applies only to a protocol this build
+cannot execute, which is none of the values it parses today. Migration
+`0143_story_only_v2` widens the `generation_jobs` and `turns` policy CHECK
+constraints to accept both values.
+
 The story-only path preserves the authoritative world version, campaign state,
 corrected continuity, Chronicle retrieval, context budget, output validation,
 and mechanics-leak checks. It skips RPG assessment, event evaluation, and
 independent semantic scene coverage. Stored RPG data, event triggers, and
 pending events remain durable but do not enter fiction narration.
+
+Only story-only jobs can be led by a character other than the Starting Character.
+That choice is frozen in the job's context options and base identity, not in this
+policy, so both protocols above are unchanged. The chosen character's profile
+reaches the prompt without stats or other mechanics. See
+[ADR 0049](./0049-point-of-view-candidates-and-selection.md).
 
 The submitted direction is required fiction only within authoritative world
 facts and corrected continuity. Unspecified outcomes remain plausible fiction.

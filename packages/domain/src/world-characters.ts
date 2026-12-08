@@ -105,7 +105,8 @@ export function assessWorldCampaignReadiness(content: WorldContent): WorldCampai
       });
     }
     if (character.campaignUse !== "supporting" && !characterText && !hasProfile) {
-      issues.push({
+      // A name-only Can start as character is allowed: the story writer fills in the rest (Ruling 3).
+      warnings.push({
         code: "missing-character-text",
         message: `Character ${characterIndex + 1} is missing character guidance.`,
         characterIndex,

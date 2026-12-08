@@ -21,7 +21,7 @@ describe("cast roster view", () => {
     expect(Array.from(host.querySelectorAll(".cast-roster-row button")).map(e => e.textContent)).toEqual(["Main", "<img src=x>"]);
     expect(host.querySelector("img")).toBeNull();
     expect(host.querySelector(".cast-roster-list")!.textContent).toContain("Added by you");
-    expect(host.querySelector(".cast-badge")!.textContent).toBe("Main");
+    expect(host.querySelector(".cast-badge")!.textContent).toBe("Started as");
     expect(host.textContent).toContain("Needs attention (5)"); expect(host.textContent).toContain("Unavailable");
     expect((Array.from(host.querySelectorAll("button")).find(e => e.textContent === "Add character") as HTMLButtonElement).disabled).toBe(true);
   });
@@ -33,8 +33,27 @@ describe("cast roster view", () => {
     expect(onQuery).toHaveBeenLastCalledWith("mar", "recent"); host.querySelector("form")!.dispatchEvent(event("submit")); expect(onQuery).toHaveBeenCalledTimes(3);
     input.dispatchEvent(event("input")); view.dispose(); flush(); expect(onQuery).toHaveBeenCalledTimes(3);
   });
+  it("reports the typed text at once, before the search delay ends", () => {
+    const onInput = vi.fn(), { host, onQuery, event } = setup({ onInput }); const input = host.querySelector("input") as HTMLInputElement;
+    input.value = "dan"; input.dispatchEvent(event("input"));
+    expect(onInput).toHaveBeenCalledExactlyOnceWith("dan"); expect(onQuery).not.toHaveBeenCalled();
+  });
+  it("shows tracking alerts beside the headline, outside the collapsed tools", () => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const retry = document.createElement("button"); retry.textContent = "Retry character tracking";
+    const { host } = setup({ alerts: [retry as unknown as HTMLElement] });
+    const alerts = host.querySelector(".cast-roster-status > .cast-roster-alerts")!;
+    expect(alerts.textContent).toBe("Retry character tracking");
+    expect(host.querySelector("details.cast-roster-tools")!.textContent).not.toContain("Retry character tracking");
+    expect(setup().host.querySelector(".cast-roster-alerts")).toBeNull();
+  });
   it("shows contextual empty copy", () => {
     expect(setup({ characters: [], query: "x" }).host.textContent).toContain("No characters match this search.");
     expect(setup({ characters: [] }).host.textContent).toContain("No supporting characters yet. Add someone from your story.");
+  });
+
+  it("renders each badge as its own list item", () => {
+    const { host } = setup();
+    expect(Array.from(host.querySelectorAll("ul.cast-roster-badges > li.cast-badge")).map(e => e.textContent)).toContain("Started as");
   });
 });

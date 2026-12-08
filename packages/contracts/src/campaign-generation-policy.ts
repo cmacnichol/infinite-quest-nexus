@@ -13,6 +13,27 @@ export const historicalCampaignTurnControlStyleSchema = z.enum([
   "flexible_scene"
 ]);
 
+/** v1 jobs keep executing as frozen; v2 is the protocol new Story Direction jobs freeze. */
+export const storyOnlyProtocolVersionSchema = z.enum(["story-only-v1", "story-only-v2"]);
+export type StoryOnlyProtocolVersion = z.infer<typeof storyOnlyProtocolVersionSchema>;
+
+/** The Story Direction protocol every new job freezes. */
+export const CURRENT_STORY_ONLY_PROTOCOL_VERSION = "story-only-v2" as const;
+
+/** The Story Direction protocols this build can execute. */
+export const EXECUTABLE_STORY_ONLY_PROTOCOL_VERSIONS: readonly StoryOnlyProtocolVersion[] = ["story-only-v1", "story-only-v2"];
+
+/** True when a parsed job snapshot was frozen under a Story Direction protocol this build reads but must not execute (the hook for a later v3). */
+export function generationPolicyRequiresProtocolUpgrade(policy: { playMode: string; protocolVersion?: string | null }): boolean {
+  return policy.playMode === "story_only"
+    && !(EXECUTABLE_STORY_ONLY_PROTOCOL_VERSIONS as readonly (string | null | undefined)[]).includes(policy.protocolVersion);
+}
+
+/** True when trackers are inactive for this frozen policy: Storyteller frozen under v2 or later. */
+export function storytellerTrackersInactive(policy: GenerationPolicySnapshot | null): boolean {
+  return policy !== null && policy.playMode === "story_only" && policy.protocolVersion !== "story-only-v1";
+}
+
 export const storyOnlyPromptSnapshotSchema = z.object({
   systemSupplement: z.string(),
   systemSupplementHash: z.string(),
@@ -30,7 +51,7 @@ export const generationPolicySnapshotSchema = z.discriminatedUnion("playMode", [
     version: z.literal(1),
     playMode: z.literal("story_only"),
     turnControlStyle: z.literal("flexible_scene"),
-    protocolVersion: z.literal("story-only-v1"),
+    protocolVersion: storyOnlyProtocolVersionSchema,
     prompts: storyOnlyPromptSnapshotSchema
   }).strict()
 ]);
@@ -51,7 +72,7 @@ export const portableAcceptedGenerationPolicyProvenanceSchema = z.union([
     version: z.literal(1),
     playMode: z.literal("story_only"),
     turnControlStyle: z.literal("flexible_scene"),
-    protocolVersion: z.literal("story-only-v1")
+    protocolVersion: storyOnlyProtocolVersionSchema
   }).strict()
 ]);
 
@@ -94,6 +115,22 @@ export function portableAcceptedTurnModelMetadata(
 export type CampaignPlayMode = "legacy" | "story_only";
 export type CampaignTurnControlStyle = z.infer<typeof campaignTurnControlStyleSchema>;
 export type HistoricalCampaignTurnControlStyle = z.infer<typeof historicalCampaignTurnControlStyleSchema>;
+
+/** Game and Storyteller are presentations of the turn-control styles: Storyteller is `flexible_scene`. */
+export type PlayMode = "game" | "storyteller";
+
+export function playModeOfTurnControlStyle(style: CampaignTurnControlStyle): PlayMode {
+  return style === "flexible_scene" ? "storyteller" : "game";
+}
+
+export function changesPlayMode(from: CampaignTurnControlStyle, to: CampaignTurnControlStyle): boolean {
+  return playModeOfTurnControlStyle(from) !== playModeOfTurnControlStyle(to);
+}
+
+/** Play Mode is fixed once the first turn is accepted. */
+export function playModeLocked(activeTurnNumber: number): boolean {
+  return activeTurnNumber > 0;
+}
 export type StoryOnlyPromptSnapshot = Readonly<z.infer<typeof storyOnlyPromptSnapshotSchema>>;
 export type GenerationPolicySnapshot = Readonly<z.infer<typeof generationPolicySnapshotSchema>>;
 export type PortableAcceptedGenerationPolicyProvenance = Readonly<z.infer<typeof portableAcceptedGenerationPolicyProvenanceSchema>>;

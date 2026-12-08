@@ -78,6 +78,18 @@ describe("cast discovery runtime execution", () => {
     expect(frozen.admission).toMatchObject({ identityPolicy: "unique_name", promptIdentifier: "cast-discovery-prompt-v2" });
     expect(execute).toHaveBeenCalledTimes(1);
   });
+  it("freezes confident_v3 with prompt v3 and sends the people that policy can match", async () => {
+    const f = fixture(), sent: Record<string, string[]> = {};
+    for (const identityPolicy of ["unique_name", "confident_v3"] as const) {
+      const c = await claim("Vane waits.");
+      c.value.execution = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f, identityPolicy });
+      c.value.identities.characters = [{ id, name: "Aldous Vane", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1, lastMentionedTurn: null }];
+      const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
+      await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
+      sent[c.value.execution.admission!.promptIdentifier!] = JSON.parse(execute.mock.calls[0]![0].request.input).knownCharacters.map((person: { name: string }) => person.name);
+    }
+    expect(sent).toEqual({ "cast-discovery-prompt-v2": [], "cast-discovery-prompt-v3": ["Aldous Vane"] });
+  });
   it("freezes the first-appearance permission at admission", async () => {
     const f = fixture();
     const enabled = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f, castPresetsEnabled: true });

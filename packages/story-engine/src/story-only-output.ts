@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { StoryTurnOutput } from "../../contracts/src/generation.js";
 import { containsMechanicsLanguage } from "../../domain/src/text.js";
-import { extractJsonObject, parseStoryOutput, type StoryParseResult } from "./output.js";
+import { extractJsonObject, parseStoryOutput, type StoryOutputOptions, type StoryParseResult } from "./output.js";
 
 export type ChoiceFields = Pick<StoryTurnOutput, "choices" | "custom_action_suggestion">;
 export type StoryWithoutChoices = Omit<StoryTurnOutput, keyof ChoiceFields>;
@@ -41,12 +41,12 @@ function choiceReasons(value: Record<string, unknown>): ChoiceReason[] {
   return reasons;
 }
 
-function protectedBase(value: Record<string, unknown>): StoryParseResult {
-  return parseStoryOutput(JSON.stringify({ ...value, ...placeholderChoices }));
+function protectedBase(value: Record<string, unknown>, options: StoryOutputOptions): StoryParseResult {
+  return parseStoryOutput(JSON.stringify({ ...value, ...placeholderChoices }), {}, options);
 }
 
-export function parseStoryOnlyOutput(content: string, options: { validateOriginalChoices?: boolean } = {}): StoryOnlyParseResult {
-  const complete = parseStoryOutput(content);
+export function parseStoryOnlyOutput(content: string, options: StoryOutputOptions & { validateOriginalChoices?: boolean } = {}): StoryOnlyParseResult {
+  const complete = parseStoryOutput(content, {}, options);
   if (complete.ok) {
     // Saved repair checkpoints must still recognize the original count defect,
     // even when today's provider parser can normalize that response.
@@ -62,7 +62,7 @@ export function parseStoryOnlyOutput(content: string, options: { validateOrigina
     return { ok: false, kind: "story", failure: complete };
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, kind: "story", failure: complete };
-  const base = protectedBase(raw as Record<string, unknown>);
+  const base = protectedBase(raw as Record<string, unknown>, options);
   if (!base.ok) return { ok: false, kind: "story", failure: complete };
   const reasons = choiceReasons(raw as Record<string, unknown>);
   return reasons.length
@@ -77,12 +77,12 @@ export function parseChoiceRepair(content: string): ChoiceFields {
   return parsed;
 }
 
-export function mergeChoiceRepair(base: StoryWithoutChoices, fields: ChoiceFields): StoryTurnOutput {
+export function mergeChoiceRepair(base: StoryWithoutChoices, fields: ChoiceFields, options: StoryOutputOptions = {}): StoryTurnOutput {
   const parsed = parseStoryOnlyOutput(JSON.stringify({
     ...base,
     choices: fields.choices,
     custom_action_suggestion: fields.custom_action_suggestion
-  }));
+  }), options);
   if (!parsed.ok) throw new Error(parsed.kind === "choices"
     ? `Invalid choice repair: ${parsed.reasons.join(", ")}.`
     : `Invalid choice repair: ${parsed.failure.errors.join(" ")}`);

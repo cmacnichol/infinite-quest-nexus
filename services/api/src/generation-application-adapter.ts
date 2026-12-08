@@ -45,6 +45,8 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       return generationHttpError("The idempotency key was already used for a different generation request.", 409);
     case "provider_profile_changed_refresh_required":
       return generationHttpError("The selected text provider changed while this generation was being prepared. Refresh and try again.", 409, { code: "provider_profile_changed_refresh_required" });
+    case "required_response_schema_unverified":
+      return generationHttpError("The selected model has no current verification for a required response schema and delivery mode. Verify the model in Provider Profiles or change its Structured output policy.", 409, { code: "required_response_schema_unverified" });
     case "native_text_execution_unavailable":
       return generationHttpError("This OpenRouter preset requires native text execution, which is unavailable. Choose a concrete Model or enable native admission.", 409, { code: "native_text_execution_unavailable" });
     case "action_only_mode":
@@ -101,6 +103,16 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       return generationHttpError("Only active generation jobs can be cancelled.", 409);
     case "discard_source_state":
       return generationHttpError("Only recoverable or failed generation jobs can be discarded.", 409);
+    case "pov_not_in_cast":
+      return generationHttpError("That character is not part of this campaign. Choose another point of view.", 422, { code: details.reason });
+    case "pov_not_eligible":
+      return generationHttpError("That character is not available as point of view. Turn it on in their profile, or choose someone else.", 422, { code: details.reason });
+    case "pov_character_unavailable":
+      return generationHttpError("The point-of-view character was removed or merged. Choose another point of view. To replace this turn, rewind first.", 422, { code: details.reason });
+    case "pov_game_mode":
+      return generationHttpError("The point of view can be changed only in Storyteller campaigns.", 422, { code: details.reason });
+    case "pov_context_unavailable":
+      return generationHttpError("Changing the point of view needs Story Memory and character tracking. Turn them on, or continue as the Starting Character.", 422, { code: details.reason });
     default:
       if (error.kind === "not_found") {
         return generationHttpError(details.campaignId ? "Campaign not found." : "Generation job not found.", 404);

@@ -61,6 +61,19 @@ const url = process.env.TEST_DATABASE_URL;
     const job = await enqueueIllustration(pool,turn.rows[0].id,illustrationRequestSchema.parse({prompt:"Lanterns glow beneath the stone arch."}),apiProviderGraph(pool,"campaign-settings-fixture-secret").illustration);
     expect(job).toMatchObject({providerProfileId:direct.id, model:"assigned-direct-model"});
   });
+  it("stores a character matching choice and refuses null and unique_name", async () => {
+    const {campaignId} = await make();
+    const patch = (characterMatching: unknown) => app.inject({method:"PATCH",url:"/api/v1/campaigns/"+campaignId,payload:{characterMatching}});
+    const read = async () => (await app.inject({method:"GET",url:"/api/v1/campaigns"})).json()
+      .campaigns.find((campaign: {id:string}) => campaign.id === campaignId).characterMatching;
+    expect(await read()).toBeNull();
+    expect((await patch("strict")).statusCode).toBe(200);
+    expect(await read()).toBe("strict");
+    for (const refused of [null, "unique_name"]) {
+      expect((await patch(refused)).statusCode).toBe(400);
+      expect(await read()).toBe("strict");
+    }
+  });
   it("updates one campaign, enforces server limits, and preserves the profile, other campaigns and immutable world", async () => {
     const a = await initialOwnerId(pool);
     const first = await make();

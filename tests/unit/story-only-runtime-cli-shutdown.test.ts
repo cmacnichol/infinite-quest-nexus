@@ -30,6 +30,7 @@ vi.mock("../helpers/story-only-runtime-fixture.js", async (importOriginal) => {
       emptyNewUiStoryCampaignId: "new-ui-empty-desktop",
       emptyNewUiStoryCampaignMobileId: "new-ui-empty-mobile",
       actionOnlyCampaignId: "action-only-campaign",
+      storytellerCampaignId: "storyteller-campaign",
       databaseName: "infinitequest_storyonly_cli",
       renderer: options.renderer,
       close: seams.fixtureClose,

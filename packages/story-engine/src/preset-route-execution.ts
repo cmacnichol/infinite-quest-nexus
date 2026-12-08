@@ -1,5 +1,6 @@
 import type { TextRouteCandidate } from "../../contracts/src/text-execution-plan.js";
-import { projectProviderFailureEvidence, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { openRouterErrorTypeSchema, projectProviderFailureEvidence, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
+import { PreparedResponseContractError } from "./provider-response-format.js";
 import type { ReportedProviderCost } from "./providers.js";
 
 export type LogicalReservation =
@@ -28,6 +29,7 @@ export type PhysicalAttemptRecord = Readonly<{
   request: PreparedPhysicalRequest;
   responseStarted?: boolean;
   failureDiagnostic?: ProviderFailureEvidenceV1 | null;
+  openRouterErrorType?: OpenRouterErrorType | null;
   providerResponseId?: string | null;
   returnedModel?: string | null;
   returnedProviderRoute?: string | null;
@@ -84,10 +86,12 @@ export type PhysicalAttemptRepository = Readonly<{
     outcome: "succeeded";
     failureReason?: never;
     failureDiagnostic?: never;
+    openRouterErrorType?: never;
   } | {
     outcome: "failed";
     failureReason: PresetRouteFailureReason;
     failureDiagnostic?: ProviderFailureEvidenceV1 | null;
+    openRouterErrorType?: OpenRouterErrorType | null;
   }) & {
     providerResponseId: string | null;
     returnedModel: string | null;
@@ -144,12 +148,16 @@ export class PreparedRouteTerminalError extends Error {
   readonly attemptId: string | null;
   readonly providerResponseId: string | null;
   readonly providerFailure: ProviderFailureEvidenceV1 | null;
+  readonly openRouterErrorType: OpenRouterErrorType | null;
   readonly returnedModel: string | null;
   readonly returnedProviderRoute: string | null;
   physicalAccounting: PhysicalAttemptAccountingSummary | null = null;
 
   constructor(code: string, reason: PresetRouteFailureReason, message: string, attemptId: string | null = null, options?: ErrorOptions,
-    identity?: Readonly<{ returnedModel?: string | null; returnedProviderRoute?: string | null; providerResponseId?: string | null; providerFailure?: unknown }>) {
+    identity?: Readonly<{
+      returnedModel?: string | null; returnedProviderRoute?: string | null; providerResponseId?: string | null;
+      providerFailure?: unknown; openRouterErrorType?: OpenRouterErrorType | null;
+    }>) {
     super(message, options);
     this.name = "PreparedRouteTerminalError";
     this.code = code;
@@ -157,6 +165,7 @@ export class PreparedRouteTerminalError extends Error {
     this.attemptId = attemptId;
     this.providerResponseId = safeIdentity(identity?.providerResponseId);
     this.providerFailure = safeProviderFailure(identity?.providerFailure);
+    this.openRouterErrorType = openRouterErrorTypeSchema.safeParse(identity?.openRouterErrorType).data ?? null;
     this.returnedModel = identity?.returnedModel ?? null;
     this.returnedProviderRoute = identity?.returnedProviderRoute ?? null;
   }
@@ -286,6 +295,15 @@ function routeAbortSignal(signal: AbortSignal | undefined, remainingMs: number):
   };
 }
 
+export type PhysicalAttemptResultEvidence = Readonly<{
+  physicalAttemptId: string;
+  providerResponseId: string | null;
+}>;
+
+export type PhysicalAttemptFinalizationFailure = PhysicalAttemptResultEvidence & Readonly<{
+  phase: "provider_returned_identity" | "provider_attempt_finalization";
+}>;
+
 export async function executePresetRoutes<T extends Readonly<{
   providerResponseId?: string | null;
   responseId?: string | null;
@@ -302,6 +320,8 @@ export async function executePresetRoutes<T extends Readonly<{
   attempts: PhysicalAttemptRepository;
   prepareCandidate(candidate: TextRouteCandidate, candidateOrdinal: number): PreparedPhysicalRequest;
   beforeDispatch?(candidate: TextRouteCandidate, candidateOrdinal: number): Promise<void>;
+  observeResult?(evidence: PhysicalAttemptResultEvidence): void;
+  observeFinalizationFailure?(evidence: PhysicalAttemptFinalizationFailure, error: unknown): void;
   invoke(request: Readonly<{
     candidate: TextRouteCandidate;
     candidateOrdinal: number;
@@ -368,6 +388,7 @@ export async function executePresetRoutes<T extends Readonly<{
     const wireRemaining = input.totalDeadlineMs - (now() - startedAt);
     const routeAbort = routeAbortSignal(input.signal, wireRemaining);
     let receivedValue: T | null = null;
+    let finalizationPhase: PhysicalAttemptFinalizationFailure["phase"] = "provider_returned_identity";
     try {
       if (wireRemaining <= 0) {
         throw Object.assign(new Error("The prepared route deadline elapsed after dispatch."), { routeFailureReason: "deadline" });
@@ -397,11 +418,20 @@ export async function executePresetRoutes<T extends Readonly<{
         }
       });
       receivedValue = value;
+      try {
+        input.observeResult?.({
+          physicalAttemptId: attempt.id,
+          providerResponseId: value.providerResponseId ?? value.responseId ?? responseEvidence.providerResponseId
+        });
+      } catch {
+        // Observability does not participate in attempt completion or routing.
+      }
       // A preset-reference request delegates model/provider choice to OpenRouter.
       // Concrete historical routes retain their exact returned-identity checks.
       const remotePreset = input.candidates.length === 1 && input.planProvenance.preset
         && candidate.modelId === `@preset/${input.planProvenance.preset.slug}`;
       if (!remotePreset) assertReturnedIdentity(candidate, value);
+      finalizationPhase = "provider_attempt_finalization";
       const providerResponseId = value.providerResponseId ?? value.responseId ?? responseEvidence.providerResponseId;
       const completed = await input.attempts.complete(input.logicalReservation, attempt.id, {
         outcome: "succeeded", providerResponseId: providerResponseId ?? null,
@@ -416,6 +446,17 @@ export async function executePresetRoutes<T extends Readonly<{
       return { value, attemptId: attempt.id, candidateOrdinal };
     } catch (error) {
       routeAbort.dispose();
+      if (receivedValue !== null) {
+        try {
+          input.observeFinalizationFailure?.({
+            phase: finalizationPhase,
+            physicalAttemptId: attempt.id,
+            providerResponseId: receivedValue.providerResponseId ?? receivedValue.responseId ?? responseEvidence.providerResponseId
+          }, error);
+        } catch {
+          // Logging must preserve the original error and existing attempt handling.
+        }
+      }
       if (error instanceof PreparedRouteTerminalError && error.code === "prepared_route_lease_lost") throw error;
       const classified = classifyPresetRouteFailure(error);
       const failure = routeAbort.timedOut()
@@ -437,7 +478,8 @@ export async function executePresetRoutes<T extends Readonly<{
         providerResponseId: failure.providerResponseId ?? safeIdentity(accounting.providerResponseId ?? accounting.responseId) ?? responseEvidence.providerResponseId,
         returnedModel: failure.returnedModel ?? responseEvidence.returnedModel,
         returnedProviderRoute: failure.returnedProviderRoute ?? responseEvidence.returnedProviderRoute,
-        providerFailure
+        providerFailure,
+        openRouterErrorType: error instanceof PreparedResponseContractError ? error.openRouterErrorType : null
       };
       if (!responseStarted && providerFailure?.successfulResponseStarted) {
         const recorded = await input.attempts.recordResponseStart(input.logicalReservation, attempt.id, failureIdentity);
@@ -447,6 +489,7 @@ export async function executePresetRoutes<T extends Readonly<{
       lastFailure = observed.reason;
       const failed = await input.attempts.complete(input.logicalReservation, attempt.id, {
         outcome: "failed", failureReason: observed.reason, failureDiagnostic: providerFailure,
+        openRouterErrorType: failureIdentity.openRouterErrorType,
         providerResponseId: failureIdentity.providerResponseId,
         returnedModel: failureIdentity.returnedModel,
         returnedProviderRoute: failureIdentity.returnedProviderRoute,

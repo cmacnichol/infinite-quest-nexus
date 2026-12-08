@@ -5,6 +5,7 @@ export interface CampaignSummary {
   latestWorldVersionNumber: number; worldUpdateAvailable: boolean; selectedCharacterName: string | null;
   textProviderProfileId: string | null; imageProviderProfileId: string | null;
   turnControlStyle: string; storyLengthProfile: string; storyContextBudgetTokens: number; costInformation?: unknown[];
+  characterTracking?: "off" | "track" | "track_and_use" | null;
 }
 
 export class CampaignEditorApiError extends Error {

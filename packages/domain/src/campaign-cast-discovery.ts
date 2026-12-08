@@ -1,9 +1,12 @@
+import { castPersistedCandidateSchema } from "../../contracts/src/campaign-cast-discovery.js";
+import { castEffectiveAliases, castFieldSchema } from "../../contracts/src/campaign-cast.js";
 import { CAST_DISCOVERY_PROTOCOL, castDiscoveryOutputSchema, castDiscoverySourceSchema, type CastDiscoveryCandidate, type CastDiscoveryIdentitySnapshot, type CastDiscoverySource, type CastIdentityPolicy, type CastIdentityBasis } from "../../contracts/src/campaign-cast-discovery.js";
 import type { CastCharacter, CastField, CastOrigin } from "../../contracts/src/campaign-cast.js";
 import { estimateTokens, sha256, stableStringify } from "./text.js";
 import { projectCastFictionText } from "./character-fiction-authority.js";
 import { validateCastFiction } from "./campaign-cast.js";
 import { normalizeEntityTerm } from "./entity-references.js";
+import { hasToken, isBlockedByNonCharacterRule, isGenericPersonPhrase, isGroupPhrase, isOrdinaryWordAlias, isPronounForm, isSingleWord, isWordOfAnotherName, matchPartialName, nameParts, partInOtherName, partStandsAlone, type NamedIdentity, type WorldName } from "./campaign-cast-name-matching.js";
 
 export type CastDiscoveryWorldIdentity = CastDiscoveryIdentitySnapshot["worldCharacters"][number];
 
@@ -18,7 +21,7 @@ export function buildCastDiscoveryInput(input: {
   identityHints?: CastDiscoveryIdentitySnapshot["identityHints"];
   historicalNames?: CastDiscoveryIdentitySnapshot["historicalNames"];
   seedActivations?: CastDiscoveryIdentitySnapshot["seedActivations"];
-  worldVersionId?: string;
+  worldVersionId?: string; identityPolicy?: CastIdentityPolicy;
 }): string {
   const source = castDiscoverySourceSchema.parse(input.source);
   const narration = source.paragraphs.map((paragraph) => paragraph.text).join("\n");
@@ -27,8 +30,14 @@ export function buildCastDiscoveryInput(input: {
   const worldCharacters: CastDiscoveryWorldIdentity[] = [];
   const fits = () => knownCharacters.length + worldCharacters.length <= 24
     && estimateTokens(stableStringify({ knownCharacters, worldCharacters })) <= 2000;
-  const candidates = input.knownCharacters.filter((person) => person.origin.kind === "protagonist" || relevant(person))
-    .sort((a, b) => Number(b.origin.kind === "protagonist") - Number(a.origin.kind === "protagonist") || a.id.localeCompare(b.id));
+  const confident = input.identityPolicy === "confident_v3";
+  // Under confident_v3 the aliases the narration uses come first, so the four listed always include them.
+  const people = confident ? input.knownCharacters.map((person) => ({ ...person, aliases: castEffectiveAliases(person)
+    .sort((a, b) => Number(contains(narration, b)) - Number(contains(narration, a))) })) : input.knownCharacters;
+  const namedByPart = (person: { name: string }) => confident && nameParts(person.name).some((part) => contains(narration, part));
+  // A full name or alias outranks a name part, so parts never push a named person past the limits.
+  const candidates = people.map((person) => ({ person, rank: person.origin.kind === "protagonist" ? 0 : relevant(person) ? 1 : namedByPart(person) ? 2 : 3 }))
+    .filter((item) => item.rank < 3).sort((a, b) => a.rank - b.rank || a.person.id.localeCompare(b.person.id)).map((item) => item.person);
   for (const person of candidates) {
     const profile = Object.fromEntries(Object.entries(person.profile).filter(([field]) => ["story.role", "identity.pronouns", "appearance.description"].includes(field))
       .map(([field, value]) => [field, safeHint(value, 256)]).filter(([, value]) => value).slice(0, 4));
@@ -111,6 +120,7 @@ const fieldCues: Record<CastField, RegExp> = {
 const instructions = /\b(?:ignore (?:all |previous |prior )?instructions|system prompt|edit another campaign|override (?:the )?(?:system|developer))\b/iu;
 const prospective = /\b(?:hopes? to meet|plans? to meet|imagines?|imagined|hypothetical|if\b)\b/iu;
 const speech = /[“”"]|\b(?:says?|said|claims?|claimed|rumou?r|alleges?|believes?)\b/iu;
+const negation = /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu;
 /** Review can resolve attribution, but cannot turn unsafe or unsupported source into a fact. */
 export function canAcceptReviewedCastObservation(source: CastDiscoverySource, narration: string,
   observation: CastDiscoveryCandidate["observations"][number], reason: string): boolean {
@@ -119,12 +129,18 @@ export function canAcceptReviewedCastObservation(source: CastDiscoverySource, na
   const paragraph = source.paragraphs.find(item => item.id === observation.paragraphId)?.text;
   if (!paragraph || !narration.includes(paragraph) || !paragraph.includes(observation.quote)
     || !contains(observation.quote, observation.value) || instructions.test(paragraph) || prospective.test(paragraph)
-    || speech.test(paragraph) || /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu.test(paragraph)) return false;
+    || speech.test(paragraph) || negation.test(paragraph)) return false;
   try { validateCastFiction(observation.value); return true; } catch { return false; }
 }
 function contains(text: string, term: string) {
   const escaped = normalizeEntityTerm(term).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, "u").test(normalizeEntityTerm(text));
+}
+/** True when the candidate uses one of these names, as its name or an alias, and its identity evidence holds it. */
+export function castCandidateHasName(candidate: Pick<CastDiscoveryCandidate, "name" | "aliases" | "identityEvidence">, names: readonly string[]): boolean {
+  const identityText = candidate.identityEvidence.map((evidence) => evidence.quote).join("\n");
+  const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
+  return names.some((name) => terms.includes(normalizeEntityTerm(name)) && contains(identityText, name));
 }
 function directlyAttributes(text: string, names: string[], value: string) {
   const escape = (term: string) => normalizeEntityTerm(term).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -147,7 +163,7 @@ export function supportsCastDraftFact(input: { paragraph: string; quote: string;
   if (!value.trim() || !quote || !paragraph.includes(quote) || !contains(quote, value)
     || projectCastFictionText(paragraph, paragraph.length + 1).replace(/\s+/gu, " ").trim() !== paragraph.replace(/\s+/gu, " ").trim()
     || instructions.test(paragraph) || prospective.test(paragraph) || speech.test(paragraph)
-    || /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu.test(paragraph)
+    || negation.test(paragraph)
     || (field.startsWith("appearance.") && !cue?.test(value))
     || !quote.split(/(?<=[.!?])\s+/u).some(sentence => !/(?:,|\b(?:and|but|while))\s+\p{Lu}[\p{L}\p{N}'’-]*\s+(?:has|had|is|was|wears|wore|wants|seeks)\b/u.test(sentence)
       && cue?.test(sentence) && directlyAttributes(sentence, names, value))) return false;
@@ -170,6 +186,57 @@ export function extractCastDraftFactSpan(paragraph: string, names: string[]): { 
   return null;
 }
 
+/** Second-person narration names the turn's Point-of-View Character (D41); after "you" the predicates take their plain forms. */
+const secondPersonWord = /(?:^|[^\p{L}\p{N}])(?:you|your)(?:$|[^\p{L}\p{N}])/u;
+function sentenceSpans(text: string) {
+  return [...text.matchAll(/[^.!?\n]+(?:[.!?]+[”"’']*)?/gu)].map(match => ({ text: match[0], start: match.index!, end: match.index! + match[0].length }));
+}
+/** "You" must be the subject: it opens the sentence, or a clause after leading words up to a comma.
+ * An object "you" ("The guard beside you is wounded.") describes someone else. */
+function secondPersonAttributes(sentence: string, value: string) {
+  const escaped = normalizeEntityTerm(value).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const predicates = "(?:have|had|are|were|wear|wore|want|wanted|seek|sought|speak|spoke|look|looked|work as|worked as|serve as|served as|stand at|stood at|sit at|sat at|live in|lived in|arrive at|arrived at)";
+  return new RegExp(`^[\\s"“‘'(]*(?:[^,]*,\\s*)?you\\s+${predicates}\\s+(?:(?:a|an|the)\\s+)?${escaped}(?:$|[^\\p{L}\\p{N}])`, "u").test(normalizeEntityTerm(sentence));
+}
+/** A straight single quote opens a quotation at the start of the text or after whitespace or an
+ * opening bracket, when a letter follows; inside a word ("Mara's", "don't") it is an apostrophe. */
+const straightSingleOpener = /(?<=^|[\s([{"“‘])'(?=\p{L})/gu;
+/** Quotation marks, a speech verb, or an opening single quote (‘ or a straight opener) mark dialogue on the "you" path. */
+const secondPersonDialogue = (sentence: string) => speech.test(sentence) || /‘/u.test(sentence) || new RegExp(straightSingleOpener.source, "u").test(sentence);
+/** Every paragraph sentence that holds part of any occurrence of the quote. A sentence that opens
+ * inside a quotation is dialogue even without its own quotation mark, so it carries the mark that opened it. */
+function sentencesHolding(paragraph: string, quote: string) {
+  const spans = sentenceSpans(paragraph), held: string[] = [];
+  const count = (text: string, mark: RegExp) => text.match(mark)?.length ?? 0;
+  const insideQuotation = (offset: number) => {
+    const before = paragraph.slice(0, offset);
+    // A ’ or ' followed by a letter is an apostrophe ("don’t", "Mara's"), not a closing quotation mark.
+    return count(before, /"/gu) % 2 === 1 || count(before, /“/gu) > count(before, /”/gu)
+      || count(before, /‘/gu) > count(before, /’(?![\p{L}\p{N}])/gu)
+      || count(before, straightSingleOpener) > count(before, /(?<!^|[\s([{"“‘])'(?![\p{L}\p{N}])/gu);
+  };
+  for (let start = paragraph.indexOf(quote); start >= 0; start = paragraph.indexOf(quote, start + 1)) {
+    const end = start + quote.length;
+    held.push(...spans.filter(span => span.start < end && span.end > start).map(span => insideQuotation(span.start) ? `"${span.text}` : span.text));
+  }
+  return held;
+}
+/** A "you" identity quote counts only outside dialogue: every paragraph sentence holding it must be free of speech. */
+function secondPersonNarration(paragraph: string | undefined, quote: string) {
+  if (paragraph === undefined || !sentenceSpans(quote).some(sentence => secondPersonWord.test(normalizeEntityTerm(sentence.text)))) return false;
+  const held = sentencesHolding(paragraph, quote);
+  return held.length > 0 && !held.some(secondPersonDialogue);
+}
+
+/** Every occurrence of the quote must hold the name part alone in its paragraph, so a clipped quote cannot hide "Elena" from "Elena Vane". */
+function quoteHoldsPartAlone(paragraph: string, quote: string, part: string, ordinaryWord = false) {
+  if (!partStandsAlone(quote, part, 0, quote.length, ordinaryWord)) return false;
+  for (let start = paragraph.indexOf(quote); start >= 0; start = paragraph.indexOf(quote, start + 1)) {
+    if (!partStandsAlone(paragraph, part, start, start + quote.length, ordinaryWord)) return false;
+  }
+  return true;
+}
+
 function explicitlyLinksAlias(text: string, name: string, alias: string) {
   const escape = (term: string) => normalizeEntityTerm(term).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escape(name)}(?:(?:,\\s+(?:also )?(?:known as|called))|(?:\\s+(?:is|was)\\s+(?:also )?(?:known as|called))|(?:\\s+aka))\\s+${escape(alias)}(?:$|[^\\p{L}\\p{N}])`, "u")
@@ -182,6 +249,12 @@ type DiscoveryValidationInput = {
   worldCharacters?: CastDiscoveryWorldIdentity[]; worldVersionId?: string; identityPolicy?: CastIdentityPolicy;
   identityHints?: CastDiscoveryIdentitySnapshot["identityHints"];
   historicalNames?: CastDiscoveryIdentitySnapshot["historicalNames"];
+  /** The source turn's Point-of-View Character, whom "you"/"your" in narration name. */
+  pointOfViewCharacterId?: string;
+  /** Phrases the campaign marked as not a character. They apply under every policy, never to a known name or an explicit identity. */
+  nonCharacterRules?: readonly string[];
+  /** Which `worldCharacters` a Cast member already represents; the others are world-only. */
+  worldIdentityOwners?: readonly { entityId: string; characterId: string }[];
 };
 export function validateCastDiscovery(input: DiscoveryValidationInput): CastDiscoveryValidation {
   return validateDiscovery(input, false);
@@ -198,22 +271,47 @@ export function validateResolvedCastDiscovery(input: {
 
 /** Identity approval never approves unsupported attributes. Retain their indexes for later review. */
 export function resolveCastDiscoveryEvidence(input: Parameters<typeof validateResolvedCastDiscovery>[0]) {
-  const proposal = castDiscoveryOutputSchema.parse({ version: 1, characters: [input.candidate] }).characters[0]!;
+  const proposal = castPersistedCandidateSchema.parse(input.candidate);
   const identity = validateResolvedCastDiscovery({ ...input, candidate: { ...proposal, observations: [] } }).accepted[0];
   const pendingObservations: { index: number; reason: string }[] = [];
   if (!identity) return { candidate: null, pendingObservations };
   const observations: CastDiscoveryCandidate["observations"] = [];
   proposal.observations.forEach((observation, index) => {
-    const checked = validateResolvedCastDiscovery({ ...input, candidate: { ...proposal, observations: [observation] } });
-    if (checked.accepted.length) observations.push(observation);
+    const field = castFieldSchema.safeParse(observation.field);
+    if (!field.success) { pendingObservations.push({ index, reason: "unsupported_field" }); return; }
+    const original = { ...observation, field: field.data };
+    const checked = validateResolvedCastDiscovery({ ...input, candidate: { ...proposal, observations: [original] } });
+    if (checked.accepted.length) observations.push(original);
     else pendingObservations.push({ index, reason: checked.rejected[0]?.code ?? checked.unresolved[0]!.code });
   });
   return { candidate: { ...identity, observations }, pendingObservations };
 }
+/** World identities as names, each with the Cast members that represent it. */
+export function castWorldNames(people: NonNullable<DiscoveryValidationInput["worldCharacters"]>, identityOwners: NonNullable<DiscoveryValidationInput["worldIdentityOwners"]>): WorldName[] {
+  const namesById = new Map<string, Set<string>>(), ownersById = new Map<string, string[]>();
+  for (const person of people) namesById.set(person.entityId, (namesById.get(person.entityId) ?? new Set()).add(normalizeEntityTerm(person.name)));
+  for (const owner of identityOwners) ownersById.set(owner.entityId, [...ownersById.get(owner.entityId) ?? [], owner.characterId]);
+  return people.flatMap((person) => {
+    const names = [person.name, ...person.aliases];
+    // Different names declared under one world id are not one person, so a Cast member cannot vouch for them.
+    const owners = namesById.get(person.entityId)!.size > 1 ? []
+      : [...new Set([person.entityId, ...person.equivalentEntityIds ?? []].flatMap((entityId) => ownersById.get(entityId) ?? []))];
+    return owners.length ? owners.map((characterId) => ({ entityId: person.entityId, names, characterId })) : [{ entityId: person.entityId, names }];
+  });
+}
 function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: boolean): CastDiscoveryValidation {
+  const confident = input.identityPolicy === "confident_v3" && !explicitIdentity;
+  const nameIsEnough = confident || input.identityPolicy === "unique_name";
+  const knownCharacters = confident ? input.knownCharacters.map((person) => ({ ...person, aliases: castEffectiveAliases(person) })) : input.knownCharacters;
+  const historicalNamesOf = (characterId: string) => (input.historicalNames ?? []).filter((item) => item.characterId === characterId).map((item) => item.name);
+  const castIdentities: NamedIdentity[] = input.knownCharacters.map((person) => ({ characterId: person.id,
+    names: [person.name, ...castEffectiveAliases(person), ...historicalNamesOf(person.id)] }));
+  const nonCharacterRules = explicitIdentity ? [] : input.nonCharacterRules ?? [];
+  const worldIdentities = confident || nonCharacterRules.length ? castWorldNames(input.worldCharacters ?? [], input.worldIdentityOwners ?? []) : [];
+  const knownNames = [...castIdentities, ...worldIdentities].flatMap((identity) => identity.names).concat((input.historicalNames ?? []).map((item) => item.name));
   const source = castDiscoverySourceSchema.parse(input.source), output = castDiscoveryOutputSchema.parse(input.output);
   const paragraphs = new Map(source.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]));
-  const known = new Map(input.knownCharacters.map((person) => [person.id, person]));
+  const known = new Map(knownCharacters.map((person) => [person.id, person]));
   const result: CastDiscoveryValidation = { accepted: [], rejected: [], unresolved: [] };
   for (const candidate of output.characters) {
     const reject = (code: string) => result.rejected.push({ localKey: candidate.localKey, code });
@@ -221,52 +319,103 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     if (candidate.existingCharacterId && !known.has(candidate.existingCharacterId)) { reject("unknown_character_id"); continue; }
     const citations = [...candidate.identityEvidence, ...candidate.observations];
     if (citations.some((evidence) => !paragraphs.get(evidence.paragraphId)?.includes(evidence.quote))) { reject("quote_not_in_source"); continue; }
+    const identityText = candidate.identityEvidence.map((evidence) => evidence.quote).join("\n");
+    const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
+    const matches = knownCharacters.filter((person) => castCandidateHasName(candidate, [person.name, ...person.aliases, ...historicalNamesOf(person.id)]));
+    const worldMatches = (input.worldCharacters ?? []).filter((person) => castCandidateHasName(candidate, [person.name, ...person.aliases]));
+    const unmatched = !candidate.existingCharacterId && matches.length === 0 && worldMatches.length === 0;
+    // Both rejections come before the holds below, so a blocked or generic phrase never reaches review.
+    if (unmatched && isBlockedByNonCharacterRule(candidate.name, nonCharacterRules, knownNames)) { reject("non_character_rule"); continue; }
+    if (confident && unmatched && isGenericPersonPhrase(candidate.name)
+      && matchPartialName(candidate.name, castIdentities, worldIdentities).kind === "none") { reject("non_character_phrase"); continue; }
     if (output.characters.filter((person) => normalizeEntityTerm(person.name) === normalizeEntityTerm(candidate.name)).length > 1) {
       hold("identity_needs_review"); continue;
     }
     if (citations.some((evidence) => instructions.test(paragraphs.get(evidence.paragraphId)!))) { hold("source_instruction"); continue; }
     try { validateCastFiction(candidate.name); candidate.aliases.forEach(validateCastFiction); candidate.observations.forEach((observation) => validateCastFiction(observation.value)); }
     catch { reject("non_fiction_value"); continue; }
-    const identityText = candidate.identityEvidence.map((evidence) => evidence.quote).join("\n");
     // A user can resolve a pronoun to either an existing or a separate identity.
     // This identity-only pass never approves attributes or automatic discovery.
     // New aliases still require evidence because creation persists them.
     const confirmedIdentity = explicitIdentity && candidate.observations.length === 0;
     const confirmedAttachment = confirmedIdentity && candidate.existingCharacterId !== null;
-    if ((!confirmedIdentity && !contains(identityText, candidate.name))
+    const pointOfView = !!input.pointOfViewCharacterId && candidate.existingCharacterId === input.pointOfViewCharacterId;
+    // "You" vouches only for a candidate that names the Point-of-View Character: every name and alias is
+    // "you" or one of that character's names, aliases or historical names. Another name keeps the named guards.
+    // A Learned alias of one word is another name here: it may be somebody else's, so it needs the taught-word checks below.
+    const pointOfViewPerson = pointOfView ? input.knownCharacters.find((person) => person.id === input.pointOfViewCharacterId)! : undefined;
+    const pointOfViewNames = new Set(pointOfViewPerson ? [pointOfViewPerson.name, ...pointOfViewPerson.aliases, ...historicalNamesOf(pointOfViewPerson.id),
+      ...(confident ? pointOfViewPerson.learnedAliases ?? [] : []).map((entry) => entry.alias).filter((alias) => !isSingleWord(alias))].map(normalizeEntityTerm) : []);
+    const secondPersonIdentity = pointOfView
+      && [candidate.name, ...candidate.aliases].map(normalizeEntityTerm).every(term => term === "you" || pointOfViewNames.has(term))
+      && candidate.identityEvidence.some(evidence => secondPersonNarration(paragraphs.get(evidence.paragraphId), evidence.quote));
+    if ((!confirmedIdentity && !secondPersonIdentity && !contains(identityText, candidate.name))
       || (!confirmedAttachment && candidate.aliases.some((alias) => !contains(identityText, alias)))) { hold("identity_not_supported"); continue; }
     if (!confirmedAttachment && candidate.aliases.some((alias) => !explicitlyLinksAlias(identityText, candidate.name, alias))) { hold("alias_not_supported"); continue; }
     if (candidate.identityEvidence.some((evidence) => prospective.test(paragraphs.get(evidence.paragraphId)!))) { hold("non_actual_identity"); continue; }
-    if (/^(?:crowd|people|guards|villagers|everyone|someone|a person)$/iu.test(candidate.name)) { hold("insufficient_identity"); continue; }
-    const terms = [candidate.name, ...candidate.aliases].map(normalizeEntityTerm);
-    const matches = input.knownCharacters.filter((person) => [person.name, ...person.aliases, ...(input.historicalNames ?? []).filter(item => item.characterId === person.id).map(item => item.name)].some((alias) => terms.includes(normalizeEntityTerm(alias)) && contains(identityText, alias)));
+    // confident_v3: with no exact match, a single word can be the first or last name of exactly one person.
+    const partial = confident && matches.length === 0 && !secondPersonIdentity ? matchPartialName(candidate.name, castIdentities, worldIdentities) : { kind: "none" as const };
+    // The older policies know a group only as the bare word. confident_v3 also reads an article, and never creates "She".
+    if (/^(?:crowd|people|guards|villagers|everyone|someone|a person)$/iu.test(candidate.name)
+      || confident && unmatched && (isGroupPhrase(candidate.name) || isPronounForm(candidate.name))) { hold("insufficient_identity"); continue; }
+    // Plain "you" still names a removed Point-of-View Character; a name in the passage does not.
+    if (confident && (!secondPersonIdentity || matches.length > 0) && candidate.existingCharacterId && known.get(candidate.existingCharacterId)!.removed) { hold("identity_needs_review"); continue; }
+    const partialAccepted = partial.kind === "unique" && partial.characterId === candidate.existingCharacterId
+      && candidate.aliases.every((alias) => {
+        const linked = matchPartialName(alias, castIdentities, worldIdentities);
+        return linked.kind === "none" || linked.kind === "unique" && linked.characterId === partial.characterId;
+      })
+      && !output.characters.some((other) => other.localKey !== candidate.localKey
+        && (other.existingCharacterId === partial.characterId || hasToken([other.name, ...other.aliases], normalizeEntityTerm(candidate.name))))
+      && candidate.identityEvidence.every((evidence) => quoteHoldsPartAlone(paragraphs.get(evidence.paragraphId)!, evidence.quote, candidate.name))
+      // Someone else with this name part in the passage is another candidate even when the model omitted them.
+      && !source.paragraphs.some((paragraph) => partInOtherName(paragraph.text, candidate.name,
+        castIdentities.find((identity) => identity.characterId === partial.characterId)!.names));
+    if (partial.kind !== "none" && !partialAccepted) { hold("identity_needs_review"); continue; }
+    // confident_v3: a match that rests only on Learned aliases of one word is as weak as a name part, whoever else came to share the word since.
+    const taughtTo = confident && !secondPersonIdentity && matches.length === 1 ? input.knownCharacters.find((person) => person.id === matches[0]!.id)! : undefined;
+    const taught = taughtTo && !castCandidateHasName(candidate, [taughtTo.name, ...taughtTo.aliases, ...historicalNamesOf(taughtTo.id)])
+      ? (taughtTo.learnedAliases ?? []).map((entry) => entry.alias).filter((alias) => castCandidateHasName(candidate, [alias])) : [];
+    if (taughtTo && taught.every(isSingleWord) && taught.some((word) => {
+      const ownNames = castIdentities.find((identity) => identity.characterId === taughtTo.id)!.names.filter((name) => normalizeEntityTerm(name) !== normalizeEntityTerm(word));
+      return isWordOfAnotherName(word, taughtTo.id, castIdentities, worldIdentities)
+        || source.paragraphs.some((paragraph) => partInOtherName(paragraph.text, word, ownNames))
+        || !candidate.identityEvidence.every((evidence) => quoteHoldsPartAlone(paragraphs.get(evidence.paragraphId)!, evidence.quote, word, isOrdinaryWordAlias(word, taughtTo.name)));
+    })) { hold("identity_needs_review"); continue; }
     if (!explicitIdentity && (matches.length > 1 || matches.length === 1 && candidate.existingCharacterId !== matches[0]!.id
-      || candidate.existingCharacterId && !matches.some((person) => person.id === candidate.existingCharacterId))) { hold("identity_needs_review"); continue; }
+      || candidate.existingCharacterId && !secondPersonIdentity && !partialAccepted && !matches.some((person) => person.id === candidate.existingCharacterId))) { hold("identity_needs_review"); continue; }
     const corroborates = (person: { name: string; aliases: string[] }, hints: string[]) =>
       person.aliases.some((alias) => normalizeEntityTerm(alias) !== normalizeEntityTerm(person.name)
         && explicitlyLinksAlias(identityText, person.name, alias))
       || hints.some((value) => value.trim().length >= 3 && directlyAttributes(identityText, [person.name, ...person.aliases], value));
-    const campaignCorroborated = !!candidate.existingCharacterId && corroborates(known.get(candidate.existingCharacterId)!, [
+    // The turn's recorded Point-of-View id resolves "you", so that identity needs no name corroboration.
+    const campaignCorroborated = secondPersonIdentity || !!candidate.existingCharacterId && corroborates(known.get(candidate.existingCharacterId)!, [
       ...Object.values(known.get(candidate.existingCharacterId)!.profile),
       ...(input.identityHints?.find((item) => item.characterId === candidate.existingCharacterId)?.hints ?? [])
     ].map((hint) => safeHint(hint, 600)).filter(Boolean));
-    if (!explicitIdentity && candidate.existingCharacterId && !campaignCorroborated && input.identityPolicy !== "unique_name") {
+    if (!explicitIdentity && candidate.existingCharacterId && !campaignCorroborated && !nameIsEnough) {
       hold("identity_needs_review"); continue;
     }
-    const worldMatches = (input.worldCharacters ?? []).filter((person) => [person.name, ...person.aliases].some((alias) => terms.includes(normalizeEntityTerm(alias)) && contains(identityText, alias)));
     if (!candidate.existingCharacterId && (worldMatches.length > 1 || worldMatches.some((match) =>
       (input.worldCharacters ?? []).filter((person) => person.entityId === match.entityId).length > 1))) { hold("identity_needs_review"); continue; }
     const worldCorroborated = !!worldMatches[0] && corroborates(worldMatches[0], (worldMatches[0].identityHints ?? []).map((hint) => safeHint(hint, 600)).filter(Boolean));
-    if (!explicitIdentity && !candidate.existingCharacterId && worldMatches[0] && !worldCorroborated && input.identityPolicy !== "unique_name") {
+    if (!explicitIdentity && !candidate.existingCharacterId && worldMatches[0] && !worldCorroborated && !nameIsEnough) {
       hold("identity_needs_review"); continue;
     }
     let invalid: string | null = null;
     for (const observation of candidate.observations) {
       const context = paragraphs.get(observation.paragraphId)!;
       if (!contains(observation.quote, observation.value) || !fieldCues[observation.field].test(observation.quote)) invalid = "unsupported_field";
-      if (!directlyAttributes(observation.quote, [candidate.name, ...candidate.aliases], observation.value)) invalid = "unsupported_subject";
-      if (observation.mode === "fact" && (observation.speakerCharacterId || speech.test(context))) invalid = "claim_not_fact";
-      if (observation.mode === "fact" && /\b(?:not|never|no longer|without|neither|isn't|wasn't|doesn't)\b/iu.test(context)) invalid = "negated_evidence";
+      // On a "you" identity, named attribution may use only the Point-of-View Character's own names.
+      const attributionNames = [candidate.name, ...candidate.aliases].filter(term => !secondPersonIdentity || pointOfViewNames.has(normalizeEntityTerm(term)));
+      const named = directlyAttributes(observation.quote, attributionNames, observation.value);
+      const secondPerson = !named && pointOfView && observation.mode === "fact"
+        && sentenceSpans(observation.quote).some(sentence => secondPersonAttributes(sentence.text, observation.value));
+      if (!named && !secondPerson) invalid = "unsupported_subject";
+      // Only the "you" path judges speech and negation by the sentences holding the quote; named attribution keeps the paragraph-wide rules.
+      const vetoContext = secondPerson ? sentencesHolding(context, observation.quote) : [context];
+      if (observation.mode === "fact" && (observation.speakerCharacterId || vetoContext.some(secondPerson ? secondPersonDialogue : text => speech.test(text)))) invalid = "claim_not_fact";
+      if (observation.mode === "fact" && vetoContext.some(text => negation.test(text))) invalid = "negated_evidence";
       if (observation.mode === "claim" && (!observation.speakerCharacterId || !known.has(observation.speakerCharacterId))) invalid = "unknown_speaker";
       else if (observation.mode === "claim") {
         const speaker = known.get(observation.speakerCharacterId!)!;
@@ -281,9 +430,10 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     }
     if (invalid) { hold(invalid); continue; }
     const world = worldMatches[0];
+    // Under confident_v3 every automatic match gets an undoable Attachment; only "you" rests on the turn's recorded id.
     const identityBasis: CastIdentityBasis = explicitIdentity ? "user_confirmed" : candidate.existingCharacterId
-      ? campaignCorroborated ? "corroborated" : "unique_name"
-      : world && input.worldVersionId ? worldCorroborated ? "corroborated" : "unique_world_name" : "new_identity";
+      ? secondPersonIdentity || campaignCorroborated && !confident ? "corroborated" : "unique_name"
+      : world && input.worldVersionId ? worldCorroborated && !confident ? "corroborated" : "unique_world_name" : "new_identity";
     result.accepted.push({ ...candidate, identityBasis, resolvedOrigin: candidate.existingCharacterId ? known.get(candidate.existingCharacterId)!.origin
       : world && input.worldVersionId ? { kind: "world", worldVersionId: input.worldVersionId, entityId: world.entityId } : { kind: "discovered" } });
   }

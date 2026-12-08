@@ -56,13 +56,13 @@ function record(value: unknown, now: number): SchemaVerificationRecord {
   if (Object.keys(item).some((key) => !ALLOWED_RECORD_KEYS.has(key)) || Object.keys(item).length !== ALLOWED_RECORD_KEYS.size) return invalid();
   const v1Operation = item.operation === "story" || item.operation === "choices" || item.operation === "continuity_review";
   const v2Operation = providerOutputSchemaOperationV2Schema.safeParse(item.operation).success;
-  if ((item.version !== 1 && item.version !== 2) || (item.providerType !== "openrouter" && item.providerType !== "openai_compatible")
+  if ((item.version !== 1 && item.version !== 2) || (item.providerType !== "openrouter" && item.providerType !== "openai_compatible" && item.providerType !== "lmstudio")
     || (item.version === 1 && (item.adapterProtocol !== "text-schema-adapter-v1" || !v1Operation))
     || (item.version === 2 && (item.adapterProtocol !== "text-schema-adapter-v2" || !v2Operation))
     || typeof item.streaming !== "boolean" || typeof item.nativeOpenTrackerObjects !== "boolean") return invalid();
   if (!isSha256Digest(item.endpointIdentity) || !isSha256Digest(item.routeConfigHash) || !isSha256Digest(item.schemaHash) || !isConcreteModel(item.model) || !isCanonicalTimestamp(item.verifiedAt) || !isCanonicalTimestamp(item.expiresAt)) return invalid();
   if (!Array.isArray(item.providerRoutingSlugs) || item.providerRoutingSlugs.length > MAX_ROUTING_SLUGS || item.providerRoutingSlugs.some((slug) => typeof slug !== "string" || slug.length === 0 || slug.length > MAX_ROUTING_SLUG_LENGTH || !ROUTING_SLUG.test(slug)) || new Set(item.providerRoutingSlugs).size !== item.providerRoutingSlugs.length) return invalid();
-  if ((item.providerType === "openrouter" && item.providerRoutingSlugs.length === 0) || (item.providerType === "openai_compatible" && item.providerRoutingSlugs.length !== 0)) return invalid();
+  if ((item.providerType === "openrouter" && item.providerRoutingSlugs.length === 0) || (item.providerType !== "openrouter" && item.providerRoutingSlugs.length !== 0)) return invalid();
   const verifiedAt = Date.parse(item.verifiedAt), expiresAt = Date.parse(item.expiresAt);
   if (expiresAt <= verifiedAt || expiresAt - verifiedAt > MAX_DURATION_MS || verifiedAt > now) return invalid();
   return Object.freeze({

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDir = process.env.LEGACY_UI_T24_EVIDENCE_DIR ?? "test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/T24";
@@ -23,10 +24,10 @@ test("startup_error_visible_on_dashboard while successful siblings stay availabl
   await expect(page.locator("#dashboardWorkflowStatus")).toContainText("Worlds could not be loaded");
   await expect(page.locator("#workflowDashboardRetryWorlds")).toBeVisible();
   await expect(page.locator("#dashboardCampaigns [data-campaign-id]")).toHaveCount(1);
-  await page.screenshot({ path: `${evidenceDir}/fix1-dashboard-startup-error-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix1-dashboard-startup-error-desktop.png`, fullPage: false });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("#dashboardWorkflowStatus")).toBeVisible();
-  await page.screenshot({ path: `${evidenceDir}/fix1-dashboard-startup-error-mobile.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix1-dashboard-startup-error-mobile.png`, fullPage: false });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.locator("#workflowDashboardRetryWorlds").click();
   await expect(page.locator("#dashboardWorlds [data-world-id]")).toHaveCount(1);
@@ -99,14 +100,14 @@ test("worlds_startup_failure_reaches_workspace_before_dashboard_retry", async ({
   await expect(page.locator("#worldStatus")).toContainText("Worlds could not be loaded");
   await expect(page.locator("#worldStatus")).not.toContainText("Private world read diagnostics");
   await expect(page.locator("#workflowRetryWorlds")).toBeVisible();
-  await page.screenshot({ path: `${evidenceDir}/fix2-worlds-read-error-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix2-worlds-read-error-desktop.png`, fullPage: false });
 
   await page.locator("#workflowRetryWorlds").click();
   await expect(page.locator("#worldManagementCarousel [data-world-id]")).toHaveCount(1);
   await expect(page.locator("#workflowRetryWorlds")).toHaveCount(0);
   await expect(page.locator("#worldStatus")).not.toContainText("Worlds could not be loaded");
   await expect(page.locator("#dashboardWorkflowStatus")).toBeHidden();
-  await page.screenshot({ path: `${evidenceDir}/fix2-worlds-read-recovered-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix2-worlds-read-recovered-desktop.png`, fullPage: false });
   expect(worldAttempts).toBe(2);
 });
 
@@ -132,13 +133,13 @@ test("campaign_startup_failure_reaches_workspace_before_dashboard_retry", async 
   await expect(page.locator("#campaignStatusMessage")).toContainText("Campaigns could not be loaded");
   await expect(page.locator("#campaignStatusMessage")).not.toContainText("Private campaign read diagnostics");
   await expect(page.locator("#workflowRetryCampaigns")).toBeVisible();
-  await page.screenshot({ path: `${evidenceDir}/fix2-campaigns-read-error-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix2-campaigns-read-error-desktop.png`, fullPage: false });
   await page.locator("#workflowRetryCampaigns").click();
   await expect(page.locator("#campaignList [data-campaign-id]")).toHaveCount(1);
   await expect(page.locator("#workflowRetryCampaigns")).toHaveCount(0);
   await expect(page.locator("#campaignStatusMessage")).not.toContainText("Campaigns could not be loaded");
   await expect(page.locator("#dashboardWorkflowStatus")).toBeHidden();
-  await page.screenshot({ path: `${evidenceDir}/fix2-campaigns-read-recovered-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix2-campaigns-read-recovered-desktop.png`, fullPage: false });
   expect(campaignAttempts).toBe(2);
 });
 
@@ -164,12 +165,12 @@ test("provider_startup_failure_reaches_workspace_before_dashboard_retry", async 
   await expect(page.locator("#providerListStatus")).toContainText("Provider profiles could not be loaded");
   await expect(page.locator("#providerListStatus")).not.toContainText("Private provider read diagnostics");
   await expect(page.locator("#workflowRetryProviders")).toBeVisible();
-  await page.screenshot({ path: `${evidenceDir}/fix2-providers-read-error-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix2-providers-read-error-desktop.png`, fullPage: false });
   await page.locator("#workflowRetryProviders").click();
   await expect(page.locator("#providerListStatus")).not.toContainText("Provider profiles could not be loaded");
   await expect(page.locator("#workflowRetryProviders")).toHaveCount(0);
   await expect(page.locator("#providerListStatus")).toBeHidden();
-  await page.screenshot({ path: `${evidenceDir}/fix2-providers-read-recovered-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix2-providers-read-recovered-desktop.png`, fullPage: false });
   expect(providerAttempts).toBe(3);
 });
 
@@ -230,7 +231,7 @@ test("workspace_read_retry_coexists_with_newer_world_action_error", async ({ pag
   await expect(page.locator("#worldStatus")).toContainText("Worlds could not be refreshed");
   await expect(page.locator("#worldStatus")).not.toContainText("Private archive diagnostics");
   await expect(page.locator("#workflowRetryWorlds")).toBeVisible();
-  await page.screenshot({ path: `${evidenceDir}/fix3-worlds-coexisting-errors-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix3-worlds-coexisting-errors-desktop.png`, fullPage: false });
 
   await page.locator("#workflowRetryWorlds").click();
   await expect.poll(() => playableCharacterReads).toBe(2);
@@ -242,7 +243,7 @@ test("workspace_read_retry_coexists_with_newer_world_action_error", async ({ pag
   await expect(page.locator("#worldStatus")).not.toContainText("Worlds could not be refreshed");
   await expect(page.locator("#workflowRetryWorlds")).toHaveCount(0);
   await expect(page.locator("#dashboardWorkflowStatus")).toBeHidden();
-  await page.screenshot({ path: `${evidenceDir}/fix3-worlds-action-error-after-retry-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix3-worlds-action-error-after-retry-desktop.png`, fullPage: false });
   expect(worldReads).toBe(3);
   expect(archiveWrites).toBe(1);
 
@@ -315,7 +316,7 @@ test("campaign_list_retry_keeps_current_archive_export_error_after_selection_ref
   await expect(page.locator("#campaignStatusMessage")).not.toContainText("Campaigns could not be refreshed");
   await expect(page.locator("#campaignStatusMessage")).not.toContainText("Private campaign list diagnostics");
   await expect(page.locator("#workflowRetryCampaigns")).toHaveCount(0);
-  await page.screenshot({ path: `${evidenceDir}/fix3-campaigns-error-after-retry-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix3-campaigns-error-after-retry-desktop.png`, fullPage: false });
   expect(campaignReads).toBe(3);
   expect(apiRequestPaths.filter(path => path === `/api/v1/campaigns/${campaign.id}/memory/metrics`
     || path === `/api/v1/campaigns/${campaign.id}/memory/embedding-config`)).toEqual([]);
@@ -404,7 +405,7 @@ test("campaign_selection_during_pending_retry_keeps_latest_route_and_editor", as
   await expect(page).toHaveURL(`${origin}/nexus/index.html#campaigns?campaignId=${otherCampaign.id}`);
   expect(stateIds).toEqual([campaign.id, otherCampaign.id]);
   expect(writes).toEqual([]);
-  await page.screenshot({ path: `${evidenceDir}/fix4-campaign-selection-during-retry-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix4-campaign-selection-during-retry-desktop.png`, fullPage: false });
 });
 for (const kind of ["worlds", "campaigns"] as const) {
   test(`${kind}_missing_link_during_pending_retry_keeps_recovery_until_target_available`, async ({ page }) => {
@@ -453,7 +454,7 @@ for (const kind of ["worlds", "campaigns"] as const) {
     await expect(page.locator(`#${retryId}`)).toHaveCount(0);
     await expect(page).toHaveURL(`${origin}/nexus/index.html#${routeName}?${parameter}=${target.id}`);
     expect(reads).toBe(4);
-    await page.screenshot({ path: `${evidenceDir}/fix5-${kind}-missing-target-recovered-desktop.png`, fullPage: false });
+    await captureEvidence(page, { path: `${evidenceDir}/fix5-${kind}-missing-target-recovered-desktop.png`, fullPage: false });
   });
 }
 test("provider_list_retry_keeps_current_save_error_after_profile_selection_refresh", async ({ page }) => {
@@ -496,7 +497,7 @@ test("provider_list_retry_keeps_current_save_error_after_profile_selection_refre
   await expect(page.locator("#providerStatus")).not.toContainText("Provider profiles could not be loaded");
   await expect(page.locator("#providerStatus")).not.toContainText("Private provider list diagnostics");
   await expect(page.locator("#workflowRetryProviders")).toHaveCount(0);
-  await page.screenshot({ path: `${evidenceDir}/fix3-providers-error-after-retry-desktop.png`, fullPage: false });
+  await captureEvidence(page, { path: `${evidenceDir}/fix3-providers-error-after-retry-desktop.png`, fullPage: false });
   expect(providerReads).toBe(2);
 
   await page.locator("#providerProfileList .provider-profile").filter({ hasText: "Synthetic text profile" }).getByRole("button", { name: "Edit" }).click();

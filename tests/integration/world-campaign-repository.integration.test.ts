@@ -158,6 +158,37 @@ integration("PostgreSQL world campaign repository adapters", () => {
     return { title, created };
   }
 
+  it("create without characterTracking stores track_and_use", async () => {
+    const adapters = createAdapters();
+    const world = await createFixtureWorld(adapters, "Tracking default world");
+    const version = await publishFixtureWorld(adapters, world.created.id, world.created.draftRevision, "Tracking default version");
+    const campaign = await createFixtureCampaign(adapters, version.worldVersionId, "Tracking default campaign");
+    expect((await pool.query("SELECT character_tracking FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ character_tracking: "track_and_use" });
+  });
+
+  it("create with track stores track", async () => {
+    const adapters = createAdapters();
+    const world = await createFixtureWorld(adapters, "Tracking chosen world");
+    const version = await publishFixtureWorld(adapters, world.created.id, world.created.draftRevision, "Tracking chosen version");
+    const created = unwrap(await adapters.transaction.command((transaction) => adapters.campaigns.createCampaign(transaction, { ownerUserId }, {
+      worldVersionId: version.worldVersionId, title: `Tracking chosen campaign ${crypto.randomUUID()}`, storyLengthProfile: "standard",
+      storyContextBudgetTokens: 32_000, turnControlStyle: "flexible_action", characterTracking: "track"
+    })));
+    expect((await pool.query("SELECT character_tracking FROM campaigns WHERE id=$1", [created.id])).rows[0]).toEqual({ character_tracking: "track" });
+  });
+
+  it("update after the first turn is allowed", async () => {
+    const adapters = createAdapters();
+    const world = await createFixtureWorld(adapters, "Tracking update world");
+    const version = await publishFixtureWorld(adapters, world.created.id, world.created.draftRevision, "Tracking update version");
+    const campaign = await createFixtureCampaign(adapters, version.worldVersionId, "Tracking update campaign");
+    await pool.query("UPDATE campaigns SET active_turn_number=3 WHERE id=$1", [campaign.created.id]);
+    const scope = { ownerUserId, campaignId: campaign.created.id };
+    const result = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, { characterTracking: "track" }));
+    expect(result).toMatchObject({ ok: true, value: { id: campaign.created.id, activeTurnNumber: 3 } });
+    expect((await pool.query("SELECT character_tracking FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ character_tracking: "track" });
+  });
+
   it("requires each turn-control-style fence and preserves rows for stale active turn and state revision", async () => {
     const adapters = createAdapters();
     const world = await createFixtureWorld(adapters, "Style fence world");
@@ -180,20 +211,76 @@ integration("PostgreSQL world campaign repository adapters", () => {
       expect((await pool.query("SELECT turn_control_style FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ turn_control_style: "flexible_action" });
     }
 
-    await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [campaign.created.id]);
+    // Past the first turn only a change within a Play Mode reaches the fences, so stale fences use Action only to Flexible.
+    await pool.query("UPDATE campaigns SET turn_control_style='action_only', active_turn_number=1 WHERE id=$1", [campaign.created.id]);
     const staleTurn = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
-      turnControlStyle: "flexible_scene", expectedTurnControlStyle: "flexible_action", expectedActiveTurnNumber: 0, expectedStateRevision: 0
+      turnControlStyle: "flexible_action", expectedTurnControlStyle: "action_only", expectedActiveTurnNumber: 0, expectedStateRevision: 0
     }));
     expect(staleTurn).toMatchObject({ ok: false, failure: { reason: "active_turn_changed", details: { expectedTurnNumber: 0, actualTurnNumber: 1 } } });
-    expect((await pool.query("SELECT turn_control_style, active_turn_number FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ turn_control_style: "flexible_action", active_turn_number: 1 });
+    expect((await pool.query("SELECT turn_control_style, active_turn_number FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ turn_control_style: "action_only", active_turn_number: 1 });
 
-    await pool.query("UPDATE campaigns SET active_turn_number=0 WHERE id=$1", [campaign.created.id]);
+    await pool.query("UPDATE campaigns SET turn_control_style='flexible_action', active_turn_number=0 WHERE id=$1", [campaign.created.id]);
     await pool.query("UPDATE campaign_state SET revision=1 WHERE campaign_id=$1", [campaign.created.id]);
     const staleRevision = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
       turnControlStyle: "flexible_scene", expectedTurnControlStyle: "flexible_action", expectedActiveTurnNumber: 0, expectedStateRevision: 0
     }));
     expect(staleRevision).toMatchObject({ ok: false, failure: { reason: "state_revision_changed", details: { expectedStateRevision: 0, actualStateRevision: 1 } } });
     expect((await pool.query("SELECT turn_control_style FROM campaigns WHERE id=$1", [campaign.created.id])).rows[0]).toEqual({ turn_control_style: "flexible_action" });
+  });
+
+  describe("Play Mode lock", () => {
+    async function lockedFixture(style: "action_only" | "flexible_action" | "flexible_scene", activeTurnNumber: number) {
+      const adapters = createAdapters();
+      const world = await createFixtureWorld(adapters, "Play Mode lock world");
+      const version = await publishFixtureWorld(adapters, world.created.id, world.created.draftRevision, "Play Mode lock version");
+      const campaign = await createFixtureCampaign(adapters, version.worldVersionId, "Play Mode lock campaign");
+      await pool.query("UPDATE campaigns SET turn_control_style=$2, active_turn_number=$3 WHERE id=$1", [campaign.created.id, style, activeTurnNumber]);
+      return { adapters, campaignId: campaign.created.id, scope: { ownerUserId, campaignId: campaign.created.id } };
+    }
+    const storedStyle = async (campaignId: string) => (await pool.query("SELECT turn_control_style FROM campaigns WHERE id=$1", [campaignId])).rows[0]?.turn_control_style;
+
+    it("refuses a Game to Storyteller change after the first accepted turn", async () => {
+      const { adapters, campaignId, scope } = await lockedFixture("flexible_action", 1);
+      const result = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
+        turnControlStyle: "flexible_scene", expectedTurnControlStyle: "flexible_action", expectedActiveTurnNumber: 1, expectedStateRevision: 0
+      }));
+      expect(result).toMatchObject({ ok: false, failure: { reason: "play_mode_locked", details: { campaignId, turnControlStyle: "flexible_action", activeTurnNumber: 1 } } });
+      expect(await storedStyle(campaignId)).toBe("flexible_action");
+    });
+
+    it("refuses a Storyteller to Game change after the first accepted turn", async () => {
+      const { adapters, campaignId, scope } = await lockedFixture("flexible_scene", 1);
+      const result = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
+        turnControlStyle: "flexible_action", expectedTurnControlStyle: "flexible_scene", expectedActiveTurnNumber: 1, expectedStateRevision: 0
+      }));
+      expect(result).toMatchObject({ ok: false, failure: { reason: "play_mode_locked" } });
+      expect(await storedStyle(campaignId)).toBe("flexible_scene");
+    });
+
+    it("allows Action only to Flexible after the first accepted turn", async () => {
+      const { adapters, campaignId, scope } = await lockedFixture("action_only", 1);
+      const updated = unwrap(await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
+        turnControlStyle: "flexible_action", expectedTurnControlStyle: "action_only", expectedActiveTurnNumber: 1, expectedStateRevision: 0
+      })));
+      expect(updated.turnControlStyle).toBe("flexible_action");
+      expect(await storedStyle(campaignId)).toBe("flexible_action");
+      expect((await pool.query("SELECT event_type FROM activity_events WHERE campaign_id=$1 AND event_type='campaign_turn_control_style_changed'", [campaignId])).rows).toHaveLength(1);
+    });
+
+    it("allows a Play Mode change before the first turn", async () => {
+      const { adapters, campaignId, scope } = await lockedFixture("flexible_action", 0);
+      const updated = unwrap(await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, {
+        turnControlStyle: "flexible_scene", expectedTurnControlStyle: "flexible_action", expectedActiveTurnNumber: 0, expectedStateRevision: 0
+      })));
+      expect(updated.turnControlStyle).toBe("flexible_scene");
+      expect(await storedStyle(campaignId)).toBe("flexible_scene");
+    });
+
+    it("checks the lock before the fences", async () => {
+      const { adapters, scope } = await lockedFixture("flexible_action", 1);
+      const result = await adapters.transaction.command((transaction) => adapters.campaigns.updateCampaign(transaction, scope, { turnControlStyle: "flexible_scene" }));
+      expect(result).toMatchObject({ ok: false, failure: { reason: "play_mode_locked" } });
+    });
   });
 
   it("preserves mechanics, pending state, history, and revision across Action to Story to Action", async () => {
@@ -464,6 +551,26 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect(selected).toMatchObject({ ok: true, value: { selectedCharacterId: "second" } });
   });
 
+  it("createCampaign creates the cast state and the Starting Character cast row", async () => {
+    const adapters = createAdapters();
+    const authored = content("Starting character cast row", "Starting");
+    const world = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.createWorld(
+      transaction, { ownerUserId }, { title: authored.world.title, content: authored }
+    )));
+    const version = await publishFixtureWorld(adapters, world.id, world.draftRevision, "Starting row");
+    const created = unwrap(await adapters.transaction.command((transaction) => adapters.campaigns.createCampaign(transaction, { ownerUserId }, {
+      worldVersionId: version.worldVersionId, title: "Starting row campaign", storyLengthProfile: "standard",
+      storyContextBudgetTokens: 32_000, turnControlStyle: "flexible_action"
+    })));
+    const rows = (await pool.query<{ selected: string | null }>(
+      `SELECT origin->>'selectedCharacterId' AS selected FROM campaign_cast_characters WHERE campaign_id=$1 AND origin->>'kind'='protagonist'`, [created.id])).rows;
+    expect(rows).toHaveLength(1);
+    const campaign = (await pool.query<{ selected_character_id: string | null }>("SELECT selected_character_id FROM campaigns WHERE id=$1", [created.id])).rows[0]!;
+    expect(rows[0]!.selected).toBe(campaign.selected_character_id);
+    expect(campaign.selected_character_id).not.toBeNull();
+    expect((await pool.query("SELECT 1 FROM campaign_cast_state WHERE campaign_id=$1", [created.id])).rowCount).toBe(1);
+  });
+
   it("creates from historical named event rules and retains the published version", async () => {
     const adapters = createAdapters();
     const authored = content("Historical opening rules", "Historical");
@@ -553,6 +660,133 @@ integration("PostgreSQL world campaign repository adapters", () => {
       [ownerUserId, title]
     );
     expect(persisted.rowCount).toBe(0);
+  });
+
+  it("keeps photo assignment gated on world creation and standalone import", async () => {
+    const adapters = createAdapters();
+    const title = `Photo creation gate ${crypto.randomUUID()}`;
+    const supplied = content(title, "Created");
+    supplied.playableCharacters[0]!.photoAssetId = crypto.randomUUID();
+    const created = unwrap(await adapters.transaction.command((transaction) =>
+      adapters.worlds.createWorld(transaction, { ownerUserId }, { title, content: supplied })));
+    const imported = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.importWorld(transaction, { ownerUserId },
+      { sourceName: "world.json", worldExport: { format: "infinite-quest-world", formatVersion: 1, title, content: supplied } })));
+    const rows = await pool.query(
+      `SELECT content FROM world_drafts WHERE world_id IN ($1,$2)
+       UNION ALL SELECT content FROM world_versions WHERE world_id=$2`, [created.id, imported.worldId]);
+    expect(rows.rowCount).toBe(3);
+    for (const row of rows.rows) expect(row.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
+    // A draft save cannot assign a new photo, and a stored link without a world_version_asset binding is not authority.
+    const saved = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision, content: supplied })));
+    expect(saved.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
+    await pool.query(
+      `UPDATE world_drafts SET content=jsonb_set(content,'{playableCharacters,0,photoAssetId}',to_jsonb($2::text),true) WHERE world_id=$1`,
+      [created.id, crypto.randomUUID()]);
+    await publishFixtureWorld(adapters, created.id, saved.revision, "Unbound photo stripped");
+    const version = await pool.query("SELECT content FROM world_versions WHERE world_id=$1", [created.id]);
+    expect(version.rows[0]!.content.playableCharacters[0]).not.toHaveProperty("photoAssetId");
+  });
+
+  it("preserves bound character photos through draft edits and publication while rejecting changes", async () => {
+    const adapters = createAdapters();
+    const { title, created } = await createFixtureWorld(adapters, "Photo world");
+    const base = content(title, "One");
+    const photos = [crypto.randomUUID(), crypto.randomUUID()];
+    const first = base.playableCharacters[0]!;
+    const stored = { ...base, assets: photos.map((assetId) => ({ assetId, role: "world_version_asset" as const })),
+      playableCharacters: [{ ...first, photoAssetId: photos[0] }, { ...first, id: "second-photo", name: "Second", photoAssetId: photos[1] }] };
+    await pool.query("UPDATE world_drafts SET content=$2::jsonb WHERE world_id=$1", [created.id, JSON.stringify(stored)]);
+    const changed = { ...stored, world: { ...stored.world, premise: "Revised premise" } };
+    const rejected = await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision,
+        content: { ...changed, playableCharacters: changed.playableCharacters.map((character, index) => index === 0 ? { ...character, photoAssetId: crypto.randomUUID() } : character) } }));
+    expect(rejected.ok).toBe(false);
+    // A legacy editor omits photos and may reorder the roster before saving.
+    const olderClient = { ...changed, playableCharacters: changed.playableCharacters.slice().reverse()
+      .map(({ photoAssetId: _photo, ...character }) => character) };
+    const saved = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision, content: olderClient })));
+    expect(saved.content.playableCharacters.map((character) => character.photoAssetId)).toEqual([photos[1], photos[0]]);
+    await publishFixtureWorld(adapters, created.id, saved.revision, "Preserved photos");
+    const result = await pool.query<{ content: typeof stored }>("SELECT content FROM world_versions WHERE world_id=$1", [created.id]);
+    expect(result.rows[0]!.content.playableCharacters.map((character) => character.photoAssetId)).toEqual([photos[1], photos[0]]);
+  });
+
+  it("allows deleting a photographed character and refuses each unsupported photo change with a distinguishable issue", async () => {
+    const adapters = createAdapters();
+    const { title, created } = await createFixtureWorld(adapters, "Photo refusal world");
+    const base = content(title, "One");
+    const photos = [crypto.randomUUID(), crypto.randomUUID()];
+    const first = base.playableCharacters[0]!;
+    const stored = { ...base, assets: photos.map((assetId) => ({ assetId, role: "world_version_asset" as const })),
+      playableCharacters: [{ ...first, photoAssetId: photos[0] }, { ...first, id: "second-photo", name: "Second", photoAssetId: photos[1] }] };
+    await pool.query("UPDATE world_drafts SET content=$2::jsonb WHERE world_id=$1", [created.id, JSON.stringify(stored)]);
+    const storedDraft = async () => (await pool.query<{ revision: number; content: typeof stored }>(
+      "SELECT revision,content FROM world_drafts WHERE world_id=$1", [created.id])).rows[0]!;
+    const before = await storedDraft();
+    const save = (next: typeof stored) => adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: before.revision, content: next }));
+    const refusals = {
+      changed: { ...stored, playableCharacters: stored.playableCharacters.map((character, index) => index === 1 ? { ...character, photoAssetId: crypto.randomUUID() } : character) },
+      cleared: { ...stored, playableCharacters: stored.playableCharacters.map((character, index) => index === 1 ? { ...character, photoAssetId: null } : character) },
+      unbound: { ...stored, assets: stored.assets.filter((asset) => asset.assetId !== photos[1]) }
+    };
+    for (const [name, next] of Object.entries(refusals)) {
+      const result = await save(next as typeof stored);
+      expect(result, name).toEqual({ ok: false, failure: { reason: "invalid_transition", details: { worldId: created.id,
+        issues: [{ code: "photo_change_unsupported", message: expect.any(String), characterIndex: 1, field: "photoAssetId" }] } } });
+      expect(await storedDraft(), name).toEqual(before);
+    }
+    // Removing the character removes its photo association; the remaining character keeps its own.
+    const deleted = unwrap(await save({ ...stored, playableCharacters: [stored.playableCharacters[0]!] }));
+    expect(deleted.content.playableCharacters.map((character) => [character.id, character.photoAssetId])).toEqual([[first.id, photos[0]]]);
+    expect((await storedDraft()).content.playableCharacters.map((character) => character.photoAssetId)).toEqual([photos[0]]);
+  });
+
+  it("stores a client-supplied pointOfViewEligible on world creation and standalone import carries it", async () => {
+    const adapters = createAdapters();
+    const title = `Point of view creation gate ${crypto.randomUUID()}`;
+    const supplied = content(title, "Created");
+    supplied.playableCharacters[0]!.pointOfViewEligible = false;
+    const created = unwrap(await adapters.transaction.command((transaction) =>
+      adapters.worlds.createWorld(transaction, { ownerUserId }, { title, content: supplied })));
+    expect((created.draftContent as { playableCharacters: Array<{ pointOfViewEligible?: boolean }> }).playableCharacters[0]!.pointOfViewEligible).toBe(false);
+    const draft = await pool.query("SELECT content FROM world_drafts WHERE world_id=$1", [created.id]);
+    expect(draft.rows[0]!.content.playableCharacters[0].pointOfViewEligible).toBe(false);
+    const imported = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.importWorld(transaction, { ownerUserId },
+      { sourceName: "world.json", worldExport: { format: "infinite-quest-world", formatVersion: 1, title, content: supplied } })));
+    const importedRows = await pool.query(
+      `SELECT content FROM world_drafts WHERE world_id=$1 UNION ALL SELECT content FROM world_versions WHERE world_id=$1`, [imported.worldId]);
+    expect(importedRows.rowCount).toBe(2);
+    for (const row of importedRows.rows) expect(row.content.playableCharacters[0].pointOfViewEligible).toBe(false);
+  });
+
+  it("stores pointOfViewEligible sent on a draft update and keeps the stored value by roster id when the key is omitted", async () => {
+    const adapters = createAdapters();
+    const { title, created } = await createFixtureWorld(adapters, "Point of view draft world");
+    const base = content(title, "One");
+    const first = base.playableCharacters[0]!;
+    const stored = { ...base, playableCharacters: [{ ...first, pointOfViewEligible: false }, { ...first, id: "second-pov", name: "Second" }] };
+    await pool.query("UPDATE world_drafts SET content=$2::jsonb WHERE world_id=$1", [created.id, JSON.stringify(stored)]);
+    // The client reorders the roster, omits the key on the first entry (keeps false) and sends it for the second.
+    const { pointOfViewEligible: _omitted, ...firstWithoutKey } = stored.playableCharacters[0]!;
+    const supplied = { ...stored, world: { ...stored.world, premise: "Revised premise" },
+      playableCharacters: [{ ...stored.playableCharacters[1]!, pointOfViewEligible: true }, firstWithoutKey] };
+    const saved = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.updateWorldDraft(transaction,
+      { ownerUserId, worldId: created.id }, { expectedRevision: created.draftRevision, content: supplied })));
+    const expectStored = (characters: ReadonlyArray<Record<string, unknown>>) => {
+      expect(characters.map((character) => character.id)).toEqual(["second-pov", first.id]);
+      expect(characters[0]!.pointOfViewEligible).toBe(true);
+      expect(characters[1]!.pointOfViewEligible).toBe(false);
+    };
+    expectStored(saved.content.playableCharacters);
+    const draft = await pool.query("SELECT content FROM world_drafts WHERE world_id=$1", [created.id]);
+    expect(draft.rows[0]!.content.world.premise).toBe("Revised premise");
+    expectStored(draft.rows[0]!.content.playableCharacters);
+    await publishFixtureWorld(adapters, created.id, saved.revision, "Preserved point of view");
+    const version = await pool.query("SELECT content FROM world_versions WHERE world_id=$1", [created.id]);
+    expectStored(version.rows[0]!.content.playableCharacters);
   });
 
   it("locks draft revisions and keeps published content immutable across status changes and forks", async () => {

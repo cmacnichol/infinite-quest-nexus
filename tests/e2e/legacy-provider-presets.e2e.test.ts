@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY } from "../../packages/contracts/src/provider-profile-view.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const settingsUrl = `http://127.0.0.1:${process.env.PLAYWRIGHT_WEB_NEXT_PORT ?? "43174"}/app/settings?section=providers`;
@@ -44,8 +45,8 @@ function providerFixture(): Provider {
   };
 }
 
-async function installSettingsApi(page: Page, { nativeSupport = true, metadataGate = null as Promise<void> | null } = {}) {
-  const provider = providerFixture();
+async function installSettingsApi(page: Page, { nativeSupport = true, metadataGate = null as Promise<void> | null, initialProvider = providerFixture() } = {}) {
+  const provider = initialProvider;
   const providers = [provider];
   const writes: Record<string, unknown>[] = [];
   await page.route("**/api/v1/**", async (route) => {
@@ -92,6 +93,27 @@ async function openProviderAdvancedSettings(page: Page) {
   await advanced.locator(":scope > summary").click();
   await expect(advanced).toHaveAttribute("open", "");
 }
+
+test("LM Studio exposes and persists its structured output policy", async ({ page }) => {
+  const api = await installSettingsApi(page, { initialProvider: {
+    ...providerFixture(), name: "Local LM Studio", providerType: "lmstudio",
+    baseUrl: "http://host.docker.internal:1234", defaultModel: "local-model",
+    textSelection: { kind: "model", modelId: "local-model" },
+    configuration: { textResponseFormatPolicy: "required" }
+  } });
+  await page.goto(settingsUrl);
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
+  await openProviderAdvancedSettings(page);
+  await expect(page.getByLabel("Structured output")).toHaveValue("required");
+  await expect(page.locator("#providerResponseFormatPolicyNote")).toContainText("Chat Completions");
+  await captureEvidence(page.locator("#providerResponseFormatPolicyField"), { path: `${screenshots}/settings-lmstudio-structured-output.png` });
+  await page.getByLabel("Structured output").selectOption("legacy");
+  await page.locator("#saveProvider").click();
+  await expect.poll(() => api.provider.configuration.textResponseFormatPolicy).toBe("legacy");
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
+  await openProviderAdvancedSettings(page);
+  await expect(page.getByLabel("Structured output")).toHaveValue("legacy");
+});
 
 test("provider settings save and reopen a trusted native preset through the typed API contract", async ({ page }) => {
   const runtimeErrors: string[] = [];
@@ -150,8 +172,8 @@ test("provider settings save and reopen a trusted native preset through the type
   await page.locator("#providerTextOverrideMode").selectOption("explicit");
   await page.locator("#providerOverrideTemperature").fill("0.31");
   await page.locator("#providerOverrideMaxTokens").fill("1800");
-  await page.locator("#providerPresetDetail").screenshot({ path: `${screenshots}/settings-desktop-preset-detail.png` });
-  await page.locator("#providerTextOverrides").screenshot({ path: `${screenshots}/settings-desktop-overrides-explicit.png` });
+  await captureEvidence(page.locator("#providerPresetDetail"), { path: `${screenshots}/settings-desktop-preset-detail.png` });
+  await captureEvidence(page.locator("#providerTextOverrides"), { path: `${screenshots}/settings-desktop-overrides-explicit.png` });
 
   await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await expect.poll(() => api.writes.length).toBe(1);
@@ -173,8 +195,8 @@ test("provider settings save and reopen a trusted native preset through the type
   await page.locator("#providerTextOverrideMode").selectOption("inherit");
   await expect(page.locator("#providerTextOverrideFields")).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator("#providerPresetDetail").screenshot({ path: `${screenshots}/settings-mobile-preset-detail.png` });
-  await page.locator("#providerTextOverrides").screenshot({ path: `${screenshots}/settings-mobile-inherit.png` });
+  await captureEvidence(page.locator("#providerPresetDetail"), { path: `${screenshots}/settings-mobile-preset-detail.png` });
+  await captureEvidence(page.locator("#providerTextOverrides"), { path: `${screenshots}/settings-mobile-inherit.png` });
   await page.locator("#providerForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await expect.poll(() => api.writes.length).toBe(2);
   expect(api.writes[1]).toMatchObject({ configuration: { textResponseFormatPolicy: "required", textExecutionOverrides: null } });
@@ -277,7 +299,7 @@ test("settings show bounded preset field diagnostics without remote private text
   await page.getByRole("combobox", { name: "Preset", exact: true }).selectOption("nexus-story");
   await expect(page.locator("#providerPresetPrompt")).toContainText("preset_config_unsupported: stop");
   await expect(page.locator("#providerPresetDetail")).not.toContainText("PRIVATE_REMOTE_CANARY");
-  await page.locator("#providerPresetDetail").screenshot({ path: `${screenshots}/settings-desktop-unsupported-preset-diagnostic.png` });
+  await captureEvidence(page.locator("#providerPresetDetail"), { path: `${screenshots}/settings-desktop-unsupported-preset-diagnostic.png` });
   expect(api.writes).toHaveLength(0);
 });
 

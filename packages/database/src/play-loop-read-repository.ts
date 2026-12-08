@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseStoredChronicleRetrievalAudit, type ChronicleRetrievalAudit } from "../../contracts/src/memory.js";
+import { readPointOfViewMerges } from "./point-of-view-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 
 const cursorSchema = z.object({
@@ -22,6 +23,8 @@ export type TurnPageRow = {
   imageUrl: string | null;
   acceptedAt: Date | string;
   chronicleRetrieval: ChronicleRetrievalAudit | null;
+  /** After merges. */
+  pointOfViewCharacterId: string | null;
 };
 
 type TurnPageQueryRow = Omit<TurnPageRow, "chronicleRetrieval"> & {
@@ -107,6 +110,7 @@ export async function readTurnPage(
               turn_row.custom_action_suggestion AS "customActionSuggestion",
               turn_row.image_prompt AS "imagePrompt", turn_row.image_url AS "imageUrl",
               turn_row.accepted_at AS "acceptedAt",
+              turn_row.pov_character_id AS "pointOfViewCharacterId",
               turn_row.model_metadata -> 'chronicleRetrieval' AS "storedChronicleRetrieval"
          FROM effective_turn_narrations effective
          JOIN turns turn_row
@@ -122,8 +126,10 @@ export async function readTurnPage(
     const hasMore = result.rows.length > limit;
     const selected = result.rows.slice(0, limit).reverse();
     const earliest = selected[0];
+    const resolved = await readPointOfViewMerges(client, { ownerUserId, campaignId }, selected.map((turn) => turn.pointOfViewCharacterId));
     const turns = selected.map(({ storedChronicleRetrieval, ...turn }) => ({
       ...turn,
+      pointOfViewCharacterId: resolved(turn.pointOfViewCharacterId),
       chronicleRetrieval: parseStoredChronicleRetrievalAudit(storedChronicleRetrieval)
     }));
     return {

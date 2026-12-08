@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { assertContinuityReviewPromptSnapshot, CONTINUITY_REPAIR_PROTOCOL_V2 } from "../../../packages/contracts/src/prompt-library.js";
-import { CAST_STORY_AUTHORITY_CONTRACT, CAST_V2_STORY_AUTHORITY_CONTRACT, CAST_V3_STORY_AUTHORITY_CONTRACT, castV3StoryMemoryPromptCompatibilityIdentity, castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity } from "../../../packages/contracts/src/story-prompt.js";
+import { CAST_STORY_AUTHORITY_CONTRACT, CAST_V2_STORY_AUTHORITY_CONTRACT, POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT, pointOfViewStoryMemoryPromptCompatibilityIdentity, CAST_V3_STORY_AUTHORITY_CONTRACT, castV3StoryMemoryPromptCompatibilityIdentity, castStoryMemoryPromptCompatibilityIdentity, castV2StoryMemoryPromptCompatibilityIdentity } from "../../../packages/contracts/src/story-prompt.js";
 import { generationEvidenceManifestHash, generationEvidenceManifestSchema, type GenerationEvidenceManifest } from "../../../packages/application/src/memory/generation-context.js";
 import type { StoryTurnOutput } from "../../../packages/contracts/src/story-prompt.js";
 import { sha256, stableStringify } from "../../../packages/domain/src/text.js";
@@ -89,9 +89,12 @@ export function continuityReviewUnavailableReason(error: unknown): ContinuityRev
   return "provider_failed";
 }
 function castAuthorityContract(protocolIdentity: string | undefined, manifest: GenerationEvidenceManifest): string {
-  const enabled = (protocolIdentity === castStoryMemoryPromptCompatibilityIdentity() || protocolIdentity === castV2StoryMemoryPromptCompatibilityIdentity() || protocolIdentity === castV3StoryMemoryPromptCompatibilityIdentity());
-  if (!enabled && manifest.entries.some((entry) => entry.source.kind === "cast")) throw new ContinuityReviewUnavailableError();
-  return enabled ? `\n\n${protocolIdentity === castV3StoryMemoryPromptCompatibilityIdentity() ? CAST_V3_STORY_AUTHORITY_CONTRACT : protocolIdentity === castV2StoryMemoryPromptCompatibilityIdentity() ? CAST_V2_STORY_AUTHORITY_CONTRACT : CAST_STORY_AUTHORITY_CONTRACT}` : "";
+  const contract = protocolIdentity === pointOfViewStoryMemoryPromptCompatibilityIdentity() ? POINT_OF_VIEW_STORY_AUTHORITY_CONTRACT
+    : protocolIdentity === castV3StoryMemoryPromptCompatibilityIdentity() ? CAST_V3_STORY_AUTHORITY_CONTRACT
+      : protocolIdentity === castV2StoryMemoryPromptCompatibilityIdentity() ? CAST_V2_STORY_AUTHORITY_CONTRACT
+        : protocolIdentity === castStoryMemoryPromptCompatibilityIdentity() ? CAST_STORY_AUTHORITY_CONTRACT : null;
+  if (!contract && manifest.entries.some((entry) => entry.source.kind === "cast")) throw new ContinuityReviewUnavailableError();
+  return contract ? `\n\n${contract}` : "";
 }
 export type PreparedContinuityReview = Readonly<{
   request: ProviderRequest; body: string; requestHash: string; input: ContinuityReviewInput;
@@ -122,6 +125,8 @@ function prepareSystemPrompt(
 export function prepareContinuityRepair(input: Readonly<{
   provider: RuntimeTextExecution; manifest: GenerationEvidenceManifest; promptSnapshot: unknown;
   direction: string; rejectedDraft: StoryTurnOutput; originalMain?: StoryTurnOutput; scope?: "main" | "extension_only";
+  /** True for a Storyteller job under story-only-v2: no Game tracker field reaches the repair request. */
+  trackersInactive?: boolean;
   findings: unknown; effectiveContextWindowTokens?: number; responseContract?: PreparedResponseContract;
   /** The frozen v3 output-encoding contract for this job, or "" for v2/absent. Appended after the repair boundary contract. */
   encodingContract?: string;
@@ -137,7 +142,7 @@ export function prepareContinuityRepair(input: Readonly<{
   const prompts = assertContinuityReviewPromptSnapshot(input.promptSnapshot, "enforce");
   const repairPrompt = prompts.continuityReview!.repair;
   const castContract = castAuthorityContract(prompts.storyMemoryCompatibility?.protocolIdentity, manifest);
-  const projection = (draft: StoryTurnOutput) => buildContinuityReviewInput({ draft, direction: input.direction, evidence: [], requiredEvidenceIds: [] });
+  const projection = (draft: StoryTurnOutput) => buildContinuityReviewInput({ draft, direction: input.direction, evidence: [], requiredEvidenceIds: [], ...(input.trackersInactive ? { trackersInactive: true } : {}) });
   const rejected = projection(input.rejectedDraft); const original = projection(input.originalMain ?? input.rejectedDraft);
   const required = new Set(manifest.requiredReviewEvidenceIds);
   for (const entry of manifest.entries) if (entry.selectionGroup === "protected" || entry.selectionGroup === "direction") required.add(entry.id);
@@ -189,6 +194,8 @@ export function prepareContinuityRepair(input: Readonly<{
 type ContinuityReviewPreparation = Readonly<{
   provider: RuntimeTextExecution; manifest: GenerationEvidenceManifest; producingRequestHash: string;
   promptSnapshot: unknown; reviewMode: "observe" | "enforce"; direction: string; draft: StoryTurnOutput; effectiveContextWindowTokens?: number;
+  /** True for a Storyteller job under story-only-v2: no Game tracker field reaches the review request. */
+  trackersInactive?: boolean;
   responseContract?: PreparedResponseContract;
   prepareSystemPrompt?: (operationPrompt: string) => PreparedContinuitySystemPrompt;
   /** Applies a frozen operation contract before this helper measures its body. */
@@ -204,7 +211,7 @@ function serializeContinuityReview(input: ContinuityReviewPreparation): Prepared
   const prompts = assertContinuityReviewPromptSnapshot(input.promptSnapshot, input.reviewMode);
   const reviewPrompt = prompts.continuityReview!.review;
   const castContract = castAuthorityContract(prompts.storyMemoryCompatibility?.protocolIdentity, manifest);
-  const projection = buildContinuityReviewInput({ draft: input.draft, direction: input.direction,
+  const projection = buildContinuityReviewInput({ draft: input.draft, direction: input.direction, ...(input.trackersInactive ? { trackersInactive: true } : {}),
     // All selected entries must be supplied; omitted retrieval candidates are not part of this review scope.
     requiredEvidenceIds: manifest.requiredReviewEvidenceIds,
     evidence: manifest.entries.map((entry) => ({ id: entry.id, content: entry.content, required: manifest.requiredReviewEvidenceIds.includes(entry.id), role: entry.semanticRole,

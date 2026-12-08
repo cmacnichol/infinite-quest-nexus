@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { portableAcceptedGenerationPolicyProvenance, portableAcceptedTurnModelMetadata } from "../../contracts/src/campaign-generation-policy.js";
+import { characterMatchingSettingSchema, characterTrackingSettingSchema, nonCharacterRulesSchema } from "../../contracts/src/campaign-character-settings.js";
 import type {
   CampaignTransferRepositoryPort,
   CampaignScope,
@@ -26,6 +27,8 @@ import {
   playerRpgStatSchema
 } from "../../contracts/src/generation.js";
 import {
+  type CharacterProfile,
+  type CampaignCharacterProfileUpdate,
   campaignCharacterProfileSchema,
   campaignCharacterProfileUpdateSchema,
   characterProfileSchema,
@@ -42,6 +45,7 @@ import {
   remapCorrectionSnapshotFactIds
 } from "./canonical-fact-reference-remapping.js";
 import type { DatabaseClient } from "./pool.js";
+import { readStartingProfile } from "./starting-profile-repository.js";
 import { worldCampaignDatabaseClient } from "./world-campaign-transaction.js";
 
 const profileReadRowSchema = z.object({
@@ -105,8 +109,8 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
       const result = await client.query(
         `SELECT c.selected_character_id AS "selectedCharacterId",
                 c.character_snapshot AS "characterSnapshot",
-                c.character_profile AS "characterProfile",
-                c.character_profile_revision AS "characterProfileRevision",
+                starting.character_profile AS "characterProfile",
+                starting.character_profile_revision AS "characterProfileRevision",
                 cs.rpg_stats AS "rpgStats",
                 cs.default_triggers AS "defaultTriggers",
                 cs.trackers
@@ -114,6 +118,7 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
            JOIN campaign_state cs
              ON cs.campaign_id = c.id
             AND cs.owner_user_id = c.owner_user_id
+           JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
           WHERE c.id = $1 AND c.owner_user_id = $2`,
         [scope.campaignId, scope.ownerUserId],
       );
@@ -147,17 +152,8 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
           campaignId: scope.campaignId
         });
       }
-      const current = await client.query(
-        `SELECT character_profile AS "characterProfile",
-                character_profile_revision AS "characterProfileRevision"
-           FROM campaigns
-          WHERE id = $1 AND owner_user_id = $2
-          FOR UPDATE`,
-        [scope.campaignId, scope.ownerUserId],
-      );
-      const raw = current.rows[0];
-      if (!raw) return failure("campaign_not_found", { campaignId: scope.campaignId });
-      const row = parsePersisted(profileLockRowSchema, raw, scope);
+      const row = await lockStartingProfile(client, scope);
+      if (!row) return failure("campaign_not_found", { campaignId: scope.campaignId });
       if (row.characterProfileRevision !== request.expectedRevision) {
         return failure("state_revision_changed", {
           campaignId: scope.campaignId,
@@ -183,46 +179,8 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
         name: request.name,
         profile: request.profile
       });
-      const revision = row.characterProfileRevision + 1;
-      await client.query(
-        `UPDATE campaigns
-            SET character_profile = $3,
-                character_profile_revision = $4,
-                updated_at = now()
-          WHERE id = $1 AND owner_user_id = $2`,
-        [scope.campaignId, scope.ownerUserId, json(nextProfile), revision],
-      );
-      await client.query(
-        `INSERT INTO campaign_character_profile_edits (
-           owner_user_id, campaign_id, revision, previous_profile, next_profile, edit_source
-         ) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-          scope.ownerUserId,
-          scope.campaignId,
-          revision,
-          row.characterProfile ? json(row.characterProfile) : null,
-          json(nextProfile),
-          request.editSource
-        ],
-      );
-      await client.query(
-        `UPDATE model_chains
-            SET active = false, updated_at = now()
-          WHERE campaign_id = $1 AND owner_user_id = $2`,
-        [scope.campaignId, scope.ownerUserId],
-      );
-      await client.query(
-        `INSERT INTO activity_events (
-           owner_user_id, campaign_id, event_type, correlation_id, details
-         ) VALUES ($1, $2, 'campaign_character_profile_updated', $4, $3)`,
-        [scope.ownerUserId, scope.campaignId, json({
-          characterProfileRevision: revision,
-          editSource: request.editSource,
-          organizerProtocolVersion: request.editSource === "ai_organized"
-            ? request.organizerProtocolVersion
-            : null
-        }), scope.campaignId],
-      );
+      const revision = await writeStartingCharacterProfile(client, scope, nextProfile, request.editSource,
+        request.editSource === "ai_organized" ? request.organizerProtocolVersion : undefined);
       return success({
         campaignId: scope.campaignId,
         revision,
@@ -232,10 +190,80 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
   };
 }
 
+/** Locks the campaign, then reads its Starting Character profile in a second statement: see `readStartingProfile`. */
+async function lockStartingProfile(client: DatabaseClient, scope: CampaignScope) {
+  const locked = await client.query(
+    "SELECT 1 FROM campaigns WHERE id = $1 AND owner_user_id = $2 FOR UPDATE",
+    [scope.campaignId, scope.ownerUserId],
+  );
+  if (!locked.rowCount) return null;
+  const current = await readStartingProfile(client, scope);
+  return parsePersisted(profileLockRowSchema, { characterProfile: current.stored, characterProfileRevision: current.revision }, scope);
+}
+
+/**
+ * Writes the campaign's Starting Character profile: the single authority for `campaigns.character_profile`. The caller
+ * holds the campaign row lock. Records the edit, deactivates cached model chains and returns the new profile revision.
+ */
+export async function writeStartingCharacterProfile(
+  client: DatabaseClient,
+  scope: CampaignScope,
+  next: { name: string; profile: CharacterProfile },
+  editSource: CampaignCharacterProfileUpdate["editSource"],
+  organizerProtocolVersion?: string
+): Promise<number> {
+  const current = await lockStartingProfile(client, scope);
+  if (!current) throw new WorldCampaignApplicationError("not_found", "campaign_not_found", { campaignId: scope.campaignId });
+  const nextProfile = campaignCharacterProfileSchema.parse(next);
+  const revision = current.characterProfileRevision + 1;
+  await client.query(
+    `UPDATE campaigns
+        SET character_profile = $3,
+            character_profile_revision = $4,
+            updated_at = now()
+      WHERE id = $1 AND owner_user_id = $2`,
+    [scope.campaignId, scope.ownerUserId, json(nextProfile), revision],
+  );
+  await client.query(
+    `INSERT INTO campaign_character_profile_edits (
+       owner_user_id, campaign_id, revision, previous_profile, next_profile, edit_source
+     ) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      scope.ownerUserId,
+      scope.campaignId,
+      revision,
+      current.characterProfile ? json(current.characterProfile) : null,
+      json(nextProfile),
+      editSource
+    ],
+  );
+  await client.query(
+    `UPDATE model_chains
+        SET active = false, updated_at = now()
+      WHERE campaign_id = $1 AND owner_user_id = $2`,
+    [scope.campaignId, scope.ownerUserId],
+  );
+  await client.query(
+    `INSERT INTO activity_events (
+       owner_user_id, campaign_id, event_type, correlation_id, details
+     ) VALUES ($1, $2, 'campaign_character_profile_updated', $4, $3)`,
+    [scope.ownerUserId, scope.campaignId, json({
+      characterProfileRevision: revision,
+      editSource,
+      organizerProtocolVersion: editSource === "ai_organized"
+        ? organizerProtocolVersion ?? null
+        : null
+    }), scope.campaignId],
+  );
+  return revision;
+}
+
 const sourceRowSchema = z.object({
   first_appearance_eligible: z.boolean(), selected_character_world_id: z.uuid().nullable(),
   id: z.uuid(), title: z.string(), status: z.string(), active_turn_number: z.number().int().nonnegative(),
   story_length_profile: z.string(), story_context_budget_tokens: z.number().int(), turn_control_style: z.string(), selected_character_id: z.string().nullable(),
+  character_tracking: characterTrackingSettingSchema.nullable(), auto_flesh_out_new_characters: z.boolean(), auto_photo_new_characters: z.boolean(),
+  character_matching: characterMatchingSettingSchema.nullable(), non_character_rules: nonCharacterRulesSchema,
   character_snapshot: playableCharacterSchema.nullable(), character_profile: campaignCharacterProfileSchema.nullable(),
   legacy_settings: z.record(z.string(), z.unknown()), text_provider_profile_id: z.uuid().nullable(), image_provider_profile_id: z.uuid().nullable(),
   world_version_id: z.uuid(), world_id: z.uuid(), world_title: z.string(), world_version_number: z.number().int().positive(),
@@ -285,7 +313,8 @@ function transferableLegacySettings(value: Record<string, unknown>): Record<stri
 async function loadTransferSource(client: DatabaseClient, scope: CampaignScope, lock = false): Promise<SourceRow> {
   const result = await client.query(
     `SELECT c.id, c.title, c.status, c.active_turn_number, c.story_length_profile, c.story_context_budget_tokens, c.turn_control_style,
-            c.selected_character_id, c.character_snapshot, c.character_profile, c.legacy_settings, c.first_appearance_eligible, c.selected_character_world_id,
+            c.character_tracking, c.auto_flesh_out_new_characters, c.auto_photo_new_characters, c.character_matching, c.non_character_rules,
+            c.selected_character_id, c.character_snapshot, c.legacy_settings, c.first_appearance_eligible, c.selected_character_world_id,
             c.text_provider_profile_id, c.image_provider_profile_id, c.world_version_id,
             w.id AS world_id, w.title AS world_title, wv.version_number AS world_version_number,
             wv.content AS world_content, cs.revision AS state_revision, cs.scratchpad_private,
@@ -309,7 +338,8 @@ async function loadTransferSource(client: DatabaseClient, scope: CampaignScope, 
   if (!result.rows[0]) {
     throw new WorldCampaignApplicationError("not_found", "campaign_not_found", { campaignId: scope.campaignId });
   }
-  const parsed = sourceRowSchema.safeParse(result.rows[0]);
+  const starting = await readStartingProfile(client, scope);
+  const parsed = sourceRowSchema.safeParse({ ...result.rows[0], character_profile: starting.stored });
   if (!parsed.success) transferUnavailable(scope);
   return parsed.data;
 }
@@ -409,12 +439,15 @@ async function cloneTransferredCampaign(
     `INSERT INTO campaigns (
        owner_user_id, world_version_id, title, status, active_turn_number, story_length_profile, story_context_budget_tokens, turn_control_style,
        selected_character_id, character_snapshot, character_profile, character_profile_revision,
-       legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id
-     ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+       legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
+       character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters, character_matching, non_character_rules
+     ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb) RETURNING id`,
     [scope.ownerUserId, target.id, title, source.active_turn_number, source.story_length_profile,
       source.story_context_budget_tokens, source.turn_control_style, source.selected_character_id, json(source.character_snapshot),
       source.character_profile ? json(source.character_profile) : null, source.character_profile ? 1 : 0,
-      json(transferableLegacySettings(source.legacy_settings)), source.text_provider_profile_id, source.image_provider_profile_id, source.first_appearance_eligible, source.selected_character_world_id],
+      json(transferableLegacySettings(source.legacy_settings)), source.text_provider_profile_id, source.image_provider_profile_id, source.first_appearance_eligible, source.selected_character_world_id,
+      source.character_tracking, source.auto_flesh_out_new_characters, source.auto_photo_new_characters,
+      source.character_matching, json(source.non_character_rules)],
   );
   const campaignId = created.rows[0]?.id;
   if (!campaignId) transferUnavailable(scope, target.id);
@@ -596,7 +629,9 @@ async function cloneTransferredCampaign(
       [scope.ownerUserId, reference.asset_id, campaignId, mappedTurnId, reference.asset_role, reference.created_at],
     );
   }
-  await copyCampaignCast(client, scope, { ownerUserId: scope.ownerUserId, campaignId }, source.active_turn_number, turnIds, source.world_id !== target.world_id);
+  const transferCast = { ownerUserId: scope.ownerUserId, campaignId };
+  const { characterIds: transferCharacterIds } = await copyCampaignCast(client, scope, transferCast, source.active_turn_number, turnIds, source.world_id !== target.world_id);
+  await copyTurnPovCharacters(client, scope, transferCast, turnIds, transferCharacterIds);
   const memoryScope = { ownerUserId: scope.ownerUserId, campaignId, worldVersionId: target.id };
   const memoryCount = await memory.rebuildCampaignMemories(client, memoryScope);
   await enqueueChunkIndexBestEffort(client, memory, memoryScope);
@@ -762,4 +797,4 @@ export function createPostgresCampaignTransferRepository(
     }
   };
 }
-import { copyCampaignCast } from "./campaign-cast-lifecycle.js";
+import { copyCampaignCast, copyTurnPovCharacters } from "./campaign-cast-lifecycle.js";

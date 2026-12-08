@@ -1,13 +1,13 @@
 import type { CampaignCastApi } from "@infinite-quest/client-web";
 import type { CastDetail, CastMergePreview, CastPromotionPreview, CastMergeRequest, CastPromote } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
-import { CHARACTER_FIELD_DESCRIPTORS } from "@infinite-quest/client-core";
+import { castComparisonFieldLabel } from "@infinite-quest/client-core";
 
 type Action = "remove" | "restore" | "merge" | "unmerge" | "promote";
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   const element = document.createElement(tag); element.textContent = text; return element;
 }
-const fieldName = (path: string) => CHARACTER_FIELD_DESCRIPTORS.find(field => field.path === path)?.label ?? path;
+const fieldName = castComparisonFieldLabel;
 const promotionSource = (path: string) => path.startsWith("authored.") ? "Authored profile"
   : path.startsWith("observed.") ? "Observed in story" : path.startsWith("current.") ? "Current campaign value" : path === "name" ? "Current name"
     : path === "identity.aliases" ? "Current aliases" : "Character detail";
@@ -160,9 +160,10 @@ export function showLifecycle(action: Action, options: {
     footer.prepend(button("Confirm merge", () => {
       const reviewedAliases = aliases.filter(row => row.input.checked).map(row => row.alias);
       if (reviewedAliases.length > 20) { status.textContent = "Select at most 20 aliases."; return; }
+      const choicesByPath: Partial<Record<string, "source" | "target">> = choices;
       for (const { field, select } of fields) {
         if (field.choiceRequired && !select.value) { status.textContent = "Choose a value for " + fieldName(field.path) + "."; select.focus(); return; }
-        if (select.value) choices[field.path] = select.value as "source" | "target"; else delete choices[field.path];
+        if (select.value) choicesByPath[field.path] = select.value as "source" | "target"; else delete choicesByPath[field.path];
       }
       const payload = { expectedBoundary: p.target.boundary, expectedCastRevision: p.target.revision, expectedCharacterRevision: target.revision,
         sourceCharacterId: source.id, expectedSourceCharacterRevision: source.revision, reviewedAliases, choices };

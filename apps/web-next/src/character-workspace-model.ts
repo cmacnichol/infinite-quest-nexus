@@ -1,3 +1,5 @@
+import { duplicateNameMessage, isThinWorldCharacter } from "@infinite-quest/client-core";
+import type { CharacterWorkspacePreset } from "./character-workspace-session.js";
 import {
   MAX_CHARACTER_MECHANICS_ITEMS,
   characterProfileSchema,
@@ -28,6 +30,8 @@ export interface CreateCharacterWorkspaceOptions {
   mode?: "create" | "edit";
   candidate?: PlayableCharacter;
   method?: CharacterMethod | null;
+  /** Placement for a new character; ignored when a candidate is supplied. */
+  preset?: CharacterWorkspacePreset;
   idFactory?: () => string;
 }
 
@@ -63,7 +67,6 @@ const PROHIBITED_ROOT_KEYS = new Set(["user_id", "userId", "owner_user_id", "own
 const ID_FACTORY_RETRIES = 10;
 const MAX_CHARACTER_NAME_LENGTH = 200;
 const MAX_CHARACTER_TEXT_LENGTH = 200_000;
-const STORY_FIELD_KEYS = Object.keys(characterProfileSchema.parse({}).story);
 
 function clone<T>(value: T): T {
   if (value === undefined) return value;
@@ -134,7 +137,9 @@ function setAtPath(target: Record<string, unknown>, path: readonly string[], val
     }
     parent = child as Record<string, unknown>;
   }
-  parent[path[path.length - 1]!] = clone(value);
+  // An undefined value removes the field, so an optional key can return to absent.
+  if (value === undefined) delete parent[path[path.length - 1]!];
+  else parent[path[path.length - 1]!] = clone(value);
 }
 
 function issue(
@@ -158,7 +163,8 @@ function duplicateIdentityIssues(state: CharacterWorkspaceState): CharacterValid
   }
   const name = normalizedName(state.candidate.name);
   if (name && state.roster.some((character) => normalizedName(character.name) === name)) {
-    issues.push(issue("identity", "candidate.name", "Another character already uses this name.", "warning"));
+    const other = state.roster.find((character) => normalizedName(character.name) === name)!;
+    issues.push(issue("identity", "candidate.name", duplicateNameMessage(other)));
   }
   return issues;
 }
@@ -196,7 +202,7 @@ export function createCharacterWorkspaceState(options: CreateCharacterWorkspaceO
   const roster = clone([...options.roster]);
   const candidate = options.candidate
     ? clone(options.candidate)
-    : emptyCandidate(createTrustedId(roster, options.idFactory ?? (() => crypto.randomUUID())));
+    : { ...emptyCandidate(createTrustedId(roster, options.idFactory ?? (() => crypto.randomUUID()))), ...(options.preset ?? {}) };
   if (candidate.profile === undefined) candidate.profile = characterProfileSchema.parse({});
   return {
     stage: options.mode === "edit" ? "review" : "method",
@@ -237,6 +243,9 @@ export function applyGeneratedCharacter(
     startingCastDefault: next.candidate.startingCastDefault,
     alwaysInContext: next.candidate.alwaysInContext
   });
+  // Only the author writes pointOfViewEligible; a generated value never replaces the candidate's.
+  delete candidate.pointOfViewEligible;
+  if (next.candidate.pointOfViewEligible !== undefined) candidate.pointOfViewEligible = next.candidate.pointOfViewEligible;
   const parsed = playableCharacterSchema.safeParse(candidate);
   if (!parsed.success) throw new Error("Generated character does not satisfy the playable-character contract.");
   next.candidate = parsed.data;
@@ -269,9 +278,9 @@ export function validateCharacterStage(
     issues.push(...profileContractIssues(state, "identity"));
   }
   if (includes("story")) {
-    const story = recordValue(recordValue(state.candidate.profile).story);
-    if (!STORY_FIELD_KEYS.some(key => typeof story[key] === "string" && story[key].trim())) {
-      issues.push(issue("story", "candidate.profile.story.role", "Add at least one structured story detail."));
+    // Same rule as the Nexus editor and the publish checks: a name with no guidance text and no profile guidance.
+    if (isThinWorldCharacter(state.candidate as PlayableCharacter)) {
+      issues.push(issue("story", "candidate.profile.story.role", "Only a name so far. Add a story detail when you can; a name is enough to save.", "warning"));
     }
     if (typeof state.candidate.characterText !== "string" || state.candidate.characterText.length > MAX_CHARACTER_TEXT_LENGTH) {
       issues.push(issue("story", "candidate.characterText", "Narrative guidance must contain 200000 characters or fewer."));

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import { captureEvidence } from "./helpers/evidence.js";
 const fixture = fileURLToPath(new URL("./fixtures/activity-cache.html", import.meta.url)).replaceAll("\\", "/");
 const url = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/nexus/@fs/${fixture}`;
 async function visit(page: Page, db: string, suffix = "") { await page.goto(`${url}?db=${db}${suffix}`); await page.waitForFunction(() => Boolean(window.activity)); }
@@ -25,7 +26,7 @@ test("two tabs allocate distinct local sequences atomically and reread invalidat
   await second.evaluate(() => new BroadcastChannel("infinite-quest-activity-v1").postMessage({ type:"invalidate", scopeKey:JSON.stringify([window.activity.scope.apiBase, window.activity.scope.ownerUserId, window.activity.scope.campaignId]), events:[{ private:"CANARY" }] }));
   await page.reload(); await page.waitForFunction(() => Boolean(window.activity));
   expect(await page.evaluate(async () => (await window.activity.cache.read(window.activity.scope)).observations.map(entry=>entry.sequence))).toEqual(["3","2","1"]);
-  await page.screenshot({ path: "test-results/activity-cache-two-tabs.png" });
+  await captureEvidence(page, { path: "test-results/activity-cache-two-tabs.png" });
 });
 test("storage denial remains usable in memory with an explicit notice", async ({ page }) => {
   await visit(page, "activity-denied", "&denied");

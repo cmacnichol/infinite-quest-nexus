@@ -10,7 +10,7 @@ function operation(row: Row): LocalSettingsRestartOperation {
 }
 
 /** Durable, installation-local state. The caller must prove exclusive local process ownership. */
-export function createLocalSettingsRestartStore(pool: DatabasePool) {
+export function createLocalSettingsRestartStore(pool: DatabasePool, upgradeAutoMatch?: boolean) {
   return {
     async start(revision: string, id: string): Promise<{ operation: LocalSettingsRestartOperation; expectedActiveRevision: string | null; expectedEpoch: string }> {
       settingsRevisionSchema.parse(revision);
@@ -22,7 +22,7 @@ export function createLocalSettingsRestartStore(pool: DatabasePool) {
           if (existing.rows[0].revision !== revision) throw new Error("settings_restart_id_conflict");
           return { operation: operation(existing.rows[0]), expectedActiveRevision: existing.rows[0].expected_active_revision, expectedEpoch: existing.rows[0].expected_epoch };
         }
-        const state = await readSettingsState(client);
+        const state = await readSettingsState(client, undefined, upgradeAutoMatch);
         if (state.requestedRevision !== revision) throw new SettingsConflictError(state.requestedRevision);
         const pending = await client.query<Row>("SELECT id,revision,status,error,expected_active_revision,expected_epoch FROM local_settings_restart_operations WHERE status IN ('draining','restarting') FOR UPDATE");
         if (pending.rows[0]) throw new Error("settings_restart_id_conflict");

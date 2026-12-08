@@ -8,6 +8,8 @@ import { createCastDiscoveryJobRepository, enqueueCastDiscoveryWithClient } from
 import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from '../../packages/contracts/src/text-execution-plan.js';
 import { buildCastDiscoverySource } from '../../packages/domain/src/campaign-cast-discovery.js';
 import { CAST_DISCOVERY_SYSTEM_PROMPT } from '../../packages/contracts/src/prompt-library.js';
+import { insertProfileEditProposalWithClient } from '../../packages/database/src/campaign-cast-profile-proposal-split.js';
+import type { CastCandidateList } from '../../packages/contracts/src/campaign-cast-discovery.js';
 
 describe('cast review decisions', () => {
   let pool: DatabasePool, ownerUserId: string;
@@ -42,11 +44,9 @@ describe('cast review decisions', () => {
     await pool.query("INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,chunk_ordinal,local_key,source,proposal,reason) VALUES($1,$2,$3,0,'mara',$4,$5,'identity_needs_review')", [id, ownerUserId, campaignId, JSON.stringify(source), JSON.stringify(proposal)]);
     await repo.reviewDecision(scope, id, { action: 'dismiss_identity', expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, expectedReviewRevision: 0, sourceHash: source.sourceHash, idempotencyKey: 'first' });
     const client = await pool.connect();
-    let count = 0, maxCandidateRows = 0;
+    let count = 0;
     const counted = { connect: async () => ({ query: async (...args: any[]) => {
-      count++; const result = await (client.query as any)(...args);
-      if (String(args[0]).includes('SELECT p.id,p.reason,p.proposal')) maxCandidateRows = Math.max(maxCandidateRows, result.rows.length);
-      return result;
+      count++; return (client.query as any)(...args);
     }, release() {} }) } as unknown as DatabasePool;
     const measured = createPostgresCampaignCastRepository(counted, { editingEnabled: true });
     try {
@@ -67,12 +67,15 @@ describe('cast review decisions', () => {
       expect(new Set([...first.decisions, ...second.decisions].map(item => item.decisionId)).size).toBe(50);
       process.stderr.write(`dismissed synthetic small=${small} page1=${large} page2=${count} page1_ms=${elapsed.toFixed(1)}\n`);
       expect(large).toBeLessThanOrEqual(small + 5); expect(count).toBeLessThanOrEqual(small + 5);
-      await pool.query(`INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,chunk_ordinal,local_key,source,proposal,reason)
+      const addPending = (from: number, to: number) => pool.query(`INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,chunk_ordinal,local_key,source,proposal,reason)
         SELECT gen_random_uuid(),owner_user_id,campaign_id,0,'pending-'||n,source,jsonb_set(proposal,'{name}',to_jsonb('Other '||n)),reason
-        FROM campaign_cast_discovery_candidates CROSS JOIN generate_series(1,100) n WHERE id=$1`, [id]);
+        FROM campaign_cast_discovery_candidates CROSS JOIN generate_series($2::int,$3::int) n WHERE id=$1`, [id, from, to]);
+      await addPending(1, 1); count = 0; await measured.candidates(scope, { view: 'review', limit: 25 }); const onePending = count;
+      await addPending(2, 100); count = 0;
       const pending = await measured.candidates(scope, { view: 'review', limit: 25 });
       expect(pending.candidates).toHaveLength(25); expect(pending.nextCursor).not.toBeNull();
-      expect(maxCandidateRows).toBeLessThanOrEqual(50);
+      expect(pending.counts).toEqual({ identities: 100, details: 0 });
+      expect(count).toBe(onePending);
     } finally { client.release(); }
   });
   it('fences stale resolved detail writes after same-source legacy or journal dismissal', async () => {
@@ -241,4 +244,160 @@ describe('cast review decisions', () => {
     expect(accepted.observationId).toBeDefined();
   });
 
+  async function reviewFixture(narration: string, worldContent: unknown = {}) {
+    const worldId = randomUUID(), versionId = randomUUID(), campaignId = randomUUID(), turnId = randomUUID(), scope = { ownerUserId, campaignId };
+    await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Review read')", [worldId, ownerUserId]);
+    await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [versionId, worldId, ownerUserId, JSON.stringify(worldContent)]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Review read',1)", [campaignId, ownerUserId, versionId]);
+    await pool.query('INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)', [turnId, ownerUserId, campaignId, narration]);
+    const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
+    await repo.initialize(scope);
+    const source = buildCastDiscoverySource({ scope, turnId, turnNumber: 1, timelineRevision: 0, narrationRevision: 0, narration });
+    const fence = async () => { const cast = await repo.current(scope); return { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: randomUUID() }; };
+    const create = async (name: string, aliases: string[] = []) => (await repo.create(scope, { ...await fence(), name, aliases, profile: {} })).character;
+    const observation = (value: string) => ({ field: 'appearance.description' as const, value, mode: 'fact' as const, speakerCharacterId: null, paragraphId: 'p1', quote: narration });
+    const add = async (name: string, existingCharacterId: string | null = null, values: string[] = [], resolved?: { character: unknown; revision: number; boundary: unknown }) => {
+      const id = randomUUID(), proposal = { localKey: id, name, aliases: [], existingCharacterId, identityEvidence: [{ paragraphId: 'p1', quote: narration }], observations: values.map(observation) };
+      const receipt = resolved && { result: { ...resolved, candidateId: id, observationIds: [], pendingObservations: values.map((_, index) => ({ index, reason: 'claim_not_fact' })) } };
+      await pool.query("INSERT INTO campaign_cast_discovery_candidates(id,owner_user_id,campaign_id,chunk_ordinal,local_key,source,proposal,reason,resolution_receipt) VALUES($1,$2,$3,0,$4,$5,$6,'identity_needs_review',$7)",
+        [id, ownerUserId, campaignId, id, JSON.stringify(source), JSON.stringify(proposal), receipt ? JSON.stringify(receipt) : null]);
+      return id;
+    };
+    const pages = async (view: 'all' | 'matches' | 'details' | 'review') => {
+      const items: CastCandidateList['candidates'] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Awaited<ReturnType<typeof repo.candidates>> = await repo.candidates(scope, { view, limit: 1, ...(cursor ? { cursor } : {}) });
+        expect(page.counts).toEqual((await repo.candidates(scope, { view: 'review' })).counts);
+        items.push(...page.candidates); cursor = page.nextCursor;
+      } while (cursor);
+      return items;
+    };
+    return { scope, repo, source, fence, create, observation, add, pages };
+  }
+
+  it('feeds the list, the counts and the attention badges from one read', async () => {
+    const f = await reviewFixture('Mara waits with Hob, Corin, Elena Vane and Aldous Vane. Vane nods.');
+    const mara = await f.create('Mara'), hob = await f.create('Hob'), corin = await f.create('Corin'), aldous = await f.create('Aldous Vane');
+    const snapshot = await f.repo.current(f.scope), starting = snapshot.characters.find(person => person.origin.kind === 'protagonist')!;
+    const dismissed = await f.add('Elena Vane');
+    await f.add('Hob', hob.id); await f.add('Corin', corin.id);
+    const matched = await f.add('Vane', null), open = await f.add('the stranger', mara.id);
+    const base = { revision: snapshot.revision, boundary: snapshot.boundary };
+    await f.add('Corin', corin.id, ['tall'], { ...base, character: corin });
+    const resolved = await f.add('Mara', mara.id, ['blue eyes', 'red hair'], { ...base, character: mara });
+    await withTransaction(pool, client => insertProfileEditProposalWithClient(client, { scope: f.scope, jobId: null, chunkOrdinal: 0, localKey: 'profile-edit', source: f.source,
+      proposal: { localKey: 'profile-edit', name: starting.name, aliases: [], existingCharacterId: starting.id, identityEvidence: [{ paragraphId: 'p1', quote: f.observation('').quote }] },
+      character: starting, ...base, observations: [f.observation('a scar')] }));
+    const attached = await f.repo.resolveCandidate!(f.scope, matched, { ...await f.fence(), action: 'attach', characterId: aldous.id });
+    const detail = await f.repo.detail(f.scope, aldous.id);
+    await f.repo.detachAttachment(f.scope, aldous.id, detail.autoMatches[0]!.eventId, { ...await f.fence(), expectedCharacterRevision: attached.character.revision });
+    await f.repo.reviewDecision(f.scope, dismissed, { ...await f.fence(), action: 'dismiss_identity', expectedReviewRevision: 0, sourceHash: f.source.sourceHash });
+    await f.repo.edit(f.scope, hob.id, { ...await f.fence(), expectedCharacterRevision: (await f.repo.detail(f.scope, hob.id)).character.revision, ignored: true });
+    await f.repo.changeRemoval!(f.scope, corin.id, 'remove', { ...await f.fence(), expectedCharacterRevision: (await f.repo.detail(f.scope, corin.id)).character.revision });
+
+    const items = await f.pages('review'), reopened = items.find(item => item.reason === 'detached_attachment')!;
+    const proposal = items.find(item => item.reason === 'profile_edit_proposal')!;
+    expect(reopened.proposal).toMatchObject({ name: 'Vane', existingCharacterId: null });
+    expect(items.map(item => item.id)).toEqual([open, resolved, reopened.id, proposal.id].sort());
+    const identities = items.filter(item => !item.resolvedCharacterId), details = items.flatMap(item => item.details ?? []);
+    const counts = { identities: 2, details: 3 };
+    expect({ identities: identities.length, details: details.length }).toEqual(counts);
+    expect((await f.repo.candidates(f.scope, { view: 'review' })).counts).toEqual(counts);
+    expect((await f.pages('matches')).map(item => item.id)).toEqual(identities.map(item => item.id));
+    expect((await f.pages('details')).map(item => item.id)).toEqual([resolved, proposal.id].sort());
+    expect((await f.pages('all')).map(item => item.id)).toEqual(items.map(item => item.id));
+
+    const workspace = await f.repo.workspaceRead!(f.scope);
+    expect(workspace.status.counts).toEqual({ ...counts, conflicts: 0 });
+    expect(workspace.attentionCounts).toEqual({ [mara.id]: { review: 3, conflict: 0 }, [starting.id]: { review: 1, conflict: 0 } });
+    const withoutCharacter = identities.filter(item => !item.proposal.existingCharacterId).length;
+    expect(withoutCharacter).toBe(1);
+    expect(Object.values(workspace.attentionCounts!).reduce((sum, item) => sum + item.review, 0)).toBe(counts.identities + counts.details - withoutCharacter);
+    expect(new Set(workspace.reviewIds)).toEqual(new Set([mara.id, starting.id]));
+    // One entry per item, the undone match included.
+    expect(workspace.status.tracking?.unresolvedCount).toBe(items.length);
+    expect((await f.repo.discoveryStatus(f.scope)).unresolvedCount).toBe(items.length);
+    expect((await f.repo.detail(f.scope, mara.id)).unresolvedCandidateIds.toSorted()).toEqual([open, resolved].sort());
+    for (const hidden of [hob.id, corin.id, aldous.id]) expect((await f.repo.detail(f.scope, hidden)).unresolvedCandidateIds).toEqual([]);
+  });
+
+  it('suggests ranked answers for unresolved identities in the review view only', async () => {
+    const f = await reviewFixture('Vane, Marsh, the manager, Corin, Hob and Mara talk.', { entities: [{ id: 'w1', name: 'Corin Marsh', kind: 'character' }] });
+    const aldous = await f.create('Aldous Vane'), elena = await f.create('Elena Marsh'), mara = await f.create('Mara');
+    const [vane, marsh, manager, corin, hob, proposed] = [await f.add('Vane'), await f.add('Marsh'), await f.add('the manager'), await f.add('Corin'), await f.add('Hob'), await f.add('Mara', aldous.id)];
+    const snapshot = await f.repo.current(f.scope);
+    const resolved = await f.add('Mara', mara.id, ['blue eyes'], { revision: snapshot.revision, boundary: snapshot.boundary, character: mara });
+    const suggestions = Object.fromEntries((await f.repo.candidates(f.scope, { view: 'review' })).candidates.map(item => [item.id, item.suggestion]));
+    expect(suggestions).toEqual({
+      [vane]: { answer: 'same_as', targets: [{ characterId: aldous.id, reason: 'name_part' }] },
+      // The world roster has another Marsh who is not in the cast.
+      [marsh]: { answer: null, targets: [{ characterId: elena.id, reason: 'name_part' }] },
+      [manager]: { answer: 'not_a_character', targets: [] },
+      // Corin may be the world's Corin Marsh.
+      [corin]: { answer: null, targets: [] },
+      [hob]: { answer: 'new_character', targets: [] },
+      [proposed]: { answer: 'same_as', targets: [{ characterId: mara.id, reason: 'exact_name' }, { characterId: aldous.id, reason: 'proposed' }] },
+      [resolved]: undefined
+    });
+    for (const view of ['all', 'matches'] as const) for (const item of (await f.repo.candidates(f.scope, { view })).candidates) expect(item).not.toHaveProperty('suggestion');
+    // A confirmed match teaches the phrase, and the next passage suggests it as a Learned alias.
+    await f.repo.resolveCandidate!(f.scope, manager, { ...await f.fence(), action: 'attach', characterId: aldous.id });
+    const again = await f.add('the manager');
+    expect((await f.repo.candidates(f.scope, { view: 'review' })).candidates.find(item => item.id === again)?.suggestion)
+      .toEqual({ answer: 'same_as', targets: [{ characterId: aldous.id, reason: 'learned_alias' }] });
+  });
+
+  it('skips and repeats nothing when an item is resolved between pages', async () => {
+    const f = await reviewFixture('Hob, Corin, Elena, Mara and Vane talk.');
+    const ids = [await f.add('Hob'), await f.add('Corin'), await f.add('Elena'), await f.add('Mara'), await f.add('Vane')].sort();
+    const first = await f.repo.candidates(f.scope, { view: 'review', limit: 2 });
+    expect(first.candidates.map(item => item.id)).toEqual(ids.slice(0, 2));
+    // The cursor itself leaves the list.
+    await f.repo.resolveCandidate!(f.scope, ids[1]!, { ...await f.fence(), action: 'create' });
+    const second = await f.repo.candidates(f.scope, { view: 'review', limit: 2, cursor: first.nextCursor! });
+    expect(second.candidates.map(item => item.id)).toEqual(ids.slice(2, 4));
+    const third = await f.repo.candidates(f.scope, { view: 'review', limit: 2, cursor: second.nextCursor! });
+    expect(third.candidates.map(item => item.id)).toEqual(ids.slice(4));
+    expect(third.nextCursor).toBeNull();
+    expect(third.counts).toEqual({ identities: 4, details: 0 });
+  });
+
+  it('hides what a Non-character rule blocks and never a known name', async () => {
+    const f = await reviewFixture('The manager, the Harbour, the Fox, the Keeper and the manager of inns talk.', { entities: [{ id: 'w1', name: 'The Keeper', kind: 'character' }] });
+    const aldous = await f.create('Aldous Vane', ['the Fox']);
+    await f.add('The manager'); await f.add('the Harbour');
+    const shown = [await f.add('the Fox'), await f.add('the Keeper'),
+      await f.add('the manager of inns'), await f.add('the manager', aldous.id)];
+    // An alias that is a known name in the cited passage keeps the item too, as at publication.
+    const aliased = await f.add('manager');
+    await pool.query(`UPDATE campaign_cast_discovery_candidates SET proposal=jsonb_set(proposal,'{aliases}','["the Fox"]') WHERE id=$1`, [aliased]);
+    expect((await f.repo.workspaceRead!(f.scope, true)).status.counts.identities).toBe(7);
+    await pool.query('UPDATE campaigns SET non_character_rules=$2 WHERE id=$1', [f.scope.campaignId, JSON.stringify(['manager', 'harbour', 'fox', 'keeper'])]);
+    const list = await f.repo.candidates(f.scope, { view: 'review' }), ids = list.candidates.map(item => item.id);
+    expect(ids).toEqual([...shown, aliased].sort());
+    expect(list.counts).toEqual({ identities: 5, details: 0 });
+    const workspace = await f.repo.workspaceRead!(f.scope, true);
+    expect(workspace.status.counts).toEqual({ identities: 5, details: 0, conflicts: 0 });
+    expect(workspace.status.tracking?.unresolvedCount).toBe(5);
+  });
+
+  it('reads the world roster for the status only when a rule could block an item', async () => {
+    const f = await reviewFixture('Corin waits.');
+    const client = await pool.connect(), statements: string[] = [];
+    const counted = { connect: async () => ({ query: async (...args: any[]) => { statements.push(String(args[0])); return (client.query as any)(...args); }, release() {} }) } as unknown as DatabasePool;
+    const rosterReads = async () => {
+      statements.length = 0;
+      await createPostgresCampaignCastRepository(counted, { editingEnabled: true }).discoveryStatus(f.scope);
+      return statements.filter(text => text.includes('w.content')).length;
+    };
+    try {
+      await pool.query('UPDATE campaigns SET non_character_rules=$2 WHERE id=$1', [f.scope.campaignId, JSON.stringify(['manager'])]);
+      expect(await rosterReads()).toBe(0);
+      await f.add('Corin');
+      expect(await rosterReads()).toBe(0);
+      await f.add('the manager');
+      expect(await rosterReads()).toBe(1);
+    } finally { client.release(); }
+  });
 });

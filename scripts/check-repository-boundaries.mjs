@@ -11,6 +11,11 @@ import {
   checkPortableCompositionBoundaries,
   checkPortableCompositionInventory
 } from "./check-portable-composition-boundaries.mjs";
+import {
+  collectPrivateCompositionCapacityViolations,
+  collectPrivateCompositionParityViolations,
+  readPrivateCompositionCapacitySources
+} from "./check-private-composition-parity-boundaries.mjs";
 import { checkLegacyAuthorityRemoval } from "./check-legacy-authority-removal.mjs";
 import {
   LEGACY_MIGRATION_ALLOWLIST,
@@ -126,6 +131,8 @@ for (const file of files) {
 violations.push(...checkAssetImportStorageCompositionInventory(sourceInventory));
 violations.push(...checkPrivateAssetMaintenanceBoundaries(sourceInventory));
 violations.push(...checkPortableCompositionInventory(sourceInventory));
+violations.push(...collectPrivateCompositionParityViolations(sourceInventory));
+violations.push(...collectPrivateCompositionCapacityViolations(readPrivateCompositionCapacitySources(process.cwd())));
 violations.push(...checkLegacyAuthorityRemoval(sourceInventory));
 
 for (const migrationFile of LEGACY_MIGRATION_ALLOWLIST) {

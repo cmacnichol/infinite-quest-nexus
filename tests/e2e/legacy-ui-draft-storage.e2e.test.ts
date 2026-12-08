@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
 
 const USER_ID = "4d7c311a-ecf2-4eeb-8c27-1aaaf13af931";
 const CAMPAIGN_ID = "53675828-1fb0-42ef-aaf1-33e5e4885586";
@@ -125,18 +126,19 @@ test("two pages compare and clear revisions in real IndexedDB transactions", asy
   };
   await mkdir(dirname(EVIDENCE_SCREENSHOT), { recursive: true });
   await writeFile(EVIDENCE_RESULTS, `${JSON.stringify(evidence, null, 2)}\n`);
-  await page.evaluate((proof) => {
-    const main = document.createElement("main");
-    const heading = document.createElement("h1");
-    heading.textContent = "T07 IndexedDB transaction proof";
-    const details = document.createElement("pre");
-    details.textContent = proof;
-    main.append(heading, details);
-    document.body.replaceChildren(main);
-  }, JSON.stringify(evidence, null, 2));
-  const screenshot = await page.screenshot({ fullPage: true });
-  await writeFile(EVIDENCE_SCREENSHOT, screenshot);
-  await testInfo.attach("T07 two-page IndexedDB transaction proof", { body: screenshot, contentType: "image/png" });
+  if (evidenceEnabled) {
+    await page.evaluate((proof) => {
+      const main = document.createElement("main");
+      const heading = document.createElement("h1");
+      heading.textContent = "T07 IndexedDB transaction proof";
+      const details = document.createElement("pre");
+      details.textContent = proof;
+      main.append(heading, details);
+      document.body.replaceChildren(main);
+    }, JSON.stringify(evidence, null, 2));
+    await captureEvidence(page, { path: EVIDENCE_SCREENSHOT, fullPage: true });
+    await testInfo.attach("T07 two-page IndexedDB transaction proof", { path: EVIDENCE_SCREENSHOT, contentType: "image/png" });
+  }
   await testInfo.attach("T07 IndexedDB transaction results", { body: Buffer.from(JSON.stringify(evidence, null, 2)), contentType: "application/json" });
   await otherPage.close();
 });

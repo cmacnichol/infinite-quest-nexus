@@ -2,12 +2,12 @@ import { CONTINUITY_REVIEW_PROMPT_CATALOG, PROMPT_TEMPLATE_CATALOG } from "../..
 import { prepareContinuityReview, estimateContinuityReviewPlanningTokens } from "../../services/runtime/src/story-continuity-review-adapter.js";
 import { storyTurnOutputSchema } from "../../packages/contracts/src/story-prompt.js";
 import { describe, expect, it } from "vitest";
-import { planGenerationPromptContext } from "../../services/runtime/src/generation-context-planner.js";
+import { planGenerationPromptContext, storyDirection } from "../../services/runtime/src/generation-context-planner.js";
 import { storyMemoryPolicySchema, defaultStoryMemoryPolicy } from "../../packages/contracts/src/story-memory-policy.js";
-import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
+import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { estimateStoryTokens, estimatedInputSafetyAllowanceTokens, serializeProviderRequest } from "../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
-import { sha256 } from "../../packages/domain/src/index.js";
+import { sha256, stableStringify } from "../../packages/domain/src/index.js";
 import { bindManifestToProducingRequest } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { castGenerationSnapshotFingerprint } from "../../packages/contracts/src/campaign-cast-context.js";
 import { sentCanonicalFactIds } from "../../services/runtime/src/generation-executor-adapter.js";
@@ -92,6 +92,8 @@ describe("layered generation context planner", () => {
     ];
     context.authority.currentContinuity = { continuitySummary: "Continuity marker", scratchpad: "", canonicalFacts: [], openThreads: [], trackers: [] };
     context.authority.worldReferenceSource = { worldVersionId: "world-v1", worldContent: { entities: [], relationships: [] } };
+    context.authority.pointOfViewSituation = { version: "point-of-view-situation-v1", characterId: "44444444-4444-4444-8444-444444444444", name: "Mira", asOfTurn: 4,
+      fields: [{ field: "state.location", value: "Situation marker", source: "user_edit", turnNumber: 3 }] };
     context.candidates = [
       { id: "chronicle-1", turnId: "chronicle-turn-1", ordinal: 1, kind: "turn_fiction", content: "Older Chronicle marker", tokenEstimate: 5, rank: 1 },
       { id: "chronicle-2", turnId: "chronicle-turn-2", ordinal: 2, kind: "turn_fiction", content: "Newer Chronicle marker", tokenEstimate: 5, rank: 2 }
@@ -104,7 +106,7 @@ describe("layered generation context planner", () => {
     const sent = userContent.authoritative_context;
 
     expect(Object.keys(sent)).toEqual([
-      "authoritativeRules", "worldCanon", "selectedCharacterId", "selectedCharacterAuthority", "cast", "worldReferences",
+      "authoritativeRules", "worldCanon", "selectedCharacterId", "selectedCharacterAuthority", "pointOfViewSituation", "cast", "worldReferences",
       "currentContinuity", "protectedFacts", "protectedFactsOmitted", "storyLedger", "chronicle", "recentTurns", "currentScene"
     ]);
     expect(sent.storyLedger.entries.map((entry: { turnNumber: number }) => entry.turnNumber)).toEqual([1, 2]);
@@ -953,6 +955,8 @@ describe("layered generation context planner", () => {
     const excerptRequestIndex = retryIterationRequests.findIndex((request) => !request.body.includes(content)
       && request.body.includes("The sapphire is hidden."));
     expect(result.promptContext.chronicle[0]?.evidenceForm).toBe("excerpt");
+    // The point-of-view history names turns by number, so a shortened passage must still carry its own.
+    expect(JSON.parse(result.storyInput).authoritative_context.chronicle[0]).toMatchObject({ id: "middle", ordinal: 1 });
     expect(fullParentRequestIndex).toBeGreaterThanOrEqual(0);
     expect(excerptRequestIndex).toBeGreaterThan(fullParentRequestIndex);
     expect(retryIterationRequests.at(-1)?.body).toBe(result.contextPlan.serializedRequest);
@@ -1011,4 +1015,215 @@ describe("layered generation context planner", () => {
     expect(first.contextPlan.requestTokens + first.contextPlan.safetyAllowanceTokens).toBeLessThanOrEqual(limit - 100);
     expect(first.contextPlan.serializedRequest).toBe(serializeProviderRequest({ ...plannerProvider() as any, baseUrl: "" }, { systemPrompt: "System", input: first.storyInput }).body);
   }, 30_000);
+});
+
+describe("Storyteller trackers", () => {
+  const plan = (trackersInactive?: boolean) => {
+    const context: any = plannerContext({ name: "Mira", profile: null });
+    context.authority.currentContinuity.trackers = [{ id: "west-door", name: "west door", value: "closed", rules: "SENTINEL_TRACKER_WEST_DOOR" }];
+    context.authority.worldCanon = { title: "World", trackers: [{ name: "alarm", value: "quiet" }] };
+    return planGenerationPromptContext(context, plannerProvider(), "System", "Continue", [], { profile: "brief", minWords: 100, maxWords: 120 },
+      "scene", 32_000, 31_900, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"), undefined, undefined, undefined, undefined, trackersInactive);
+  };
+  it("the planner drops trackers when trackersInactive", () => {
+    expect(plan().promptContext.currentContinuity.trackers).toEqual([{ id: "west-door", name: "west door", value: "closed", rules: "SENTINEL_TRACKER_WEST_DOOR" }]);
+    expect(plan(false).storyInput).toContain("SENTINEL_TRACKER_WEST_DOOR");
+    const inactive = plan(true);
+    expect(inactive.promptContext.currentContinuity).not.toHaveProperty("trackers");
+    expect(JSON.stringify(inactive.promptContext)).not.toContain("trackers");
+    expect(inactive.storyInput).not.toContain("SENTINEL_TRACKER_WEST_DOOR");
+    expect(inactive.contextPlan.serializedRequest).not.toContain("SENTINEL_TRACKER_WEST_DOOR");
+  });
+});
+
+describe("Point-of-View situation block", () => {
+  const precedence = "pointOfViewSituation is the point-of-view character's recorded situation as of turn asOfTurn. Narration after that turn, and the latest narration above all, takes precedence over it.";
+  const heroId = "44444444-4444-4444-8444-444444444444";
+  const castId = "33333333-3333-4333-8333-333333333333";
+  const situation = (characterId = heroId) => ({ version: "point-of-view-situation-v1", characterId, name: "Mira", asOfTurn: 4,
+    fields: (["state.location", "state.condition", "state.clothing", "story.goals", "state.status"] as const).map((field, index) => ({
+      field, value: `${field} marker ${"long situation detail ".repeat(25)}`.trim().slice(0, 600), source: index % 2 ? "observation" : "user_edit", turnNumber: index + 1
+    })) });
+  function castContext() {
+    const context: any = recentContext();
+    const snapshot = { version: "cast-context-v1", scope: { ownerUserId: castId, campaignId: castId }, worldVersionId: castId,
+      revision: 1, boundary: { turnNumber: 4, timelineRevision: 0 }, coverageStartTurn: null, trackedThroughTurn: null, discoveryStatus: "pending",
+      characters: [{ id: castId, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: {}, pinned: true, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0 }],
+      details: [{ characterId: castId, observations: [], overrides: [{ field: "appearance.description", value: "green eyes",
+        evidence: { kind: "user", editId: castId, effectiveTurnNumber: 0 } }] }] };
+    context.authority.castSnapshot = snapshot;
+    Object.assign(context.baseIdentity, { version: "generation-base-v4", castRevision: 1, castTimelineRevision: 0,
+      castFingerprint: castGenerationSnapshotFingerprint(snapshot), castCoverageStartTurn: null, castTrackedThroughTurn: null });
+    return context;
+  }
+  const sentContext = (storyInput: string) => JSON.parse(storyInput).authoritative_context as Record<string, unknown>;
+
+  it("sends pointOfViewSituation as a protected block that does not reduce the cast allocation", () => {
+    const without = run(castContext(), 8_000);
+    const context = castContext();
+    context.authority.pointOfViewSituation = situation();
+    const marked = run(context, 8_000);
+    expect(without.layerDiagnostics.cast!.allocatedTokens).toBeGreaterThan(0);
+    expect(without.layerDiagnostics.cast!.allocatedTokens).toBeLessThan(3000);
+    expect(marked.layerDiagnostics.cast!.allocatedTokens).toBe(without.layerDiagnostics.cast!.allocatedTokens);
+    expect(marked.contextPlan.selected).toContainEqual(expect.objectContaining({ id: "point-of-view-situation", protected: true }));
+    const sent = sentContext(marked.storyInput);
+    expect(sent.pointOfViewSituation).toEqual(situation());
+    expect(JSON.stringify(sent.cast)).toContain("green eyes");
+    expect(JSON.parse(marked.storyInput).instructions).toContain(precedence);
+    expect(Object.keys(sent).indexOf("pointOfViewSituation")).toBe(Object.keys(sent).indexOf("selectedCharacterId") + 1);
+    expect(marked.layerDiagnostics.components.pointOfViewSituation).toBeGreaterThan(0);
+  });
+
+  it("gives the continuity reviewer a protected manifest entry for the sent block", () => {
+    const context = castContext();
+    context.authority.pointOfViewSituation = situation();
+    const planned = run(context, 8_000);
+    const entry = planned.sourceManifest!.entries.find((item) => item.sourcePath === "/pointOfViewSituation");
+    expect(entry).toMatchObject({ source: { kind: "cast", id: heroId, revision: sha256(stableStringify(situation())), turnNumber: 4 },
+      semanticRole: "current_continuity", selectionGroup: "protected", form: "complete" });
+    expect(planned.sourceManifest!.requiredReviewEvidenceIds).toContain(entry!.id);
+    // An unmarked job's manifest has no such entry.
+    expect(run(castContext(), 8_000).sourceManifest!.entries.some((item) => item.sourcePath === "/pointOfViewSituation")).toBe(false);
+  });
+
+  it("omits goals from the sent selectedCharacterAuthority only when the block carries story.goals", () => {
+    const authorityWithGoals = () => ({ name: "Mira", profile: { identity: { aliases: [] }, story: { goals: "STALE_AUTHORED_GOALS", motivation: "kin" } } });
+    const plan = (withBlock: boolean, fields?: string[]) => {
+      const context = castContext();
+      context.authority.characterAuthority = authorityWithGoals();
+      if (withBlock) {
+        const block = situation();
+        context.authority.pointOfViewSituation = fields ? { ...block, fields: block.fields.filter((item) => fields.includes(item.field)) } : block;
+      }
+      return planGenerationPromptContext(context, plannerProvider(), "System", "Continue", [], { profile: "brief", minWords: 100, maxWords: 120 },
+        "scene", 100_000, 99_900, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"));
+    };
+    const sentAuthority = (planned: ReturnType<typeof plan>) => sentContext(planned.storyInput).selectedCharacterAuthority as any;
+    const carried = plan(true);
+    expect(sentAuthority(carried).profile.story).toEqual({ motivation: "kin" });
+    expect(carried.storyInput).not.toContain("STALE_AUTHORED_GOALS");
+    // The block without story.goals, and an unmarked job, keep the authored goals.
+    expect(sentAuthority(plan(true, ["state.location"])).profile.story.goals).toBe("STALE_AUTHORED_GOALS");
+    expect(sentAuthority(plan(false)).profile.story.goals).toBe("STALE_AUTHORED_GOALS");
+  });
+
+  it("omits the key when authority has no block", () => {
+    const planned = run(castContext(), 8_000);
+    expect(planned.contextPlan.selected.some((block) => block.id === "point-of-view-situation")).toBe(false);
+    expect(planned.promptContext).not.toHaveProperty("pointOfViewSituation");
+    expect(planned.storyInput).not.toContain("pointOfViewSituation");
+    expect(planned.contextPlan.serializedRequest).not.toContain("pointOfViewSituation");
+  });
+
+  it("selects the cast by the Point-of-View id", () => {
+    const context = castContext();
+    context.authority.pointOfViewSituation = situation(castId);
+    const planned = run(context, 8_000);
+    expect(planned.storyInput).not.toContain("green eyes");
+    expect(planned.castExplanation?.selected.map((item: { characterId: string }) => item.characterId) ?? []).not.toContain(castId);
+  });
+
+  it("Story Memory off: sends pointOfViewSituation and no cast key", () => {
+    const context: any = castContext();
+    // A non-enrolled job has neither a V4 base identity nor a frozen policy, so cast context is never sent.
+    context.baseIdentity = plannerContext(null, "legacy").baseIdentity;
+    context.authority.pointOfViewSituation = situation();
+    const planned = planGenerationPromptContext(context, plannerProvider(), "System", "Continue", [], { profile: "brief", minWords: 100, maxWords: 120 },
+      "action", 8_000, 7_900);
+    const sent = sentContext(planned.storyInput);
+    expect(sent.pointOfViewSituation).toEqual(situation());
+    expect(sent).not.toHaveProperty("cast");
+    expect(planned.storyInput).not.toContain("green eyes");
+    expect(JSON.parse(planned.storyInput).instructions).toContain(precedence);
+    expect(planned.layerDiagnostics).not.toHaveProperty("cast");
+  });
+
+  it("v5 history key order places pointOfViewSituation after selectedCharacterAuthority", () => {
+    const context = castContext();
+    context.authority.characterAuthority = { name: "Mira", profile: { identity: { aliases: [] } } };
+    context.authority.pointOfViewSituation = situation();
+    const planned = planGenerationPromptContext(context, plannerProvider(), "System", "Continue", [], { profile: "brief", minWords: 100, maxWords: 120 },
+      "scene", 100_000, 99_900, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"), undefined, undefined, undefined, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION);
+    const keys = Object.keys(sentContext(planned.storyInput));
+    expect(keys.slice(0, 6)).toEqual(["authoritativeRules", "worldCanon", "selectedCharacterId", "selectedCharacterAuthority", "pointOfViewSituation", "cast"]);
+  });
+});
+
+describe("a chosen Point-of-View Character", () => {
+  const mara = "44444444-4444-4444-8444-444444444444", alden = "33333333-3333-4333-8333-333333333333";
+  const history = (latestTurnCharacter: string) => ({ version: "point-of-view-history-v1", latestTurnCharacter,
+    runs: [{ name: "Alden", fromTurn: 1, toTurn: 3 }, ...(latestTurnCharacter === "Mara" ? [{ name: "Mara", fromTurn: 4, toTurn: 4 }] : [{ name: "Alden", fromTurn: 4, toTurn: 4 }])], earlier: null });
+  const situation = (characterId: string, name: string) => ({ version: "point-of-view-situation-v1", characterId, name, asOfTurn: 4,
+    fields: [{ field: "state.location", value: `${name} waits at the harbor`, source: "observation", turnNumber: 2 }] });
+  /** Mara is chosen. `latest` led turn 4. */
+  function chosen(latest: "Alden" | "Mara", as: "Alden" | "Mara" = "Mara") {
+    const context: any = recentContext(), characterId = as === "Mara" ? mara : alden;
+    const person = (id: string, name: string, origin: unknown) => ({ id, name, aliases: [], origin, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0 });
+    const snapshot = { version: "cast-context-v2", scope: { ownerUserId: alden, campaignId: alden }, worldVersionId: alden,
+      revision: 1, boundary: { turnNumber: 4, timelineRevision: 0 }, coverageStartTurn: null, trackedThroughTurn: null, discoveryStatus: "off",
+      characters: [person(alden, "Alden", { kind: "protagonist", selectedCharacterId: null }), person(mara, "Mara", { kind: "manual" })],
+      details: [alden, mara].map((characterId) => ({ characterId, observations: [], overrides: [] })),
+      fiction: [{ characterId: alden, fields: [{ field: "story.role", value: "ALDEN_COURIER", source: "authored", evidenceId: "starting-profile:1:story.role" }] },
+        { characterId: mara, fields: [{ field: "story.role", value: "MARA_KEEPER", source: "authored", evidenceId: "seed:story.role" }] }] };
+    Object.assign(context.authority, { castSnapshot: snapshot, selectedCharacterId: characterId, pointOfViewSituation: situation(characterId, as), pointOfViewHistory: history(latest),
+      characterAuthority: { name: as, profile: { identity: { aliases: [] }, story: { role: as === "Mara" ? "MARA_KEEPER" : "ALDEN_COURIER" } } },
+      recentLeaderIds: [latest === "Mara" ? mara : alden, alden, alden], ...(latest === as ? {} : { pointOfViewSwitch: { name: as } }) });
+    Object.assign(context.baseIdentity, { version: "generation-base-v5", castRevision: 1, castTimelineRevision: 0, castFingerprint: castGenerationSnapshotFingerprint(snapshot),
+      castCoverageStartTurn: null, castTrackedThroughTurn: null, pointOfViewCharacterId: characterId, pointOfViewProfileFingerprint: "c".repeat(64) });
+    return context;
+  }
+  const plan = (context: any, budget = 32_000) => planGenerationPromptContext(context, plannerProvider(), "System", "Open the door.", [], { profile: "brief", minWords: 100, maxWords: 120 },
+    "scene", budget, budget - 100, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"), undefined, undefined, undefined, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, true);
+  const sent = (planned: ReturnType<typeof plan>) => JSON.parse(planned.storyInput).authoritative_context as any;
+
+  it("puts the chosen character in protected authority and the previous leader among the others", () => {
+    const planned = plan(chosen("Alden")), context = sent(planned);
+    expect(context.selectedCharacterId).toBe(mara);
+    expect(context.selectedCharacterAuthority).toMatchObject({ name: "Mara", profile: { story: { role: "MARA_KEEPER" } } });
+    expect(planned.storyInput.split("MARA_KEEPER")).toHaveLength(2);
+    expect(JSON.stringify(context.cast)).toContain("ALDEN_COURIER");
+    expect(planned.castExplanation!.selected.map((item: { characterId: string }) => item.characterId)).toEqual([alden]);
+    expect(planned.storyInput).not.toContain("recentLeaderIds");
+    expect(planned.storyInput).not.toContain("pointOfViewSwitch");
+  });
+
+  it("adds the switch line only when the character changed, and never to the stored action", () => {
+    const line = "Point of view changes to Mara.\nOpen the door.";
+    const switched = plan(chosen("Alden"));
+    expect(JSON.stringify(JSON.parse(switched.storyInput))).toContain(JSON.stringify(line).slice(1, -1));
+    expect(plan(chosen("Mara")).storyInput).not.toContain("Point of view changes to");
+    expect(plan(chosen("Mara", "Alden")).storyInput).toContain("Point of view changes to Alden.");
+    const context = chosen("Alden");
+    expect(storyDirection(context.authority, "Open the door.")).toBe(line);
+    delete context.authority.pointOfViewSwitch;
+    expect(storyDirection(context.authority, "Open the door.")).toBe("Open the door.");
+  });
+
+  it("sends the history directly after the situation block, and names who the latest scene addresses", () => {
+    for (const [latest, as] of [["Alden", "Mara"], ["Mara", "Mara"], ["Mara", "Alden"]] as const) {
+      const context = sent(plan(chosen(latest, as))), keys = Object.keys(context);
+      expect(keys.indexOf("pointOfViewHistory")).toBe(keys.indexOf("pointOfViewSituation") + 1);
+      expect(context.pointOfViewHistory).toEqual(history(latest));
+      expect(context.pointOfViewSituation).toMatchObject({ name: as, fields: [{ turnNumber: 2 }] });
+    }
+  });
+
+  it("keeps the situation and history when nothing is left for the cast", () => {
+    const context = chosen("Alden");
+    context.authority.currentContinuity.continuitySummary = "History ".repeat(400);
+    let smallest: ReturnType<typeof plan> | undefined;
+    for (let budget = 8_000; budget > 500; budget -= 100) { try { smallest = plan(context, budget); } catch { break; } }
+    expect(sent(smallest!)).not.toHaveProperty("cast");
+    expect(sent(smallest!).pointOfViewSituation.name).toBe("Mara");
+    expect(sent(smallest!).pointOfViewHistory).toEqual(history("Alden"));
+  });
+
+  it("gives the reviewer the authority, the history and the direction that were sent", () => {
+    const entries = plan(chosen("Alden")).sourceManifest!.entries, at = (path: string) => entries.find((entry) => entry.sourcePath === path);
+    expect(at("/selectedCharacterAuthority")).toMatchObject({ source: { id: mara, revision: "c".repeat(64) }, selectionGroup: "protected" });
+    expect(at("/pointOfViewHistory")).toMatchObject({ source: { kind: "cast", id: "point-of-view-history", revision: sha256(stableStringify(history("Alden"))), turnNumber: 4 },
+      semanticRole: "current_continuity", selectionGroup: "protected", form: "complete" });
+    expect(entries.some((entry) => JSON.stringify(entry).includes("Point of view changes to Mara."))).toBe(true);
+  });
 });

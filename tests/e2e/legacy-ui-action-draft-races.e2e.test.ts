@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { campaignSyncStatusSchema, generationJobSnapshotSchema, generationResultSchema } from "../../packages/contracts/src/index.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const campaignId = "11111111-1111-4111-8111-111111111111";
@@ -469,7 +470,7 @@ test("take_action_during_draft_commit_coalesces_and_preserves_newer_text", async
 
   await expect.poll(async () => (await readDraft(page))?.text).toBe(newerDraft);
   await expect(page.locator("#freeAction")).toHaveValue(newerDraft);
-  await page.screenshot({ path: testInfo.outputPath("take-action-draft-race.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("take-action-draft-race.png"), fullPage: true });
 });
 
 test("discarding_stale_base_does_not_erase_edit_made_before_removal_resolves", async ({ page }, testInfo) => {
@@ -516,7 +517,7 @@ test("discarding_stale_base_does_not_erase_edit_made_before_removal_resolves", a
   await expect(page.locator("#freeAction")).toHaveValue(newerDraft);
   await expect(page.locator("#autosaveStatus")).toHaveText("Draft saved");
   expect(harness.writes).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath("discard-draft-race-after-reload.png"), fullPage: true });
+  await captureEvidence(page, { path: testInfo.outputPath("discard-draft-race-after-reload.png"), fullPage: true });
 });
 
 test("cancelling_generation_and_reloading_clears_retired_progress", async ({ page }, testInfo) => {
@@ -533,7 +534,7 @@ test("cancelling_generation_and_reloading_clears_retired_progress", async ({ pag
     await expect(page.locator("#busyPill")).toHaveText("Ready");
     await expect(page.locator("#storySyncStatus")).toHaveText("Story synced");
     await expect(page.locator("#generationProgress")).toBeHidden();
-    await page.screenshot({ path: testInfo.outputPath("cancelled-generation-reload-ready.png"), fullPage: true });
+    await captureEvidence(page, { path: testInfo.outputPath("cancelled-generation-reload-ready.png"), fullPage: true });
   } finally {
     harness.releaseCompletion();
   }

@@ -78,15 +78,33 @@ function listModels(composition: ReturnType<typeof createApiProviderApplicationC
 
 describe("provider application composition capability cache transactions", () => {
   it.each([
-    { discovery: false, autoMatch: false }, { discovery: false, autoMatch: true },
-    { discovery: true, autoMatch: false }, { discovery: true, autoMatch: true }
-  ])("keeps discovery admission and optional lexical matching distinct: $discovery/$autoMatch", ({ discovery, autoMatch }) => {
+    { editing: true, discovery: false, autoMatch: false }, { editing: true, discovery: false, autoMatch: true },
+    { editing: true, discovery: true, autoMatch: false }, { editing: true, discovery: true, autoMatch: true },
+    { editing: false, discovery: false, autoMatch: false }
+  ])("keeps discovery admission distinct and offers mentions with editing: $editing/$discovery/$autoMatch", ({ editing, discovery, autoMatch }) => {
     const { pool } = controlledPool();
     for (const create of [createApiProviderApplicationComposition, createWorkerProviderApplicationComposition]) {
-      const graph = create(pool as never, { credentialSecret: "test-secret", transport: { fetch: vi.fn(), validateSdkEndpoint: vi.fn(), close: vi.fn() }, castDiscoveryEnabled: discovery, castAutoMatchEnabled: autoMatch });
-      expect(graph.generation.castLexicalMentionsEnabled).toBe(discovery && autoMatch);
+      const graph = create(pool as never, { credentialSecret: "test-secret", transport: { fetch: vi.fn(), validateSdkEndpoint: vi.fn(), close: vi.fn() },
+        castEditingEnabled: editing, castDiscoveryEnabled: discovery, castAutoMatchEnabled: autoMatch });
+      // Mentions are offered whenever editing is on; each campaign's Character tracking level decides at commit.
+      expect(graph.generation.castLexicalMentionsEnabled).toBe(editing);
+      expect(graph.generation.characterTracking).toEqual({ castEditingEnabled: editing, castDiscoveryEnabled: discovery,
+        castAutoMatchEnabled: autoMatch, castContextEnabled: false });
       expect(typeof graph.generation.prepareCastDiscoveryExecution).toBe(discovery ? "function" : "undefined");
       expect(pool.query).not.toHaveBeenCalled();
+    }
+  });
+  it("refuses a discovery admission when the campaign's matching setting cannot be read", async () => {
+    const campaignId = "00000000-0000-4000-8000-000000000003";
+    for (const create of [createApiProviderApplicationComposition, createWorkerProviderApplicationComposition]) {
+      const query = vi.fn(async (_sql: string, _values?: unknown[]) => ({ rows: [], rowCount: 0 }));
+      const fetch = vi.fn();
+      const graph = create({ query } as never, { credentialSecret: "test-secret", castDiscoveryEnabled: true, castAutoMatchEnabled: true,
+        transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() } });
+      await expect(graph.generation.prepareCastDiscoveryExecution!({ ownerUserId, campaignId, execution: {} as never }))
+        .rejects.toMatchObject({ code: "cast_not_found" });
+      expect(query.mock.calls.map(([, values]) => values)).toEqual([[campaignId, ownerUserId]]);
+      expect(fetch).not.toHaveBeenCalled();
     }
   });
   it.each([true, false])("uses current cast context setting %s in prompt previews despite older jobs", async (castContextEnabled) => {

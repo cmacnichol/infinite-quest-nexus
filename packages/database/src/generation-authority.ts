@@ -2,7 +2,10 @@ import { sha256, stableStringify } from "../../domain/src/index.js";
 import { sanitizeChronicleFictionString } from "../../domain/src/chronicle-memory-helpers.js";
 import { campaignCharacterProfileSchema } from "../../contracts/src/world-library.js";
 import { effectiveCampaignCharacter } from "../../domain/src/world-characters.js";
+import { characterFictionAuthority } from "../../domain/src/character-fiction-authority.js";
+import { castCharacterAuthority, pointOfViewProfileFingerprint } from "../../domain/src/point-of-view-authority.js";
 import type { DatabaseClient } from "./pool.js";
+import { readStartingProfile } from "./starting-profile-repository.js";
 import { captureCastGenerationSnapshotWithClient } from "./campaign-cast-repository.js";
 import type { StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import type { CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
@@ -10,13 +13,15 @@ import type { CastGenerationSnapshot } from "../../contracts/src/campaign-cast-c
 import type {
   GenerationBaseIdentityV3,
   GenerationBaseIdentityV4,
+  GenerationBaseIdentityV5,
+  GenerationCharacterAuthority,
   LegacyGenerationBaseIdentity
 } from "../../application/src/memory/generation-context.js";
 import type { GenerationRecentTurn } from "../../application/src/memory/generation-context.js";
 import { ledgerDirectionExcerpt, type StoryLedger } from "../../domain/src/story-history-projection.js";
 import { loadVerifiedProtectedFacts } from "./campaign-continuity-repository.js";
 import type { ProtectedFact, ProtectedFactSourceCoverage } from "../../application/src/memory/story-history-facts.js";
-export type GenerationBaseIdentity = LegacyGenerationBaseIdentity | GenerationBaseIdentityV3 | GenerationBaseIdentityV4;
+export type GenerationBaseIdentity = LegacyGenerationBaseIdentity | GenerationBaseIdentityV3 | GenerationBaseIdentityV4 | GenerationBaseIdentityV5;
 
 export type ResolvedGenerationAuthority = Readonly<{
   ownerUserId: string;
@@ -29,6 +34,8 @@ export type ResolvedGenerationAuthority = Readonly<{
   protectedFactsOmitted?: number;
   protectedFactsCoverage?: ProtectedFactSourceCoverage;
   castSnapshot?: CastGenerationSnapshot;
+  /** V5 only: the chosen character's complete authority at the base turn. */
+  pointOfViewAuthority?: GenerationCharacterAuthority;
 }>;
 
 type ResolveRequest = Readonly<{
@@ -37,7 +44,9 @@ type ResolveRequest = Readonly<{
   operationKind: "append" | "replace_latest";
   expectedTurnNumber: number;
   /** Policy attempts bind effective character authority; historical jobs retain their stored legacy shape. */
-  baseIdentityVersion?: "legacy" | "generation-base-v3" | "generation-base-v4";
+  baseIdentityVersion?: "legacy" | "generation-base-v3" | "generation-base-v4" | "generation-base-v5";
+  /** Required for V5: the Cast id of the chosen Point-of-View Character. */
+  pointOfViewCharacterId?: string;
   castContextVersion?: "cast-context-v1" | "cast-context-v2";
   castDiscoveryEnabled?: boolean;
   contextProtocol?: StoryMemoryPolicySnapshot["contextProtocol"];
@@ -108,13 +117,10 @@ export async function resolveGenerationAuthoritySnapshot(
     world_version_id: string;
     revision: number;
     selected_character_id: string | null;
-    character_profile: unknown;
-    character_profile_revision: number;
     character_snapshot: unknown;
   }>(
     `SELECT campaign.active_turn_number, campaign.world_version_id, state.revision,
-            campaign.selected_character_id, campaign.character_profile,
-            campaign.character_profile_revision, campaign.character_snapshot
+            campaign.selected_character_id, campaign.character_snapshot
        FROM campaigns campaign
        JOIN campaign_state state ON state.campaign_id = campaign.id AND state.owner_user_id = campaign.owner_user_id
       WHERE campaign.id = $1 AND campaign.owner_user_id = $2
@@ -123,6 +129,7 @@ export async function resolveGenerationAuthoritySnapshot(
   );
   const campaign = campaignResult.rows[0];
   if (!campaign) throw new Error("Generation authority campaign was not found.");
+  const starting = await readStartingProfile(client, request);
   const baseTurnNumber = request.operationKind === "append"
     ? campaign.active_turn_number
     : request.expectedTurnNumber - 1;
@@ -150,7 +157,8 @@ export async function resolveGenerationAuthoritySnapshot(
       [request.campaignId, request.ownerUserId, baseTurnNumber]
     );
   const baseTurn = baseTurnResult.rows[0] ?? null;
-  const modern = request.baseIdentityVersion === "generation-base-v3" || request.baseIdentityVersion === "generation-base-v4";
+  const modern = request.baseIdentityVersion === "generation-base-v3" || request.baseIdentityVersion === "generation-base-v4"
+    || request.baseIdentityVersion === "generation-base-v5";
   const recentWindowTurns = request.recentWindowTurns ?? 2;
   const queriedRecentRows: readonly RecentWindowRow[] | undefined = request.captureRecentWindow && modern
     ? (await client.query<RecentWindowRow>(
@@ -251,25 +259,42 @@ export async function resolveGenerationAuthoritySnapshot(
         ...(request.recentWindowTurns === undefined ? {} : { recentWindowTurns: request.recentWindowTurns }) } : {}),
       ...characterAuthorityIdentity(
         campaign.selected_character_id,
-        campaign.character_profile,
+        starting.stored,
         campaign.character_snapshot,
-        campaign.character_profile_revision
+        starting.revision
       )
     }
     : legacyIdentity;
-  const cast = request.baseIdentityVersion === "generation-base-v4" ? await captureCastGenerationSnapshotWithClient(client,
-    { ownerUserId: request.ownerUserId, campaignId: request.campaignId }, { discoveryEnabled: request.castDiscoveryEnabled ?? true, turnNumber: baseTurnNumber, version: request.castContextVersion ?? "cast-context-v1", ...(request.contextProtocol ? { contextProtocol: request.contextProtocol } : {}) }) : undefined;
-  const baseIdentity: GenerationBaseIdentity = cast ? {
-    ...characterBase as GenerationBaseIdentityV3, version: "generation-base-v4",
+  const chosenCharacterId = request.baseIdentityVersion === "generation-base-v5" ? request.pointOfViewCharacterId : undefined;
+  if (request.baseIdentityVersion === "generation-base-v5" && chosenCharacterId === undefined) throw new Error("A point-of-view base requires its character.");
+  const cast = request.baseIdentityVersion === "generation-base-v4" || request.baseIdentityVersion === "generation-base-v5" ? await captureCastGenerationSnapshotWithClient(client,
+    { ownerUserId: request.ownerUserId, campaignId: request.campaignId }, { discoveryEnabled: request.castDiscoveryEnabled ?? true, turnNumber: baseTurnNumber, version: request.castContextVersion ?? "cast-context-v1", ...(request.contextProtocol ? { contextProtocol: request.contextProtocol } : {}), ...(chosenCharacterId === undefined ? {} : { pointOfViewCharacterId: chosenCharacterId }) }) : undefined;
+  const pointOfViewAuthority: GenerationCharacterAuthority | undefined = cast && chosenCharacterId !== undefined ? (() => {
+    const person = cast.pointOfViewCharacter;
+    if (!person) throw Object.assign(new Error("The point-of-view character is not in the cast at the base turn."), {
+      code: "authoritative_context_invalid", field: "character_profile"
+    });
+    // The Starting Character keeps the campaign profile as its only authority, also after a switch back.
+    return person.origin.kind === "protagonist"
+      ? characterFictionAuthority(starting.stored, campaign.character_snapshot)
+      : castCharacterAuthority(person);
+  })() : undefined;
+  const castBase = cast ? {
+    ...characterBase as GenerationBaseIdentityV3,
     castRevision: cast.snapshot.revision, castTimelineRevision: cast.snapshot.boundary.timelineRevision,
     castFingerprint: cast.fingerprint, castCoverageStartTurn: cast.snapshot.coverageStartTurn, castTrackedThroughTurn: cast.snapshot.trackedThroughTurn
-  } : characterBase;
+  } : undefined;
+  const baseIdentity: GenerationBaseIdentity = !castBase ? characterBase
+    : pointOfViewAuthority && chosenCharacterId !== undefined
+      ? { ...castBase, version: "generation-base-v5", pointOfViewCharacterId: chosenCharacterId, pointOfViewProfileFingerprint: pointOfViewProfileFingerprint(pointOfViewAuthority) }
+      : { ...castBase, version: "generation-base-v4" };
   return {
     ownerUserId: request.ownerUserId,
     campaignId: request.campaignId,
     worldVersionId: campaign.world_version_id,
     baseIdentity,
     ...(cast ? { castSnapshot: cast.snapshot } : {}),
+    ...(pointOfViewAuthority ? { pointOfViewAuthority } : {}),
     ...(recentTurns ? { recentTurns } : {}),
     ...(storyLedger ? { storyLedger } : {}),
     ...(protectedFactSource ? { protectedFacts: protectedFactSource.facts, protectedFactsOmitted: protectedFactSource.omittedCount,

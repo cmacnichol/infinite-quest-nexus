@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import type { LegacyUiRequestRecord } from "./helpers/legacy-ui-fixtures.types.js";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const evidenceDirectory = join(process.cwd(), ".superpowers", "sdd", "legacy-ui-2026-10-03", "evidence", "T22");
@@ -147,7 +148,7 @@ test("narrow_empty_states_keep_messages_and_keyboard_clear_inside_the_collection
   await expect(page.locator("#managementWorldResults")).toHaveText("Showing 0 of 39 worlds");
   const worldMessage = await collectionElementVisibility(page, "#worldManagementCarousel", ".collection-empty");
   const worldClear = await collectionElementVisibility(page, "#worldManagementCarousel", ".collection-clear");
-  await page.screenshot({ path: join(evidenceDirectory, "narrow-empty-worlds-fixed.png"), fullPage: false });
+  await captureEvidence(page, { path: join(evidenceDirectory, "narrow-empty-worlds-fixed.png"), fullPage: false });
 
   await page.goto(`${origin}/nexus/index.html#campaigns`);
   await expect(page.locator("#managementInteractiveRoot")).not.toHaveAttribute("inert", "");
@@ -156,7 +157,7 @@ test("narrow_empty_states_keep_messages_and_keyboard_clear_inside_the_collection
   await expect(page.locator("#managementCampaignResults")).toHaveText("Showing 0 of 59 campaigns");
   const campaignMessage = await collectionElementVisibility(page, "#campaignList", ".collection-empty");
   const campaignClear = await collectionElementVisibility(page, "#campaignList", ".collection-clear");
-  await page.screenshot({ path: join(evidenceDirectory, "narrow-empty-campaigns-fixed.png"), fullPage: false });
+  await captureEvidence(page, { path: join(evidenceDirectory, "narrow-empty-campaigns-fixed.png"), fullPage: false });
   await writeFile(join(evidenceDirectory, "narrow-empty-collections-measurements.json"), JSON.stringify({ viewport: 390, world: { message: worldMessage, clear: worldClear }, campaign: { message: campaignMessage, clear: campaignClear } }, null, 2), "utf8");
   expect(worldMessage).toMatchObject({ scrollLeft: 0, withinCollectionClip: true, withinViewport: true });
   expect(worldClear).toMatchObject({ scrollLeft: 0, withinCollectionClip: true, withinViewport: true });
@@ -254,20 +255,20 @@ test("world_summaries_need_no_detail_requests_for_collection_search", async ({ p
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(1280);
     expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(800);
   }
-  await page.screenshot({ path: join(evidenceDirectory, "dashboard-collections-desktop.png"), fullPage: false });
+  await captureEvidence(page, { path: join(evidenceDirectory, "dashboard-collections-desktop.png"), fullPage: false });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => window.scrollTo(0, 0));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: join(evidenceDirectory, "dashboard-collections-narrow.png"), fullPage: false });
+  await captureEvidence(page, { path: join(evidenceDirectory, "dashboard-collections-narrow.png"), fullPage: false });
 
   await page.goto(`${origin}/nexus/index.html#campaigns`);
   await expect(page.locator("#managementInteractiveRoot")).not.toHaveAttribute("inert", "");
   await expect(page.locator("#managementCampaignResults")).toHaveText("Showing 58 of 59 campaigns");
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: join(evidenceDirectory, "campaign-collections-desktop.png"), fullPage: false });
+  await captureEvidence(page, { path: join(evidenceDirectory, "campaign-collections-desktop.png"), fullPage: false });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => window.scrollTo(0, 0));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: join(evidenceDirectory, "campaign-collections-narrow.png"), fullPage: false });
+  await captureEvidence(page, { path: join(evidenceDirectory, "campaign-collections-narrow.png"), fullPage: false });
 });

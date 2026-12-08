@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
 const screenshotDirectory = resolve("test-results/sdd-evidence/legacy-ui-2026-10-03/evidence/screenshots");
@@ -83,7 +84,7 @@ test("native Escape, Cancel, and backdrop use one dismissal policy with nested f
   await page.keyboard.press("Escape");
   await expect(page.locator("#confirmDismissal")).toBeVisible();
   await expect(page.locator("#save")).toBeVisible();
-  await page.screenshot({ path: resolve(screenshotDirectory, "t02-nested-dismissal-desktop.png") });
+  await captureEvidence(page, { path: resolve(screenshotDirectory, "t02-nested-dismissal-desktop.png") });
   await page.keyboard.press("Escape");
   await expect(page.locator("#confirmDismissal")).toBeHidden();
   await expect(page.locator("#editor")).toBeVisible();
