@@ -40,7 +40,8 @@ export type PhysicalAttemptRecord = Readonly<{
   emittedOutput: boolean;
 }>;
 
-export type PhysicalAttemptUsage = Readonly<{ inputTokens?: number; outputTokens?: number; totalTokens?: number }> | null;
+/** `cachedInputTokens` is the part of `inputTokens` that the provider took from its prompt cache. Absent means not reported. */
+export type PhysicalAttemptUsage = Readonly<{ inputTokens?: number; outputTokens?: number; totalTokens?: number; cachedInputTokens?: number }> | null;
 export type PhysicalAttemptAccountingScope =
   | Readonly<{ kind: "logical"; reservation: LogicalReservation }>
   | Readonly<{ kind: "job"; ownerUserId: string; logicalKind: LogicalReservation["kind"]; scopeId: string }>;
@@ -55,7 +56,7 @@ export type PhysicalAttemptAccountingSummary = Readonly<{
 function observedUsage(value: unknown): PhysicalAttemptUsage {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const source = value as Record<string, unknown>;
-  const usage = Object.fromEntries((["inputTokens", "outputTokens", "totalTokens"] as const).flatMap((key) => {
+  const usage = Object.fromEntries((["inputTokens", "outputTokens", "totalTokens", "cachedInputTokens"] as const).flatMap((key) => {
     const tokens = source[key];
     return Number.isSafeInteger(tokens) && Number(tokens) >= 0 ? [[key, tokens]] : [];
   }));

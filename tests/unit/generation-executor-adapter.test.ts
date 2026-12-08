@@ -817,6 +817,58 @@ describe("generation executor adapter", () => {
     errors.mockRestore();
   });
 
+  describe.each(["contract", "legacy"] as const)("provider completion log of a %s call", (path) => {
+    async function completedLog(usage: Record<string, number>, stream?: { deltas: readonly { delta: string; afterMs: number }[]; onChunk: (delta: string, accumulated: string) => void }) {
+      const info = vi.spyOn(logger, "info").mockImplementation(() => undefined);
+      try {
+        const { job, provider, dependencies } = contractDispatchFixture();
+        if (path === "legacy") delete (job.orchestration_private as { frozenResponseContracts?: unknown }).frozenResponseContracts;
+        else if (stream) (job.orchestration_private as any).frozenResponseContracts.contracts = {
+          "story:stream": { version: 1, mode: "json_object", operation: "story", streaming: true, forbidFormatFallback: true }
+        };
+        provider.execute = vi.fn(async (request: any) => {
+          let accumulated = "";
+          for (const { delta, afterMs } of stream?.deltas ?? []) {
+            vi.advanceTimersByTime(afterMs);
+            await request.onChunk(delta, accumulated += delta);
+          }
+          vi.advanceTimersByTime(1_000);
+          return { content: "{}", responseId: "result", finishReason: "stop", outputLimited: false, modelInstanceId: "test",
+            usage, reportedCost: null, rawMetadata: {}, preparedRequest: serializeProviderRequest({ ...provider, baseUrl: "" }, request) };
+        });
+        const request = { systemPrompt: "rules", input: "action", ...(stream ? { onChunk: stream.onChunk } : {}) };
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try { await callCampaignTextProvider(dependencies, provider, job, "story_generation", request); } finally { vi.useRealTimers(); }
+        // The timer must not turn a plain call into a streamed one, or the reverse.
+        expect(JSON.parse((await provider.execute.mock.results[0]!.value).preparedRequest.body).stream ?? false).toBe(stream !== undefined);
+        const logs = info.mock.calls.map(([event]) => event as Record<string, unknown>).filter((event) => event.event === "turn_generation_provider_completed");
+        expect(logs).toHaveLength(1);
+        return logs[0]!;
+      } finally { info.mockRestore(); }
+    }
+
+    it("logs cachedInputTokens when reported, also zero", async () => {
+      const usage = { inputTokens: 100, outputTokens: 5, totalTokens: 105 };
+      expect(await completedLog({ ...usage, cachedInputTokens: 80 })).toMatchObject({ inputTokens: 100, cachedInputTokens: 80 });
+      expect(await completedLog({ ...usage, cachedInputTokens: 0 })).toMatchObject({ cachedInputTokens: 0 });
+      expect(await completedLog(usage)).not.toHaveProperty("cachedInputTokens");
+    });
+
+    it("logs firstOutputMs at the first delta with text, and still forwards every delta", async () => {
+      const onChunk = vi.fn();
+      const log = await completedLog({ inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        { deltas: [{ delta: "", afterMs: 200 }, { delta: "{", afterMs: 300 }, { delta: "}", afterMs: 400 }], onChunk });
+      expect(log).toMatchObject({ streaming: true, firstOutputMs: 500, durationMs: 1_900 });
+      expect(onChunk.mock.calls).toEqual([["", ""], ["{", "{"], ["}", "{}"]]);
+    });
+
+    it("omits firstOutputMs for a call that does not stream, and for a stream without text", async () => {
+      const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 };
+      expect(await completedLog(usage)).not.toHaveProperty("firstOutputMs");
+      expect(await completedLog(usage, { deltas: [], onChunk: () => undefined })).not.toHaveProperty("firstOutputMs");
+    });
+  });
+
   it("labels historical v1 post-response cost failure as accounting failure", async () => {
     const warnings = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     const job = completeGenerationExecutionPayload();

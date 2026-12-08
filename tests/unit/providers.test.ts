@@ -1102,6 +1102,44 @@ describe("text provider adapters", () => {
     });
   });
 
+  describe("cached prompt tokens", () => {
+    const openAiProfile: TextProviderProfile = { ...profile, providerType: "openai_compatible", baseUrl: "https://api.openai.com/v1" };
+    const request = { systemPrompt: "system", input: "input" };
+    const usage = (details?: unknown) => ({ prompt_tokens: 100, completion_tokens: 5, total_tokens: 105, ...(details === undefined ? {} : { prompt_tokens_details: details }) });
+    const call = (reported: unknown) => callTextProvider(openAiProfile, request, createTestProviderTransport(
+      (async () => Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }], usage: reported })) as typeof fetch));
+
+    it("reads cached prompt tokens from a JSON response", async () => {
+      const result = await call(usage({ cached_tokens: 80 }));
+      expect(result.usage).toEqual({ inputTokens: 100, outputTokens: 5, totalTokens: 105, cachedInputTokens: 80 });
+      expect(result.observedUsage).toEqual(result.usage);
+    });
+
+    it("reads cached prompt tokens from a streamed response", async () => {
+      const frames = [{ choices: [{ delta: { content: "{}" }, finish_reason: "stop" }] }, { choices: [], usage: usage({ cached_tokens: 80 }) }]
+        .map((frame) => `data: ${JSON.stringify(frame)}
+
+`).join("");
+      const result = await callTextProvider(openAiProfile, { ...request, onChunk: () => undefined }, createTestProviderTransport(
+        (async () => new Response(frames, { headers: { "content-type": "text/event-stream" } })) as typeof fetch));
+      expect(result.usage).toEqual({ inputTokens: 100, outputTokens: 5, totalTokens: 105, cachedInputTokens: 80 });
+      expect(result.observedUsage).toEqual(result.usage);
+    });
+
+    it("keeps a reported zero", async () => {
+      const result = await call(usage({ cached_tokens: 0 }));
+      expect(result.usage.cachedInputTokens).toBe(0);
+      expect(result.observedUsage?.cachedInputTokens).toBe(0);
+    });
+
+    it.each([undefined, null, {}, [], { cached_tokens: null }, { cached_tokens: -1 }, { cached_tokens: 1.5 }, { cached_tokens: "80" }])(
+      "omits the count when the provider reports %j", async (details) => {
+        const result = await call(usage(details));
+        expect(result.usage).not.toHaveProperty("cachedInputTokens");
+        expect(result.observedUsage).toEqual({ inputTokens: 100, outputTokens: 5, totalTokens: 105 });
+      });
+  });
+
   it("cancels oversized SSE responses and returns a safe typed failure", async () => {
     let cancelled = false;
     const stream = new ReadableStream<Uint8Array>({

@@ -80,6 +80,19 @@ record can show `providerFailureHttpStatus: 200` and
 use the provider response ID and observed timestamp for escalation.
 See the [provider failure runbook](../runbooks/provider-failure-diagnostics.md).
 
+`turn_generation_provider_completed` has two optional fields that show the
+effect of a provider's prompt cache:
+
+- `cachedInputTokens` is the part of `inputTokens` that the provider took from
+  its cache. Zero means that the provider reported no cached tokens. A missing
+  field means that it reported nothing. LM Studio native chat never reports it.
+- `firstOutputMs` is the time from dispatch to the first streamed story text.
+  It includes queueing, prompt processing and any hidden reasoning. Calls that
+  do not stream do not have it.
+
+To compare the cached share over time, see
+[Measure prompt caching](../runbooks/story-memory-rollout.md#measure-prompt-caching).
+
 For provider calls, `streaming: true` identifies the primary browser-preview
 call. Recovery provider calls report `streaming: false` and a recovery
 `storyOperation`. `turn_generation_stream_progress` is sampled (rather than

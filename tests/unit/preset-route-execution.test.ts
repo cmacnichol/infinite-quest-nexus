@@ -326,6 +326,20 @@ describe("preset route execution", () => {
     }));
   });
 
+  it("stores cachedInputTokens with the physical attempt", async () => {
+    const repository = attempts();
+    const complete = vi.spyOn(repository, "complete");
+    await executePresetRoutes({
+      candidates: candidates.slice(0, 1), planProvenance, logicalReservation: storyReservation, attempts: repository,
+      prepareCandidate: () => ({ body: "{}", payloadHash: "hash-0" }),
+      invoke: async () => ({ content: "done", observedUsage: { inputTokens: 100, cachedInputTokens: 80 } }),
+      totalDeadlineMs: 1_000
+    });
+    expect(complete).toHaveBeenCalledWith(storyReservation, "attempt-0", expect.objectContaining({
+      outcome: "succeeded", usage: { inputTokens: 100, cachedInputTokens: 80 }
+    }));
+  });
+
   it("retains observed refusal accounting without advancing to a fallback candidate", async () => {
     const repository = attempts();
     const complete = vi.spyOn(repository, "complete");

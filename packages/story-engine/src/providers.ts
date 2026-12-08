@@ -90,11 +90,12 @@ export type ProviderResult = {
   /** Provider-observed identity, never substituted from the requested model. */
   returnedModel?: string | null;
   returnedProviderRoute?: string | null;
-  usage: { inputTokens: number; outputTokens: number; totalTokens: number };
+  /** `cachedInputTokens` is absent when the provider did not report it. Zero means a reported miss. */
+  usage: { inputTokens: number; outputTokens: number; totalTokens: number; cachedInputTokens?: number };
   /** False when the upstream omitted accounting; zero values then remain compatibility placeholders only. */
   usageReported?: boolean;
   /** Only fields actually reported by the provider; used by the physical-attempt ledger. */
-  observedUsage?: Readonly<{ inputTokens?: number; outputTokens?: number; totalTokens?: number }> | null;
+  observedUsage?: import("./preset-route-execution.js").PhysicalAttemptUsage;
   reportedCost: ReportedProviderCost | null;
   rawMetadata: Record<string, unknown>;
   /** Private immutable wire evidence for the request that produced this result. */
@@ -884,13 +885,18 @@ export function reportedProviderCost(usage: unknown): ReportedProviderCost | nul
   return { amount, currency };
 }
 
-function observedProviderUsage(value: unknown): Readonly<{ inputTokens?: number; outputTokens?: number; totalTokens?: number }> | null {
+function reportedCachedInputTokens(usage: unknown): { cachedInputTokens?: number } {
+  const tokens = (usage as { prompt_tokens_details?: { cached_tokens?: unknown } | null } | null | undefined)?.prompt_tokens_details?.cached_tokens;
+  return Number.isSafeInteger(tokens) && Number(tokens) >= 0 ? { cachedInputTokens: Number(tokens) } : {};
+}
+
+function observedProviderUsage(value: unknown): import("./preset-route-execution.js").PhysicalAttemptUsage {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const source = value as Record<string, unknown>;
-  const fields = Object.fromEntries(([ ["prompt_tokens", "inputTokens"], ["completion_tokens", "outputTokens"], ["total_tokens", "totalTokens"] ] as const).flatMap(([remote, local]) => {
+  const fields = { ...Object.fromEntries(([ ["prompt_tokens", "inputTokens"], ["completion_tokens", "outputTokens"], ["total_tokens", "totalTokens"] ] as const).flatMap(([remote, local]) => {
     const tokens = source[remote];
     return Number.isSafeInteger(tokens) && Number(tokens) >= 0 ? [[local, tokens]] : [];
-  }));
+  })), ...reportedCachedInputTokens(source) };
   return Object.keys(fields).length ? fields : null;
 }
 
@@ -1294,7 +1300,8 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
       usage: {
         inputTokens: Number(usageObj.prompt_tokens || 0),
         outputTokens: Number(usageObj.completion_tokens || 0),
-        totalTokens: Number(usageObj.total_tokens || 0)
+        totalTokens: Number(usageObj.total_tokens || 0),
+        ...reportedCachedInputTokens(usageObj)
       },
       usageReported: allData.some((item) => item.usage && typeof item.usage === "object") || Boolean(finalData.usage && typeof finalData.usage === "object"),
       observedUsage: observedProviderUsage(usageObj),
@@ -1328,7 +1335,8 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
     usage: {
       inputTokens: Number(data.usage?.prompt_tokens || 0),
       outputTokens: Number(data.usage?.completion_tokens || 0),
-      totalTokens: Number(data.usage?.total_tokens || 0)
+      totalTokens: Number(data.usage?.total_tokens || 0),
+      ...reportedCachedInputTokens(data.usage)
     },
     usageReported: Boolean(data.usage && typeof data.usage === "object"),
     observedUsage: observedProviderUsage(data.usage),

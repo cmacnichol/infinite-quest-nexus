@@ -393,6 +393,7 @@ export type ProviderUsage = Readonly<{
   inputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
+  cachedInputTokens?: number;
   images?: number;
 }>;
 
