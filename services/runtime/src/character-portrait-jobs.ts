@@ -5,7 +5,8 @@ import { readCastFleshOutContextWithClient } from "../../../packages/database/sr
 import { readCurrentPhotoAssetId } from "../../../packages/database/src/campaign-cast-photo-repository.js";
 import { lockPhotoCampaign, readPhotoCharacter } from "../../../packages/database/src/character-photo-repository.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "../../../packages/database/src/pool.js";
-import { castPortraitAppearance, characterPortraitPrompt, hasPortraitAppearance, type PortraitAppearance } from "../../../packages/domain/src/character-portrait.js";
+import { lockWorldPhotoDraft, type WorldPhotoDraft, type WorldPhotoScope } from "../../../packages/database/src/world-character-photo-repository.js";
+import { castPortraitAppearance, characterPortraitPrompt, hasPortraitAppearance, profilePortraitAppearance, type PortraitAppearance } from "../../../packages/domain/src/character-portrait.js";
 import { insertImageJob, publicConfig } from "./illustration-image-job-adapter.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
 
@@ -81,5 +82,25 @@ export async function enqueueCharacterPortrait(pool: DatabasePool, scope: CastSc
     if (await readCurrentPhotoAssetId(client, scope, characterId) !== request.expectedAssetId) throw new CampaignCastError("cast_photo_conflict");
     return insertPortraitJob(client, scope.ownerUserId, subject, { name: character.name, appearance: castPortraitAppearance(character, starting?.profile), worldContent,
       expectedAssetId: request.expectedAssetId, requestKey: request.idempotencyKey, provider });
+  });
+}
+
+export async function readWorldPortraitGeneration(client: DatabaseClient, scope: WorldPhotoScope, draft: WorldPhotoDraft, provided: boolean): Promise<CastPhotoGeneration> {
+  return { available: provided, hasAppearance: hasPortraitAppearance(profilePortraitAppearance(draft.character.profile)),
+    job: await readLatestPortraitJob(client, scope.ownerUserId, { worldId: scope.worldId, characterKey: draft.character.id }) };
+}
+
+/** Uses the saved draft. The finished picture does not change the draft by itself, because that would end the revision an open editor holds. */
+export async function enqueueWorldPortrait(pool: DatabasePool, scope: WorldPhotoScope, characterId: string, request: { expectedRevision: number; idempotencyKey: string },
+  resolver: ImageProviderResolver | undefined): Promise<CastPhotoJob> {
+  const provider = await resolvePortraitProvider(resolver, scope.ownerUserId), subject = { worldId: scope.worldId, characterKey: characterId };
+  return withTransaction(pool, async client => {
+    const draft = await lockWorldPhotoDraft(client, scope, characterId);
+    const existing = await findPortraitJob(client, scope.ownerUserId, subject, request.idempotencyKey);
+    if (existing) return existing;
+    if (draft.revision !== request.expectedRevision) throw new CampaignCastError("cast_photo_draft_conflict");
+    if (!provider) throw new CampaignCastError("cast_photo_provider_missing");
+    return insertPortraitJob(client, scope.ownerUserId, subject, { name: draft.character.name, appearance: profilePortraitAppearance(draft.character.profile), worldContent: draft.content,
+      expectedAssetId: draft.photoAssetId, requestKey: request.idempotencyKey, provider });
   });
 }

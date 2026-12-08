@@ -60,6 +60,8 @@ export const castPhotoErrorMessages = {
   cast_photo_dimensions: "The picture is larger than 8,000 pixels on one side.",
   cast_photo_provider_missing: "Set up an image provider in Settings to generate photos. You can still upload one or choose one from the library.",
   cast_photo_prompt_refused: "The character's appearance could not be used for a picture.",
+  cast_photo_draft_conflict: "The world draft changed in another tab. Reload the world, and then change the photo.",
+  cast_photo_character_unsaved: "Save the world before you give this character a photo.",
   cast_photo_storage_failed: "The picture could not be stored. The photo did not change."
 } as const;
 /** `expectedAssetId` is the photo the client showed, so two tabs cannot replace each other's photo unseen. */
@@ -69,6 +71,11 @@ export const setCastPhotoSchema = clearCastPhotoSchema.extend({ assetId: z.uuid(
 export const castPhotoJobSchema = z.object({ id: z.uuid(), status: z.enum(["running", "failed", "completed"]), assetId: z.uuid().nullable() }).strict();
 export const castPhotoGenerationSchema = z.object({ available: z.boolean(), hasAppearance: z.boolean(), job: castPhotoJobSchema.nullable() }).strict();
 export const generateCastPhotoSchema = clearCastPhotoSchema.extend({ idempotencyKey: z.uuid() }).strict();
+/** World photos are part of the draft, so a change names the revision the editor holds. Roster ids are not always UUIDs. */
+export const clearWorldCharacterPhotoSchema = z.object({ expectedRevision: z.number().int().positive() }).strict();
+export const setWorldCharacterPhotoSchema = clearWorldCharacterPhotoSchema.extend({ assetId: z.uuid() }).strict();
+export const generateWorldCharacterPhotoSchema = clearWorldCharacterPhotoSchema.extend({ idempotencyKey: z.uuid() }).strict();
+export const worldCharacterPhotoResultSchema = z.object({ photoAssetId: z.uuid().nullable(), draftRevision: z.number().int().positive() }).strict();
 export const castPhotoJobResultSchema = z.object({ job: castPhotoJobSchema }).strict();
 export const castPhotoHistorySchema = z.object({
   photos: z.array(z.object({ assetId: z.uuid(), source: castPhotoSourceSchema, setAt: photoTimestampSchema, current: z.boolean() }).strict()),
@@ -79,6 +86,7 @@ export const castPhotoResultSchema = z.object({ photo: castCharacterPhotoSchema.
 export type CastPhotoHistory = z.infer<typeof castPhotoHistorySchema>;
 export type CastPhotoGeneration = z.infer<typeof castPhotoGenerationSchema>;
 export type CastPhotoJob = z.infer<typeof castPhotoJobSchema>;
+export type WorldCharacterPhotoResult = z.infer<typeof worldCharacterPhotoResultSchema>;
 export type CastPhotoResult = z.infer<typeof castPhotoResultSchema>;
 export type SetCastPhoto = z.infer<typeof setCastPhotoSchema>;
 export type CastPhotoSource = z.infer<typeof castPhotoSourceSchema>;

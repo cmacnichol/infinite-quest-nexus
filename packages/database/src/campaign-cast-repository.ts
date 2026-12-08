@@ -19,7 +19,8 @@ import { NON_CHARACTER_RULE_LIMIT, characterMatchingSettingSchema, characterTrac
 import { createCastReviewDecisionRepository } from "./campaign-cast-review-decision-repository.js";
 import { countCastReviewItems, readCastKnownNames, readCastReviewItems } from "./campaign-cast-review-read.js";
 import { readCampaignMatchingSettings, readCastMatchPage, readCastMatchSources } from "./campaign-cast-matching-repository.js";
-import { readCastPhotos } from "./campaign-cast-photo-repository.js";
+import { linkWorldCharacterPhoto, readCastPhotos, readCurrentPhotoAssetId } from "./campaign-cast-photo-repository.js";
+import { withWorldCharacterPhotos, worldCharacterPhoto } from "../../domain/src/world-character-photos.js";
 import { createCastCandidateRepository } from "./campaign-cast-candidate-repository.js";
 import { z } from "zod";
 import {
@@ -890,6 +891,7 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   const evidenceTurns = batch.commands.flatMap(command => (command.kind === "mention" || command.kind === "observe") && command.evidence.kind === "turn" ? [command.evidence.turnNumber] : []);
   const earliestEvidenceTurn = evidenceTurns.length ? Math.min(...evidenceTurns) : undefined;
   for (const stored of payload) await applyCommand(client, scope, campaign, receipt.eventId, batch.boundary, stored, trustedAuthored, earliestEvidenceTurn);
+  for (const command of batch.commands) if (command.kind === "seed_profile" && command.evidence.kind === "world") await linkWorldCharacterPhoto(client, scope, command);
   if (attachmentInput) {
     const attachment = castAttachmentSchema.parse({ ...attachmentInput, eventId: receipt.eventId, observationIds: receipt.observationIds });
     if (batch.commands.some((command) => command.kind !== "create" && command.characterId !== attachment.characterId)
@@ -1554,7 +1556,10 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         character.profile = characterProfileSchema.parse(profile);
         if (!target) character.source = { type: "campaign-promotion" };
         const characters = target ? context.content.playableCharacters.map(item => item.id === target.id ? character : item) : [...context.content.playableCharacters, character];
-        const content = worldContentSchema.parse({ ...context.content, playableCharacters: characters });
+        const promoted = worldContentSchema.parse({ ...context.content, playableCharacters: characters });
+        // The photo goes along. A replaced entry keeps its own when the character has none.
+        const photo = await readCurrentPhotoAssetId(client, scope, id);
+        const content = photo ? withWorldCharacterPhotos(promoted, new Map(promoted.playableCharacters.map(entry => [entry.id, entry.id === character.id ? photo : worldCharacterPhoto(promoted, entry)]))) : promoted;
         const result = { worldId: request.worldId, draftRevision: context.draft.revision + 1, characterId: character.id };
         await client.query("UPDATE world_drafts SET content=$3,revision=$4,updated_at=now() WHERE world_id=$1 AND owner_user_id=$2", [request.worldId, scope.ownerUserId, JSON.stringify(content), result.draftRevision]);
         await client.query("INSERT INTO campaign_cast_promotion_receipts(owner_user_id,world_id,idempotency_key,request_fingerprint,result) VALUES($1,$2,$3,$4,$5)", [scope.ownerUserId, request.worldId, request.idempotencyKey, fingerprint, JSON.stringify(result)]);

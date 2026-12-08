@@ -25,7 +25,7 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 | Two misleading messages in the Characters panel | Merged with this page | [242](https://github.com/cmacnichol/infinite-quest-nexus/pull/242) |
 | Phase 8: point-of-view selector and generation | **Merged.** [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md). 8.0 (PR 250), 8a (PR 251), 8b (PR 252). A real text model has not been tried yet | |
 | Phase 9: Starting Character profile moves into the cast journal | [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md). 9a merged (PR 253); 9b merged (PR 254); 9c not started | |
-| Phase 10: Flesh out, photos, Auto toggles, status behaviour | [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which includes tracking R2 to R4. 10a merged (PR 255); 10b on `feat/character-facts` (PR 256); 10c on `feat/flesh-out`; 10d not started | |
+| Phase 10: Flesh out, photos, Auto toggles, status behaviour | [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which includes tracking R2 to R4. 10a merged (PR 255); 10b on `feat/character-facts` (PR 256); 10c on `feat/flesh-out` (PR 257); 10d on `feat/reference-photos` | |
 
 **Deployment, as the user last reported it on 2026-12-06:** Phase 3b was deployed outside production. Production ran a build older than the whole redesign. Nothing is recorded about the deployment of Phases 5 to 7. Ask before you rely on it.
 

@@ -67,6 +67,15 @@ export async function setCastPhoto(client: DatabaseClient, scope: CastScope,
   return photo;
 }
 
+/** Gives a character its world version's photo, unless it ever had one here. A later world version changes nothing. */
+export async function linkWorldCharacterPhoto(client: DatabaseClient, scope: CastScope, input: { characterId: string; worldVersionId: string; entityId: string }): Promise<void> {
+  const photo = (await client.query<{ id: string }>(`SELECT a.id FROM world_versions v CROSS JOIN LATERAL jsonb_array_elements(v.content->'playableCharacters') person
+    JOIN assets a ON a.id::text=person->>'photoAssetId' AND a.owner_user_id=v.owner_user_id
+    WHERE v.id=$1 AND v.owner_user_id=$2 AND person->>'id'=$3 AND v.content->'assets' @> jsonb_build_array(jsonb_build_object('assetId',a.id::text,'role','world_version_asset')) LIMIT 1`,
+  [input.worldVersionId, scope.ownerUserId, input.entityId])).rows[0];
+  if (photo && !(await readCastPhotoHistory(client, scope, input.characterId)).length) await setCastPhoto(client, scope, { characterId: input.characterId, assetId: photo.id, source: "library", expectedAssetId: null });
+}
+
 /** Ends the current link. The history stays, so the player can choose the picture again. */
 export async function clearCastPhoto(client: DatabaseClient, scope: CastScope, input: { characterId: string; expectedAssetId: string | null }): Promise<void> {
   const current = await readCurrentPhoto(client, scope, input.characterId);

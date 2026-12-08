@@ -157,7 +157,7 @@ import { registerActivityRoutes } from "./activity-routes.js";
 import { registerArchiveRoutes } from "./archive-routes.js";
 import { registerCampaignCastRoutes } from "./campaign-cast-routes.js";
 import { registerCharacterPhotoRoutes } from "./character-photo-routes.js";
-import { createCharacterPhotoApplication } from "../../runtime/src/character-photo-composition.js";
+import { createCharacterPhotoApplication, createWorldCharacterPhotoApplication } from "../../runtime/src/character-photo-composition.js";
 import type { CharacterPhotoPublication } from "../../runtime/src/character-photo-publication.js";
 import { createPrivateCharacterPhotoPublicationComposition } from "../../runtime/src/character-photo-publication-composition.js";
 import type { CampaignCastApplication } from "../../../packages/application/src/campaign-cast/index.js";
@@ -940,8 +940,9 @@ export async function buildServer({
   app.addHook("onClose", async () => { await (await photoPublication?.catch(() => undefined))?.close(); });
   const openPhotoPublication = () => photoPublication ??= createPrivateCharacterPhotoPublicationComposition(pool, { archiveRoot: config.archiveStorageRoot, assetRoot: config.assetStorageRoot })
     .catch((error: unknown) => { photoPublication = undefined; throw error; });
+  const photoOptions = { editingEnabled: config.castEditingEnabled === true, publication: openPhotoPublication, ...(portraitImageProvider ? { imageProvider: portraitImageProvider } : {}) };
   if (cast) await app.register(registerCharacterPhotoRoutes, {
-    application: createCharacterPhotoApplication(pool, { editingEnabled: config.castEditingEnabled === true, publication: openPhotoPublication, ...(portraitImageProvider ? { imageProvider: portraitImageProvider } : {}) }),
+    application: createCharacterPhotoApplication(pool, photoOptions), worldApplication: createWorldCharacterPhotoApplication(pool, photoOptions),
     resolveOwner: async () => ({ ownerUserId: await initialOwnerId(pool) })
   });
   if (authoring) {
