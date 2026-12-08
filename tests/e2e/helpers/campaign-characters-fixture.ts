@@ -279,7 +279,7 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
   const setGenerationPending = (pending: boolean) => {
     pendingGeneration = pending ? { id: crypto.randomUUID(), status: "generating", action: "Look", expectedTurnNumber: 2, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", operationKind: "append", replacementTurnId: null } : null;
   };
-  return { writes, starting, overrides, characters, campaign, setGenerationPending };
+  return { writes, starting, observed, overrides, characters, campaign, setGenerationPending };
 }
 
 const legacyOrigin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
@@ -348,4 +348,39 @@ export async function pointOfViewInCharacters(page: Page, openCharacters: () => 
   await close(dialog);
   await expect(selector).toHaveValue(ids.starting);
   await expect(page.locator("#pointOfViewNotice")).toHaveText("Mara is no longer available as point of view. The next turn follows Iven.");
+}
+
+/** Status, features and older appearance text on a Discovered Character's page. Both Story pages run it. */
+export async function statusAndDetailsInCharacters(api: Awaited<ReturnType<typeof routeCharactersApi>>, openCharacters: () => Promise<Locator>): Promise<void> {
+  Object.assign(api.observed[ids.discovered]!, { "state.status": "dead", "appearance.distinguishingFeatures": "a scar; a raven tattoo", "appearance.description": "Tall and grey" });
+  const dialog = await openCharacters();
+  await openCard(dialog, "discovered");
+  const story = section(dialog, "Story"), appearance = section(dialog, "Appearance");
+  const status = story.locator('[data-path="state.status"]'), older = appearance.locator('[data-path="appearance.description"]');
+  await expect(status).toContainText("Dead");
+  await expect(status).toContainText("“Mara waits at the gate.”");
+  await story.getByRole("button", { name: "Edit", exact: true }).click();
+  await status.getByRole("combobox").selectOption("alive");
+  await story.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(story.getByRole("status")).toContainText("Saved Status.");
+  expect(api.writes.at(-1)!.body.setOverrides).toEqual({ "state.status": "alive" });
+  await expect(status).toContainText("Alive");
+  await story.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(story.getByRole("status")).toContainText("Undone.");
+  await expect(status).toContainText("Dead");
+
+  await expect(appearance.locator('[data-path="appearance.distinguishingFeatures"]')).toContainText("a raven tattoo");
+  await expect(older).toContainText("Other visual details (older text)");
+  await expect(older).toContainText("Tall and grey");
+  await appearance.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(older.locator("input, textarea")).toHaveCount(0);
+  await older.getByRole("button", { name: "Remove this text", exact: true }).click();
+  await expect(appearance.getByRole("status")).toContainText("Saved");
+  expect(api.writes.at(-1)!.body.setOverrides).toEqual({ "appearance.description": "" });
+  await expect(appearance).not.toContainText("Tall and grey");
+
+  // Nothing is recorded for this character, so no status is shown.
+  await dialog.getByRole("button", { name: "Back to characters", exact: true }).click();
+  await openCard(dialog, "added");
+  await expect(section(dialog, "Story")).not.toContainText("Alive");
 }

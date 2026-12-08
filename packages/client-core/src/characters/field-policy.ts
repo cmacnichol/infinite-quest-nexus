@@ -15,15 +15,20 @@ export type CharacterPolicyContext = {
 };
 export type FieldKind = "identity" | "authored" | "correction" | "state" | "mechanics";
 export type FieldWriteTarget = "world-draft" | "profile" | "cast-edit" | "authored-profile" | "none";
-export type FieldPolicy = { path: string; visible: boolean; editable: boolean; kind: FieldKind; writeTarget: FieldWriteTarget; lockedReason: string | null };
+export type FieldPolicy = { path: string; visible: boolean; editable: boolean; kind: FieldKind; writeTarget: FieldWriteTarget; lockedReason: string | null;
+  /** Older text that can be read and removed, but not typed into. */
+  removeOnly?: true };
 export const MECHANICS_PATH = "mechanics";
 /** *Available as point of view* (§7.6): the cast `pointOfViewEligible` value, shown in Identity. */
 export const POINT_OF_VIEW_PATH = "pointOfViewEligible";
 export const STARTING_POINT_OF_VIEW_REASON = "The Starting Character is always available as point of view.";
 
 const STARTING_SITUATION_PATHS = ["state.location", "state.condition", "state.clothing", "state.status"];
-/** Structured appearance a cast correction can set when no authored profile owns it; the list field has no override form. */
-const CAST_APPEARANCE_FIELDS = PROFILE_FIELDS.filter((field) => field.path.startsWith("appearance.") && field.input !== "list" && (castTrackedFieldSchema.options as readonly string[]).includes(field.path));
+/** One text from before the structured appearance fields (D51). It is shown while it holds something. */
+export const OLDER_APPEARANCE_PATH = "appearance.description";
+export const OLDER_APPEARANCE_LABEL = "Other visual details (older text)";
+/** Structured appearance a cast correction can set when no authored profile owns it. */
+const CAST_APPEARANCE_FIELDS = PROFILE_FIELDS.filter((field) => field.path.startsWith("appearance.") && (castTrackedFieldSchema.options as readonly string[]).includes(field.path));
 const isTrackedState = (path: string) => isCastStateField(path) || path === STATUS_FIELD.path;
 const SEEDED_KINDS = { identity: "identity", fixed: "authored", updating: "state", observed: "correction", unknown: "correction" } as const;
 
@@ -37,8 +42,10 @@ export function subjectFields(subject: CharacterSubject): readonly ProfileFieldD
   const fields = editorFieldsFor(subject.host, subject.origin);
   if (subject.host !== "campaign" || !subject.detail) return fields;
   if (subject.origin === "starting") return [...fields, ...SUPPORTING_FIELDS.filter((field) => STARTING_SITUATION_PATHS.includes(field.path)), STATUS_FIELD];
+  const older = fields.find((field) => field.path === OLDER_APPEARANCE_PATH);
   // Discovered and Added Characters also take structured appearance corrections; a Starting Cast Character's already come from its profile.
-  return [...fields, ...(subject.origin === "startingCast" ? [] : CAST_APPEARANCE_FIELDS), STATUS_FIELD];
+  return [...fields.filter((field) => field !== older), ...(subject.origin === "startingCast" ? [] : CAST_APPEARANCE_FIELDS),
+    ...(older ? [{ ...older, label: OLDER_APPEARANCE_LABEL }] : []), STATUS_FIELD];
 }
 
 const isIdentityPath = (path: string) => path === "name" || path === "identity.aliases";
@@ -97,7 +104,8 @@ function lockReason(subject: CharacterSubject, context: CharacterPolicyContext):
 
 /** The table decides kind, target and visibility; a lock then blocks the write but keeps where it would go. */
 export function fieldPolicy(subject: CharacterSubject, path: string, context: CharacterPolicyContext): FieldPolicy {
-  const policy = tablePolicy(subject, path, context);
+  const table = tablePolicy(subject, path, context);
+  const policy: FieldPolicy = path === OLDER_APPEARANCE_PATH && subject.host === "campaign" ? { ...table, removeOnly: true } : table;
   const lockedReason = lockReason(subject, context);
   return lockedReason ? { ...policy, editable: false, lockedReason } : policy;
 }

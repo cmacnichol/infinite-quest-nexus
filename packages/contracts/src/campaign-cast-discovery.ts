@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { castCharacterSchema, castFieldSchema, castTrackedFieldSchema, castScopeSchema, castBoundarySchema, castWriteBase, castWriteResultSchema, type CastAuthoredPath, type CastField } from "./campaign-cast.js";
+import { castCharacterSchema, castFieldSchema, castTrackedFieldSchema, castScopeSchema, castBoundarySchema, castWriteBase, castWriteResultSchema, type CastAuthoredPath, type CastTrackedField } from "./campaign-cast.js";
 
 export const CAST_DISCOVERY_PROTOCOL = "cast-discovery-v1";
 export const castIdentityPolicySchema = z.enum(["strict", "unique_name", "confident_v3"]);
@@ -16,7 +16,7 @@ export const castDiscoveryPolicyPrompt = {
 export const castFactPolicySchema = z.enum(["strict", "sentence_v2"]);
 export type CastFactPolicy = z.infer<typeof castFactPolicySchema>;
 /** The fact policies this build runs. Discovery work frozen under any other one is held for a newer build. */
-export const CAST_RUNNABLE_FACT_POLICIES: readonly CastFactPolicy[] = ["strict"];
+export const CAST_RUNNABLE_FACT_POLICIES: readonly CastFactPolicy[] = ["strict", "sentence_v2"];
 /** The response schema each fact policy freezes at admission. */
 export const castFactPolicyOutputSchemaVersion = {
   strict: "cast-discovery-v1", sentence_v2: "cast-discovery-v2"
@@ -102,8 +102,12 @@ export const castCandidateQuerySchema = z.object({ cursor: z.uuid().optional(), 
   view: z.enum(["all", "matches", "details", "review"]).default("all") }).strict();
 /** Candidate and pending-detail `reason` for a lasting story change to a character with an authored profile; clients render it as a Profile Edit Proposal. */
 export const PROFILE_EDIT_PROPOSAL_REASON = "profile_edit_proposal";
+/** Pending-detail reasons for a status the story does not settle. Confirm saves a State Edit; nothing else can. */
+export const STATUS_CLAIM_REASON = "status_claim";
+export const STATUS_AFTER_DEATH_REASON = "status_after_death";
+export const isStatusReviewReason = (reason: string) => reason === STATUS_CLAIM_REASON || reason === STATUS_AFTER_DEATH_REASON;
 /** The authored profile path a Profile Edit Proposal on this cast field replaces (D51: appearance maps to its other visual details). */
-export function authoredPathForCastField(field: CastField): CastAuthoredPath {
+export function authoredPathForCastField(field: CastTrackedField): CastAuthoredPath {
   return (field === "appearance.description" ? "appearance.otherVisualDetails" : field) as CastAuthoredPath;
 }
 /** Who an unresolved identity probably is, best target first. `answer` is null when only the user can tell, so accepting every suggestion never settles an ambiguity. */

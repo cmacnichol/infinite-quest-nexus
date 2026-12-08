@@ -1,12 +1,14 @@
-import { castEvidenceOrder, isCastStateField, stateEditReplacement, type CampaignCharacterProfile, type CastDetail, type CastEvidence, type CastObservation, type CastOverride } from "@infinite-quest/contracts";
+import { castEvidenceOrder, isCastFeatureList, isCastStateField, splitCastFeatures, stateEditReplacement, type CampaignCharacterProfile, type CastDetail, type CastEvidence, type CastObservation, type CastOverride } from "@infinite-quest/contracts";
 import { STATUS_FIELD, seededCharacterFieldPolicy, type CharacterSectionName } from "./profile-fields.js";
 import { presetField, presetFields } from "./preset-editor.js";
-import { subjectFields } from "./field-policy.js";
+import { OLDER_APPEARANCE_PATH, subjectFields } from "./field-policy.js";
 import { campaignOrigin, campaignSubject, startingSubject, type CampaignCharacterOrigin, type CampaignSubject, type StartingProfile } from "./subject.js";
 
 export type CharacterRecord = { kind: "protagonist"; profile: CampaignCharacterProfile; revision: number; detail?: CastDetail | null } | { kind: "supporting"; detail: CastDetail };
 export type CharacterField = { path: string; label: string; value: string | string[] | null; origin: "unknown" | "observed" | "claim" | "user" | "conflicted"; observations: CastObservation[]; override?: CastOverride;
-  editTurn: number | null; observedTurn: number | null; replacedEditTurn: number | null; storyDiffers: { value: string; turn: number } | null; retractable: CastObservation | null; retractableObservationIds: string[] };
+  editTurn: number | null; observedTurn: number | null; replacedEditTurn: number | null; storyDiffers: { value: string; turn: number } | null; retractable: CastObservation | null; retractableObservationIds: string[];
+  /** The story's words for a status that the story set. */
+  quote?: string };
 /** `locks` lists field paths held by a manual correction; automatic evidence cannot replace them. */
 export type CharacterSheet = { name: string; kind: CharacterRecord["kind"]; origin?: CampaignCharacterOrigin; sections: { name: CharacterSectionName; fields: CharacterField[] }[]; sources: CastEvidence[]; locks: string[]; attention: string[] };
 type FieldState = Omit<CharacterField, "path" | "label">;
@@ -63,15 +65,19 @@ function castField(d: CastDetail, path: string, seeded: boolean, { history, retr
   else if (new Set(facts.map(item => item.value)).size > 1) field.origin = "conflicted";
   else if (relevant.some(item => item.mode === "claim")) field.origin = "claim";
   if (replacement && override?.evidence.kind === "user") field.replacedEditTurn = override.evidence.effectiveTurnNumber;
-  const supplying = field.origin === "observed" ? facts.filter(item => item.value === field.value).at(-1) : undefined;
+  // A recorded death holds also after a later fact replaced it, so its source is the death. Features are one list from several facts.
+  const holding = path !== STATUS_FIELD.path ? facts : history.filter(item => item.field === path && item.mode === "fact" && !retracted.has(item.id) && (!superseded.has(item.id) || item.value === "dead")).sort(compare);
+  const supplying = field.origin === "observed" ? holding.filter(item => item.value === field.value || isCastFeatureList(path)).at(-1) : undefined;
   field.observedTurn = supplying?.evidence.kind === "turn" ? supplying.evidence.turnNumber : null;
   field.retractableObservationIds = facts.filter(item => eligible.has(item.id)).map(item => item.id);
+  if (path === STATUS_FIELD.path && supplying?.evidence.kind === "turn") field.quote = supplying.evidence.quote;
   if (supplying && eligible.has(supplying.id)) field.retractable = supplying;
   const editTurn = field.editTurn;
   if (editInForce && override && !isCastStateField(path) && (!seeded || seededCharacterFieldPolicy(path) !== "fixed") && editTurn !== null) {
     const differing = facts.filter(item => item.value !== field.value && item.evidence.kind === "turn" && item.evidence.turnNumber > editTurn).at(-1);
     if (differing?.evidence.kind === "turn") field.storyDiffers = { value: differing.value, turn: differing.evidence.turnNumber };
   }
+  if (isCastFeatureList(path) && typeof field.value === "string") field.value = splitCastFeatures(field.value);
   return field;
 }
 
@@ -99,7 +105,7 @@ function sheetFor(subject: CampaignSubject, reportedOrigin: CampaignCharacterOri
   const sections: CharacterSheet["sections"] = [];
   for (const descriptor of subjectFields(subject)) {
     const state = subject.origin === "starting" ? startingField(subject.profile, detail, descriptor.path, evidence) : castField(subject.detail, descriptor.path, seeded, evidence!);
-    const label = seeded ? PRESET_LABELS.get(descriptor.path) ?? descriptor.label : descriptor.label;
+    const label = seeded && descriptor.path !== OLDER_APPEARANCE_PATH ? PRESET_LABELS.get(descriptor.path) ?? descriptor.label : descriptor.label;
     let section = sections.find(item => item.name === descriptor.section);
     if (!section) { section = { name: descriptor.section, fields: [] }; sections.push(section); }
     const { value, origin, observations, override, ...rest } = state;

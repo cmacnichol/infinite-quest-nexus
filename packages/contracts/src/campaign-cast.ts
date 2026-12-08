@@ -39,10 +39,14 @@ export const castTrackedFieldSchema = z.enum([
   "appearance.skinOrComplexion", "appearance.face", "appearance.eyes", "appearance.hair",
   "appearance.distinguishingFeatures", "appearance.otherVisualDetails"
 ]);
+/** The cast stores distinguishing features as one text. The profile and the editors hold them as a list. */
+export const isCastFeatureList = (path: string) => path === "appearance.distinguishingFeatures";
+export const splitCastFeatures = (value: string) => value.split(";").map((item) => item.trim()).filter(Boolean);
+export const joinCastFeatures = (values: readonly string[]) => values.map((item) => item.trim()).filter(Boolean).join("; ");
 export const CAST_STATUS_VALUES = ["alive", "dead", "missing", "departed"] as const;
 /** The only fields an `observe` command may target on a protagonist-origin (Point-of-View) character. */
 export const CAST_POV_SITUATION_FIELDS = ["state.location", "state.condition", "state.clothing", "story.goals", "state.status"] as const;
-const isCastStatusValue = (value: string) => (CAST_STATUS_VALUES as readonly string[]).includes(value);
+export const isCastStatusValue = (value: string) => (CAST_STATUS_VALUES as readonly string[]).includes(value);
 export const castEvidenceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("turn"), turnId: z.uuid(), turnNumber: ordinal.min(1),
     invalidated: z.literal(true).optional(),
@@ -102,7 +106,8 @@ export function castEvidenceOrder(evidence: CastEvidence): readonly [number, num
 }
 /** The fact Observation that replaces this State Edit, or null while the edit is in force. Corrections always return null. */
 export function stateEditReplacement(edit: CastOverride, observations: readonly CastObservation[], retracted?: ReadonlySet<string>): CastObservation | null {
-  if (!isCastStateField(edit.field) || edit.evidence.kind !== "user") return null;
+  // The story can replace a status the user set, except a death. Only the user takes back a death.
+  if (!(isCastStateField(edit.field) || edit.field === "state.status" && edit.value !== "dead") || edit.evidence.kind !== "user") return null;
   const superseded = new Set(observations.map((observation) => observation.supersedesObservationId).filter(Boolean));
   let latest: CastObservation | null = null;
   for (const observation of observations) {

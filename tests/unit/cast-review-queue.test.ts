@@ -54,6 +54,24 @@ describe("character review queue", () => {
     expect(document.body.textContent).not.toContain("black braid");
   });
 
+  it.each([["status_after_death", "alive", "Ada was recorded as dead. The story now says otherwise.", "Set status to Alive"],
+    ["status_claim", "dead", "Someone in the story says this about Ada. The narration does not confirm it.", "Set status to Dead"]])("asks about a %s in its own words and sends confirm", async (reason, value, text, label) => {
+    const { document } = parseHTML("<html><body></body></html>"), boundary = { turnNumber: 6, timelineRevision: 0 }, sent: unknown[] = [];
+    const detail = { field: "state.status", value, observationIndex: 0, reason, quote: "Ada came back.", sourceHash: "hash", allowedActions: ["dismiss", "confirm"] };
+    const person = { id: "ada", name: "Ada", aliases: [], revision: 2, origin: { kind: "discovered" }, profile: { "state.status": "dead" } };
+    const api = { candidates: async () => ({ revision: 3, boundary, candidates: [{ id: "one", resolvedCharacterId: "ada", proposal: { name: "Ada" }, source: { turnNumber: 6 }, details: [detail] }], nextCursor: null }),
+      list: async () => ({ revision: 3, boundary, characters: [person], nextCursor: null }), detail: async () => ({ character: person }), resolveDetail: async (...args: unknown[]) => { sent.push(args[2]); } };
+    renderCastReview({ document, container: document.body, api: api as unknown as CampaignCastApi, campaign: "campaign", current: () => true, editing: () => true, navigate() {}, back() {}, key: () => "test", clearKeys() {} } as never);
+    await vi.waitFor(() => expect(document.body.textContent).toContain(text));
+    expect(document.body.querySelector("textarea")).toBeNull();
+    const buttons = [...document.body.querySelectorAll("button")];
+    expect(buttons.some(button => button.textContent === "Dismiss")).toBe(true);
+    buttons.find(button => button.textContent === label)!.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ action: "confirm", observationIndex: 0 });
+    expect(sent[0]).not.toHaveProperty("confirmedValue");
+  });
+
   const proposalReview = (resolveDetail: (...args: unknown[]) => Promise<void>, detailCalls: { count: number }) => {
     const { document } = parseHTML("<html><body></body></html>");
     const boundary = { turnNumber: 6, timelineRevision: 0 };

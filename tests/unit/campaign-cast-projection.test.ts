@@ -21,6 +21,11 @@ describe("campaign cast projection", () => {
   it("leaves competing unsuperseded static values unresolved", () => {
     expect(projectCastProfile({ observations: [observation(1, "blue eyes"), observation(2, "brown eyes")], overrides: [] })).toEqual({});
   });
+  it("keeps several distinguishing features together instead of reporting a conflict", () => {
+    const field = "appearance.distinguishingFeatures";
+    expect(projectCastProfile({ observations: [observation(2, "a raven tattoo", { field }), observation(1, "a scar", { field }), observation(3, "A scar", { field })], overrides: [] }))
+      .toEqual({ [field]: "a scar; a raven tattoo" });
+  });
   it("applies explicit supersession independently of input order", () => {
     const first = observation(1, "blue eyes");
     const second = observation(2, "brown eyes", { supersedesObservationId: first.id });

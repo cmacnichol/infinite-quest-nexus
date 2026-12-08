@@ -23,7 +23,9 @@ const PROTOCOLS = {
   v8: snapshotFor("current-continuity-v8", "story-v19-state-edit-precedence"),
   v9: snapshotFor("current-continuity-v9", "story-v19-state-edit-precedence"),
   v10: snapshotFor("current-continuity-v10", "story-v20-point-of-view"),
-  v11: snapshotFor("current-continuity-v11", "story-v20-point-of-view")
+  v11: snapshotFor("current-continuity-v11", "story-v20-point-of-view"),
+  v12: snapshotFor("current-continuity-v12", "story-v21-character-status"),
+  v13: snapshotFor("current-continuity-v13", "story-v21-character-status")
 } as const;
 
 /** The player asks about something that only one old turn describes. The turn calls its leader "you". */
@@ -140,6 +142,10 @@ integration("finding the turns a character led", () => {
       expect(found.rank(led)).toBeLessThanOrEqual(3);
       expect(without.rank(led)).toBeGreaterThan(5);
       if (path === "chunks") expect(found.led[0]).toBe(led);
+      // New jobs use v12 and v13. They find the same turns as v10 and v11.
+      for (const [now, before] of [["v12", "v10"], ["v13", "v11"]] as const) {
+        expect((await f.search(mara, { protocol: now })).ids).toEqual((await f.search(mara, { protocol: before })).ids);
+      }
     });
 
     it("finds a turn by the character who led it when the text never names them", async () => {
@@ -185,7 +191,7 @@ integration("finding the turns a character led", () => {
     it("a point-of-view job whose only leader is the chosen character returns the same candidates as the protocol before it", async () => {
       const f = await campaign(path);
       await f.turns({ text: LED }, ...many(20, decoy), ...many(20, filler));
-      for (const [now, before] of [["v10", "v8"], ["v11", "v9"]] as const) {
+      for (const [now, before] of [["v10", "v8"], ["v11", "v9"], ["v12", "v8"], ["v13", "v9"]] as const) {
         expect((await f.search(f.alden, { protocol: now })).ids).toEqual((await f.search(null, { protocol: before })).ids);
       }
     });

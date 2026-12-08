@@ -1,8 +1,8 @@
 import { createReviewSource } from "./character-review-source.js";
 import { characterChoiceLabels, isGenerationConflict, isReviewConflict, reviewAnswerMessage, RULE_MAY_BE_SAVED } from "./character-editor/review-groups-view.js";
-import type { CastCandidateList, CharacterMatchingSetting } from "@infinite-quest/contracts";
+import { STATUS_AFTER_DEATH_REASON, type CastCandidateList, type CharacterMatchingSetting } from "@infinite-quest/contracts";
 import { answerReviewGroup, buildReviewQueue, loadCastReview, reviewPassProgress, undoReviewAnswer, type CastReview, type ReviewAnswerApi, type ReviewAnswerContext, type ReviewFence, type ReviewGroup, type ReviewItem, type ReviewUndo, type CampaignCastApi } from "@infinite-quest/client-web";
-import { castComparisonFieldLabel } from "@infinite-quest/client-core";
+import { castComparisonFieldLabel, STATUS_FIELD } from "@infinite-quest/client-core";
 type CandidateForReview = CastCandidateList["candidates"][number];
 const LOCKED = "Finish or resolve generation before changing this match.";
 export function renderCastReview(options: { document: Document; container: HTMLElement; api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "draftPreview" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "sourceTurn" | "reviewDecision" | "dismissedReview">>; campaign: string; current(): boolean; editing(): boolean; checkWrite?(): Promise<boolean>; navigate(turn: number): void; back(): void; key(operation: string, value: unknown): string; clearKeys(): void; matching?: CharacterMatchingSetting | undefined; initialItem?: string; reviewReadVersion?: 1 | undefined; reviewWrites?: boolean | undefined }) {
@@ -214,7 +214,9 @@ export function renderCastReview(options: { document: Document; container: HTMLE
         const proposedValues = new Set(item.entries.map(entry => entry.detail.value));
         const currentValue = person?.profile[item.field as keyof typeof person.profile];
         if (currentValue) proposedValues.add(currentValue);
-        if (person && proposedValues.size > 1 && !item.profileProposal) section.append(node("p", item.field.startsWith("state.") || item.field === "story.goals"
+        if (item.status) section.append(node("p", item.status === STATUS_AFTER_DEATH_REASON ? `${personName} was recorded as dead. The story now says otherwise.`
+          : `Someone in the story says this about ${personName}. The narration does not confirm it.`));
+        if (person && proposedValues.size > 1 && !item.profileProposal && !item.status) section.append(node("p", item.field.startsWith("state.") || item.field === "story.goals"
           ? "Later observations can update this field. Compare the turn dates before deciding."
           : "These sources suggest different values for a stable detail. Conflicting observations stay unresolved unless you set an override."));
         for (const { candidate, detail } of item.entries) {
@@ -246,11 +248,19 @@ export function renderCastReview(options: { document: Document; container: HTMLE
               drafts.delete(draftKey); pending = null; options.clearKeys(); await load();
             } catch (error) { failed(error); } finally { setBusy(false); }
           }
+          const dismissButton = () => button(person ? "Dismiss" : "Dismiss detail", () => { if (options.reviewReadVersion === 1 && candidate.source.sourceHash && candidate.reviewRevision !== undefined && api.reviewDecision) void dismiss(candidate, "dismiss_detail", detail.observationIndex); else void decide("dismiss"); }, !options.editing() || (options.reviewReadVersion === 1 && !options.reviewWrites));
+          if (item.status) {
+            // Only a person settles this status, so there is one value to set and nothing to type.
+            const label = STATUS_FIELD.options.find(option => option.value === detail.value)?.label ?? detail.value;
+            const row = node("section"); row.append(node("p", `Suggested status: ${label}`), node("p", `From turn ${candidate.source.turnNumber}: "${detail.quote}"`), createReviewSource(document, campaign, candidate.source, detail.quote, api.sourceTurn, options.current, options.navigate));
+            if (permits("confirm")) row.append(node("p", "This saves your own edit. You can undo it on the character's page."), button(`Set status to ${label}`, () => { void decide("confirm"); }, !options.editing()));
+            row.append(dismissButton()); section.append(row); continue;
+          }
           if (item.profileProposal) {
             // Applying confirms the proposal's own value into the authored profile; `accept` is refused for it.
             const row = node("section"); row.append(node("p", `Proposed: ${detail.value}`), node("p", `From turn ${candidate.source.turnNumber}: "${detail.quote}"`), createReviewSource(document, campaign, candidate.source, detail.quote, api.sourceTurn, options.current, options.navigate));
             if (permits("confirm")) row.append(button("Apply to profile", () => { void decide("confirm"); }, !options.editing()));
-            row.append(button(person ? "Dismiss" : "Dismiss detail", () => { if (options.reviewReadVersion === 1 && candidate.source.sourceHash && candidate.reviewRevision !== undefined && api.reviewDecision) void dismiss(candidate, "dismiss_detail", detail.observationIndex); else void decide("dismiss"); }, !options.editing() || (options.reviewReadVersion === 1 && !options.reviewWrites)));
+            row.append(dismissButton());
             section.append(row); continue;
           }
           const row = node("section"); row.append(node("p", `Proposed: ${detail.value}`), node("blockquote", detail.quote), createReviewSource(document, campaign, candidate.source, detail.quote, api.sourceTurn, options.current, options.navigate));

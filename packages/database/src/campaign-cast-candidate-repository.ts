@@ -5,23 +5,24 @@ import { campaignCharacterProfileSchema, characterProfileSchema, playableCharact
 import { randomUUID } from "node:crypto";
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { readFirstAppearanceDecision } from "./campaign-cast-first-appearance.js";
-import { CAST_POV_SITUATION_FIELDS, castFieldSchema, castScopeSchema, type CastCharacter, type CastScope, type CastSnapshot, type CastEvidence } from "../../contracts/src/campaign-cast.js";
+import { CAST_POV_SITUATION_FIELDS, castFieldSchema, castScopeSchema, castTrackedFieldSchema, isCastStatusValue, type CastCharacter, type CastScope, type CastSnapshot, type CastEvidence } from "../../contracts/src/campaign-cast.js";
 import { castCandidateQuerySchema, castCandidateListSchema, castCandidateResolutionSchema, castDiscoverySourceSchema, castPersistedCandidateSchema,
-  resolveCastCandidateSchema, type CastCandidateQuery, type CastDiscoveryCandidate, type CastPersistedCandidate, type ResolveCastCandidate } from "../../contracts/src/campaign-cast-discovery.js";
+  resolveCastCandidateSchema, type CastCandidateQuery, castFactPolicySchema, type CastDiscoveryCandidate, type CastFactPolicy, type CastPersistedCandidate, type ResolveCastCandidate } from "../../contracts/src/campaign-cast-discovery.js";
 import { CampaignCastError } from "../../application/src/campaign-cast/ports.js";
 import { buildCastDiscoverySource, canAcceptReviewedCastObservation, resolveCastDiscoveryEvidence } from "../../domain/src/campaign-cast-discovery.js";
 import { castCitationRanges, castSourceParagraphId } from "../../domain/src/campaign-cast-attachments.js";
 import { holdsForm, isTeachableForm, suggestCastIdentity } from "../../domain/src/campaign-cast-name-matching.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
-import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCastBatchWithClient, seedCampaignCastWithClient, retractedDiscoveryFactFilterWithClient } from "./campaign-cast-repository.js";
+import { applyAuthoredProfileEditWithClient, initializeCastWithClient, applyCastBatchWithClient, readCastStatusesAtWithClient, seedCampaignCastWithClient, retractedDiscoveryFactFilterWithClient } from "./campaign-cast-repository.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
 import { readStartingProfile, writeStartingCharacterProfile } from "./starting-profile-repository.js";
 import { readActiveReviewDismissals, isReviewDismissed, readReviewRevision, reviewDecisionWithClient } from "./campaign-cast-review-decision-repository.js";
 import { countCastReviewItems, readCastReview, readCastReviewNames } from "./campaign-cast-review-read.js";
+import { castFactPolicySql } from "./campaign-cast-job-repository.js";
 import { pendingCastDetailSql } from "./campaign-cast-review-sql.js";
-import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, authoredValueForCastField, isProfileEditProposalDetail, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
-import { assertStartingCharacterObservations, createAuthoredObservationSplitter, insertProfileEditProposalWithClient, readEffectiveStartingProfileAt } from "./campaign-cast-profile-proposal-split.js";
+import { PROFILE_EDIT_PROPOSAL_REASON, authoredPathForCastField, authoredShapeForCastField, authoredValueForCastField, proposedValueForCastField, isProfileEditProposalDetail, type AuthoredSubject } from "../../domain/src/campaign-cast-profile-proposals.js";
+import { assertStartingCharacterObservations, createAuthoredObservationSplitter, heldProposals, insertHeldDetailsWithClient, readEffectiveStartingProfileAt } from "./campaign-cast-profile-proposal-split.js";
 
 const optionalCurrentValue = (value: string | undefined) => value?.trim() ? { currentValue: value } : {};
 
@@ -36,6 +37,17 @@ async function confirmedMatchAlias(client: DatabaseClient, scope: CastScope, sna
   const everyName = cast.map(({ characterId, names, learnedAliases = [] }) => ({ characterId, names: [...names, ...learnedAliases] }));
   return isTeachableForm(candidate.name, target.id, everyName, world) ? candidate.name : target.name;
 }
+
+/** The fact rules each discovery job froze. An undone match has no job, and its proposal holds no observations to judge. */
+async function readCandidateFactPolicies(client: DatabaseClient, scope: CastScope, jobIds: readonly (string | null)[]): Promise<(jobId: string | null) => CastFactPolicy> {
+  const ids = [...new Set(jobIds.filter((id): id is string => id !== null))];
+  const policies = new Map(ids.length ? (await client.query<{ id: string; policy: string }>(`SELECT j.id,${castFactPolicySql("j")} AS policy FROM campaign_cast_discovery_jobs j
+    WHERE j.campaign_id=$1 AND j.owner_user_id=$2 AND j.id=ANY($3::uuid[])`, [scope.campaignId, scope.ownerUserId, ids])).rows.map(row => [row.id, castFactPolicySchema.parse(row.policy)]) : []);
+  return jobId => jobId ? policies.get(jobId) ?? "strict" : "strict";
+}
+
+/** Fields a State Edit, not the authored profile, holds on a character seeded from a world. */
+const SEEDED_EDIT_FIELDS: readonly string[] = ["story.goals", "state.location", "state.condition", "state.clothing", "state.status", "appearance.description"];
 
 /** The match event an undone match's review item came from; undo stores it in the item's key. */
 const undoneEventId = (row: { reason: string; proposal: { localKey: string } }) => row.reason === "detached_attachment" ? row.proposal.localKey.replace(/^detach:/u, "") : null;
@@ -62,6 +74,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         // "Current" for a proposal is the authored value its Apply replaces, read where the confirm path reads it.
         const starting = page.some(item => item.kind === "details") ? await readEffectiveStartingProfileAt(client, scope) : undefined;
         const startingProfile = starting?.profile;
+        const factPolicyOf = await readCandidateFactPolicies(client, scope, page.filter(item => item.kind === "details").map(item => item.row.job_id));
         const candidates = page.map(({ row, pendingIndexes }) => {
           const saved = row.resolution_receipt ? castCandidateResolutionSchema.parse(row.resolution_receipt.result) : null;
           const pending = saved?.pendingObservations?.filter(item => pendingIndexes.includes(item.index));
@@ -72,27 +85,26 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           const suggested = exactMatches.length === 1 && !exactMatches[0]!.ignored && !exactMatches[0]!.removed && exactMatches[0]!.id !== undone?.characterId
             && (!row.proposal.existingCharacterId || row.proposal.existingCharacterId === exactMatches[0]!.id) ? exactMatches[0]!.id : undefined;
           const details = pending?.map(item => {
-            // `writable` below rejects the fields this type leaves out.
-            const observation = row.proposal.observations[item.index] as CastDiscoveryCandidate["observations"][number];
+            const observation = row.proposal.observations[item.index]!;
             const source = castDiscoverySourceSchema.parse(row.source);
             const proposal = item.reason === PROFILE_EDIT_PROPOSAL_REASON;
             const fixedHidden = Boolean(currentCharacter?.campaignProfile) && isSeededFixedCandidateHidden(characterProfileSchema.parse(currentCharacter!.campaignProfile), observation.field);
-            const writable = castFieldSchema.safeParse(observation.field).success
-              && Boolean(currentCharacter) && !fixedHidden
-              && !(currentCharacter?.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field));
-            const eligible = !proposal && writable && canAcceptReviewedCastObservation(source, narrations.get(source.turnId)!, observation, item.reason);
+            const writable = (observation.field !== "state.status" || isCastStatusValue(observation.value)) && Boolean(currentCharacter) && !fixedHidden
+              && !(currentCharacter?.originProfile && !SEEDED_EDIT_FIELDS.includes(observation.field));
+            const eligible = !proposal && writable && canAcceptReviewedCastObservation(source, narrations.get(source.turnId)!, observation, item.reason, factPolicyOf(row.job_id));
             const canAccept = eligible && notRetracted({ kind: "observe", characterId: currentCharacter!.id, field: observation.field, value: observation.value,
               mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: source.turnId,
                 turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash,
                 paragraphId: observation.paragraphId, quote: observation.quote } });
             // A Profile Edit Proposal can only be applied or dismissed; every other detail keeps its own rules.
             const allowedActions = proposal ? ["dismiss", "confirm"] : ["dismiss", ...(writable && (currentCharacter?.origin.kind !== "protagonist" || (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(observation.field)) ? ["confirm"] : []), ...(canAccept ? ["accept"] : [])];
-            return { observationIndex: item.index, field: observation.field, value: observation.value, quote: observation.quote,
+            const authored = proposal && currentCharacter ? authoredValueForCastField(currentCharacter.origin.kind === "protagonist" ? startingProfile
+              : currentCharacter.campaignProfile ? characterProfileSchema.parse(currentCharacter.campaignProfile) : undefined, observation.field) : undefined;
+            return { observationIndex: item.index, field: observation.field, value: proposal ? proposedValueForCastField(authored, observation.field, observation.value) : observation.value, quote: observation.quote,
               reason: item.reason, allowedActions, ...(query.view === "review" ? { canAcceptObservation: canAccept,
                 ...(!canAccept ? { acceptDisabledReason: eligible ? "retracted_source" : "source_not_eligible" } : {}) } : {}),
               sourceHash: row.source.sourceHash,
-              ...(proposal && currentCharacter ? optionalCurrentValue(authoredValueForCastField(currentCharacter.origin.kind === "protagonist" ? startingProfile
-                : currentCharacter.campaignProfile ? characterProfileSchema.parse(currentCharacter.campaignProfile) : undefined, observation.field)) : {}),
+              ...optionalCurrentValue(authored),
               ...(proposal && currentCharacter?.origin.kind === "protagonist" && starting ? { profileRevision: starting.revision } : {}) };
           });
           return { id: row.id, reason: row.reason, reviewRevision,
@@ -156,13 +168,16 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           observation: row.proposal.observations[request.observationIndex] })) throw new CampaignCastError("cast_invalid_request");
         if ((await client.query("SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2 AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1", [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
         const observation = row.proposal.observations[request.observationIndex];
-        // Fields R0 itself writes keep their old refusal, dismissal included. A newer tracked field can only be
-        // dismissed here: R0 cannot confirm it, and refusing dismissal too would leave a rollback inbox stuck.
+        if (request.action !== "dismiss" && !castTrackedFieldSchema.safeParse(observation.field).success) throw new CampaignCastError("cast_invalid_request");
+        if (request.action === "confirm" && observation.field === "state.status" && !isCastStatusValue(request.confirmedValue ?? observation.value)) throw new CampaignCastError("cast_invalid_request");
+        // The original fields keep their old refusal, dismissal included. Refusing to dismiss a newer one would leave the inbox stuck.
         const r0Field = castFieldSchema.safeParse(observation.field).success;
-        if (request.action !== "dismiss" && !r0Field) throw new CampaignCastError("cast_invalid_request");
         const applyingProposal = proposalDetail && request.action === "confirm";
         if (applyingProposal) {
-          const value = request.confirmedValue ?? observation.value;
+          const profile = character.origin.kind === "protagonist" ? (await readEffectiveStartingProfileAt(client, scope)).profile
+            : character.campaignProfile ? characterProfileSchema.parse(character.campaignProfile) : undefined;
+          const value = request.confirmedValue ?? proposedValueForCastField(authoredValueForCastField(profile, observation.field), observation.field, observation.value);
+          const shaped = authoredShapeForCastField(observation.field, value);
           // Applying a blank value would erase the authored field rather than change it.
           if (!value.trim()) throw new CampaignCastError("cast_invalid_request");
           try { validateCastFiction(value); } catch { throw new CampaignCastError("cast_invalid_request"); }
@@ -176,18 +191,18 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
               || stored.revision !== request.expectedProfileRevision) throw new CampaignCastError("cast_revision_conflict");
             const effective = stored.effective;
             const next = structuredClone(effective.profile ?? characterProfileSchema.parse({})) as Record<string, any>;
-            next[section]![key] = value;
+            next[section]![key] = shaped;
             let parsed: { name: string; profile: z.infer<typeof characterProfileSchema> };
             try { parsed = campaignCharacterProfileSchema.parse({ name: effective.name || character.name, profile: next }); } catch { throw new CampaignCastError("cast_invalid_request"); }
             await writeStartingCharacterProfile(client, scope, parsed, "manual");
           } else {
             await applyAuthoredProfileEditWithClient(client, scope, character.id, { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary,
-              expectedCharacterRevision: character.revision, idempotencyKey: `detail:${id}:${sha256(request.idempotencyKey)}`, set: { [path]: value } }, editingEnabled);
+              expectedCharacterRevision: character.revision, idempotencyKey: `detail:${id}:${sha256(request.idempotencyKey)}`, set: { [path]: shaped } }, editingEnabled);
           }
           cast = await initializeCastWithClient(client, scope);
         }
-        if (r0Field && !proposalDetail &&isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
-        if (character.originProfile && !proposalDetail && request.action !== "dismiss" && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
+        if ((r0Field || request.action !== "dismiss") && !proposalDetail && isSeededFixedCandidateHidden(character.campaignProfile && characterProfileSchema.parse(character.campaignProfile), observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
+        if (character.originProfile && !proposalDetail && request.action !== "dismiss" && !SEEDED_EDIT_FIELDS.includes(observation.field)) throw new CampaignCastError("cast_fixed_field_override", [{ path: observation.field, code: "fixed_field" }]);
         if (request.action === "dismiss") {
           const result = reviewCastDetailResultSchema.parse({ character, revision: cast.revision, boundary: cast.boundary, candidateId: id,
             observationIndex: request.observationIndex, disposition: "dismiss" });
@@ -200,7 +215,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         let observationId: string | undefined;
         if (request.action === "accept") {
           const reason = resolution.pendingObservations.find(item => item.index === request.observationIndex)!.reason;
-          if (!canAcceptReviewedCastObservation(source, turn.effective_narration, observation, reason)) throw new CampaignCastError("cast_invalid_request");
+          if (!canAcceptReviewedCastObservation(source, turn.effective_narration, observation, reason, (await readCandidateFactPolicies(client, scope, [row.job_id]))(row.job_id))) throw new CampaignCastError("cast_invalid_request");
           const receipt = await applyCastBatchWithClient(client, scope, { boundary: cast.boundary, idempotencyKey: `detail:${id}:${sha256(request.idempotencyKey)}`,
             commands: [{ kind: "observe", characterId: character.id, field: observation.field, value: observation.value,
               mode: "fact", speakerCharacterId: null, supersedesObservationId: null,
@@ -233,7 +248,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           [id, scope.campaignId, scope.ownerUserId])).rows[0];
         if (!row) throw new CampaignCastError("cast_not_found");
         const source = castDiscoverySourceSchema.parse(row.source);
-        const turn = (await client.query("SELECT turn_number,correction_revision,effective_narration FROM effective_turn_narrations WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3",
+        const turn = (await client.query("SELECT n.turn_number,n.correction_revision,n.effective_narration,t.pov_character_id FROM effective_turn_narrations n JOIN turns t ON t.id=n.turn_id WHERE n.turn_id=$1 AND n.campaign_id=$2 AND n.owner_user_id=$3",
           [source.turnId, scope.campaignId, scope.ownerUserId])).rows[0];
         if (row.status === "cancelled" || source.scope.campaignId !== scope.campaignId || source.scope.ownerUserId !== scope.ownerUserId
           || source.timelineRevision !== cast.boundary.timelineRevision || !turn || turn.turn_number !== source.turnNumber
@@ -263,15 +278,16 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         if (resolved?.removed || proposedTarget?.removed) throw new CampaignCastError("cast_character_removed");
         const activeDismissals = await readActiveReviewDismissals(client, scope, cast.characters);
         if (isReviewDismissed(activeDismissals, source, { kind: "identity", proposal: row.proposal })) throw new CampaignCastError("cast_invalid_request");
-        const validated = resolveCastDiscoveryEvidence({ source, candidate: { ...row.proposal, existingCharacterId: proposedTarget?.id ?? row.proposal.existingCharacterId }, knownCharacters: cast.characters.filter(person => !person.mergedIntoCharacterId),
+        const factPolicy = (await readCandidateFactPolicies(client, scope, [row.job_id]))(row.job_id);
+        // "You" is the source turn's Point-of-View Character, as publication reads it.
+        const pointOfView = cast.characters.find(person => turn.pov_character_id ? person.id === turn.pov_character_id : person.origin.kind === "protagonist");
+        const validated = resolveCastDiscoveryEvidence({ source, factPolicy, pointOfViewCharacterId: pointOfView?.mergedIntoCharacterId ?? pointOfView?.id,
+          ...(factPolicy === "sentence_v2" ? { currentStatuses: await readCastStatusesAtWithClient(client, scope, source.turnNumber) } : {}), candidate: { ...row.proposal, existingCharacterId: proposedTarget?.id ?? row.proposal.existingCharacterId }, knownCharacters: cast.characters.filter(person => !person.mergedIntoCharacterId),
           characterId: resolved?.id ?? null });
         if (!validated.candidate) throw new CampaignCastError("cast_invalid_request");
         const dismissedIndexes = row.proposal.observations.flatMap((observation: any, index: number) =>
           isReviewDismissed(activeDismissals, source, { kind: "detail", proposal: row.proposal, observation }) ? [index] : []);
-        // Validated observations keep proposal order without the held ones; recover each one's proposal index.
-        const heldIndexes = new Set(validated.pendingObservations.map(item => item.index));
-        const validatedIndexes = row.proposal.observations.map((_: unknown, index: number) => index).filter((index: number) => !heldIndexes.has(index));
-        const candidate = { ...validated.candidate, observations: validated.candidate.observations.map((observation, position) => ({ ...observation, index: validatedIndexes[position] as number }))
+        const candidate = { ...validated.candidate, observations: validated.candidate.observations.map((observation, position) => ({ ...observation, index: validated.observationIndexes[position]! }))
           .filter(observation => !dismissedIndexes.includes(observation.index)) };
         for (const index of dismissedIndexes) if (!validated.pendingObservations.some(item => item.index === index)) validated.pendingObservations.push({ index, reason: "dismissed" });
         // A lasting change to an authored character is held as a Profile Edit Proposal, exactly as publication holds it;
@@ -288,8 +304,8 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
           if (!character || !lasting.length) return;
           const { observations: _observations, ...proposal } = castPersistedCandidateSchema.parse(row.proposal);
           // The identity row keeps its own key; this one is unique per identity candidate and resolves once.
-          await insertProfileEditProposalWithClient(client, { scope, jobId: row.job_id, chunkOrdinal: row.chunk_ordinal, localKey: `review:${id}`,
-            source, proposal, character, revision: cast.revision, boundary: cast.boundary, observations: lasting });
+          await insertHeldDetailsWithClient(client, { scope, jobId: row.job_id, chunkOrdinal: row.chunk_ordinal, localKey: `review:${id}`,
+            source, proposal, character, revision: cast.revision, boundary: cast.boundary, held: heldProposals(lasting) });
         };
         const evidence = (quote: { paragraphId: string; quote: string }): Extract<CastEvidence, { kind: "turn" }> => ({ kind: "turn",
           turnId: source.turnId, turnNumber: source.turnNumber, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash,

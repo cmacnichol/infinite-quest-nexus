@@ -2540,7 +2540,7 @@ integration("durable Story Engine integration", () => {
       }
     });
 
-    it("a marked Story Memory cast-context (V4) job sends the block and gives the reviewer a manifest entry for it", async () => {
+    it("a Story Memory cast-context (V5) job sends the block and gives the reviewer a manifest entry for it", async () => {
       const { scope, characterId } = await startingCharacterCampaign();
       const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
       const current = await cast.current(scope);
@@ -2561,9 +2561,9 @@ integration("durable Story Engine integration", () => {
         orchestration_private: { sourceEvidenceManifest?: { entries: { sourcePath: string; source: Record<string, unknown>; semanticRole: string; selectionGroup: string; id: string }[]; requiredReviewEvidenceIds: string[] } } }>(
         "SELECT context_options, generation_base_identity, orchestration_private FROM generation_jobs WHERE id = $1", [job.id]);
       const row = stored.rows[0]!;
-      expect(row.context_options.pointOfView).toEqual({ characterId: null });
+      expect(row.context_options.pointOfView).toEqual({ characterId });
       expect(row.context_options.storyMemoryPolicy?.castContext).toBe(true);
-      expect(row.generation_base_identity.version).toBe("generation-base-v4");
+      expect(row.generation_base_identity.version).toBe("generation-base-v5");
       const sent = storyPayloadAfter(requestOffset).authoritative_context;
       expect(sent.pointOfViewSituation).toMatchObject({ characterId, asOfTurn: 2,
         fields: [{ field: "state.location", value: "the lighthouse stair", source: "user_edit", turnNumber: 2 }] });

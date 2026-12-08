@@ -51,14 +51,14 @@ integration("Story Memory enrollment", () => {
     action: "Continue the enrollment boundary.", providerProfileId, idempotencyKey,
     context: { budgetTokens: 16_000, compression: "full", recentTurns: 8 }
   });
-  it("defaults newly captured cast-enabled snapshots to v7 without changing the saved legacy snapshot", async () => {
+  it("defaults newly captured cast-enabled snapshots to the newest protocol without changing the saved legacy snapshot", async () => {
     const imported = await importCampaign("cast capability");
     const capture = (castContextEnabled: boolean) => withTransaction(pool, (client) => resolveStoryMemoryPolicySnapshot(client,
       { ownerUserId, campaignId: imported.campaignId, providerProfileId, requestedModel: "" },
       { installedCapability: "r3", enforceEnabled: true, castContextEnabled, castEditingEnabled: true }));
     const old = await capture(false);
     const enabled = await capture(true);
-    expect(enabled).toMatchObject({ castContext: true, contextProtocol: "current-continuity-v9", promptProtocol: "story-v19-state-edit-precedence" });
+    expect(enabled).toMatchObject({ castContext: true, contextProtocol: "current-continuity-v13", promptProtocol: "story-v21-character-status" });
     expect(old).not.toHaveProperty("castContext");
     expect(await capture(false)).toEqual(old);
   });

@@ -1520,7 +1520,7 @@ describe("durable cast discovery", () => {
       adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", schemaHash: getProviderOutputSchemaV2("cast_discovery").schemaHash,
       streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true
     }] });
-    const frozen = await prepareCastDiscoveryExecution({ ownerUserId, execution, responseFormatCapabilities, ports: {
+    const frozen = await prepareCastDiscoveryExecution({ ownerUserId, execution, factPolicy: "strict", responseFormatCapabilities, ports: {
       async resolvePreset() { return { slug: "fixture", name: "Fixture", versionId: "v1", version: 1, configHash: "a".repeat(64),
         config: { model: "fixture" }, systemPrompt: "Frozen preset." }; },
       async discoverModels() { return [{ id: "fixture", contextWindowTokens: 32768, maxOutputTokens: 2048,
@@ -2004,7 +2004,7 @@ describe("durable cast discovery", () => {
       model: "@preset/fixture", contextWindowTokens: 32768, maxOutputTokens: 2048, temperature: 0.2, requestTimeoutMs: 120000,
       configuration: {}, executionRevision: "revision", authorityRevision: "authority", endpointIdentity: "endpoint",
       textSelection: { kind: "openrouter_preset", slug: "fixture" }, async execute() { throw new Error("Checkpoint must not dispatch"); } };
-    return prepareCastDiscoveryExecution({ ownerUserId, execution, identityPolicy, ports: {
+    return prepareCastDiscoveryExecution({ ownerUserId, execution, factPolicy: "strict", identityPolicy, ports: {
       async resolvePreset() { return { slug: "fixture", name: "Fixture", versionId: "v1", version: 1, configHash: "a".repeat(64), config: { model: "fixture" }, systemPrompt: "Frozen." }; },
       async discoverModels() { return [{ id: "fixture", contextWindowTokens: 32768, maxOutputTokens: 2048 }]; }
     } });

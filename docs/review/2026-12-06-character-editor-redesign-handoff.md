@@ -6,7 +6,7 @@ Baseline: `main` at `1c17a47a`, the merge of [PR 239](https://github.com/cmacnic
 
 ## Status
 
-Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8 is merged, and Phases 9 and 10 are in progress.** The [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) has three parts. Part 8.0, the Chronicle retrieval repair, merged as PR 250, 8a, the server side, as PR 251, and 8b, the selector in both clients, as PR 252 (all 2026-12-07). Release 9a of the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md), the readers, merged as PR 253 on 2026-12-07. Release 9b, the writer, merged as PR 254. Release 10a of the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), the readers, is built on the branch `feat/tracking-readers` and waits for its pull request.
+Phases 0 to 7 and character tracking R0 and R1 are merged. **Phase 8 is merged, and Phases 9 and 10 are in progress.** The [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md) has three parts. Part 8.0, the Chronicle retrieval repair, merged as PR 250, 8a, the server side, as PR 251, and 8b, the selector in both clients, as PR 252 (all 2026-12-07). Release 9a of the [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md), the readers, merged as PR 253 on 2026-12-07. Release 9b, the writer, merged as PR 254. Release 10a of the [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), the readers, merged as PR 255. Release 10b, better facts and status, is on the branch `feat/character-facts`.
 
 Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07 after the repair was merged in. Their findings were fixed in the plans. The fixes from the second review have not been reviewed again. The user accepted the rulings in all three plans on 2026-12-07, including Phase 8 Rulings 8 to 10, which were added later.
 
@@ -25,7 +25,7 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 | Two misleading messages in the Characters panel | Merged with this page | [242](https://github.com/cmacnichol/infinite-quest-nexus/pull/242) |
 | Phase 8: point-of-view selector and generation | **Merged.** [Phase 8 plan](../superpowers/plans/2026-12-06-character-editor-phase-8-point-of-view.md). 8.0 (PR 250), 8a (PR 251), 8b (PR 252). A real text model has not been tried yet | |
 | Phase 9: Starting Character profile moves into the cast journal | [Phase 9 plan](../superpowers/plans/2026-12-06-character-editor-phase-9-consolidate-authority.md). 9a merged (PR 253); 9b merged (PR 254); 9c not started | |
-| Phase 10: Flesh out, photos, Auto toggles, status behaviour | [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which includes tracking R2 to R4. 10a built on `feat/tracking-readers`; 10b to 10d not started | |
+| Phase 10: Flesh out, photos, Auto toggles, status behaviour | [Phase 10 plan](../superpowers/plans/2026-12-06-character-editor-phase-10-tracking-r2-r4.md), which includes tracking R2 to R4. 10a merged (PR 255); 10b on `feat/character-facts`; 10c and 10d not started | |
 
 **Deployment, as the user last reported it on 2026-12-06:** Phase 3b was deployed outside production. Production ran a build older than the whole redesign. Nothing is recorded about the deployment of Phases 5 to 7. Ask before you rely on it.
 
@@ -40,6 +40,19 @@ Two fresh subagents reviewed the plans: one on 2026-12-06, and one on 2026-12-07
 1. **CI on `main`** for the latest commit (`20944ce6` on 2026-12-07).
 2. **The fixes in PR 242 have not been tried in the running app.** Integration and browser tests were not run locally for them either. They cover adding a character with a removed character's name, and applying a story draft with nothing ticked.
 3. **Review items whose paragraph contains "if" cannot be attached.** The server permanently refuses them (422) because of `prospective` in `packages/domain/src/campaign-cast-discovery.ts`, even for "as if". *Accept all suggestions* skips such an item with a note, so it does not block a run. [PR 214](https://github.com/cmacnichol/infinite-quest-nexus/pull/214) fixed the "as if" case, but the user decided on 2026-12-06 to close it without merging because it is too dated. Do not revive it. Phase 10 plans a new fix for new discovery jobs (its Ruling 4 and Task 2).
+
+## Merge and release order
+
+Merge the remaining pull requests in this order: **10b, 10c, 10d, 9c**. Each branch starts from the one before it, so a later one cannot be merged first. Merging is not releasing. Before each release:
+
+| Release | Branch | Before it is released | It can go back to |
+| --- | --- | --- | --- |
+| 8a and 8b | on `main` | Release them together, after a switched campaign is played on a real text model | |
+| 9b | on `main` | 9a is deployed wherever 9b goes, and the rollback is rehearsed on a copy of a real database (not done yet) | 9a |
+| 10b | `feat/character-facts` | 10a is deployed everywhere | 10a |
+| 10c | `feat/flesh-out` | 10b is deployed everywhere | 10b |
+| 10d | `feat/reference-photos` | 10c is deployed everywhere | 10c |
+| 9c | `feat/starting-profile-cleanup` | 9b has run for one release, the user confirms, and a backup exists. Do not merge it before that, because it removes columns | a backup only |
 
 ## Next steps, in order
 

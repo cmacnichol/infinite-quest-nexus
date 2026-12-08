@@ -188,7 +188,7 @@ export function factSentences(paragraph: string): { text: string; start: number;
 - **Status.** `dead` needs a completed death of the subject. "Dying", "left for dead" and "dead tired" do not count. `missing` needs the narration to say nobody knows where they are. `departed` needs a lasting exit, not leaving the room. `alive` is published only to end `missing` or `departed`. From `dead` it goes to review.
 - **Stable fields and structured appearance** keep the strict rule: name and value in one sentence, no pronoun. Authored characters get proposals (D43).
 
-- [ ] **Step 1: Write the failing table tests,** at least these rows:
+- [x] **Step 1: Write the failing table tests,** at least these rows:
 
 | Paragraph | Field and value | Result |
 | --- | --- | --- |
@@ -206,8 +206,8 @@ export function factSentences(paragraph: string): { text: string; start: number;
 | `You pull on the grey cloak.` | clothing for the recorded character | publish |
 | `Her hair was red.` after one named woman | `appearance.hair` | drop |
 
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus `tests/unit/campaign-cast-discovery.test.ts` unchanged.**
-- [ ] **Step 5: Commit.** `feat(domain): judge character facts by sentence`
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus `tests/unit/campaign-cast-discovery.test.ts` unchanged.**
+- [x] **Step 5: Commit.** `feat(domain): judge character facts by sentence`
 
 ### Task 3: The fixture set and the gate
 
@@ -225,11 +225,11 @@ export function factSentences(paragraph: string): { text: string; start: number;
   - more true situation facts are published, otherwise the release has no purpose
 - The unit test asserts the four limits and prints the numbers. The limits stay in the test, so a later change cannot pass the gate by accident.
 
-- [ ] **Step 1: Write the fixtures and the evaluation test.** Run it with the old policy and record the baseline in the fixture's header. Commit this before Task 2: `test(cast): label character fact paragraphs`. The tests for the limits of `sentence_v2` are added in Step 2.
-- [ ] **Step 2: Run with `sentence_v2`.** If a limit fails, fix the rule, not the label. A wrong label needs a written reason in the commit.
-- [ ] **Step 3: Optional live check.** With the user's permission for the provider cost, run the new prompt over the paragraphs once and report the same numbers. The result goes in the pull request text, not in CI.
-- [ ] **Step 4: Commit.** `test(cast): measure fact rules on labelled paragraphs`
-- [ ] **Step 5: Stop if the gate fails.** Report the numbers to the user. Tasks 4 to 6 do not merge with `sentence_v2` active.
+- [x] **Step 1: Write the fixtures and the evaluation test.** Run it with the old policy and record the baseline in the fixture's header. Commit this before Task 2: `test(cast): label character fact paragraphs`. The tests for the limits of `sentence_v2` are added in Step 2.
+- [x] **Step 2: Run with `sentence_v2`.** If a limit fails, fix the rule, not the label. A wrong label needs a written reason in the commit.
+- [ ] **Step 3: Optional live check (not run).** With the user's permission for the provider cost, run the new prompt over the paragraphs once and report the same numbers. The result goes in the pull request text, not in CI.
+- [x] **Step 4: Commit.** `test(cast): measure fact rules on labelled paragraphs`
+- [x] **Step 5: Stop if the gate fails.** Report the numbers to the user. Tasks 4 to 6 do not merge with `sentence_v2` active.
 
 ### Task 4: Discovery writes the new facts
 
@@ -246,9 +246,9 @@ export function factSentences(paragraph: string): { text: string; start: number;
 - For the Starting Character and world characters, structured appearance becomes a Profile Edit Proposal (D43). `authoredPathForCastField` already maps `appearance.description`. The structured paths map to themselves.
 - Discovery still reads a correction as a new source and drops facts from replaced text.
 
-- [ ] **Step 1: Write the failing tests:** `an old admission replays under the old rules`; `a new admission publishes a pronoun fact with its quote`; `status updates for a world character without review`; `a speaker's claim of death goes to review`; `returning from the dead goes to review, and accepting and undoing work`; `structured appearance of a Discovered Character is published and of a world character is proposed`; `rewind removes the status`; `rejected output changes nothing`; `two workers cannot publish one job twice`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus the `campaign-cast-discovery` and `campaign-cast-observation-decisions` integration files.**
-- [ ] **Step 5: Commit.** `feat(cast): record status and details from ordinary prose`
+- [x] **Step 1: Write the failing tests:** `an old admission replays under the old rules`; `a new admission publishes a pronoun fact with its quote`; `status updates for a world character without review`; `a speaker's claim of death goes to review`; `returning from the dead goes to review, and accepting and undoing work`; `structured appearance of a Discovered Character is published and of a world character is proposed`; `rewind removes the status`; `rejected output changes nothing`; `two workers cannot publish one job twice`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus the `campaign-cast-discovery` and `campaign-cast-observation-decisions` integration files.**
+- [x] **Step 5: Commit.** `feat(cast): record status and details from ordinary prose`
 
 ### Task 5: Status in story context
 
@@ -265,9 +265,9 @@ export function factSentences(paragraph: string): { text: string; start: number;
 - **The leader of the base turn counts as named in the scene** (Phase 8 Task 5). If that character died in the turn, the next leader's request still gets their record, with the status.
 - `hasSwitchedPointOfView` no longer selects the protocol. Remove that branch, and keep v19 and v20 readable for frozen jobs.
 
-- [ ] **Step 1: Write the failing tests:** `omits a dead pinned character and includes one named in the direction`; `keeps a dead point-of-view character's situation`; `v19 and v20 jobs select as before`; `an unswitched campaign retrieves the same memories under v8 and v12`, with a direction that names the Starting Character; `a v12 job and a v13 job each go from enqueue through claim to commit`; `the last leader, who died in the base turn, is sent with the status after a switch`; `a switched campaign finds led turns under v12 and v13`; `the v21 request of an unswitched campaign differs from v19 only in the listed parts`; `a status change between enqueue and commit makes the job stale`; `no game data in v21`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus Phase 8's `generation-point-of-view` and `point-of-view-retrieval` integration files, and `chronicle-generation-recall`.**
-- [ ] **Step 5: Commit.** `feat(generation): tell the story who is dead or gone`
+- [x] **Step 1: Write the failing tests:** `omits a dead pinned character and includes one named in the direction`; `keeps a dead point-of-view character's situation`; `v19 and v20 jobs select as before`; `an unswitched campaign retrieves the same memories under v8 and v12`, with a direction that names the Starting Character; `a v12 job and a v13 job each go from enqueue through claim to commit`; `the last leader, who died in the base turn, is sent with the status after a switch`; `a switched campaign finds led turns under v12 and v13`; `the v21 request of an unswitched campaign differs from v19 only in the listed parts`; `a status change between enqueue and commit makes the job stale`; `no game data in v21`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus Phase 8's `generation-point-of-view` and `point-of-view-retrieval` integration files, and `chronicle-generation-recall`.**
+- [x] **Step 5: Commit.** `feat(generation): tell the story who is dead or gone`
 
 ### Task 6: Status and details on the character page
 
@@ -281,9 +281,19 @@ export function factSentences(paragraph: string): { text: string; start: number;
 - The badge and the selector read the same value.
 - Structured appearance fields are editable for every character. Old `appearance.description` text appears read-only as **Other visual details** (D51).
 
-- [ ] **Step 1: Write the failing tests.** **Step 2: Run and confirm they fail.** **Step 3: Implement in the shared model, then Nexus, then web-next.**
-- [ ] **Step 4: Documentation and gate.** The runbook boundary for `sentence_v2`, v21, v12, v13 and status writes, including how old builds treat each. The user guide for status. `pnpm check`, unit, integration, `pnpm test:e2e`, docs build.
-- [ ] **Step 5: Commit.** `feat(web): show and edit character status`. Review the branch. Put the gate's numbers in the pull request text. Ask the user before pushing.
+- [x] **Step 1: Write the failing tests.** **Step 2: Run and confirm they fail.** **Step 3: Implement in the shared model, then Nexus, then web-next.**
+- [x] **Step 4: Documentation and gate.** The runbook boundary for `sentence_v2`, v21, v12, v13 and status writes, including how old builds treat each. The user guide for status. `pnpm check`, unit, integration, `pnpm test:e2e`, docs build.
+- [x] **Step 5: Commit.** `feat(web): show and edit character status`. Review the branch. Put the gate's numbers in the pull request text. Ask the user before pushing.
+
+**As built (10b):**
+- The gate's numbers are in the assertion messages of `tests/unit/cast-fact-evaluation.test.ts`, because tests in this repository may not write to the console.
+- A direct model that has verified only `cast-discovery-v1` falls back to `strict`, so discovery does not stop for it.
+- Only an uncertain status goes to review. Other uncertain facts are dropped, which keeps the number of review items down.
+- The integration cases for status in story context are in `generation-point-of-view.integration.test.ts`. They share its harness.
+- A submission creates the Starting Character's cast row when a campaign has none, because every v21 job names one.
+- The older appearance text is labelled **Other visual details (older text)**. The structured field already has the name **Other visual details**. The text can also be removed, with Undo. Otherwise wrong old text would stay in the story's context with no way to take it out.
+- Two changes are not in the task list. Several distinguishing features used to become a conflict, so they now join into one list. Structured looks of a Discovered Character never reached the story, so `cast-context-v3` sends them as `appearance.summary`.
+- The optional live check was not run. It needs the user's permission for the cost.
 
 ---
 

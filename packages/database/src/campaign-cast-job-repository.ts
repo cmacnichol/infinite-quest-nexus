@@ -55,7 +55,7 @@ export function readCastDiscoveryExecution(value: unknown): CastDiscoveryExecuti
   if (!plan || plan.protocolVersion !== CAST_DISCOVERY_PROTOCOL || !isCastDiscoveryTimeout(plan.requestTimeoutMs)) throw new Error("Invalid cast discovery execution snapshot.");
   if (!parsed.admission) return { providerProfileId, plan };
   const identity = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy: parsed.admission.identityPolicy, factPolicy: parsed.admission.factPolicy, promptIdentifier: parsed.admission.promptIdentifier });
-  const trustedPrompt = castDiscoveryTrustedPrompt(identity.promptIdentifier);
+  const trustedPrompt = castDiscoveryTrustedPrompt(identity.promptIdentifier, identity.factPolicy);
   const routeBasis = readTextExecutionRouteBasis(parsed.admission.routeBasis);
   const frozenResponseContracts = readFrozenResponseContractsV2(parsed.admission.frozenResponseContracts);
   if (routeBasis.credentialReference !== providerProfileId || frozenResponseContracts.queuedPolicy.providerProfileId !== providerProfileId) {

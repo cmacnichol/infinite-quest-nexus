@@ -1,4 +1,4 @@
-import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, isStatusContextProtocol, STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, sha256Hex, z, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
+import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, z, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
 import { protectedFactSchema, protectedFactSourceCoverageSchema } from "./story-history-facts.js";
 export type { ReviewEvidenceReference } from "@infinite-quest/contracts";
@@ -80,14 +80,13 @@ type FrozenPointOfViewMarkers = Readonly<{
   pointOfView: { characterId: string | null } | null;
 }>;
 /**
- * A job frozen by a newer binary is held, never run. The next protocol adds its marker here one release before it is
- * written. Today that is the character status protocol: v21 with v12 or v13.
+ * A job frozen by a newer binary is held, never run. This binary runs every protocol it can read, so nothing is
+ * held today. The next protocol adds its marker here one release before it is written.
  */
-export function generationJobNeedsNewerBinary(input: FrozenPointOfViewMarkers): boolean {
-  return input.storyMemoryPolicy?.promptProtocol === STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION
-    || isStatusContextProtocol(input.storyMemoryPolicy?.contextProtocol);
+export function generationJobNeedsNewerBinary(_input: FrozenPointOfViewMarkers): boolean {
+  return false;
 }
-/** A switched job froze the point-of-view protocol, a V5 base and the same id in both places. Any other mix is corrupt. */
+/** A job for a chosen character froze a point-of-view protocol, a V5 base and the same id in both places. Any other mix is corrupt. */
 export function assertGenerationPointOfViewMarkers(input: FrozenPointOfViewMarkers): void {
   const chosenId = input.pointOfView?.characterId ?? null;
   const baseId = isGenerationBaseIdentityV5(input.baseIdentity) ? input.baseIdentity.pointOfViewCharacterId : null;

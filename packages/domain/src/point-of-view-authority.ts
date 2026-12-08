@@ -1,4 +1,4 @@
-import { CAST_POV_SITUATION_FIELDS, castTrackedFieldSchema, type CastCharacter } from "../../contracts/src/campaign-cast.js";
+import { CAST_POV_SITUATION_FIELDS, castTrackedFieldSchema, isCastFeatureList, splitCastFeatures, type CastCharacter } from "../../contracts/src/campaign-cast.js";
 import { characterProfileSchema } from "../../contracts/src/world-library.js";
 import { completeCharacterFictionProfile, projectCastFictionText, type CharacterFictionAuthority } from "./character-fiction-authority.js";
 import { sha256, stableStringify } from "./text.js";
@@ -35,7 +35,7 @@ export function castCharacterAuthority(person: CastCharacter): CastCharacterAuth
       continue;
     }
     const [section, key] = field.split(".") as [string, string];
-    sections[section]![key] = field === "appearance.distinguishingFeatures" ? [value] : value;
+    sections[section]![key] = isCastFeatureList(field) ? splitCastFeatures(value) : value;
   }
   const projected = completeCharacterFictionProfile(characterProfileSchema.parse({ ...sections, unclassifiedNotes: fiction(base.unclassifiedNotes) }));
   const empty = [projected.profile.story, projected.profile.appearance, { notes: projected.profile.unclassifiedNotes }]

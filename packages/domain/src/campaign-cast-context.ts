@@ -1,4 +1,4 @@
-import { isPointOfViewContextProtocol, usesYieldingStateEdits } from "../../contracts/src/story-prompt.js";
+import { isPointOfViewContextProtocol, isStatusContextProtocol, usesYieldingStateEdits } from "../../contracts/src/story-prompt.js";
 import { castContextStatusFictionFieldSchema, castGenerationSnapshotSchema, type CastGenerationSnapshot } from "../../contracts/src/campaign-cast-context.js";
 import { castFieldSchema, stateEditReplacement, type CastEvidence, type CastField } from "../../contracts/src/campaign-cast.js";
 import { castEvidenceOrder, projectCastProfile, validateCastFiction } from "./campaign-cast.js";
@@ -11,7 +11,7 @@ export type CastV2ContextField = { field: string; value: string; authority: "use
   source: { kind: string; effectiveTurnNumber?: number; turnNumber?: number } };
 export type CastContextRecord = { characterId: string; revision: number; content: string; fields: (CastContextField | CastV2ContextField)[] };
 export type CastContextReason = "direct_reference" | "open_thread" | "pinned" | "recent_observation" | "recent_mention";
-export type CastContextExplanation = { selected: { characterId: string; name: string; reason: CastContextReason }[]; omitted: { characterId: string; reason: "budget" | "ignored" | "ambiguous" | "not_relevant" }[]; omittedFields?: { characterId: string; field: string; reason: "budget" }[] };
+export type CastContextExplanation = { selected: { characterId: string; name: string; reason: CastContextReason }[]; omitted: { characterId: string; reason: "budget" | "ignored" | "ambiguous" | "not_relevant" | "status" }[]; omittedFields?: { characterId: string; field: string; reason: "budget" }[] };
 export function castContextNotice(contextVersion: string, status: CastGenerationSnapshot["discoveryStatus"]): string {
   if (usesYieldingStateEdits(contextVersion)) {
     return status === "current" ? "User corrections are portrayal authority from their effective turn. User state edits are authority until later story evidence. Older conflicting facts remain historical evidence."
@@ -213,6 +213,9 @@ function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { directio
   // The Starting Character's and the viewpoint's authored fields do not decide how the others are ordered.
   const presetOwners = new Set(snapshot.characters.filter(person => !switched || (person.origin.kind !== "protagonist" && !unranked(person))).map(person => person.id));
   const usesPresets = snapshot.fiction!.some(item => presetOwners.has(item.characterId) && item.fields.some(field => field.source === "authored" || field.source === "campaign_edit"));
+  // Dead or departed: sent only when the direction, the scene or an open thread names them. A pin or recency is not enough.
+  const gone = new Set(isStatusContextProtocol(input.contextProtocol) ? snapshot.fiction!.filter(item => item.fields.some(field =>
+    field.field === "state.status" && (field.value === "dead" || field.value === "departed"))).map(item => item.characterId) : []);
   const ranked = snapshot.characters.filter(person => {
     if (unranked(person) || person.removed || person.mergedIntoCharacterId) return false;
     if (person.ignored) { omitted.push({ characterId: person.id, reason: "ignored" }); return false; }
@@ -226,6 +229,7 @@ function selectCastContextV2(snapshot: CastGenerationSnapshot, input: { directio
     const active = (!ambiguous || led >= 0) && recent > 0 && recent >= baseTurn - 2;
     const rank = direct.has(key) || led === 0 ? 0 : threads.has(key) ? 1 : usesPresets ? (active ? 2 : person.pinned ? 3 : 4) : (person.pinned ? 2 : active ? 3 : 4);
     if (rank === 4) omitted.push({ characterId: person.id, reason: ambiguous ? "ambiguous" : "not_relevant" });
+    else if (rank > 1 && gone.has(person.id)) { omitted.push({ characterId: person.id, reason: "status" }); return { person, rank: 4, recent }; }
     return { person, rank, recent };
   }).filter(item => item.rank < 4).sort((a, b) => a.rank - b.rank || b.recent - a.recent || a.person.id.localeCompare(b.person.id, "en"));
   const notice = castContextNotice(input.contextProtocol ?? "", current ? "current" : snapshot.discoveryStatus === "off" ? "off" : "pending");

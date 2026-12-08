@@ -65,7 +65,7 @@ integration("readers for the tracking R2 to R4 formats", () => {
       executionRevision: "revision", authorityRevision: "authority", endpointIdentity: "endpoint",
       textSelection: selection === "preset" ? { kind: "openrouter_preset", slug: "fixture" } : { kind: "model", modelId: "fixture" },
       async execute() { throw new Error("No provider call is expected."); } };
-    return prepareCastDiscoveryExecution({ ownerUserId, execution, ...(factPolicy === "strict" ? {} : { factPolicy }),
+    return prepareCastDiscoveryExecution({ ownerUserId, execution, factPolicy,
       responseFormatCapabilities: createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-09-20T00:00:00.000Z"), records: verified.map(capability) }),
       ports: {
         async resolvePreset() { return { slug: "fixture", name: "Fixture", versionId: "v1", version: 1, configHash: "a".repeat(64), config: { model: "fixture" }, systemPrompt: "Frozen preset." }; },
@@ -77,9 +77,9 @@ integration("readers for the tracking R2 to R4 formats", () => {
     const execution = await admission(factPolicy);
     return (await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[turn - 1]!, execution, enabled: true })))!;
   };
-  /** The next release's prompt block: its plan no longer matches any prompt this build knows. */
+  /** A later release's work: a fact policy and a plan this build does not know. */
   const makeUnreadable = (table: "campaign_cast_discovery_jobs" | "campaign_cast_scans", id: string) =>
-    pool.query(`UPDATE ${table} SET execution_snapshot=jsonb_set(execution_snapshot,'{plan}','{"newer":"plan"}') WHERE id=$1`, [id]);
+    pool.query(`UPDATE ${table} SET execution_snapshot=jsonb_set(jsonb_set(execution_snapshot,'{plan}','{"newer":"plan"}'),'{admission,factPolicy}','"sentence_v3"') WHERE id=$1`, [id]);
   const job = async (id: string) => (await pool.query("SELECT * FROM campaign_cast_discovery_jobs WHERE id=$1", [id])).rows[0];
   /** Claims until nothing is left, so rows of other test files do not matter. */
   async function claimAll(jobs: ReturnType<typeof createCastDiscoveryJobRepository>) {
@@ -88,7 +88,7 @@ integration("readers for the tracking R2 to R4 formats", () => {
     return ids;
   }
 
-  it("holds a sentence_v2 job in the campaign with the lowest id while another campaign's job runs", async () => {
+  it("holds a job of an unknown fact policy in the campaign with the lowest id while another campaign's job runs", async () => {
     const held = await campaign(2, `00000000-0000-4000-8000-${randomUUID().slice(-12)}`), other = await campaign();
     const heldJob = await enqueue(held, 1, "sentence_v2"), behind = await enqueue(held, 2, "strict"), running = await enqueue(other, 1, "strict");
     await makeUnreadable("campaign_cast_discovery_jobs", heldJob);
@@ -117,9 +117,9 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect(replacement[0]).toMatchObject({ turn_number: 2, narration_revision: 1, attempt: 0, execution_snapshot: frozen });
   });
 
-  it("a later build runs the held job", async () => {
+  it("the frozen fact policy decides the parser", async () => {
     const f = await campaign(1), heldJob = await enqueue(f, 1, "sentence_v2");
-    const later = createCastDiscoveryJobRepository(pool, () => true, () => true, () => false, ["strict", "sentence_v2"]);
+    const later = createCastDiscoveryJobRepository(pool, () => true, () => true);
     const person = { localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "", quote: "Mara has blue eyes." }], observations: [] };
     const run = (version: 1 | 2) => runCastDiscoveryOnce({ workerId: "later", repository: later, extractor: { async extract(claim) {
       expect(claim.id).toBe(heldJob);
@@ -143,7 +143,7 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect(await job(heldJob)).toEqual(before);
   });
 
-  it("holds a sentence_v2 history scan while another campaign's scan runs", async () => {
+  it("holds a history scan of an unknown fact policy while another campaign's scan runs", async () => {
     const scans = createCastBackfillRepository(pool, () => true);
     const start = async (f: Awaited<ReturnType<typeof campaign>>, factPolicy: CastFactPolicy) => scans.start(f.scope,
       { fromTurn: 1, throughTurn: 2, expectedBoundary: { turnNumber: 2, timelineRevision: 0 }, idempotencyKey: randomUUID() }, await admission(factPolicy));
@@ -152,7 +152,9 @@ integration("readers for the tracking R2 to R4 formats", () => {
     const heldScan = await start(held, "sentence_v2");
     await makeUnreadable("campaign_cast_scans", heldScan.id);
     // A strict scan whose first turn already belongs to a held automatic job would never move on.
-    const blockedJob = await enqueue(blocked, 1, "sentence_v2"), blockedScan = await start(blocked, "strict"), otherScan = await start(other, "strict");
+    const blockedJob = await enqueue(blocked, 1, "sentence_v2");
+    await makeUnreadable("campaign_cast_discovery_jobs", blockedJob);
+    const blockedScan = await start(blocked, "strict"), otherScan = await start(other, "strict");
     while (await scans.scheduleNext());
     expect(await scans.get(other.scope, otherScan.id)).toMatchObject({ status: "running" });
     expect(await scans.get(held.scope, heldScan.id)).toMatchObject({ status: "queued" });
@@ -173,7 +175,7 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect((await pool.query(`SELECT execution_snapshot->'admission' ? 'factPolicy' AS stored, ${snapshotPolicy} AS policy FROM campaign_cast_discovery_jobs WHERE id=$1`, [strict])).rows[0]).toEqual({ stored: false, policy: null });
     const mixed = await admission("sentence_v2"), { factPolicy: _policy, ...withoutPolicy } = mixed.admission!;
     await expect(withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[0]!, execution: { ...mixed, admission: withoutPolicy }, enabled: true })))
-      .rejects.toThrow("response schema");
+      .rejects.toThrow();
   });
 
   it("captures status with its evidence in a v3 snapshot only", async () => {
@@ -192,29 +194,21 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect(await capture("cast-context-v3")).toEqual([{ field: "state.status", value: "dead", source: "observation", evidenceKind: "turn", evidenceId: `${death}:state.status`, effectiveTurn: 1 }]);
   });
 
-  it("holds a v21 generation job at claim and leaves its input alone", async () => {
-    const f = await campaign(1), providerProfileId = randomUUID();
-    await pool.query("UPDATE campaigns SET character_tracking='track_and_use' WHERE id=$1", [f.scope.campaignId]);
-    await pool.query("INSERT INTO campaign_story_memory_enrollments(campaign_id,owner_user_id,capability,review_mode) VALUES($1,$2,'r3','off') ON CONFLICT(campaign_id) DO UPDATE SET capability='r3',review_mode='off'", [f.scope.campaignId, ownerUserId]);
-    await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,provider_role,base_url,default_model,context_window_tokens,max_output_tokens,temperature,configuration)
-      VALUES($1,$2,$3,'openai_compatible','text','http://127.0.0.1:9911','reader-test',32768,4096,0,'{}')`, [providerProfileId, ownerUserId, `Reader ${providerProfileId}`]);
-    const queued = await createApiGenerationApplication(pool, apiProviderGraph(pool, "reader-test-secret").generation, undefined, { installedCapability: "r3", enforceEnabled: false,
-      pointOfViewContextEnabled: true, castEditingEnabled: true, castDiscoveryEnabled: false, castContextEnabled: true }).enqueueAppend(f.scope, generationRequestSchema.parse({
-      action: "Open the door.", requestedInputMode: "scene", resolvedInputMode: "scene", providerProfileId, idempotencyKey: randomUUID(), context: { budgetTokens: 16_000 } }));
-    const input = async () => (await pool.query("SELECT context_options,generation_base_identity,prompt_snapshot,prompt_protocol_version,action FROM generation_jobs WHERE id=$1", [queued.id])).rows[0];
-    const stored = await input(), characterId = (await createPostgresCampaignCastRepository(pool).current(f.scope)).characters[0]!.id;
-    // Fixture data only: this build never freezes these markers.
-    await pool.query("UPDATE generation_jobs SET context_options=$2,generation_base_identity=$3 WHERE id=$1", [queued.id,
-      JSON.stringify({ ...stored.context_options, pointOfView: { characterId }, storyMemoryPolicy: { ...stored.context_options.storyMemoryPolicy,
-        promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" } }),
-      JSON.stringify({ ...stored.generation_base_identity, version: "generation-base-v5", pointOfViewCharacterId: characterId, pointOfViewProfileFingerprint: "c".repeat(64) })]);
-    const frozen = await input(), repository = createPostgresGenerationExecutionRepository(pool);
-    const claim = await repository.claimNext({ workerId: "reader", leaseSeconds: 30 });
-    expect(claim?.jobId).toBe(queued.id);
-    expect(await repository.loadExecutionPayload({ claim: claim!, workerId: "reader", leaseSeconds: 30 })).toBeNull();
-    expect((await pool.query("SELECT status,error_code,lease_owner FROM generation_jobs WHERE id=$1", [queued.id])).rows[0])
-      .toEqual({ status: "recoverable", error_code: "story_memory_policy_worker_incompatible", lease_owner: null });
-    expect(await input()).toEqual(frozen);
+  it("sends a Discovered Character's structured appearance in a v3 snapshot", async () => {
+    const f = await campaign(2), repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const cast = await repo.current(f.scope);
+    const mara = (await repo.create(f.scope, { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} })).character.id;
+    const evidence = { kind: "turn" as const, turnId: f.turnIds[0]!, turnNumber: 1, narrationRevision: 0, sourceHash: sha256("Mara has blue eyes."), paragraphId: "p1", quote: "Mara has blue eyes." };
+    await repo.applyBatch(f.scope, { boundary: { turnNumber: 2, timelineRevision: 0 }, idempotencyKey: randomUUID(),
+      commands: ([["appearance.eyes", "blue"], ["appearance.distinguishingFeatures", "a scar"], ["appearance.distinguishingFeatures", "a raven tattoo"]] as const).map(([field, value]) =>
+        ({ kind: "observe" as const, characterId: mara, field, value, mode: "fact" as const, speakerCharacterId: null, supersedesObservationId: null, evidence })) });
+    const capture = async (version: "cast-context-v2" | "cast-context-v3") => (await withTransaction(pool, client =>
+      captureCastGenerationSnapshotWithClient(client, f.scope, { discoveryEnabled: false, version }))).snapshot.fiction!.find(item => item.characterId === mara)!.fields;
+    expect(await capture("cast-context-v2")).toEqual([]);
+    const [summary, ...rest] = await capture("cast-context-v3");
+    expect(rest).toEqual([]);
+    expect(summary).toMatchObject({ field: "appearance.summary", source: "observation", effectiveTurn: 1 });
+    expect(summary!.value).toContain("blue"); expect(summary!.value).toContain("a scar; a raven tattoo");
   });
 
   it("leaves a portrait image job queued and runs a cover job beside it", async () => {

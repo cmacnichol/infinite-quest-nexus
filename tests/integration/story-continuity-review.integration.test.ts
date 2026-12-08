@@ -2438,14 +2438,14 @@ integration("durable continuity review", () => {
     )).rows[0]!.reviewer).toMatchObject({ enabled: true, primary: { effectiveContextWindowTokens: 5_000, effectiveOutputTokens: 4_096 } });
     expect((await pool.query<{ version: string }>(
       "SELECT generation_base_identity->>'version' AS version FROM generation_jobs WHERE id=$1", [job.id]
-    )).rows[0]!.version).toMatch(/^generation-base-v[34]$/);
+    )).rows[0]!.version).toBe("generation-base-v5");
     requests.length = 0;
     plannerCalls.length = 0;
     await runGenerationJob(pool, `narrow-reviewer-budget-${randomUUID()}`, 30, credentialSecret);
     const plannerCall = plannerCalls.at(-1);
     expect(await application.getJob({ ownerUserId, jobId: job.id })).toMatchObject({ status: "recoverable", errorCode: "context_budget_exceeded" });
     expect(plannerCall?.[14]).toBe(904);
-    expect(plannerCall?.[15]).toBe("current-continuity-v9");
+    expect(plannerCall?.[15]).toBe("current-continuity-v13");
     expect(requests.filter((body) => !body.includes("story-continuity-review-v1"))).toHaveLength(0);
     expect(requests.filter((body) => body.includes("story-continuity-review-v1"))).toHaveLength(0);
   });

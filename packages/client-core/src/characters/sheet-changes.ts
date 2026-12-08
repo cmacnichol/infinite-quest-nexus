@@ -1,4 +1,4 @@
-import { CAST_POV_SITUATION_FIELDS, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, castEvidenceOrder, castPointOfViewEligible, castFieldSchema, castTrackedFieldSchema, editStartingProfileSchema, observationDecisionRequestSchema, stateEditReplacement,
+import { CAST_POV_SITUATION_FIELDS, POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH, castEvidenceOrder, castPointOfViewEligible, castFieldSchema, castTrackedFieldSchema, editStartingProfileSchema, isCastFeatureList, joinCastFeatures, observationDecisionRequestSchema, stateEditReplacement,
   type CampaignCharacterProfile, type CampaignCharacterProfileUpdate, type CastBoundary, type CastDetail, type CastTrackedField,
   type EditAuthoredCastProfile, type EditCastCharacter, type EditStartingProfile, type ObservationDecisionRequest } from "@infinite-quest/contracts";
 import { changeCastEditor, createCastEditor, prepareCastSubmission, setCastEditorField } from "../campaign-cast-editor.js";
@@ -80,8 +80,8 @@ function castEditRequest(detail: CastDetail, changes: readonly SheetChange[], id
       draft = changeCastEditor(draft, change.path === "name" ? { name: value as string } : { aliases: value as string[] });
     } else {
       const field = castTrackedFieldSchema.parse(change.path);
-      if (Array.isArray(change.value)) throw new Error(INVALID_CHANGE);
-      draft = setCastEditorField(draft, field, change.value);
+      if (Array.isArray(change.value) && !isCastFeatureList(field)) throw new Error(INVALID_CHANGE);
+      draft = setCastEditorField(draft, field, Array.isArray(change.value) ? joinCastFeatures(change.value) : change.value);
     }
   }
   return { endpoint: "edit", body: prepareCastSubmission(draft, idempotencyKey).submission as EditCastCharacter };

@@ -8,7 +8,7 @@ import { createCastDiscoveryJobRepository, enqueueCastDiscoveryWithClient } from
 import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from '../../packages/contracts/src/text-execution-plan.js';
 import { buildCastDiscoverySource } from '../../packages/domain/src/campaign-cast-discovery.js';
 import { CAST_DISCOVERY_SYSTEM_PROMPT } from '../../packages/contracts/src/prompt-library.js';
-import { insertProfileEditProposalWithClient } from '../../packages/database/src/campaign-cast-profile-proposal-split.js';
+import { insertHeldDetailsWithClient } from '../../packages/database/src/campaign-cast-profile-proposal-split.js';
 import type { CastCandidateList } from '../../packages/contracts/src/campaign-cast-discovery.js';
 
 describe('cast review decisions', () => {
@@ -286,9 +286,9 @@ describe('cast review decisions', () => {
     const base = { revision: snapshot.revision, boundary: snapshot.boundary };
     await f.add('Corin', corin.id, ['tall'], { ...base, character: corin });
     const resolved = await f.add('Mara', mara.id, ['blue eyes', 'red hair'], { ...base, character: mara });
-    await withTransaction(pool, client => insertProfileEditProposalWithClient(client, { scope: f.scope, jobId: null, chunkOrdinal: 0, localKey: 'profile-edit', source: f.source,
+    await withTransaction(pool, client => insertHeldDetailsWithClient(client, { scope: f.scope, jobId: null, chunkOrdinal: 0, localKey: 'profile-edit', source: f.source,
       proposal: { localKey: 'profile-edit', name: starting.name, aliases: [], existingCharacterId: starting.id, identityEvidence: [{ paragraphId: 'p1', quote: f.observation('').quote }] },
-      character: starting, ...base, observations: [f.observation('a scar')] }));
+      character: starting, ...base, held: [{ observation: f.observation('a scar'), reason: 'profile_edit_proposal' }] }));
     const attached = await f.repo.resolveCandidate!(f.scope, matched, { ...await f.fence(), action: 'attach', characterId: aldous.id });
     const detail = await f.repo.detail(f.scope, aldous.id);
     await f.repo.detachAttachment(f.scope, aldous.id, detail.autoMatches[0]!.eventId, { ...await f.fence(), expectedCharacterRevision: attached.character.revision });

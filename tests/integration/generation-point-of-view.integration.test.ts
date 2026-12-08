@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
@@ -41,10 +42,10 @@ integration("submitting a turn with a point of view", () => {
   }, 60_000);
   afterAll(async () => { await pool?.end(); });
 
-  type Installation = { castContextEnabled?: boolean };
+  type Installation = { castContextEnabled?: boolean; historyCoverageEnabled?: boolean };
   const application = (installation: Installation = {}) => createApiGenerationApplication(pool, apiProviderGraph(pool, credentialSecret).generation, undefined, {
     installedCapability: "r3", enforceEnabled: false, pointOfViewContextEnabled: true, castEditingEnabled: true, castDiscoveryEnabled: false,
-    castContextEnabled: installation.castContextEnabled !== false });
+    castContextEnabled: installation.castContextEnabled !== false, historyCoverageEnabled: installation.historyCoverageEnabled !== false });
 
   /** A Storyteller campaign with Story Memory. `nextId` keeps the ids stable for the recorded job. */
   async function campaign(options: { nextId?: () => string; style?: string } = {}) {
@@ -75,6 +76,8 @@ integration("submitting a turn with a point of view", () => {
           [nextId(), ownerUserId, campaignId, turns, `You act in turn ${turns}.`, leader]);
         await pool.query("UPDATE campaigns SET active_turn_number=$2 WHERE id=$1", [campaignId, turns]);
       },
+      status: async (characterId: string, status: string) => { await repo.edit(scope, characterId, { ...await fences(), expectedCharacterRevision: await revision(characterId), setOverrides: { "state.status": status } } as never); },
+      pin: async (characterId: string) => { await repo.edit(scope, characterId, { ...await fences(), expectedCharacterRevision: await revision(characterId), pinned: true } as never); },
       eligible: async (characterId: string, pointOfViewEligible: boolean) => { await repo.edit(scope, characterId, { ...await fences(), expectedCharacterRevision: await revision(characterId), pointOfViewEligible } as never); },
       async create(name: string, eligible = true, profile: Record<string, string> = { "story.role": "harbor keeper" }) {
         const characterId = (await repo.create(scope, { ...await fences(), name, aliases: [], profile })).character.id;
@@ -114,34 +117,47 @@ integration("submitting a turn with a point of view", () => {
   }
 
   const switchedTo = (characterId: string) => ({
-    context_options: { pointOfView: { characterId }, storyMemoryPolicy: { promptProtocol: "story-v20-point-of-view", contextProtocol: "current-continuity-v11" } },
+    context_options: { pointOfView: { characterId }, storyMemoryPolicy: { promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" } },
     generation_base_identity: { version: "generation-base-v5", pointOfViewCharacterId: characterId }
   });
-  const unswitched = {
-    context_options: { pointOfView: { characterId: null }, storyMemoryPolicy: { promptProtocol: "story-v19-state-edit-precedence", contextProtocol: "current-continuity-v9" } },
-    generation_base_identity: { version: "generation-base-v4" }
-  };
 
-  it("stores the previous release's job for a campaign that never switched", async () => {
+  const recorded = async (name: string) => JSON.parse(await readFile(resolve("tests/fixtures/point-of-view", name), "utf8"));
+
+  it("a job for a campaign that never switched differs from v19 only in the listed parts", async () => {
     let next = 10;
     const f = await campaign({ nextId: () => id(next++) });
     await f.turn(null);
     await f.turn(f.alden);
-    const appended = await f.append(), replacement = await f.replace();
-    expect(appended).toMatchObject(unswitched);
-    // Recorded by running this test on the release before point-of-view switching.
-    await expect(`${JSON.stringify(JSON.parse(stableStringify({ append: appended, replacement })), null, 2)}\n`)
-      .toMatchFileSnapshot("../fixtures/point-of-view/unswitched-jobs.json");
+    const jobs = JSON.parse(JSON.stringify({ append: await f.append(), replacement: await f.replace() }));
+    // The fixture holds the jobs of the last release before point-of-view switching: v19, v9 and a V4 base.
+    const previous = await recorded("unswitched-jobs.json");
+    for (const kind of ["append", "replacement"]) {
+      const job = jobs[kind], before = previous[kind], base = job.generation_base_identity;
+      expect(job).toMatchObject(switchedTo(f.alden));
+      before.context_options.pointOfView = { characterId: f.alden };
+      Object.assign(before.context_options.storyMemoryPolicy, { promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" });
+      // The snapshot's version and its Starting Character's fields are part of the fingerprint.
+      expect(base.castFingerprint).not.toBe(before.generation_base_identity.castFingerprint);
+      Object.assign(before.generation_base_identity, { version: "generation-base-v5", pointOfViewCharacterId: f.alden,
+        pointOfViewProfileFingerprint: base.pointOfViewProfileFingerprint, castFingerprint: base.castFingerprint });
+      before.prompt_snapshot.storyMemoryCompatibility.protocolIdentity = "story-v21-character-status|story-output-v2|current-continuity-v12";
+      before.prompt_protocol_version = before.prompt_protocol_version.replace("story-v19-state-edit-precedence|current-continuity-v9", "story-v21-character-status|current-continuity-v13");
+      expect(job).toEqual(before);
+    }
   });
 
-  it("sends the previous release's request for a campaign that never switched", async () => {
+  it("the v21 request of a campaign that never switched differs from v19 only in the listed parts", async () => {
     let next = 100;
     const f = await campaign({ nextId: () => id(next++) });
     await f.turn(null);
     await f.turn(f.alden);
-    const { request: body, manifest } = await planned(f, await f.append());
-    // Recorded by running this test on the release before point-of-view switching.
-    await expect(`${JSON.stringify({ request: JSON.parse(body), manifest }, null, 2)}\n`).toMatchFileSnapshot("../fixtures/point-of-view/unswitched-request.json");
+    const { request: body, sent } = await planned(f, await f.append());
+    const before = (await recorded("unswitched-request.json")).request, input = JSON.parse(before.messages[1].content), now = JSON.parse(body);
+    // The story names the Point-of-View Character by their cast id. There is no history of leaders, because there was one.
+    input.authoritative_context.selectedCharacterId = f.alden;
+    expect(sent).not.toHaveProperty("pointOfViewHistory");
+    before.messages[1].content = JSON.stringify(input);
+    expect(now).toEqual(before);
   });
 
   it("writes the turn from the chosen character and sends the previous one as a Supporting Character", async () => {
@@ -197,32 +213,58 @@ integration("submitting a turn with a point of view", () => {
     expect(await rows()).toEqual(before);
   });
 
+  it("leaves out a dead pinned character, says so in the preview, and sends one the direction names", async () => {
+    const f = await campaign(), tomas = await f.create("Tomas");
+    await f.turn(f.alden); await f.pin(tomas);
+    const preview = async (query: string) => createCastContextPreview(pool, { castContextEnabled: true, castEditingEnabled: true, castDiscoveryEnabled: false, storyMemoryCapability: "r3", storyMemoryEnforceEnabled: false, historyCoverageEnabled: true })(
+      ownerUserId, f.scope.campaignId, { query, inputMode: "scene" } as never);
+    expect((await planned(f, await f.append())).sent.cast.characters).toMatchObject([{ name: "Tomas" }]);
+    await f.status(tomas, "dead");
+    expect((await planned(f, await f.append())).sent).not.toHaveProperty("cast");
+    expect(await preview("Wait.")).toMatchObject({ selected: [], omitted: [{ characterId: tomas, reason: "status" }] });
+    expect(await preview("Bury Tomas.")).toMatchObject({ selected: [{ characterId: tomas, reason: "direct_reference" }], omitted: [] });
+  });
+
+  it("the last leader, who died in the base turn, is sent with the status after a switch", async () => {
+    const f = await campaign(), mara = await f.create("Mara");
+    await f.turn(f.alden); await f.turn(mara); await f.status(mara, "dead");
+    const { sent } = await planned(f, await f.append(f.alden));
+    expect(sent.cast.characters).toMatchObject([{ name: "Mara", fields: [{ field: "state.status", value: "dead", authority: "user", source: { kind: "user", effectiveTurnNumber: 2 } }, { field: "story.role" }] }]);
+  });
+
+  it("keeps a dead point-of-view character's situation", async () => {
+    const f = await campaign(), mara = await f.create("Mara");
+    await f.turn(f.alden); await f.turn(mara); await f.status(mara, "dead");
+    const { sent } = await planned(f, await f.append(mara));
+    expect(sent.pointOfViewSituation).toMatchObject({ name: "Mara", fields: [{ field: "state.status", value: "dead", turnNumber: 2 }] });
+  });
+
   it("gives the same job when the request names the Starting Character", async () => {
     const f = await campaign();
     await f.turn(f.alden);
     expect(await f.append(f.alden)).toEqual(await f.append());
   });
 
-  it("an unswitched campaign without cast rows gets none from a submission", async () => {
+  it("a submission adds the Starting Character's row when a campaign has none", async () => {
     const f = await campaign();
     await f.turn(null);
     await pool.query("DELETE FROM campaign_cast_characters WHERE campaign_id=$1", [f.scope.campaignId]);
     const job = await f.append();
-    expect(job.context_options).not.toHaveProperty("pointOfView");
-    expect((await pool.query("SELECT 1 FROM campaign_cast_characters WHERE campaign_id=$1", [f.scope.campaignId])).rowCount).toBe(0);
+    const rows = (await pool.query("SELECT id,origin->>'kind' AS kind FROM campaign_cast_characters WHERE campaign_id=$1", [f.scope.campaignId])).rows;
+    expect(rows).toEqual([{ id: job.context_options.pointOfView.characterId, kind: "protagonist" }]);
   });
 
-  it("freezes v20, V5 and the id for a switch", async () => {
+  it("freezes v21, V5 and the id for a switch", async () => {
     const f = await campaign(), mara = await f.create("Mara");
     await f.turn(f.alden);
     const job = await f.append(mara);
     expect(job).toMatchObject(switchedTo(mara));
-    expect(job.prompt_protocol_version).toContain("story-v20-point-of-view|current-continuity-v11");
+    expect(job.prompt_protocol_version).toContain("story-v21-character-status|current-continuity-v13");
     expect(job.generation_base_identity.pointOfViewProfileFingerprint).toMatch(/^[0-9a-f]{64}$/);
-    expect(JSON.stringify(job.prompt_snapshot)).toContain("story-v20-point-of-view");
+    expect(JSON.stringify(job.prompt_snapshot)).toContain("story-v21-character-status");
   });
 
-  it("switching back freezes v20 with the Starting Character's id", async () => {
+  it("switching back freezes v21 with the Starting Character's id", async () => {
     const f = await campaign(), mara = await f.create("Mara");
     await f.turn(f.alden); await f.turn(mara);
     expect(await f.append(f.alden)).toMatchObject(switchedTo(f.alden));
@@ -231,7 +273,7 @@ integration("submitting a turn with a point of view", () => {
   it("an omitted id uses the default", async () => {
     const f = await campaign(), mara = await f.create("Mara");
     await f.turn(f.alden);
-    expect(await f.append()).toMatchObject(unswitched);
+    expect(await f.append()).toMatchObject(switchedTo(f.alden));
     await f.turn(mara);
     expect(await f.append()).toMatchObject(switchedTo(mara));
     await f.eligible(mara, false);
@@ -261,7 +303,7 @@ integration("submitting a turn with a point of view", () => {
   it("replacing a turn the Starting Character led ignores a switch in the request", async () => {
     const f = await campaign(), mara = await f.create("Mara");
     await f.turn(f.alden); await f.turn(null);
-    expect(await f.replace(mara)).toMatchObject(unswitched);
+    expect(await f.replace(mara)).toMatchObject(switchedTo(f.alden));
   });
 
   it("a replacement follows a merge and refuses a removed character", async () => {
@@ -407,13 +449,33 @@ integration("submitting a turn with a point of view", () => {
       } finally { await pool.query("UPDATE provider_profiles SET configuration='{}' WHERE id=$1", [providerProfileId]); }
     });
 
-    it("commits a job without a switch as before", async () => {
+    it("commits a job without a switch", async () => {
       const f = await campaign();
       await f.turn(null);
       const jobId = await enqueue(f);
-      expect((await pool.query("SELECT generation_base_identity->>'version' AS version FROM generation_jobs WHERE id=$1", [jobId])).rows[0].version).toBe("generation-base-v4");
+      expect((await pool.query("SELECT generation_base_identity->>'version' AS version FROM generation_jobs WHERE id=$1", [jobId])).rows[0].version).toBe("generation-base-v5");
       expect((await run(jobId)).job.status).toBe("completed");
       expect(await leaders(f)).toEqual([f.alden, f.alden]);
+    });
+
+    it.each([[false, "current-continuity-v12"], [true, "current-continuity-v13"]])("a job without (%s) or with history coverage goes from enqueue to commit as %s", async (historyCoverageEnabled, contextProtocol) => {
+      const f = await campaign(), tomas = await f.create("Tomas");
+      await f.turn(f.alden); await f.status(tomas, "missing");
+      const jobId = (await application({ historyCoverageEnabled }).enqueueAppend(f.scope, generationRequestSchema.parse({ ...request(), action: "Look for Tomas." }))).id;
+      expect((await pool.query("SELECT context_options#>>'{storyMemoryPolicy,contextProtocol}' AS protocol FROM generation_jobs WHERE id=$1", [jobId])).rows[0].protocol).toBe(contextProtocol);
+      const { job, requests } = await run(jobId);
+      expect(job).toMatchObject({ status: "completed", error_code: null });
+      expect(JSON.parse(requests[0]!).authoritative_context.cast.characters).toMatchObject([{ name: "Tomas", fields: [{ field: "state.status", value: "missing" }, { field: "story.role" }] }]);
+    });
+
+    it("a status change between enqueue and commit makes the job stale", async () => {
+      const f = await campaign(), tomas = await f.create("Tomas");
+      await f.turn(f.alden);
+      const jobId = await enqueue(f);
+      const { job } = await run(jobId, { during: () => behind(jobId, () => f.status(tomas, "dead")) });
+      expect(job).toMatchObject({ status: "failed" });
+      expect((await pool.query("SELECT orchestration_private->'lastFailureDiagnostic'->>'code' AS code FROM generation_jobs WHERE id=$1", [jobId])).rows[0].code).toBe("stale_campaign");
+      expect(await leaders(f)).toEqual([f.alden]);
     });
 
     it("a replacement keeps the turn's character, also after an untick", async () => {

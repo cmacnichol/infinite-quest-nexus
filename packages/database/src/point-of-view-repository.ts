@@ -153,13 +153,18 @@ export async function hasSwitchedPointOfView(client: DatabaseClient, scope: Cast
     [scope.campaignId, scope.ownerUserId, throughTurn, startingCharacterId])).rows[0]!.switched;
 }
 
+/** Somebody other than the Starting Character leads the turn after `baseTurnNumber`, or led one through it. */
+export async function involvesPointOfViewSwitch(client: DatabaseClient, scope: CastScope, input: { characterId: string; baseTurnNumber: number }): Promise<boolean> {
+  return input.characterId !== await ensureStartingCharacterCastRow(client, scope) || hasSwitchedPointOfView(client, scope, input.baseTurnNumber);
+}
+
 /**
- * The id a new job freezes, or null when no switch is involved and the job stays as it was before this feature.
+ * The id a new job freezes: the Starting Character's when nobody switched. Null when the job has no cast context, so it names nobody.
  * Caller holds the campaign lock. `baseTurnNumber` is the turn the job continues from. A replacement passes the replaced
- * turn's number, and its recorded character wins over the requested one. An unswitched campaign causes no cast writes.
+ * turn's number, and its recorded character wins over the requested one.
  */
 export async function resolveJobPointOfView(client: DatabaseClient, scope: CastScope, input: {
-  requestedCharacterId?: string | undefined; replacedTurnNumber?: number; baseTurnNumber: number; playMode: "game" | "story_only"; contextAvailable: boolean;
+  requestedCharacterId?: string | undefined; replacedTurnNumber?: number; baseTurnNumber: number; playMode: "game" | "story_only"; /** The job's protocol is written for a Point-of-View Character. */ contextAvailable: boolean;
 }): Promise<string | null> {
   const { baseTurnNumber, playMode } = input, contextAvailable = input.contextAvailable && playMode === "story_only";
   const recorded = (await client.query<{ turn_number: number; pov_character_id: string }>(
@@ -168,17 +173,17 @@ export async function resolveJobPointOfView(client: DatabaseClient, scope: CastS
   const replacement = input.replacedTurnNumber !== undefined;
   const wanted = !replacement ? input.requestedCharacterId
     : recorded?.turn_number === input.replacedTurnNumber ? recorded?.pov_character_id : undefined;
-  if (wanted === undefined && !recorded) return null;
+  if (wanted === undefined && !recorded) return input.contextAvailable ? ensureStartingCharacterCastRow(client, scope) : null;
   const startingCharacterId = await ensureStartingCharacterCastRow(client, scope);
   const switched = await hasSwitchedPointOfView(client, scope, baseTurnNumber);
   // The common case, answered without projecting the cast.
-  if (!switched && (wanted ?? startingCharacterId) === startingCharacterId) return null;
+  if (!switched && (wanted ?? startingCharacterId) === startingCharacterId) return input.contextAvailable ? startingCharacterId : null;
   const characterId = wanted !== undefined ? (await assertPointOfViewCharacter(client, scope, replacement
       ? { characterId: wanted, check: "replacement", playMode, contextAvailable, baseTurnNumber }
       : { characterId: wanted, check: "submission", playMode, contextAvailable })).characterId
     : replacement ? startingCharacterId
       : (await resolvePointOfViewDefault(client, scope, { throughTurn: baseTurnNumber, contextAvailable })).characterId;
-  return contextAvailable && (switched || characterId !== startingCharacterId) ? characterId : null;
+  return input.contextAvailable ? characterId : null;
 }
 
 /** Who led the accepted turns through `throughTurn`, with merged ids followed and null read as the Starting Character. */
