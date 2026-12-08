@@ -611,6 +611,13 @@ Release 10d gives characters a reference photo. Apply migrations `0150_character
 - **Before production,** generate a few portraits with the real image provider. The automated tests use a fixture provider.
 - **Provider cost.** Nothing runs by itself until a player turns on **Auto photo**. See the [campaign cast runbook](campaign-cast.md#character-tracking-r4-reference-photos).
 
+### Deleting what owns a published picture
+
+Migration `0153_image_job_publication_deletion` fixes deletions that failed because of a published picture. These were deleting a campaign, a world or an image provider, and rewinding past or replacing an illustrated turn. The record that links an image job to its publication now goes with the job. The pictures themselves stay in the asset store.
+
+- **Deploy release 10d first.** The migration changes one foreign key and the triggers of `image_job_asset_publications`, and no data.
+- **Rollback.** Earlier builds can run on this schema. Leave the migration applied.
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

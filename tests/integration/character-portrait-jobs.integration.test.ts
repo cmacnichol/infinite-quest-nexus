@@ -160,6 +160,15 @@ integration("Character portraits", () => {
       expect(systemArchiveAssetRecordV2Schema.parse(record).bindings).toContainEqual(expect.objectContaining({ role: "generation_context", campaignId: f.campaignId, authority: expect.objectContaining({ targetType: "other" }) }));
     });
 
+    it("deletes a campaign that has a finished portrait, and keeps the picture", async () => {
+      const f = await fixture(), id = await f.add();
+      await f.generate(id);
+      await runPortraitJob(pool, publication.coordinator);
+      const photo = await f.photo(id);
+      await deleteCampaign(pool, f.campaignId, { confirmation: "DELETE", expectedTitle: "Flesh out" });
+      expect((await pool.query("SELECT (SELECT count(*)::int FROM campaigns WHERE id=$1) AS campaigns,(SELECT count(*)::int FROM assets WHERE id=$2) AS pictures", [f.campaignId, photo!.assetId])).rows[0]).toEqual({ campaigns: 0, pictures: 1 });
+    });
+
     it("replaces the photo it was asked to replace", async () => {
       const f = await fixture(), id = await f.add(), old = await f.insertAsset();
       await f.choose(id, old); await f.generate(id, old);
