@@ -26,12 +26,12 @@ describe("sectionRequest", () => {
       .toEqual({ ok: true, request: { endpoint: "editAuthoredProfile", body: { ...base, set: { "story.role": "Captain" }, setOverrides: { "state.location": "Port" } } } });
   });
 
-  it("the Starting Character's situation and status save as one State Edit request; its stable fields still route to profile", () => {
+  it("the Starting Character's situation and status save as one State Edit request; a stable field uses the combined save", () => {
     const d = detail({ kind: "protagonist", selectedCharacterId: null }), subject = startingSubject(profile(), d), on = context({ startingCharacterCastWrites: true });
     expect(sectionRequest(subject, [change("state.location", "Port"), change("state.status", "missing"), change("story.goals", "Stay")], on, "k"))
       .toEqual({ ok: true, request: { endpoint: "edit", body: { ...base, setOverrides: { "state.location": "Port", "state.status": "missing", "story.goals": "Stay" } } } });
     expect(sectionRequest(subject, [change("state.status", "")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "edit", body: { ...base, clearOverrides: ["state.status"] } } });
-    expect(sectionRequest(subject, [change("story.role", "Captain")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "profile" } });
+    expect(sectionRequest(subject, [change("story.role", "Captain")], on, "k")).toMatchObject({ ok: true, request: { endpoint: "startingProfile" } });
     expect(sheetRequest({ kind: "main", profile: profile(), detail: d }, change("state.status", "dead"), "k")).toEqual({ endpoint: "edit", body: { ...base, setOverrides: { "state.status": "dead" } } });
     expect(sheetRequest({ kind: "main", profile: profile(), detail: d }, change("story.role", "Captain"), "k")).toMatchObject({ endpoint: "profile" });
     const target: SheetTarget = { kind: "main", profile: profile(), detail: d };
@@ -45,8 +45,7 @@ describe("sectionRequest", () => {
   });
 
   it("refuses a section that spans two write targets", () => {
-    const subject = startingSubject(profile(), detail({ kind: "protagonist", selectedCharacterId: null }));
-    expect(sectionRequest(subject, [change("story.role", "Captain"), change("state.location", "Port")], context({ startingCharacterCastWrites: true }), "k"))
+    expect(sectionRequest(campaignSubject(seeded()), [change("story.role", "Captain"), change("state.status", "missing")], permissive, "k"))
       .toEqual({ ok: false, reason: "Save these fields separately: they are stored in different places." });
   });
 
@@ -116,17 +115,39 @@ describe("sectionRequests", () => {
   const starting = () => startingSubject(profile(), detail({ kind: "protagonist", selectedCharacterId: null }));
   const on = context({ startingCharacterCastWrites: true });
 
-  it("splits a Starting Character Story save into profile then cast", () => {
-    const result = sectionRequests(starting(), [change("story.goals", "Stay"), change("story.role", "Captain")], on, "k");
-    expect(result).toMatchObject({ ok: true });
-    const requests = result.ok ? result.requests : [];
-    expect(requests.map(request => request.endpoint)).toEqual(["profile", "edit"]);
-    expect(requests[0]).toMatchObject({ endpoint: "profile", body: { profile: { story: { role: "Captain", goals: "Escape" } } } });
-    expect(requests[1]).toEqual({ endpoint: "edit", body: { ...base, idempotencyKey: "k:cast", setOverrides: { "story.goals": "Stay" } } });
+  it("a mixed section makes one request", () => {
+    const p = profile();
+    expect(sectionRequests(starting(), [change("story.goals", "Stay"), change("story.role", "Captain"), change("state.location", "Port")], on, "k")).toEqual({ ok: true, requests: [{ endpoint: "startingProfile", body: {
+      expectedCastRevision: 4, expectedBoundary: base.expectedBoundary, idempotencyKey: "k", expectedProfileRevision: 2, name: "Mira", editSource: "manual",
+      profile: { ...p.profile, story: { ...p.profile.story, role: "Captain" } },
+      situation: [{ action: "set", field: "story.goals", value: "Stay" }, { action: "set", field: "state.location", value: "Port" }] } }] });
   });
 
-  it("returns one request when every change shares a target", () => {
-    expect(sectionRequests(starting(), [change("story.role", "Captain")], on, "k")).toMatchObject({ ok: true, requests: [{ endpoint: "profile" }] });
+  it("a profile-only section uses the same request, and a situation-only section stays a State Edit", () => {
+    const profileOnly = sectionRequests(starting(), [change("story.role", "Captain")], on, "k");
+    expect(profileOnly).toMatchObject({ ok: true, requests: [{ endpoint: "startingProfile", body: { idempotencyKey: "k" } }] });
+    expect(profileOnly.ok && profileOnly.requests[0]!.body).not.toHaveProperty("situation");
+    expect(sectionRequests(starting(), [change("state.location", "Port")], on, "k")).toEqual({ ok: true, requests: [{ endpoint: "edit", body: { ...base, idempotencyKey: "k:cast", setOverrides: { "state.location": "Port" } } }] });
+  });
+
+  it("Undo restores both the profile and the situation in one request", () => {
+    const d = detail({ kind: "protagonist", selectedCharacterId: null }), p = profile();
+    d.overrides = [{ field: "state.location", value: "Docks", evidence: { kind: "user", editId: id, effectiveTurnNumber: 10 } }];
+    const undo = sectionUndoOperations(startingSubject(p, d), [change("story.role", "Captain"), change("state.location", "Port"), change("story.goals", "Stay")], on);
+    const after = startingSubject({ ...p, revision: 3, profile: { ...p.profile, story: { ...p.profile.story, role: "Captain" } } }, { ...d, revision: 6 });
+    const result = sectionRequests(after, undo.map(asChange), on, "u");
+    expect(result).toMatchObject({ ok: true, requests: [{ endpoint: "startingProfile", body: { expectedCastRevision: 6, expectedProfileRevision: 3, profile: p.profile,
+      situation: [{ action: "set", field: "state.location", value: "Docks" }, { action: "clear", field: "story.goals" }] } }] });
+    expect(result.ok && result.requests).toHaveLength(1);
+  });
+
+  it("with cast editing off it uses the profile route", () => {
+    expect(sectionRequests(startingSubject(profile()), [change("story.role", "Captain")], permissive, "k")).toMatchObject({ ok: true, requests: [{ endpoint: "profile", body: { expectedRevision: 2 } }] });
+  });
+
+  it("the cast detail's own profile wins over a separately loaded one", () => {
+    const d = detail({ kind: "protagonist", selectedCharacterId: null }), own = { ...profile(), name: "Newer", revision: 7 };
+    expect(campaignSubject({ ...d, startingProfile: own } as CastDetail, profile())).toMatchObject({ profile: { name: "Newer", revision: 7 } });
   });
 
   it("never throws on malformed values", () => {
@@ -154,7 +175,7 @@ describe("sectionRequests", () => {
   });
 
   it("sectionRequest refuses when more than one request results", () => {
-    expect(sectionRequest(starting(), [change("story.goals", "Stay"), change("story.role", "Captain")], on, "k")).toEqual({ ok: false, reason: "Save these fields separately: they are stored in different places." });
+    expect(sectionRequest(campaignSubject(seeded()), [change("state.status", "missing"), change("story.role", "Captain")], on, "k")).toEqual({ ok: false, reason: "Save these fields separately: they are stored in different places." });
   });
 });
 

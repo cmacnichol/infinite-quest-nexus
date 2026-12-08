@@ -359,6 +359,12 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
         const input = request.postDataJSON(); writes.push(input); retracted = input.action === "retract";
         return send(route, { character: characters.find(c => c.id === candidateId), revision, boundary, observationId: protagonistId, decisionEventId: versionId, disposition: retracted ? "retracted" : "restored" });
       }
+      if (id === `${protagonistId}/starting-profile`) {
+        const input = request.postDataJSON(), person = characters.find((c) => c.id === protagonistId); profileWrites.push(input);
+        if (input.expectedCastRevision !== revision) return send(route, { code: "cast_revision_conflict" }, 409);
+        revision++; person.revision++; person.name = input.name;
+        return send(route, { character: person, revision, boundary, startingProfile: { name: input.name, profile: input.profile, revision: input.expectedProfileRevision + 1, inheritedFromSnapshot: false, legacyCharacterText: "Iven" } });
+      }
       if (request.method() !== "GET") {
         const input = request.postDataJSON(); writes.push(input);
         if (!enabled) return send(route, { code: "cast_editing_disabled" }, 503);

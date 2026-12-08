@@ -535,6 +535,30 @@ Phase 9a reads the Starting Character's profile through one database view. Nothi
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-profile).
 
+### Character editor redesign Starting Character profile writer
+
+Phase 9b writes the Starting Character's profile to the cast journal. Deploy Phase 9a everywhere first. Apply migration `0146_starting_profile_journal`. It adds one event to each campaign with an edited profile and changes no campaign row. Rolling deploys are not supported: replace every API and worker node together.
+
+- **It is a rollback boundary.** You can go back only to Phase 9a. An older binary cannot read a journal that holds `set_starting_profile`, so its cast and its generations break for nearly every campaign.
+- **Going back to Phase 9a needs no database change.** Start the 9a build and leave migration `0146` applied. Do not run its Down migration. Phase 9a shows the latest profile and can edit it. When Phase 9b returns, it shows those edits, and its next save continues from them.
+- **Campaigns that have not moved.** The migration skips a campaign with an unfinished generation, so that the story being written still commits. It also skips a stored profile that the application cannot read. It prints a notice with the number of each. These campaigns keep reading the campaign row. A skipped campaign moves at its next profile save. To find them:
+
+  ```sql
+  SELECT c.id, c.title, c.character_profile_revision
+    FROM campaigns c
+   WHERE c.character_profile IS NOT NULL
+     AND c.character_profile_revision > COALESCE((
+       SELECT max((item->'command'->>'profileRevision')::integer)
+         FROM campaign_cast_events e CROSS JOIN LATERAL jsonb_array_elements(e.payload) item
+        WHERE e.campaign_id = c.id
+          AND e.payload @> '[{"command":{"kind":"set_starting_profile"}}]'
+          AND item->'command'->>'kind' = 'set_starting_profile'), 0);
+  ```
+- **Open pages.** A Characters page that was open during the upgrade can get a conflict at its next save. Its edit is kept. Use Compare latest or load the page again.
+- **Rehearse it first.** Before production, use a copy of the production database and the packaged images, never the original. Upgrade to 9b, go back to 9a without a Down migration, edit a profile, play a turn, upgrade again, and check that the edit is shown.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-profile).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

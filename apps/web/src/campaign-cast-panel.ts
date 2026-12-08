@@ -15,7 +15,7 @@ import { matchUndoMessage, renderMatchFeed } from "./character-editor/match-feed
 import { renderReviewCreateForm } from "./character-editor/review-create-form.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
 import { answerReviewGroup, buildReviewQueue, createCharactersWorkspaceSession, groupReviewIdentities, loadCastReview, undoReviewAnswer, type CampaignCastApi, type CastReview, type ReviewAnswerApi, type ReviewAnswerContext, type ReviewAnswerResult, type ReviewFence, type ReviewGroup } from "@infinite-quest/client-web";
-import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, CharacterMatchingSetting, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
+import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, EditStartingProfileResult, CharacterMatchingSetting, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
 import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
 import type { CHARACTER_ACTIONS, CurrentPointOfView } from "@infinite-quest/client-core";
@@ -73,6 +73,8 @@ export function createLegacyCastPanel(options: {
   /** Whether this installation edits Cast members; when off, only the Starting Character's page opens. */
   castEditing(): boolean;
   saveProfile?(campaign: string, update: CampaignCharacterProfileUpdate): Promise<CampaignCharacterProfile & { revision: number }>;
+  /** The Starting Character's profile as a save left it, by either route. */
+  onProfileSaved?(campaign: string, profile: StartingProfile): void;
   /** Asks the organizer for evidence-backed profile assignments; without it the Starting Character page has no Organize action. */
   organizeCharacter?(campaign: string, request: CharacterProfileOrganizationRequest): Promise<CharacterProfileOrganizationResult>;
   navigateToTurn(turn: number): Promise<void>;
@@ -685,6 +687,10 @@ export function createLegacyCastPanel(options: {
       return await options.saveProfile(campaign, request.body);
     }
     if (!characterId) throw new Error("Character editing is unavailable.");
+    if (request.endpoint === "startingProfile") {
+      if (!options.api.editStartingProfile) throw new Error("Character editing is unavailable.");
+      return await options.api.editStartingProfile(campaign, characterId, request.body);
+    }
     if (request.endpoint === "editAuthoredProfile") {
       if (!options.api.editAuthoredProfile) throw new Error("Character editing is unavailable.");
       return await options.api.editAuthoredProfile(campaign, characterId, request.body);
@@ -732,7 +738,7 @@ export function createLegacyCastPanel(options: {
       const [next] = await Promise.all([options.api.detail(campaign, characterId) as Promise<Detail>, readPointOfView()]);
       enabled = next.capabilities?.castEditing ?? enabled;
       if (next.character.origin.kind !== "protagonist") return campaignSubject(next);
-      return campaignSubject(next, startingProfileOf(await options.loadProfile(campaign)));
+      return campaignSubject(next, next.startingProfile ? null : startingProfileOf(await options.loadProfile(campaign)));
     }
     /** Loads the character and makes it the page's subject, unless `wanted` says no by then. A read that started before a failed write does not count as read after it. */
     async function reread(wanted = () => true): Promise<boolean> {
@@ -746,7 +752,10 @@ export function createLegacyCastPanel(options: {
         const saved = result as CampaignCharacterProfile & { revision: number };
         return subject.origin === "starting" ? { ...subject, profile: { name: saved.name, profile: saved.profile, revision: saved.revision } } : subject;
       }
-      return castWritten(result as CastWriteResult | undefined);
+      const next = castWritten(result as CastWriteResult | undefined);
+      if (request.endpoint !== "startingProfile" || next.origin !== "starting" || !next.detail) return next;
+      const { startingProfile } = result as EditStartingProfileResult;
+      return campaignSubject({ ...next.detail, startingProfile });
     }
     function castWritten(saved: CastWriteResult | undefined): CampaignSubject {
       if (!subject.detail || !saved?.character) return subject;
@@ -767,6 +776,7 @@ export function createLegacyCastPanel(options: {
       try {
         const result = await sendSheetRequest(characterId, request);
         subject = written(request, result); title(subject);
+        if (subject.origin === "starting" && (request.endpoint === "profile" || request.endpoint === "startingProfile")) options.onProfileSaved?.(campaign, subject.profile);
         if (stillCurrent() && writes === 1) refreshLater();
         return { subject };
       } catch (error) { writeFailed(error); throw error; } finally { writes--; }
@@ -929,7 +939,7 @@ export function createLegacyCastPanel(options: {
           for (const request of plan.requests) {
             const body = request.body as { set?: object; setOverrides?: object };
             const paths = new Set(Object.keys({ ...body.set, ...body.setOverrides }));
-            const own = request.endpoint === "profile" ? [] : fences.filter(fence => paths.has(fence.path));
+            const own = request.endpoint === "profile" || request.endpoint === "startingProfile" ? [] : fences.filter(fence => paths.has(fence.path));
             const result = await write(own.length ? { ...request, body: { ...request.body, draftEvidenceFences: own } } as SheetRequest : request);
             if (stillCurrent()) page?.update(result.subject, pageContext());
           }

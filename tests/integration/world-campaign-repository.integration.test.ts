@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { worldContentSchema, WORLD_CONTENT_SCHEMA_VERSION } from "../../packages/contracts/src/world-library.js";
+import { characterProfileSchema, worldContentSchema, WORLD_CONTENT_SCHEMA_VERSION } from "../../packages/contracts/src/world-library.js";
 import { worldImportRequestSchema } from "../../packages/contracts/src/world-library.js";
 import { generationRequestSchema } from "../../packages/contracts/src/generation.js";
 import { createApiGenerationApplication } from "../helpers/runtime-application-fixtures.js";
@@ -554,6 +554,7 @@ integration("PostgreSQL world campaign repository adapters", () => {
   it("createCampaign creates the cast state and the Starting Character cast row", async () => {
     const adapters = createAdapters();
     const authored = content("Starting character cast row", "Starting");
+    authored.playableCharacters[0]!.profile = characterProfileSchema.parse({ story: { role: "courier" } });
     const world = unwrap(await adapters.transaction.command((transaction) => adapters.worlds.createWorld(
       transaction, { ownerUserId }, { title: authored.world.title, content: authored }
     )));
@@ -569,6 +570,13 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect(rows[0]!.selected).toBe(campaign.selected_character_id);
     expect(campaign.selected_character_id).not.toBeNull();
     expect((await pool.query("SELECT 1 FROM campaign_cast_state WHERE campaign_id=$1", [created.id])).rowCount).toBe(1);
+    // Creation seeds revision 1 in the journal, with the same value on the campaign row and one edit record.
+    const seeded = (await pool.query(`SELECT c.character_profile_revision AS revision, c.character_profile=item->'command'->'campaignProfile' AS same,
+        item->'command'->>'editSource' AS source, e.effective_turn_number AS turn,
+        (SELECT count(*)::int FROM campaign_character_profile_edits WHERE campaign_id=c.id) AS edits,
+        (SELECT count(*)::int FROM activity_events WHERE campaign_id=c.id AND event_type='campaign_character_profile_updated') AS updates
+      FROM campaigns c JOIN campaign_cast_events e ON e.campaign_id=c.id, jsonb_array_elements(e.payload) item WHERE c.id=$1`, [created.id])).rows;
+    expect(seeded).toEqual([{ revision: 1, same: true, source: "world_version_seed", turn: 0, edits: 1, updates: 0 }]);
   });
 
   it("creates from historical named event rules and retains the published version", async () => {

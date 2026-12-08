@@ -1509,12 +1509,15 @@ export async function buildServer({
     ))
   ));
 
-  app.put<{ Params: { campaignId: string } }>("/api/v1/campaigns/:campaignId/character-profile", async (request) => (
-    worldCampaignAdapter.run(async () => worldCampaignAdapter.application.updateCampaignCharacterProfile(
+  // Kept for one release for older clients, and for campaigns where cast editing is off.
+  // New clients save with PUT /campaigns/:campaignId/cast/:characterId/starting-profile.
+  app.put<{ Params: { campaignId: string } }>("/api/v1/campaigns/:campaignId/character-profile", async (request, reply) => {
+    reply.header("Deprecation", "true");
+    return worldCampaignAdapter.run(async () => worldCampaignAdapter.application.updateCampaignCharacterProfile(
       await resolveCampaignScope(uuidSchema.parse(request.params.campaignId)),
       campaignCharacterProfileUpdateSchema.parse(request.body)
-    ))
-  ));
+    ));
+  });
 
   app.post<{ Params: { campaignId: string } }>("/api/v1/campaigns/:campaignId/character-profile/organize", async (request) => (
     worldCampaignAdapter.run(async () => worldCampaignAdapter.application.organizeCampaignCharacterProfile(
