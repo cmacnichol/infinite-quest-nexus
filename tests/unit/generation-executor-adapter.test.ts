@@ -817,6 +817,29 @@ describe("generation executor adapter", () => {
     errors.mockRestore();
   });
 
+  describe.each(["contract", "legacy"] as const)("provider completion log of a %s call", (path) => {
+    async function completedLog(usage: Record<string, number>) {
+      const info = vi.spyOn(logger, "info").mockImplementation(() => undefined);
+      try {
+        const { job, provider, dependencies } = contractDispatchFixture();
+        if (path === "legacy") delete (job.orchestration_private as { frozenResponseContracts?: unknown }).frozenResponseContracts;
+        provider.execute = vi.fn(async (request: any) => ({ content: "{}", responseId: "result", finishReason: "stop", outputLimited: false, modelInstanceId: "test",
+          usage, reportedCost: null, rawMetadata: {}, preparedRequest: serializeProviderRequest({ ...provider, baseUrl: "" }, request) }));
+        await callCampaignTextProvider(dependencies, provider, job, "story_generation", { systemPrompt: "rules", input: "action" });
+        const logs = info.mock.calls.map(([event]) => event as Record<string, unknown>).filter((event) => event.event === "turn_generation_provider_completed");
+        expect(logs).toHaveLength(1);
+        return logs[0]!;
+      } finally { info.mockRestore(); }
+    }
+
+    it("logs cachedInputTokens when reported, also zero", async () => {
+      const usage = { inputTokens: 100, outputTokens: 5, totalTokens: 105 };
+      expect(await completedLog({ ...usage, cachedInputTokens: 80 })).toMatchObject({ inputTokens: 100, cachedInputTokens: 80 });
+      expect(await completedLog({ ...usage, cachedInputTokens: 0 })).toMatchObject({ cachedInputTokens: 0 });
+      expect(await completedLog(usage)).not.toHaveProperty("cachedInputTokens");
+    });
+  });
+
   it("labels historical v1 post-response cost failure as accounting failure", async () => {
     const warnings = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     const job = completeGenerationExecutionPayload();

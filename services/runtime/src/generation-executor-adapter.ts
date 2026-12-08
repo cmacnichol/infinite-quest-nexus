@@ -1935,7 +1935,9 @@ export async function callCampaignTextProvider(
       requestedModel: provider.model, streaming: typeof request.onChunk === "function", recovery: Boolean(request.recoveryInput),
       providerResponseId: result.responseId || null, finishReason: result.finishReason || null, outputLimited: result.outputLimited,
       modelInstanceId: result.modelInstanceId || null, inputTokens: result.usage.inputTokens,
-      outputTokens: result.usage.outputTokens, totalTokens: result.usage.totalTokens, durationMs: Date.now() - startedAt
+      outputTokens: result.usage.outputTokens, totalTokens: result.usage.totalTokens,
+      ...(result.usage.cachedInputTokens === undefined ? {} : { cachedInputTokens: result.usage.cachedInputTokens }),
+      durationMs: Date.now() - startedAt
     });
     return result;
   }
@@ -2005,6 +2007,7 @@ export async function callCampaignTextProvider(
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
       totalTokens: result.usage.totalTokens,
+      ...(result.usage.cachedInputTokens === undefined ? {} : { cachedInputTokens: result.usage.cachedInputTokens }),
       durationMs: Date.now() - startedAt
     });
     return result;

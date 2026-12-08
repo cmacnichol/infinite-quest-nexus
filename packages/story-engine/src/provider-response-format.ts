@@ -8,6 +8,7 @@ import {
 } from "../../contracts/src/text-response-format.js";
 import { getProviderOutputSchemaV2 } from "../../contracts/src/provider-output-schema.js";
 import { getProviderOutputSchema } from "./provider-output-schema.js";
+import type { PhysicalAttemptUsage } from "./preset-route-execution.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 
 export type AnyPreparedResponseContract = PreparedResponseContract | PreparedResponseContractV2;
@@ -23,7 +24,7 @@ export class PreparedResponseContractError extends Error {
   readonly returnedProviderRoute: string | null;
   readonly partialContent: string;
   readonly diagnosticCode: ResponseFormatDiagnosticCode | null;
-  readonly observedUsage: Readonly<{ inputTokens?: number; outputTokens?: number; totalTokens?: number }> | null;
+  readonly observedUsage: PhysicalAttemptUsage;
   readonly observedReportedCost: Readonly<{ amount: string; currency: string }> | null;
 
   constructor(error: unknown, preparedRequest: Readonly<{ body: string; payloadHash: string }>, details: {
@@ -31,7 +32,7 @@ export class PreparedResponseContractError extends Error {
     partialContent?: string; diagnosticCode?: ResponseFormatDiagnosticCode | null;
     providerFailure?: ProviderFailureEvidenceV1;
     openRouterErrorType?: OpenRouterErrorType | null;
-    observedUsage?: Readonly<{ inputTokens?: number; outputTokens?: number; totalTokens?: number }> | null;
+    observedUsage?: PhysicalAttemptUsage;
     observedReportedCost?: Readonly<{ amount: string; currency: string }> | null;
   } = {}) {
     super("The provider response could not be used for the prepared response contract.");
