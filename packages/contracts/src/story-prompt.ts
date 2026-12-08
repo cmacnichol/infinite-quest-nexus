@@ -209,7 +209,8 @@ const diagnosticActionByCode = {
   context_ready: "adjust_context",
   source_validation_failed: "repair_authority",
   continuity_review_conflict: "discard_and_reenqueue",
-  continuity_review_unavailable: "discard_and_reenqueue"
+  continuity_review_unavailable: "discard_and_reenqueue",
+  pov_character_unavailable: "discard_and_reenqueue"
 } as const;
 
 const safeDiagnosticReasonCodeSchema = z.enum([

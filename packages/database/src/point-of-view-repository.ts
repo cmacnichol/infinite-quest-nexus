@@ -16,6 +16,13 @@ export class PointOfViewError extends Error {
   }
 }
 
+/** A job whose character can no longer lead the turn. Only a new submission can continue, so it is discarded, not retried. */
+export const POINT_OF_VIEW_UNAVAILABLE_MESSAGE = "The chosen point-of-view character is no longer available for this turn.";
+export const pointOfViewRecoveryMetadata = (pointOfViewCode: unknown) => ({
+  reason: "pov_character_unavailable", pointOfViewCode,
+  diagnostic: { code: "pov_character_unavailable", operation: "story_generation", action: "discard_and_reenqueue" }
+});
+
 export type PointOfViewCheck = "submission" | "replacement" | "commit";
 export type PointOfViewFallbackReason = "merged" | "unavailable" | "not_eligible" | "context_off";
 export type PointOfViewDefault = Readonly<{

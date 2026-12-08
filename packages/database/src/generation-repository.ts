@@ -1115,7 +1115,7 @@ export function createPostgresGenerationCommandRepository(
         const storedPolicy = job.contextOptions && Object.hasOwn(job.contextOptions, "storyMemoryPolicy")
           ? storyMemoryPolicySnapshotSchema.safeParse(job.contextOptions.storyMemoryPolicy) : null;
         if (storedPolicy && (!storedPolicy.success
-          || ["generation_checkpoint_incompatible", "story_memory_policy_worker_incompatible", "story_memory_policy_invalid", "generation_authority_stale", "generation_prompt_snapshot_invalid"].includes(job.errorCode ?? ""))) {
+          || ["generation_checkpoint_incompatible", "story_memory_policy_worker_incompatible", "story_memory_policy_invalid", "generation_authority_stale", "generation_prompt_snapshot_invalid", "pov_character_unavailable"].includes(job.errorCode ?? ""))) {
           throw new GenerationApplicationError("conflict", { reason: "retry_protocol_incompatible" });
         }
         let promptSnapshot: ReturnType<typeof readPromptSnapshot> | null = null;

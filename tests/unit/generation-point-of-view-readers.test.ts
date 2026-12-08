@@ -16,7 +16,7 @@ import { pointOfViewHistorySchema } from "../../packages/contracts/src/point-of-
 import { sha256Hex } from "../../packages/contracts/src/hash.js";
 import { stableStringify } from "../../packages/domain/src/text.js";
 import { readPromptSnapshot } from "../../packages/contracts/src/prompt-library.js";
-import { generationJobNeedsNewerBinary, readGenerationBaseIdentity, type GenerationBaseIdentity } from "../../packages/application/src/memory/generation-context.js";
+import { assertGenerationPointOfViewMarkers, generationJobNeedsNewerBinary, readGenerationBaseIdentity, type GenerationBaseIdentity } from "../../packages/application/src/memory/generation-context.js";
 
 const uuid = "11111111-1111-4111-8111-111111111111";
 const hash = "a".repeat(64);
@@ -106,22 +106,18 @@ describe("point-of-view generation readers", () => {
     expect(pointOfViewHistorySchema.safeParse({ ...history, runs: Array.from({ length: 25 }, () => history.runs[0]) }).success).toBe(false);
   });
 
-  it("generationJobNeedsNewerBinary is false for every policy and identity this binary writes", () => {
-    const identities = [legacy, v3, v4].map((value) => readGenerationBaseIdentity(value));
-    for (const baseIdentity of identities) {
-      for (const storyMemoryPolicy of [null, ...writtenPolicies]) {
-        for (const pointOfView of [null, { characterId: null }]) {
-          expect(generationJobNeedsNewerBinary({ storyMemoryPolicy, baseIdentity, pointOfView })).toBe(false);
-        }
-      }
+  it("runs every job this binary writes, and refuses an incomplete point of view", () => {
+    const povPolicy = storyMemoryPolicySnapshotSchema.parse(pov), base = readGenerationBaseIdentity(v4), povBase = readGenerationBaseIdentity({ ...v5, pointOfViewCharacterId: uuid });
+    const other = "00000000-0000-4000-8000-00000000000f";
+    const unswitched = [legacy, v3, v4].flatMap((value) => [null, ...writtenPolicies].flatMap((storyMemoryPolicy) => [null, { characterId: null }]
+      .map((pointOfView) => ({ storyMemoryPolicy, baseIdentity: readGenerationBaseIdentity(value), pointOfView }))));
+    for (const job of [...unswitched, { storyMemoryPolicy: povPolicy, baseIdentity: povBase, pointOfView: { characterId: uuid } }]) {
+      expect(generationJobNeedsNewerBinary(job)).toBe(false);
+      expect(() => assertGenerationPointOfViewMarkers(job)).not.toThrow();
     }
-  });
-
-  it("generationJobNeedsNewerBinary is true for each of the three newer markers", () => {
-    const baseIdentity = readGenerationBaseIdentity(v4) as GenerationBaseIdentity;
-    const povPolicy = storyMemoryPolicySnapshotSchema.parse(pov);
-    expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: povPolicy, baseIdentity, pointOfView: null })).toBe(true);
-    expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: writtenPolicies[7]!, baseIdentity: readGenerationBaseIdentity(v5), pointOfView: null })).toBe(true);
-    expect(generationJobNeedsNewerBinary({ storyMemoryPolicy: writtenPolicies[7]!, baseIdentity, pointOfView: { characterId: uuid } })).toBe(true);
+    for (const [storyMemoryPolicy, baseIdentity, characterId] of [[povPolicy, base, null], [povPolicy, povBase, null], [povPolicy, base, uuid], [povPolicy, povBase, other],
+      [writtenPolicies[7]!, povBase, uuid], [writtenPolicies[7]!, base, uuid], [null, povBase, null], [povPolicy, readGenerationBaseIdentity({ ...v5, pointOfViewCharacterId: null }), null]] as const) {
+      expect(() => assertGenerationPointOfViewMarkers({ storyMemoryPolicy, baseIdentity, pointOfView: { characterId } })).toThrow("point of view is incomplete");
+    }
   });
 });

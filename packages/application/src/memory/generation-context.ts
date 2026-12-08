@@ -74,18 +74,26 @@ export function readFrozenGenerationPointOfView(contextOptions: unknown): { char
   if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "pointOfView")) return null;
   return generationPointOfViewInputSchema.parse((contextOptions as Record<string, unknown>).pointOfView);
 }
-/**
- * A job frozen by a newer binary carries the point-of-view protocol, a V5
- * base or a chosen point of view. This binary must hold it, never run it.
- */
-export function generationJobNeedsNewerBinary(input: {
+type FrozenPointOfViewMarkers = Readonly<{
   storyMemoryPolicy: StoryMemoryPolicySnapshot | null;
   baseIdentity: GenerationBaseIdentity;
   pointOfView: { characterId: string | null } | null;
-}): boolean {
-  return input.storyMemoryPolicy?.promptProtocol === POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION
-    || isGenerationBaseIdentityV5(input.baseIdentity)
-    || (input.pointOfView !== null && input.pointOfView.characterId !== null);
+}>;
+/**
+ * A job frozen by a newer binary is held, never run. This binary runs every protocol it can read, so nothing is
+ * held today. The next protocol adds its marker here one release before it is written.
+ */
+export function generationJobNeedsNewerBinary(_input: FrozenPointOfViewMarkers): boolean {
+  return false;
+}
+/** A switched job froze the point-of-view protocol, a V5 base and the same id in both places. Any other mix is corrupt. */
+export function assertGenerationPointOfViewMarkers(input: FrozenPointOfViewMarkers): void {
+  const chosenId = input.pointOfView?.characterId ?? null;
+  const baseId = isGenerationBaseIdentityV5(input.baseIdentity) ? input.baseIdentity.pointOfViewCharacterId : null;
+  const switched = input.storyMemoryPolicy?.promptProtocol === POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION;
+  if (switched !== isGenerationBaseIdentityV5(input.baseIdentity) || switched !== (chosenId !== null) || chosenId !== baseId) {
+    throw new Error("The frozen point of view is incomplete.");
+  }
 }
 
 /** A stored history window may only be interpreted with its frozen policy. */

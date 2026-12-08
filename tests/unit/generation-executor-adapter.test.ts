@@ -3065,7 +3065,7 @@ describe("generation executor adapter", () => {
     expect(repository.markRecoverable).toHaveBeenCalledWith(expect.objectContaining({ errorCode: "generation_prompt_snapshot_invalid" }));
   });
 
-  it.each(["policy", "identity", "pointOfView"] as const)("parks a job frozen by a newer binary (%s) before any provider call", async (marker) => {
+  it.each(["policy", "identity", "pointOfView"] as const)("rejects a job with only part of a point of view (%s) before any provider call", async (marker) => {
     const policy = defaultStoryMemoryPolicy("r2");
     const job = completeGenerationExecutionPayload();
     const v19 = { policy, policyHash: storyMemoryPolicyHash(policy), castContext: true, castDiscoveryEnabled: true,
@@ -3077,14 +3077,8 @@ describe("generation executor adapter", () => {
     const repository = { ...guardedRepository(), loadExecutionPayload: vi.fn(async () => job), markRecoverable: vi.fn(async () => true) };
     const collaborators = rejectedCollaborators();
     await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
-      .execute({ workerId: "newer-binary", leaseSeconds: 30, claim })).resolves.toBe(false);
+      .execute({ workerId: "partial-point-of-view", leaseSeconds: 30, claim })).rejects.toMatchObject({ code: "generation_checkpoint_incompatible" });
     expect(collaborators.loadTextExecution).not.toHaveBeenCalled();
-    expect(repository.markRecoverable).toHaveBeenCalledWith(expect.objectContaining({
-      errorCode: "story_memory_policy_worker_incompatible",
-      recoveryMetadata: { reason: "story_memory_policy_worker_incompatible", diagnostic: {
-        code: "prompt_protocol_upgrade_required", operation: "story_generation", action: "discard_and_reenqueue"
-      } }
-    }));
   });
 
   it("raises generation_cancelled when malformed snapshot recovery loses its lease", async () => {

@@ -646,11 +646,13 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - **The entity catalog for stored turn metadata does not change.** Chronicle rebuilds use one campaign-level catalog in which the Starting Character is the `character:` entry. If the commit followed the viewpoint, the same person would get different ids in different turns. Only the prompt's own catalog follows the viewpoint. In that catalog, the chosen character appears once, or its name becomes ambiguous and is dropped.
 - Discovery reads the turn's recorded id already. Add a test, not a change.
 
-- [ ] **Step 1: Write the failing tests.** The API refuses cast edits during a generation, so the race tests append the journal event directly, through `applyCastBatchWithClient` or the repository's test seam. Tests: `the untick, remove and merge routes answer cast_generation_active while a job is unfinished`; `writes the chosen id on the new turn and the Starting Character's on older null turns`; `an untick, a removal and a merge event between claim and commit each leave the job recoverable with the specific diagnostic and no new turn`; the same three cases between enqueue and claim; `another cast event still reports a stale campaign`; `a Chronicle rebuild gives a switched turn the same entities as its commit`; `discarding the job and submitting the same direction succeeds`; `a mismatched job is held`; `a V4 job queued before the upgrade commits unchanged`; `discovery resolves "you" to the chosen character`; `a rejected generation leaves turns, facts and cast unchanged`.
-- [ ] **Step 2: Run and confirm they fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the file, `tests/integration/generation-execution-repository.integration.test.ts` and `tests/integration/generation-review.integration.test.ts`.**
-- [ ] **Step 5: Commit.** `feat(generation): run switched turns and record who led them`
+- [x] **Step 1: Write the failing tests.** The API refuses cast edits during a generation, so the race tests append the journal event directly, through `applyCastBatchWithClient` or the repository's test seam. Tests: `the untick, remove and merge routes answer cast_generation_active while a job is unfinished`; `writes the chosen id on the new turn and the Starting Character's on older null turns`; `an untick, a removal and a merge event between claim and commit each leave the job recoverable with the specific diagnostic and no new turn`; the same three cases between enqueue and claim; `another cast event still reports a stale campaign`; `a Chronicle rebuild gives a switched turn the same entities as its commit`; `discarding the job and submitting the same direction succeeds`; `a mismatched job is held`; `a V4 job queued before the upgrade commits unchanged`; `discovery resolves "you" to the chosen character`; `a rejected generation leaves turns, facts and cast unchanged`.
+- [x] **Step 2: Run and confirm they fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the file, `tests/integration/generation-execution-repository.integration.test.ts` and `tests/integration/generation-review.integration.test.ts`.**
+- [x] **Step 5: Commit.** `feat(generation): run switched turns and record who led them`
+
+**As built:** The new `assertGenerationPointOfViewMarkers` refuses a job that froze only part of a point of view, at claim, in the executor and at commit. Retry is refused for `pov_character_unavailable`, because the cast change behind it also changed the frozen base. Another cast change during a generation still ends as `stale_campaign`. The race tests hide the job while the normal cast route makes the edit.
 
 ### Task 7: Illustrations
 

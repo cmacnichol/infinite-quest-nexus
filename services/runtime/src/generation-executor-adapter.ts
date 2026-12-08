@@ -9,7 +9,7 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
 import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
@@ -66,6 +66,7 @@ import type {
   GenerationStreamingState,
   FactFormatRepairApplication
 } from "../../../packages/database/src/generation-execution-repository.js";
+import { POINT_OF_VIEW_UNAVAILABLE_MESSAGE, pointOfViewRecoveryMetadata } from "../../../packages/database/src/point-of-view-repository.js";
 import type { DatabaseClient, DatabasePool } from "../../../packages/database/src/pool.js";
 import type { IllustrationTextExecutionSnapshot } from "./illustration-segment-job-adapter.js";
 import {
@@ -715,7 +716,8 @@ const RECOVERABLE_INTEGRITY_ERROR_CODES = new Set([
   "response_contract_unsupported_adapter",
   "response_contract_identity_mismatch",
   "response_contract_request_evidence_too_large",
-  "generation_checkpoint_incompatible"
+  "generation_checkpoint_incompatible",
+  "pov_character_unavailable"
 ]);
 
 function isRecoverableIntegrityError(error: unknown): error is ContextBudgetError {
@@ -752,6 +754,10 @@ function recoverableIntegrityDiagnostic(error: unknown): Readonly<{
   recoveryMetadata: Record<string, unknown>;
 }> {
   const errorCode = errorCodeFrom(error);
+  if (errorCode === "pov_character_unavailable") {
+    return { errorCode, errorMessage: POINT_OF_VIEW_UNAVAILABLE_MESSAGE,
+      recoveryMetadata: pointOfViewRecoveryMetadata((error as { pointOfViewCode?: unknown }).pointOfViewCode) };
+  }
   const scope = diagnosticBudgetScope(error);
   const diagnostic = error instanceof ContextBudgetError
     ? projectSafeGenerationDiagnostic({
@@ -2152,11 +2158,12 @@ async function executeLoadedGeneration(
   try {
     frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
     // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
-    needsNewerBinary = generationJobNeedsNewerBinary({ storyMemoryPolicy: frozenStoryMemoryPolicySnapshot,
-      baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView });
+    const markers = { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot, baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView };
+    needsNewerBinary = generationJobNeedsNewerBinary(markers);
+    if (!needsNewerBinary) assertGenerationPointOfViewMarkers(markers);
     if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
   } catch {
-    throw Object.assign(new Error("The frozen recent-window identity is incompatible with its policy."), {
+    throw Object.assign(new Error("The frozen generation identity is incompatible with its policy."), {
       code: "generation_checkpoint_incompatible"
     });
   }

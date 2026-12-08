@@ -1,13 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
 import { playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
+import { projectSafeGenerationDiagnostic } from "../../packages/contracts/src/story-prompt.js";
+import { PROMPT_TEMPLATE_CATALOG, type PromptTemplateKey } from "../../packages/contracts/src/prompt-library.js";
+import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
+import { createGenerationExecutor, type GenerationExecutionCollaborators } from "../../services/runtime/src/generation-executor-adapter.js";
+import { toSafeProviderConfiguration } from "../../packages/application/src/providers/index.js";
+import { memoryGeneration } from "../helpers/memory-applications.js";
 import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow, seedCampaignCastWithClient } from "../../packages/database/src/campaign-cast-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { loadPostgresChronicleGenerationAuthorityContext } from "../../packages/database/src/chronicle-generation-context.js";
-import { stableStringify } from "../../packages/domain/src/index.js";
+import { sha256, stableStringify } from "../../packages/domain/src/index.js";
 import { loadRuntimeConfig } from "../../packages/database/src/config.js";
 import { buildServer } from "../../services/api/src/server.js";
 import { createCastContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
@@ -308,6 +314,172 @@ integration("submitting a turn with a point of view", () => {
       await f.turn(f.alden);
       expect(await submit(f, mara)).toEqual({ status: 422, code: "pov_game_mode" });
       expect(await submit(f, f.alden)).toMatchObject({ status: 202 });
+    });
+  });
+
+  describe("running the job", () => {
+    // A worker claims the oldest job of any campaign.
+    beforeEach(async () => { await pool.query("UPDATE generation_jobs SET status='cancelled' WHERE status='queued'"); });
+    const disabledIllustrations = { enabled: false, sourcePolicy: "off", matchingScope: "world", confidenceProfile: "balanced", repetitionWindow: 5, providerProfileId: null, model: "",
+      size: "1024x1024", aspectRatio: "1:1", quality: "auto", outputFormat: "png", maxAttempts: 3, segmentWordCount: 500, imagesPerSegment: 1, segmentPromptMode: "direct",
+      refinementPrompt: "disabled", defaultRefinementPrompt: "disabled", artStyle: "", negativePrompt: "", defaultNegativePrompt: "", updatedAt: null,
+      campaignImageProviderProfileId: null, campaignTextProviderProfileId: null };
+    const story = (narration: string) => JSON.stringify({ narration, choices: ["Knock.", "Wait.", "Call out.", "Leave."], custom_action_suggestion: "Listen at the door.",
+      scratchpad: "", tracker_updates: [], image_prompt: "", continuity_summary: "Mara opens the harbor door for Alden.", canonical_facts: ["Alden gave Mara the harbor key."],
+      superseded_facts: [], canonical_fact_updates: [], open_threads: [] });
+
+    /** Runs the campaign's queued job with a synthetic provider. `during` runs while the provider is answering. */
+    async function run(jobId: string, options: { during?: () => Promise<void>; narration?: string } = {}) {
+      const requests: string[] = [], repository = createPostgresGenerationExecutionRepository(pool), workerId = "point-of-view";
+      // The executor compares the provider with what submission froze.
+      const profile = (await pool.query("SELECT base_url,request_timeout_ms FROM provider_profiles WHERE id=$1", [providerProfileId])).rows[0];
+      const collaborators = {
+        memory: memoryGeneration(pool, credentialSecret),
+        illustration: { loadStreamingIllustrationConfig: async () => disabledIllustrations, createProvisionalSet: async () => null, createProvisionalSegment: async () => false,
+          promoteProvisionalSet: async () => undefined, orphanProvisionalSet: async () => undefined, enqueueAcceptedTurnIllustrationSegments: async () => null },
+        loadTextExecution: async () => ({ id: providerProfileId, name: "Point of view", providerRole: "text", providerType: "openai_compatible", model: "pov-test", contextWindowTokens: 32_768,
+          maxOutputTokens: 4_096, temperature: 0, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration({}), endpointIdentity: sha256(profile.base_url),
+          execute: async (request: { input?: string }) => {
+            requests.push(String(request.input));
+            await options.during?.();
+            return { content: story(options.narration ?? "You open the harbor door, and Alden steps in from the rain."), responseId: randomUUID(), finishReason: "stop", outputLimited: false,
+              modelInstanceId: "synthetic", usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 }, reportedCost: null, rawMetadata: {} };
+          } }),
+        promptFromSnapshot: (snapshot: Record<string, { content?: string }> | undefined, key: PromptTemplateKey) => snapshot?.[key]?.content ?? PROMPT_TEMPLATE_CATALOG[key].defaultContent,
+        recordProfileCost: async () => null, attributeGenerationCostsToTurn: async () => undefined
+      } as unknown as GenerationExecutionCollaborators;
+      const claim = await repository.claimNext({ workerId, leaseSeconds: 60 });
+      expect(claim?.jobId).toBe(jobId);
+      await createGenerationExecutor({ pool, repository, collaborators }).execute({ workerId, leaseSeconds: 60, claim: claim! });
+      return { requests, job: (await pool.query("SELECT status,error_code,recovery_metadata,result_turn_id FROM generation_jobs WHERE id=$1", [jobId])).rows[0] };
+    }
+    const enqueue = async (f: Campaign, characterId?: string) => (await f.jobs.enqueueAppend(f.scope, request(characterId))).id;
+    const leaders = async (f: Campaign) => (await pool.query("SELECT pov_character_id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [f.scope.campaignId])).rows.map((row) => row.pov_character_id);
+    const storyState = async (f: Campaign) => (await pool.query(`SELECT (SELECT json_agg(t ORDER BY t.turn_number) FROM turns t WHERE t.campaign_id=$1) AS turns,
+      (SELECT json_agg(c.content ORDER BY c.id) FROM campaign_canonical_facts c WHERE c.campaign_id=$1) AS facts, (SELECT count(*) FROM campaign_cast_events WHERE campaign_id=$1) AS events,
+      (SELECT active_turn_number FROM campaigns WHERE id=$1) AS active`, [f.scope.campaignId])).rows[0];
+
+    /** The API refuses cast edits during a generation. This hides the job for the edit, to test an edit that slips through. */
+    async function behind(jobId: string, edit: () => Promise<unknown>) {
+      const { status } = (await pool.query("SELECT status FROM generation_jobs WHERE id=$1", [jobId])).rows[0];
+      await pool.query("UPDATE generation_jobs SET status='cancelled' WHERE id=$1", [jobId]);
+      await edit();
+      await pool.query("UPDATE generation_jobs SET status=$2 WHERE id=$1", [jobId, status]);
+    }
+    type Campaign = Awaited<ReturnType<typeof campaign>>;
+    const lost = [
+      ["an untick", "pov_not_eligible", async (f: Campaign, mara: string, _tomas: string) => f.eligible(mara, false)],
+      ["a removal", "pov_character_unavailable", async (f: Campaign, mara: string, _tomas: string) => f.remove(mara)],
+      ["a merge", "pov_character_unavailable", async (f: Campaign, mara: string, tomas: string) => f.merge(mara, tomas)]
+    ] as const;
+    const unavailable = (pointOfViewCode: string) => ({ status: "recoverable", error_code: "pov_character_unavailable", result_turn_id: null, recovery_metadata: { reason: "pov_character_unavailable", pointOfViewCode,
+      diagnostic: { code: "pov_character_unavailable", operation: "story_generation", action: "discard_and_reenqueue" } } });
+
+    it("sends the chosen character, writes their id on the turn and the Starting Character's on older null turns", async () => {
+      const f = await campaign(), mara = await f.create("Mara");
+      await f.turn(null); await f.turn(null);
+      const { job, requests } = await run(await enqueue(f, mara));
+      expect(job).toMatchObject({ status: "completed", error_code: null });
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toContain("Point of view changes to Mara.\\nOpen the door.");
+      expect(JSON.parse(requests[0]!).authoritative_context).toMatchObject({ selectedCharacterId: mara, selectedCharacterAuthority: { name: "Mara" }, cast: { characters: [{ name: "Alden" }] } });
+      expect(await leaders(f)).toEqual([f.alden, f.alden, mara]);
+
+      const back = await run(await enqueue(f, f.alden));
+      expect(back.job.status).toBe("completed");
+      expect(back.requests[0]).toContain("Point of view changes to Alden.");
+      expect(await leaders(f)).toEqual([f.alden, f.alden, mara, f.alden]);
+    });
+
+    it("commits a job without a switch as before", async () => {
+      const f = await campaign();
+      await f.turn(null);
+      const jobId = await enqueue(f);
+      expect((await pool.query("SELECT generation_base_identity->>'version' AS version FROM generation_jobs WHERE id=$1", [jobId])).rows[0].version).toBe("generation-base-v4");
+      expect((await run(jobId)).job.status).toBe("completed");
+      expect(await leaders(f)).toEqual([f.alden, f.alden]);
+    });
+
+    it("a replacement keeps the turn's character, also after an untick", async () => {
+      const f = await campaign(), mara = await f.create("Mara");
+      await f.turn(f.alden); await f.turn(mara);
+      await f.eligible(mara, false);
+      const jobId = (await f.jobs.enqueueReplacement(f.scope, generationRetryLatestRequestSchema.parse({ ...request(), expectedCurrentTurnNumber: 2 }))).id;
+      expect((await run(jobId)).job).toMatchObject({ status: "completed", error_code: null });
+      expect(await leaders(f)).toEqual([f.alden, mara]);
+    });
+
+    it("the untick, remove and merge routes are refused while a job is unfinished", async () => {
+      const f = await campaign(), mara = await f.create("Mara"), tomas = await f.create("Tomas");
+      await f.turn(f.alden);
+      const jobId = await enqueue(f, mara);
+      for (const [, , edit] of lost) await expect(edit(f, mara, tomas)).rejects.toMatchObject({ code: "cast_generation_active" });
+      await application().cancel({ ownerUserId, jobId });
+    });
+
+    it.each(lost)("%s between submission and claim leaves the job recoverable and calls no provider", async (_name, code, edit) => {
+      const f = await campaign(), mara = await f.create("Mara"), tomas = await f.create("Tomas");
+      await f.turn(f.alden);
+      const jobId = await enqueue(f, mara);
+      await behind(jobId, () => edit(f, mara, tomas));
+      const { job, requests } = await run(jobId);
+      expect(job).toMatchObject(unavailable(code));
+      expect(JSON.stringify(job.recovery_metadata)).not.toContain("Mara");
+      expect(requests).toEqual([]);
+      expect(await leaders(f)).toEqual([f.alden]);
+      await application().cancel({ ownerUserId, jobId });
+    });
+
+    it.each(lost)("%s between claim and commit leaves the job recoverable and changes nothing", async (_name, code, edit) => {
+      const f = await campaign(), mara = await f.create("Mara"), tomas = await f.create("Tomas");
+      await f.turn(null);
+      const jobId = await enqueue(f, mara);
+      let before: unknown;
+      const { job } = await run(jobId, { during: async () => { await behind(jobId, () => edit(f, mara, tomas)); before = await storyState(f); } });
+      expect(job).toMatchObject(unavailable(code));
+      expect(await storyState(f)).toEqual(before);
+
+      // Retrying cannot help, because the cast has moved on. A new submission can.
+      expect(projectSafeGenerationDiagnostic(job.recovery_metadata.diagnostic)).toMatchObject({ code: "pov_character_unavailable", action: "discard_and_reenqueue" });
+      await expect(f.jobs.retry({ ownerUserId, jobId })).rejects.toMatchObject({ details: { reason: "retry_protocol_incompatible" } });
+      await f.jobs.cancel({ ownerUserId, jobId });
+      expect((await run(await enqueue(f, tomas))).job.status).toBe("completed");
+      expect(await leaders(f)).toEqual([f.alden, tomas]);
+    });
+
+    it("another cast change between claim and commit still reports a changed campaign", async () => {
+      const f = await campaign(), mara = await f.create("Mara"), tomas = await f.create("Tomas");
+      await f.turn(f.alden);
+      const jobId = await enqueue(f, mara);
+      const { job } = await run(jobId, { during: () => behind(jobId, () => f.eligible(tomas, false)) });
+      expect(job).toMatchObject({ status: "failed" });
+      expect((await pool.query("SELECT orchestration_private->'lastFailureDiagnostic'->>'code' AS code FROM generation_jobs WHERE id=$1", [jobId])).rows[0].code).toBe("stale_campaign");
+      expect(await leaders(f)).toEqual([f.alden]);
+    });
+
+    it("holds a job whose frozen ids differ", async () => {
+      const f = await campaign(), mara = await f.create("Mara"), tomas = await f.create("Tomas");
+      await f.turn(f.alden);
+      const jobId = await enqueue(f, mara);
+      await pool.query("UPDATE generation_jobs SET context_options=jsonb_set(context_options,'{pointOfView,characterId}',to_jsonb($2::text)) WHERE id=$1", [jobId, tomas]);
+      const { job, requests } = await run(jobId);
+      expect(job).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible" });
+      expect(requests).toEqual([]);
+      await application().cancel({ ownerUserId, jobId });
+    });
+
+    it("a Chronicle rebuild gives a switched turn the entities its commit stored", async () => {
+      const f = await campaign(), mara = await f.create("Mara");
+      await f.turn(f.alden);
+      expect((await run(await enqueue(f, mara))).job.status).toBe("completed");
+      const stored = async () => ({
+        memories: (await pool.query("SELECT memory_kind,content,entities,entity_ids FROM chronicle_memories WHERE campaign_id=$1 AND turn_id=(SELECT id FROM turns WHERE campaign_id=$1 AND turn_number=2) ORDER BY memory_kind,content", [f.scope.campaignId])).rows,
+        facts: (await pool.query("SELECT content,entities,entity_ids FROM campaign_canonical_facts WHERE campaign_id=$1 ORDER BY content", [f.scope.campaignId])).rows
+      });
+      const committed = await stored(), worldVersionId = (await pool.query("SELECT world_version_id FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0].world_version_id;
+      expect(committed.facts[0].entities).toEqual(expect.arrayContaining(["Alden"]));
+      await withTransaction(pool, (client) => memoryGeneration(pool, credentialSecret).rebuildCampaignMemories(client, { ...f.scope, worldVersionId }));
+      expect(await stored()).toEqual(committed);
     });
   });
 });
