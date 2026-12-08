@@ -1,0 +1,70 @@
+import { CampaignCastError } from "../../application/src/campaign-cast/index.js";
+import { castScopeSchema, type CastCharacter, type CastScope } from "../../contracts/src/campaign-cast.js";
+import type { CastCharacterPhoto, CastPhotoHistory, CastPhotoSource } from "../../contracts/src/campaign-cast-photos.js";
+import { readCastSnapshotWithClient } from "./campaign-cast-repository.js";
+import { clearCastPhoto, readCastPhotoHistory, setCastPhoto } from "./campaign-cast-photo-repository.js";
+import type { DatabaseClient } from "./pool.js";
+
+/** Locks the campaign, so photo writes run one after the other. They never raise the cast revision. */
+export async function lockPhotoCampaign(client: DatabaseClient, scope: CastScope): Promise<void> {
+  castScopeSchema.parse(scope);
+  if (!(await client.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_not_found");
+}
+
+export async function readPhotoCharacter(client: DatabaseClient, scope: CastScope, characterId: string): Promise<CastCharacter> {
+  const person = (await readCastSnapshotWithClient(client, scope)).characters.find(item => item.id === characterId);
+  if (!person) throw new CampaignCastError("cast_not_found");
+  return person;
+}
+
+/** A removed or merged character keeps its links, for restore and Undo merge, but takes no new one. */
+export async function readPhotoTarget(client: DatabaseClient, scope: CastScope, characterId: string): Promise<CastCharacter> {
+  const person = await readPhotoCharacter(client, scope, characterId);
+  if (person.removed) throw new CampaignCastError("cast_character_removed");
+  if (person.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
+  return person;
+}
+
+/** The library rules: the owner's own library, this campaign, or this campaign's world. Nothing is shared between owners today. */
+async function assertReachableImage(client: DatabaseClient, scope: CastScope, assetId: string): Promise<void> {
+  const found = await client.query(`SELECT 1 FROM assets a
+    JOIN asset_library_entries entry ON entry.asset_id=a.id AND entry.owner_user_id=a.owner_user_id
+    JOIN campaigns c ON c.id=$3 AND c.owner_user_id=a.owner_user_id
+    JOIN world_versions version ON version.id=c.world_version_id AND version.owner_user_id=a.owner_user_id
+    WHERE a.id=$1 AND a.owner_user_id=$2 AND a.mime_type LIKE 'image/%' AND (
+      entry.reuse_scope IN ('owner_library','shared') OR a.campaign_id=c.id
+      OR EXISTS (SELECT 1 FROM campaign_cast_character_photos p WHERE p.asset_id=a.id AND p.owner_user_id=a.owner_user_id AND p.campaign_id=c.id)
+      OR EXISTS (SELECT 1 FROM asset_references r WHERE r.asset_id=a.id AND r.owner_user_id=a.owner_user_id AND r.campaign_id=c.id)
+      OR EXISTS (SELECT 1 FROM asset_generation_contexts g WHERE g.asset_id=a.id AND g.owner_user_id=a.owner_user_id AND (g.campaign_id=c.id OR g.world_id=version.world_id))
+      OR EXISTS (SELECT 1 FROM worlds w WHERE w.id=version.world_id AND w.owner_user_id=a.owner_user_id AND w.cover_asset_id=a.id))
+    FOR SHARE OF a`, [assetId, scope.ownerUserId, scope.campaignId]);
+  if (!found.rows.length) throw new CampaignCastError("cast_photo_not_found");
+}
+
+/** Links a picture the player chose. A picture the character had before keeps its source. */
+export async function chooseCharacterPhoto(client: DatabaseClient, scope: CastScope,
+  input: { characterId: string; assetId: string; expectedAssetId: string | null; source?: CastPhotoSource }): Promise<CastCharacterPhoto> {
+  await lockPhotoCampaign(client, scope);
+  await readPhotoTarget(client, scope, input.characterId);
+  await assertReachableImage(client, scope, input.assetId);
+  const earlier = input.source ? undefined : (await readCastPhotoHistory(client, scope, input.characterId)).findLast(photo => photo.assetId === input.assetId);
+  return setCastPhoto(client, scope, { characterId: input.characterId, assetId: input.assetId, source: input.source ?? earlier?.source ?? "library", expectedAssetId: input.expectedAssetId });
+}
+
+export async function removeCharacterPhoto(client: DatabaseClient, scope: CastScope, input: { characterId: string; expectedAssetId: string | null }): Promise<void> {
+  await lockPhotoCampaign(client, scope);
+  await readPhotoTarget(client, scope, input.characterId);
+  await clearCastPhoto(client, scope, input);
+}
+
+/** Each picture once, the most recent first. */
+export async function readCharacterPhotoHistory(client: DatabaseClient, scope: CastScope, characterId: string): Promise<CastPhotoHistory> {
+  await readPhotoCharacter(client, scope, characterId);
+  const seen = new Set<string>(), photos: CastPhotoHistory["photos"] = [];
+  for (const photo of (await readCastPhotoHistory(client, scope, characterId)).reverse()) {
+    if (seen.has(photo.assetId)) continue;
+    seen.add(photo.assetId);
+    photos.push({ assetId: photo.assetId, source: photo.source, setAt: photo.setAt, current: !photo.supersededAt });
+  }
+  return { photos };
+}

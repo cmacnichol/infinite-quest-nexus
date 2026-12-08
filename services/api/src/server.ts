@@ -156,6 +156,8 @@ import { createActivityComposition } from "../../runtime/src/activity-compositio
 import { registerActivityRoutes } from "./activity-routes.js";
 import { registerArchiveRoutes } from "./archive-routes.js";
 import { registerCampaignCastRoutes } from "./campaign-cast-routes.js";
+import { registerCharacterPhotoRoutes } from "./character-photo-routes.js";
+import { createCharacterPhotoApplication } from "../../runtime/src/character-photo-composition.js";
 import type { CampaignCastApplication } from "../../../packages/application/src/campaign-cast/index.js";
 import { registerAuthoringRoutes } from "./authoring-routes.js";
 import { registerReaderHistoryRoutes } from "./reader-history-routes.js";
@@ -926,6 +928,10 @@ export async function buildServer({
   });
   if (cast) await app.register(registerCampaignCastRoutes, {
     application: cast, enabled: config.castEditingEnabled === true, lifecycleEnabled: config.castLifecycleEnabled === true, presetsEnabled: config.castPresetsEnabled === true,
+    resolveOwner: async () => ({ ownerUserId: await initialOwnerId(pool) })
+  });
+  if (cast) await app.register(registerCharacterPhotoRoutes, {
+    application: createCharacterPhotoApplication(pool, { editingEnabled: config.castEditingEnabled === true }),
     resolveOwner: async () => ({ ownerUserId: await initialOwnerId(pool) })
   });
   if (authoring) {

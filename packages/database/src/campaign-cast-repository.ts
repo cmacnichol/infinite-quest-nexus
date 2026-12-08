@@ -496,12 +496,14 @@ async function changeNonCharacterRules(pool: DatabasePool, editingEnabled: boole
   });
 }
 
-/** Reader-only: photo links live outside the journal, so write receipts never carry them. A link whose character is absent is ignored. */
+/** Reader-only: photo links live outside the journal, so write receipts never carry them. A link whose character is absent is ignored. A merged character shows its target's photo. */
 async function withCastPhotos(client: DatabaseClient, scope: CastScope, value: CastSnapshot): Promise<CastSnapshot> {
   const photos = new Map((await readCastPhotos(client, scope)).map(photo => [photo.characterId, photo]));
   if (!photos.size) return value;
+  const mergedInto = new Map(value.characters.map(person => [person.id, person.mergedIntoCharacterId]));
+  const shownAs = (id: string) => { const seen = new Set<string>(); for (let next = mergedInto.get(id); next && !seen.has(next); next = mergedInto.get(next)) { seen.add(next); id = next; } return id; };
   return { ...value, characters: value.characters.map(person => {
-    const photo = photos.get(person.id);
+    const photo = photos.get(shownAs(person.id));
     return photo ? { ...person, photo: { assetId: photo.assetId, source: photo.source } } : person;
   }) };
 }
@@ -1972,6 +1974,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,starting.character_profile_revision,
             c.selected_character_id,c.character_tracking,c.character_matching,c.non_character_rules,c.auto_flesh_out_new_characters,c.auto_photo_new_characters,
             (SELECT jsonb_build_array(count(*),count(dispatched_at),max(updated_at)) FROM campaign_cast_flesh_out_jobs j WHERE j.campaign_id=c.id) AS flesh_out_jobs,
+            (SELECT jsonb_build_array(count(*),max(set_at),max(superseded_at)) FROM campaign_cast_character_photos p WHERE p.campaign_id=c.id) AS photos,
             s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
             FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id
             LEFT JOIN campaign_cast_state s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
@@ -2046,7 +2049,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         // Every level needs editing, so the status names that limit even for a legacy (null) or Off campaign.
         const characterTracking = { setting: trackingSetting, effective: effectiveCharacterTrackingLevel(resolvedTracking),
           limitedBy: options.editingEnabled === true ? resolvedTracking.limitedBy : "editing_disabled" as const };
-        const value = { snapshot: projected.snapshot, reviewIds: [...reviewIds], conflictIds: [...conflictIds], attentionCounts, status: {
+        const value = { snapshot: await withCastPhotos(client, scope, projected.snapshot), reviewIds: [...reviewIds], conflictIds: [...conflictIds], attentionCounts, status: {
           revision: state.revision, boundary, capabilities: { editing: options.editingEnabled === true,
             discovery: options.discoveryEnabled === true, autoMatch: options.castAutoMatchEnabled === true && options.discoveryEnabled === true && options.editingEnabled === true, backfill: options.backfillEnabled === true,
             context }, narratorState, contextDisabledReason: context ? null : "Story Memory or character context is unavailable.",

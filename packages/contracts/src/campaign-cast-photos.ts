@@ -46,6 +46,17 @@ export const portableCastPhotosSchema = z.object({
   if (issue) context.addIssue({ code: "custom", message: issue });
 });
 
+/** `expectedAssetId` is the photo the client showed, so two tabs cannot replace each other's photo unseen. */
+export const clearCastPhotoSchema = z.object({ expectedAssetId: z.uuid().nullable() }).strict();
+export const setCastPhotoSchema = clearCastPhotoSchema.extend({ assetId: z.uuid() }).strict();
+export const castPhotoHistorySchema = z.object({
+  photos: z.array(z.object({ assetId: z.uuid(), source: castPhotoSourceSchema, setAt: photoTimestampSchema, current: z.boolean() }).strict())
+}).strict();
+export const castPhotoResultSchema = z.object({ photo: castCharacterPhotoSchema.nullable() }).strict();
+
+export type CastPhotoHistory = z.infer<typeof castPhotoHistorySchema>;
+export type CastPhotoResult = z.infer<typeof castPhotoResultSchema>;
+export type SetCastPhoto = z.infer<typeof setCastPhotoSchema>;
 export type CastPhotoSource = z.infer<typeof castPhotoSourceSchema>;
 export type CastCharacterPhoto = z.infer<typeof castCharacterPhotoSchema>;
 export type PortableCastPhotos = z.infer<typeof portableCastPhotosSchema>;
