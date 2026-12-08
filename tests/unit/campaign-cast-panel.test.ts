@@ -101,6 +101,23 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
+  it("the Point of view badge follows the host's current character, and Pin is hidden for them", async () => {
+    let current: { characterId: string | null; fallbackName: string } | null = { characterId: MARA, fallbackName: "Iven Ash" };
+    const pointOfView = vi.fn(async () => { if (!current) throw new Error("offline"); return current; });
+    const { panel, card, click, find, settle } = setup(api([starting(), person(MARA, "Mara"), person(SERA, "Sera")]), { playMode: () => "storyteller", pointOfView });
+    const badges = (name: string) => [...card(name).querySelectorAll(".cast-badge")].map(badge => badge.textContent);
+    await panel.open();
+    expect(pointOfView).toHaveBeenCalledWith("campaign");
+    expect(badges("Mara")).toEqual(["Point of view"]); expect(badges("Iven Ash")).toEqual(["Started as"]);
+    click("Mara"); await settle(); expect(find("Pin")).toBeUndefined();
+    current = { characterId: SERA, fallbackName: "Iven Ash" };
+    click("Back to characters"); await settle();
+    expect(badges("Sera")).toEqual(["Point of view"]); expect(badges("Mara")).toEqual([]);
+    // A failed read keeps the last answer.
+    current = null; click("Mara"); await settle(); expect(find("Pin")).toBeDefined();
+    panel.requestClose();
+  });
+
   it("instant search still narrows the cards as the user types", async () => {
     const people = [starting(), person(MARA, "Mara Vell", { aliases: ["The Guide"] }), person(SERA, "Sera")];
     const castApi = api(people);

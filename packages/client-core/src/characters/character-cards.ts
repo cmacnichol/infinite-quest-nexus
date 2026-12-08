@@ -10,7 +10,7 @@ export type CharacterCard = { id: string; name: string; initials: string; role: 
 export type CardAttention = { reviewCount?: number; conflictCount?: number; review?: boolean; conflict?: boolean };
 
 /** First letter of the first two words, upper-cased; "?" for an empty name. */
-function initialsOf(name: string): string {
+export function initialsOf(name: string): string {
   const letters = name.trim().split(/\s+/u).filter(Boolean).slice(0, 2).map((word) => Array.from(word)[0]!.toUpperCase());
   return letters.length ? letters.join("") : "?";
 }

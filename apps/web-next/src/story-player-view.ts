@@ -4,6 +4,7 @@ import { storyPlayerPath, type StoryRoute } from "./story-route";
 import type { ReadingWidth, StoryUiState } from "./story-player-model";
 import { alignLatestSpine, latestCampaignSpine } from "./story-player-history";
 import { storyIllustrationCapabilities, type StoryIllustrationState } from "./story-player-illustrations";
+import type { StoryPointOfViewControl } from "./story-point-of-view";
 import type { StoryActivityRecord } from "./story-player-tools";
 import type { CampaignContinuityEditor } from "./campaign-continuity-editor";
 
@@ -39,6 +40,7 @@ export interface StoryPlayerViewState {
   readonly illustrations: Readonly<StoryIllustrationState>;
   readonly reviewDecisionInFlight: boolean;
   readonly reviewDecisionError: string | null;
+  readonly pointOfView?: StoryPointOfViewControl;
 }
 
 type ReaderTurn = Readonly<{
@@ -249,7 +251,7 @@ function recovery(document: Document, state: StoryPlayerViewState): HTMLElement 
     actions.append(cancel);
   }
   if (failed) {
-    const discard = element(document, "button", undefined, "Discard generation job");
+    const discard = element(document, "button", undefined, diagnostic ? generationDiagnosticPresentation(diagnostic).discardLabel ?? "Discard generation job" : "Discard generation job");
     discard.type = "button";
     discard.dataset.action = "discard-generation";
     actions.append(discard);
@@ -345,7 +347,10 @@ function storyComposer(
   const ui = state.ui;
   const choiceList = element(document, "div", "story-choices");
   choiceList.dataset.storyChoices = "";
-  for (const [index, choice] of choices.entries()) {
+  const pointOfView = state.pointOfView ?? null;
+  // The choices were written for the character who led that turn.
+  const shownChoices = pointOfView?.view.choicesVisible === false ? [] : choices;
+  for (const [index, choice] of shownChoices.entries()) {
     const button = element(document, "button", "story-choice", choice);
     button.type = "button";
     button.dataset.storyChoice = "";
@@ -354,9 +359,10 @@ function storyComposer(
     button.disabled = state.projection.generation !== null;
     choiceList.append(button);
   }
-  if (choices.length) composer.append(choiceList);
+  if (shownChoices.length) composer.append(choiceList);
   if (turnControlStyle !== "flexible_scene") composer.append(composerModeButtons(document, turnControlStyle, ui.requestedInputMode));
   composer.append(composerLengthSelect(document, state.selectedCampaign?.storyLengthProfile ?? "standard", ui.storyLengthProfileOverride));
+  if (pointOfView) composer.append(pointOfView.element);
 
   const field = element(document, "div", "story-draft-field");
   const label = element(document, "label", "story-draft-label", "What happens next?");
@@ -366,6 +372,7 @@ function storyComposer(
   textarea.dataset.storyDraft = "";
   textarea.maxLength = 12_000;
   textarea.value = ui.draft;
+  if (pointOfView) textarea.placeholder = pointOfView.view.placeholder;
   textarea.setAttribute("aria-describedby", "story-draft-help story-draft-count");
   const clear = element(document, "button", "story-clear-draft", "×");
   clear.type = "button";
@@ -1103,6 +1110,8 @@ export function renderStoryPlayerView(root: HTMLElement, state: StoryPlayerViewS
   const wasFocused = previousDraft !== null && document.activeElement === previousDraft;
   const selectionStart = previousDraft?.selectionStart;
   const selectionEnd = previousDraft?.selectionEnd;
+  const activeElement = document.activeElement as HTMLElement | null;
+  const focusedPointOfView = state.pointOfView?.element.contains(activeElement) ? activeElement : null;
   const content = campaignReader(document, state);
   let nextDraft = content.querySelector<HTMLTextAreaElement>("[data-story-draft]");
   if (previousDraft && nextDraft && state.ui.draftOwnerKey !== null
@@ -1130,6 +1139,7 @@ export function renderStoryPlayerView(root: HTMLElement, state: StoryPlayerViewS
     nativeComposerBindings.set(nextDraft, { ownerKey: state.ui.draftOwnerKey, modeledDraft: state.ui.draft });
   }
   reader.replaceChildren(content);
+  focusedPointOfView?.focus({ preventScroll: true });
   if (wasFocused && nextDraft === previousDraft && !nextDraft.disabled) {
     nextDraft.focus({ preventScroll: true });
     if (typeof selectionStart === "number" && typeof selectionEnd === "number") nextDraft.setSelectionRange(selectionStart, selectionEnd);

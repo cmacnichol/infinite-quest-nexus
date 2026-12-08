@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-02. Extends [ADR 0046](./0046-point-of-view-character-per-turn.md). Supersedes D8 and D19 of the [character tracking design](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md). The readers shipped in Phase 2, the candidate writers in Phases 4 and 5, and the server side of switching in Phase 8a (2026-12-07; see [As shipped](#as-shipped-in-phase-8a)). The selector follows in Phase 8b. Records §7.6–§7.7 of the [character editor redesign brief](../superpowers/specs/2026-12-02-character-editor-redesign-design.md); terms follow [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md).
+Accepted 2026-12-02. Extends [ADR 0046](./0046-point-of-view-character-per-turn.md). Supersedes D8 and D19 of the [character tracking design](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md). The readers shipped in Phase 2, the candidate writers in Phases 4 and 5, and the server side of switching in Phase 8a (2026-12-07; see [As shipped](#as-shipped-in-phase-8a)). The selector is Phase 8b (2026-12-07; see [As built in Phase 8b](#as-built-in-phase-8b)). Records §7.6–§7.7 of the [character editor redesign brief](../superpowers/specs/2026-12-02-character-editor-redesign-design.md); terms follow [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md).
 
 ## Context
 
@@ -38,6 +38,13 @@ Where this differs from the decision above, this section is current.
 - **The check runs at claim too,** not only at submission and commit. A job that fails it cannot be retried. The player's direction is kept; the generated text is not added to the story.
 - **A replacement repeats a past choice.** It follows a merge and does not need the candidate tick, but the character must exist at the turn before it.
 - **Illustrations use the turn's character as they looked then,** and never fall back to the Starting Character.
+
+## As built in Phase 8b
+
+- **One control, both clients.** The Nexus Story page and both presentations of the web-next Story page use the same selector element and the same state (`packages/client-core/src/characters/point-of-view-selector.ts`). Only their styles differ.
+- **The player's choice lives on the page.** It is kept across refreshes while the character is still offered, and it is not stored. A reload during generation takes it from the saved submission.
+- **Choices belong to their turn's character.** They are hidden while another character is selected.
+- **Pin stays hidden on the Starting Character,** whoever is current, because the server refuses it.
 
 ## Alternatives rejected
 

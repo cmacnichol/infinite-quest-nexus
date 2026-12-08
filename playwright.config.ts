@@ -8,7 +8,7 @@ const reuseExistingServer = process.env.PLAYWRIGHT_REUSE_EXISTING_SERVER === "tr
 export default defineConfig({
   testDir: "./tests/e2e",
   // These files need the runtime configured by playwright.story-only-runtime.config.ts.
-  testIgnore: ["story-only-campaigns.e2e.test.ts", "story-only-new-ui.e2e.test.ts"],
+  testIgnore: ["story-only-campaigns.e2e.test.ts", "story-only-new-ui.e2e.test.ts", "story-only-point-of-view.e2e.test.ts"],
   // The nightly workflow runs these too, with TEST_SCOPE=full.
   ...(fullScope ? {} : { grepInvert: /@nightly/u }),
   // CI shards split by test, so the largest files cannot dominate one shard.

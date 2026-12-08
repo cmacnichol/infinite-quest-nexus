@@ -15,6 +15,8 @@ export interface ComposerState {
   readonly input: InputModeState;
   readonly choices: ChoicesState;
   readonly length: TurnLengthState;
+  /** The shared point-of-view control, or null when the campaign has none. */
+  readonly pointOfView?: HTMLElement | null;
   readonly canContinue: boolean;
   readonly canRetry: boolean;
   readonly status: string | null;
@@ -86,6 +88,7 @@ export function mountComposer(document: Document, actions: ComposerActions): Com
   element.append(input.element, choices.element, draft.element, footer);
 
   let disposed = false;
+  let pointOfView: HTMLElement | null = null;
   const retryTurn = () => {
     if (!disposed && !retry.disabled) actions.retryTurn();
   };
@@ -107,6 +110,12 @@ export function mountComposer(document: Document, actions: ComposerActions): Com
       if (disposed) return;
       if (state.input.style === "flexible_scene") input.element.remove();
       else if (!element.contains(input.element)) element.insertBefore(input.element, choices.element);
+      const nextPointOfView = state.pointOfView ?? null;
+      if (nextPointOfView !== pointOfView) {
+        pointOfView?.remove();
+        pointOfView = nextPointOfView;
+        if (pointOfView) element.insertBefore(pointOfView, draft.element);
+      }
       input.update(state.input);
       choices.update(state.choices);
       draft.update(state.draft);

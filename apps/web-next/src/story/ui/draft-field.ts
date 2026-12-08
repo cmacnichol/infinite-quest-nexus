@@ -2,6 +2,7 @@ export interface DraftFieldState {
   readonly ownerKey: string;
   readonly value: string;
   readonly disabled: boolean;
+  readonly placeholder?: string;
 }
 
 export interface DraftField {
@@ -97,6 +98,8 @@ export function mountDraftField(
       const ownerChanged = ownerKey !== state.ownerKey;
       ownerKey = state.ownerKey;
       textarea.disabled = state.disabled;
+      if (state.placeholder) textarea.setAttribute("placeholder", state.placeholder);
+      else textarea.removeAttribute("placeholder");
       if (ownerChanged || (!composing && currentValue() !== state.value)) textarea.value = state.value;
       renderCount();
     },

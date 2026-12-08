@@ -38,6 +38,7 @@ import {
 import { handleStoryEscape } from "./story-keyboard.js";
 import { bindLegacyTabGroup } from "./legacy-tabs.js";
 import { characterPageProfile, createLegacyCastPanel } from "./campaign-cast-panel.js";
+import { mountPointOfViewSelector } from "./point-of-view-selector.js";
 import { createStoryStreamRenderer } from "./story-stream-renderer.js";
 import {
   createChoiceDraftSelection,
@@ -47,6 +48,7 @@ import {
 } from "./story-choice-selection.js";
 import {
   createCampaignContinuityDraft,
+  createPointOfViewSession,
   formatChronicleRetrievalAudit,
   STORY_HISTORY_PAGE_LIMIT,
   createStoryHistoryWindow,
@@ -169,8 +171,19 @@ const castPanel = composition.cast ? createLegacyCastPanel({ api: composition.ca
     return saved;
   },
   organizeCharacter: (campaign, request) => apiClient.campaigns.organizeCharacter(campaign, request),
-  navigateToTurn: async (turn) => { await ensureCompleteTurnHistory(); navigateToTurn(turn); }
+  navigateToTurn: async (turn) => { await ensureCompleteTurnHistory(); navigateToTurn(turn); },
+  pointOfView: async () => {
+    if (!pointOfView || campaignTurnControlStyle() !== "flexible_scene") return null;
+    await pointOfView.refresh();
+    return pointOfView.current();
+  },
+  onClosed: () => { void refreshPointOfView(); }
 }) : null;
+const pointOfView = composition.cast?.pointOfView ? createPointOfViewSession({
+  load: (campaign) => composition.cast.pointOfView(campaign),
+  onChange: () => renderPointOfView()
+}) : null;
+let pointOfViewSelector = null;
 // ── DOM Helpers ────────────────────────────────────────────────
 const $ = (id) => document.getElementById(id);
 const escapeHtml = (text) => {
@@ -1119,6 +1132,7 @@ function syncInputState() {
   if (freeAction) freeAction.disabled = storyInputLocked;
   const storyLengthOverride = $("turnStoryLengthProfileOverride");
   if (storyLengthOverride) storyLengthOverride.disabled = storyInputLocked;
+  pointOfViewSelector?.update(pointOfViewView(storyInputLocked));
   const canChooseTurnMode = campaignTurnControlStyle() === "flexible_action" && !storyInputLocked;
   document.querySelectorAll("[data-turn-input-mode]").forEach((input) => { input.disabled = !canChooseTurnMode; });
   document.querySelectorAll("#choiceArea .choice").forEach(b => { b.disabled = storyInputLocked; });
@@ -1356,6 +1370,7 @@ async function loadCampaign(campaignId, options = {}) {
     syncTurnInputModeFromCampaign();
 
     publishStoryTurnWindow(turnData.turns || [], turnData.nextCursor || null);
+    openPointOfView(campaignId);
     void loadStoryMemorySettings(campaignId, storyTurnWindowEpoch);
     const coreWindowEpoch = storyTurnWindowEpoch;
     const current = () => campaignLoadSequence === loadSequence && state.campaignId === campaignId
@@ -2718,13 +2733,47 @@ function defaultTurnInputMode() {
   return turnInputModeForControlStyle(campaignTurnControlStyle());
 }
 
+/** Only Storyteller campaigns have a selector, so a Game campaign does not ask for the list. */
+function pointOfViewView(generating = false) {
+  return pointOfView && campaignTurnControlStyle() === "flexible_scene" ? pointOfView.view({
+    hasAcceptedTurn: state.turns.length > 0, generating, latestTurnCharacterId: state.turns.at(-1)?.pointOfViewCharacterId ?? null
+  }) : null;
+}
+
+function openPointOfView(campaignId) {
+  if (!pointOfView || campaignTurnControlStyle() !== "flexible_scene") return;
+  let submitted;
+  if (state.pendingGeneration?.operationKind === "append") {
+    try { submitted = composition.pendingSubmissions.load?.(campaignId)?.request.pointOfViewCharacterId; } catch (_) { /* The server's default is used. */ }
+  }
+  void pointOfView.open(campaignId, submitted);
+}
+
+async function refreshPointOfView() {
+  if (pointOfView && campaignTurnControlStyle() === "flexible_scene") await pointOfView.refresh();
+}
+
+function renderPointOfView() {
+  const host = $("pointOfViewSelector");
+  if (host && !pointOfViewSelector) {
+    pointOfViewSelector = mountPointOfViewSelector(host, {
+      onChoose: (characterId) => pointOfView.choose(characterId),
+      onOpenCharacter: (characterId, opener) => { void castPanel?.open(characterId, opener); }
+    });
+  }
+  setTurnInputMode(state.turnInputMode, { refreshPlaceholder: true });
+  renderTurnInput();
+  syncInputState();
+}
+
 function turnInputCopy(mode) {
   if (mode === "scene") {
+    const view = pointOfViewView();
     return {
       label: "Describe what happens next",
       help: "Continue the story with dialogue, events, or a direction for the next scene.",
       button: "➜ Continue story",
-      placeholder: "Describe the events, dialogue, atmosphere, and details that must appear in the next scene..."
+      placeholder: view?.visible ? view.placeholder : "Describe the events, dialogue, atmosphere, and details that must appear in the next scene..."
     };
   }
   if (mode === "action") {
@@ -2893,6 +2942,18 @@ function renderTurnInput() {
   }
   const latestTurn = state.turns[state.turns.length - 1];
   if (latestTurn) {
+    if (pointOfViewView()?.choicesVisible === false) {
+      // The choices were written for the character who led that turn. What the player typed stays.
+      if (state.choiceDraftSelection.selectedIndexes.length) {
+        const typed = state.choiceDraftSelection.baseText, freeAction = $("freeAction");
+        if (freeAction) freeAction.value = typed;
+        setActionDraftValue(typed, { inputMode: state.turnInputMode });
+        resetChoiceSelectionFromDraft(typed);
+        updateTurnInputCharacterCount();
+      }
+      renderChoices([], "", `${state.campaignId}:${latestTurn.id || latestTurn.turnNumber}:other-point-of-view`);
+      return;
+    }
     const choices = latestTurn.choices || [];
     renderChoices(choices, latestTurn.customActionSuggestion || "", `${state.campaignId}:${latestTurn.id || latestTurn.turnNumber}:${JSON.stringify(choices)}`);
   } else {
@@ -3042,6 +3103,9 @@ async function runGeneration(action, options = {}) {
 
     void activity?.refresh();
     beginGenerationDisplay(action);
+    // The opening turn and a replacement send none: the server decides.
+    const pointOfViewCharacterId = operationKind === "append" && campaignTurnControlStyle() === "flexible_scene"
+      ? pointOfView?.submissionId(state.turns.length > 0) : undefined;
     const request = {
       action: submission.action,
       requestedInputMode: submission.requestedInputMode,
@@ -3049,6 +3113,7 @@ async function runGeneration(action, options = {}) {
       inputModeSource: submission.inputModeSource,
       ...(submission.storyLengthProfileOverride ? { storyLengthProfileOverride: submission.storyLengthProfileOverride } : {}),
       idempotencyKey: submission.idempotencyKey,
+      ...(pointOfViewCharacterId ? { pointOfViewCharacterId } : {}),
       context: submission.context,
       ...(operationKind === "replace_latest" ? { expectedCurrentTurnNumber: expectedTurnNumber } : {})
     };
@@ -3123,6 +3188,7 @@ async function runGeneration(action, options = {}) {
     } else {
       const preserved = options.operationKind === "replace_latest" ? " The original turn was preserved." : "";
       toast(`Generation failed: ${err.message}${preserved}`);
+      if (!submissionAccepted) void refreshPointOfView();
       if (!submissionAccepted) observeActivity("browser.submission_failed", err, { route: "/api/v1/campaigns/:campaignId/generations" }, submissionScope);
     }
   } finally {
@@ -3311,6 +3377,7 @@ function commitGenerationDisplay(removeStreamingPreview = true) {
   state.generationDisplayAction = "";
   state.generationJobId = null;
   invalidateStoryStreamRenderer();
+  if (campaignTurnControlStyle() === "flexible_scene") void pointOfView?.accepted();
   if (removeStreamingPreview) $("streamingPreviewCard")?.remove();
 }
 
@@ -3377,12 +3444,15 @@ function showGenerationRecovery(jobId, message, kind = "generation", guidance = 
       responseFormatDetails.append(item);
     }
   }
-  if (continueButton) continueButton.classList.toggle("hidden", reviewView !== null || kind === "result");
+  if (continueButton) continueButton.classList.toggle("hidden", reviewView !== null || kind === "result" || Boolean(guidance?.discardLabel));
   if (retryButton) {
     retryButton.classList.toggle("hidden", reviewView !== null || (kind !== "result" && guidance?.retryable === false));
     retryButton.textContent = kind === "result" ? "Retry loading result" : "Retry generation job";
   }
-  if (discardButton) discardButton.classList.toggle("hidden", kind === "result");
+  if (discardButton) {
+    discardButton.classList.toggle("hidden", kind === "result");
+    discardButton.textContent = guidance?.discardLabel || "Discard generation job";
+  }
   if (reviewPanel) {
     reviewPanel.classList.toggle("hidden", !reviewView);
     if (reviewView) {
@@ -3594,6 +3664,7 @@ async function discardRecoveryJob() {
     hideGenerationRecovery();
     restoreGenerationDisplay();
     restoreRetainedAppendDraft();
+    void refreshPointOfView();
     toast("Generation job discarded. The accepted turn was preserved.");
   } catch (error) {
     if (!activityScopeCurrent(observationScope)) return;
@@ -4888,6 +4959,7 @@ async function saveStoryMemorySettings() {
     if (state.campaignId !== campaignId || requestId !== state.storyMemoryRequestId) return;
     state.storyMemorySettings = saved;
     renderStoryMemorySettings(saved);
+    void refreshPointOfView();
     toast("Story Memory level saved for future turns. Existing and in-flight turns keep their frozen policy.", 3500);
   } catch (error) {
     if (state.campaignId !== campaignId || requestId !== state.storyMemoryRequestId) return;

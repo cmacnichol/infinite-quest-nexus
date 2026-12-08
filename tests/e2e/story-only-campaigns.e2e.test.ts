@@ -119,7 +119,7 @@ test("legacy Story Direction accepts typed and choice submissions as scene turns
   await page.reload();
   await expect(page.locator("#btnTakeAction")).toContainText("Continue story");
   await expect(page.locator("#choiceArea .choice").first()).toBeVisible();
-  await expect(page.locator("#freeAction")).toHaveAttribute("placeholder", /Describe the events/);
+  await expect(page.locator("#freeAction")).toHaveAttribute("placeholder", /^What does .+ do[?]$/);
   const secondCount = await turnCount(page);
   await page.locator("#choiceArea .choice").first().click();
   await waitForTurnIncrement(page, secondCount);

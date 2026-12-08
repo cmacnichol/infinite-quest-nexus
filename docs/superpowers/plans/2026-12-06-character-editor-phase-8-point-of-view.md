@@ -753,9 +753,11 @@ export function reconcilePointOfView(previous: PointOfViewSelectorState, next: P
 - **Choices (Ruling 10).** The view returns `choicesVisible`. It is false while the selected id differs from the latest turn's `pointOfViewCharacterId`, with a missing id read as the Starting Character.
 - After `pov_character_unavailable`, the client offers **Discard and choose again**: it discards the job, restores the typed direction and refreshes the selector.
 
-- [ ] **Step 1: Write the failing tests** for each rule above, plus `hides in Game mode and before the first accepted turn` and `two characters with the same name are told apart by detail`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run and `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(client): shared point-of-view selector model`
+- [x] **Step 1: Write the failing tests** for each rule above, plus `hides in Game mode and before the first accepted turn` and `two characters with the same name are told apart by detail`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run and `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(client): shared point-of-view selector model`
+
+**As built:** a shared session holds the list, the choice, and the name of a character who was lost. Both clients use it. `pending-submissions.ts` needed no change, because it already stores the whole request body.
 
 ### Task 11: Nexus Story
 
@@ -772,8 +774,8 @@ export function reconcilePointOfView(previous: PointOfViewSelectorState, next: P
 - The control is disabled while a generation runs.
 - `story.js` only mounts the module and reads one value from it.
 
-- [ ] **Step 1: Write the failing unit tests** with a DOM: label, options, description, notices, disabled state, escaping of names that contain markup.
-- [ ] **Step 2: Write the failing browser tests.** One campaign for each test:
+- [x] **Step 1: Write the failing unit tests** with a DOM: label, options, description, notices, disabled state, escaping of names that contain markup.
+- [x] **Step 2: Write the failing browser tests.** One campaign for each test:
   - `switching sends the chosen id and the placeholder names them`
   - `a thin character shows the notice and can still be chosen`
   - `a refused turn keeps the direction and offers to choose again`
@@ -781,9 +783,11 @@ export function reconcilePointOfView(previous: PointOfViewSelectorState, next: P
   - `a Game campaign has no selector`
   - `switching hides the last turn's choices, keeps typed text, and switching back restores them`
   - `the selector and the input fit at 390 pixels`
-- [ ] **Step 3: Run and confirm they fail.** **Step 4: Implement.**
-- [ ] **Step 5: Run both files, plus `legacy-ui-action-drafts`, `legacy-ui-action-draft-races` and `failed-turn-prompt-retention`.**
-- [ ] **Step 6: Commit.** `feat(web): choose the point of view in the Story page`
+- [x] **Step 3: Run and confirm they fail.** **Step 4: Implement.**
+- [x] **Step 5: Run both files, plus `legacy-ui-action-drafts`, `legacy-ui-action-draft-races` and `failed-turn-prompt-retention`.**
+- [x] **Step 6: Commit.** `feat(web): choose the point of view in the Story page`
+
+**As built:** the journeys are in `tests/e2e/helpers/point-of-view-journeys.ts` and run for both clients. A refused submission and a job whose character became unavailable are separate journeys.
 
 ### Task 12: web-next Story
 
@@ -797,9 +801,11 @@ export function reconcilePointOfView(previous: PointOfViewSelectorState, next: P
 - `story-player-page.ts` has the most bug fixes in the repository. It gains only a mount call, a refresh call and one value in the request. Run `get_risk` on it before editing.
 - `buildRetryLatestGenerationRequest` in `campaign-editor-page.ts` sends no id.
 
-- [ ] **Step 1: Write the failing tests:** unit tests as in Task 11; in the browser, the first, the third and the last two cases of Task 11 for this client, plus `a page reload during generation keeps the submitted character`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run them, plus `tests/unit/web-next-story-page.test.ts`.**
-- [ ] **Step 5: Commit.** `feat(web-next): choose the point of view in the Story page`
+- [x] **Step 1: Write the failing tests:** unit tests as in Task 11; in the browser, the first, the third and the last two cases of Task 11 for this client, plus `a page reload during generation keeps the submitted character`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run them, plus `tests/unit/web-next-story-page.test.ts`.**
+- [x] **Step 5: Commit.** `feat(web-next): choose the point of view in the Story page`
+
+**As built:** the control comes from `apps/web/src/point-of-view-selector.ts`, and both web-next presentations show it. While a replacement is prepared it shows the character of that turn, also one who is no longer offered for new turns, and is disabled. `story-player-page.ts` gained more than planned, because the choice also decides which choices are shown and what a reload restores. `turnFromGenerationResult` dropped the turn's character and now copies it. `get_risk` was not run.
 
 ### Task 13: Characters workspace
 
@@ -813,16 +819,20 @@ export function reconcilePointOfView(previous: PointOfViewSelectorState, next: P
 - Unticking *Available as point of view* on the current character asks first: `{name} is the current point of view. The next turn will follow {fallback name} instead.`
 - Choosing a character is not an action on the character page (D-R3).
 
-- [ ] **Step 1: Write the failing tests.** **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run them, plus the browser files `campaign-characters-page` and `web-next-campaign-characters-page`.**
-- [ ] **Step 5: Commit.** `feat(web): mark the current point of view in the Characters workspace`
+- [x] **Step 1: Write the failing tests.** **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run them, plus the browser files `campaign-characters-page` and `web-next-campaign-characters-page`.**
+- [x] **Step 5: Commit.** `feat(web): mark the current point of view in the Characters workspace`
+
+**As built:** Pin stays hidden on the Starting Character when someone else is current, because the server refuses it. The panel asks its host for the current character each time it reads the list or a page.
 
 ### Task 14: Final checks and documentation
 
-- [ ] **Step 1: User documentation.** The Story and Characters guides: how to switch, what the character carries over, why the control can be unavailable, and that replacing a turn keeps its character.
+- [x] **Step 1: User documentation.** The Story and Characters guides: how to switch, what the character carries over, why the control can be unavailable, and that replacing a turn keeps its character.
 - [ ] **Step 2: Drive both clients** against a real local server. Make a Storyteller campaign with one seeded character and one name-only character. Play a turn, switch, play, switch back, play, replace the latest turn, rewind one turn. Include a secret: one character learns something alone, then the player switches and the new character is asked about it. Do this in both directions, and record what the model does. Also ask the new character about something the other did as "you", and check that the turn was retrieved (`model_metadata.chronicleRetrieval`). Check the narration's "you", the Characters badge and an illustration prompt after each step. Keep the pictures at 390 and 1366 pixels, and at 200% zoom, outside the repository.
-- [ ] **Step 3: Full gate.** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`, `pnpm test:e2e`, `pnpm test:e2e:story-only` if it exists, `pnpm --dir docs build`, and the web-next bundle budget that the `package` CI job enforces.
-- [ ] **Step 4: Update** the spec's Phase 8 row, the handoff and the ADR status.
+- [x] **Step 3: Full gate.** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`, `pnpm test:e2e`, `pnpm test:e2e:story-only` if it exists, `pnpm --dir docs build`, and the web-next bundle budget that the `package` CI job enforces.
+- [x] **Step 4: Update** the spec's Phase 8 row, the handoff and the ADR status.
 - [ ] **Step 5: Review the 8b branch, then ask the user before pushing.** On the pull request, read all eight shard results. A browser test that passed on its second try is a bug to fix. If the slowest integration shard takes over 25% longer than the fastest, download the `integration-timings-*` artifacts and refresh `tests/integration/timings.json` with `node scripts/merge-integration-timings.mjs`.
+
+**As built:** `tests/e2e/story-only-point-of-view.e2e.test.ts` drives both clients against a real server and database: switch, replace, switch back, undo, reload. It checks who the server recorded for each turn. Its text provider is synthetic. **Not done from Step 2:** everything that needs a real text model, which is the secret in both directions, the narration's "you", and the turn found again for a character who did not lead it. Do this before production.
 
 ## Carry forward
 

@@ -22,6 +22,8 @@ export interface StoryGenerationSubmission {
   readonly resolvedInputMode: "action" | "scene";
   readonly inputModeSource: TurnInputModeSource;
   readonly storyLengthProfileOverride?: StoryLengthProfile;
+  /** Only a new turn sends it. A replacement keeps the turn's character. */
+  readonly pointOfViewCharacterId?: string;
 }
 
 export interface StoryGenerationController {
@@ -178,7 +180,10 @@ export function createStoryGenerationController(
         const run = await dependencies.workflow.submit(campaign.id, {
           operationKind: "append",
           expectedTurnNumber: appendExpectedTurnNumber(campaign),
-          request: submissionRequest(submission)
+          request: {
+            ...submissionRequest(submission),
+            ...(submission.pointOfViewCharacterId ? { pointOfViewCharacterId: submission.pointOfViewCharacterId } : {})
+          }
         });
         if (dependencies.currentCampaign()?.id !== campaign.id
           || dependencies.currentCampaign()?.activeTurnNumber !== campaign.activeTurnNumber) return false;

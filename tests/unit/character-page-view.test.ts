@@ -447,6 +447,32 @@ describe("character page view", () => {
       expect(sectionNode("Identity").textContent).toContain("Undone.");
     });
 
+    it("unticking it on the current point of view asks first, and names who the next turn follows", async () => {
+      const write = vi.fn(async (_request: SheetRequest) => ({ subject: discovered(false, 3) }));
+      const subject = discovered(true), current = context({ playMode: "storyteller", pointOfViewCharacterId: subject.detail!.character.id });
+      const { root, page, buttons, click, clickIn, Event } = setup({ playMode: "storyteller", context: current, subject, write, pointOfViewFallback: () => "Iven" });
+      const untick = () => { const box = checkbox(root)!; box.checked = false; box.dispatchEvent(new Event("change", { bubbles: true })); };
+      const question = () => root.querySelector('[role="alertdialog"] p')?.textContent;
+      clickIn("Identity", "Edit"); untick(); clickIn("Identity", "Save"); await flush();
+      expect(question()).toBe("Mira is the current point of view. The next turn will follow Iven instead.");
+      expect(write).not.toHaveBeenCalled();
+      // Keep editing leaves the section as it was.
+      click(buttons("Keep editing")[0]); await flush();
+      expect(question()).toBeUndefined(); expect(checkbox(root)!.checked).toBe(false); expect(page.dirty()).toBe(true);
+      // Leaving meanwhile asks about the edits instead, and does not save.
+      clickIn("Identity", "Save"); const leaving = page.confirmLeave(); await flush();
+      expect(question()).toBe("Discard unsaved changes to Identity?"); click(buttons("Keep editing")[0]); expect(await leaving).toBe(false);
+      expect(write).not.toHaveBeenCalled();
+      clickIn("Identity", "Save"); await flush(); click(buttons("Save anyway")[0]); await flush();
+      expect(write).toHaveBeenCalledOnce();
+      expect(write.mock.calls[0]![0]).toMatchObject({ endpoint: "edit", body: { pointOfViewEligible: false } });
+      // Anybody else is saved at once.
+      const other = setup({ ...storyteller, subject: discovered(true), write, pointOfViewFallback: () => "Iven" });
+      other.clickIn("Identity", "Edit"); const box = checkbox(other.root)!; box.checked = false; box.dispatchEvent(new other.Event("change", { bubbles: true }));
+      other.clickIn("Identity", "Save"); await flush();
+      expect(write).toHaveBeenCalledTimes(2);
+    });
+
     it("a Starting Cast Identity save sends name to the authored profile, then the checkbox fenced to that write", async () => {
       const seededDetail = (revision: number, name: string) => {
         const d = detail({ kind: "world", worldVersionId: id, entityId: "mira" } as unknown as CastDetail["character"]["origin"], name);

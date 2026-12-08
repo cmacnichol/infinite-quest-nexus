@@ -1,4 +1,4 @@
-import { playModeForTurnControl } from "@infinite-quest/client-core";
+import { playModeForTurnControl, type CurrentPointOfView } from "@infinite-quest/client-core";
 import { createCampaignCastApi, type CampaignCastApi, type NexusApiClient } from "@infinite-quest/client-web";
 import type { CampaignTurnControlStyle } from "@infinite-quest/contracts";
 import { characterPageProfile, createLegacyCastPanel } from "../../web/src/campaign-cast-panel.js";
@@ -11,8 +11,11 @@ export type CampaignCharactersOptions = {
   turnControlStyle(): unknown;
   generationActive(): boolean;
   navigateToTurn(turn: number): Promise<void>;
+  /** The Story page's selector: who the next turn follows. */
+  pointOfView?(): Promise<CurrentPointOfView | null>;
   /** The list or a character page is shown, by any route. */
   onShown?(): void;
+  onClosed?(): void;
 };
 
 /** As story's `campaignTurnControlStyle()`: an unknown or missing style is Flexible action. */
@@ -40,7 +43,9 @@ export function createCampaignCharacters(options: CampaignCharactersOptions) {
     saveProfile: (campaign, update) => api.campaigns.updateCharacterProfile(campaign, update),
     organizeCharacter: (campaign, request) => api.campaigns.organizeCharacter(campaign, request),
     navigateToTurn: options.navigateToTurn,
-    onShown: () => options.onShown?.()
+    pointOfView: async () => await options.pointOfView?.() ?? null,
+    onShown: () => options.onShown?.(),
+    onClosed: () => options.onClosed?.()
   });
   return {
     /** `"starting"` opens the Starting Character's page; a character id opens that character; nothing opens the cast list. */

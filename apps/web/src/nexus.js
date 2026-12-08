@@ -34,6 +34,7 @@ import {
   PLAY_MODE_LOCKED_NOTE,
   trackingSettingView,
   playModeForTurnControl,
+  currentPointOfView,
 } from "@infinite-quest/client-core";
 import { mountCharacterSettings } from "./character-editor/character-settings-view.js";
 import { bindEditDialogDismissal, requestEditDismissal } from "./legacy-edit-session.js";
@@ -7975,6 +7976,9 @@ const campaignCastPanel = createLegacyCastPanel({
   playMode: () => playModeForTurnControl(campaignTurnControlStyle(selectedCampaign?.turnControlStyle)),
   loadProfile: async id => characterPageProfile(await characterApi.campaigns.getCharacterProfile(id)),
   castEditing: () => castEditingEnabled !== false,
+  // This page has no selector, so the server's choice is the current one. Game campaigns do not ask.
+  pointOfView: async id => playModeForTurnControl(campaignTurnControlStyle(selectedCampaign?.turnControlStyle)) === "storyteller"
+    ? currentPointOfView({ read: await campaignCastApi.pointOfView(id), chosenId: null, lostName: null }) : null,
   saveProfile: (campaign, update) => characterApi.campaigns.updateCharacterProfile(campaign, update),
   organizeCharacter: (campaign, request) => characterApi.campaigns.organizeCharacter(campaign, request),
   navigateToTurn: async turn => { if (selectedCampaign) window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id) + "?turn=" + encodeURIComponent(turn)); },

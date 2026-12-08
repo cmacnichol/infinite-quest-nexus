@@ -61,13 +61,15 @@ A character's page has these sections:
 
 - **Appearance**: how the character looks.
 - **Story**: personality, voice, goals, background, and the current situation, such as location, condition, clothing and status.
-- **Identity**: name, aliases, pronouns and role. In Storyteller campaigns it also shows **Available as point of view**, which is always on for the Starting Character.
+- **Identity**: name, aliases, pronouns and role. In Storyteller campaigns it also shows **Available as point of view**, which is always on for the Starting Character. A character with it ticked can be [chosen for a turn](./actions-and-choices.md#choose-whose-point-of-view-to-play).
 - **Campaign stats**: the Starting Character's statistics, in Game campaigns only. You cannot edit them here.
 - **Notes**: other notes, for the Starting Character and characters from the world.
 
 Choose **Edit** in the section you want to change, then **Save** or **Cancel**. You edit one section at a time. Changes apply only to this campaign. After a save, **Undo** stays beside the message for about 30 seconds, unless the character changes again first.
 
 If you leave a section with unsaved changes, the page asks whether to **Discard changes** or **Keep editing**. Unsaved changes do not survive a browser reload or crash. If the character changed somewhere else, your text is kept. Choose **Compare latest** to see the latest value under your own, then save again.
+
+In the list, **Point of view** marks the character the next turn follows, and **Started as** marks your Starting Character. If you untick **Available as point of view** on the current character, the page asks first and says who the next turn follows instead. Earlier turns do not change.
 
 ### Your edits and the story
 

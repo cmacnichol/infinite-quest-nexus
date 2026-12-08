@@ -22,6 +22,13 @@ The pending turn retains its frozen Action or Story Direction policy, including
 the saved prompt identity. Recovery, retry, reclaim, and replacement do not
 reclassify or convert it.
 
+## The point-of-view character is no longer available
+
+A turn stops if its character is removed, merged or made unavailable while it is
+waiting or being written. It cannot be retried. Select **Discard and choose
+again**. Your direction returns to the text box, and you can choose another
+character.
+
 ## Review a saved candidate
 
 Some complete candidates pause because continuity evidence conflicts or is unavailable, or because a requested scene is not fully covered. The player shows the saved fiction and the available actions. For a final continuity decision, **Keep this turn** accepts only that exact eligible candidate and makes no text-provider request. For a main scene-coverage decision, Keep preserves that exact main fiction as the prefix, then normal final assembly and any later required gate continue. **Continue with retry** authorizes one bounded repair. If that repair fails, the original eligible candidate is shown again with Keep still available. A refresh, reconnect, or worker restart preserves the pending decision.
