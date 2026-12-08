@@ -10,6 +10,7 @@ import { sha256 } from "../../packages/domain/src/text.js";
 import { resolveGenerationAuthoritySnapshot } from "../../packages/database/src/generation-authority.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { applyCastBoundaryChange } from "../../packages/database/src/campaign-cast-lifecycle.js";
+import { removeCast, storeStartingProfile } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("campaign cast PostgreSQL foundation", () => {
@@ -27,8 +28,9 @@ integration("campaign cast PostgreSQL foundation", () => {
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Cast fixture')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
       [worldVersionId, worldId, ownerUserId, JSON.stringify({ entities: [{ id: "mara", name: "Mara" }] })]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Cast fixture',2,$4)",
-      [campaignId, ownerUserId, worldVersionId, JSON.stringify({ name: "Iven", profile: { story: { role: "courier" } } })]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Cast fixture',2)",
+      [campaignId, ownerUserId, worldVersionId]);
+    await storeStartingProfile(pool, campaignId, { name: "Iven", profile: { story: { role: "courier" } } });
     const turns = [];
     for (const n of [1, 2]) {
       const turnId = randomUUID();
@@ -446,6 +448,7 @@ integration("campaign cast PostgreSQL foundation", () => {
 
   it("binds cast changes only to explicitly requested v4 generation bases", async () => {
     const f = await fixture(), repo = createPostgresCampaignCastRepository(pool);
+    await removeCast(pool, f.scope.campaignId);
     await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [f.scope.campaignId, ownerUserId]);
     const resolve = (version: "legacy" | "generation-base-v3" | "generation-base-v4", operationKind: "append" | "replace_latest" = "append") =>
       withTransaction(pool, (client) => resolveGenerationAuthoritySnapshot(client, { ...f.scope, operationKind,
@@ -468,6 +471,7 @@ integration("campaign cast PostgreSQL foundation", () => {
 
   it("captures generation authority without initializing or creating identities", async () => {
     const f = await fixture();
+    await removeCast(pool, f.scope.campaignId);
     const capture = () => withTransaction(pool, (client) => captureCastGenerationSnapshotWithClient(client, f.scope, { discoveryEnabled: true }));
     const first = await capture();
     expect(first.snapshot).toMatchObject({ revision: 0, characters: [], details: [], coverageStartTurn: null,
@@ -513,7 +517,7 @@ integration("campaign cast PostgreSQL foundation", () => {
     expect(snapshots[0]!.characters[0]!.id).toBe(snapshots[1]!.characters[0]!.id);
     expect(snapshots[0]!.characters[0]).toMatchObject({ name: "Iven", origin: { kind: "protagonist", selectedCharacterId: null }, profile: { "story.role": "courier" } });
     expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_profiles WHERE campaign_id=$1", [scope.campaignId])).rows[0].n).toBe(0);
-    await pool.query("UPDATE campaigns SET character_profile=$2 WHERE id=$1", [scope.campaignId, JSON.stringify({ name: "Iven", profile: { story: { role: "sailor" } } })]);
+    await storeStartingProfile(pool, scope.campaignId, { name: "Iven", profile: { story: { role: "sailor" } } });
     expect((await repo.loadSnapshot(scope, boundary)).characters[0]!.profile["story.role"]).toBe("sailor");
   });
 
@@ -533,8 +537,9 @@ integration("campaign cast PostgreSQL foundation", () => {
   });
   it("retains protagonist observations through export without editing its existing profile", async () => {
     const source = await fixture(), destination = await fixture(), narration = "Iven wears a red coat.";
+    await removeCast(pool, destination.scope.campaignId);
     for (const f of [source, destination]) await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.evidence.turnId, narration]);
-    await pool.query("UPDATE campaigns SET character_profile=$2 WHERE id=$1", [source.scope.campaignId, JSON.stringify({ name: "Iven", profile: { story: { role: "courier", goals: "Find home" } } })]);
+    await storeStartingProfile(pool, source.scope.campaignId, { name: "Iven", profile: { story: { role: "courier", goals: "Find home" } } });
     const repo = createPostgresCampaignCastRepository(pool);
     const before = await repo.initialize(source.scope), protagonist = before.characters[0]!;
     expect(protagonist.profile).toMatchObject({ "story.role": "courier", "story.goals": "Find home" });
@@ -555,6 +560,8 @@ integration("campaign cast PostgreSQL foundation", () => {
       const payload = await exportCampaignCast(client, source.scope);
       await importCampaignCast(client, destination.scope, payload, { turns: new Map([[source.evidence.turnId, destination.evidence.turnId]]), worlds: new Map() });
     });
+    // The profile is not part of the cast payload; an import stores it after the cast.
+    await storeStartingProfile(pool, destination.scope.campaignId, { name: "Iven", profile: { story: { role: "courier" } } });
     const restored = (await repo.current(destination.scope)).characters[0]!;
     expect(restored.id).not.toBe(protagonist.id);
     expect(restored.profile).toMatchObject({ "story.role": "courier", "state.clothing": "red coat" });

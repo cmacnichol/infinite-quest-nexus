@@ -66,6 +66,7 @@ import { workerMemoryApplication } from "../helpers/memory-applications.js";
 import { castArchiveLifecycle, invalidCastArchiveSequences } from "../fixtures/cast-archive-lifecycle.js";
 import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
 import type { PortableCampaignCast } from "../../packages/contracts/src/campaign-cast.js";
+import { storeStartingProfile, storedStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -380,8 +381,8 @@ integration("deterministic owner-wide System Archive export", () => {
     const campaign = await pool.query<{ id: string }>(
       `INSERT INTO campaigns (
          owner_user_id,world_version_id,title,active_turn_number,turn_control_style,
-         selected_character_id,character_snapshot,character_profile,character_profile_revision
-       ) VALUES ($1,$2,'System campaign',1,'flexible_scene','avery',$3::jsonb,$4::jsonb,1)
+         selected_character_id,character_snapshot
+       ) VALUES ($1,$2,'System campaign',1,'flexible_scene','avery',$3::jsonb)
        RETURNING id`,
       [
         ownerUserId,
@@ -391,10 +392,10 @@ integration("deterministic owner-wide System Archive export", () => {
           profile: { identity: { aliases: [], pronouns: "they" } },
           rpgStats: [], defaultTriggers: [], source: { type: "integration-fixture" },
         }),
-        JSON.stringify({ name: "Avery", profile: { identity: { aliases: [], pronouns: "they" } } }),
       ],
     );
     campaignId = campaign.rows[0]!.id;
+    await storeStartingProfile(pool, campaignId, { name: "Avery", profile: { identity: { aliases: [], pronouns: "they" } } });
     await pool.query(
       `INSERT INTO prompt_template_overrides (owner_user_id,campaign_id,prompt_key,content)
        VALUES ($1,$2,'story_system','Campaign portable prompt')`,
@@ -1255,13 +1256,8 @@ integration("deterministic owner-wide System Archive export", () => {
   });
 
   it("normalizes legacy character profiles consistently with their edit history", async () => {
-    const originalCampaign = await pool.query<{
-      character_snapshot: unknown;
-      character_profile: unknown;
-    }>(
-      "SELECT character_snapshot,character_profile FROM campaigns WHERE id=$1",
-      [campaignId],
-    );
+    const originalCampaign = await pool.query<{ character_snapshot: unknown }>("SELECT character_snapshot FROM campaigns WHERE id=$1", [campaignId]);
+    const originalProfile = (await storedStartingProfile(pool, campaignId)).character_profile;
     const originalEdit = await pool.query<{ next_profile: unknown }>(
       `SELECT next_profile FROM campaign_character_profile_edits
         WHERE owner_user_id=$1 AND campaign_id=$2 AND revision=1`,
@@ -1275,10 +1271,8 @@ integration("deterministic owner-wide System Archive export", () => {
       id: "avery", name: "Avery", characterText: "Avery guards the portable gate.",
       profile: legacyProfile.profile, rpgStats: [], defaultTriggers: [], source: { type: "integration-fixture" },
     };
-    await pool.query(
-      `UPDATE campaigns SET character_snapshot=$2::jsonb,character_profile=$3::jsonb WHERE id=$1`,
-      [campaignId, JSON.stringify(legacySnapshot), JSON.stringify(legacyProfile)],
-    );
+    await pool.query("UPDATE campaigns SET character_snapshot=$2::jsonb WHERE id=$1", [campaignId, JSON.stringify(legacySnapshot)]);
+    await storeStartingProfile(pool, campaignId, legacyProfile);
     await pool.query(
       `UPDATE campaign_character_profile_edits SET next_profile=$3::jsonb
         WHERE owner_user_id=$1 AND campaign_id=$2 AND revision=1`,
@@ -1293,10 +1287,8 @@ integration("deterministic owner-wide System Archive export", () => {
         (staged) => inspectSystemArchiveForPreview(staged, limits),
       )).resolves.toMatchObject({ recordsByDomain: { campaigns: 1, "campaign-history": expect.any(Number) } });
     } finally {
-      await pool.query(
-        `UPDATE campaigns SET character_snapshot=$2::jsonb,character_profile=$3::jsonb WHERE id=$1`,
-        [campaignId, JSON.stringify(originalCampaign.rows[0]!.character_snapshot), JSON.stringify(originalCampaign.rows[0]!.character_profile)],
-      );
+      await pool.query("UPDATE campaigns SET character_snapshot=$2::jsonb WHERE id=$1", [campaignId, JSON.stringify(originalCampaign.rows[0]!.character_snapshot)]);
+      await storeStartingProfile(pool, campaignId, originalProfile);
       await pool.query(
         `UPDATE campaign_character_profile_edits SET next_profile=$3::jsonb
           WHERE owner_user_id=$1 AND campaign_id=$2 AND revision=1`,
@@ -3654,7 +3646,7 @@ integration("deterministic owner-wide System Archive export", () => {
     expect(restoredWorld.rows[0]!.content).toMatchObject({ entities: [{ id: "original-entity", linkedCharacterId: restoredSnapshot.id }] });
     await expect(pool.query(
       `SELECT campaign.selected_character_id,campaign.character_snapshot,
-              campaign.character_profile,campaign.character_profile_revision,
+              starting.character_profile,starting.character_profile_revision,
               turn_row.state_snapshot_private,
               fact.source_turn_id,fact.source_state_edit_id,fact.source_turn_number,
               fact.source_fact_index,fact.valid_from_turn,fact.valid_until_turn,
@@ -3664,6 +3656,7 @@ integration("deterministic owner-wide System Archive export", () => {
               illustration.confidence_profile,illustration.repetition_window,
               illustration.art_style,illustration.negative_prompt
          FROM campaigns campaign
+         JOIN campaign_starting_profiles starting ON starting.campaign_id=campaign.id
          JOIN turns turn_row ON turn_row.campaign_id=campaign.id
          JOIN campaign_canonical_facts fact ON fact.campaign_id=campaign.id
          JOIN imports imported ON imported.campaign_id=campaign.id

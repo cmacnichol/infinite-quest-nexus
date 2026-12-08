@@ -55,6 +55,6 @@ const SITUATION: readonly string[] = CAST_POV_SITUATION_FIELDS;
 /** Writer-side guard: a discovery or review write may record only situation Observations on the Starting Character. */
 export function assertStartingCharacterObservations(subject: AuthoredSubject | null, observations: readonly { field: string }[]) {
   if (subject?.origin.kind === "protagonist" && observations.some(observation => !SITUATION.includes(observation.field))) {
-    throw new CampaignCastError("cast_protagonist_read_only");
+    throw new CampaignCastError("cast_starting_character_fixed");
   }
 }

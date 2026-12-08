@@ -2,9 +2,9 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { tabTo } from "./helpers/keyboard.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
 import { captureEvidence } from "./helpers/evidence.js";
+import { routeStartingCharacterCast, startingCharacterCast } from "./helpers/starting-character-cast.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}`;
 
@@ -23,7 +23,7 @@ test("Nexus conflict link opens the sheet choices", async ({ page }, info) => {
   const observations = ["Scout", "Guide"].map((value, index) => ({ id: index ? "22222222-2222-4222-8222-222222222222" : "11111111-1111-4111-8111-111111111111", characterId: id, field: "story.role", value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "world", worldVersionId: id, sourcePath: "/characters/0" } }));
   await page.route("**/api/v1/meta", route => route.fulfill({ json: { capabilities } }));
   await page.route("**/cast?*", route => route.fulfill({ json: { revision: 0, boundary, characters: [person], nextCursor: null, capabilities } }));
-  await page.route(`**/cast/${id}`, route => route.fulfill({ json: { revision: 0, boundary, character: person, observations, overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities } }));
+  await page.route(`**/cast/${id}`, route => route.fulfill({ json: { revision: 0, boundary, character: person, observations, overrides: [], identityEvents: [], unresolvedCandidateIds: [], capabilities } }));
   await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(`${origin}/nexus/index.html#campaigns`);
   await page.locator(`#campaignList [data-campaign-id="${data.campaignId}"]`).click(); await page.locator("#editCampaignCharacter").click();
   const dialog = page.locator("#campaignCastDialog"); await dialog.getByRole("button", { name: "Needs attention", exact: true }).click();
@@ -41,7 +41,7 @@ for (const width of [1440, 390]) {
     await page.route("**/cast?*", route => route.fulfill({ json: { revision, boundary, characters: [person], nextCursor: null, capabilities: { castEditing: true } } }));
     await page.route(`**/cast/${person.id}`, route => {
       if (route.request().method() !== "GET") { const body = route.request().postDataJSON(); person.profile["story.role"] = body.setOverrides?.["story.role"] ?? "Scout"; revision++; person.revision++; return route.fulfill({ json: { revision, boundary, character: person } }); }
-      return route.fulfill({ json: { revision, boundary, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities: { castEditing: true } } });
+      return route.fulfill({ json: { revision, boundary, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], capabilities: { castEditing: true } } });
     });
     await page.setViewportSize({ width, height: 900 }); await page.goto(`${origin}/nexus/index.html#campaigns`);
     await page.locator(`#campaignList [data-campaign-id="${data.campaignId}"]`).click(); await page.locator("#editCampaignCharacter").click();
@@ -76,7 +76,7 @@ for (const kind of ["main", "supporting"] as const) {
           return route.fulfill({ json: { revision: person.revision, character: person, boundary } });
         }
         return route.fulfill({ json: { revision: person.revision, character: person, boundary, observations: [], overrides: [],
-          identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities: { castEditing: true } } });
+          identityEvents: [], unresolvedCandidateIds: [], capabilities: { castEditing: true } } });
       });
     }
     let lockState: "recoverable" | "pending" | "failed" = "recoverable";
@@ -119,7 +119,7 @@ for (const kind of ["main", "supporting"] as const) {
     await expect(recheck).toBeVisible();
     await expect(name).toHaveValue("Draft companion");
     expect(lockReads).toBe(readsAfterOpening + 1);
-    const profileWrites = () => api.writes.filter(write => write.method === "PUT" && write.path.endsWith("/character-profile"));
+    const profileWrites = () => api.writes.filter(write => write.method === "PUT" && write.path.endsWith("/starting-profile"));
     expect(castWrites + profileWrites().length).toBe(0);
     await expect(dialog).toContainText(/Finish or resolve/);
     await recheck.scrollIntoViewIfNeeded();
@@ -141,27 +141,17 @@ for (const surface of ["Story", "campaign"] as const) for (const width of [1440,
     await installLegacyUiFixture(page, fixture);
     // Cast editing off: both surfaces open the workspace on the Starting Character page.
     await page.route("**/api/v1/meta", route => route.fulfill({ json: { application: { name: "Infinite Quest Nexus", version: "fixture", commit: null, builtAt: null }, capabilities: { castEditing: false, systemArchive: false } } }));
-    const url = `**/api/v1/campaigns/${fixture.campaignId}/character-profile`;
-    const profile = characterProfileSchema.parse({ story: { role: "Scout" }, identity: { pronouns: "they/them" } });
-    let latest = { name: "The Observer", profile, revision: 3 };
+    const cast = startingCharacterCast({ name: "The Observer", profile: { story: { role: "Scout" }, identity: { pronouns: "they/them" } }, revision: 3, selectedCharacterId: "fixture-observer" });
     let attempts = 0;
-    await page.route(url, route => {
-      if (route.request().method() === "GET") return route.fulfill({ json: {
-        ...latest, campaignId: fixture.campaignId, characterId: "fixture-observer", storedProfile: { name: latest.name, profile: latest.profile },
-        inheritedFromSnapshot: false, legacyCharacterText: "", rpgStats: [], defaultTriggers: []
-      } });
-      const body = route.request().postDataJSON();
-      attempts++;
-      if (attempts === 1) {
-        expect(body.expectedRevision).toBe(3);
-        latest = { ...latest, name: "Concurrent rename", revision: 4 };
-        return route.fulfill({ status: 409, json: { error: "fixture_error", message: "The campaign state changed.", details: { code: "state_revision_changed" } } });
+    await routeStartingCharacterCast(page, fixture.campaignId, cast, input => {
+      if (++attempts === 1) {
+        expect(input.expectedProfileRevision).toBe(3);
+        cast.changeElsewhere({ name: "Concurrent rename" });
+        return;
       }
       // The concurrent rename is kept: only the author's Role change is written over the latest profile.
-      expect(body).toMatchObject({ name: "Concurrent rename", expectedRevision: 4,
+      expect(input).toMatchObject({ name: "Concurrent rename", expectedProfileRevision: 4,
         profile: { identity: { pronouns: "they/them" }, story: { role: "Archivist" } } });
-      latest = { name: body.name, profile: body.profile, revision: 5 };
-      return route.fulfill({ json: { ...latest, campaignId: fixture.campaignId } });
     });
     await page.setViewportSize({ width, height: 900 });
     const isStory = surface === "Story";

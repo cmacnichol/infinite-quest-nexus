@@ -73,7 +73,7 @@ describe("Flesh out preview", () => {
     const starting = { revision: 7, profile: characterProfileSchema.parse({ story: { role: "Scout" } }) };
     const view = setup([{ path: "story.role", value: "Guard", evidenceIds: [] }, { path: "appearance.distinguishingFeatures", value: "A scar; a limp", evidenceIds: [] }], { character: { ...character, origin: { kind: "protagonist", selectedCharacterId: null } }, starting });
     expect(await view.service.preview(scope, id, request)).toMatchObject({ profileRevision: 7, proposals: [{ path: "appearance.distinguishingFeatures", value: ["A scar", "a limp"], tag: "suggested" }], omitted: [{ path: "story.role", reason: "unavailable" }] });
-    await expect(view.service.draftPreview(scope, id, { ...request, expectedCharacterRevision: 4 })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+    await expect(view.service.draftPreview(scope, id, { ...request, expectedCharacterRevision: 4 })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
   });
   it("answers an older client with story values only, in the old shape", async () => {
     const proposals = [{ path: "appearance.eyes", value: "blue eyes", evidenceIds: [evidenceId] }, { path: "story.personality", value: "Patient.", evidenceIds: [] }];

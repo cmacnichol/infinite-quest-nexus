@@ -24,6 +24,9 @@ import { apiMemoryApplication, workerMemoryApplication } from "./memory-applicat
 import type { WorldCampaignApplication } from "../../packages/application/src/world-campaign/index.js";
 import type { CampaignBranchRequest, CampaignRewindRequest, PlayerCampaignConfig } from "../../packages/contracts/src/generation.js";
 import { apiProviderGraph } from "./provider-application-fixtures.js";
+import type { CampaignCharacterProfileUpdate } from "../../packages/contracts/src/world-library.js";
+import type { EditStartingProfile } from "../../packages/contracts/src/campaign-cast.js";
+import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
 
 type Mutable<T> = T extends readonly (infer Item)[]
   ? Mutable<Item>[]
@@ -163,12 +166,22 @@ export function getCampaignRuntimeState(pool: DatabasePool, campaignId: string, 
   ));
 }
 
-export function getCampaignCharacterProfile(pool: DatabasePool, campaignId: string) {
-  return withWorldCampaign(pool, ({ adapter, ownerUserId }) => adapter.application.getCampaignCharacterProfile(adapter.campaignScope(ownerUserId, campaignId)));
+/** The Starting Character as its page opens it. */
+async function openStartingCharacter(pool: DatabasePool, campaignId: string) {
+  const scope = { ownerUserId: await initialOwnerId(pool), campaignId }, repository = createPostgresCampaignCastRepository(pool, {});
+  const hero = (await repository.current(scope)).characters.find((person) => person.origin.kind === "protagonist")!;
+  return { scope, repository, hero, detail: await repository.detail(scope, hero.id) };
 }
 
-export function updateCampaignCharacterProfile(pool: DatabasePool, campaignId: string, request: Parameters<WorldCampaignApplication["updateCampaignCharacterProfile"]>[1]) {
-  return withWorldCampaign(pool, ({ adapter, ownerUserId }) => adapter.application.updateCampaignCharacterProfile(adapter.campaignScope(ownerUserId, campaignId), request));
+export async function getCampaignCharacterProfile(pool: DatabasePool, campaignId: string) {
+  return (await openStartingCharacter(pool, campaignId)).detail.startingProfile!;
+}
+
+/** Saves the Starting Character's profile as its page does. `expectedRevision` is the profile revision. */
+export async function updateCampaignCharacterProfile(pool: DatabasePool, campaignId: string, request: CampaignCharacterProfileUpdate) {
+  const { expectedRevision, ...profile } = request, { scope, repository, hero, detail } = await openStartingCharacter(pool, campaignId);
+  return (await repository.editStartingProfile!(scope, hero.id, { ...profile, expectedProfileRevision: expectedRevision, expectedCastRevision: detail.revision,
+    expectedBoundary: detail.boundary, idempotencyKey: crypto.randomUUID() } as EditStartingProfile)).startingProfile;
 }
 
 export function previewCampaignWorldTransfer(pool: DatabasePool, campaignId: string, request: Parameters<WorldCampaignApplication["previewCampaignWorldTransfer"]>[1]) {

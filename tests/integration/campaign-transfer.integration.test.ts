@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
 import type { CastCommand } from "../../packages/contracts/src/campaign-cast.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -70,10 +71,11 @@ integration("cross-world campaign transfer", () => {
     };
     await pool.query(
       `UPDATE campaigns
-          SET first_appearance_eligible = true, character_profile = $3, character_profile_revision = 4, updated_at = now()
+          SET first_appearance_eligible = true, updated_at = now()
         WHERE id = $1 AND owner_user_id = $2`,
-      [source.id, ownerUserId, JSON.stringify(currentProfile)]
+      [source.id, ownerUserId]
     );
+    await storeStartingProfile(pool, source.id, currentProfile, 4);
     const turn = await pool.query<{ id: string }>(
       `INSERT INTO turns (
          owner_user_id, campaign_id, turn_number, action, narration, choices,
@@ -151,7 +153,7 @@ integration("cross-world campaign transfer", () => {
       cost_count: number;
     }>(
       `SELECT c.world_version_id, c.active_turn_number, c.selected_character_id, c.character_snapshot,
-              c.character_profile, c.character_profile_revision, cs.revision, cs.trackers, cs.default_triggers,
+              starting.character_profile, starting.character_profile_revision, cs.revision, cs.trackers, cs.default_triggers,
               (SELECT count(*)::int FROM turns WHERE campaign_id = c.id) AS turn_count,
               (SELECT count(*)::int FROM campaign_state_edits WHERE campaign_id = c.id) AS edit_count,
               (SELECT count(*)::int FROM asset_references ar JOIN turns t ON t.id = ar.turn_id
@@ -159,7 +161,7 @@ integration("cross-world campaign transfer", () => {
               (SELECT count(*)::int FROM generation_jobs WHERE campaign_id = c.id) AS job_count,
               (SELECT count(*)::int FROM model_chains WHERE campaign_id = c.id) AS chain_count,
               (SELECT count(*)::int FROM provider_cost_events WHERE campaign_id = c.id) AS cost_count
-         FROM campaigns c JOIN campaign_state cs ON cs.campaign_id = c.id
+         FROM campaigns c JOIN campaign_state cs ON cs.campaign_id = c.id JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id
         WHERE c.id = $1`,
       [transferred.targetCampaignId]
     );

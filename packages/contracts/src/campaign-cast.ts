@@ -342,7 +342,7 @@ export const castDetailSchema = castWriteResultSchema.extend({ observationDecisi
     eventId: z.uuid(), effectiveTurnNumber: ordinal, name, aliases: z.array(name).max(20), evidence: castEvidenceSchema
   }).strict()), authoredHistory: z.array(z.object({ eventId: z.uuid(), seedEventId: z.uuid(), effectiveTurnNumber: ordinal,
     set: castAuthoredValuesSchema, reset: z.array(castAuthoredPathSchema).max(30) }).strict()).optional(),
-  unresolvedCandidateIds: z.array(z.uuid()), editorDestination: z.string().nullable(),
+  unresolvedCandidateIds: z.array(z.uuid()),
   /** Present for the Starting Character only. */
   startingProfile: startingProfileViewSchema.optional() });
 export const castMatchQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(50).default(20), cursor: z.uuid().optional() }).strict();

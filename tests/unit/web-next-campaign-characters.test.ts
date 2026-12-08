@@ -9,25 +9,23 @@ const CAST_EDITING_OFF = "Character editing for other Cast members is turned off
 const boundary = { turnNumber: 2, timelineRevision: 0 };
 type Person = Record<string, unknown> & { id: string; name: string };
 const person = (id: string, name: string, extra: Record<string, unknown> = {}): Person => ({ id, name, aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 2, lastMentionedTurn: null, ...extra });
-const starting = () => person(IVEN, "Iven Ash", { origin: { kind: "protagonist", selectedCharacterId: null } });
+const starting = () => person(IVEN, "Iven Ash", { origin: { kind: "protagonist", selectedCharacterId: "world-iven" } });
 
+const startingProfile = () => ({ name: "Iven Ash", profile: characterProfileSchema.parse({ story: { role: "Scout" } }), revision: 1, inheritedFromSnapshot: false, legacyCharacterText: "A courier who never opens the letters." });
 function castApi(people: Person[], capabilities: Record<string, unknown> = { castEditing: true }) {
   return { list: vi.fn(async () => ({ revision: 1, boundary, capabilities, characters: people, nextCursor: null })),
-    detail: vi.fn(async (_campaign: string, id: string) => ({ revision: 1, boundary, capabilities, character: people.find(item => item.id === id)!, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null })),
+    detail: vi.fn(async (_campaign: string, id: string) => ({ revision: 1, boundary, capabilities, character: people.find(item => item.id === id)!, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [],
+      ...(id === IVEN ? { startingProfile: startingProfile() } : {}) })),
     candidates: async () => ({ revision: 1, boundary, capabilities, candidates: [], nextCursor: null }),
-    discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
+    editStartingProfile: vi.fn(), discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } };
 }
 /** Web-next's API client, reduced to what the Characters workspace reads. */
 function nexusApi(status: Record<string, unknown> = {}) {
-  let revision = 1;
-  const view = () => ({ campaignId: "campaign", name: "Iven Ash", profile: characterProfileSchema.parse({ story: { role: "Scout" } }), revision, characterId: "world-iven", storedProfile: null, inheritedFromSnapshot: false,
-    legacyCharacterText: "A courier who never opens the letters.", rpgStats: [{ id: "grit", name: "Grit", value: 4, note: "" }], defaultTriggers: [] });
   const sync = { value: status };
   return { sync, api: {
     campaigns: {
-      getCharacterProfile: vi.fn(async () => view()),
-      updateCharacterProfile: vi.fn(async (_campaign: string, update: { name: string; profile: unknown }) => { revision++; return { ...view(), name: update.name, profile: update.profile }; }),
-      organizeCharacter: vi.fn(async () => ({ candidate: view().profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }))
+      state: vi.fn(async () => ({ rpgStats: [{ id: "grit", name: "Grit", value: 4, note: "" }] })),
+      organizeCharacter: vi.fn(async () => ({ candidate: startingProfile().profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }))
     },
     generation: { syncStatus: vi.fn(async () => sync.value) }
   } };
@@ -61,11 +59,10 @@ describe("web-next campaign Characters", () => {
     const { characters, dialog, click, editSection, type, pageTitle } = setup({ api, cast: { ...castApi([starting(), person(MARA, "Mara")]), editStartingProfile } });
     await characters.open("starting");
     await vi.waitFor(() => expect(pageTitle()).toBe("Iven Ash"));
-    expect(api.campaigns.getCharacterProfile).toHaveBeenCalledWith("campaign");
+    expect(api.campaigns.state).toHaveBeenCalledWith("campaign");
     editSection("Identity"); type("name", "Iven Vale"); click("Save");
     await vi.waitFor(() => expect(editStartingProfile).toHaveBeenCalledTimes(1));
     expect(editStartingProfile.mock.calls[0]).toMatchObject(["campaign", IVEN, { name: "Iven Vale", expectedProfileRevision: 1 }]);
-    expect(api.campaigns.updateCharacterProfile).not.toHaveBeenCalled();
     expect(api.generation.syncStatus).toHaveBeenCalledWith("campaign");
     await vi.waitFor(() => expect(find(dialog, "Organize with AI")).toBeDefined());
     click("Organize with AI");
@@ -189,7 +186,6 @@ describe("web-next campaign Characters", () => {
     click("Check again"); await vi.advanceTimersByTimeAsync(0);
     expect(dialog.textContent).not.toContain(GENERATION_LOCK);
     expect(find(dialog, "Save")?.disabled).toBe(false);
-    expect(api.campaigns.updateCharacterProfile).not.toHaveBeenCalled();
     characters.dispose();
     expect(vi.getTimerCount()).toBe(0);
   });

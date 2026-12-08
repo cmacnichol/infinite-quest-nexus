@@ -257,7 +257,7 @@ integration("portable normalized publication", () => {
         stateRevision: 1,
         selectedCharacterId: "hero",
         characterSnapshot: { id: "hero", name: "Hero" },
-        characterProfile: { name: "Hero" },
+        characterProfile: { name: "Hero", profile: {} },
         characterProfileRevision: 1
       },
       settings: { storyLength: "standard", turnControlStyle: "flexible_action" },

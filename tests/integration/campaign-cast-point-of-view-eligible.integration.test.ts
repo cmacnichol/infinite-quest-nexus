@@ -15,6 +15,7 @@ import { createCastDiscoveryJobRepository, enqueueCastDiscoveryWithClient } from
 import { applyValidatedCastDiscovery } from "../../packages/database/src/campaign-cast-discovery-publication.js";
 import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
 import { CAST_DISCOVERY_SYSTEM_PROMPT } from "../../packages/contracts/src/prompt-library.js";
+import { removeCast, storeStartingProfile } from "../helpers/starting-profile.js";
 
 // "Available as point of view" is the cast journal value `pointOfViewEligible`, written as `set_point_of_view_eligible`.
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -40,8 +41,9 @@ integration("Available as point of view: PATCH writer and Starting Cast seeding"
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Point of view')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
       [worldVersionId, worldId, ownerUserId, JSON.stringify({ world: { title: "Point of view" }, playableCharacters: roster })]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Point of view',1,$4)",
-      [campaignId, ownerUserId, worldVersionId, JSON.stringify({ name: "Iven", profile: { story: { role: "courier" } } })]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Point of view',1)",
+      [campaignId, ownerUserId, worldVersionId]);
+    await storeStartingProfile(pool, campaignId, { name: "Iven", profile: { story: { role: "courier" } } });
     await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)", [turnId, ownerUserId, campaignId, narration]);
     const scope = { ownerUserId, campaignId };
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
@@ -124,7 +126,7 @@ integration("Available as point of view: PATCH writer and Starting Cast seeding"
     const last = (await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence DESC LIMIT 1", [f.campaignId])).rows[0].payload;
     expect(last.map((item: { command: { kind: string } }) => item.command.kind)).toEqual(["override"]);
     // Other Phase 3 refusals still apply alongside it.
-    await expect(f.patch(hero.id, { pointOfViewEligible: true, pinned: true })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+    await expect(f.patch(hero.id, { pointOfViewEligible: true, pinned: true })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
     await expect(f.patch(hero.id, { pointOfViewEligible: true, name: "Renamed" })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
   });
 
@@ -236,8 +238,12 @@ integration("Available as point of view: PATCH writer and Starting Cast seeding"
       { command: { kind: "set_point_of_view_eligible", characterId: id, value: true } }]);
 
     const destination = await campaign(false);
+    await removeCast(pool, destination.scope.campaignId);
     const { characterIds } = await withTransaction(pool, client => importCampaignCast(client, destination.scope, payload,
       { turns: new Map([[f.turnId, destination.turnId]]), worlds: new Map([[f.worldVersionId, destination.worldVersionId]]) }));
+    // The profile is not part of the cast payload; an import stores it after the cast.
+    await storeStartingProfile(pool, destination.scope.campaignId, { name: "Iven", profile: { story: { role: "courier" } } });
+    await destination.repo.rebuild(destination.scope);
     const projection = (characters: Awaited<ReturnType<typeof f.latest>>["characters"]) => characters
       .map(person => ({ name: person.name, origin: person.origin.kind, revision: person.revision, pointOfViewEligible: person.pointOfViewEligible, candidate: castPointOfViewEligible(person) }))
       .sort((a, b) => a.name.localeCompare(b.name));

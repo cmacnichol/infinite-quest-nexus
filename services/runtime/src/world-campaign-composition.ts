@@ -12,10 +12,7 @@ import {
   createPostgresBoundedCampaignTurnPageAdapter,
   createPostgresCampaignAuthorityAdapters
 } from "../../../packages/database/src/campaign-state-repository.js";
-import {
-  createPostgresCampaignTransferRepository,
-  createPostgresCharacterProfileRepository
-} from "../../../packages/database/src/campaign-transfer-character-repository.js";
+import { createPostgresCampaignTransferRepository } from "../../../packages/database/src/campaign-transfer-character-repository.js";
 import type { DatabasePool } from "../../../packages/database/src/pool.js";
 import {
   createPostgresDashboardRepository,
@@ -156,7 +153,6 @@ export function createApiWorldCampaignApplication(
     state: authorityAdapters.state,
     sync: authorityAdapters.sync,
     turnPages,
-    characters: createPostgresCharacterProfileRepository(),
     characterOrganizer: createProviderCharacterProfileOrganizer(pool, dependencies.characterOrganization),
     transfers: createPostgresCampaignTransferRepository({ memory }),
     dashboard: createPostgresDashboardRepository(),

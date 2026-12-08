@@ -7,6 +7,7 @@ import { createPostgresCampaignCastRepository } from "../../packages/database/sr
 import type { DatabasePool } from "../../packages/database/src/pool.js";
 import { characterProfileSchema, worldContentSchema } from "../../packages/contracts/src/world-library.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import { storeStartingProfile } from "./starting-profile.js";
 
 export const fleshOutAnswer = (proposals: unknown) => ({ content: JSON.stringify({ proposals }), responseId: "r", finishReason: "stop", outputLimited: false, modelInstanceId: "m", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, reportedCost: null, rawMetadata: {} });
 
@@ -19,8 +20,9 @@ export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: strin
     playableCharacters: [{ id: "ilya", name: "Ilya", campaignUse: "supporting", characterText: "", profile: characterProfileSchema.parse({ story: { role: "Keeper" } }) }] });
   await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Flesh out')", [worldId, ownerUserId]);
   await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [versionId, worldId, ownerUserId, JSON.stringify(content)]);
-  await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Flesh out',1,$4)",
-    [campaignId, ownerUserId, versionId, JSON.stringify({ name: "Iven", profile: characterProfileSchema.parse({ story: { role: "Scout" } }) })]);
+  await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Flesh out',1)",
+    [campaignId, ownerUserId, versionId]);
+  await storeStartingProfile(pool, campaignId, { name: "Iven", profile: characterProfileSchema.parse({ story: { role: "Scout" } }) });
   await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)", [turnId, ownerUserId, campaignId, narration]);
   const execute = vi.fn(async (_request: { systemPrompt: string; input: string }) => fleshOutAnswer([]));
   const providers = { resolution: { resolveDirect: vi.fn(async (): Promise<unknown> => ({ status: "resolved", providerProfileId: randomUUID(), model: "m" })) }, execution: { text: vi.fn(async () => ({ execute, model: "m", contextWindowTokens: 100_000, maxOutputTokens: 4096 })) } };

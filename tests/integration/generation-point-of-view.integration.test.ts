@@ -22,6 +22,7 @@ import { planGenerationPromptContext } from "../../services/runtime/src/generati
 import { createApiGenerationApplication } from "../../services/runtime/src/generation-api-composition.js";
 import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { apiProviderGraph } from "../helpers/provider-application-fixtures.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 const credentialSecret = "point-of-view-test-secret";
@@ -54,15 +55,16 @@ integration("submitting a turn with a point of view", () => {
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Point of view')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
       [worldVersionId, worldId, ownerUserId, JSON.stringify({ world: { title: "Point of view" } })]);
-    await pool.query(`INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile,turn_control_style,character_tracking)
-      VALUES($1,$2,$3,'Point of view',0,$4,$5,'track_and_use')`,
-      [campaignId, ownerUserId, worldVersionId, JSON.stringify({ name: "Alden", profile: { story: { role: "courier" } } }), options.style ?? "flexible_scene"]);
+    await pool.query(`INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,turn_control_style,character_tracking)
+      VALUES($1,$2,$3,'Point of view',0,$4,'track_and_use')`,
+      [campaignId, ownerUserId, worldVersionId, options.style ?? "flexible_scene"]);
     await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [campaignId, ownerUserId]);
     await pool.query("INSERT INTO campaign_story_memory_enrollments(campaign_id,owner_user_id,capability,review_mode) VALUES($1,$2,'r3','off') ON CONFLICT(campaign_id) DO UPDATE SET capability='r3',review_mode='off'", [campaignId, ownerUserId]);
     await pool.query("INSERT INTO campaign_cast_state(owner_user_id,campaign_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [ownerUserId, campaignId]);
     await pool.query(`INSERT INTO campaign_cast_characters(id,owner_user_id,campaign_id,origin,first_observed_turn) VALUES($1,$2,$3,'{"kind":"protagonist","selectedCharacterId":null}',0)
       ON CONFLICT DO NOTHING`, [alden, ownerUserId, campaignId]);
     expect(await withTransaction(pool, (client) => ensureStartingCharacterCastRow(client, scope))).toBe(alden);
+    await storeStartingProfile(pool, campaignId, { name: "Alden", profile: { story: { role: "courier" } } });
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
     const fences = async () => { const current = await repo.current(scope); return { expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: randomUUID() }; };
     const revision = async (characterId: string) => (await repo.detail(scope, characterId)).character.revision;
@@ -136,6 +138,8 @@ integration("submitting a turn with a point of view", () => {
       expect(job).toMatchObject(switchedTo(f.alden));
       before.context_options.pointOfView = { characterId: f.alden };
       Object.assign(before.context_options.storyMemoryPolicy, { promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" });
+      // A stored profile starts at revision 1. The recorded release kept it on the campaign, at 0.
+      before.generation_base_identity.characterProfileRevision = 1;
       // The snapshot's version and its Starting Character's fields are part of the fingerprint.
       expect(base.castFingerprint).not.toBe(before.generation_base_identity.castFingerprint);
       Object.assign(before.generation_base_identity, { version: "generation-base-v5", pointOfViewCharacterId: f.alden,
@@ -438,7 +442,7 @@ integration("submitting a turn with a point of view", () => {
 
     it("streamed illustrations show the character the job froze", async () => {
       const f = await campaign(), mara = await f.create("Mara", true, { "appearance.hair": "short black hair" });
-      await pool.query("UPDATE campaigns SET character_profile=$2 WHERE id=$1", [f.scope.campaignId, JSON.stringify({ name: "Alden", profile: { appearance: { hair: "copper braid" } } })]);
+      await storeStartingProfile(pool, f.scope.campaignId, { name: "Alden", profile: { appearance: { hair: "copper braid" } } });
       await f.turn(f.alden);
       const shown = async (characterId: string) => [...new Set((await run(await enqueue(f, characterId))).streamed)];
       await pool.query(`UPDATE provider_profiles SET configuration='{"streaming":true}' WHERE id=$1`, [providerProfileId]);

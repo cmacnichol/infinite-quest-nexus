@@ -19,6 +19,7 @@ import {
   type WorldContent
 } from "../../../packages/contracts/src/world-library.js";
 import { cleanupUnreferencedCreatedPaths, persistArchiveAssets, restoreAssetBindings, type ArchiveIdMap } from "./asset-archive-service.js";
+import { storeStartingProfile } from "../../helpers/starting-profile.js";
 import { detectMimeType, lockOriginalImages, parseDataImage, persistTurnImage, persistWorldCover, importTurnImage, safeExternalImageUrl, type FilesystemAssetStore } from "./asset-service.js";
 import { ArchiveError, rehydratePersistedStagedArchive } from "../../../services/api/src/archive-io.js";
 import { campaignArchiveApplicationVersion, cleanupArchivePreviewStaging, cleanupExpiredArchivePreviews, decodeCampaignArchive, portableWorldContentHash, type ArchiveCleanupLogger, type DecodedCampaignArchive } from "./campaign-archive-service.js";
@@ -612,14 +613,14 @@ async function importLegacyStoryWithTransaction(
     const campaignInsert = await client.query<{ id: string }>(
       `INSERT INTO campaigns (
          owner_user_id, world_version_id, title, active_turn_number, story_length_profile, turn_control_style,
-         legacy_settings, selected_character_id, character_snapshot, character_profile, character_profile_revision
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+         legacy_settings, selected_character_id, character_snapshot
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
       [ownerUserId, worldVersionId, campaignTitle(request.story), request.story.turns.length, storyLengthProfile,
-        turnControlStyle, json(sanitizedSettings), characterSeed.character.id, json(selectedCharacterSnapshot),
-        importedProfile ? json(importedProfile) : null, importedProfileRevision]
+        turnControlStyle, json(sanitizedSettings), characterSeed.character.id, json(selectedCharacterSnapshot)]
     );
     const campaignId = campaignInsert.rows[0]?.id;
     if (!campaignId) throw new Error("Could not create the imported campaign.");
+    if (importedProfile) await storeStartingProfile(client, campaignId, importedProfile, Math.max(1, importedProfileRevision));
     if (importedProfile && importedProfileRevision > 0) {
       await client.query(
         `INSERT INTO campaign_character_profile_edits (
@@ -1014,16 +1015,15 @@ async function insertImportedRecords(
   const campaign = await client.query<{ id: string }>(
     `INSERT INTO campaigns (
        id,owner_user_id,world_version_id,title,active_turn_number,legacy_settings,story_length_profile,
-       turn_control_style,selected_character_id,character_snapshot,character_profile,character_profile_revision
-     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10::jsonb,$11::jsonb,$12) RETURNING id`,
+       turn_control_style,selected_character_id,character_snapshot
+     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10::jsonb) RETURNING id`,
     [campaignId, ownerUserId, worldVersionId, title, activeTurnNumber,
       jsonValue(settings, {}), String(settings.storyLength || "standard"), String(settings.turnControlStyle || "flexible_action"),
       sourceCampaign.selectedCharacterId || null,
-      sourceCampaign.characterSnapshot == null ? null : jsonValue(sourceCampaign.characterSnapshot, null),
-      sourceCampaign.characterProfile == null ? null : jsonValue(sourceCampaign.characterProfile, null),
-      Number(sourceCampaign.characterProfileRevision || 0)]
+      sourceCampaign.characterSnapshot == null ? null : jsonValue(sourceCampaign.characterSnapshot, null)]
   );
   if (!campaign.rowCount) throw new Error("Could not create imported campaign.");
+  if (sourceCampaign.characterProfile != null) await storeStartingProfile(client, campaignId, sourceCampaign.characterProfile, Math.max(1, Number(sourceCampaign.characterProfileRevision || 0)));
 
   const importedTrackers = normalizeCampaignTrackers(archive.campaign.trackers);
   const importedDefaultTriggers = normalizeCampaignTrackers(archive.campaign.defaultTriggers);

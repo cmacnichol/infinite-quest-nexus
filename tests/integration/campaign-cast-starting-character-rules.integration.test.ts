@@ -7,11 +7,9 @@ import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../pac
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createCampaignCastApplication } from "../../packages/application/src/campaign-cast/use-cases.js";
 import { registerCampaignCastRoutes } from "../../services/api/src/campaign-cast-routes.js";
-import { campaignCharacterProfileUpdateSchema } from "../../packages/contracts/src/world-library.js";
 import type { EditStartingProfile } from "../../packages/contracts/src/campaign-cast.js";
-import { createPostgresCharacterProfileRepository } from "../../packages/database/src/campaign-transfer-character-repository.js";
-import { createPostgresWorldCampaignTransactionPort } from "../../packages/database/src/world-campaign-transaction.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 type Origin = "Added" | "Discovered" | "Starting Cast";
 const origins: Origin[] = ["Added", "Discovered", "Starting Cast"];
@@ -33,8 +31,9 @@ integration("Starting Character lifecycle and identity refusals", () => {
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Starting Character rules')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
       [worldVersionId, worldId, ownerUserId, JSON.stringify(content)]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Starting Character rules',1,$4)",
-      [campaignId, ownerUserId, worldVersionId, JSON.stringify({ name: "Iven", profile: { story: { role: "courier" } } })]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Starting Character rules',1)",
+      [campaignId, ownerUserId, worldVersionId]);
+    await storeStartingProfile(pool, campaignId, { name: "Iven", profile: { story: { role: "courier" } } });
     const turnId = randomUUID(), narration = "Corin waits at the harbor.";
     await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)", [turnId, ownerUserId, campaignId, narration]);
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Destination')", [destinationWorldId, ownerUserId]);
@@ -159,12 +158,12 @@ integration("Starting Character lifecycle and identity refusals", () => {
     expect(await f.latest()).toEqual(before);
   });
 
-  it("refuses a Starting Character PATCH that mixes an identity field with other fields, and keeps cast_protagonist_read_only otherwise", async () => {
+  it("refuses a Starting Character PATCH that mixes an identity field with other fields, or any other cast field", async () => {
     const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
     await expect(f.patch(hero.id, { ignored: true, pinned: true })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
     await expect(f.patch(hero.id, { name: "Renamed", setOverrides: { "appearance.description": "Tall" } })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
-    await expect(f.patch(hero.id, { pinned: true })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
-    await expect(f.patch(hero.id, { setOverrides: { "appearance.description": "Tall" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+    await expect(f.patch(hero.id, { pinned: true })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+    await expect(f.patch(hero.id, { setOverrides: { "appearance.description": "Tall" } })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
     expect((await f.latest()).revision).toBe(before.revision);
   });
 
@@ -234,13 +233,13 @@ integration("Starting Character lifecycle and identity refusals", () => {
       expect([restored.character.profile["state.condition"], restored.character.fieldSources?.["state.condition"]])
         .toEqual([prior.profile["state.condition"], prior.fieldSources?.["state.condition"]]);
     });
-    it("a Starting Character State Edit on story.background is refused with cast_protagonist_read_only and stores nothing", async () => {
+    it("a Starting Character State Edit on story.background is refused with cast_starting_character_fixed and stores nothing", async () => {
       const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
-      await expect(f.patch(hero.id, { setOverrides: { "story.background": "Orphan" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
-      await expect(f.patch(hero.id, { setOverrides: { "state.location": "harbor", "story.background": "Orphan" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
-      await expect(f.patch(hero.id, { clearOverrides: ["story.background"] })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
-      await expect(f.patch(hero.id, { setOverrides: { "state.location": "harbor" }, pinned: true })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
-      await expect(f.patch(hero.id, { setOverrides: { "appearance.hair": "red" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+      await expect(f.patch(hero.id, { setOverrides: { "story.background": "Orphan" } })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+      await expect(f.patch(hero.id, { setOverrides: { "state.location": "harbor", "story.background": "Orphan" } })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+      await expect(f.patch(hero.id, { clearOverrides: ["story.background"] })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+      await expect(f.patch(hero.id, { setOverrides: { "state.location": "harbor" }, pinned: true })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+      await expect(f.patch(hero.id, { setOverrides: { "appearance.hair": "red" } })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
       expect(await f.latest()).toEqual(before);
     });
     it("name, aliases and ignored on the Starting Character still answer cast_starting_character_fixed", async () => {
@@ -304,10 +303,10 @@ integration("Starting Character lifecycle and identity refusals", () => {
       await expect(f.authored(hero.id, { ...change, set: { "story.role": "Captain" }, pinned: true })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
       expect(await f.latest()).toEqual(before);
     });
-    it("keeps cast_protagonist_read_only for a stable-field-only request on the Starting Character", async () => {
+    it("answers cast_starting_character_fixed for a stable-field-only request on the Starting Character", async () => {
       const f = await fixture(), hero = await f.protagonist(), before = await f.latest();
-      await expect(f.authored(hero.id, { set: { "story.role": "Captain" } })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
-      await expect(f.authored(hero.id, { pinned: true })).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+      await expect(f.authored(hero.id, { set: { "story.role": "Captain" } })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+      await expect(f.authored(hero.id, { pinned: true })).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
       expect(await f.latest()).toEqual(before);
     });
     it("applies the same requests to a Starting Cast character as before", async () => {
@@ -329,36 +328,34 @@ integration("Starting Character lifecycle and identity refusals", () => {
     it.each([
       { action: "remove", method: "POST" as const, suffix: "/remove", body: {} },
       { action: "PATCH ignored", method: "PATCH" as const, suffix: "", body: { ignored: true } }
-    ])("returns 422 cast_starting_character_fixed without editorDestination for $action", async ({ method, suffix, body }) => {
+    ])("returns 422 cast_starting_character_fixed for $action", async ({ method, suffix, body }) => {
       const t = await api();
       try {
         const hero = await t.protagonist();
         const response = await t.app.inject({ method, url: `${t.base}/${hero.id}${suffix}`, payload: { ...await t.lifecycle(hero.id), ...body } });
         expect(response.statusCode).toBe(422);
         expect(response.json().code).toBe("cast_starting_character_fixed");
-        expect(response.json()).not.toHaveProperty("editorDestination");
       } finally { await t.app.close(); }
     });
-    it("keeps cast_protagonist_read_only with editorDestination for a PATCH of a stable field on the Starting Character", async () => {
+    it("answers cast_starting_character_fixed for a PATCH of a stable field on the Starting Character", async () => {
       const t = await api();
       try {
         const hero = await t.protagonist();
         const response = await t.app.inject({ method: "PATCH", url: `${t.base}/${hero.id}`, payload: { ...await t.lifecycle(hero.id), setOverrides: { "appearance.description": "Tall" } } });
         expect(response.statusCode).toBe(422);
-        expect(response.json()).toMatchObject({ code: "cast_protagonist_read_only", editorDestination: `/api/v1/campaigns/${t.campaignId}/character-profile` });
+        expect(response.json()).toMatchObject({ code: "cast_starting_character_fixed" });
       } finally { await t.app.close(); }
     });
-    it("answers authored-profile on the Starting Character with the fixed code for identity fields and read_only with editorDestination otherwise", async () => {
+    it("answers authored-profile on the Starting Character with the fixed code", async () => {
       const t = await api();
       try {
         const hero = await t.protagonist(), url = `${t.base}/${hero.id}/authored-profile`;
         const fixed = await t.app.inject({ method: "POST", url, payload: { ...await t.lifecycle(hero.id), resetIdentity: true } });
         expect(fixed.statusCode).toBe(422);
         expect(fixed.json().code).toBe("cast_starting_character_fixed");
-        expect(fixed.json()).not.toHaveProperty("editorDestination");
         const readOnly = await t.app.inject({ method: "POST", url, payload: { ...await t.lifecycle(hero.id), set: { "story.role": "Captain" } } });
         expect(readOnly.statusCode).toBe(422);
-        expect(readOnly.json()).toMatchObject({ code: "cast_protagonist_read_only", editorDestination: `/api/v1/campaigns/${t.campaignId}/character-profile` });
+        expect(readOnly.json()).toMatchObject({ code: "cast_starting_character_fixed" });
       } finally { await t.app.close(); }
     });
   });
@@ -368,7 +365,6 @@ integration("Starting Character lifecycle and identity refusals", () => {
     async function opened() {
       const f = await fixture();
       await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2)", [f.campaignId, ownerUserId]);
-      await pool.query("UPDATE campaigns SET character_profile_revision=1 WHERE id=$1", [f.campaignId]);
       const hero = await f.protagonist();
       const request = async (change: Partial<EditStartingProfile> & { background?: string } = {}): Promise<EditStartingProfile> => {
         const { background, ...rest } = change, detail = await f.repo.detail(f.scope, hero.id), shown = detail.startingProfile!;
@@ -377,8 +373,8 @@ integration("Starting Character lifecycle and identity refusals", () => {
       };
       const save = (value: unknown, id = hero.id) => f.repo.editStartingProfile!(f.scope, id, value as EditStartingProfile);
       const stored = async () => (await pool.query(`SELECT c.character_profile,c.character_profile_revision,s.revision,
-          (SELECT count(*)::int FROM campaign_cast_events WHERE campaign_id=c.id) AS events, (SELECT count(*)::int FROM campaign_character_profile_edits WHERE campaign_id=c.id) AS edits
-        FROM campaigns c JOIN campaign_cast_state s ON s.campaign_id=c.id WHERE c.id=$1`, [f.campaignId])).rows[0];
+          (SELECT count(*)::int FROM campaign_cast_events WHERE campaign_id=c.campaign_id) AS events, (SELECT count(*)::int FROM campaign_character_profile_edits WHERE campaign_id=c.campaign_id) AS edits
+        FROM campaign_starting_profiles c JOIN campaign_cast_state s ON s.campaign_id=c.campaign_id WHERE c.campaign_id=$1`, [f.campaignId])).rows[0];
       return { ...f, hero, request, save, stored };
     }
 
@@ -415,8 +411,10 @@ integration("Starting Character lifecycle and identity refusals", () => {
 
     it.each(["edited", "inherited"])("a retry of a situation-only save returns its own result after a later edit of the %s profile", async (kind) => {
       const f = await opened();
-      if (kind === "inherited") await pool.query("UPDATE campaigns SET character_profile=NULL,character_profile_revision=0,character_snapshot=$2 WHERE id=$1",
-        [f.campaignId, JSON.stringify({ id: "iven", name: "Iven", profile: { story: { background: "From the world." } } })]);
+      if (kind === "inherited") {
+        await storeStartingProfile(pool, f.campaignId, null);
+        await pool.query("UPDATE campaigns SET character_snapshot=$2 WHERE id=$1", [f.campaignId, JSON.stringify({ id: "iven", name: "Iven", profile: { story: { background: "From the world." } } })]);
+      }
       const placed = await f.request({ situation: [{ action: "set", field: "state.location", value: "The harbor" }] }), saved = await f.save(placed);
       expect(saved.startingProfile).toMatchObject({ revision: kind === "inherited" ? 0 : 1, inheritedFromSnapshot: kind === "inherited" });
       await f.save(await f.request({ background: "Written later." }));
@@ -453,7 +451,8 @@ integration("Starting Character lifecycle and identity refusals", () => {
       await expect(f.save(current, other)).rejects.toMatchObject({ code: "cast_not_starting_character" });
       await expect(f.save(current, randomUUID())).rejects.toMatchObject({ code: "cast_not_found" });
       await expect(f.repo.editStartingProfile!({ ownerUserId: randomUUID(), campaignId: f.campaignId }, f.hero.id, current)).rejects.toMatchObject({ code: "cast_not_found" });
-      await expect(createPostgresCampaignCastRepository(pool, {}).editStartingProfile!(f.scope, f.hero.id, current)).rejects.toMatchObject({ code: "cast_editing_disabled" });
+      const disabled = createPostgresCampaignCastRepository(pool, {});
+      await expect(disabled.editStartingProfile!(f.scope, f.hero.id, { ...current, situation: [{ action: "set", field: "state.location", value: "Harbor" }] })).rejects.toMatchObject({ code: "cast_editing_disabled" });
       await expect(f.save(request)).rejects.toMatchObject({ code: "cast_revision_conflict" });
       const provider = (await pool.query("INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url,default_model) VALUES($1,$2,'lmstudio','text','http://provider.invalid','m') RETURNING id", [ownerUserId, randomUUID()])).rows[0].id;
       await pool.query("INSERT INTO generation_jobs(owner_user_id,campaign_id,provider_profile_id,idempotency_key,expected_turn_number,action,status) VALUES($1,$2,$3,$4,2,'Go.','recoverable')", [ownerUserId, f.campaignId, provider, randomUUID()]);
@@ -461,17 +460,16 @@ integration("Starting Character lifecycle and identity refusals", () => {
       expect(await f.stored()).toEqual(before);
     });
 
-    it("the old route and the new route see each other's saves", async () => {
-      const f = await opened(), old = createPostgresCharacterProfileRepository(), transactions = createPostgresWorldCampaignTransactionPort(pool);
-      await f.save(await f.request({ background: "From the new route." }));
-      const read = await transactions.read((transaction) => old.getCampaignCharacterProfile(transaction, f.scope));
-      expect(read).toMatchObject({ revision: 2, profile: { story: { background: "From the new route." } } });
-      // The body an older client sends.
-      const body = campaignCharacterProfileUpdateSchema.parse({ expectedRevision: 2, name: "Iven", profile: { ...read.profile, story: { ...read.profile.story, background: "From the old route." } }, editSource: "manual" });
-      const stale = await f.request({ background: "Too late." });
-      expect(await transactions.command((transaction) => old.updateCampaignCharacterProfile(transaction, f.scope, body))).toMatchObject({ ok: true, value: { revision: 3 } });
-      expect((await f.repo.detail(f.scope, f.hero.id)).startingProfile).toMatchObject({ revision: 3, profile: { story: { background: "From the old route." } } });
-      await expect(f.save(stale)).rejects.toMatchObject({ code: "cast_revision_conflict" });
+    it("profile saves work with cast editing off, over HTTP too", async () => {
+      const f = await opened(), app = Fastify(), disabled = createPostgresCampaignCastRepository(pool, {});
+      await app.register(registerCampaignCastRoutes, { application: createCampaignCastApplication(disabled), enabled: false, resolveOwner: async () => ({ ownerUserId }) });
+      try {
+        const url = `/api/v1/campaigns/${f.campaignId}/cast/${f.hero.id}/starting-profile`;
+        const saved = await app.inject({ method: "PUT", url, payload: await f.request({ background: "Without cast editing." }) });
+        expect([saved.statusCode, saved.json().startingProfile?.profile.story.background]).toEqual([200, "Without cast editing."]);
+        const refused = await app.inject({ method: "PUT", url, payload: await f.request({ background: "No.", situation: [{ action: "set", field: "state.location", value: "Harbor" }] }) });
+        expect([refused.statusCode, refused.json().code]).toEqual([503, "cast_editing_disabled"]);
+      } finally { await app.close(); }
     });
 
     it("answers over HTTP, with 422 for another character and 404 for another owner", async () => {

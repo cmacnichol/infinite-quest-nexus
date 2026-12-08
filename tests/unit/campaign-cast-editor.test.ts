@@ -28,7 +28,7 @@ describe("cast editor draft authority", () => {
   it("requires explicit reapplication after conflict and distinguishes reset from blank", () => {
     const detail = { revision: 3, boundary, character: { id: "11111111-1111-4111-8111-111111111111", name: "Mara", aliases: [],
       origin: { kind: "manual" as const }, profile: { "appearance.description": "blue eyes" }, pinned: false, ignored: false,
-      revision: 2, firstObservedTurn: 0, lastObservedTurn: 4, lastMentionedTurn: null }, observations: [], autoMatches: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null };
+      revision: 2, firstObservedTurn: 0, lastObservedTurn: 4, lastMentionedTurn: null }, observations: [], autoMatches: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [] };
     let state = setCastEditorField(createCastEditor(detail, detail), "appearance.description", null);
     state = failCastSubmission(prepareCastSubmission(state, "reset"), "Changed elsewhere", true);
     expect(canSaveCastEditor(state)).toBe(false);
@@ -53,7 +53,7 @@ describe("cast editor draft authority", () => {
 it("keeps claims distinct from facts and exposes conflicting observations", async () => {
   const { buildCharacterSheet } = await import("../../packages/client-core/src/characters/sheet.js");
   const evidence = { kind: "user" as const, editId: "11111111-1111-4111-8111-111111111111", effectiveTurnNumber: 1 };
-  const detail = { revision: 1, boundary, character: { id: "11111111-1111-4111-8111-111111111111", name: "Mara", aliases: [], origin: { kind: "manual" as const }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 4, lastMentionedTurn: null }, autoMatches: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null,
+  const detail = { revision: 1, boundary, character: { id: "11111111-1111-4111-8111-111111111111", name: "Mara", aliases: [], origin: { kind: "manual" as const }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 4, lastMentionedTurn: null }, autoMatches: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [],
     observations: [
       { id: "a", characterId: "c", field: "story.role" as const, value: "Captain", mode: "claim" as const, speakerCharacterId: null, evidence, supersedesObservationId: null },
       ...["Red", "Blue"].map((value, index) => ({ id: String(index), characterId: "c", field: "appearance.description" as const, value, mode: "fact" as const, speakerCharacterId: null, evidence, supersedesObservationId: null }))
@@ -72,7 +72,7 @@ it("keeps descriptor order and emits only changed supporting fields with the sup
   expect(PROFILE_FIELDS.slice(0, 4).map((field) => field.path)).toEqual(["name", "identity.aliases", "identity.pronouns", "story.role"]);
   expect(SUPPORTING_FIELDS.map((field) => field.path)).toEqual(["identity.pronouns", "story.role", "story.background", "story.personality", "story.motivations", "story.goals", "story.voiceAndMannerisms", "appearance.description", "state.location", "state.condition", "state.clothing"]);
   const draft = setEditorDraftField(createEditorDraft("campaign-supporting", { name: "Mara", aliases: ["Smith, Jr."], profile: { "story.role": "Scout", "state.location": "Home" } }), "story.role", "Captain");
-  const detail = { revision: 3, boundary, character: { id: "11111111-1111-4111-8111-111111111111", name: "Mara", aliases: ["Smith, Jr."], origin: { kind: "manual" as const }, profile: { "story.role": "Scout", "state.location": "Home" }, pinned: false, ignored: false, revision: 2, firstObservedTurn: 0, lastObservedTurn: 4, lastMentionedTurn: null }, observations: [], autoMatches: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null };
+  const detail = { revision: 3, boundary, character: { id: "11111111-1111-4111-8111-111111111111", name: "Mara", aliases: ["Smith, Jr."], origin: { kind: "manual" as const }, profile: { "story.role": "Scout", "state.location": "Home" }, pinned: false, ignored: false, revision: 2, firstObservedTurn: 0, lastObservedTurn: 4, lastMentionedTurn: null }, observations: [], autoMatches: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [] };
   const payload = buildEditorPayload(draft, { idempotencyKey: "supplied", castEditor: createCastEditor(detail, detail) });
   const { editCastCharacterSchema } = await import("../../packages/contracts/src/campaign-cast.js");
   expect(editCastCharacterSchema.parse(payload)).toEqual({ expectedCastRevision: 3, expectedBoundary: boundary, expectedCharacterRevision: 2, setOverrides: { "story.role": "Captain" }, idempotencyKey: "supplied" });

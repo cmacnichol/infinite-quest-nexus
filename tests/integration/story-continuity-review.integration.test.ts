@@ -42,6 +42,7 @@ import { setIllustrationConfig } from "../helpers/illustration-job-fixtures.js";
 import { loadConfig, prepareIllustrationTextExecution } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
 import { deriveStoryContinuityRunFromExecutorCapture, evaluateStoryContinuity, type StoryContinuityEvidence } from "../../scripts/lib/story-continuity-evaluator.js";
+import { raiseStartingProfileRevision, storeStartingProfile } from "../helpers/starting-profile.js";
 
 const plannerCalls = vi.hoisted(() => [] as unknown[][]);
 const plannerResults = vi.hoisted(() => [] as Array<{ promptContext: { cast?: unknown } }>);
@@ -2412,19 +2413,16 @@ integration("durable continuity review", () => {
     const story = JSON.parse(await readFile(resolve(repositoryRoot, "tests/fixtures/legacy-story.json"), "utf8"));
     story.world.title = `Narrow reviewer ${randomUUID()}`;
     const imported = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "narrow-reviewer.story", story }));
-    await pool.query(
-      `UPDATE campaigns SET selected_character_id='mira', character_profile=$2::jsonb, character_profile_revision=1
-        WHERE id=$1 AND owner_user_id=$3`,
-      [imported.campaignId, JSON.stringify({
-        name: "Campaign Mira",
-        profile: {
-          identity: { aliases: ["Fox"] },
-          story: { keyRelationships: "Mira keeps the observatory's full history." },
-          appearance: { clothing: "blue cloak" },
-          unclassifiedNotes: "Complete fiction note."
-        }
-      }), ownerUserId]
-    );
+    await pool.query("UPDATE campaigns SET selected_character_id='mira' WHERE id=$1 AND owner_user_id=$2", [imported.campaignId, ownerUserId]);
+    await storeStartingProfile(pool, imported.campaignId, {
+      name: "Campaign Mira",
+      profile: {
+        identity: { aliases: ["Fox"] },
+        story: { keyRelationships: "Mira keeps the observatory's full history." },
+        appearance: { clothing: "blue cloak" },
+        unclassifiedNotes: "Complete fiction note."
+      }
+    });
     await saveStoryMemoryEnrollment(pool, { ownerUserId, campaignId: imported.campaignId }, { capability: "r3", reviewMode: "enforce" }, { installedCapability: "r3", enforceEnabled: true });
     const application = composeGeneration(pool, apiProviderGraph(pool, credentialSecret).generation, undefined,
       { installedCapability: "r3", enforceEnabled: true, castContextEnabled: true, castEditingEnabled: true }, true);
@@ -3037,7 +3035,7 @@ integration("durable continuity review", () => {
     await createGenerationExecutor({ pool, repository: wrapped, collaborators }).execute({ claim: claim!, workerId, leaseSeconds: 30 });
     const before = requests.length;
     if (mutation === "provider") await pool.query("UPDATE provider_profiles SET temperature=0.1 WHERE id=$1", [providerId]);
-    if (mutation === "authority") await pool.query("UPDATE campaigns SET character_profile_revision=character_profile_revision+1 WHERE id=$1", [campaignId]);
+    if (mutation === "authority") await raiseStartingProfileRevision(pool, campaignId);
     await runGenerationJob(pool, `reclaim-${randomUUID()}`, 30, credentialSecret);
     expect(requests).toHaveLength(before);
     expect(await application.getJob({ ownerUserId, jobId: job.id })).toMatchObject({ status: crashAt === "completed" && mutation === "none" ? "completed" : "recoverable" });

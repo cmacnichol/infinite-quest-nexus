@@ -19,6 +19,7 @@ import { applyValidatedCastDiscovery, captureCastDiscoveryIdentities } from "../
 import { castDiscoveryOutputSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
 import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
 import { CAST_DISCOVERY_SYSTEM_PROMPT } from "../../packages/contracts/src/prompt-library.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("campaign cast lifecycle", () => {
@@ -574,7 +575,7 @@ integration("campaign cast lifecycle", () => {
     expect(turnIds).toHaveLength(2);
     const texts = ["Mara was born a noble.", "Mara is a courier."];
     for (const [index, narration] of texts.entries()) await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [turnIds[index], narration]);
-    await pool.query("UPDATE campaigns SET character_profile=$2::jsonb WHERE id=$1", [campaignId, JSON.stringify({ name: "Mara", profile: { story: { role: "farmhand" } } })]);
+    await storeStartingProfile(pool, campaignId, { name: "Mara", profile: { story: { role: "farmhand" } } });
     const scope = { ownerUserId, campaignId }, editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
     const hero = (await editor.initialize(scope)).characters.find(person => person.origin.kind === "protagonist")!;
     await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1", [campaignId, hero.id]);

@@ -56,9 +56,9 @@ Only 9c is left to merge. Merging is not releasing. `main` already has every rel
 | 10d | `7a7e752d` | 10c is deployed everywhere | 10c |
 | 9c | not merged, `feat/starting-profile-cleanup`, [259](https://github.com/cmacnichol/infinite-quest-nexus/pull/259) (draft) | 10d is deployed everywhere, 9b has run for one release, the user confirms, and a backup exists. Do not merge it before that, because it removes columns | a backup only |
 
-- **The deletion fix** (migration `0153_image_job_publication_deletion`, branch `fix/campaign-delete-published-images`) comes after 10d. Earlier builds can run on its schema.
-- **9c must be renumbered after that fix merges.** Its migration is also `0153` and becomes `0154`.
-- **Databases that ran an unmerged branch.** During review, `0148` got a new column and the migration in 9c got a new number. If a database was used with the branches of 10c, 10d or 9c before 2026-12-08, check it before you update it.
+- **The deletion fix** (migration `0153_image_job_publication_deletion`, [260](https://github.com/cmacnichol/infinite-quest-nexus/pull/260), merged on 2026-12-08 as `c10b1c96`) comes after 10d. Earlier builds can run on its schema.
+- **The migration of 9c is `0155_drop_campaign_character_profile_columns`.** Renumber it again if `main` gets another migration before 9c merges.
+- **Databases that ran an unmerged branch.** During review, `0148` got a new column and the migration in 9c got a new number more than once. If a database was used with the branch of 10c, 10d or 9c before that branch merged, check it before you update it.
 
 ## Next steps, in order
 

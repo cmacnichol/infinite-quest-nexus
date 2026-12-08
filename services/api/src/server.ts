@@ -57,7 +57,6 @@ import { projectSafeGenerationDiagnostic } from "../../../packages/contracts/src
 import { storyMemorySettingsUpdateSchema } from "../../../packages/contracts/src/story-memory-policy.js";
 import {
   campaignCreateSchema,
-  campaignCharacterProfileUpdateSchema,
   campaignUpdateSchema,
   campaignWorldMigrationSchema,
   playableCharacterGenerationRequestSchema,
@@ -1519,22 +1518,6 @@ export async function buildServer({
       campaignUpdateSchema.parse(request.body)
     ))
   ));
-
-  app.get<{ Params: { campaignId: string } }>("/api/v1/campaigns/:campaignId/character-profile", async (request) => (
-    worldCampaignAdapter.run(async () => worldCampaignAdapter.application.getCampaignCharacterProfile(
-      await resolveCampaignScope(uuidSchema.parse(request.params.campaignId))
-    ))
-  ));
-
-  // Kept for one release for older clients, and for campaigns where cast editing is off.
-  // New clients save with PUT /campaigns/:campaignId/cast/:characterId/starting-profile.
-  app.put<{ Params: { campaignId: string } }>("/api/v1/campaigns/:campaignId/character-profile", async (request, reply) => {
-    reply.header("Deprecation", "true");
-    return worldCampaignAdapter.run(async () => worldCampaignAdapter.application.updateCampaignCharacterProfile(
-      await resolveCampaignScope(uuidSchema.parse(request.params.campaignId)),
-      campaignCharacterProfileUpdateSchema.parse(request.body)
-    ));
-  });
 
   app.post<{ Params: { campaignId: string } }>("/api/v1/campaigns/:campaignId/character-profile/organize", async (request) => (
     worldCampaignAdapter.run(async () => worldCampaignAdapter.application.organizeCampaignCharacterProfile(

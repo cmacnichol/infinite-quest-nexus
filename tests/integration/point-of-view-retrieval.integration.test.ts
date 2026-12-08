@@ -10,6 +10,7 @@ import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabaseClient, type DatabasePool } from "../../packages/database/src/pool.js";
 import { chronicleContentHash } from "../../packages/domain/src/chronicle-memory-helpers.js";
 import { buildScopedEntityCatalog, resolveEntityMetadata } from "../../packages/domain/src/entity-references.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe.sequential : describe.skip;
 const PATHS = ["chunks", "legacy"] as const;
@@ -60,8 +61,8 @@ integration("finding the turns a character led", () => {
     const worldContent = options.world ?? { world: { title: "Led turns" } }, characterProfile = { name: "Alden", profile: {} };
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Led turns')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [worldVersionId, worldId, ownerUserId, JSON.stringify(worldContent)]);
-    await pool.query(`INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile,character_snapshot,selected_character_id,selected_character_world_id)
-      VALUES($1,$2,$3,'Led turns',0,$4,$5,$6,$7)`, [campaignId, ownerUserId, worldVersionId, JSON.stringify(characterProfile),
+    await pool.query(`INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_snapshot,selected_character_id,selected_character_world_id)
+      VALUES($1,$2,$3,'Led turns',0,$4,$5,$6)`, [campaignId, ownerUserId, worldVersionId,
       options.snapshot ? JSON.stringify(options.snapshot) : null, options.selected?.id ?? null, options.selected ? worldId : null]);
     await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [campaignId, ownerUserId]);
     await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,provider_role,base_url,default_model)
@@ -70,6 +71,7 @@ integration("finding the turns a character led", () => {
       VALUES($1,$2,$3,$4,$5,$6,false)`, [campaignId, ownerUserId, path === "chunks", path === "chunks" ? providerId : null, path === "chunks" ? "led" : "", path === "chunks" ? "chunked_hybrid" : "legacy_hybrid"]);
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
     const alden = await withTransaction(pool, (client) => ensureStartingCharacterCastRow(client, scope));
+    await storeStartingProfile(pool, campaignId, characterProfile);
     const fences = async () => { const current = await repo.current(scope); return { expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: randomUUID() }; };
     const revision = async (characterId: string) => (await repo.detail(scope, characterId)).character.revision;
     // Accepted turns store the Starting Character under the `character:` id, whoever leads them.

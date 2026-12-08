@@ -42,7 +42,6 @@ integration("Starting Character profile portability", () => {
     const { campaignId, worldId, worldVersionId } = await importLegacyStory(pool, storyImportRequestSchema.parse({ sourceName: "portability.story", story }));
     await pool.query("DELETE FROM campaign_character_profile_edits WHERE campaign_id=$1", [campaignId]);
     await pool.query("DELETE FROM campaign_cast_events WHERE campaign_id=$1", [campaignId]);
-    await pool.query("UPDATE campaigns SET character_profile=NULL,character_profile_revision=0 WHERE id=$1", [campaignId]);
     for (let revision = 0; revision < edits; revision++)
       await updateCampaignCharacterProfile(pool, campaignId, { ...person(`Edit ${revision + 1}`), expectedRevision: revision, editSource: "manual" });
     const activeTurn = (await pool.query("SELECT active_turn_number AS n FROM campaigns WHERE id=$1", [campaignId])).rows[0].n as number;
@@ -50,7 +49,7 @@ integration("Starting Character profile portability", () => {
   }
   /** Everything the profile's authority consists of, without ids. */
   const authority = async (database: DatabasePool, campaignId: string) => ({
-    row: (await database.query("SELECT character_profile->>'name' AS name,character_profile_revision AS revision FROM campaigns WHERE id=$1", [campaignId])).rows[0],
+    row: (await database.query("SELECT character_profile->>'name' AS name,character_profile_revision AS revision FROM campaign_starting_profiles WHERE campaign_id=$1", [campaignId])).rows[0],
     journal: (await database.query(`SELECT item->'command'->'campaignProfile'->>'name' AS name,(item->'command'->>'profileRevision')::int AS revision,
         item->'command'->>'editSource' AS source,e.effective_turn_number AS turn
       FROM campaign_cast_events e CROSS JOIN LATERAL jsonb_array_elements(e.payload) item
@@ -125,13 +124,6 @@ integration("Starting Character profile portability", () => {
     expect(await startingName(pool, { ownerUserId, campaignId })).toBe("Edit 7");
   });
 
-  it("a branch of a campaign at revision 7 shows an edit made afterwards on the column only, as an older release makes it", async () => {
-    const campaignId = await copyOf("branch", await campaign(7));
-    await pool.query("UPDATE campaigns SET character_profile=$2,character_profile_revision=2 WHERE id=$1", [campaignId, JSON.stringify(person("Edited by 9a"))]);
-    expect(await withTransaction(pool, client => readStartingProfile(client, { ownerUserId, campaignId }))).toMatchObject({ revision: 2, stored: { name: "Edited by 9a" } });
-    expect(await startingName(pool, { ownerUserId, campaignId })).toBe("Edited by 9a");
-  });
-
   it("an archive without a cast block gets its profile in the journal", async () => {
     const source = await campaign(2), payload = await campaignArchive(source);
     delete payload.campaign.archiveRecords.cast;
@@ -167,14 +159,18 @@ integration("Starting Character profile portability", () => {
     expect((await repo.current({ ownerUserId, campaignId })).characters.find(item => item.origin.kind === "protagonist")).toMatchObject({ name: "Combined", profile: { "state.location": "Harbor" } });
   });
 
-  it("an archive from before this phase imports into the journal", async () => {
-    const source = await campaign(), profile = JSON.stringify(person("Edit 1"));
-    // The profile is on the campaign row only, as every earlier release wrote it.
-    await pool.query("UPDATE campaigns SET character_profile=$2,character_profile_revision=1 WHERE id=$1", [source.campaignId, profile]);
-    await pool.query("INSERT INTO campaign_character_profile_edits(owner_user_id,campaign_id,revision,next_profile,edit_source) VALUES($1,$2,1,$3,'manual')", [ownerUserId, source.campaignId, profile]);
-    expect(await authority(pool, await importArchive(source, await campaignArchive(source)))).toEqual(importedAuthority(1));
-    await withSystemRestore(await systemRecords(), async database => { expect(await authority(database, source.campaignId)).toEqual(importedAuthority(1)); });
-  }, 60_000);
+  it("an older Campaign Archive with a profile at revision 0 imports it as the first revision", async () => {
+    const source = await campaign(1), payload = await campaignArchive(source);
+    payload.campaign.campaign.characterProfileRevision = 0;
+    expect((await authority(pool, await importArchive(source, payload))).row).toEqual({ name: "Edit 1", revision: 1 });
+  });
+
+  it("an archive with a profile that cannot be read is refused", async () => {
+    const source = await campaign(1), payload = await campaignArchive(source), campaigns = async () => (await pool.query("SELECT count(*)::int AS n FROM campaigns")).rows[0].n, before = await campaigns();
+    payload.campaign.campaign.characterProfile = { name: "No profile" };
+    await expect(importArchive(source, payload)).rejects.toThrow();
+    expect(await campaigns()).toBe(before);
+  });
 
   it("a legacy story with a stored profile imports into the journal", async () => {
     const source = await campaign(), story = { ...JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8")), turns: [] }, name = "From a story file";

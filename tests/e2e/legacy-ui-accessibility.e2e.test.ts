@@ -4,7 +4,6 @@ import { lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promise
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import sharp from "sharp";
 import {
-  campaignCharacterProfileViewSchema,
   generationStreamSnapshotSchema,
   illustrationConfigResponseSchema,
   illustrationSegmentSchema,
@@ -39,19 +38,6 @@ async function openStory(page: Page, turnCount = 2) {
   const fixture = legacyUiFixture({ turnCount, worldCount: 1, campaignCount: 1 });
   await installLegacyUiFixture(page, fixture);
   await prepareStoryPage(page, fixture.campaignId);
-  const characterProfile = campaignCharacterProfileViewSchema.parse({
-    campaignId: fixture.campaignId,
-    revision: 0,
-    characterId: "fixture-observer",
-    name: "The Observer",
-    profile: {},
-    storedProfile: null,
-    inheritedFromSnapshot: true,
-    legacyCharacterText: "",
-    rpgStats: [],
-    defaultTriggers: []
-  });
-  await page.route(`**/api/v1/campaigns/${fixture.campaignId}/character-profile`, route => route.fulfill({ json: characterProfile }));
   await page.goto(`${origin}/story/${fixture.campaignId}`);
   await expect(page.locator("#storySyncStatus")).toHaveText("Story synced");
   return fixture;
@@ -88,8 +74,8 @@ test("every_open_dialog_has_accessible_name", async ({ page }) => {
   const openedDialogs = [
     ["#btnOpenWorldSetup", "worldSetupDialog", "Current World Setup"],
     ["#btnOpenEditState", "editStateDialog", "Edit State"],
-    // The Characters workspace dialog, opened from the story view.
-    ["#btnOpenCast", "campaignCastDialog", "Characters"],
+    // With Cast editing off, the Characters workspace opens on the Starting Character's page and takes its name.
+    ["#btnOpenCast", "campaignCastDialog", "The Observer"],
     ["#btnReaderHistory", "turnHistoryDialog", "Turn History & State"],
     ["#btnOpenActivityLog", "activityLogDialog", "Activity Log"],
     ["#btnOpenUserProfile", "userProfileDialog", "User Profile"]
@@ -588,19 +574,6 @@ async function withT34ZoomRuntime(
 
 async function installT34StoryRoutes(page: Page, fixture: ReturnType<typeof legacyUiFixture>): Promise<void> {
   await installLegacyUiFixture(page, fixture);
-  const characterProfile = campaignCharacterProfileViewSchema.parse({
-    campaignId: fixture.campaignId,
-    revision: 0,
-    characterId: "fixture-observer",
-    name: "The Observer",
-    profile: {},
-    storedProfile: null,
-    inheritedFromSnapshot: true,
-    legacyCharacterText: "",
-    rpgStats: [],
-    defaultTriggers: []
-  });
-  await page.route(`**/api/v1/campaigns/${fixture.campaignId}/character-profile`, route => route.fulfill({ json: characterProfile }));
   await installT34UserProfilePersistence(page, fixture);
   await prepareStoryPage(page, fixture.campaignId);
 }

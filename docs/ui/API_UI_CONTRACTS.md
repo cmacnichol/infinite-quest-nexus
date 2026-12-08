@@ -82,7 +82,7 @@ quick index for implementers wiring one screen at a time.
 | NEX-WORLD-DETAIL | `GET/PUT /worlds/:id(/draft)`, `POST .../publish`, `POST .../fork`, `DELETE .../versions/:id`, character-generation endpoints, `GET .../export` |
 | NEX-IMPORTS | `/imports/{world,legacy-story,infinite-worlds}(/preview)`, `/imports/progress` |
 | NEX-CAMPAIGNS | `GET/POST /campaigns` |
-| NEX-CAMPAIGN-DETAIL | `PATCH /campaigns/:id`, character-profile endpoints, `GET/PATCH .../state`, `GET .../cost-summary`, `GET .../sync-status`, migrate/transfer endpoints, `/rewind`, `/branch`, `GET .../export`, `DELETE /campaigns/:id` |
+| NEX-CAMPAIGN-DETAIL | `PATCH /campaigns/:id`, cast endpoints, `POST .../character-profile/organize`, `GET/PATCH .../state`, `GET .../cost-summary`, `GET .../sync-status`, migrate/transfer endpoints, `/rewind`, `/branch`, `GET .../export`, `DELETE /campaigns/:id` |
 | NEX-PROVIDERS | full `/providers` CRUD + `/models` + `/discover-models` + `/provider-text/generate` |
 | NEX-PROMPTS | `/prompt-library`, `/prompt-library/overrides`, `/prompt-library/preview` |
 | STORY-PLAYER | `/generations`(`/retry-latest`), `/generation-jobs/:id`(`/stream`,`/result`,`/retry`,`/cancel`,`/discard`), `/turns/:id/illustration*`, `/illustration-segments/*`, `/campaigns/:id/turns`, `/campaigns/:id/state`, `/campaigns/:id/sync-status`, `/turn-input/classify` |
@@ -110,6 +110,8 @@ quick index for implementers wiring one screen at a time.
 - Campaign fields surfaced at `server.ts:602-618` include
   `story_length_profile`, `turn_control_style`, `selected_character_id`,
   `character_snapshot`, `character_profile`, `character_profile_revision`.
+  The last two come from the cast journal (ADR 0051). The cast detail also
+  holds them, as `startingProfile`.
 - Turn fields (`GET .../turns`, `server.ts:558-579`): `id, turnNumber,
   action, inputMode, inputModeSource, narration, choices, imagePrompt,
   imageUrl, acceptedAt, reportedCost`.

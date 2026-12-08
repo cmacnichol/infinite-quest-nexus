@@ -20,6 +20,8 @@ integration("0146 Starting Character profile journal migration", () => {
     pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 4);
     await migrateDatabase(pool, resolve("database/migrations"));
     ownerUserId = await initialOwnerId(pool);
+    // 0155 drops the columns that this migration reads.
+    await pool.query((await readFile(resolve("database/migrations/0155_drop_campaign_character_profile_columns.sql"), "utf8")).split("-- Down Migration")[1]!);
     [up, down] = (await readFile(resolve("database/migrations/0146_starting_profile_journal.sql"), "utf8")).split("-- Down Migration") as [string, string];
   }, 60_000);
   afterAll(async () => { await pool?.end(); });
@@ -40,6 +42,13 @@ integration("0146 Starting Character profile journal migration", () => {
     return scope;
   }
   type Scope = Awaited<ReturnType<typeof campaign>>;
+  /** A save as release 9b makes it: it also writes the campaign row. */
+  async function save(scope: Scope, name: string, expectedRevision: number) {
+    const saved = await updateCampaignCharacterProfile(pool, scope.campaignId, { ...person(name), expectedRevision, editSource: "manual" });
+    await pool.query(`UPDATE campaigns c SET character_profile=s.character_profile,character_profile_revision=s.character_profile_revision
+      FROM campaign_starting_profiles s WHERE c.id=$1 AND s.campaign_id=c.id`, [scope.campaignId]);
+    return saved;
+  }
   const migrate = (sql: string) => withTransaction(pool, async client => { await client.query(sql); });
   const events = async (scope: Scope) => (await pool.query("SELECT * FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence", [scope.campaignId])).rows;
   const castRevision = async (scope: Scope) => Number((await pool.query("SELECT revision FROM campaign_cast_state WHERE campaign_id=$1", [scope.campaignId])).rows[0].revision);
@@ -86,13 +95,13 @@ integration("0146 Starting Character profile journal migration", () => {
     // A job commits only while its base identity is unchanged, cast revision included.
     expect(await base(scope)).toEqual(identity);
     await pool.query("DELETE FROM generation_jobs WHERE campaign_id=$1", [scope.campaignId]);
-    await updateCampaignCharacterProfile(pool, scope.campaignId, { ...person("Saved later"), expectedRevision: 3, editSource: "manual" });
+    await save(scope, "Saved later", 3);
     expect((await events(scope)).map(event => event.idempotency_key)).toEqual(["starting-profile:4"]);
   });
 
   it("running it twice adds nothing, and it leaves a profile the application moved alone", async () => {
     const scope = await campaign(person("Once"), 2), adopted = await campaign(person("Adopted"), 2);
-    await withTransaction(pool, client => adoptStartingProfile(client, adopted));
+    await withTransaction(pool, client => adoptStartingProfile(client, adopted, person("Adopted"), 2));
     const state = async () => [await events(scope), await events(adopted), await castRevision(scope), await castRevision(adopted)];
     await migrate(up);
     const first = await state();
@@ -127,7 +136,7 @@ integration("0146 Starting Character profile journal migration", () => {
       expect(castBatchReceiptSchema.parse(event.receipt)).not.toHaveProperty("result");
       expect(await starting(scope)).toMatchObject({ name });
       expect((await withTransaction(pool, client => exportCampaignCast(client, scope)))?.events ?? []).toEqual([]);
-      expect(await updateCampaignCharacterProfile(pool, scope.campaignId, { ...person("Next"), expectedRevision: 1, editSource: "manual" })).toMatchObject({ name: "Next", revision: 2 });
+      expect(await save(scope, "Next", 1)).toMatchObject({ name: "Next", revision: 2 });
     }
   });
 
@@ -164,7 +173,7 @@ integration("0146 Starting Character profile journal migration", () => {
   it("roll back, edit, upgrade again: the latest edit wins", async () => {
     const scope = await campaign(person("Before"), 1);
     await migrate(up);
-    await updateCampaignCharacterProfile(pool, scope.campaignId, { ...person("Edited in 9b"), expectedRevision: 1, editSource: "manual" });
+    await save(scope, "Edited in 9b", 1);
     // Release 9a writes the campaign row and the edit record, not the journal.
     const older = JSON.stringify(person("Edited in 9a"));
     await pool.query("UPDATE campaigns SET character_profile=$2,character_profile_revision=3 WHERE id=$1", [scope.campaignId, older]);
@@ -172,7 +181,7 @@ integration("0146 Starting Character profile journal migration", () => {
     expect(await read(scope)).toMatchObject({ revision: 3, stored: { name: "Edited in 9a" } });
     expect(await starting(scope)).toMatchObject({ name: "Edited in 9a" });
     // Back on 9b the migration does not run again. The next save continues from 9a's revision.
-    await updateCampaignCharacterProfile(pool, scope.campaignId, { ...person("Edited in 9b again"), expectedRevision: 3, editSource: "manual" });
+    await save(scope, "Edited in 9b again", 3);
     expect(await read(scope)).toMatchObject({ revision: 4, stored: { name: "Edited in 9b again" } });
     expect((await events(scope)).map(event => event.idempotency_key)).toEqual(["starting-profile:1", "starting-profile:2", "starting-profile:4"]);
     expect((await pool.query("SELECT revision FROM campaign_character_profile_edits WHERE campaign_id=$1 ORDER BY revision", [scope.campaignId])).rows.map(row => row.revision)).toEqual([1, 2, 3, 4]);

@@ -5,9 +5,6 @@ import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../pac
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
 import { buildEditorPayload, createEditorDraft, discardEditorOrganize, reapplyEditorDraft, setEditorDraftField, stageEditorOrganize } from "../../packages/client-core/src/characters/editor-model.js";
-import { buildServer } from "../../services/api/src/server.js";
-import { runtimeConfigFixture } from "../fixtures/instance-settings.js";
-import { inertStorageServerOptions } from "../helpers/build-server-options.js";
 import { createApiWorldCampaignApplication } from "../helpers/runtime-application-fixtures.js";
 import { exportCampaign } from "../legacy-api/src/campaign-archive-service.js";
 import {
@@ -842,7 +839,6 @@ integration("World Library and campaign version integration", () => {
     }));
 
     expect(await getCampaignCharacterProfile(pool, campaign.id)).toMatchObject({
-      characterId: "mira",
       revision: 1,
       name: "Mira",
       profile: originalProfile,
@@ -850,7 +846,7 @@ integration("World Library and campaign version integration", () => {
       legacyCharacterText: "Original legacy source remains unchanged."
     });
     const origin = await pool.query<any>(
-      "SELECT character_snapshot, character_profile, character_profile_revision FROM campaigns WHERE id = $1",
+      "SELECT c.character_snapshot, starting.character_profile, starting.character_profile_revision FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id WHERE c.id = $1",
       [campaign.id]
     );
     expect(origin.rows[0]).toMatchObject({
@@ -894,7 +890,7 @@ integration("World Library and campaign version integration", () => {
       name: "Stale edit",
       profile: editedProfile,
       editSource: "manual"
-    }))).rejects.toMatchObject({ statusCode: 409 });
+    }))).rejects.toMatchObject({ code: "cast_revision_conflict" });
     const activeJob = await pool.query<{ id: string }>(
       `INSERT INTO generation_jobs (
          owner_user_id, campaign_id, provider_profile_id, idempotency_key,
@@ -907,7 +903,7 @@ integration("World Library and campaign version integration", () => {
       name: "Blocked edit",
       profile: editedProfile,
       editSource: "manual"
-    }))).rejects.toMatchObject({ statusCode: 400, details: { code: "invalid_transition" } });
+    }))).rejects.toMatchObject({ code: "cast_generation_active" });
     await pool.query("UPDATE generation_jobs SET status = 'failed' WHERE id = $1", [activeJob.rows[0]!.id]);
 
     const audit = await pool.query<any>(
@@ -927,7 +923,7 @@ integration("World Library and campaign version integration", () => {
     expect(await pool.query("SELECT active FROM model_chains WHERE campaign_id = $1", [campaign.id]))
       .toMatchObject({ rows: [{ active: false }] });
     const current = await pool.query<any>(
-      "SELECT character_snapshot, character_profile FROM campaigns WHERE id = $1",
+      "SELECT c.character_snapshot, starting.character_profile FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id WHERE c.id = $1",
       [campaign.id]
     );
     expect(current.rows[0].character_snapshot).toEqual(origin.rows[0].character_snapshot);
@@ -961,7 +957,7 @@ integration("World Library and campaign version integration", () => {
       note: "Retain edited campaign profile"
     }));
     expect(await pool.query(
-      "SELECT character_profile, character_profile_revision FROM campaigns WHERE id = $1",
+      "SELECT character_profile, character_profile_revision FROM campaign_starting_profiles WHERE campaign_id = $1",
       [campaign.id]
     )).toMatchObject({
       rows: [{ character_profile: { name: "Mira Vale", profile: editedProfile }, character_profile_revision: 2 }]
@@ -1303,7 +1299,7 @@ integration("World Library and campaign version integration", () => {
       "SELECT content, revision FROM world_drafts WHERE world_id = $1 AND owner_user_id = $2", [world.created.id, ownerUserId]
     );
     const campaignBefore = await pool.query<{ character_profile: unknown; character_profile_revision: number }>(
-      "SELECT character_profile, character_profile_revision FROM campaigns WHERE id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId]
+      "SELECT character_profile, character_profile_revision FROM campaign_starting_profiles WHERE campaign_id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId]
     );
     const campaignRequest = { ...request, expectedRevision: campaignBefore.rows[0]!.character_profile_revision };
 
@@ -1318,7 +1314,7 @@ integration("World Library and campaign version integration", () => {
 
     expect(await pool.query("SELECT content, revision FROM world_drafts WHERE world_id = $1 AND owner_user_id = $2", [world.created.id, ownerUserId]))
       .toMatchObject({ rows: worldBefore.rows });
-    expect(await pool.query("SELECT character_profile, character_profile_revision FROM campaigns WHERE id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId]))
+    expect(await pool.query("SELECT character_profile, character_profile_revision FROM campaign_starting_profiles WHERE campaign_id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId]))
       .toMatchObject({ rows: campaignBefore.rows });
   });
 
@@ -1351,7 +1347,7 @@ integration("World Library and campaign version integration", () => {
         [campaign.id, JSON.stringify(stats), JSON.stringify(triggers), JSON.stringify(trackers), ownerUserId]);
       const before = await stored(campaign.id);
       const revision = (await pool.query<{ character_profile_revision: number }>(
-        "SELECT character_profile_revision FROM campaigns WHERE id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId])).rows[0]!.character_profile_revision;
+        "SELECT character_profile_revision FROM campaign_starting_profiles WHERE campaign_id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId])).rows[0]!.character_profile_revision;
       sent.length = 0;
       await organizeCampaignCharacterProfileForOwner(pool, ownerUserId, campaign.id, { expectedRevision: revision, character: {
         id: "character-one", name: "Character One", characterText: "Character One wears a blue coat.", campaignUse: "playable",
@@ -1365,7 +1361,7 @@ integration("World Library and campaign version integration", () => {
     }
   });
 
-  it("keeps organizer previews local and records the reviewed protocol after a conflicting campaign edit is reapplied", async ({ onTestFinished }) => {
+  it("keeps organizer previews local and records the reviewed protocol after a conflicting campaign edit is reapplied", async () => {
     const title = `Synthetic Organizer Save ${crypto.randomUUID()}`;
     const authored = worldContentSchema.parse({
       world: { title },
@@ -1398,7 +1394,7 @@ integration("World Library and campaign version integration", () => {
     } as never;
     const snapshot = async () => ({
       draft: (await pool.query("SELECT content, revision FROM world_drafts WHERE world_id = $1 AND owner_user_id = $2", [created.id, ownerUserId])).rows,
-      campaign: (await pool.query("SELECT character_profile, character_profile_revision, character_snapshot FROM campaigns WHERE id = $1 AND owner_user_id = $2", [campaign.id, ownerUserId])).rows,
+      campaign: (await pool.query("SELECT starting.character_profile, starting.character_profile_revision, c.character_snapshot FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id WHERE c.id = $1 AND c.owner_user_id = $2", [campaign.id, ownerUserId])).rows,
       version: (await pool.query("SELECT content FROM world_versions WHERE id = $1 AND owner_user_id = $2", [published.worldVersionId, ownerUserId])).rows,
       edits: (await pool.query("SELECT revision, edit_source, next_profile FROM campaign_character_profile_edits WHERE campaign_id = $1 AND owner_user_id = $2 ORDER BY revision", [campaign.id, ownerUserId])).rows
     });
@@ -1430,72 +1426,22 @@ integration("World Library and campaign version integration", () => {
     expect(afterWorldSave.version).toEqual(before.version);
     expect(afterWorldSave.edits).toEqual(before.edits);
 
-    const config = { ...runtimeConfigFixture(), databaseUrl: databaseUrl!, role: "api" as const,
-      legacyWebRoot: resolve("apps/web/dist"), nextWebRoot: resolve("apps/web-next/dist") };
-    const server = await buildServer(inertStorageServerOptions({
-      pool, config, worldCampaign: createApiWorldCampaignApplication(pool, { credentialSecret: config.credentialEncryptionKey })
-    }));
-    onTestFinished(() => server.close());
-    const url = `/api/v1/campaigns/${campaign.id}/character-profile`;
-    const save = (payload: Record<string, unknown>) => server.inject({ method: "PUT", url, payload });
-    const loaded = (await server.inject(url)).json();
-    const staged = stageEditorOrganize(createEditorDraft("campaign-main", loaded), {
+    const read = () => getCampaignCharacterProfile(pool, campaign.id);
+    const save = (payload: Record<string, unknown>) => updateCampaignCharacterProfile(pool, campaign.id, campaignCharacterProfileUpdateSchema.parse(payload));
+    const staged = stageEditorOrganize(createEditorDraft("campaign-main", await read()), {
       "appearance.clothing": campaignProposal.candidate.appearance.clothing
     }, campaignProposal.protocolVersion);
     const profileSave = campaignCharacterProfileUpdateSchema.parse(buildEditorPayload(staged, { expectedRevision: profileRevision }));
-    // With a built Nexus client, send the stale PUT from the rendered editor to this same database.
-    let submitStale = async () => (await save(profileSave)).statusCode;
-    let submitReapplied = async (payload: Record<string, unknown>) => {
-      const response = await save(payload);
-      expect(response.statusCode).toBe(200);
-      return response.json();
-    };
-    if (process.env.NEXUS_EDITOR_BROWSER_PROOF === "1") {
-      const { chromium } = await import("@playwright/test");
-      const { installLegacyUiFixture, legacyUiFixture } = await import("../e2e/helpers/legacy-ui-fixtures.js");
-      const origin = await server.listen({ host: "127.0.0.1", port: 0 });
-      const browser = await chromium.launch();
-      onTestFinished(() => browser.close());
-      const page = await browser.newPage();
-      const base = legacyUiFixture({ campaignCount: 1, worldCount: 1, turnCount: 1 });
-      const fixture = { ...base, campaignId: campaign.id, campaigns: [{ ...base.campaigns[0], id: campaign.id }] };
-      await installLegacyUiFixture(page, fixture);
-      await page.route(`**${url}`, route => route.continue());
-      await page.route(`**${url}/organize`, route => route.fulfill({ json: campaignProposal }));
-      await page.goto(`${origin}/nexus/index.html#campaigns`);
-      await page.locator(`#campaignList [data-campaign-id="${campaign.id}"]`).click();
-      await page.locator("#editCampaignCharacter").click();
-      await page.locator("#organizeCharacterProfile").click();
-      await page.locator("#applyCharacterProfileReview").click();
-      submitStale = async () => {
-        const pending = page.waitForResponse(res => res.request().method() === "PUT" && new URL(res.url()).pathname === url);
-        await page.locator("#saveCharacter").click();
-        const result = await pending;
-        expect(result.request().postDataJSON()).toEqual(profileSave);
-        return result.status();
-      };
-      submitReapplied = async (expected) => {
-        const dialog = page.locator("#characterDialog");
-        await dialog.getByRole("button", { name: "Compare latest", exact: true }).click();
-        await dialog.getByRole("button", { name: "Reapply my changes", exact: true }).click();
-        const pending = page.waitForResponse(res => res.request().method() === "PUT" && new URL(res.url()).pathname === url);
-        await page.locator("#saveCharacter").click();
-        const response = await pending;
-        expect(response.request().postDataJSON()).toEqual(expected);
-        expect(response.status()).toBe(200);
-        return response.json();
-      };
-    }
     // A concurrent manual save follows a discarded review.
     const manual = setEditorDraftField(discardEditorOrganize(staged), "name", "Renamed guide");
-    expect((await save(buildEditorPayload(manual, { expectedRevision: profileRevision }))).statusCode).toBe(200);
-    expect(await submitStale()).toBe(409);
-    const latest = (await server.inject(url)).json();
+    await save(buildEditorPayload(manual, { expectedRevision: profileRevision }));
+    await expect(save(profileSave)).rejects.toMatchObject({ code: "cast_revision_conflict" });
+    const latest = await read();
     expect(latest).toMatchObject({ revision: profileRevision + 1, name: "Renamed guide", profile: { appearance: { clothing: "" } } });
     const reapplied = reapplyEditorDraft(staged, latest);
-    const savedProfile = await submitReapplied(buildEditorPayload(reapplied, { expectedRevision: latest.revision }));
+    const savedProfile = await save(buildEditorPayload(reapplied, { expectedRevision: latest.revision }));
     expect(savedProfile).toMatchObject({ revision: profileRevision + 2, name: latest.name, profile: candidate });
-    expect((await server.inject(url)).json()).toMatchObject(savedProfile);
+    expect(await read()).toMatchObject(savedProfile);
     const afterSaves = await snapshot();
     expect(afterSaves.campaign[0]).toMatchObject({
       character_profile_revision: profileRevision + 2, character_profile: { name: latest.name, profile: candidate },
@@ -1517,7 +1463,7 @@ integration("World Library and campaign version integration", () => {
     await expect(updateWorldDraft(pool, created.id, worldDraftUpdateSchema.parse({
       expectedRevision: draftRevision, content: authored
     }))).rejects.toMatchObject({ statusCode: 409 });
-    await expect(updateCampaignCharacterProfile(pool, campaign.id, profileSave)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(updateCampaignCharacterProfile(pool, campaign.id, profileSave)).rejects.toMatchObject({ code: "cast_revision_conflict" });
     expect(await snapshot()).toEqual(afterSaves);
     expect(providerCalls).toBe(2);
   });

@@ -4,7 +4,6 @@ import { characterMatchingSettingSchema, characterTrackingSettingSchema, nonChar
 import type {
   CampaignTransferRepositoryPort,
   CampaignScope,
-  CharacterProfileRepositoryPort,
   WorldCampaignErrorDetails,
   WorldCampaignRepositoryResult,
   WorldCampaignTransitionFailureReason
@@ -22,44 +21,22 @@ import {
   type CampaignTransferPreviewRequest
 } from "../../contracts/src/campaign-transfer.js";
 import {
-  campaignTrackerSchema,
-  playerEventTriggerSchema,
-  playerRpgStatSchema
-} from "../../contracts/src/generation.js";
-import {
   campaignCharacterProfileSchema,
-  campaignCharacterProfileUpdateSchema,
-  characterProfileSchema,
   playableCharacterSchema,
   worldContentSchema
 } from "../../contracts/src/world-library.js";
 import { assessCampaignTransferCompatibility } from "../../domain/src/campaign-transfer.js";
 import { normalizeCampaignStateSnapshot, normalizeCampaignTrackers } from "../../domain/src/campaign-trackers.js";
 import { removeProviderSecrets, sha256, stableStringify } from "../../domain/src/text.js";
-import { effectiveCampaignCharacter, resolvePlayableCharacters } from "../../domain/src/world-characters.js";
+import { resolvePlayableCharacters } from "../../domain/src/world-characters.js";
 import {
   preseedAcceptedTurnSnapshotFactIds,
   remapAcceptedTurnSnapshotFactReferences,
   remapCorrectionSnapshotFactIds
 } from "./canonical-fact-reference-remapping.js";
 import type { DatabaseClient } from "./pool.js";
-import { adoptStartingProfile, readStartingProfile, writeStartingCharacterProfile } from "./starting-profile-repository.js";
+import { adoptStartingProfile, readStartingProfile } from "./starting-profile-repository.js";
 import { worldCampaignDatabaseClient } from "./world-campaign-transaction.js";
-
-const profileReadRowSchema = z.object({
-  selectedCharacterId: z.string().trim().min(1).nullable(),
-  characterSnapshot: playableCharacterSchema.nullable(),
-  characterProfile: campaignCharacterProfileSchema.nullable(),
-  characterProfileRevision: z.number().int().min(0),
-  rpgStats: z.array(playerRpgStatSchema),
-  defaultTriggers: z.array(z.union([playerEventTriggerSchema, campaignTrackerSchema])),
-  trackers: z.array(campaignTrackerSchema)
-});
-
-const profileLockRowSchema = z.object({
-  characterProfile: campaignCharacterProfileSchema.nullable(),
-  characterProfileRevision: z.number().int().min(0)
-});
 
 function json(value: unknown): string {
   return JSON.stringify(value ?? null);
@@ -78,18 +55,6 @@ function failure(
     : { ok: false, failure: { reason, details } };
 }
 
-function unavailable(scope: CampaignScope): never {
-  throw new WorldCampaignApplicationError("unavailable", "invalid_transition", {
-    campaignId: scope.campaignId
-  });
-}
-
-function parsePersisted<T>(schema: z.ZodType<T>, value: unknown, scope: CampaignScope): T {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) unavailable(scope);
-  return parsed.data;
-}
-
 function parseRequest<T>(schema: z.ZodType<T>, value: unknown, scope: CampaignScope): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
@@ -98,105 +63,6 @@ function parseRequest<T>(schema: z.ZodType<T>, value: unknown, scope: CampaignSc
     });
   }
   return parsed.data;
-}
-
-export function createPostgresCharacterProfileRepository(): CharacterProfileRepositoryPort {
-  return {
-    async getCampaignCharacterProfile(transaction, scope) {
-      const client = worldCampaignDatabaseClient(transaction);
-      const result = await client.query(
-        `SELECT c.selected_character_id AS "selectedCharacterId",
-                c.character_snapshot AS "characterSnapshot",
-                starting.character_profile AS "characterProfile",
-                starting.character_profile_revision AS "characterProfileRevision",
-                cs.rpg_stats AS "rpgStats",
-                cs.default_triggers AS "defaultTriggers",
-                cs.trackers
-           FROM campaigns c
-           JOIN campaign_state cs
-             ON cs.campaign_id = c.id
-            AND cs.owner_user_id = c.owner_user_id
-           JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
-          WHERE c.id = $1 AND c.owner_user_id = $2`,
-        [scope.campaignId, scope.ownerUserId],
-      );
-      const raw = result.rows[0];
-      if (!raw) {
-        throw new WorldCampaignApplicationError("not_found", "campaign_not_found", {
-          campaignId: scope.campaignId
-        });
-      }
-      const row = parsePersisted(profileReadRowSchema, raw, scope);
-      const effective = effectiveCampaignCharacter(row.characterProfile, row.characterSnapshot);
-      return {
-        campaignId: scope.campaignId,
-        characterId: row.selectedCharacterId,
-        revision: row.characterProfileRevision,
-        name: effective.name,
-        profile: effective.profile ?? characterProfileSchema.parse({}),
-        storedProfile: row.characterProfile,
-        inheritedFromSnapshot: row.characterProfile === null && effective.profile !== null,
-        legacyCharacterText: effective.legacyGuidance,
-        rpgStats: row.rpgStats,
-        defaultTriggers: [...row.defaultTriggers, ...row.trackers]
-      };
-    },
-
-    async updateCampaignCharacterProfile(transaction, scope, input) {
-      const client = worldCampaignDatabaseClient(transaction);
-      const request = parseRequest(campaignCharacterProfileUpdateSchema, input, scope);
-      if (request.editSource === "ai_organized" && !request.organizerProtocolVersion) {
-        throw new WorldCampaignApplicationError("invalid_request", "invalid_transition", {
-          campaignId: scope.campaignId
-        });
-      }
-      const row = await lockStartingProfile(client, scope);
-      if (!row) return failure("campaign_not_found", { campaignId: scope.campaignId });
-      if (row.characterProfileRevision !== request.expectedRevision) {
-        return failure("state_revision_changed", {
-          campaignId: scope.campaignId,
-          expectedStateRevision: request.expectedRevision,
-          actualStateRevision: row.characterProfileRevision
-        });
-      }
-      const active = await client.query(
-        `SELECT 1
-           FROM generation_jobs
-          WHERE campaign_id = $1 AND owner_user_id = $2
-            AND status IN (
-              'queued', 'replacement_queued', 'assessing', 'generating',
-              'validating', 'committing', 'recoverable'
-            )
-          LIMIT 1`,
-        [scope.campaignId, scope.ownerUserId],
-      );
-      if (active.rowCount) {
-        return failure("invalid_transition", { campaignId: scope.campaignId });
-      }
-      const nextProfile = campaignCharacterProfileSchema.parse({
-        name: request.name,
-        profile: request.profile
-      });
-      const { profileRevision } = await writeStartingCharacterProfile(client, scope, nextProfile, request.editSource,
-        request.editSource === "ai_organized" ? request.organizerProtocolVersion : undefined);
-      return success({
-        campaignId: scope.campaignId,
-        revision: profileRevision,
-        ...nextProfile
-      });
-    }
-  };
-}
-
-/** Locks the campaign, then reads its Starting Character profile in a second statement: see `readStartingProfile`. */
-async function lockStartingProfile(client: DatabaseClient, scope: CampaignScope) {
-  const locked = await client.query(
-    "SELECT 1 FROM campaigns WHERE id = $1 AND owner_user_id = $2 FOR UPDATE",
-    [scope.campaignId, scope.ownerUserId],
-  );
-  if (!locked.rowCount) return null;
-  const current = await readStartingProfile(client, scope);
-  return parsePersisted(profileLockRowSchema, { characterProfile: current.stored, characterProfileRevision: current.revision }, scope);
 }
 
 const sourceRowSchema = z.object({
@@ -379,13 +245,11 @@ async function cloneTransferredCampaign(
   const created = await client.query<{ id: string }>(
     `INSERT INTO campaigns (
        owner_user_id, world_version_id, title, status, active_turn_number, story_length_profile, story_context_budget_tokens, turn_control_style,
-       selected_character_id, character_snapshot, character_profile, character_profile_revision,
-       legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
+       selected_character_id, character_snapshot, legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
        character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters, character_matching, non_character_rules
-     ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb) RETURNING id`,
+     ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb) RETURNING id`,
     [scope.ownerUserId, target.id, title, source.active_turn_number, source.story_length_profile,
       source.story_context_budget_tokens, source.turn_control_style, source.selected_character_id, json(source.character_snapshot),
-      source.character_profile ? json(source.character_profile) : null, source.character_profile ? 1 : 0,
       json(transferableLegacySettings(source.legacy_settings)), source.text_provider_profile_id, source.image_provider_profile_id, source.first_appearance_eligible, source.selected_character_world_id,
       source.character_tracking, source.auto_flesh_out_new_characters, source.auto_photo_new_characters,
       source.character_matching, json(source.non_character_rules)],
@@ -573,7 +437,7 @@ async function cloneTransferredCampaign(
   const transferCast = { ownerUserId: scope.ownerUserId, campaignId };
   const { characterIds: transferCharacterIds } = await copyCampaignCast(client, scope, transferCast, source.active_turn_number, turnIds, source.world_id !== target.world_id);
   await copyTurnPovCharacters(client, scope, transferCast, turnIds, transferCharacterIds);
-  await adoptStartingProfile(client, transferCast);
+  await adoptStartingProfile(client, transferCast, source.character_profile, 1);
   const memoryScope = { ownerUserId: scope.ownerUserId, campaignId, worldVersionId: target.id };
   const memoryCount = await memory.rebuildCampaignMemories(client, memoryScope);
   await enqueueChunkIndexBestEffort(client, memory, memoryScope);

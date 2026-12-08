@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { PROMPT_TEMPLATE_CATALOG } from "../../packages/contracts/src/prompt-library.js";
 import { captureEvidence, evidenceEnabled } from "./helpers/evidence.js";
+import { startingCharacterCast } from "./helpers/starting-character-cast.js";
 
 const PRIVATE_CANARY = "PRIVATE_PROMPT_AND_PROVIDER_ERROR_CANARY";
 const generationId = "55555555-5555-4555-8555-555555555555";
@@ -61,11 +62,6 @@ function recoveryFixture() {
   };
 }
 
-/** Web-next reads Cast editing from the cast list: off, its Characters button opens the Starting Character's own page. */
-async function castEditingOff(page: Page, campaignId: string) {
-  await page.route(`**/api/v1/campaigns/${campaignId}/cast?**`, route => route.fulfill({ json: { revision: 0, boundary: { turnNumber: 1, timelineRevision: 0 }, characters: [], nextCursor: null, capabilities: { castEditing: false } } }));
-}
-
 async function installRecoveryApi(page: Page, options: { failureDiagnostic?: { code: string; message: string; providerFailure?: Record<string, unknown> }; liveFailure?: boolean; operation?: "append" | "replace_latest"; incompatible?: boolean; legacyDiagnostic?: boolean; diagnostic?: unknown; responseFormat?: Record<string, unknown>; review?: Record<string, unknown>; streamLoss?: boolean; profileConflict?: boolean } = {}) {
   const payloads = recoveryFixture();
   const requests: string[] = [];
@@ -80,18 +76,8 @@ async function installRecoveryApi(page: Page, options: { failureDiagnostic?: { c
   if (options.responseFormat) Object.assign(recovery.responseFormat, options.responseFormat);
   if (options.review) recovery.review = options.review;
   const snapshot = { ...recovery, campaignId: payloads.campaignId, action: "Preserve the unsent scene.", requestedInputMode: "scene", resolvedInputMode: "scene", inputModeSource: "explicit", partialNarration: "" };
-  const characterProfile = {
-    campaignId: payloads.campaignId,
-    characterId: "mira-vale",
-    revision: 4,
-    name: "Mira Vale",
-    profile: { story: { role: "Harbor scout", keyRelationships: "Trusts the lighthouse keeper." } },
-    storedProfile: null as Record<string, unknown> | null,
-    inheritedFromSnapshot: true,
-    legacyCharacterText: "",
-    rpgStats: [],
-    defaultTriggers: []
-  };
+  // Web-next reads Cast editing from the cast list: off, its Characters button opens the Starting Character's own page.
+  const cast = startingCharacterCast({ name: "Mira Vale", profile: { story: { role: "Harbor scout", keyRelationships: "Trusts the lighthouse keeper." } }, revision: 4, selectedCharacterId: "mira-vale", inheritedFromSnapshot: true });
   let discarded = false;
   let profileSaveAttempts = 0;
   await page.route("**/api/v1/**", async route => {
@@ -117,25 +103,17 @@ async function installRecoveryApi(page: Page, options: { failureDiagnostic?: { c
       }
       return respond(payloads.runtimeState);
     }
-    if (path === `/api/v1/campaigns/${payloads.campaignId}/character-profile`) {
-      if (request.method() === "PUT") {
-        const body = request.postDataJSON() as Record<string, unknown>;
+    const castPath = `/api/v1/campaigns/${payloads.campaignId}/cast`;
+    if (path.startsWith(castPath)) {
+      const body = request.method() === "GET" ? undefined : request.postDataJSON() as Record<string, unknown>;
+      if (body && path.endsWith("/starting-profile")) {
         writes.push({ path, body });
         profileSaveAttempts += 1;
-        if (!discarded) return respond({ error: "Conflict", message: "Generation is active.", code: "invalid_transition", details: { code: "invalid_transition" }, correlationId: "fixture-lock" }, 409);
-        if (options.profileConflict && profileSaveAttempts === 1) characterProfile.revision += 1;
-        if (body.expectedRevision !== characterProfile.revision) {
-          return respond({ error: "Conflict", message: "Character profile revision changed.", code: "state_revision_changed", details: { code: "state_revision_changed" }, correlationId: "fixture-revision" }, 409);
-        }
-        characterProfile.revision += 1;
-        characterProfile.name = String(body.name);
-        characterProfile.profile = body.profile as typeof characterProfile.profile;
-        characterProfile.storedProfile = { name: characterProfile.name, profile: characterProfile.profile };
-        characterProfile.inheritedFromSnapshot = false;
-        const { campaignId, revision, name, profile } = characterProfile;
-        return respond({ campaignId, revision, name, profile });
+        if (!discarded) return respond({ error: "Conflict", message: "Generation is active.", code: "cast_generation_active", details: { code: "cast_generation_active" }, correlationId: "fixture-lock" }, 409);
+        if (options.profileConflict && profileSaveAttempts === 1) cast.changeElsewhere({});
       }
-      return respond(characterProfile);
+      const answer = cast.answer(request.method(), path.slice(castPath.length), body);
+      if (answer) return respond(answer.json, answer.status);
     }
     if (request.method() === "POST" && path === `/api/v1/campaigns/${payloads.campaignId}/generations`) {
       writes.push({ path, body: request.postDataJSON() });
@@ -566,7 +544,6 @@ for (const operation of ["append", "replace_latest"] as const) {
   // Web-next Story: the header's Characters button opens the Starting Character's page in the shared Characters workspace.
   test(`web-next ${operation} locks the Starting Character page until the stale job is discarded, then saves the revision-checked profile and submits retained intent`, async ({ page }) => {
     const api = await installRecoveryApi(page, { operation, diagnostic: { code: "authoritative_context_invalid", operation: "story_generation", action: "repair_authority" } });
-    await castEditingOff(page, api.campaignId);
     await page.goto(`${webNextOrigin}/app/story/${api.campaignId}`);
     const recovery = page.locator("[data-story-recovery]");
     await expect(recovery).toBeVisible();
@@ -596,9 +573,9 @@ for (const operation of ["append", "replace_latest"] as const) {
     await story.getByLabel("Role", { exact: true }).fill("Harbor warden");
     await story.getByRole("button", { name: "Save", exact: true }).click();
     await expect(story.getByRole("status")).toContainText("Saved Name and Role.");
-    const saved = api.writes.filter(write => write.path.endsWith("/character-profile"));
+    const saved = api.writes.filter(write => write.path.endsWith("/starting-profile"));
     expect(saved).toHaveLength(1);
-    expect(saved[0]!.body).toMatchObject({ expectedRevision: 4, name: "Mira Vale, Harbor Warden",
+    expect(saved[0]!.body).toMatchObject({ expectedProfileRevision: 4, name: "Mira Vale, Harbor Warden",
       profile: { story: { role: "Harbor warden", keyRelationships: "Trusts the lighthouse keeper." } } });
     await workspace.getByRole("button", { name: "Close", exact: true }).click();
     await expect(draft).toHaveValue("Keep this harbor profile repair with the new turn.");
@@ -643,9 +620,9 @@ for (const operation of ["append", "replace_latest"] as const) {
     await story.getByLabel("Role", { exact: true }).fill("Harbor warden");
     await story.getByRole("button", { name: "Save", exact: true }).click();
     await expect(story.getByRole("status")).toContainText("Saved Name and Role.");
-    const saved = api.writes.filter(write => write.path.endsWith("/character-profile"));
+    const saved = api.writes.filter(write => write.path.endsWith("/starting-profile"));
     expect(saved).toHaveLength(1);
-    expect(saved[0]!.body).toMatchObject({ expectedRevision: 4, name: "Mira Vale, Harbor Warden",
+    expect(saved[0]!.body).toMatchObject({ expectedProfileRevision: 4, name: "Mira Vale, Harbor Warden",
       profile: { story: { role: "Harbor warden", keyRelationships: "Trusts the lighthouse keeper." } } });
     await workspace.getByRole("button", { name: "Close", exact: true }).click();
     await expect(draft).toHaveValue("Keep this harbor profile repair with the new turn.");
@@ -660,7 +637,6 @@ test("web-next keeps the Starting Character's section edits and story draft thro
     diagnostic: { code: "authoritative_context_invalid", operation: "story_generation", action: "repair_authority" },
     profileConflict: true
   });
-  await castEditingOff(page, api.campaignId);
   await page.goto(`${webNextOrigin}/app/story/${api.campaignId}`);
   const recovery = page.locator("[data-story-recovery]");
   await expect(recovery).toBeVisible();
@@ -685,10 +661,10 @@ test("web-next keeps the Starting Character's section edits and story draft thro
   await save.click();
   await expect(story.getByRole("status")).toContainText("Saved Name and Role.");
   const revisedProfile = { story: { role: "Signal keeper", keyRelationships: "Trusts the lighthouse keeper." } };
-  const profileWrites = api.writes.filter(write => write.path.endsWith("/character-profile"));
+  const profileWrites = api.writes.filter(write => write.path.endsWith("/starting-profile"));
   expect(profileWrites).toHaveLength(2);
-  expect(profileWrites[0]!.body).toMatchObject({ expectedRevision: 4, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
-  expect(profileWrites[1]!.body).toMatchObject({ expectedRevision: 5, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
+  expect(profileWrites[0]!.body).toMatchObject({ expectedProfileRevision: 4, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
+  expect(profileWrites[1]!.body).toMatchObject({ expectedProfileRevision: 5, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
   await workspace.getByRole("button", { name: "Close", exact: true }).click();
   await expect(draft).toHaveValue("Keep this draft while the profile conflict is repaired.");
   await page.locator("[data-action=continue-story]").click();
@@ -730,10 +706,10 @@ test("legacy keeps the Starting Character's section edits and story draft throug
   await save.click();
   await expect(story.getByRole("status")).toContainText("Saved Name and Role.");
   const revisedProfile = { story: { role: "Signal keeper", keyRelationships: "Trusts the lighthouse keeper." } };
-  const profileWrites = api.writes.filter(write => write.path.endsWith("/character-profile"));
+  const profileWrites = api.writes.filter(write => write.path.endsWith("/starting-profile"));
   expect(profileWrites).toHaveLength(2);
-  expect(profileWrites[0]!.body).toMatchObject({ expectedRevision: 4, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
-  expect(profileWrites[1]!.body).toMatchObject({ expectedRevision: 5, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
+  expect(profileWrites[0]!.body).toMatchObject({ expectedProfileRevision: 4, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
+  expect(profileWrites[1]!.body).toMatchObject({ expectedProfileRevision: 5, name: "Mira Vale, Signal Keeper", profile: revisedProfile });
   await workspace.getByRole("button", { name: "Close", exact: true }).click();
   await expect(draft).toHaveValue("Keep this draft while the profile conflict is repaired.");
   await page.locator("#btnTakeAction").click();

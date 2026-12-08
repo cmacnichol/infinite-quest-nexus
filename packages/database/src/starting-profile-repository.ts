@@ -14,7 +14,7 @@ export type StartingProfile = {
 };
 
 /**
- * The Starting Character's profile from the campaign row or the cast journal, whichever is newer.
+ * The Starting Character's profile from the cast journal.
  * To read it under the campaign lock, take the lock in an earlier statement: a statement that waits for a lock
  * still reads the journal as it was before the wait.
  */
@@ -32,16 +32,14 @@ type StartingProfileEditSource = Parameters<typeof appendStartingProfileWithClie
 
 /**
  * The only writer of the Starting Character's profile. The caller holds the campaign row lock and has refused the save when
- * a generation is unfinished. The journal event is the authority. The columns on the campaign row are a copy of it, so that
- * an older release still reads the profile.
+ * a generation is unfinished.
  */
 export async function writeStartingCharacterProfile(client: DatabaseClient, scope: CastScope, next: CampaignCharacterProfile,
   editSource: StartingProfileEditSource, organizerProtocolVersion?: string, requestHash?: string): Promise<{ profileRevision: number; castRevision: number; result?: CastWriteResult | undefined }> {
   const current = await readStartingProfile(client, scope);
   const campaignProfile = campaignCharacterProfileSchema.parse(next), profileRevision = current.revision + 1;
   const { castRevision, result } = await appendStartingProfileWithClient(client, scope, { profileRevision, campaignProfile, editSource }, requestHash);
-  await client.query("UPDATE campaigns SET character_profile=$3,character_profile_revision=$4,updated_at=now() WHERE id=$1 AND owner_user_id=$2",
-    [scope.campaignId, scope.ownerUserId, JSON.stringify(campaignProfile), profileRevision]);
+  await client.query("UPDATE campaigns SET updated_at=now() WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId]);
   await client.query(`INSERT INTO campaign_character_profile_edits(owner_user_id,campaign_id,revision,previous_profile,next_profile,edit_source)
     VALUES($1,$2,$3,$4,$5,$6)`, [scope.ownerUserId, scope.campaignId, profileRevision,
     current.stored ? JSON.stringify(current.stored) : null, JSON.stringify(campaignProfile), editSource]);
@@ -56,18 +54,14 @@ export async function writeStartingCharacterProfile(client: DatabaseClient, scop
 }
 
 /**
- * Puts the profile on the campaign row into the journal at its existing revision. Does nothing when the journal is current,
- * when the campaign still reads its world snapshot, or when the stored profile is not valid: such a campaign keeps reading the row.
+ * Gives a campaign that was just imported, branched or transferred its profile, at the revision it had. Call it once, after the
+ * cast exists and the edit history is stored. Without a profile the campaign reads its world snapshot.
  */
-export async function adoptStartingProfile(client: DatabaseClient, scope: CastScope): Promise<void> {
-  await client.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId]);
-  const { stored, revision } = await readStartingProfile(client, scope);
-  const profile = campaignCharacterProfileSchema.safeParse(stored);
-  if (!profile.success || revision < 1) return;
-  const known = await client.query(`SELECT 1 FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND payload @> $3::jsonb LIMIT 1`,
-    [scope.campaignId, scope.ownerUserId, JSON.stringify([{ command: { kind: "set_starting_profile", profileRevision: revision } }])]);
-  if (known.rowCount) return;
+export async function adoptStartingProfile(client: DatabaseClient, scope: CastScope, stored: unknown, revision: number): Promise<void> {
+  if (stored === null) return;
+  const campaignProfile = campaignCharacterProfileSchema.parse(stored);
   const edit = (await client.query<{ edit_source: StartingProfileEditSource }>(`SELECT edit_source FROM campaign_character_profile_edits
     WHERE campaign_id=$1 AND owner_user_id=$2 ORDER BY revision DESC LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows[0];
-  await appendStartingProfileWithClient(client, scope, { profileRevision: revision, campaignProfile: profile.data, editSource: edit?.edit_source ?? "imported" });
+  // Older exports can hold a profile at revision 0. A stored profile starts at 1.
+  await appendStartingProfileWithClient(client, scope, { profileRevision: Math.max(1, revision), campaignProfile, editSource: edit?.edit_source ?? "imported" });
 }

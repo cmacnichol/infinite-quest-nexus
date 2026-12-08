@@ -3,7 +3,7 @@ import { buildPresetRequest, changePresetField, createPresetDraft, presetField }
 import { recentFilterLabel } from "../../packages/client-core/src/characters/workspace.js";
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { characterPageProfile, createLegacyCastPanel, untrackedRangeText } from "../../apps/web/src/campaign-cast-panel.js";
+import { createLegacyCastPanel, untrackedRangeText } from "../../apps/web/src/campaign-cast-panel.js";
 
 const MARA = "11111111-1111-4111-8111-111111111111", IVEN = "22222222-2222-4222-8222-222222222222", SERA = "33333333-3333-4333-8333-333333333333";
 const boundary = { turnNumber: 2, timelineRevision: 0 };
@@ -11,8 +11,8 @@ type Person = Record<string, unknown> & { id: string; name: string };
 const person = (id: string, name: string, extra: Record<string, unknown> = {}): Person => ({ id, name, aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 2, lastMentionedTurn: null, ...extra });
 const starting = (extra: Record<string, unknown> = {}) => person(IVEN, "Iven Ash", { origin: { kind: "protagonist", selectedCharacterId: null }, ...extra });
 const detailOf = (character: Person, capabilities: Record<string, unknown> = { castEditing: true }, extra: Record<string, unknown> = {}) =>
-  ({ revision: 1, boundary, capabilities, character, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null, ...extra });
-const profileOf = (name = "Iven Ash", role = "Scout", revision = 1) => ({ profile: { name, profile: characterProfileSchema.parse({ story: { role } }) }, revision, stats: [{ name: "Grit", value: 4 }] });
+  ({ revision: 1, boundary, capabilities, character, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], ...extra });
+const profileOf = (name = "Iven Ash", role = "Scout", revision = 1) => ({ profile: { name, profile: characterProfileSchema.parse({ story: { role } }) }, revision });
 
 /** What the combined save answers: the cast write, and the Starting Character's profile as it left it. */
 const savedStarting = (profile: ReturnType<typeof profileOf>, castRevision = 2) =>
@@ -22,9 +22,21 @@ function api(people: Person[], overrides: Record<string, unknown> = {}, capabili
   return { list: vi.fn(async () => ({ revision: 1, boundary, capabilities, characters: people, nextCursor: null })),
     detail: vi.fn(async (_campaign: string, id: string) => detailOf(people.find(item => item.id === id)!, capabilities)),
     candidates: async () => ({ revision: 1, boundary, capabilities, candidates: [], nextCursor: null }),
-    discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); }, ...overrides };
+    editStartingProfile: vi.fn(), discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); }, ...overrides };
 }
-function setup(castApi: unknown, options: Record<string, unknown> = {}, html = "<html><body></body></html>", prepare?: (window: ReturnType<typeof parseHTML>["window"]) => void) {
+/** The first page of the list does not hold the Starting Character, so the panel asks for it. */
+function unlistedStarting() {
+  const cast = api([person(MARA, "Mara"), starting()]), all = cast.list.getMockImplementation()!;
+  cast.list = vi.fn(async (_campaign?: string, query?: { filter?: string }) => { const page = await all(); return query?.filter === "main" ? page : { ...page, characters: page.characters.slice(0, 1) }; });
+  return cast;
+}
+type ReadProfile = () => Promise<{ profile: { name: string; profile: unknown }; revision: number; legacyCharacterText?: string }>;
+/** Adds the Starting Character's profile to its detail, as the server does. */
+const withStartingProfile = (castApi: { detail: (...args: never[]) => Promise<{ character: Person }> }, read: ReadProfile) => Object.create(castApi, { detail: { value: async (...args: never[]) => {
+  const detail = await castApi.detail(...args); if ((detail.character.origin as { kind: string }).kind !== "protagonist") return detail;
+  const { profile, revision, legacyCharacterText = "" } = await read(); return { ...detail, startingProfile: { ...profile, revision, inheritedFromSnapshot: false, legacyCharacterText } };
+} } });
+function setup(castApi: unknown, { readProfile = async () => profileOf(), ...options }: Record<string, unknown> & { readProfile?: ReadProfile } = {}, html = "<html><body></body></html>", prepare?: (window: ReturnType<typeof parseHTML>["window"]) => void) {
   const { document, window } = parseHTML(html);
   vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
   prepare?.(window);
@@ -32,8 +44,8 @@ function setup(castApi: unknown, options: Record<string, unknown> = {}, html = "
   const dialogPrototype = Object.getPrototypeOf(document.createElement("dialog")) as { showModal?: () => void; close?: () => void };
   dialogPrototype.showModal ??= function (this: HTMLElement) { this.setAttribute("open", ""); };
   dialogPrototype.close ??= function (this: HTMLElement) { this.removeAttribute("open"); this.dispatchEvent(new window.Event("close")); };
-  const panel = createLegacyCastPanel({ api: castApi as never, campaignId: () => "campaign", generationActive: () => false, playMode: () => "game", castEditing: () => true,
-    loadProfile: async () => profileOf(), navigateToTurn: async () => {}, ...options } as never);
+  const panel = createLegacyCastPanel({ api: withStartingProfile(castApi as never, readProfile) as never, campaignId: () => "campaign", generationActive: () => false, playMode: () => "game", castEditing: () => true,
+    loadState: async () => ({ rpgStats: [{ id: "grit", name: "Grit", value: 4, note: "" }] }), navigateToTurn: async () => {}, ...options } as never);
   const dialog = document.querySelector<HTMLDialogElement>("#campaignCastDialog")!;
   Object.defineProperty(dialog, "open", { get: () => dialog.hasAttribute("open") });
   dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
@@ -69,7 +81,7 @@ describe("legacy cast panel", () => {
         campaignProfile: campaign, profile: { "story.role": "Guide", "story.goals": "Make port", "story.personality": "Patient" },
         fieldSources: { "appearance.eyes": "authored", "story.role": "campaign_edit", "story.background": "campaign_edit", "story.personality": "observation", "story.goals": "override" },
         revision: 3, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 2 },
-      observations: [], identityEvents: [], overrides: [], unresolvedCandidateIds: [], editorDestination: null });
+      observations: [], identityEvents: [], overrides: [], unresolvedCandidateIds: [] });
     detail.observations = ["Tinker", "Sailor"].map(value => ({ id: crypto.randomUUID(), characterId: id, field: "story.motivations", value,
       mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "world", worldVersionId: id, sourcePath: "/characters/0" } }));
     expect(Object.fromEntries(["appearance.eyes", "story.role", "story.background", "story.personality", "state.location", "story.goals", "appearance.description", "story.motivations"]
@@ -230,14 +242,14 @@ describe("legacy cast panel", () => {
   });
 
   it("cast editing off shows only the Starting Character page with profile fields editable", async () => {
-    const castApi = api([starting()]);
-    const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => ({ campaignId: "campaign", name: body.name, profile: body.profile, revision: 2 }));
     let profile = profileOf();
+    const editStartingProfile = vi.fn(async (_campaign: string, _id: string, _body: unknown) => savedStarting(profile));
+    const castApi = api([starting()], { editStartingProfile });
     const loadProfile = vi.fn(async () => profile);
-    const { panel, dialog, find, editSection, type, click } = setup(castApi, { castEditing: () => false, saveProfile, loadProfile });
+    const { panel, dialog, find, editSection, type, click } = setup(castApi, { castEditing: () => false, readProfile: loadProfile });
     await panel.open();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
-    expect(castApi.list).not.toHaveBeenCalled(); expect(castApi.detail).not.toHaveBeenCalled();
+    expect(castApi.list).toHaveBeenCalledWith("campaign", { filter: "main", limit: 1 });
     expect(dialog.textContent).toContain("Character editing for other Cast members is turned off for this installation.");
     expect(dialog.querySelector(".cast-roster-card")).toBeNull();
     for (const label of ["Pin", "More actions", "Back to characters", "Add character", "Needs attention"]) expect(find(label)).toBeUndefined();
@@ -247,8 +259,9 @@ describe("legacy cast panel", () => {
     editSection("Identity"); type("story.role", "Ranger");
     profile = profileOf("Iven Ash", "Ranger", 2);
     click("Save");
-    await vi.waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
-    expect(saveProfile.mock.calls[0]![1]).toMatchObject({ name: "Iven Ash", expectedRevision: 1, profile: { story: { role: "Ranger" } } });
+    await vi.waitFor(() => expect(editStartingProfile).toHaveBeenCalledTimes(1));
+    expect(editStartingProfile.mock.calls[0]![1]).toBe(IVEN);
+    expect(editStartingProfile.mock.calls[0]![2]).toMatchObject({ name: "Iven Ash", expectedProfileRevision: 1, expectedCastRevision: 1, profile: { story: { role: "Ranger" } } });
     await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role."));
     panel.requestClose();
   });
@@ -386,7 +399,7 @@ describe("legacy cast panel", () => {
     const editStartingProfile = vi.fn(async () => { throw Object.assign(new Error("conflict"), { statusCode: 409 }); });
     let profile = profileOf("Iven Ash", "Scout", 3);
     const loadProfile = vi.fn(async () => profile);
-    const { panel, dialog, click, settle, editSection, type } = setup(api([starting()], { editStartingProfile }), { loadProfile });
+    const { panel, dialog, click, settle, editSection, type } = setup(api([starting()], { editStartingProfile }), { readProfile: loadProfile });
     await panel.open(); click("Iven Ash"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
     editSection("Identity"); type("story.role", "Guide"); click("Save");
@@ -426,7 +439,7 @@ describe("legacy cast panel", () => {
       if (scenario === "after refresh" && profile.revision === 2) throw Object.assign(new Error("conflict"), { statusCode: 409 });
       profile = profileOf("Iven Ash", "Guide", 2); return savedStarting(profile);
     });
-    const { panel, dialog, click, settle, editSection, type, find } = setup(api([starting()], { editStartingProfile, detail: async () => detailOf(starting(), undefined, { revision: profile.revision }) }), { loadProfile });
+    const { panel, dialog, click, settle, editSection, type, find } = setup(api([starting()], { editStartingProfile, detail: async () => detailOf(starting(), undefined, { revision: profile.revision }) }), { readProfile: loadProfile });
     await panel.open(); click("Iven Ash"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
     editSection("Identity"); type("story.role", "Guide"); click("Save");
@@ -747,15 +760,13 @@ describe("legacy cast panel", () => {
       await off.panel.open("starting");
       await vi.waitFor(() => expect(off.dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
       expect(off.dialog.textContent).toContain("Character editing for other Cast members is turned off for this installation.");
-      expect(castApi.detail).not.toHaveBeenCalled();
+      expect(castApi.detail).toHaveBeenCalledWith("campaign", IVEN);
       off.panel.requestClose();
     }
-    // The Starting Character is not in the loaded list: the page still opens from its profile.
-    const missing = api([person(MARA, "Mara")]);
-    const unlisted = setup(missing);
+    const missing = unlistedStarting(), unlisted = setup(missing);
     await unlisted.panel.open("starting");
     await vi.waitFor(() => expect(unlisted.dialog.querySelector(".character-page h1")?.textContent).toBe("Iven Ash"));
-    expect(missing.detail).not.toHaveBeenCalled();
+    expect(missing.list).toHaveBeenLastCalledWith("campaign", { filter: "main", limit: 1 });
     expect(unlisted.dialog.textContent).not.toContain("Character editing for other Cast members is turned off for this installation.");
     expect(unlisted.dialog.textContent).not.toMatch(/main character/iu);
     unlisted.panel.requestClose();
@@ -765,7 +776,7 @@ describe("legacy cast panel", () => {
     const people = [person(MARA, "Mara"), starting()];
     for (const [castApi, options, target, shown] of [
       [api(people), {}, undefined, ".cast-roster-card"], [api(people), {}, MARA, ".character-page"], [api(people), {}, "starting", ".character-page"],
-      [api([person(MARA, "Mara")]), {}, "starting", ".character-page"], [api(people), { castEditing: () => false }, undefined, ".character-page"],
+      [unlistedStarting(), {}, "starting", ".character-page"], [api(people), { castEditing: () => false }, undefined, ".character-page"],
       [api(people, {}, { castEditing: false }), {}, undefined, ".character-page"],
       // The list failed, but the page that was asked for is shown.
       [api(people, { list: async () => { throw new Error("offline"); } }), {}, MARA, ".character-page"]
@@ -783,8 +794,8 @@ describe("legacy cast panel", () => {
     const fails = async () => { throw new Error("offline"); }, people = [person(MARA, "Mara"), starting()];
     for (const [castApi, options, target] of [
       [api(people, { list: fails }), {}, undefined], [api(people, { detail: fails }), {}, MARA], [api(people, { detail: fails }), {}, "starting"],
-      [api([person(MARA, "Mara")]), { loadProfile: fails }, "starting"], [api(people), { castEditing: () => false, loadProfile: fails }, undefined],
-      [api(people, {}, { castEditing: false }), { loadProfile: fails }, "starting"]
+      [api(people), { loadState: fails }, "starting"], [api(people), { castEditing: () => false, loadState: fails }, undefined],
+      [api(people, {}, { castEditing: false }), { loadState: fails }, "starting"]
     ] as const) {
       const onShown = vi.fn(), { panel, dialog } = setup(castApi, { ...options, onShown });
       await panel.open(target); expect(onShown).not.toHaveBeenCalled();
@@ -865,7 +876,7 @@ describe("legacy cast panel", () => {
   it("refreshes the Starting Character page after a profile save", async () => {
     let profile = profileOf("Iven", "Scout", 1);
     const editStartingProfile = vi.fn(async (_campaign: string, _character: string, body: { name: string }) => { profile = profileOf(body.name, "Scout", 2); return savedStarting(profile); }), onProfileSaved = vi.fn();
-    const { panel, dialog, click, settle, editSection, type } = setup(api([starting({ name: "Iven" })], { editStartingProfile }), { onProfileSaved, loadProfile: async () => profile });
+    const { panel, dialog, click, settle, editSection, type } = setup(api([starting({ name: "Iven" })], { editStartingProfile }), { onProfileSaved, readProfile: async () => profile });
     await panel.open(); click("Iven"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
     editSection("Identity"); type("name", "Updated Iven"); click("Save");
@@ -877,17 +888,17 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
-  it("Organize with AI works from the legacy character text alone and sends it with the stats and triggers", async () => {
-    const view = { campaignId: "campaign", name: "Iven", profile: characterProfileSchema.parse({}), revision: 4, characterId: "world-iven", storedProfile: null, inheritedFromSnapshot: false,
-      legacyCharacterText: "A courier who never opens the letters.", rpgStats: [{ id: "grit", name: "Grit", value: 4, note: "" }], defaultTriggers: [] };
-    const organizeCharacter = vi.fn(async (_campaign: string, _request: unknown) => ({ candidate: view.profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }));
-    const { panel, dialog, click, settle } = setup(api([starting({ name: "Iven" })]), { saveProfile: vi.fn(), organizeCharacter, loadProfile: async () => characterPageProfile(view) });
+  it("Organize with AI works from the legacy character text alone and sends it", async () => {
+    const view = { profile: { name: "Iven", profile: characterProfileSchema.parse({}) }, revision: 4, legacyCharacterText: "A courier who never opens the letters." };
+    const organizeCharacter = vi.fn(async (_campaign: string, _request: unknown) => ({ candidate: view.profile.profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }));
+    const { panel, dialog, click, settle } = setup(api([starting({ name: "Iven", origin: { kind: "protagonist", selectedCharacterId: "world-iven" } })]), { organizeCharacter, readProfile: async () => view });
     await panel.open(); click("Iven"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
     click("Organize with AI");
     await vi.waitFor(() => expect(organizeCharacter).toHaveBeenCalledTimes(1));
-    expect(organizeCharacter.mock.calls[0]![1]).toEqual({ expectedRevision: 4, character: { id: "world-iven", name: "Iven", characterText: "A courier who never opens the letters.", profile: view.profile,
-      rpgStats: view.rpgStats, defaultTriggers: [], source: {}, campaignUse: "playable", startingCastDefault: true, alwaysInContext: false } });
+    expect(organizeCharacter.mock.calls[0]![1]).toEqual({ expectedRevision: 4, character: { id: "world-iven", name: "Iven", characterText: "A courier who never opens the letters.", profile: view.profile.profile,
+      // The server reads the stats and triggers itself.
+      rpgStats: [], defaultTriggers: [], source: {}, campaignUse: "playable", startingCastDefault: true, alwaysInContext: false } });
     expect(characterProfileOrganizationRequestSchema.safeParse(organizeCharacter.mock.calls[0]![1]).success).toBe(true);
     expect(dialog.textContent).not.toContain("Add notes or story details");
     // Organize with AI's region sits right under the page header, not at the end of the dialog.
@@ -896,9 +907,9 @@ describe("legacy cast panel", () => {
   });
 
   it("Organize with AI still refuses an empty profile without legacy text", async () => {
-    const view = { campaignId: "campaign", name: "Iven", profile: characterProfileSchema.parse({}), revision: 4, characterId: null, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "  ", rpgStats: [], defaultTriggers: [] };
+    const view = { profile: { name: "Iven", profile: characterProfileSchema.parse({}) }, revision: 4, legacyCharacterText: "  " };
     const organizeCharacter = vi.fn();
-    const { panel, dialog, click, settle } = setup(api([starting({ name: "Iven" })]), { saveProfile: vi.fn(), organizeCharacter, loadProfile: async () => characterPageProfile(view) });
+    const { panel, dialog, click, settle } = setup(api([starting({ name: "Iven" })]), { organizeCharacter, readProfile: async () => view });
     await panel.open(); click("Iven"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page h1")?.textContent).toBe("Iven"));
     click("Organize with AI");
@@ -918,7 +929,7 @@ describe("the generation lock on an open page", () => {
     const organizeCharacter = vi.fn(async () => ({ candidate: profileOf("Iven Ash", "Ranger").profile.profile, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "test" }));
     // Linkedom has no focus or text selection of its own. As in a browser, a removed element does not keep the focus.
     const focus = { on: null as HTMLElement | null, selection: [] as unknown[] };
-    const view = setup(api([starting(), person(MARA, "Mara Vell", { profile: { "story.role": "Guard" } })], overrides, capabilities), { checkLock, organizeCharacter, saveProfile: vi.fn(), ...options }, undefined, window => {
+    const view = setup(api([starting(), person(MARA, "Mara Vell", { profile: { "story.role": "Guard" } })], overrides, capabilities), { checkLock, organizeCharacter, ...options }, undefined, window => {
       const prototype = window.HTMLElement.prototype as HTMLElement & { setSelectionRange(...range: unknown[]): void };
       prototype.focus = function () { if (!(this as unknown as HTMLButtonElement).disabled) focus.on = this; };
       prototype.setSelectionRange = (...range) => { focus.selection = range; };
@@ -1867,7 +1878,7 @@ describe("matched automatically", () => {
   });
 
   it.each(controls)("a Starting Character whose profile read failed is still unread for %s", async (...control) => {
-    const server = matchServer({ origin: { kind: "protagonist", selectedCharacterId: null } }), loadProfile = vi.fn(async () => profileOf()), view = await open(server, "page", { loadProfile });
+    const server = matchServer({ origin: { kind: "protagonist", selectedCharacterId: null } }), loadProfile = vi.fn(async () => profileOf()), view = await open(server, "page", { readProfile: loadProfile });
     server.bump(); loadProfile.mockRejectedValueOnce(new Error("offline")); view.click("Remove");
     await vi.waitFor(() => expect(view.dialog.textContent).toContain("so “your mother” was not removed.")); expect(loadProfile).toHaveBeenCalledTimes(2);
     await writesFresh(server, view, control, 2);

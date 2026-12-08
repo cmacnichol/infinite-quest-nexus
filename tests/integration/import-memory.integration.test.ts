@@ -576,8 +576,8 @@ integration("legacy import and Chronicle integration", () => {
       character_profile: unknown;
       character_profile_revision: number;
     }>(
-      `SELECT world_version_id, character_snapshot, character_profile, character_profile_revision
-         FROM campaigns WHERE id = $1 AND owner_user_id = $2`,
+      `SELECT c.world_version_id, c.character_snapshot, starting.character_profile, starting.character_profile_revision
+         FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id WHERE c.id = $1 AND c.owner_user_id = $2`,
       [result.campaignId, ownerUserId]
     );
     expect(imported.rows[0]).toMatchObject({

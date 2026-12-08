@@ -79,7 +79,6 @@ async function openStory(page: Page, surface: Surface, options: { game?: boolean
     [`${base}/state`]: () => fixture.runtimeState,
     [`${base}/state/inspection`]: () => fixture.runtimeState,
     [`${base}/story-memory`]: () => ({ level: "off", reviewMode: "off", availableLevels: ["off"] }),
-    [`${base}/character-profile`]: () => ({ campaignId, revision: 1, name: "", profile: {}, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "", rpgStats: [], defaultTriggers: [] }),
     [`${base}/illustration-config`]: () => fixture.illustrationConfig,
     [`${base}/illustration-segments`]: () => fixture.illustrationSegments,
     [`${base}/image-jobs`]: () => ({ jobs: [] }),

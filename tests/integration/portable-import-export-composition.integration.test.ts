@@ -301,7 +301,7 @@ integration("durable portable composition authority", () => {
       campaign: {
         sourceCampaignId, sourceWorldVersionId, title: `${label} campaign`, stateRevision: 1,
         selectedCharacterId: "hero", characterSnapshot: { id: "hero", name: "Hero" },
-        characterProfile: { name: "Hero" }, characterProfileRevision: 1
+        characterProfile: { name: "Hero", profile: {} }, characterProfileRevision: 1
       },
       settings: { storyLength: "standard", turnControlStyle },
       world: { canonicalHash: worldHash, sourceWorldId, sourceWorldVersionId },
@@ -314,7 +314,7 @@ integration("durable portable composition authority", () => {
       trackers: [], defaultTriggers: [], eventTriggers: [], pendingEventTriggers: [], rpgStats: [],
       archiveRecords: {
         formatVersion: 1,
-        characterProfileEdits: [{ id: crypto.randomUUID(), revision: 1, previous_profile: null, next_profile: { name: "Hero" }, edit_source: "imported", created_at: "2030-01-01T00:00:00.000Z" }],
+        characterProfileEdits: [{ id: crypto.randomUUID(), revision: 1, previous_profile: null, next_profile: { name: "Hero", profile: {} }, edit_source: "imported", created_at: "2030-01-01T00:00:00.000Z" }],
         stateEdits: [{ id: crypto.randomUUID(), effective_turn_number: 1, revision: 1, state_snapshot_private: { scratchpad: "restored", trackers: [] }, changed_fields: ["scratchpad"], created_at: "2030-01-02T00:00:00.000Z" }],
         worldMigrations: [{ from_world_version_id: crypto.randomUUID(), to_world_version_id: sourceWorldVersionId }],
         illustrationConfig: { enabled: false, source_policy: "off", matching_scope: "campaign", confidence_profile: "strict", repetition_window: 3, model: "", size: "1024x1024", aspect_ratio: "1:1", quality: "auto", output_format: "png", max_attempts: 3, segment_word_count: 500, images_per_segment: 1, segment_prompt_mode: "direct", refinement_prompt: "" },

@@ -13,6 +13,7 @@ import { castArchiveNeedsV7, type CastCommand } from "../../packages/contracts/s
 import { castDiscoveryOutputSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
 import { captureCastDiscoveryIdentities } from "../../packages/database/src/campaign-cast-discovery-publication.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import { removeCast, storeStartingProfile, storedStartingProfile } from "../helpers/starting-profile.js";
 
 // "Starting Character" is the protagonist-origin cast character.
 describe("Starting Character cast archive readers", () => {
@@ -32,8 +33,9 @@ describe("Starting Character cast archive readers", () => {
     campaignIds.push(campaignId);
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Starting Character fixture')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,'{}')", [versionId, worldId, ownerUserId]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Starting Character fixture',$4,$5)",
-      [campaignId, ownerUserId, versionId, texts.length, JSON.stringify({ name: "Mara", profile: { story: { role: "courier" } } })]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Starting Character fixture',$4)",
+      [campaignId, ownerUserId, versionId, texts.length]);
+    await storeStartingProfile(pool, campaignId, { name: "Mara", profile: { story: { role: "courier" } } });
     const turnIds: string[] = [];
     for (const [index, narration] of texts.entries()) {
       const id = randomUUID(); turnIds.push(id);
@@ -82,9 +84,12 @@ describe("Starting Character cast archive readers", () => {
 
   async function roundTrip(source: Fixture) {
     const destination = await fixture(false, source.texts);
+    await removeCast(pool, destination.scope.campaignId);
     const payload = await withTransaction(pool, client => exportCampaignCast(client, source.scope));
     await withTransaction(pool, client => importCampaignCast(client, destination.scope, payload,
       { turns: new Map(source.turnIds.map((id, index) => [id, destination.turnIds[index]!])), worlds: new Map() }));
+    // The profile is not part of the cast payload; an import stores it after the cast.
+    await storeStartingProfile(pool, destination.scope.campaignId, { name: "Mara", profile: { story: { role: "courier" } } });
     // The importer initializes the destination cast; read its Starting Character afterwards.
     destination.protagonistId = (await destination.repo.current(destination.scope)).characters.find(person => person.origin.kind === "protagonist")!.id;
     return { payload: payload!, destination };
@@ -168,7 +173,7 @@ describe("Starting Character cast archive readers", () => {
   it("detaches an Automatic match from the Starting Character", async () => {
     const f = await fixture();
     const { attachmentEventId } = await publishAutomaticMatch(f);
-    const campaignProfile = async () => (await pool.query("SELECT character_profile,character_profile_revision FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0];
+    const campaignProfile = async () => (await storedStartingProfile(pool, f.scope.campaignId));
     const profileBefore = await campaignProfile();
     const before = await f.repo.detail(f.scope, f.protagonistId);
     expect(before.observations.map(item => item.value)).toEqual(["a red coat"]);
@@ -230,7 +235,9 @@ describe("Starting Character cast archive readers", () => {
     ] });
     await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: "pin", commands: [{ kind: "pin", characterId: created.characterIds[0]!, value: true }] });
     await insertEvent(f, 3, [{ kind: "override", characterId: f.protagonistId, field: "state.location", value: "dock" }]);
-    const stored = (await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence", [f.scope.campaignId])).rows.map(row => row.payload);
+    // The Starting Character's profile is exported with the campaign, not with the cast.
+    const stored = (await pool.query("SELECT payload FROM campaign_cast_events WHERE campaign_id=$1 ORDER BY sequence", [f.scope.campaignId])).rows.map(row => row.payload)
+      .filter(commands => commands[0].command.kind !== "set_starting_profile");
     const first = await withTransaction(pool, client => exportCampaignCast(client, f.scope));
     const second = await withTransaction(pool, client => exportCampaignCast(client, f.scope));
     // A Starting Character situation override already required v6 before these readers; nothing here needs v7.

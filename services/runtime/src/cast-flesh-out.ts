@@ -105,7 +105,7 @@ export function createCastFleshOut(repository: CampaignCastWritePort, providers?
   async function propose(scope: CastScope, id: string, expected: Parameters<NonNullable<CampaignCastWritePort["draftPreviewContext"]>>[2], direction: string | undefined, storyOnly: boolean) {
     if (!repository.draftPreviewContext) throw new CampaignCastError("cast_discovery_unavailable");
     const context = await repository.draftPreviewContext(scope, id, expected);
-    if (storyOnly && context.starting) throw new CampaignCastError("cast_protagonist_read_only");
+    if (storyOnly && context.starting) throw new CampaignCastError("cast_starting_character_fixed");
     const none = { context, proposals: [], omitted: [] };
     if (storyOnly && !context.evidence.length || !fleshOutEligiblePaths(context.character, context.starting?.profile ?? null, context.observedPaths).length) return none;
     if (!providers) throw new CampaignCastError("cast_discovery_unavailable");

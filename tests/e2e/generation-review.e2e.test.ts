@@ -142,7 +142,6 @@ async function installReviewApi(page: Page, canKeep = true, decisionFails = fals
     stateSnapshot: {},
     reportedCost: null
   };
-  const characterProfile = { campaignId: fixture.campaignId, characterId: "mira-vale", revision: 4, name: "Mira Vale", profile: { story: { role: "Harbor scout", keyRelationships: "Trusts the lighthouse keeper." } }, storedProfile: null, inheritedFromSnapshot: true, legacyCharacterText: "", rpgStats: [], defaultTriggers: [] };
   // Keep the browser double aligned with the public decoder. A malformed
   // response only tests the unavailable fallback, never the review controls.
   campaignSyncStatusSchema.parse({ ...fixture.syncStatus, pendingGeneration: null, generationRecovery: recovery });
@@ -172,7 +171,6 @@ async function installReviewApi(page: Page, canKeep = true, decisionFails = fals
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/state`) return respond(fixture.runtimeState);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/state/inspection`) return respond(fixture.runtimeState);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/story-memory`) return respond({ level: "off", reviewMode: "off", availableLevels: ["off"] });
-    if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/character-profile`) return respond(characterProfile);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/illustration-config`) return respond(fixture.illustrationConfig);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/illustration-segments`) return respond(fixture.illustrationSegments);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/image-jobs`) return respond({ jobs: [] });

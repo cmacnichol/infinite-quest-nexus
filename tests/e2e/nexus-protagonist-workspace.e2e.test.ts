@@ -22,7 +22,7 @@ for (const width of [1440, 390]) test(`Starting Character page keeps section edi
   await expect(dialog).toContainText("Character editing for other Cast members is turned off for this installation.");
   await expect(dialog).not.toContainText(/main character/iu);
   const section = (name: string) => dialog.locator(`.character-page-section[data-section="${name}"]`);
-  const puts = () => api.writes.filter(write => write.method === "PUT" && write.path.endsWith("/character-profile"));
+  const puts = () => api.writes.filter(write => write.method === "PUT" && write.path.endsWith("/starting-profile"));
 
   const appearance = section("Appearance");
   await appearance.getByRole("button", { name: "Edit", exact: true }).click();

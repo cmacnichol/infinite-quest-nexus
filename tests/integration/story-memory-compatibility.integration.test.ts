@@ -23,6 +23,7 @@ import { apiProviderGraph } from "../helpers/provider-application-fixtures.js";
 import { importLegacyStory } from "../helpers/memory-aware-services.js";
 import { runGenerationJob } from "../helpers/generation-worker-harness.js";
 import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe.sequential : describe.skip;
@@ -115,11 +116,7 @@ integration("story-memory archive compatibility", () => {
     const correctedNarration = "CORRECTED_NARRATION_SENTINEL: the harbor gate was reopened by the tidekeeper.";
     const canonicalFact = "CANONICAL_FACT_SENTINEL: only the tidekeeper may reopen the harbor gate.";
     const profileMarker = "CAMPAIGN_PROFILE_SENTINEL: remembers every tide oath.";
-    await pool.query(
-      `UPDATE campaigns SET character_profile=$2::jsonb,character_profile_revision=1
-        WHERE id=$1`,
-      [source.id, JSON.stringify({ name: "Campaign Keeper", profile: { story: { otherGuidance: profileMarker } } })]
-    );
+    await storeStartingProfile(pool, source.id, { name: "Campaign Keeper", profile: { story: { otherGuidance: profileMarker } } });
     const latest = await pool.query<{ id: string; turn_number: number; narration: string }>(
       "SELECT id,turn_number,narration FROM turns WHERE campaign_id=$1 ORDER BY turn_number DESC LIMIT 1", [source.id]
     );
@@ -214,7 +211,8 @@ integration("story-memory archive compatibility", () => {
       expect(JSON.stringify(snapshots.rows)).not.toContain(unmappedSourceFactId);
     }
     const restored = await pool.query<{ id: string; world_version_id: string; selected_character_id: string | null; character_profile: unknown }>(
-      "SELECT id,world_version_id,selected_character_id,character_profile FROM campaigns WHERE owner_user_id=$1", [ownerUserId]
+      `SELECT c.id,c.world_version_id,c.selected_character_id,starting.character_profile
+         FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id WHERE c.owner_user_id=$1`, [ownerUserId]
     );
     expect(restored.rows).toHaveLength(1);
     // System Archive is a whole-installation restore and retains authoritative

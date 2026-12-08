@@ -943,8 +943,8 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
 }
 
 /**
- * Appends the Starting Character's profile to the cast journal. Only `starting-profile-repository` calls it: the copy on the
- * campaign row and the edit record belong to the same write.
+ * Appends the Starting Character's profile to the cast journal. Only `starting-profile-repository` calls it: the edit
+ * record belongs to the same write.
  */
 export async function appendStartingProfileWithClient(client: DatabaseClient, rawScope: CastScope,
   input: Omit<Extract<CastCommand, { kind: "set_starting_profile" }>, "kind" | "characterId">,
@@ -1125,9 +1125,8 @@ export async function applyAuthoredProfileEditWithClient(client: DatabaseClient,
     AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
   const person = (await snapshot(client, scope, campaign, state, request.expectedBoundary)).characters.find((item) => item.id === id);
   if (!person) throw new CampaignCastError("cast_not_found");
-  // Ignore and identity reassignment are never available to the Starting Character; other fields belong to the profile editor.
-  if (person.origin.kind === "protagonist") throw new CampaignCastError(request.ignored !== undefined || request.name !== undefined
-    || request.aliases !== undefined || request.resetIdentity !== undefined ? "cast_starting_character_fixed" : "cast_protagonist_read_only");
+  // Its profile has its own save, `editStartingProfile`.
+  if (person.origin.kind === "protagonist") throw new CampaignCastError("cast_starting_character_fixed");
   await verifyDraftFences(client, scope, campaign, state, request.expectedBoundary, person, request.draftEvidenceFences, { ...request.set, ...request.setOverrides });
   if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
   if (!person.originProfile || !person.campaignProfile) throw new CampaignCastError("cast_not_seeded");
@@ -1217,7 +1216,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         if (edit.pointOfViewEligible === false || edit.ignored !== undefined || edit.name !== undefined || edit.aliases !== undefined) throw new CampaignCastError("cast_starting_character_fixed");
         const situation: readonly string[] = CAST_POV_SITUATION_FIELDS, touched = [...Object.keys(edit.setOverrides ?? {}), ...(edit.clearOverrides ?? [])];
         if (edit.pointOfViewEligible && edit.pinned === undefined && !touched.length) return { character: person, revision: current.revision, boundary: current.boundary };
-        if (edit.pinned !== undefined || !touched.length || touched.some(field => !situation.includes(field))) throw new CampaignCastError("cast_protagonist_read_only");
+        if (edit.pinned !== undefined || !touched.length || touched.some(field => !situation.includes(field))) throw new CampaignCastError("cast_starting_character_fixed");
         // Its goals reach the story only through the Point-of-View block, which sends at most 600 characters.
         if ((edit.setOverrides?.["story.goals"]?.length ?? 0) > POINT_OF_VIEW_SITUATION_VALUE_MAX_LENGTH)
           throw new CampaignCastError("cast_invalid_request", [{ path: "story.goals", code: "too_big" }]);
@@ -1496,7 +1495,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       const source = detail.observations.find(item => item.id === observationId);
       // The Starting Character accepts retract and restore only on its situation fields; every other field stays with the profile authority.
       // An unknown or detached observation falls through to cast_invalid_request below, as for every other origin.
-      if (person.origin.kind === "protagonist" && source && !(CAST_POV_SITUATION_FIELDS as readonly string[]).includes(source.field)) throw new CampaignCastError("cast_protagonist_read_only");
+      if (person.origin.kind === "protagonist" && source && !(CAST_POV_SITUATION_FIELDS as readonly string[]).includes(source.field)) throw new CampaignCastError("cast_starting_character_fixed");
       if (person.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
       if (!source || source.mode !== "fact" || source.evidence.kind !== "turn") throw new CampaignCastError("cast_invalid_request");
       if (isSeededFixedCandidateHidden(person.campaignProfile && characterProfileSchema.parse(person.campaignProfile), source.field) || person.originProfile && !["story.goals", "state.location", "state.condition", "state.clothing", "appearance.description"].includes(source.field)) throw new CampaignCastError("cast_fixed_field_override");
@@ -1830,7 +1829,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       const request = editStartingProfileSchema.parse(rawRequest), next = { name: request.name, profile: request.profile };
       return withTransaction(pool, async (client) => {
         const campaign = await lockCampaign(client, scope);
-        if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled");
+        // The profile stays editable when cast editing is off, its State Edits do not.
+        if (!options.editingEnabled && (request.situation?.length || request.draftEvidenceFences?.length)) throw new CampaignCastError("cast_editing_disabled");
         const state = await initialize(client, scope, campaign);
         const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
         const projected = await snapshotProjection(client, scope, campaign, state, boundary);
@@ -2154,7 +2154,6 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           ? startingProfileViewSchema.safeParse(startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot)).data : undefined;
         const unresolvedCandidateIds = (await readCastReviewItems(client, scope, value)).filter(item => item.characterId === id).map(item => item.id);
         return { character, revision: value.revision, boundary, draftFromStoryEligible, observations, observationDecisionStatus, retractedObservationHistory, overrides: activeOverrides, autoMatches, identityEvents, authoredHistory, unresolvedCandidateIds,
-          editorDestination: character.origin.kind === "protagonist" ? `/api/v1/campaigns/${scope.campaignId}/character-profile` : null,
           ...(startingProfile ? { startingProfile } : {}) };
       });
     },

@@ -42,6 +42,7 @@ import { deriveTextExecutionPlan, textExecutionPlanHash, textExecutionRouteBasis
 import { sha256Hex } from "../../packages/contracts/src/hash.js";
 import { createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
 import { prepareCampaignIllustrationTextExecution } from "../../services/runtime/src/illustration-segment-job-adapter.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -1220,7 +1221,6 @@ integration("independent illustration pipeline", () => {
 
   it("creates historical segment jobs without changing accepted turn or Chronicle state", async () => {
     const imported = await campaign();
-    const ownerUserId = await initialOwnerId(pool);
     const eligibleHistoricalNarration = [
       "Mira raises the lantern as the violet sky settles over the ancient causeway.",
       "Synthetic Location Image glows ahead with glassy towers, moss-covered statues, quiet archways, silver leaves, and patient shadows.",
@@ -1244,12 +1244,7 @@ integration("independent illustration pipeline", () => {
         unclassifiedNotes: ""
       }
     };
-    await pool.query(
-      `UPDATE campaigns
-          SET character_profile = $3, character_profile_revision = 3, updated_at = now()
-        WHERE id = $1 AND owner_user_id = $2`,
-      [imported.campaignId, ownerUserId, JSON.stringify(profile)]
-    );
+    await storeStartingProfile(pool, imported.campaignId, profile, 3);
     await setIllustrationConfig(pool, imported.campaignId, illustrationConfigSchema.parse({
       enabled: true,
       providerProfileId: imageProviderId,
@@ -1312,12 +1307,7 @@ integration("independent illustration pipeline", () => {
         appearance: { ...profile.profile.appearance, clothing: "dark green travel coat" }
       }
     };
-    await pool.query(
-      `UPDATE campaigns
-          SET character_profile = $3, character_profile_revision = 4, updated_at = now()
-        WHERE id = $1 AND owner_user_id = $2`,
-      [imported.campaignId, ownerUserId, JSON.stringify(revisedProfile)]
-    );
+    await storeStartingProfile(pool, imported.campaignId, revisedProfile, 4);
     const rebuilt = await generateTurnIllustrationSegments(
       pool,
       turnId,
@@ -1370,20 +1360,15 @@ integration("independent illustration pipeline", () => {
     const privateScratchpad = `PRIVATE_ILLUSTRATION_SCRATCHPAD_${crypto.randomUUID()}`;
     const privateTrackers = `PRIVATE_ILLUSTRATION_TRACKERS_${crypto.randomUUID()}`;
     const privateMechanics = `PRIVATE_ILLUSTRATION_MECHANICS_${crypto.randomUUID()}`;
-    await pool.query(
-      `UPDATE campaigns
-          SET character_profile = $3, character_profile_revision = 2, updated_at = now()
-        WHERE id = $1 AND owner_user_id = $2`,
-      [imported.campaignId, ownerUserId, JSON.stringify({
-        name: "Mira",
-        profile: {
-          identity: { aliases: ["The Lantern Bearer"], pronouns: "she/her" },
-          story: { role: "Guide" },
-          appearance: { eyes: "gray", clothing: "weathered purple coat" },
-          unclassifiedNotes: ""
-        }
-      })]
-    );
+    await storeStartingProfile(pool, imported.campaignId, {
+      name: "Mira",
+      profile: {
+        identity: { aliases: ["The Lantern Bearer"], pronouns: "she/her" },
+        story: { role: "Guide" },
+        appearance: { eyes: "gray", clothing: "weathered purple coat" },
+        unclassifiedNotes: ""
+      }
+    }, 2);
     await pool.query(
       `UPDATE campaign_state
           SET scratchpad_private = $3,
@@ -2024,7 +2009,6 @@ integration("independent illustration pipeline", () => {
       sourcePolicy: "library_only", providerProfileId: imageProviderId, model: "synthetic-image-model",
       segmentPromptMode: "ai_refined", segmentWordCount: 100, imagesPerSegment: 1
     }));
-    const ownerUserId = await initialOwnerId(pool);
     const turn = await pool.query<{ id: string }>(
       "SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number DESC LIMIT 1", [imported.campaignId]
     );

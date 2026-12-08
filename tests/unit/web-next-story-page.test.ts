@@ -2104,7 +2104,8 @@ describe("Story Characters", () => {
   function castApi() {
     return {
       list: vi.fn(async () => ({ revision: 1, boundary: castBoundary, capabilities: { castEditing: true }, characters: people, nextCursor: null })),
-      detail: vi.fn(async (_campaign: string, id: string) => ({ revision: 1, boundary: castBoundary, capabilities: { castEditing: true }, character: people.find(item => item.id === id)!, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null })),
+      detail: vi.fn(async (_campaign: string, id: string) => ({ revision: 1, boundary: castBoundary, capabilities: { castEditing: true }, character: people.find(item => item.id === id)!, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [],
+        ...(id === IVEN ? { startingProfile: { name: "Iven Ash", profile: characterProfileSchema.parse({}), revision: 1, inheritedFromSnapshot: false, legacyCharacterText: "" } } : {}) })),
       candidates: async () => ({ revision: 1, boundary: castBoundary, capabilities: { castEditing: true }, candidates: [], nextCursor: null }),
       discoveryStatus: async () => null,
       editStartingProfile: vi.fn(async (_campaign: string, id: string, body: { name: string; profile: unknown }) => ({ revision: 2, boundary: castBoundary,
@@ -2149,20 +2150,12 @@ describe("Story Characters", () => {
       Object.defineProperty(page.window, "history", { configurable: true, value: { replaceState } });
     }
     const loaded = sync({ campaign: { ...sync().campaign, activeTurnNumber: 7 }, activeTurnNumber: 7, turns: turnWindow([7]) });
-    const story = composition({ syncStatus: options.syncStatus ?? vi.fn().mockResolvedValue(loaded) });
-    let revision = 1;
-    const profileView = () => ({ campaignId, name: "Iven Ash", profile: characterProfileSchema.parse({}), revision, characterId: null, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "", rpgStats: [], defaultTriggers: [] });
-    const profiles = {
-      getCharacterProfile: vi.fn(async () => profileView()),
-      updateCharacterProfile: vi.fn(async (_campaign: string, update: { name: string; profile: unknown }) => { revision += 1; return { ...profileView(), name: update.name, profile: update.profile }; }),
-      organizeCharacter: vi.fn()
-    };
-    Object.assign((story.api as unknown as { campaigns: object }).campaigns, profiles);
+    const story = composition({ syncStatus: options.syncStatus ?? vi.fn().mockResolvedValue(loaded), state: vi.fn(async () => ({ rpgStats: [] })) as never });
     const cast = castApi();
     const dialog = () => page.document.querySelector<HTMLDialogElement>("#campaignCastDialog");
     const pageTitle = () => dialog()?.querySelector(".character-page h1")?.textContent;
     const button = (text: string) => [...(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(item => item.textContent === text);
-    return { page, story, cast, profiles, loaded, dialog, pageTitle, button, replaceState };
+    return { page, story, cast, loaded, dialog, pageTitle, button, replaceState };
   }
 
   it("the story header has a visible Characters button that opens the workspace", async () => {
@@ -2303,9 +2296,9 @@ describe("Story Characters", () => {
     ["#characters", "Retry loading", ({ cast }) => { cast.list.mockRejectedValueOnce(offline); }],
     ["#characters", "Characters", ({ cast }) => { cast.list.mockRejectedValueOnce(offline); }],
     // With Cast editing off, the Starting Character's page has its own Retry loading.
-    ["#characters/starting", "Retry loading", ({ cast, profiles }) => {
+    ["#characters/starting", "Retry loading", ({ cast }) => {
       cast.list.mockResolvedValue({ revision: 1, boundary: castBoundary, capabilities: { castEditing: false }, characters: people, nextCursor: null });
-      profiles.getCharacterProfile.mockRejectedValueOnce(offline);
+      cast.detail.mockRejectedValueOnce(offline);
     }],
     ["#characters/starting", "Back to characters", ({ cast }) => { cast.detail.mockRejectedValueOnce(offline); }],
     ["#characters/starting", "Characters", ({ cast }) => { cast.detail.mockRejectedValueOnce(offline); }]
@@ -2324,7 +2317,7 @@ describe("Story Characters", () => {
   });
 
   it.each(["#characters", "#characters/starting"])("%s stays while every attempt fails, and a tools reload opens the panel again", async (hash) => {
-    const link = await failedLink(hash, ({ cast, profiles }) => { cast.list.mockRejectedValue(offline); profiles.getCharacterProfile.mockRejectedValue(offline); });
+    const link = await failedLink(hash, ({ cast }) => { cast.list.mockRejectedValue(offline); });
     link.button(hash === "#characters" ? "Retry loading" : "Back to characters")!.click();
     await link.idle();
     link.close(); link.openWithButton();

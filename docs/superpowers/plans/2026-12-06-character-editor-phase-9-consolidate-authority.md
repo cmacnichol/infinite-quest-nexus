@@ -358,9 +358,21 @@ startingProfile: { revision, name, profile, inheritedFromSnapshot: boolean, lega
 - Remove `GET` and `PUT /character-profile`, the client fallback and `editorDestination`. With cast editing off, the new route must then accept profile-only saves.
 - `cast_protagonist_read_only` was kept for one release after Phase 3. Remove it here if it is still emitted.
 
-- [ ] **Step 1: Write the failing tests:** `moves the rest and drops the columns`; `refuses with an unfinished generation and changes nothing`; `refuses a malformed profile and names the campaign`; `the removed route returns 404`; `profile saves work with cast editing off`; the portability file from Task 5a again, against the new schema.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Full gate, as in Task 8.**
-- [ ] **Step 5: Runbook:** this boundary needs a restored backup to go back. **Commit.** `refactor(cast): remove the old Starting Character profile storage`. Review, then ask the user before pushing.
+- [x] **Step 1: Write the failing tests:** `moves the rest and drops the columns`; `refuses with an unfinished generation and changes nothing`; `refuses a malformed profile and names the campaign`; `the removed route returns 404`; `profile saves work with cast editing off`; the portability file from Task 5a again, against the new schema.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Full gate, as in Task 8.**
+- [x] **Step 5: Runbook:** this boundary needs a restored backup to go back. **Commit.** `refactor(cast): remove the old Starting Character profile storage`. Review, then ask the user before pushing.
+
+#### As built (9c)
+
+- **Built before its condition is met.** The user asked on 2026-12-08 for one pull request for every remaining phase. The code is on `feat/starting-profile-cleanup`, after 10d, as a draft. The condition above now applies to the merge: 9b has run for one release in every environment the user keeps, and the user confirms.
+- The migration is `0155_drop_campaign_character_profile_columns`. It also gives cast rows to a campaign without them, because `0146` moved only campaigns that had them. Its readable-profile check is the one in `0146`.
+- A profile in the journal has revision 1 or higher. An old Campaign Archive can hold a profile at revision 0, and an import stores it at 1. System Archives already refused revision 0.
+- Every import, branch and transfer stores the profile with `adoptStartingProfile`, once the cast exists.
+- The page reads the profile from the cast detail and the stats from `GET .../state`. With cast editing off, it finds the character with the list filter `main`.
+- With cast editing off, the route saves the profile only. With `situation` or `draftEvidenceFences` it returns 503 `cast_editing_disabled`.
+- `POST .../character-profile/organize` stays. It proposes values and saves nothing.
+- `cast_protagonist_read_only` was still returned. All its uses are now `cast_starting_character_fixed`, without an `editorDestination`.
+- The tests store and read the profile with `tests/helpers/starting-profile.ts`. The browser fixtures use `tests/e2e/helpers/starting-character-cast.ts`.
 
 ## Carry forward
 

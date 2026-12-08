@@ -41,6 +41,7 @@ import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
 import { adoptStartingProfile } from "./starting-profile-repository.js";
+import { campaignCharacterProfileSchema } from "../../contracts/src/world-library.js";
 import { importCastPhotos } from "./campaign-cast-photo-repository.js";
 import { CAMPAIGN_CHARACTER_SETTING_KEYS, parsePortableCampaignCharacterSettings } from "../../contracts/src/campaign-character-settings.js";
 import {
@@ -1330,14 +1331,16 @@ async function commitRichPortableCampaign(
   try { characterSettings = parsePortableCampaignCharacterSettings(sourceSettings); } catch { throw new Error("portable_import_payload_invalid"); }
   // The character settings live in columns, not in the free-form legacy settings.
   for (const key of CAMPAIGN_CHARACTER_SETTING_KEYS) delete settings[key];
+  const startingProfile = campaignCharacterProfileSchema.nullable().safeParse(sourceCampaign.characterProfile ?? null);
+  if (!startingProfile.success) throw new Error("portable_import_payload_invalid");
   const activeTurnNumber = Math.max(0, ...turns.map((turn) => Number(unknownRecord(turn).turnNumber ?? 0)));
   const campaignId = input.targetPlan?.campaignId ?? randomUUID();
   await database.query(
     `INSERT INTO campaigns (
        id,owner_user_id,world_version_id,title,active_turn_number,legacy_settings,story_length_profile,story_context_budget_tokens,
-       turn_control_style,selected_character_id,character_snapshot,character_profile,character_profile_revision,first_appearance_eligible,selected_character_world_id,
+       turn_control_style,selected_character_id,character_snapshot,first_appearance_eligible,selected_character_world_id,
        character_tracking,auto_flesh_out_new_characters,auto_photo_new_characters,character_matching,non_character_rules
-     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17,$18,$19,$20::jsonb)`,
+     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15,$16,$17,$18::jsonb)`,
     [campaignId, input.owner.ownerUserId, input.destination.worldVersionId,
       typeof sourceCampaign.title === "string" && sourceCampaign.title.trim() ? sourceCampaign.title : "Imported campaign",
       activeTurnNumber, JSON.stringify(settings),
@@ -1347,8 +1350,7 @@ async function commitRichPortableCampaign(
         ? settings.turnControlStyle : "flexible_action",
       typeof sourceCampaign.selectedCharacterId === "string" ? sourceCampaign.selectedCharacterId : null,
       sourceCampaign.characterSnapshot == null ? null : JSON.stringify(sourceCampaign.characterSnapshot),
-      sourceCampaign.characterProfile == null ? null : JSON.stringify(sourceCampaign.characterProfile),
-      Number(sourceCampaign.characterProfileRevision ?? 0), sourceCampaign.firstAppearanceEligible === true,
+      sourceCampaign.firstAppearanceEligible === true,
       sourceCampaign.selectedCharacterWorldId && sourceCampaign.selectedCharacterWorldId === worldPayload.sourceWorldId
         ? input.destination.worldId : sourceCampaign.selectedCharacterWorldId ?? null,
       characterSettings.characterTracking, characterSettings.autoFleshOutNewCharacters, characterSettings.autoPhotoNewCharacters,
@@ -1593,7 +1595,7 @@ async function commitRichPortableCampaign(
     { turns: maps.turn, worlds: new Map([[String(worldPayload.sourceWorldVersionId), input.destination.worldVersionId]]), assets: restoredAssets.assetIds });
   await importCastPhotos(database, { ownerUserId: input.owner.ownerUserId, campaignId }, archiveRecords.castPhotos,
     { characters: castCharacterIds, assets: restoredAssets.assetIds });
-  await adoptStartingProfile(database, { ownerUserId: input.owner.ownerUserId, campaignId });
+  await adoptStartingProfile(database, { ownerUserId: input.owner.ownerUserId, campaignId }, startingProfile.data, Number(sourceCampaign.characterProfileRevision ?? 0));
   for (const turnValue of turns) {
     const turn = unknownRecord(turnValue);
     if (turn.povCharacterId === undefined || turn.povCharacterId === null) continue;
@@ -1737,14 +1739,11 @@ async function commitPortableCampaign(
     : null;
   // Ruling R7: archived character snapshots never carry a world photo reference in R0.
   const characterSnapshot = selectedCharacterId ? unknownRecord(withoutPhotoAssetId(campaignSeed.characterSnapshot)) : null;
-  const characterProfile = campaignSeed.characterProfile && typeof campaignSeed.characterProfile === "object"
-    && !Array.isArray(campaignSeed.characterProfile)
-    ? campaignSeed.characterProfile
-    : null;
-  const characterProfileRevision = characterProfile && Number.isInteger(campaignSeed.characterProfileRevision)
-    && Number(campaignSeed.characterProfileRevision) >= 0
-    ? Number(campaignSeed.characterProfileRevision)
-    : characterProfile ? 1 : 0;
+  const parsedProfile = campaignCharacterProfileSchema.nullable().safeParse(campaignSeed.characterProfile ?? null);
+  if (!parsedProfile.success) throw new Error("portable_import_payload_invalid");
+  const characterProfile = parsedProfile.data;
+  const characterProfileRevision = Number.isInteger(campaignSeed.characterProfileRevision)
+    ? Math.max(1, Number(campaignSeed.characterProfileRevision)) : 1;
   const storyLengthProfile = ["brief", "standard", "long", "extended"].includes(String(campaignSeed.storyLengthProfile))
     ? String(campaignSeed.storyLengthProfile)
     : "standard";
@@ -1758,17 +1757,14 @@ async function commitPortableCampaign(
   await database.query(
     `INSERT INTO campaigns (
        id,owner_user_id,world_version_id,title,active_turn_number,legacy_settings,
-       story_length_profile,story_context_budget_tokens,turn_control_style,selected_character_id,character_snapshot,
-       character_profile,character_profile_revision
-     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13)`,
+       story_length_profile,story_context_budget_tokens,turn_control_style,selected_character_id,character_snapshot
+     ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11::jsonb)`,
     [campaignId, input.owner.ownerUserId, input.destination.worldVersionId, title, story.turns.length,
       JSON.stringify(legacySettings), storyLengthProfile,
       storyContextBudgetTokensFromUnknown(legacySettings.storyContextBudgetTokens), turnControlStyle, selectedCharacterId,
-      characterSnapshot ? JSON.stringify(characterSnapshot) : null,
-      characterProfile ? JSON.stringify(characterProfile) : null,
-      characterProfileRevision]
+      characterSnapshot ? JSON.stringify(characterSnapshot) : null]
   );
-  if (characterProfile && characterProfileRevision > 0) {
+  if (characterProfile) {
     await database.query(
       `INSERT INTO campaign_character_profile_edits (
          owner_user_id,campaign_id,revision,previous_profile,next_profile,edit_source
@@ -1978,7 +1974,7 @@ async function commitPortableCampaign(
       : []
   )));
   // After its turns, so that the cast starts at the campaign's own turn.
-  await adoptStartingProfile(database, { ownerUserId: input.owner.ownerUserId, campaignId });
+  await adoptStartingProfile(database, { ownerUserId: input.owner.ownerUserId, campaignId }, characterProfile, characterProfileRevision);
   if (worldCoverAssetIds.size > 1) throw new Error("portable_import_reference_invalid");
   const worldCoverAssetId = [...worldCoverAssetIds][0];
   if (worldCoverAssetId) {

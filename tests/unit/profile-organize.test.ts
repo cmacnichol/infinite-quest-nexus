@@ -154,18 +154,20 @@ describe("Organize on the page", () => {
   const person = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, name, aliases: [], origin: { kind: "manual" }, profile: {}, pinned: false, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 2, lastMentionedTurn: null, ...extra });
   const starting = () => person(IVEN, "Iven Ash", { origin: { kind: "protagonist", selectedCharacterId: null } });
   const people = [starting(), person(MARA, "Mara Vell")];
-  const castApi = () => ({ list: vi.fn(async () => ({ revision: 1, boundary, capabilities: { castEditing: true }, characters: people, nextCursor: null })),
-    detail: vi.fn(async (_c: string, id: string) => ({ revision: 1, boundary, capabilities: { castEditing: true }, character: people.find(item => item.id === id)!, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [], editorDestination: null })),
+  const castApi = (read: () => unknown, editStartingProfile: unknown = vi.fn()) => ({ editStartingProfile, list: vi.fn(async () => ({ revision: 1, boundary, capabilities: { castEditing: true }, characters: people, nextCursor: null })),
+    detail: vi.fn(async (_c: string, id: string) => ({ revision: 1, boundary, capabilities: { castEditing: true }, character: people.find(item => item.id === id)!, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [],
+      ...(id === IVEN ? { startingProfile: read() } : {}) })),
     candidates: async () => ({ revision: 1, boundary, capabilities: { castEditing: true }, candidates: [], nextCursor: null }),
     discoveryStatus: async () => null, workspaceStatus: async () => { throw new Error("unavailable"); } });
-  function setup(options: Record<string, unknown> = {}) {
+  const shown = (profile: unknown, revision: number) => ({ name: "Iven Ash", profile, revision, inheritedFromSnapshot: false, legacyCharacterText: "" });
+  function setup({ startingProfile = shown(current, 3), editStartingProfile, ...options }: Record<string, unknown> = {}) {
     const { document, window } = parseHTML("<html><body></body></html>");
     vi.stubGlobal("document", document); vi.stubGlobal("window", window); vi.stubGlobal("HTMLElement", window.HTMLElement);
     const proto = Object.getPrototypeOf(document.createElement("dialog")) as { showModal?: () => void; close?: () => void };
     proto.showModal ??= function (this: HTMLElement) { this.setAttribute("open", ""); };
     proto.close ??= function (this: HTMLElement) { this.removeAttribute("open"); };
-    const panel = createLegacyCastPanel({ api: castApi() as never, campaignId: () => "campaign", generationActive: () => false, playMode: () => "game", castEditing: () => true,
-      loadProfile: async () => ({ profile: { name: "Iven Ash", profile: current }, revision: 3, stats: [] }), navigateToTurn: async () => {}, saveProfile: async () => ({}), ...options } as never);
+    const panel = createLegacyCastPanel({ api: castApi(() => startingProfile, editStartingProfile) as never, campaignId: () => "campaign", generationActive: () => false, playMode: () => "game", castEditing: () => true,
+      loadState: async () => ({ rpgStats: [] }), navigateToTurn: async () => {}, ...options } as never);
     const dialog = document.querySelector<HTMLDialogElement>("#campaignCastDialog")!;
     Object.defineProperty(dialog, "open", { get: () => dialog.hasAttribute("open") });
     dialog.showModal = () => dialog.setAttribute("open", ""); dialog.close = () => dialog.removeAttribute("open");
@@ -200,8 +202,8 @@ describe("Organize on the page", () => {
 
   it("a save refused for an active generation keeps the proposal and shows the lock reason; a plain 409 says the character changed", async () => {
     for (const [domainCode, expected] of [["generation_in_progress", LOCK], ["character_profile_revision_conflict", "This character changed."]] as const) {
-      const saveProfile = vi.fn(async () => { throw Object.assign(new Error("refused"), { statusCode: 409, domainCode }); });
-      const { panel, dialog, find } = setup({ organizeCharacter: vi.fn(async () => organized()), saveProfile, castEditing: () => false });
+      const editStartingProfile = vi.fn(async () => { throw Object.assign(new Error("refused"), { statusCode: 409, domainCode }); });
+      const { panel, dialog, find } = setup({ organizeCharacter: vi.fn(async () => organized()), editStartingProfile, castEditing: () => false });
       await panel.open();
       await vi.waitFor(() => expect(find("Organize with AI")).toBeDefined());
       find("Organize with AI")!.click();
@@ -215,7 +217,7 @@ describe("Organize on the page", () => {
 
   it("does not call the organizer for an empty profile", async () => {
     const organizeCharacter = vi.fn();
-    const { panel, dialog, find } = setup({ organizeCharacter, castEditing: () => false, loadProfile: async () => ({ profile: { name: "Iven Ash", profile: characterProfileSchema.parse({}) }, revision: 1, stats: [] }) });
+    const { panel, dialog, find } = setup({ organizeCharacter, castEditing: () => false, startingProfile: shown(characterProfileSchema.parse({}), 1) });
     await panel.open();
     await vi.waitFor(() => expect(find("Organize with AI")).toBeDefined());
     find("Organize with AI")!.click();
@@ -226,16 +228,16 @@ describe("Organize on the page", () => {
 
   it("applies the organized profile with the current revision, also when cast editing is off", async () => {
     const organizeCharacter = vi.fn(async () => ({ candidate: proposal().candidate, evidence: [], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "organizer-1" }));
-    const saveProfile = vi.fn(async (_campaign: string, body: { name: string; profile: unknown }) => ({ campaignId: "campaign", name: body.name, profile: body.profile, revision: 4 }));
-    const { panel, dialog, find } = setup({ organizeCharacter, saveProfile, castEditing: () => false });
+    const editStartingProfile = vi.fn(async (_campaign: string, _id: string, body: { name: string; profile: unknown }) => ({ revision: 2, boundary, character: starting(), startingProfile: { ...shown(body.profile, 4), name: body.name } }));
+    const { panel, dialog, find } = setup({ organizeCharacter, editStartingProfile, castEditing: () => false });
     await panel.open();
     await vi.waitFor(() => expect(find("Organize with AI")).toBeDefined());
     find("Organize with AI")!.click();
     await vi.waitFor(() => expect(find("Apply selected")).toBeDefined());
     expect(organizeCharacter).toHaveBeenCalledWith("campaign", expect.objectContaining({ expectedRevision: 3, character: expect.objectContaining({ name: "Iven Ash" }) }));
     find("Apply selected")!.click();
-    await vi.waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
-    expect(saveProfile.mock.calls[0]![1]).toMatchObject({ name: "Iven Ash", expectedRevision: 3, editSource: "ai_organized", organizerProtocolVersion: "organizer-1", profile: { story: { goals: "Find the lost ferry" } } });
+    await vi.waitFor(() => expect(editStartingProfile).toHaveBeenCalledTimes(1));
+    expect(editStartingProfile.mock.calls[0]![2]).toMatchObject({ name: "Iven Ash", expectedProfileRevision: 3, editSource: "ai_organized", organizerProtocolVersion: "organizer-1", profile: { story: { goals: "Find the lost ferry" } } });
     panel.requestClose();
     void dialog;
   });

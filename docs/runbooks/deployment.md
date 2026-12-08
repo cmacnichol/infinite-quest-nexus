@@ -467,7 +467,7 @@ Phase 3 Part 3b ships the first writers of retract, restore and detach on the St
 
 - **Before deploying this release,** replace every API, worker and import node with a binary that has Part 3a and verify no older image remains. Rolling deploys are not supported.
 - **After the first such write, roll back only by redeploying a binary that has Part 3a, never an older one.** A binary older than Part 3a still reads and projects the stored journal shapes, so no read error warns the operator first, but it cannot export them: the campaign's Campaign Archive export fails, and so does its owner's whole System Archive export. A binary with Part 3a but without Part 3b reads and exports these shapes and refuses the new writes with `cast_protagonist_read_only`. To go further back, restore a recovery set taken before the first write and account for later writes. Do not delete data to force a downgrade.
-- **`cast_protagonist_read_only` retires one release after Part 3b ships.** Its remaining uses then become `cast_starting_character_fixed` or a field-level code. No client reads either code today.
+- **`cast_protagonist_read_only` is retired in Phase 9c.** From then on its uses return `cast_starting_character_fixed`. No client reads either code.
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-writers).
 
@@ -617,6 +617,22 @@ Migration `0153_image_job_publication_deletion` fixes deletions that failed beca
 
 - **Deploy release 10d first.** The migration changes one foreign key and the triggers of `image_job_asset_publications`, and no data.
 - **Rollback.** Earlier builds can run on this schema. Leave the migration applied.
+
+### Character editor redesign Starting Character profile cleanup
+
+Phase 9c removes the old copy of the Starting Character's profile. Nothing changes for players. Migration `0155_drop_campaign_character_profile_columns` moves every profile that is still on a campaign row into the cast journal. It then drops the columns `character_profile` and `character_profile_revision` from `campaigns`. Deploy release 10d everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
+
+- **Wait for one release of Phase 9b** in every environment you keep. Until then you may still need to go back to Phase 9a, and Phase 9a needs the columns.
+- **Take a backup first. Going back needs it.** Every earlier build reads and writes the dropped columns, so it cannot run on this schema. To go back, restore the backup and start the earlier build. Everything written after the backup is lost.
+- **The migration can refuse.** It then changes nothing, and names the campaigns. Start the previous build, correct them and upgrade again:
+  - *These campaigns have an unfinished generation.* Let each generation finish, or discard it. Only a campaign whose profile has not moved is checked.
+  - *The stored profile of these campaigns is not valid.* The application cannot read this profile. Decide for each campaign whether to correct `campaigns.character_profile` or set it to null. With null, the campaign uses the character it started with.
+- **To see beforehand which campaigns still have to move,** run the query in [Starting Character profile writer](#character-editor-redesign-starting-character-profile-writer) on the previous build. Saving the profile of such a campaign moves it.
+- **Locks.** The migration locks `campaigns` until it ends. It needs little time, because most profiles have already moved.
+- **The old route is gone.** `GET` and `PUT /api/v1/campaigns/:campaignId/character-profile` return 404. A script that uses them must use the cast routes. `POST .../character-profile/organize` stays.
+- **Open pages.** A page from before the upgrade can no longer save the Starting Character while cast editing is off. Load it again.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-profile).
 
 ## Tracking R1a: Storyteller mode
 
