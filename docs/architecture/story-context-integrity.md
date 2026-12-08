@@ -119,6 +119,11 @@ fields from mutable campaign data. The v3 review envelope is optional and
 operational. A review pass means only that no evidence-supported contradiction
 was found in the supplied manifest, not that all campaign history was checked.
 
+A job with history coverage can also freeze a key order for its context,
+`context_options.contextLayout`. The layout changes the order and never the
+content, and a worker refuses a layout it does not know. See
+[ADR 0052](0052-stable-prefix-story-context.md).
+
 ### Private contract seams
 
 `packages/application/src/memory/generation-context.ts` owns the canonical

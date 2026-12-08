@@ -29,3 +29,14 @@ Changing a campaign's text profile affects its next request, which still bootstr
 The campaign's effective Story text profile generates Action and Story Direction
 turns. Story Direction uses its frozen story-only prompt snapshot and does not
 make a classifier preflight request.
+
+## Prompt caching
+
+Each story turn sends a long prompt, and much of it repeats the turn before. A provider that keeps the start of the last prompt can charge less for the repeated part, or answer sooner. There is nothing to turn on in the provider profile. The installation operator can increase the repeated part with [the stable-prefix order](../../runbooks/story-memory-rollout.md#turn-on-the-stable-prefix-order).
+
+- **OpenRouter.** Most of its providers cache prompts automatically. Claude and Alibaba models need markers in the request, which Nexus does not send, so they do not cache story prompts.
+- **OpenRouter response caching is a different feature.** `cache_enabled` in a saved preset returns a whole earlier answer when exactly the same request is sent again. It does not make the next turn cheaper.
+- **LM Studio** reuses a matching start automatically, as long as the same model stays loaded. Another request to that model between two turns can remove the gain:
+  - **Automatic character tracking** sends a request after accepted turns when an **OpenAI-compatible** profile points at LM Studio. It does not run with an **LM Studio native** profile, so prefer that profile for a local model.
+  - **Flesh out** and scene character suggestions also send requests, with every profile type.
+  - Do not turn character tracking off for this reason. The stable-prefix order needs it.

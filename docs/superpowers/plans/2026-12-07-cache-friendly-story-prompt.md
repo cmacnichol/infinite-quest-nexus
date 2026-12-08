@@ -23,7 +23,7 @@
 
 Task 7 is the trial that decides whether the layout becomes the default.
 
-**Status:** the user accepted the rulings on 2026-12-08. PR 1 (Tasks 1 and 2) is built. PRs 2 and 3 are not started.
+**Status:** the user accepted the rulings on 2026-12-08. PR 1 (Tasks 1 and 2) is merged. PR 2 (Tasks 3 to 5) is built. PR 3 is not started.
 
 **Checked against `main` at `a5641b4a`** (2026-12-08), which includes character editor Phases 8, 9 and 10. The planned order did not change in this check. Two facts did:
 
@@ -138,7 +138,7 @@ Accepted by the user on 2026-12-08.
 | Modify `services/runtime/src/generation-executor-adapter.ts` | Read the frozen layout; log the new fields; supply the session value. |
 | Modify `packages/database/src/generation-execution-repository.ts` | Refuse an unknown layout when a worker claims the job. |
 | Modify `packages/database/src/{config,generation-repository}.ts`, `services/runtime/src/{generation-api-composition,runtime-role}.ts` | Setting and enqueue. |
-| Create `docs/architecture/NNNN-stable-prefix-story-context.md` | The decision. Take the next unused number (`0052` on 2026-12-08). |
+| Create `docs/architecture/0052-stable-prefix-story-context.md` | The decision. |
 
 ---
 
@@ -247,7 +247,7 @@ chronicle, recentTurns, (other keys), currentScene
 - Token estimates can differ by a few tokens, because the estimator rounds at ASCII boundaries. The planner measures the body it sends, so limits still hold.
 - `campaign-cast-context-preview.ts` also calls the planner. It sends nothing to a provider, so it keeps the default.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `prompt.test.ts`:
     - `stable-prefix-v1 sends facts and ledger before per-turn keys`: check the whole key list.
     - `stable-prefix-v1 keeps the character, situation and history together after the ledger`.
@@ -260,10 +260,10 @@ chronicle, recentTurns, (other keys), currentScene
     - `a later turn shares the prefix through the last earlier fact`. Plan turn N. Plan turn N+1 with one more fact and a changed summary, cast, retrieval result and scene. The shared prefix of the two inputs must reach the end of the last fact sent in turn N. The same check must fail under the default order.
     - `a first switch keeps the prefix through the last earlier fact`. Plan two v13 turns. The first is led by the Starting Character and has no `pointOfViewHistory`. The second is led by somebody else and has it.
     - `a job without a layout sends the bytes it sent before`, with a stored hash of a fixture body, for v13 and for the frozen v9 and v11.
-- [ ] **Step 2: Record the fixture hashes from the current code before changing anything.** Run the other new tests and confirm they fail.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4:** Run both files, `tests/unit/generation-context-history-coverage-baseline.test.ts`, `tests/unit/generation-point-of-view-readers.test.ts`, `pnpm check` and `pnpm test:unit`.
-- [ ] **Step 5: Commit.** `feat(generation): add the stable-prefix context order`
+- [x] **Step 2: Record the fixture hashes from the current code before changing anything.** Run the other new tests and confirm they fail.
+- [x] **Step 3: Implement.**
+- [x] **Step 4:** Run both files, `tests/unit/generation-context-history-coverage-baseline.test.ts`, `tests/unit/generation-point-of-view-readers.test.ts`, `pnpm check` and `pnpm test:unit`.
+- [x] **Step 5: Commit.** `feat(generation): add the stable-prefix context order`
 
 ### Task 4: Freeze the layout on each job
 
@@ -283,7 +283,7 @@ chronicle, recentTurns, (other keys), currentScene
 - `generationContextFingerprint` sorts keys, so the layout does not change it. The input hash on the checkpoint does depend on order. That is why the layout must come from the job.
 - The setting belongs in Compose and both services of the Swarm stack, beside `HISTORY_COVERAGE_ENABLED`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `security-config.test.ts`: `STABLE_PREFIX_CONTEXT_ENABLED is off by default and can be turned on`.
   - `generation-executor-adapter.test.ts`: `refuses a job with an unknown context layout before any provider call`.
   - Integration:
@@ -295,24 +295,24 @@ chronicle, recentTurns, (other keys), currentScene
     - `a validated draft resumes after the setting is turned off`: no second provider call, one accepted turn.
     - `a recovery request starts with the original input`: the repair body shares its whole first user message with the first request.
     - `a fact superseded under the new order is accepted, and an unsent fact is refused`.
-- [ ] **Step 2: Run and confirm they fail. Step 3: Implement.**
-- [ ] **Step 4:** Run the new file, `generation-point-of-view` (it compares an unswitched job and request with recordings), `generation-recent-window`, `history-coverage-context`, `history-protected-facts`, `story-continuity-review` and `preset-generation-workflow` integration tests. Then run `pnpm check` and `pnpm test:unit`.
-- [ ] **Step 5: Commit.** `feat(generation): freeze the context layout on each job`
+- [x] **Step 2: Run and confirm they fail. Step 3: Implement.**
+- [x] **Step 4:** Run the new file, `generation-point-of-view` (it compares an unswitched job and request with recordings), `generation-recent-window`, `history-coverage-context`, `history-protected-facts`, `story-continuity-review` and `preset-generation-workflow` integration tests. Then run `pnpm check` and `pnpm test:unit`.
+- [x] **Step 5: Commit.** `feat(generation): freeze the context layout on each job`
 
 ### Task 5: Record the decision and the rollout
 
 **Files:**
-- Create: `docs/architecture/NNNN-stable-prefix-story-context.md`
+- Create: `docs/architecture/0052-stable-prefix-story-context.md`
 - Modify: `docs/architecture/index.md`, `docs/architecture/story-context-integrity.md`, `docs/concepts/context-construction.md`, `docs/runbooks/story-memory-rollout.md`, `docs/runbooks/deployment.md`, `docs/nexus-guide/providers/text.md`
 
-- [ ] **Step 1: Write the ADR.** Include the evidence table, the rejected orders, why the layout is separate from the protocol, and the rollback boundary. State that it follows ADR 0010: no provider response chain, and database state stays authoritative.
-- [ ] **Step 2: Correct stale text.** `docs/concepts/context-construction.md` says `previous_response_id` is used for recovery. `story-context-integrity.md` and the current serializer say that story recovery is self-contained. Keep the second statement.
-- [ ] **Step 3: Runbook.** How to turn the setting on and off, the query from Task 2, and the rollback steps. Add a rollback boundary section to `deployment.md`, in the form of the point-of-view one, with a query that lists unfinished jobs where `context_options ? 'contextLayout'`.
-- [ ] **Step 4: Provider guide.**
+- [x] **Step 1: Write the ADR.** Include the evidence table, the rejected orders, why the layout is separate from the protocol, and the rollback boundary. State that it follows ADR 0010: no provider response chain, and database state stays authoritative.
+- [x] **Step 2: Correct stale text.** `docs/concepts/context-construction.md` says `previous_response_id` is used for recovery. `story-context-integrity.md` and the current serializer say that story recovery is self-contained. Keep the second statement.
+- [x] **Step 3: Runbook.** How to turn the setting on and off, the query from Task 2, and the rollback steps. Add a rollback boundary section to `deployment.md`, in the form of the point-of-view one, with a query that lists unfinished jobs where `context_options ? 'contextLayout'`.
+- [x] **Step 4: Provider guide.**
   - Most OpenRouter providers cache automatically. Claude and Alibaba need explicit markers, which the app does not send.
   - OpenRouter's response cache (`cache_enabled` in a preset) is a different feature. It repeats a whole answer for an identical request.
   - LM Studio reuses a matching start automatically. Other requests to the same loaded model between turns can remove the gain. The common one is automatic character tracking, which an OpenAI-compatible profile runs after accepted turns and an LM Studio profile does not. Flesh out and scene suggestions are others. For a local model, prefer an LM Studio profile. Do not advise turning tracking off: that also removes cast context and history coverage, and with them this layout.
-- [ ] **Step 5:** `pnpm --dir docs build`. **Commit.** `docs: record the stable-prefix story context`
+- [x] **Step 5:** `pnpm --dir docs build`. **Commit.** `docs: record the stable-prefix story context`
 
 ---
 

@@ -222,6 +222,19 @@ SELECT date_trunc('day', completed_at) AS day, returned_model, returned_provider
 - **Missing rows are not misses.** Requests from before this release, and requests to a provider that reports no cached count, are left out.
 - **For a local model,** compare `firstOutputMs` in the `turn_generation_provider_completed` log instead. See [Logs and correlation](../operations/logs-and-correlation.md#turn-generation).
 
+## Turn on the stable-prefix order
+
+`STABLE_PREFIX_CONTEXT_ENABLED=true` makes new jobs send facts and the story ledger before the parts that change on each turn, so a provider can reuse more of the previous prompt. The default is `false`. The content of the prompt does not change. See [ADR 0052](../architecture/0052-stable-prefix-story-context.md).
+
+1. Run the query above, and note the cached share before the change.
+2. Check that every API and worker node runs a build with this setting. Rolling deploys are not supported while it is on.
+3. Set the variable for every API node and restart it. Workers read the job, not the setting.
+4. Play a few turns in one campaign, then run the query again. The first turn after the change reuses little, because the order is new.
+
+- **Which campaigns get it.** Story Memory must be on, `CAST_EDITING_ENABLED`, `CAST_CONTEXT_ENABLED` and `HISTORY_COVERAGE_ENABLED` must be on, and the campaign's character tracking must be **Track and use in story** or not chosen. Other campaigns keep the original order.
+- **To turn it off,** set it to `false` and restart the API nodes. Queued jobs keep the order they were created with, and finish normally.
+- **Before you go back to a build without this setting,** follow the [rollback boundary](deployment.md#stable-prefix-story-context-rollback-boundary).
+
 ## Rollback and downgrade
 
 1. Stop intake and inventory every frozen Story Memory job plus every active

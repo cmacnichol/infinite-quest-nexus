@@ -634,6 +634,25 @@ Phase 9c removes the old copy of the Starting Character's profile. Nothing chang
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-profile).
 
+## Stable-prefix story context rollback boundary
+
+This release adds `STABLE_PREFIX_CONTEXT_ENABLED`, which is `false` by default. While it is on, new jobs store `context_options.contextLayout`. It adds no migration. While it is off, jobs are stored and sent as before, and there is no boundary.
+
+- **Before you turn it on,** replace every API and worker node with this release and verify that no older image remains. Rolling deploys are not supported while it is on.
+- **An older build ignores the marker** and sends the original order. A job that has no draft yet runs normally. A job with a validated draft stops as `recoverable` with `generation_checkpoint_incompatible`, because the request no longer matches its draft. Retry refuses that code, so the player must discard the job and send the turn again.
+- **To roll back,** turn the setting off and restart the API nodes. Let the unfinished jobs finish, or discard them, and then change the build. This query lists the jobs that are left:
+
+    ```sql
+    SELECT id, owner_user_id, campaign_id, status, error_code, created_at
+      FROM generation_jobs
+     WHERE context_options ? 'contextLayout'
+       AND status NOT IN ('completed', 'failed', 'discarded', 'cancelled')
+     ORDER BY created_at;
+    ```
+- **Accepted turns are not affected.** They do not store the layout.
+
+See [Turn on the stable-prefix order](story-memory-rollout.md#turn-on-the-stable-prefix-order) and [ADR 0052](../architecture/0052-stable-prefix-story-context.md).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.
