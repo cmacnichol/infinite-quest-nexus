@@ -302,10 +302,10 @@ integration("who a turn belongs to", () => {
       const { status, body } = await read(f.scope.campaignId);
       expect(status).toBe(200);
       expect(body).toEqual({ playMode: "story_only", available: true, unavailableReason: null, startingCharacterId: f.alden, selectedCharacterId: mara, fallback: null, candidates: [
-        { characterId: f.alden, name: "Alden", startingCharacter: true, status: null, thin: false, lastKnownLocation: null },
-        { characterId: mara, name: "Mara", startingCharacter: false, status: "missing", thin: false, lastKnownLocation: { value: "the lighthouse", turnNumber: 2 } },
+        { characterId: f.alden, name: "Alden", startingCharacter: true, photoAssetId: null, status: null, thin: false, lastKnownLocation: null },
+        { characterId: mara, name: "Mara", startingCharacter: false, photoAssetId: null, status: "missing", thin: false, lastKnownLocation: { value: "the lighthouse", turnNumber: 2 } },
         // A recorded situation is not guidance.
-        { characterId: tomas, name: "Tomas", startingCharacter: false, status: null, thin: true, lastKnownLocation: { value: "the mill", turnNumber: 2 } }
+        { characterId: tomas, name: "Tomas", startingCharacter: false, photoAssetId: null, status: null, thin: true, lastKnownLocation: { value: "the mill", turnNumber: 2 } }
       ] });
       await f.edit(mara, { pointOfViewEligible: false });
       expect((await read(f.scope.campaignId)).body).toMatchObject({ selectedCharacterId: f.alden, fallback: { reason: "not_eligible", previousName: "Mara" } });
