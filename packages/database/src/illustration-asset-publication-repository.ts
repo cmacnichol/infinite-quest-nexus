@@ -6,6 +6,7 @@ import type {
 } from "../../application/src/assets/private-normalized-asset-publication.js";
 import type { PrivatePublishedIllustrationAsset } from "../../application/src/illustration/private-illustration-asset-publication.js";
 import type { RunnableImageJobTarget } from "../../application/src/illustration/types.js";
+import { recordAutomaticPhotoOutcome } from "./campaign-cast-auto-photo-repository.js";
 import { linkGeneratedPortrait } from "./character-photo-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 
@@ -449,6 +450,7 @@ export function createPostgresIllustrationAssetPublicationRepository(
       } else if (job.targetType === "character_portrait") {
         await linkGeneratedPortrait(database, { ownerUserId: job.ownerUserId, campaignId: job.campaignId! },
           { characterId: job.characterId!, assetId: primary.result.assetId, expectedAssetId: job.expectedPhotoAssetId });
+        await recordAutomaticPhotoOutcome(database, job.id, "completed");
       } else if (!job.segmentId && job.turnId) {
         await database.query(
           "UPDATE turns SET image_url=$3 WHERE id=$1 AND owner_user_id=$2",

@@ -6,25 +6,11 @@ import { readCurrentPhotoAssetId } from "../../../packages/database/src/campaign
 import { lockPhotoCampaign, readPhotoCharacter } from "../../../packages/database/src/character-photo-repository.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "../../../packages/database/src/pool.js";
 import { lockWorldPhotoDraft, type WorldPhotoDraft, type WorldPhotoScope } from "../../../packages/database/src/world-character-photo-repository.js";
-import { castPortraitAppearance, characterPortraitPrompt, hasPortraitAppearance, profilePortraitAppearance, type PortraitAppearance } from "../../../packages/domain/src/character-portrait.js";
-import { insertImageJob, publicConfig } from "./illustration-image-job-adapter.js";
+import { castPortraitAppearance, hasPortraitAppearance, profilePortraitAppearance } from "../../../packages/domain/src/character-portrait.js";
+import { findPortraitJob, insertPortraitJob, readLatestPortraitJob } from "../../../packages/database/src/character-portrait-job-repository.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
 
 export type ImageProviderResolver = Pick<IllustrationProviderCollaborators["resolution"], "resolveDirect">;
-type JobRow = { id: string; status: string; asset_id: string | null };
-type Subject = { campaignId: string; characterId: string } | { worldId: string; characterKey: string };
-
-const ACTIVE = ["queued", "generating", "provider_pending", "downloading"];
-const publicPortraitJob = (row: JobRow): CastPhotoJob => ({ id: row.id, assetId: row.asset_id, status: ACTIVE.includes(row.status) ? "running" : row.status === "completed" ? "completed" : "failed" });
-
-export async function readLatestPortraitJob(client: DatabaseClient, ownerUserId: string, subject: Subject): Promise<CastPhotoJob | null> {
-  const row = (await client.query<JobRow>("campaignId" in subject
-    ? "SELECT id,status,asset_id FROM image_jobs WHERE owner_user_id=$1 AND campaign_id=$2 AND character_id=$3 ORDER BY created_at DESC LIMIT 1"
-    : "SELECT id,status,asset_id FROM image_jobs WHERE owner_user_id=$1 AND world_id=$2 AND character_key=$3 ORDER BY created_at DESC LIMIT 1",
-  [ownerUserId, "campaignId" in subject ? subject.campaignId : subject.worldId, "campaignId" in subject ? subject.characterId : subject.characterKey])).rows[0];
-  return row ? publicPortraitJob(row) : null;
-}
-
 /** The campaign's image profile, or else the owner's default. The campaign's illustration switch does not matter here. */
 export async function campaignImageProvider(client: DatabasePool, scope: CastScope, resolver: ImageProviderResolver | undefined) {
   const campaign = (await client.query<{ image_provider_profile_id: string | null }>("SELECT image_provider_profile_id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
@@ -42,32 +28,6 @@ export async function readPortraitGeneration(client: DatabaseClient, scope: Cast
   return { available: editable && provided,
     hasAppearance: context !== null && hasPortraitAppearance(castPortraitAppearance(context.character, context.starting?.profile)),
     job: await readLatestPortraitJob(client, scope.ownerUserId, { campaignId: scope.campaignId, characterId }) };
-}
-
-/** Queues one picture. A second click, or a repeated request, returns the job that is already there. */
-export async function insertPortraitJob(client: DatabaseClient, ownerUserId: string, subject: Subject, input: { name: string; appearance: PortraitAppearance; worldContent: unknown;
-  expectedAssetId: string | null; requestKey: string | null; provider: { providerProfileId: string; model: string }; maxAttempts?: number }): Promise<CastPhotoJob> {
-  const world = (input.worldContent as { world?: { genre?: unknown; tone?: unknown } } | null)?.world;
-  const words = (value: unknown) => typeof value === "string" ? value : "";
-  const job = await insertImageJob(client, { ownerUserId, ...("campaignId" in subject ? { campaignId: subject.campaignId, targetType: "character_portrait" as const } : { worldId: subject.worldId, targetType: "world_character_portrait" as const }),
-    prompt: characterPortraitPrompt({ name: input.name, appearance: input.appearance, genre: words(world?.genre), tone: words(world?.tone) }),
-    portrait: { ...("campaignId" in subject ? { characterId: subject.characterId } : { characterKey: subject.characterKey }), name: input.name, expectedAssetId: input.expectedAssetId, requestKey: input.requestKey },
-    // The defaults are one square picture.
-    config: { ...publicConfig(), ...input.provider, ...(input.maxAttempts ? { maxAttempts: input.maxAttempts } : {}) } });
-  if (!job) throw new CampaignCastError("cast_photo_prompt_refused");
-  return publicPortraitJob(job);
-}
-
-export async function findPortraitJob(client: DatabaseClient, ownerUserId: string, subject: Subject, requestKey: string): Promise<CastPhotoJob | null> {
-  const repeated = (await client.query<JobRow & { campaign_id: string | null; character_id: string | null; world_id: string | null; character_key: string | null }>(
-    "SELECT id,status,asset_id,campaign_id,character_id,world_id,character_key FROM image_jobs WHERE owner_user_id=$1 AND portrait_request_key=$2", [ownerUserId, requestKey])).rows[0];
-  if (repeated) {
-    const same = "campaignId" in subject ? repeated.campaign_id === subject.campaignId && repeated.character_id === subject.characterId : repeated.world_id === subject.worldId && repeated.character_key === subject.characterKey;
-    if (!same) throw new CampaignCastError("cast_idempotency_conflict");
-    return publicPortraitJob(repeated);
-  }
-  const latest = await readLatestPortraitJob(client, ownerUserId, subject);
-  return latest?.status === "running" ? latest : null;
 }
 
 export async function enqueueCharacterPortrait(pool: DatabasePool, scope: CastScope, characterId: string, request: { expectedAssetId: string | null; idempotencyKey: string },

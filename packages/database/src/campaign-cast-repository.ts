@@ -43,7 +43,8 @@ import { buildScopedEntityCatalog } from "../../domain/src/entity-references.js"
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { sha256, stableStringify, truncateAtBoundary } from "../../domain/src/text.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
-import { createsAutomaticFleshOut, queueAutomaticFleshOut, readFleshOutJob, readFleshOutReviewItems, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
+import { queueAutomaticPhoto } from "./campaign-cast-auto-photo-repository.js";
+import { automationCommands, newCharacterAutomation, queueAutomaticFleshOut, readFleshOutJob, readFleshOutReviewItems, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
 import { castAutomationRequestSchema, createSceneCharacterSchema, resolveFleshOutSchema } from "../../contracts/src/campaign-cast-flesh-out.js";
 import { addScenePin, endScenePin } from "./campaign-cast-scene-pin-repository.js";
 import { isNewSceneName } from "../../domain/src/cast-scene.js";
@@ -917,6 +918,10 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   if (!deferMetadataRefresh && (someoneLeft || batch.commands.some((command) => ["create", "identity", "merge", "unmerge", "remove", "restore", "set_starting_profile"].includes(command.kind)))) {
     await refreshCastChronicleMetadata(client, scope, value);
   }
+  // The first appearance value, or the checkbox itself, starts an automatic portrait.
+  const touched = new Set([...receipt.characterIds, ...batch.commands.flatMap(command => "characterId" in command && command.characterId ? [command.characterId] : [])]);
+  for (const person of value.characters) if (touched.has(person.id)) await queueAutomaticPhoto(client, scope, person,
+    person.origin.kind === "protagonist" ? startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot).profile : null);
   if (publicCharacterId) {
     const remaining = value.characters.find((person) => person.id === publicCharacterId);
     const character = structuredClone((remaining ?? beforeUndo?.characters.find((person) => person.id === publicCharacterId))!);
@@ -1195,7 +1200,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId]);
     if (active.rows.length) throw new CampaignCastError("cast_generation_active");
     const commands: CastCommand[] = [];
-    const targetId = characterId ?? randomUUID(), fleshOut = !characterId && await createsAutomaticFleshOut(client, scope, "player");
+    const targetId = characterId ?? randomUUID(), automation = characterId ? null : await newCharacterAutomation(client, scope, "player");
     if (characterId) {
       const edit = request as EditCastCharacter;
       const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
@@ -1238,7 +1243,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
       const current = await snapshot(client, scope, campaign, state, request.expectedBoundary);
       assertNoRemovedNames(current.characters, [create.name, ...create.aliases]);
       commands.push({ kind: "create", name: create.name, aliases: create.aliases, origin: { kind: "manual" } });
-      if (fleshOut) commands.push({ kind: "set_automation", characterId: targetId, autoFleshOut: true });
+      commands.push(...automationCommands(targetId, automation));
     }
     for (const [field, value] of Object.entries(characterId ? (request as EditCastCharacter).setOverrides ?? {} : (request as CreateCastCharacter).profile)) {
       commands.push(castCommandSchema.parse({ kind: "override", characterId: targetId, field, value }));
@@ -1251,7 +1256,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
     } catch { throw new CampaignCastError("cast_invalid_request"); }
     const { result } = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary,
       idempotencyKey: request.idempotencyKey, commands }, requestHash, targetId);
-    if (fleshOut) await queueAutomaticFleshOut(client, scope, targetId);
+    if (automation?.autoFleshOut) await queueAutomaticFleshOut(client, scope, targetId);
     return result!;
   }
   /** The checks every change of one character shares. `prior` is the answer an earlier request with the same key got. */
@@ -1979,6 +1984,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,starting.character_profile_revision,
             c.selected_character_id,c.character_tracking,c.character_matching,c.non_character_rules,c.auto_flesh_out_new_characters,c.auto_photo_new_characters,
             (SELECT jsonb_build_array(count(*),count(dispatched_at),max(updated_at)) FROM campaign_cast_flesh_out_jobs j WHERE j.campaign_id=c.id) AS flesh_out_jobs,
+            (SELECT jsonb_build_array(count(*),count(dispatched_at),max(updated_at)) FROM campaign_cast_auto_photos a WHERE a.campaign_id=c.id) AS auto_photos,
             (SELECT jsonb_build_array(count(*),max(set_at),max(superseded_at)) FROM campaign_cast_character_photos p WHERE p.campaign_id=c.id) AS photos,
             s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
             FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id
@@ -1989,7 +1995,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           trackingSetting = characterTrackingSettingSchema.nullable().parse(row.character_tracking);
           matchingSetting = characterMatchingSettingSchema.nullable().parse(row.character_matching);
           newCharacters = { autoFleshOut: row.auto_flesh_out_new_characters, autoPhoto: row.auto_photo_new_characters };
-          automaticCalls = { fleshOut: row.flesh_out_jobs[1], photo: 0 };
+          automaticCalls = { fleshOut: row.flesh_out_jobs[1], photo: row.auto_photos[1] };
           return stableStringify(row);
         };
         let trackingSetting: CharacterTrackingSetting | null = null, matchingSetting: CharacterMatchingSetting | null = null;

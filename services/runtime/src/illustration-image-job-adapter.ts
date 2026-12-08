@@ -1,3 +1,4 @@
+import { dispatchAutomaticPhoto, recordAutomaticPhotoOutcome } from "../../../packages/database/src/campaign-cast-auto-photo-repository.js";
 import { captureImageActivity, captureSegmentActivity } from "../../../packages/database/src/illustration-activity.js";
 import {
   DEFAULT_ILLUSTRATION_NEGATIVE_PROMPT,
@@ -97,8 +98,10 @@ type ImageJobRow = {
   updated_at: Date;
   completed_at: Date | null;
 };
+/** A claim reads every column. `portrait_request_key` is empty for an automatic portrait. */
+type ClaimedImageJobRow = ImageJobRow & { character_id: string | null; portrait_request_key: string | null };
 
-export function publicConfig(row?: IllustrationConfigRow) {
+function publicConfig(row?: IllustrationConfigRow) {
   const sourcePolicy = row?.source_policy ?? (row?.enabled ? "generate_only" : "off");
   return {
     enabled: sourcePolicy !== "off",
@@ -253,7 +256,6 @@ export async function insertImageJob(
     segmentId?: string | null;
     generationJobId?: string | null;
     targetVariantIndex?: number | null;
-    portrait?: { characterId?: string; characterKey?: string; name: string; expectedAssetId: string | null; requestKey: string | null };
     prompt: string;
     config: ReturnType<typeof publicConfig>;
   }
@@ -267,8 +269,7 @@ export async function insertImageJob(
        id, owner_user_id, campaign_id, turn_id, world_id, target_type, segment_id, image_count,
        provider_profile_id, requested_model, prompt, prompt_hash,
        size, aspect_ratio, quality, output_format, max_attempts, provider_type, provider_request_metadata,
-       generation_job_id, negative_prompt,
-       character_id, character_key, character_name, expected_photo_asset_id, portrait_request_key
+       generation_job_id, negative_prompt
      ) SELECT $1::uuid,$2,$3,$4,$5,$6,$7::uuid,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, provider_type,
               jsonb_build_object(
                 'idempotencyKey', ($1::uuid)::text || ':0',
@@ -277,15 +278,14 @@ export async function insertImageJob(
                 'segmentId', ($7::uuid)::text,
                 'targetVariantIndex', $18::integer
               ),
-              $19::uuid, $20, $21::uuid, $22, $23, $24::uuid, $25::uuid
+              $19::uuid, $20
          FROM provider_profiles WHERE id = $9 AND owner_user_id = $2
      RETURNING ${jobColumns}`,
     [jobId, values.ownerUserId, values.campaignId ?? null, values.turnId ?? null, values.worldId ?? null,
       values.targetType ?? "turn_illustration", values.segmentId ?? null, values.config.imagesPerSegment,
       values.config.providerProfileId, values.config.model, prompt, sha256(prompt), values.config.size,
       values.config.aspectRatio, values.config.quality, values.config.outputFormat, values.config.maxAttempts,
-      values.targetVariantIndex ?? null, values.generationJobId ?? null, values.config.negativePrompt.trim(),
-      values.portrait?.characterId ?? null, values.portrait?.characterKey ?? null, values.portrait?.name ?? null, values.portrait?.expectedAssetId ?? null, values.portrait?.requestKey ?? null]
+      values.targetVariantIndex ?? null, values.generationJobId ?? null, values.config.negativePrompt.trim()]
   );
   if (result.rows[0]) await captureImageActivity(client, result.rows[0].id, values.ownerUserId, "image.queued");
   return result.rows[0] || null;
@@ -500,11 +500,13 @@ export async function listCampaignImageJobs(pool: DatabasePool, campaignId: stri
 export async function retryImageJob(pool: DatabasePool, jobId: string) {
   const ownerUserId = await initialOwnerId(pool);
   return withTransaction(pool, async (client) => {
-    const existing = await client.query(
-      "SELECT id FROM image_jobs WHERE id = $1 AND owner_user_id = $2",
+    const existing = await client.query<{ automatic: boolean }>(
+      "SELECT target_type = 'character_portrait' AND portrait_request_key IS NULL AS automatic FROM image_jobs WHERE id = $1 AND owner_user_id = $2",
       [jobId, ownerUserId]
     );
-    loadOrNotFound(existing, "Image job");
+    if (loadOrNotFound(existing, "Image job").automatic) {
+      throw Object.assign(new Error("An automatic portrait is made once. Use Generate on the character's page."), { statusCode: 409 });
+    }
     const result = await client.query<ImageJobRow>(
       `UPDATE image_jobs SET status = 'queued', attempts = 0, next_attempt_at = now(), lease_owner = NULL,
          lease_expires_at = NULL, generation_revision = generation_revision + 1,
@@ -550,9 +552,9 @@ export async function retryImageJob(pool: DatabasePool, jobId: string) {
   });
 }
 
-async function claimImageJob(pool: DatabasePool, workerId: string, leaseSeconds: number): Promise<ImageJobRow | null> {
+async function claimImageJob(pool: DatabasePool, workerId: string, leaseSeconds: number): Promise<ClaimedImageJobRow | null> {
   return withTransaction(pool, async (client) => {
-    const result = await client.query<ImageJobRow & { previous_status: string; previous_remote_job_id: string | null }>(
+    const result = await client.query<ClaimedImageJobRow & { previous_status: string; previous_remote_job_id: string | null }>(
       `WITH candidate AS (
          SELECT id, status AS previous_status, remote_job_id AS previous_remote_job_id FROM image_jobs
           WHERE target_type = ANY($3::text[])
@@ -760,6 +762,9 @@ async function runImageJobThroughPorts(
 ): Promise<boolean> {
   const job = await claimImageJob(pool, workerId, leaseSeconds);
   if (!job) return false;
+  // An automatic portrait is sent once, whatever happens to it. After the first send it only polls, and every failure is final.
+  const automaticPortrait = job.target_type === "character_portrait" && job.portrait_request_key === null;
+  if (automaticPortrait && !job.remote_job_id && await dispatchAutomaticPhoto(pool, { id: job.id, ownerUserId: job.owner_user_id, campaignId: job.campaign_id!, characterId: job.character_id! }, workerId) === "stop") return true;
   try {
     if (containsMechanicsLanguage(job.prompt)) {
       throw Object.assign(new Error("Illustration prompt failed the fiction-only boundary."), {
@@ -769,7 +774,7 @@ async function runImageJobThroughPorts(
     }
     const persistedSogniTerminalError = job.remote_job_id && job.provider_type === "sogni_sdk"
       && ["5001", "5002", "5003", "5005"].includes(job.error_code || "");
-    if (persistedSogniTerminalError && job.attempts < job.max_attempts) {
+    if (persistedSogniTerminalError && !automaticPortrait && job.attempts < job.max_attempts) {
       await requeueRemoteImageJob(pool, job, workerId, job.error_code!, job.error_message || "Sogni remote generation failed.");
       return true;
     }
@@ -822,15 +827,15 @@ async function runImageJobThroughPorts(
       workerId
     });
     const { permanent, code, expired, remoteTerminal } = imageProviderFailureMetadata(error);
-    const retryableSubmission = !job.remote_job_id && !permanent && job.attempts < job.max_attempts;
-    const retryableRemoteFailure = Boolean(job.remote_job_id) && remoteTerminal && !permanent && job.attempts < job.max_attempts;
+    const retryableSubmission = !automaticPortrait && !job.remote_job_id && !permanent && job.attempts < job.max_attempts;
+    const retryableRemoteFailure = !automaticPortrait && Boolean(job.remote_job_id) && remoteTerminal && !permanent && job.attempts < job.max_attempts;
     const retryablePoll = Boolean(job.remote_job_id) && !remoteTerminal && !permanent
       && (!job.generation_deadline || job.generation_deadline.getTime() > Date.now());
     if (retryableRemoteFailure) {
       await requeueRemoteImageJob(pool, job, workerId, code, error instanceof Error ? error.message : String(error));
       return true;
     }
-    const nextStatus = expired ? "expired" : retryablePoll ? "provider_pending" : retryableSubmission ? "queued" : permanent ? "failed" : "recoverable";
+    const nextStatus = automaticPortrait ? retryablePoll && !expired ? "provider_pending" : "failed" : expired ? "expired" : retryablePoll ? "provider_pending" : retryableSubmission ? "queued" : permanent ? "failed" : "recoverable";
     const requestedRetryDelay = typeof error === "object" && error !== null && "retryAfterMs" in error
       ? Number((error as { retryAfterMs: unknown }).retryAfterMs)
       : Number.NaN;
@@ -854,6 +859,7 @@ async function runImageJobThroughPorts(
           (error instanceof Error ? error.message : String(error)).slice(0, 4000), workerId, retryDelayMs]
       );
       if (!persistedFailure.rows[0]) return;
+      if (automaticPortrait && nextStatus === "failed") await recordAutomaticPhotoOutcome(client, job.id, code);
       if (nextStatus !== "provider_pending" || !job.remote_job_id) await captureImageActivity(client, job.id, job.owner_user_id, nextStatus === "queued" ? "image.retry_queued" : `image.${nextStatus}`, code);
       if (job.segment_id && ["recoverable", "failed", "expired"].includes(nextStatus)) {
         const segmentChanged = await client.query(
