@@ -3,7 +3,7 @@ import Fastify from "fastify";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { registerCharacterPhotoRoutes } from "../../services/api/src/character-photo-routes.js";
-import { requestOperation } from "../../services/api/src/request-admission.js";
+import { installRequestAdmission, requestOperation } from "../../services/api/src/request-admission.js";
 import { prepareUploadedPhoto } from "../../services/runtime/src/character-photo-upload-image.js";
 import { CampaignCastError } from "../../packages/application/src/campaign-cast/index.js";
 
@@ -96,5 +96,17 @@ describe("the upload route", () => {
 
   it("counts an upload against the request limit", () => {
     expect(requestOperation("POST", "/api/v1/campaigns/:campaignId/cast/:characterId/photo/upload")).toBe("generation");
+  });
+
+  it("is admitted for a world roster id that is not a UUID, and refuses one in a campaign", async () => {
+    const app = Fastify(), acquire = vi.fn(async () => ({ allowed: true as const, leaseId: null })), id = "11111111-1111-4111-8111-111111111111";
+    installRequestAdmission(app, { query: async () => ({ rows: [{ id }] }) } as never, { security: {}, workerLeaseSeconds: 60 } as never, { acquire, release: vi.fn() } as never);
+    for (const path of ["/api/v1/worlds/:worldId/characters/:characterId/photo/upload", "/api/v1/campaigns/:campaignId/cast/:characterId/photo/upload"]) app.post(path, async () => "ok");
+    expect((await app.inject({ method: "POST", url: `/api/v1/worlds/${id}/characters/hero/photo/upload` })).statusCode).toBe(200);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    expect((await app.inject({ method: "POST", url: `/api/v1/campaigns/${id}/cast/hero/photo/upload` })).statusCode).not.toBe(200);
+    expect((await app.inject({ method: "POST", url: "/api/v1/worlds/w/characters/hero/photo/upload" })).statusCode).not.toBe(200);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    await app.close();
   });
 });
