@@ -31,3 +31,4 @@
 .collection-detail .character-photo { margin-block: .75rem; }
 .collection-detail .character-photo .character-photo-upload { padding: 9px 12px; border-color: var(--accent); border-radius: 0; background: transparent; color: var(--accent-hover); font-family: "Chakra Petch", sans-serif; font-size: .75rem; font-weight: 600; }
 .collection-detail .character-photo-upload > input { border: 0; }
+.collection-detail .character-photo :is(button:disabled, .is-disabled) { cursor: not-allowed; opacity: .5; }
