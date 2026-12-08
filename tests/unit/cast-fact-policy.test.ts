@@ -75,9 +75,28 @@ describe("sentence_v2 fact rules", () => {
     ["Tom is alive.", "Tom", "alive", "dead", "review"],
     ["Tom left the city for good.", "Tom", "departed", "dead", "review"],
     ["You died.", "Kai", "dead", undefined, "publish"],
+    ["Mara and Tom are dead.", "Mara", "dead", undefined, "publish"],
+    ["Mara and Tom are dead.", "Tom", "dead", undefined, "publish"],
+    ["Mara and Tom are dead.", "Elena", "dead", undefined, "drop"],
+    ["Mara and Tom are missing.", "Tom", "missing", undefined, "publish"],
+    ["Mara and Tom left the village for good.", "Tom", "departed", undefined, "publish"],
+    ["Mara and Tom are alive.", "Tom", "alive", "missing", "publish"],
+    ["Mara and Tom's horse are dead.", "Tom", "dead", undefined, "drop"],
+    ["Mara and Tom's back is broken.", "Tom", "alive", "missing", "drop"],
+    ["The letter said that Mara and Tom were dead.", "Tom", "dead", undefined, "review"],
     ["\"He is dead,\" said Mara. Tom nodded.", "Tom", "dead", undefined, "drop"]
   ])("status: %s → %s %s (was %s): %s", (paragraph, who, value, status, expected) => {
     expect(decide(paragraph, who, "state.status", value, status ? { status } : {})).toBe(expected);
+  });
+
+  it("lets a pronoun mean a character that this turn introduces, who has no identity yet", () => {
+    const elena: FactSubject = { characterId: "", names: ["Elena"], pronouns: null };
+    const read = (paragraph: string, subject: FactSubject, others: FactSubject[]) => decideFactV2({ paragraph, quote: paragraph, field: "state.condition", value: "bleeding", mode: "fact",
+      subject, others, pointOfViewCharacterId: "kai" }).kind;
+    expect(read("Elena sat down. She was bleeding.", elena, [people.Mara, people.Tom])).toBe("publish");
+    expect(read("Elena met Mara. She was bleeding.", elena, [people.Mara])).toBe("drop");
+    expect(read("Mara sat down. She was bleeding.", elena, [people.Mara])).toBe("drop");
+    expect(read("Elena met Isa. She was bleeding.", elena, [{ characterId: "unrecorded:0", names: ["Isa"], pronouns: null }])).toBe("drop");
   });
 
   // Figures of speech, tales, conditions, other times and other people. None of them is a present fact about the subject.

@@ -284,7 +284,8 @@ function locate(paragraph: string, subject: FactSubject, others: readonly FactSu
 /** A pronoun names one character only when nobody else in the paragraph can be meant (Ruling 5). */
 function pronounMeansSubject(located: Located, mention: Mention, subject: FactSubject, others: readonly FactSubject[]): boolean {
   if (located.mentions.some((item) => item.kind === "unnamed" || item.kind === "group")) return false;
-  const named = new Set(located.mentions.filter((item) => item.start < mention.start && item.characterId).map((item) => item.characterId!));
+  // A character found in this turn has an empty identity, which still counts.
+  const named = new Set(located.mentions.filter((item) => item.start < mention.start && item.characterId !== undefined).map((item) => item.characterId!));
   if (!named.has(subject.characterId)) return false;
   const all = [subject, ...others];
   // A name that speech alone holds still makes the pronoun ambiguous.
@@ -364,9 +365,10 @@ function readStatus(located: Located, ranges: readonly Span[], status: CastStatu
         if (opening.kind === "subject" && statusOf[status].possessed?.test(located.masked.slice(opening.end, clause.end)) && found(clause.governor)) return "stated";
         continue;
       }
-      const reading = readSubject(located, sentenceIndex, clauseIndex, opening ? opening.end : clause.start, subject, others, pointOfView, true);
+      // "Mara and Tom are dead" speaks about both.
+      const partner = opening ? people.find((item) => !item.possessive && item.start > opening.end && /^\s+and\s+$/iu.test(located.masked.slice(opening.end, item.start))) : undefined;
+      const reading = readSubject(located, sentenceIndex, clauseIndex, (partner ?? opening)?.end ?? clause.start, subject, others, pointOfView, true);
       if (!reading) continue;
-      const partner = opening ? people.find((item) => item.start > opening.end && /^\s+and\s+$/iu.test(located.masked.slice(opening.end, item.start))) : undefined;
       const from = partner?.end ?? reading.end, rest = located.masked.slice(from, sentence.end);
       const matched = statusOf[status].after.exec(rest) ?? (status === "departed" ? leftTheGroup.exec(rest) : null);
       if (!matched) continue;
