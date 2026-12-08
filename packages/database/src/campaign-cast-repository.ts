@@ -558,7 +558,23 @@ export async function readPointOfViewSituationWithClient(client: DatabaseClient,
   const campaign = campaignSchema.parse(row), state = await readState(client, scope);
   const projected = await snapshotProjection(client, scope, campaign, state, boundary, "yield");
   const person = projected.snapshot.characters.find(item => options.characterId === undefined ? item.origin.kind === "protagonist" : item.id === options.characterId);
-  if (!person) return null;
+  return person ? pointOfViewSituation(projected, person, boundary) : null;
+}
+
+/** Lock-free. The current cast as the prompt reads it, and each character's situation from the same projection. */
+export async function readPointOfViewCastWithClient(client: DatabaseClient, rawScope: CastScope) {
+  const scope = castScopeSchema.parse(rawScope);
+  const row = (await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
+    FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
+  if (!row) throw new CampaignCastError("cast_not_found");
+  const campaign = campaignSchema.parse(row), state = await readState(client, scope);
+  const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 };
+  const projected = await snapshotProjection(client, scope, campaign, state, boundary, "yield");
+  return { activeTurnNumber: campaign.active_turn_number, startingAuthority: characterFictionAuthority(campaign.character_profile, campaign.character_snapshot),
+    characters: projected.snapshot.characters, situation: (person: CastCharacter) => pointOfViewSituation(projected, person, boundary) };
+}
+
+function pointOfViewSituation(projected: Awaited<ReturnType<typeof snapshotProjection>>, person: CastCharacter, boundary: CastBoundary): PointOfViewSituation {
   const detail = projected.details.find(item => item.characterId === person.id);
   const observations = detail?.observations ?? [];
   const superseded = new Set(observations.flatMap(item => item.supersedesObservationId ? [item.supersedesObservationId] : []));

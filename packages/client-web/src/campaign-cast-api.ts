@@ -3,7 +3,7 @@ import { reviewDecisionRequestSchema, reviewDecisionResultSchema, dismissedRevie
 import { castLifecycleChangeSchema, castMergeRequestSchema, castMergePreviewSchema, castUnmergePreviewSchema, castUnmergeRequestSchema,
   castPromotionPreviewSchema, castPromoteSchema, castPromoteResultSchema, type CastLifecycleChange, type CastMergeRequest,
   type CastUnmergeRequest, type CastPromote } from "@infinite-quest/contracts";
-import { castWorldChoicesSchema } from "@infinite-quest/contracts";
+import { castWorldChoicesSchema, pointOfViewSelectionSchema } from "@infinite-quest/contracts";
 import { castDraftPreviewRequestSchema, castDraftPreviewResponseSchema, type CastDraftPreviewRequest } from "@infinite-quest/contracts";
 import { castFromWorldPreviewQuerySchema, castFromWorldPreviewSchema, castFromWorldSchema, editAuthoredCastProfileSchema,
   type CastFromWorld, type CastFromWorldPreviewQuery, type EditAuthoredCastProfile } from "@infinite-quest/contracts";
@@ -71,6 +71,8 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
       const path = `${pathFor(campaignId)}/${encodeURIComponent(id)}/draft-preview`, value = validatedRequest(castDraftPreviewRequestSchema, input, "POST", path);
       return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castDraftPreviewResponseSchema, ...(signal ? { signal } : {}) });
     },
+    pointOfView: (campaignId: string, signal?: AbortSignal) => http.request({ method: "GET", path: `${pathFor(campaignId)}/point-of-view`,
+      responseSchema: pointOfViewSelectionSchema, ...(signal ? { signal } : {}) }),
     sourceTurn: (campaignId: string, turnNumber: number) => http.request({ method: "GET",
       path: `/campaigns/${encodeURIComponent(campaignId)}/reader/turns/${readerTurnNumberSchema.parse(turnNumber)}?sourceHash=1`,
       responseSchema: readerTurnResponseSchema.extend({ sourceHash: z.string().regex(/^[a-f0-9]{64}$/u).optional() }) }),

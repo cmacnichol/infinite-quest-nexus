@@ -108,6 +108,10 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
     async discoveryStatus(scope: CastScope) {
       return castDiscoveryStatusSchema.parse(await repository.discoveryStatus(castScopeSchema.parse(scope)));
     },
+    async pointOfViewSelection(scope: CastScope) {
+      if (!repository.pointOfViewSelection) throw new CampaignCastError("cast_not_found");
+      return repository.pointOfViewSelection(castScopeSchema.parse(scope));
+    },
     async workspaceStatus(scope: CastScope) {
       if (!repository.workspaceRead) throw new CampaignCastError("cast_discovery_unavailable");
       return (await repository.workspaceRead(castScopeSchema.parse(scope), true)).status;

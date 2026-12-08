@@ -43,6 +43,7 @@ import {
   POINT_OF_VIEW_SITUATION_INSTRUCTION
 } from "../../story-engine/src/index.js";
 import { readPointOfViewSituationWithClient } from "./campaign-cast-repository.js";
+import { resolvePointOfViewDefault } from "./point-of-view-repository.js";
 import type { DatabaseClient } from "./pool.js";
 
 const CATALOG_VERSION = "prompt-library-v1";
@@ -268,8 +269,8 @@ async function pointOfViewPreviewSection(
   options: PromptPreviewOptions
 ): Promise<PromptPreviewView["sections"][number] | null> {
   if (options.castEditingEnabled !== true) return null;
-  const gate = await database.query<{ active_turn_number: number; timeline_revision: number }>(
-    `SELECT c.active_turn_number, COALESCE(s.timeline_revision, 0) AS timeline_revision
+  const gate = await database.query<{ active_turn_number: number; timeline_revision: number; story_only: boolean }>(
+    `SELECT c.active_turn_number, COALESCE(c.turn_control_style='flexible_scene', false) AS story_only, COALESCE(s.timeline_revision, 0) AS timeline_revision
        FROM campaign_cast_characters p
        JOIN campaigns c ON c.id = p.campaign_id AND c.owner_user_id = p.owner_user_id
        LEFT JOIN campaign_cast_state s ON s.campaign_id = c.id AND s.owner_user_id = c.owner_user_id
@@ -279,7 +280,10 @@ async function pointOfViewPreviewSection(
   );
   const row = gate.rows[0];
   if (!row) return null;
+  // The character a submission without a choice would use next.
+  const { characterId } = await resolvePointOfViewDefault(database, { ownerUserId, campaignId }, { throughTurn: row.active_turn_number, contextAvailable: row.story_only });
   const situation = await readPointOfViewSituationWithClient(database, { ownerUserId, campaignId }, {
+    characterId,
     boundary: { turnNumber: row.active_turn_number, timelineRevision: row.timeline_revision }
   });
   if (!situation) return null;

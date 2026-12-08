@@ -35,7 +35,7 @@ import { extractPartialNarration, formatNarrationParagraphs, currentStoryOnlyGen
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { withTransaction } from "./pool.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
-import { PointOfViewError, resolveJobPointOfView } from "./point-of-view-repository.js";
+import { PointOfViewError, readPointOfViewMerges, resolveJobPointOfView } from "./point-of-view-repository.js";
 import { CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION } from "../../contracts/src/story-prompt.js";
 import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isCastV2ContextProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { continuityReviewTechnicalDiagnosticProjection, generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
@@ -118,6 +118,7 @@ type ResultRow = {
   mechanics: Record<string, unknown> | null;
   acceptedAt: string | null;
   stateSnapshot: Record<string, unknown> | null;
+  pointOfViewCharacterId: string | null;
 };
 
 type MutationRow = {
@@ -903,6 +904,7 @@ export function createPostgresGenerationCommandRepository(
                 COALESCE(t.input_mode_source, 'explicit') AS "inputModeSource", t.narration, t.choices,
                 t.custom_action_suggestion AS "customActionSuggestion", t.image_prompt AS "imagePrompt",
                 t.model_metadata AS "modelMetadata", t.mechanics_private AS mechanics, t.accepted_at AS "acceptedAt",
+                t.pov_character_id AS "pointOfViewCharacterId",
                 jsonb_build_object(
                   'scratchpad', cs.scratchpad_private, 'trackers', cs.trackers, 'eventTriggers', cs.event_triggers,
                   'pendingEventTriggers', cs.pending_event_triggers, 'rpgStats', cs.rpg_stats
@@ -943,7 +945,8 @@ export function createPostgresGenerationCommandRepository(
         mechanics: row.mechanics,
         acceptedAt: row.acceptedAt!,
         stateSnapshot: row.stateSnapshot || {},
-        reportedCost: costs.get(row.resultTurnId) || null
+        reportedCost: costs.get(row.resultTurnId) || null,
+        pointOfViewCharacterId: (await readPointOfViewMerges(pool, { ownerUserId: scope.ownerUserId, campaignId: row.campaignId }, [row.pointOfViewCharacterId]))(row.pointOfViewCharacterId)
       } as GenerationResult;
     },
 

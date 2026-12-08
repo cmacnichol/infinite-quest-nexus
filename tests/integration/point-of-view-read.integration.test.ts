@@ -3,6 +3,12 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyCastBoundaryChange, copyCampaignCast, copyTurnPovCharacters } from "../../packages/database/src/campaign-cast-lifecycle.js";
 import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
+import Fastify from "fastify";
+import type { PointOfViewSelection } from "../../packages/contracts/src/point-of-view.js";
+import { readTurnPage } from "../../packages/database/src/play-loop-read-repository.js";
+import { createPostgresReaderHistoryRepository } from "../../packages/database/src/reader-history-repository.js";
+import { registerCampaignCastRoutes } from "../../services/api/src/campaign-cast-routes.js";
+import { createApiCampaignCastApplication } from "../../services/runtime/src/campaign-cast-composition.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { assertPointOfViewCharacter, hasSwitchedPointOfView, readPointOfViewContext, readTurnLeaders, resolvePointOfViewDefault,
   type PointOfViewCheck } from "../../packages/database/src/point-of-view-repository.js";
@@ -263,5 +269,104 @@ integration("who a turn belongs to", () => {
     await f.turn(null); await other.turn(null);
     expect(await f.led([other.alden])).toEqual([]);
     await expect(withTransaction(pool, (client) => readTurnLeaders(client, { ...f.scope, ownerUserId: randomUUID() }, 1))).rejects.toThrow();
+  });
+
+  describe("what the clients read", () => {
+    type Config = Parameters<typeof createApiCampaignCastApplication>[1];
+    const everything = { castEditingEnabled: true, castContextEnabled: true, storyMemoryCapability: "r3" } as Config;
+    async function read(campaignId: string, config: Config = everything, owner = ownerUserId) {
+      const app = Fastify();
+      await app.register(registerCampaignCastRoutes, { application: createApiCampaignCastApplication(pool, config), enabled: config.castEditingEnabled === true, resolveOwner: async () => ({ ownerUserId: owner }) });
+      try {
+        const response = await app.inject({ url: `/api/v1/campaigns/${campaignId}/cast/point-of-view` });
+        return { status: response.statusCode, body: response.json() };
+      } finally { await app.close(); }
+    }
+    const storyteller = async (scope: { campaignId: string }, tracking: string | null = "track_and_use", memory = true) => {
+      await pool.query("UPDATE campaigns SET turn_control_style='flexible_scene',character_tracking=$2 WHERE id=$1", [scope.campaignId, tracking]);
+      await pool.query("DELETE FROM campaign_story_memory_enrollments WHERE campaign_id=$1", [scope.campaignId]);
+      if (memory) await pool.query("INSERT INTO campaign_story_memory_enrollments(campaign_id,owner_user_id,capability,review_mode) VALUES($1,$2,'r3','off')", [scope.campaignId, ownerUserId]);
+    };
+    const names = (body: PointOfViewSelection) => body.candidates.map((item) => item.name);
+
+    it("lists eligible characters with status, location and thinness", async () => {
+      const f = await fixture();
+      await storyteller(f.scope);
+      const tomas = await f.create("Tomas"), mara = await f.create("Mara"), gone = await f.create("Gone"), double = await f.create("Double");
+      await f.create("Plain", false);
+      await f.turn(f.alden); await f.turn(mara);
+      await f.edit(mara, { setOverrides: { "story.role": "harbor keeper", "state.location": "the lighthouse", "state.status": "missing" } });
+      await f.edit(tomas, { setOverrides: { "state.location": "the mill" } });
+      await f.merge(double, tomas);
+      await f.remove(gone);
+      const { status, body } = await read(f.scope.campaignId);
+      expect(status).toBe(200);
+      expect(body).toEqual({ playMode: "story_only", available: true, unavailableReason: null, startingCharacterId: f.alden, selectedCharacterId: mara, fallback: null, candidates: [
+        { characterId: f.alden, name: "Alden", startingCharacter: true, status: null, thin: false, lastKnownLocation: null },
+        { characterId: mara, name: "Mara", startingCharacter: false, status: "missing", thin: false, lastKnownLocation: { value: "the lighthouse", turnNumber: 2 } },
+        // A recorded situation is not guidance.
+        { characterId: tomas, name: "Tomas", startingCharacter: false, status: null, thin: true, lastKnownLocation: { value: "the mill", turnNumber: 2 } }
+      ] });
+      await f.edit(mara, { pointOfViewEligible: false });
+      expect((await read(f.scope.campaignId)).body).toMatchObject({ selectedCharacterId: f.alden, fallback: { reason: "not_eligible", previousName: "Mara" } });
+    });
+
+    it("gives the reason when Story Memory, tracking or the installation stops it", async () => {
+      const f = await fixture(), mara = await f.create("Mara");
+      await f.turn(mara);
+      const stopped = async (reason: string, config = everything) => {
+        const { body } = await read(f.scope.campaignId, config);
+        expect(body).toMatchObject({ playMode: "story_only", available: false, unavailableReason: reason, selectedCharacterId: f.alden, fallback: { reason: "context_off", previousName: "Mara" } });
+        expect(names(body)).toEqual(["Alden"]);
+      };
+      await storyteller(f.scope, "track_and_use", false);
+      await stopped("story_memory_off");
+      for (const tracking of ["track", "off"]) { await storyteller(f.scope, tracking); await stopped("tracking_off"); }
+      await storyteller(f.scope, null);
+      expect((await read(f.scope.campaignId)).body).toMatchObject({ available: true, selectedCharacterId: mara });
+      for (const off of [{ castEditingEnabled: false }, { castContextEnabled: false }, { storyMemoryCapability: null }]) await stopped("installation_context_off", { ...everything, ...off } as Config);
+    });
+
+    it("Game mode lists only the Starting Character, and another owner gets 404", async () => {
+      const f = await fixture();
+      await storyteller(f.scope);
+      await f.create("Mara");
+      await pool.query("UPDATE campaigns SET turn_control_style='flexible_action' WHERE id=$1", [f.scope.campaignId]);
+      const { body } = await read(f.scope.campaignId);
+      expect(body).toMatchObject({ playMode: "game", available: false, unavailableReason: null, selectedCharacterId: f.alden, fallback: null });
+      expect(names(body)).toEqual(["Alden"]);
+      expect((await read(f.scope.campaignId, everything, randomUUID())).status).toBe(404);
+    });
+
+    it("answers a campaign without cast rows and creates none", async () => {
+      const scope = await emptyCampaign();
+      await storyteller(scope);
+      const rows = async () => (await pool.query("SELECT (SELECT count(*) FROM campaign_cast_characters WHERE campaign_id=$1) AS people,(SELECT count(*) FROM campaign_cast_state WHERE campaign_id=$1) AS state", [scope.campaignId])).rows[0];
+      const before = await rows();
+      expect((await read(scope.campaignId)).body).toMatchObject({ available: true, startingCharacterId: null, selectedCharacterId: null, fallback: null, candidates: [{ characterId: null, name: "Alden", startingCharacter: true, thin: false }] });
+      expect(await rows()).toEqual(before);
+    });
+
+    it("turn lists resolve a merged id and restore it on Undo merge", async () => {
+      const f = await fixture(), double = await f.create("Double"), mara = await f.create("Mara"), tomas = await f.create("Tomas");
+      await f.turn(null); await f.turn(f.alden); await f.turn(double);
+      const reader = createPostgresReaderHistoryRepository(pool, { turnReportedCosts: async () => new Map() });
+      const led = async () => {
+        const page = (await readTurnPage(pool, ownerUserId, f.scope.campaignId, undefined, 50)).turns.map((turn) => turn.pointOfViewCharacterId);
+        expect((await reader.getEffectiveTurn(f.scope, 3))!.pointOfViewCharacterId).toBe(page[2]);
+        const window = await reader.getSceneWindow(f.scope, { anchorTurnNumber: 3, anchorTurnId: f.turnIds[2]!, direction: "older", neighborLimit: 3 } as never);
+        expect(window!.turns.map((turn) => turn.pointOfViewCharacterId)).toEqual(page);
+        return page;
+      };
+      expect(await led()).toEqual([null, f.alden, double]);
+      const first = await f.merge(double, mara);
+      expect(await led()).toEqual([null, f.alden, mara]);
+      const second = await f.merge(mara, tomas);
+      expect(await led()).toEqual([null, f.alden, tomas]);
+      await f.undoMerge(mara, tomas, second);
+      expect(await led()).toEqual([null, f.alden, mara]);
+      await f.undoMerge(double, mara, first);
+      expect(await led()).toEqual([null, f.alden, double]);
+    });
   });
 });

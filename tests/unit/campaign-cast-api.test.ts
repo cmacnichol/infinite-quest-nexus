@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCampaignCastApi } from "../../packages/client-web/src/campaign-cast-api.js";
 import Fastify from "fastify";
+import { turnSummarySchema } from "../../packages/contracts/src/client-api.js";
 import { registerCampaignCastRoutes } from "../../services/api/src/campaign-cast-routes.js";
 import { dismissedReviewPageSchema, reviewDecisionResultSchema } from "../../packages/contracts/src/campaign-cast-review-decisions.js";
 import { apiErrorEnvelopeSchema } from "../../packages/contracts/src/http.js";
@@ -20,6 +21,19 @@ describe("cast browser adapter", () => {
     expect(await api.workspaceStatus("campaign")).toMatchObject({ legacyServer: true, capabilities: { editing: true, discovery: null, autoMatch: null, backfill: null, context: null }, counts: { identities: null, details: null, conflicts: null } });
     discoveryAvailable = false;
     expect(await api.workspaceStatus("campaign")).toMatchObject({ tracking: null, capabilities: { editing: true, discovery: null } });
+  });
+  it("reads who can lead the next turn, and turns from an older server", async () => {
+    const id = "11111111-1111-4111-8111-111111111111", requests: string[] = [];
+    const selection = { playMode: "story_only", available: true, unavailableReason: null, startingCharacterId: id, selectedCharacterId: id, fallback: null,
+      candidates: [{ characterId: id, name: "Alden", startingCharacter: true, status: null, thin: false, lastKnownLocation: null }] };
+    const api = createCampaignCastApi({ basePath: "/api/v1", session: { authorization: async () => ({}), onUnauthorized: async () => false },
+      fetchImpl: async url => { requests.push(String(url)); return new Response(JSON.stringify(selection), { headers: { "content-type": "application/json" } }); } });
+    expect(await api.pointOfView(id)).toEqual(selection);
+    expect(requests[0]).toContain(`/campaigns/${id}/cast/point-of-view`);
+    const turn = { id, turnNumber: 1, action: "Look.", inputMode: "scene", inputModeSource: "explicit", narration: "You look.", choices: [], customActionSuggestion: "", imagePrompt: "", imageUrl: null,
+      acceptedAt: "2026-01-01T00:00:00.000Z", chronicleRetrieval: null, reportedCost: null };
+    expect(turnSummarySchema.parse(turn)).toEqual(turn);
+    expect(turnSummarySchema.parse({ ...turn, pointOfViewCharacterId: id }).pointOfViewCharacterId).toBe(id);
   });
   it("uses validated review decision endpoints and rejects malformed results", async () => {
     const requests: string[] = [];

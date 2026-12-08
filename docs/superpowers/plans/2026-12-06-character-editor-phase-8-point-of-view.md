@@ -703,9 +703,11 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 - Turn lists resolve merged ids from the campaign's merge events only. They do not project the whole cast for each read.
 - The response has no photo yet. Phase 10 adds it.
 
-- [ ] **Step 1: Write the failing tests:** `lists eligible characters with status, location and thinness`; `gives the reason when Story Memory, tracking or the installation stops it`; `Game mode lists only the Starting Character`; `another owner gets 404`; `turn lists resolve a merged id and restore it on Undo merge`; `older clients' turn responses still parse`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the files and `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(api): list point-of-view candidates and each turn's character`
+- [x] **Step 1: Write the failing tests:** `lists eligible characters with status, location and thinness`; `gives the reason when Story Memory, tracking or the installation stops it`; `Game mode lists only the Starting Character`; `another owner gets 404`; `turn lists resolve a merged id and restore it on Undo merge`; `older clients' turn responses still parse`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the files and `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(api): list point-of-view candidates and each turn's character`
+
+**As built:** The selector's ids are null for a campaign without cast rows, because the read creates none. A submission without an id then uses the Starting Character. Game mode gives no reason, because no setting makes a switch possible there. The client method is `pointOfView` in `campaign-cast-api.ts`, beside the other cast reads. The generation result also carries the turn's character. The situation section in the prompt preview now shows the character the next turn would use.
 
 ### Task 9: Server documentation and the 8a gate
 

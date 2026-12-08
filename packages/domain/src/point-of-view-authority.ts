@@ -55,6 +55,14 @@ export function castVisualReference(person: CastCharacter, limit: number): strin
   return characterVisualReference({ name: authority.name, profile: authority.profile }, null, limit);
 }
 
+/** The name is all the story would get. Aliases and the recorded situation are not guidance. */
+export function isThinAuthority(authority: Readonly<{ characterText: string; profile: CharacterFictionAuthority["profile"] }>): boolean {
+  if (authority.characterText) return false;
+  if (!authority.profile) return true;
+  const { identity: { aliases: _aliases, ...identity }, story, appearance, unclassifiedNotes } = authority.profile;
+  return [identity, story, appearance, { unclassifiedNotes }].every((section) => Object.values(section).every((value) => Array.isArray(value) ? !value.length : !value));
+}
+
 /** Changes with the sent profile, not with the cast revision. */
 export function pointOfViewProfileFingerprint(authority: Readonly<{ source: string; name: string; characterText: string; profile: unknown }>): string {
   return sha256(stableStringify({ source: authority.source, name: authority.name, characterText: authority.characterText, profile: authority.profile }));

@@ -1,9 +1,11 @@
 import { castPointOfViewEligible, type CastCharacter, type CastScope } from "../../contracts/src/campaign-cast.js";
-import { POINT_OF_VIEW_HISTORY_MAX_EARLIER_NAMES, POINT_OF_VIEW_HISTORY_MAX_RUNS, POINT_OF_VIEW_HISTORY_VERSION, pointOfViewHistorySchema,
-  type PointOfViewErrorCode, type PointOfViewHistory } from "../../contracts/src/point-of-view.js";
+import { POINT_OF_VIEW_HISTORY_MAX_EARLIER_NAMES, POINT_OF_VIEW_HISTORY_MAX_RUNS, POINT_OF_VIEW_HISTORY_VERSION, POINT_OF_VIEW_MAX_CANDIDATES, pointOfViewHistorySchema,
+  pointOfViewSelectionSchema, type PointOfViewErrorCode, type PointOfViewHistory, type PointOfViewSelection } from "../../contracts/src/point-of-view.js";
+import type { CharacterTrackingSetting } from "../../contracts/src/campaign-character-settings.js";
 import { projectCastFictionText } from "../../domain/src/character-fiction-authority.js";
-import { ensureStartingCharacterCastRow, readCastSnapshotWithClient } from "./campaign-cast-repository.js";
-import type { DatabaseClient } from "./pool.js";
+import { castCharacterAuthority, isThinAuthority } from "../../domain/src/point-of-view-authority.js";
+import { ensureStartingCharacterCastRow, readCastSnapshotWithClient, readPointOfViewCastWithClient } from "./campaign-cast-repository.js";
+import type { DatabaseClient, DatabasePool } from "./pool.js";
 
 /**
  * Decides who a turn belongs to. The selector read, submission, claim and commit all use these rules.
@@ -42,7 +44,11 @@ async function readCast(client: DatabaseClient, scope: CastScope): Promise<Cast>
     await ensureStartingCharacterCastRow(client, scope);
     ({ characters } = await readCastSnapshotWithClient(client, scope));
   }
-  const startingCharacterId = starting(characters)!, people = new Map(characters.map((person) => [person.id, person]));
+  return castOf(characters, starting(characters)!);
+}
+
+function castOf(characters: readonly CastCharacter[], startingCharacterId: string): Cast {
+  const people = new Map(characters.map((person) => [person.id, person]));
   const find = (id: string) => people.get(id);
   return {
     startingCharacterId, find,
@@ -61,7 +67,11 @@ async function readLeaders(client: DatabaseClient, scope: CastScope, throughTurn
 /** Caller holds the campaign lock. `throughTurn` is the base turn. Game mode passes `contextAvailable: false`. */
 export async function resolvePointOfViewDefault(client: DatabaseClient, scope: CastScope,
   input: { throughTurn: number; contextAvailable: boolean }): Promise<PointOfViewDefault> {
-  const cast = await readCast(client, scope), startingCharacterId = cast.startingCharacterId;
+  return defaultFrom(client, scope, await readCast(client, scope), input);
+}
+
+async function defaultFrom(client: DatabaseClient, scope: CastScope, cast: Cast, input: { throughTurn: number; contextAvailable: boolean }): Promise<PointOfViewDefault> {
+  const startingCharacterId = cast.startingCharacterId;
   const recordedCharacterId = (await client.query<{ pov_character_id: string | null }>(
     "SELECT pov_character_id FROM turns WHERE campaign_id=$1 AND owner_user_id=$2 AND turn_number=$3",
     [scope.campaignId, scope.ownerUserId, input.throughTurn])).rows[0]?.pov_character_id ?? null;
@@ -185,5 +195,66 @@ export async function readTurnLeaders(client: DatabaseClient, scope: CastScope, 
       const wanted = new Set(characterIds.map(cast.resolve));
       return turns.filter((turn) => wanted.has(turn.leader)).map((turn) => turn.id);
     }
+  };
+}
+
+type Installation = Readonly<{ castEditingEnabled: boolean; castContextEnabled: boolean; storyMemoryCapability: unknown }>;
+
+/** Who can lead the next turn, for the selector. The same rules as submission. Writes nothing. Throws `cast_not_found` for another owner. */
+export async function readPointOfViewSelection(client: DatabaseClient, scope: CastScope, installation: Installation): Promise<PointOfViewSelection> {
+  const cast = await readPointOfViewCastWithClient(client, scope);
+  const campaign = (await client.query<{ story_only: boolean; character_tracking: CharacterTrackingSetting | null; enrolled: boolean }>(
+    `SELECT COALESCE(turn_control_style='flexible_scene',false) AS story_only, character_tracking,
+            EXISTS(SELECT 1 FROM campaign_story_memory_enrollments memory WHERE memory.campaign_id=campaigns.id AND memory.owner_user_id=campaigns.owner_user_id) AS enrolled
+       FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0]!;
+  const unavailableReason = !campaign.story_only ? null
+    : !installation.castEditingEnabled || !installation.castContextEnabled || !installation.storyMemoryCapability ? "installation_context_off" as const
+      : !campaign.enrolled ? "story_memory_off" as const
+        : campaign.character_tracking !== null && campaign.character_tracking !== "track_and_use" ? "tracking_off" as const : null;
+  const available = campaign.story_only && unavailableReason === null;
+  const starting = cast.characters.find((person) => person.origin.kind === "protagonist");
+  const chosen = starting ? await defaultFrom(client, scope, castOf(cast.characters, starting.id), { throughTurn: cast.activeTurnNumber, contextAvailable: available }) : null;
+  const candidate = (person: CastCharacter) => {
+    const situation = cast.situation(person), location = situation.fields.find((item) => item.field === "state.location");
+    return { characterId: person.id, name: situation.name, startingCharacter: person.origin.kind === "protagonist",
+      status: projectCastFictionText(person.profile["state.status"]) || null,
+      thin: isThinAuthority(person.origin.kind === "protagonist" ? cast.startingAuthority : castCharacterAuthority(person)),
+      lastKnownLocation: location ? { value: location.value, turnNumber: location.turnNumber } : null };
+  };
+  const others = available ? cast.characters.filter((person) => person.origin.kind !== "protagonist" && !person.removed && !person.mergedIntoCharacterId && castPointOfViewEligible(person))
+    .map(candidate).sort((left, right) => left.name.localeCompare(right.name) || left.characterId.localeCompare(right.characterId)) : [];
+  const listed = others.slice(0, POINT_OF_VIEW_MAX_CANDIDATES - 1), selected = others.find((item) => item.characterId === chosen?.characterId);
+  if (selected && !listed.includes(selected)) listed[listed.length - 1] = selected;
+  return pointOfViewSelectionSchema.parse({
+    playMode: campaign.story_only ? "story_only" : "game", available, unavailableReason,
+    startingCharacterId: starting?.id ?? null, selectedCharacterId: chosen?.characterId ?? null, fallback: chosen?.fallback ?? null,
+    candidates: [starting ? candidate(starting) : { characterId: null, name: projectCastFictionText(cast.startingAuthority.name, 200) || "Main character", startingCharacter: true,
+      status: null, thin: isThinAuthority(cast.startingAuthority), lastKnownLocation: null }, ...listed]
+  });
+}
+
+/** Follows merges for the ids recorded on these turns. Reads the merge events only, not the whole cast. */
+export async function readPointOfViewMerges(database: DatabaseClient | DatabasePool, scope: CastScope, recordedIds: readonly (string | null)[]): Promise<(id: string | null) => string | null> {
+  const ids = [...new Set(recordedIds.filter((id) => typeof id === "string"))];
+  // The Starting Character is never merged away, so an unswitched campaign reads no events.
+  const rows = ids.length === 0 ? [] : (await database.query<{ id: string; command: { kind: string; characterId: string; sourceCharacterId?: string; mergeEventId?: string } }>(
+    `SELECT event.id, item->'command' AS command
+       FROM campaign_cast_events event CROSS JOIN LATERAL jsonb_array_elements(event.payload) item
+      WHERE event.campaign_id=$1 AND event.owner_user_id=$2
+        AND event.effective_turn_number <= (SELECT active_turn_number FROM campaigns WHERE id=$1 AND owner_user_id=$2)
+        AND (event.payload @> '[{"command":{"kind":"merge"}}]' OR event.payload @> '[{"command":{"kind":"unmerge"}}]')
+        AND item->'command'->>'kind' IN ('merge','unmerge')
+        AND EXISTS(SELECT 1 FROM campaign_cast_characters person WHERE person.campaign_id=$1 AND person.owner_user_id=$2 AND person.id=ANY($3::uuid[]) AND person.origin->>'kind'<>'protagonist')
+      ORDER BY event.sequence`, [scope.campaignId, scope.ownerUserId, ids])).rows;
+  const merges = new Map<string, { source: string; target: string }>();
+  for (const { id, command } of rows) {
+    if (command.kind === "merge") merges.set(id, { source: command.sourceCharacterId!, target: command.characterId });
+    else merges.delete(command.mergeEventId!);
+  }
+  const targets = new Map([...merges.values()].map(({ source, target }) => [source, target]));
+  return (recorded) => {
+    let id = recorded;
+    for (const seen = new Set<string>(); id !== null && targets.has(id) && !seen.has(id); id = targets.get(id)!) seen.add(id);
+    return id;
   };
 }
