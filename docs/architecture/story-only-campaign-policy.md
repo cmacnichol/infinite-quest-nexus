@@ -40,6 +40,12 @@ and mechanics-leak checks. It skips RPG assessment, event evaluation, and
 independent semantic scene coverage. Stored RPG data, event triggers, and
 pending events remain durable but do not enter fiction narration.
 
+Only story-only jobs can be led by a character other than the Starting Character.
+That choice is frozen in the job's context options and base identity, not in this
+policy, so both protocols above are unchanged. The chosen character's profile
+reaches the prompt without stats or other mechanics. See
+[ADR 0049](./0049-point-of-view-candidates-and-selection.md).
+
 The submitted direction is required fiction only within authoritative world
 facts and corrected continuity. Unspecified outcomes remain plausible fiction.
 The response must contain four distinct immediate directions and a distinct

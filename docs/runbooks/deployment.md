@@ -505,6 +505,27 @@ Phase 7a ships confident matching and turns it on by default. It adds no migrati
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-matching-writer).
 
+### Character editor redesign point-of-view switching rollback boundary
+
+Phase 8a lets a Storyteller turn be led by a Point-of-View Character other than the Starting Character. It adds no migration. It is the first writer of Story Memory protocol `story-v20-point-of-view`, context policies `current-continuity-v10` and `current-continuity-v11`, base identity `generation-base-v5`, and a non-null `context_options.pointOfView.characterId`. It writes them only when a switch is involved, so a campaign that never switches stores the same jobs as before. Deploy it to production together with Phase 8b, which adds the selector.
+
+- **Before deploying this release,** take a recovery set, replace every API, worker and import node with the new binary, and verify no older image remains. Rolling deploys are not supported: an older worker that claims a switched job holds it for good.
+- **Roll back only to a binary that has the Phase 2 readers, never an older one.** Use the last build before this release; it has them. Before the rollback, stop new turns and let running ones finish. This query lists the switched jobs that are left:
+
+    ```sql
+    SELECT id, owner_user_id, campaign_id, status, error_code, created_at
+      FROM generation_jobs
+     WHERE context_options->'pointOfView'->>'characterId' IS NOT NULL
+       AND status IN ('queued', 'replacement_queued', 'assessing', 'generating', 'validating', 'committing', 'recoverable')
+     ORDER BY created_at;
+    ```
+- **A job held by the older binary does not run again on any build,** including this one after you redeploy it. It parks as `recoverable` with `story_memory_policy_worker_incompatible`, and Retry refuses it. It blocks its campaign until the player discards it and sends the turn again.
+- **The older binary cannot switch.** Every new turn there is led by the Starting Character, also in a campaign whose latest turn was led by somebody else. It does not tell the model who "you" was in the earlier turns, so the story can mix the characters up. Ask players not to continue switched campaigns until this release is back.
+- **Recorded turns keep their character.** `turns.pov_character_id` is not changed by the rollback. Do not clear it to force a downgrade.
+- **To go back further than Phase 2,** restore the recovery set taken before the first write and account for later writes.
+
+See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-point-of-view-switching).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

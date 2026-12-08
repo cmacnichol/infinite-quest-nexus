@@ -4,13 +4,14 @@ import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { castArchiveLifecycle, invalidCastArchiveSequences } from "../fixtures/cast-archive-lifecycle.js";
 import { createDatabasePool, initialOwnerId, type DatabasePool, withTransaction } from "../../packages/database/src/pool.js";
+import { readTurnPage } from "../../packages/database/src/play-loop-read-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { applyCastBatchWithClient, createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
 import { exportCampaignCast, importCampaignCast } from "../../packages/database/src/campaign-cast-portability.js";
 import { loadCampaignArchiveExportSnapshot } from "../../packages/database/src/campaign-archive-export-repository.js";
 import { campaignArchivePayloads } from "../../services/runtime/src/campaign-archive-export-composition.js";
 import { createPostgresSystemArchiveExportRepository } from "../../packages/database/src/system-archive-export-repository.js";
-import { importLegacyStory } from "../helpers/memory-aware-services.js";
+import { branchCampaign, importLegacyStory } from "../helpers/memory-aware-services.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { SYSTEM_ARCHIVE_DOMAINS, type SystemRecordEnvelope } from "../../packages/contracts/src/system-archives.js";
 import { createPostgresSystemArchiveImportRepository } from "../../packages/database/src/system-archive-import-repository.js";
@@ -254,7 +255,7 @@ integration("campaign cast portable authority", () => {
       authorityFingerprint: sha256(randomUUID()), publishedAssets: [],
       payload: { archiveFormat: "manifest_v1", sourceName: "pov.zip", ...(archive as object) }
     }));
-    return { mara, payload, restore };
+    return { mara, scope, payload, restore };
   }
   it("archive import remaps povCharacterId to the new cast character id", async () => {
     const { mara, payload, restore } = await povArchive();
@@ -266,6 +267,28 @@ integration("campaign cast portable authority", () => {
     const rows = (await pool.query("SELECT turn_number,pov_character_id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [restored.campaignId])).rows;
     expect(rows[0]).toMatchObject({ turn_number: 1, pov_character_id: copied.id });
     expect(rows.slice(1).every(row => row.pov_character_id === null)).toBe(true);
+  });
+  it("a switched campaign keeps each turn's character through export, import and branch", async () => {
+    const { mara, scope, restore } = await povArchive();
+    await pool.query(`UPDATE turns SET pov_character_id=(SELECT id FROM campaign_cast_characters WHERE campaign_id=$1 AND origin->>'kind'='protagonist') WHERE campaign_id=$1 AND turn_number=2`, [scope.campaignId]);
+    /** The character of each turn, as the clients read it. */
+    const leaders = async (campaignId: string) => {
+      const people = (await createPostgresCampaignCastRepository(pool).current({ ownerUserId, campaignId })).characters;
+      return (await readTurnPage(pool, ownerUserId, campaignId, undefined, 50)).turns.map(turn => {
+        const person = people.find(item => item.id === turn.pointOfViewCharacterId);
+        return person?.origin.kind === "protagonist" ? "Starting Character" : person?.name;
+      });
+    };
+    const expected = ["Mara", "Starting Character"];
+    expect((await leaders(scope.campaignId)).slice(0, 2)).toEqual(expected);
+    const archive = JSON.parse(JSON.stringify(campaignArchivePayloads(await loadCampaignArchiveExportSnapshot(pool, ownerUserId, scope.campaignId))));
+    const restored = await restore(archive);
+    expect((await leaders(restored.campaignId!)).slice(0, 2)).toEqual(expected);
+    const branch = await branchCampaign(pool, restored.campaignId!, { targetTurnNumber: 2, title: "Switched branch" });
+    expect(await leaders(branch.id)).toEqual(expected);
+    const ids = (await pool.query("SELECT pov_character_id AS id FROM turns WHERE campaign_id=ANY($1) AND turn_number=1", [[scope.campaignId, restored.campaignId, branch.id]])).rows.map(row => row.id);
+    expect(ids).toContain(mara.character.id);
+    expect(new Set(ids).size).toBe(3);
   });
   it("a Campaign Archive of an R1b campaign carries turn Point-of-View ids as payload v6, and Starting Character State Edits and status overrides as cast v6, and re-imports with remapped ids", async () => {
     const story = JSON.parse(await readFile(resolve("tests/fixtures/legacy-story.json"), "utf8"));

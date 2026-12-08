@@ -713,13 +713,15 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
 
 **Files:** `docs/runbooks/campaign-cast.md`, `docs/runbooks/deployment.md`, `docs/architecture/0049-point-of-view-candidates-and-selection.md` (status and shipped details), `docs/architecture/story-only-campaign-policy.md`
 
-- [ ] **Step 1: Write the rollback boundary.** Which build to roll back to; that held jobs do not run again on any build and must be discarded and sent again; how to count them (`context_options->'pointOfView'->>'characterId' IS NOT NULL` with a non-terminal status); the backup to take first.
-- [ ] **Step 2: Add the five codes to the API table,** with what the player should do for each.
-- [ ] **Step 3: Archive and branch check.** Run `tests/integration/campaign-cast-portability.integration.test.ts`, `tests/integration/campaign-archive.integration.test.ts` and `tests/integration/system-archive.integration.test.ts`. Add one case to the first: a switched campaign keeps each turn's character through export, import and branch.
-- [ ] **Step 4: Full gate.** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`, `pnpm --dir docs build`. Run the existing browser file `failed-turn-prompt-retention`, and `pnpm test:e2e:story-only` if it exists. Add the leader rule to ADR 0028 and to `docs/concepts/chronicle-memory.md`.
-- [ ] **Step 5: Commit.** `docs: record the point-of-view rollback boundary`. Request a review of the 8a branch against the Review Focus list, then ask the user before pushing.
+- [x] **Step 1: Write the rollback boundary.** Which build to roll back to; that held jobs do not run again on any build and must be discarded and sent again; how to count them (`context_options->'pointOfView'->>'characterId' IS NOT NULL` with a non-terminal status); the backup to take first.
+- [x] **Step 2: Add the five codes to the API table,** with what the player should do for each.
+- [x] **Step 3: Archive and branch check.** Run `tests/integration/campaign-cast-portability.integration.test.ts`, `tests/integration/campaign-archive.integration.test.ts` and `tests/integration/system-archive.integration.test.ts`. Add one case to the first: a switched campaign keeps each turn's character through export, import and branch.
+- [x] **Step 4: Full gate.** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`, `pnpm --dir docs build`. Run the existing browser file `failed-turn-prompt-retention`, and `pnpm test:e2e:story-only` if it exists. Add the leader rule to ADR 0028 and to `docs/concepts/chronicle-memory.md`.
+- [x] **Step 5: Commit.** `docs: record the point-of-view rollback boundary`. Request a review of the 8a branch against the Review Focus list, then ask the user before pushing.
 
 ---
+
+**As built:** The sync payload in `gameplay` is 30 bytes larger for each turn, because turns now name their character. The review against the Review Focus list was done inline and found no open problem.
 
 ## Part 8b: selector
 

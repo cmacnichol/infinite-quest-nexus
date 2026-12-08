@@ -297,6 +297,25 @@ to four words, and no overflow facts, and it scored the same before and after.
 `tests/integration/chronicle-generation-recall.integration.test.ts` covers them on
 the path that generation uses.
 
+## Turns found by their leader (2026-12-07)
+
+A turn calls the character who leads it "you", so its text often never names them.
+Once the point of view can change, a direction such as "ask Alden what he
+promised" would miss the turns Alden led.
+
+- **The rule applies only after a switch:** the job uses a point-of-view context
+  policy, and the accepted turns and the chosen character together have more than
+  one leader. Otherwise every query is unchanged.
+- **A led passage counts as an entity match** when the direction names its leader
+  and shares at least one keyword with it. Leading a turn is not enough on its own.
+- **Led passages are ranked in their own list,** by keyword score. In a shared list,
+  passages that merely mention the character would fill the limit.
+- **The fusion profile is unchanged.** Only the best entity rank of a passage counts.
+- **The legacy path follows the same rule.**
+- Merged characters are followed, and the owner, campaign and turn cutoff still apply.
+
+`tests/integration/point-of-view-retrieval.integration.test.ts` covers both paths.
+
 ## Long-campaign behaviour
 
 A scaling review of 100-plus-turn campaigns measured retrieval against a real

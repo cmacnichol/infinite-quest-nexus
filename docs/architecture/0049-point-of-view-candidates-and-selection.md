@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-02. Extends [ADR 0046](./0046-point-of-view-character-per-turn.md). Supersedes D8 and D19 of the [character tracking design](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md). Readers ship first; no code exists yet. Records §7.6–§7.7 of the [character editor redesign brief](../superpowers/specs/2026-12-02-character-editor-redesign-design.md); terms follow [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md).
+Accepted 2026-12-02. Extends [ADR 0046](./0046-point-of-view-character-per-turn.md). Supersedes D8 and D19 of the [character tracking design](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md). The readers shipped in Phase 2, the candidate writers in Phases 4 and 5, and the server side of switching in Phase 8a (2026-12-07; see [As shipped](#as-shipped-in-phase-8a)). The selector follows in Phase 8b. Records §7.6–§7.7 of the [character editor redesign brief](../superpowers/specs/2026-12-02-character-editor-redesign-design.md); terms follow [CONTEXT.md](https://github.com/cmacnichol/infinite-quest-nexus/blob/main/CONTEXT.md).
 
 ## Context
 
@@ -27,6 +27,17 @@ Generation also assumes the Starting Character is "you". `selectedCharacterAutho
 - New context policy and story prompt identity versions are frozen per job; older jobs replay unchanged.
 - A new generation base identity, `GenerationBaseIdentityV5` (after the existing cast-aware `generation-base-v4` in [generation-context.ts](../../packages/application/src/memory/generation-context.ts)), freezes the Point-of-View Character's id and profile fingerprint so stale-job detection survives a switch.
 - Storyteller prompts carry no game data, including from the new authority source (D16).
+
+## As shipped in Phase 8a
+
+Where this differs from the decision above, this section is current.
+
+- **Only a switch changes a job.** The new protocol, context policies and base identity are frozen only when the chosen character is not the Starting Character, or when an earlier accepted turn was led by somebody else. Every other job is byte-identical to the previous release.
+- **The model is told who led which turns.** "You" in an old passage means that turn's character. Each switched request carries a short history of who led the turns and names the character of the latest scene.
+- **Chronicle finds turns by their leader.** A led turn rarely names its own character, so a direction that names them also searches the turns they led ([ADR 0028](./0028-chunked-chronicle-retrieval.md#turns-found-by-their-leader-2026-12-07)).
+- **The check runs at claim too,** not only at submission and commit. A job that fails it cannot be retried. The player's direction is kept; the generated text is not added to the story.
+- **A replacement repeats a past choice.** It follows a merge and does not need the candidate tick, but the character must exist at the turn before it.
+- **Illustrations use the turn's character as they looked then,** and never fall back to the Starting Character.
 
 ## Alternatives rejected
 
