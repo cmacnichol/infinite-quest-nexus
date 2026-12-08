@@ -18,7 +18,7 @@ import { castDiscoveryDismissResultSchema, retryCastDiscoverySchema, castDiscove
 import type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
 export type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
 type AppliedDiscovery = { characterIds: string[]; observationIds: string[]; validationSummary?: { accepted: number; unresolved: number; rejected: { localKey: string; code: string }[] } };
-const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
+const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "output_limit", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
 
 /**
  * Whether a campaign's stored Character tracking level grants discovery. The caller's `enabled()` gate already

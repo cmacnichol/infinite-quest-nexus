@@ -1,4 +1,4 @@
-import { CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, CAST_DISCOVERY_MAX_OUTPUT_TOKENS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castFactPolicyOutputSchemaVersion, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
+import { CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castFactPolicyOutputSchemaVersion, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
   assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, originalProviderSchemaVersion, readTextExecutionPlan, selectProviderOutputSchemaV2, type CastFactPolicy, type CastIdentityPolicy } from "@infinite-quest/contracts";
 import { logger } from "../../../packages/logger/src/index.js";
 import { CastDiscoveryExtractionError, type CastDiscoveryExecution, type CastDiscoveryExtractorPort } from "../../../packages/application/src/campaign-cast/discovery.js";
@@ -34,8 +34,7 @@ export async function prepareCastDiscoveryExecution(input: {
   if (input.execution.providerRole !== "text" || !["openrouter", "openai_compatible"].includes(input.execution.providerType)) {
     throw new Error("Cast discovery requires a schema-capable text provider.");
   }
-  const execution = { ...input.execution, requestTimeoutMs: CAST_DISCOVERY_TIMEOUT_MS,
-    maxOutputTokens: Math.min(input.execution.maxOutputTokens, CAST_DISCOVERY_MAX_OUTPUT_TOKENS) };
+  const execution = { ...input.execution, requestTimeoutMs: CAST_DISCOVERY_TIMEOUT_MS };
   const identityPolicy = input.identityPolicy ?? "strict";
   const promptIdentifier = castDiscoveryPolicyPrompt[identityPolicy];
   const promptFor = (factPolicy: CastFactPolicy) => castDiscoveryTrustedPrompt(promptIdentifier, factPolicy);
@@ -104,9 +103,14 @@ export function createCastDiscoveryExtractor(input: { executor: PreparedAuthorin
         invocationKey: "cast_discovery:nonstream", trustedOperationPrompt: prompt, request, preparedRequest,
         logicalReservation: { kind: "cast_discovery", ownerUserId: claim.scope.ownerUserId, jobId: claim.id,
           chunkOrdinal: claim.chunkOrdinal, claimAttempt: claim.attempt, ...(claim.retryGeneration ? { retryGeneration: claim.retryGeneration } : {}), leaseToken: claim.leaseToken } });
-      if (result.outputLimited) return null;
+      if (result.outputLimited) {
+        logger.warn({ event: "cast_discovery_output_limited", jobId: claim.id, campaignId: claim.scope.campaignId, turnNumber: claim.source.turnNumber,
+          claimAttempt: claim.attempt, model: candidate.modelId, maxOutputTokens: candidate.maxOutputTokens });
+        throw new CastDiscoveryExtractionError("output_limit");
+      }
       try { return JSON.parse(result.content) as unknown; } catch { return null; }
     } catch (error) {
+      if (error instanceof CastDiscoveryExtractionError) throw error;
       if (error instanceof PreparedRouteTerminalError && error.code === "prepared_route_lease_lost") throw new CastDiscoveryExtractionError("dispatch_deferred");
       logger.warn({ event: "cast_discovery_provider_failed", jobId: claim.id, campaignId: claim.scope.campaignId, turnNumber: claim.source.turnNumber,
         claimAttempt: claim.attempt, model: candidate.modelId, ...(plan.selection.kind === "openrouter_preset" ? { preset: plan.selection.slug } : {}),
