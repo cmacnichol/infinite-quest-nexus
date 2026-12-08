@@ -39,6 +39,7 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
   api: CampaignCastApi["scans"]; campaignId: string; authority: { revision: number; boundary: CastBoundary };
   data: Awaited<ReturnType<CampaignCastApi["scans"]["latest"]>>; discovery: CastDiscoveryStatus | null;
   readDiscovery(): Promise<CastDiscoveryStatus>; current(): boolean; generationActive(): boolean; refresh(scanId?: string): Promise<void>;
+  dismissFailed?(): Promise<unknown>;
 }) {
   const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "") => {
     const value = document.createElement(tag); value.textContent = text; return value;
@@ -87,6 +88,11 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
     else if (trackedThroughTurn !== null && trackedThroughTurn >= coverageStartTurn) root.append(node("p", `Tracked turns ${coverageStartTurn}–${trackedThroughTurn}.`));
     else root.append(node("p", `Tracking starts at turn ${coverageStartTurn}; no turns are complete yet.`));
     if (firstGap) root.append(node("p", `First tracking gap: turn ${firstGap.turnNumber} (${firstGap.status.replaceAll("_", " ")}).${recovery.diagnostic ? ` ${recovery.diagnostic}` : ""}`));
+  }
+  const dismissFailed = options.dismissFailed;
+  if (dismissFailed && (options.discovery?.automaticJobs?.failed || options.discovery?.firstGap?.status === "failed")) {
+    root.append(node("p", "Clearing failed turns removes them from this report. Their characters are not scanned, and no character is changed."),
+      button("Clear failed turns", () => { void run(dismissFailed); }));
   }
   if (!enabled) root.append(node("p", "New history scans are disabled. Saved progress remains available."));
   if (scan) {

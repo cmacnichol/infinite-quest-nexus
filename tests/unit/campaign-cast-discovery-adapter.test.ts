@@ -10,6 +10,7 @@ import { createProviderResponseFormatCapabilities } from "../../services/runtime
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { deriveTextExecutionPlan } from "../../packages/contracts/src/text-execution-plan.js";
+import { logger } from "../../packages/logger/src/index.js";
 import { PreparedRouteTerminalError } from "../../packages/story-engine/src/preset-route-execution.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -181,6 +182,21 @@ describe("cast discovery runtime execution", () => {
     const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
     await expect(createCastDiscoveryExtractor({ executor: { execute } }).extract(f.value)).rejects.toMatchObject({ diagnostic: "provider_failed" });
     expect(execute).not.toHaveBeenCalled();
+  });
+  it("logs the safe provider failure fields and never the provider message", async () => {
+    const f = await claim(), warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const cause = Object.assign(new Error("secret story text"), { responseFormatDiagnosticCode: "response_format_unsupported" });
+    const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => {
+      throw new PreparedRouteTerminalError("prepared_route_terminal", "unknown", "secret story text", id, { cause }, { providerFailure: {
+        version: 1, source: "http_error", httpStatus: 400, upstreamStatus: 400, reason: "unknown", limitSource: "unknown", retryAfterMs: null, retryAt: null,
+        observedAt: "2026-12-08T00:00:00.000Z", upstreamCode: null, providerName: null, rateLimit: null, successfulResponseStarted: false,
+        emittedOutput: false, metadataStatus: "recognized" } });
+    });
+    await expect(createCastDiscoveryExtractor({ executor: { execute } }).extract(f.value)).rejects.toMatchObject({ diagnostic: "provider_failed" });
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ event: "cast_discovery_provider_failed", jobId: id, turnNumber: 1, model: "frozen-model",
+      preset: "fixture", httpStatus: 400, physicalAttemptId: id, responseFormatDiagnosticCode: "response_format_unsupported" }));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret story text");
+    warn.mockRestore();
   });
   it("reports a capacity deadline as provider_timeout", async () => {
     const f = await claim();

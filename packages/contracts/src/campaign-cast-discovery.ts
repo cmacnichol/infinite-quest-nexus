@@ -96,6 +96,8 @@ export type CastDiscoveryIdentitySnapshot = z.infer<typeof castDiscoveryIdentity
 
 export const retryCastDiscoverySchema = z.object(castWriteBase).strict();
 export const castDiscoveryRetryResultSchema = z.object({ jobId: z.uuid(), retryGeneration: z.number().int().positive() }).strict();
+export const castDiscoveryDismissResultSchema = z.object({ dismissed: z.number().int().nonnegative() }).strict();
+export type CastDiscoveryDismissResult = z.infer<typeof castDiscoveryDismissResultSchema>;
 export type RetryCastDiscovery = z.infer<typeof retryCastDiscoverySchema>;
 export type CastDiscoveryRetryResult = z.infer<typeof castDiscoveryRetryResultSchema>;
 

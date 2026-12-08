@@ -16,10 +16,12 @@ import { CampaignCastError, type CampaignCastWritePort } from "./ports.js";
 import type { CastBackfillApplication } from "./backfill.js";
 import { castDiscoveryStatusSchema, castCandidateQuerySchema, castCandidateListSchema, resolveCastCandidateSchema,
   castCandidateResolutionSchema, retryCastDiscoverySchema, castDiscoveryRetryResultSchema, type RetryCastDiscovery,
+  castDiscoveryDismissResultSchema, type CastDiscoveryDismissResult,
   type CastDiscoveryRetryResult, type CastCandidateQuery, type ResolveCastCandidate } from "@infinite-quest/contracts";
 
 export function createCampaignCastApplication(repository: CampaignCastWritePort,
-  discovery?: { retryFailed(scope: CastScope, id: string, request: RetryCastDiscovery): Promise<CastDiscoveryRetryResult> },
+  discovery?: { retryFailed(scope: CastScope, id: string, request: RetryCastDiscovery): Promise<CastDiscoveryRetryResult>;
+    dismissFailed?(scope: CastScope): Promise<CastDiscoveryDismissResult> },
   scans?: CastBackfillApplication,
   fleshOut?: { preview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").FleshOutPreviewRequest): Promise<import("@infinite-quest/contracts").FleshOutPreviewResponse>;
     draftPreview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").CastDraftPreviewRequest): Promise<import("@infinite-quest/contracts").CastDraftPreviewResponse>;
@@ -95,6 +97,11 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
       const parsedScope = castScopeSchema.parse(scope), parsedRequest = retryCastDiscoverySchema.parse(request);
       if (!discovery) throw new CampaignCastError("cast_discovery_disabled");
       return castDiscoveryRetryResultSchema.parse(await discovery.retryFailed(parsedScope, id, parsedRequest));
+    },
+    async dismissFailedDiscovery(scope: CastScope) {
+      const parsedScope = castScopeSchema.parse(scope);
+      if (!discovery?.dismissFailed) throw new CampaignCastError("cast_discovery_disabled");
+      return castDiscoveryDismissResultSchema.parse(await discovery.dismissFailed(parsedScope));
     },
     async detachAttachment(scope: CastScope, characterId: string, eventId: string, input: DetachCastAttachment) {
       return detachCastAttachmentResultSchema.parse(await repository.detachAttachment(castScopeSchema.parse(scope), characterId, eventId, detachCastAttachmentSchema.parse(input)));

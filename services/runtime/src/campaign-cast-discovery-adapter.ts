@@ -1,5 +1,6 @@
 import { CAST_DISCOVERY_PROTOCOL, CAST_DISCOVERY_TIMEOUT_MS, CAST_DISCOVERY_MAX_OUTPUT_TOKENS, isCastDiscoveryTimeout, castDiscoveryFrozenIdentitySchema, castDiscoveryPolicyPrompt, castFactPolicyOutputSchemaVersion, castDiscoveryTrustedPrompt, bindFrozenResponseContractInvocationV2,
   assertDirectResponseContractRouteBasisAuthority, deriveTextExecutionPlan, originalProviderSchemaVersion, readTextExecutionPlan, selectProviderOutputSchemaV2, type CastFactPolicy, type CastIdentityPolicy } from "@infinite-quest/contracts";
+import { logger } from "../../../packages/logger/src/index.js";
 import { CastDiscoveryExtractionError, type CastDiscoveryExecution, type CastDiscoveryExtractorPort } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { buildCastDiscoveryInput } from "../../../packages/domain/src/campaign-cast-discovery.js";
 import { ContextBudgetError } from "../../../packages/story-engine/src/context-budget.js";
@@ -10,6 +11,18 @@ import { prepareAuthoringTextExecution, prepareTextResponseContractAdmission, ty
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import type { TextExecutionPlanDiscoveryPorts } from "./provider-preset-resolution.js";
+
+/** Closed, safe fields only: provider messages and response bodies can echo story text, so they are never logged. */
+function providerFailureLogFields(error: unknown) {
+  if (!(error instanceof PreparedRouteTerminalError)) return { errorName: error instanceof Error ? error.name : "unknown" };
+  const failure = error.providerFailure;
+  const formatCode = (error.cause as { responseFormatDiagnosticCode?: unknown } | undefined)?.responseFormatDiagnosticCode;
+  return { errorName: error.name, routeCode: error.code, reason: error.reason, physicalAttemptId: error.attemptId,
+    providerResponseId: error.providerResponseId, returnedProviderRoute: error.returnedProviderRoute, openRouterErrorType: error.openRouterErrorType,
+    ...(typeof formatCode === "string" ? { responseFormatDiagnosticCode: formatCode } : {}),
+    ...(failure ? { httpStatus: failure.httpStatus, upstreamStatus: failure.upstreamStatus, upstreamCode: failure.upstreamCode,
+      providerName: failure.providerName, limitSource: failure.limitSource, metadataStatus: failure.metadataStatus } : {}) };
+}
 
 /** Called before acceptance, never inside its database transaction. Performs discovery but no generation. */
 export async function prepareCastDiscoveryExecution(input: {
@@ -95,6 +108,9 @@ export function createCastDiscoveryExtractor(input: { executor: PreparedAuthorin
       try { return JSON.parse(result.content) as unknown; } catch { return null; }
     } catch (error) {
       if (error instanceof PreparedRouteTerminalError && error.code === "prepared_route_lease_lost") throw new CastDiscoveryExtractionError("dispatch_deferred");
+      logger.warn({ event: "cast_discovery_provider_failed", jobId: claim.id, campaignId: claim.scope.campaignId, turnNumber: claim.source.turnNumber,
+        claimAttempt: claim.attempt, model: candidate.modelId, ...(plan.selection.kind === "openrouter_preset" ? { preset: plan.selection.slug } : {}),
+        ...providerFailureLogFields(error) });
       if (error instanceof ContextBudgetError) throw new CastDiscoveryExtractionError("source_requires_manual_scan");
       if (error instanceof PreparedRouteTerminalError && error.reason === "deadline") throw new CastDiscoveryExtractionError("provider_timeout");
       throw new CastDiscoveryExtractionError("provider_failed");
