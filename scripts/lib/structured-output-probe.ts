@@ -9,7 +9,7 @@ import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-res
 import { authoringStageOutputSchema, authoringWorldOutlineSchema } from "../../packages/contracts/src/authoring.js";
 import { castSuggestionSeedSchema, characterProfileOrganizationResultSchema, playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
 import { sourceFactSchema } from "../../packages/contracts/src/source-authoring.js";
-import { castDiscoveryOutputSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { castDiscoveryOutputSchema, castDiscoveryOutputV2Schema } from "../../packages/contracts/src/campaign-cast-discovery.js";
 import { stableStringify } from "../../packages/domain/src/text.js";
 import { buildContinuityReviewInput, validateContinuityReview } from "../../packages/story-engine/src/continuity-review.js";
 import { activatedEventsFromResponse, parseRpgAssessment } from "../../packages/story-engine/src/mechanics.js";
@@ -181,7 +181,7 @@ export function validateResponse(operation: ProbeOperation, value: unknown, sche
       authoringStageOutputSchema.parse({ kind: "source_world", proposal: { world: { title: "Synthetic", genre: "Fantasy", tone: "Measured", premise: "Synthetic", backgroundStory: "Synthetic", firstAction: "Begin", rules: "" } },
         mappings: result.fields.map((field: Record<string, unknown>) => ({ target: "world", path: field.path, value: field.value, supportingFactIds: field.supportingFactIds })), expansionCandidates: [] });
     } else if (operation === "illustration_prompt_refinement") parseRefinedPrompt(JSON.stringify(value));
-    else if (operation === "cast_discovery") castDiscoveryOutputSchema.parse(value);
+    else if (operation === "cast_discovery") ((value as { version?: unknown }).version === 2 ? castDiscoveryOutputV2Schema : castDiscoveryOutputSchema).parse(value);
     else if (operation === "cast_suggestion") (value as { seeds: unknown[] }).seeds.forEach(seed => castSuggestionSeedSchema.parse(seed));
     return { ok: true };
   } catch { return { ok: false, reason: "application_parser" }; }

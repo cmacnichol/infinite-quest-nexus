@@ -353,3 +353,11 @@ describe("after the point of view was switched", () => {
     expect(selected(run(snapshot({ id: mara, name: "Mara" }, starting, others[0]!, { ...others[1]!, source: "authored" })))).toEqual([keela, tomas]);
   });
 });
+
+it("a v3 snapshot uses the modern selector", () => {
+  const input = fixture(), field = { source: "observation", evidenceKind: "turn", evidenceId: "e1", effectiveTurn: 4 };
+  const v3 = { ...input, version: "cast-context-v3", details: [{ characterId: id(1), observations: [], overrides: [] }],
+    fiction: [{ characterId: id(1), fields: [{ ...field, field: "state.location", value: "the gate" }, { ...field, field: "state.status", value: "missing" }] }] };
+  // The v1 selector reads `details`, which is empty here.
+  expect(select(v3).records[0]!.fields.map(item => [item.field, item.value])).toEqual([["state.status", "missing"], ["state.location", "the gate"]]);
+});

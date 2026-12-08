@@ -1,11 +1,11 @@
-import { castDiscoveryOutputSchema, type CastDiscoveryIdentitySnapshot, type CastDiscoveryOutput, type CastDiscoverySource,
-  type CastScope, type TextExecutionPlan, type TextExecutionRouteBasis, type FrozenResponseContractsV2, type CastIdentityPolicy, type CastDiscoveryPromptIdentifier } from "@infinite-quest/contracts";
+import { castDiscoveryOutputSchemaFor, type CastDiscoveryIdentitySnapshot, type CastDiscoveryOutput, type CastDiscoverySource,
+  type CastScope, type TextExecutionPlan, type TextExecutionRouteBasis, type FrozenResponseContractsV2, type CastFactPolicy, type CastIdentityPolicy, type CastDiscoveryPromptIdentifier } from "@infinite-quest/contracts";
 
 export type CastDiscoveryExecution = { providerProfileId: string; plan: TextExecutionPlan;
   /** Older development jobs may lack admission; runtime fails closed. */
   admission?: { routeBasis: TextExecutionRouteBasis; frozenResponseContracts: FrozenResponseContractsV2;
     providerType: "openrouter" | "openai_compatible" | "lmstudio"; configuration: Readonly<Record<string, unknown>>;
-    identityPolicy?: CastIdentityPolicy; promptIdentifier?: CastDiscoveryPromptIdentifier; castPresetsEnabled?: boolean | undefined };
+    identityPolicy?: CastIdentityPolicy; factPolicy?: CastFactPolicy | undefined; promptIdentifier?: CastDiscoveryPromptIdentifier; castPresetsEnabled?: boolean | undefined };
 };
 export type CastDiscoveryClaim = {
   id: string; scope: CastScope; source: CastDiscoverySource; chunkOrdinal: number; chunkCount: number;
@@ -48,7 +48,7 @@ export async function runCastDiscoveryOnce(input: {
       const diagnostic = error instanceof CastDiscoveryExtractionError ? error.diagnostic : "provider_failed";
       return await input.repository.fail(claim, diagnostic) ? diagnostic === "dispatch_deferred" ? "deferred" : "failed" : "lost_lease";
     }
-    const parsed = castDiscoveryOutputSchema.safeParse(value);
+    const parsed = castDiscoveryOutputSchemaFor(claim.execution.admission?.factPolicy).safeParse(value);
     if (!parsed.success) return await input.repository.fail(claim, "invalid_output") ? "failed" : "lost_lease";
     try {
       if (!await input.repository.checkpoint(claim, parsed.data)) return "lost_lease";

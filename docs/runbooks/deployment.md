@@ -559,6 +559,14 @@ Phase 9b writes the Starting Character's profile to the cast journal. Deploy Pha
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-profile).
 
+### Character tracking R2 to R4 readers
+
+Release 10a reads the formats that releases 10b to 10d will write. Nothing changes for players. Apply migration `0147_character_portrait_image_targets`. It lets `image_jobs` hold two portrait targets and changes no data. It checks every existing image job while it holds a lock on the table.
+
+- **It is not a rollback boundary.** This release writes nothing new. You can go back to Phase 9b and leave migration `0147` applied. Its Down migration refuses while a portrait job exists.
+- **Deploy it everywhere before release 10b.** An older binary cannot read a discovery job from 10b, and one such job can stop discovery for every campaign.
+- **After a rollback from 10b, 10c or 10d to this release,** it holds the work it cannot run. The [campaign cast runbook](campaign-cast.md#character-tracking-r2-to-r4-readers) lists what is held and how to find it.
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

@@ -37,7 +37,7 @@ import { withTransaction } from "./pool.js";
 import { resolveGenerationAuthoritySnapshot } from "./generation-authority.js";
 import { PointOfViewError, readPointOfViewMerges, resolveJobPointOfView } from "./point-of-view-repository.js";
 import { CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION } from "../../contracts/src/story-prompt.js";
-import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isCastV2ContextProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
+import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, castContextVersionForProtocol, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
 import { continuityReviewTechnicalDiagnosticProjection, generationReviewSummaryProjection, projectBoundedGenerationReviewSummary } from "./generation-review-summary-projection.js";
 import { generationReviewTechnicalDiagnosticSchema } from "../../contracts/src/generation-review.js";
 import { generationResponseFormatProjection } from "./generation-response-format-projection.js";
@@ -573,7 +573,7 @@ export function createPostgresGenerationCommandRepository(
             baseIdentityVersion: pointOfViewCharacterId !== null ? "generation-base-v5" as const
               : storyMemoryPolicy.castContext ? "generation-base-v4" as const : "generation-base-v3" as const,
             ...(pointOfViewCharacterId === null ? {} : { pointOfViewCharacterId }),
-            castContextVersion: isCastV2ContextProtocol(storyMemoryPolicy.contextProtocol) ? "cast-context-v2" as const : "cast-context-v1" as const,
+            castContextVersion: castContextVersionForProtocol(storyMemoryPolicy.contextProtocol),
             contextProtocol: storyMemoryPolicy.contextProtocol,
             ...(storyMemoryPolicy.castDiscoveryEnabled === undefined ? {} : { castDiscoveryEnabled: storyMemoryPolicy.castDiscoveryEnabled }),
             captureRecentWindow: isHistoryCoverageContextProtocol(storyMemoryPolicy.contextProtocol)
@@ -780,7 +780,7 @@ export function createPostgresGenerationCommandRepository(
             baseIdentityVersion: pointOfViewCharacterId !== null ? "generation-base-v5" as const
               : storyMemoryPolicy.castContext ? "generation-base-v4" as const : "generation-base-v3" as const,
             ...(pointOfViewCharacterId === null ? {} : { pointOfViewCharacterId }),
-            castContextVersion: isCastV2ContextProtocol(storyMemoryPolicy.contextProtocol) ? "cast-context-v2" as const : "cast-context-v1" as const,
+            castContextVersion: castContextVersionForProtocol(storyMemoryPolicy.contextProtocol),
             contextProtocol: storyMemoryPolicy.contextProtocol,
             ...(storyMemoryPolicy.castDiscoveryEnabled === undefined ? {} : { castDiscoveryEnabled: storyMemoryPolicy.castDiscoveryEnabled }),
             captureRecentWindow: isHistoryCoverageContextProtocol(storyMemoryPolicy.contextProtocol)

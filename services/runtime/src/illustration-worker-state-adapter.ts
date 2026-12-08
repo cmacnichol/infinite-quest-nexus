@@ -1,4 +1,5 @@
 import { captureImageActivity, captureSegmentActivity, illustrationActivityDiagnostic, type ImageActivityKind } from "../../../packages/database/src/illustration-activity.js";
+import { RUNNABLE_IMAGE_JOB_TARGETS } from "../../../packages/application/src/illustration/types.js";
 import type {
   ClaimedIllustrationWorkerJob,
   IllustrationWorkerJobFamily,
@@ -59,7 +60,7 @@ const FAMILY_BINDINGS: Readonly<Record<IllustrationWorkerJobFamily, FamilyBindin
   image: {
     table: "image_jobs",
     activeStatus: "generating",
-    claimableWhere: "(status = 'queued' AND next_attempt_at <= now()) OR (status = 'provider_pending' AND next_poll_at <= now()) OR (status IN ('generating', 'downloading') AND lease_expires_at < now())",
+    claimableWhere: `target_type IN (${RUNNABLE_IMAGE_JOB_TARGETS.map(target => `'${target}'`).join(", ")}) AND ((status = 'queued' AND next_attempt_at <= now()) OR (status = 'provider_pending' AND next_poll_at <= now()) OR (status IN ('generating', 'downloading') AND lease_expires_at < now()))`,
     claimOrder: "COALESCE(next_poll_at, next_attempt_at), created_at",
     incrementAttempts: "CASE WHEN remote_job_id IS NULL THEN 1 ELSE 0 END",
     allowedTransitions: ["generating", "provider_pending", "downloading", "completed", "recoverable", "failed", "cancelled"],

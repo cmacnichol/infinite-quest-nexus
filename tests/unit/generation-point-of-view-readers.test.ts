@@ -7,10 +7,12 @@ import {
   HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION,
   HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, LEGACY_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
   POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
+  STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION,
+  isPointOfViewContextProtocol, isPointOfViewStoryProtocol, usesYieldingStateEdits, statusStoryMemoryPromptCompatibilityIdentity,
   PREVIOUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION, STORY_MEMORY_CONTEXT_POLICY_VERSION, STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
   pointOfViewStoryMemoryPromptCompatibilityIdentity
 } from "../../packages/contracts/src/story-prompt.js";
-import { defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../packages/contracts/src/story-memory-policy.js";
+import { castContextVersionForProtocol, isCastV2ContextProtocol, isHistoryCoverageContextProtocol, defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySnapshotSchema, type StoryMemoryPolicySnapshot } from "../../packages/contracts/src/story-memory-policy.js";
 import { generationPointOfViewInputSchema, generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
 import { pointOfViewHistorySchema } from "../../packages/contracts/src/point-of-view.js";
 import { sha256Hex } from "../../packages/contracts/src/hash.js";
@@ -72,6 +74,8 @@ describe("point-of-view generation readers", () => {
     expect(identity.endsWith(`|${POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION}`)).toBe(true);
     const shipped = await resolveStoryMemoryPromptSnapshot({ query: vi.fn().mockResolvedValue({ rows: [] }) } as never,
       { ownerUserId: uuid, scope: "application" }, "off", true, "v3") as unknown as { storyMemoryCompatibility: Record<string, unknown> };
+    const status = statusStoryMemoryPromptCompatibilityIdentity();
+    expect(readPromptSnapshot({ ...shipped, storyMemoryCompatibility: { ...shipped.storyMemoryCompatibility, protocolIdentity: status } }).storyMemoryCompatibility?.protocolIdentity).toBe(status);
     const snapshot = { ...shipped, storyMemoryCompatibility: { ...shipped.storyMemoryCompatibility, protocolIdentity: identity } };
     expect(readPromptSnapshot(snapshot).storyMemoryCompatibility?.protocolIdentity).toBe(identity);
     expect(() => readPromptSnapshot({ ...snapshot, storyMemoryCompatibility: { ...snapshot.storyMemoryCompatibility,
@@ -119,5 +123,39 @@ describe("point-of-view generation readers", () => {
       [writtenPolicies[7]!, povBase, uuid], [writtenPolicies[7]!, base, uuid], [null, povBase, null], [povPolicy, readGenerationBaseIdentity({ ...v5, pointOfViewCharacterId: null }), null]] as const) {
       expect(() => assertGenerationPointOfViewMarkers({ storyMemoryPolicy, baseIdentity, pointOfView: { characterId } })).toThrow("point of view is incomplete");
     }
+  });
+
+  it.each([
+    ["current-continuity-v3", "cast-context-v1", false, false, false],
+    ["current-continuity-v4", "cast-context-v1", false, false, false],
+    ["current-continuity-v5", "cast-context-v1", true, false, false],
+    ["current-continuity-v6", "cast-context-v2", false, false, false],
+    ["current-continuity-v7", "cast-context-v2", true, false, false],
+    ["current-continuity-v8", "cast-context-v2", false, true, false],
+    ["current-continuity-v9", "cast-context-v2", true, true, false],
+    ["current-continuity-v10", "cast-context-v2", false, true, true],
+    ["current-continuity-v11", "cast-context-v2", true, true, true],
+    ["current-continuity-v12", "cast-context-v3", false, true, true],
+    ["current-continuity-v13", "cast-context-v3", true, true, true]
+  ])("every context protocol has the expected cast snapshot version: %s", (protocol, version, history, yields, pointOfView) => {
+    expect(castContextVersionForProtocol(protocol)).toBe(version);
+    expect(isCastV2ContextProtocol(protocol)).toBe(version !== "cast-context-v1");
+    expect(isHistoryCoverageContextProtocol(protocol)).toBe(history);
+    expect(usesYieldingStateEdits(protocol)).toBe(yields);
+    expect(isPointOfViewContextProtocol(protocol)).toBe(pointOfView);
+  });
+
+  it("holds a v21 generation job", () => {
+    expect(isPointOfViewStoryProtocol(STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION)).toBe(true);
+    const status = { ...pov, promptProtocol: STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION };
+    for (const contextProtocol of [STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION]) {
+      const storyMemoryPolicy = storyMemoryPolicySnapshotSchema.parse({ ...status, contextProtocol });
+      expect(generationJobNeedsNewerBinary({ storyMemoryPolicy, baseIdentity: readGenerationBaseIdentity(v5), pointOfView: { characterId: uuid } })).toBe(true);
+      // v21 pairs only with v12 and v13, and they only with v21.
+      expect(storyMemoryPolicySnapshotSchema.safeParse({ ...pov, contextProtocol }).success).toBe(false);
+      const { castDiscoveryEnabled: _discovery, ...withoutDiscovery } = { ...status, contextProtocol };
+      expect(storyMemoryPolicySnapshotSchema.safeParse(withoutDiscovery).success).toBe(false);
+    }
+    expect(storyMemoryPolicySnapshotSchema.safeParse(status).success).toBe(false);
   });
 });

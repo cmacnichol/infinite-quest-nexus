@@ -72,7 +72,7 @@ describe("frozen cast generation protocol", () => {
   it("every context protocol newer than v7 uses yielding state edits", () => {
     const protocols = Object.entries(prompts).filter(([name, value]) => name.endsWith("CONTEXT_POLICY_VERSION") && typeof value === "string").map(([, value]) => value as string);
     expect(protocols).toHaveLength(new Set(protocols).size);
-    expect(protocols.map((value) => Number(value.replace("current-continuity-v", ""))).sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(protocols.map((value) => Number(value.replace("current-continuity-v", ""))).sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     for (const protocol of protocols) {
       const version = Number(protocol.replace("current-continuity-v", ""));
       expect(prompts.usesYieldingStateEdits(protocol), protocol).toBe(version > 7);
@@ -82,6 +82,8 @@ describe("frozen cast generation protocol", () => {
     for (const status of ["current", "off", "pending"] as const) {
       expect(castContextNotice("current-continuity-v10", status)).toBe(castContextNotice("current-continuity-v8", status));
       expect(castContextNotice("current-continuity-v11", status)).toBe(castContextNotice("current-continuity-v9", status));
+      expect(castContextNotice("current-continuity-v12", status)).toBe(castContextNotice("current-continuity-v8", status));
+      expect(castContextNotice("current-continuity-v13", status)).toBe(castContextNotice("current-continuity-v9", status));
       expect(castContextNotice("current-continuity-v10", status)).not.toBe(castContextNotice("current-continuity-v7", status));
     }
   });

@@ -20,8 +20,9 @@ export async function dropTestDatabaseWhenIdle(
   let activeConnections = 0;
 
   do {
+    // Only a test's own connections count. An autovacuum worker can stay longer, and DROP DATABASE stops it.
     const result = await adminPool.query<{ active_connections: string }>(
-      "SELECT count(*)::text AS active_connections FROM pg_stat_activity WHERE datname = $1",
+      "SELECT count(*)::text AS active_connections FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'",
       [databaseName]
     );
     activeConnections = Number.parseInt(result.rows[0]?.active_connections ?? "0", 10);

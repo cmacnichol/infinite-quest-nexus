@@ -59,6 +59,10 @@ export const HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuit
 export const POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION = "story-v20-point-of-view";
 export const POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v10";
 export const HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v11";
+/** Reader-only until the release that sends a character's status to the story. A job with one of these is held. */
+export const STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION = "story-v21-character-status";
+export const STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v12";
+export const HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION = "current-continuity-v13";
 export const CAST_STORY_AUTHORITY_CONTRACT = "Campaign cast authority: use only the selected cast records and supplied evidence. User field overrides govern current portrayal from their effective turn, including intentional empty values. Older conflicting facts remain dated historical evidence; do not restore them as current attributes or treat compliance with a correction as a contradiction. Immutable world rules still apply; unresolved conflicts require uncertainty. Cast coverage is bounded: when tracking is incomplete, use accepted recent history for intervening events, and never infer that an omitted character or field is absent. Aliases identify the supplied stable character only when unambiguous. Prose relationship guidance is not a structured relationship record.";
 export const CAST_V2_STORY_AUTHORITY_CONTRACT = `${CAST_STORY_AUTHORITY_CONTRACT} Authored fields and deliberate campaign edits guide portrayal. Observations are lower-authority dated evidence. When discovery is off, use last-known observations with accepted history; during a tracking gap, an authored goal takes precedence over an older observed goal unless a user override applies. An authored appearance summary and an observed appearance are distinct.`;
 export const CAST_V3_STORY_AUTHORITY_CONTRACT = CAST_V2_STORY_AUTHORITY_CONTRACT.replace("User field overrides govern current portrayal from their effective turn, including intentional empty values.", "User corrections govern current portrayal from their effective turn, including intentional empty values; user state edits govern until later story evidence.").replace("Observations are lower-authority dated evidence.", "Older conflicting observations are lower-authority dated evidence.");
@@ -394,21 +398,33 @@ export function pointOfViewStoryMemoryPromptCompatibilityIdentity(): string {
   return `${POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION}|${STORY_PROMPT_SCHEMA_VERSION}|${POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION}`;
 }
 
+export function statusStoryMemoryPromptCompatibilityIdentity(): string {
+  return `${STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION}|${STORY_PROMPT_SCHEMA_VERSION}|${STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION}`;
+}
+
 export type CastStoryMemoryProtocolVersion = "v1" | "v2" | "v3" | "v4";
 export function castStoryMemoryProtocolVersion(promptProtocol: string): CastStoryMemoryProtocolVersion {
   if (isPointOfViewStoryProtocol(promptProtocol)) return "v4";
   return promptProtocol === CAST_V3_STORY_MEMORY_PROMPT_PROTOCOL_VERSION ? "v3" : promptProtocol === CAST_STORY_MEMORY_PROMPT_PROTOCOL_VERSION ? "v1" : "v2";
 }
 
-/** The story is written for a chosen Point-of-View Character (v20). */
+/** The story is written for a chosen Point-of-View Character (v20 and v21). */
 export function isPointOfViewStoryProtocol(promptProtocol: string | undefined): boolean {
-  return promptProtocol === POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION;
+  return promptProtocol === POINT_OF_VIEW_STORY_MEMORY_PROMPT_PROTOCOL_VERSION
+    || promptProtocol === STATUS_STORY_MEMORY_PROMPT_PROTOCOL_VERSION;
 }
 
-/** The context is built around a chosen Point-of-View Character (v10, v11). */
+/** The context also carries each character's status (v12, v13). */
+export function isStatusContextProtocol(contextProtocol: unknown): boolean {
+  return contextProtocol === STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION
+    || contextProtocol === HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION;
+}
+
+/** The context is built around a chosen Point-of-View Character (v10 to v13). */
 export function isPointOfViewContextProtocol(contextProtocol: string | undefined): boolean {
   return contextProtocol === POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION
-    || contextProtocol === HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION;
+    || contextProtocol === HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION
+    || isStatusContextProtocol(contextProtocol);
 }
 
 /** A user's State Edit yields to later story evidence (v8 and newer). Earlier protocols keep it locked. */
