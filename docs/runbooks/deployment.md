@@ -576,6 +576,21 @@ Release 10b records facts and status from ordinary prose and sends status to the
 - **Before production,** play a few turns with the real text model and compare the recorded facts with the prose. The automated tests use invented paragraphs and a fixture provider.
 - **Direct models** that have not verified `cast-discovery-v2` continue with the old rules. See the [campaign cast runbook](campaign-cast.md#character-tracking-r2-facts-and-status).
 
+### Character tracking R3 Flesh out
+
+Release 10c suggests details for characters and new characters for a scene. Apply migrations `0148_campaign_cast_flesh_out_jobs` and `0149_campaign_cast_scene_pins`. Both only add a table. Deploy release 10b everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
+
+- **It is a rollback boundary.** You can go back only to release 10b or 10a. Leave both migrations applied.
+- **Before a rollback,** turn off automatic runs, so that new characters do not collect jobs that nothing runs:
+
+  ```sql
+  UPDATE campaigns SET auto_flesh_out_new_characters = false WHERE auto_flesh_out_new_characters;
+  ```
+
+- **After a rollback,** queued automatic jobs stay queued, and suggestions that wait for review stay stored but are not shown. Both come back when you go forward again. A character that was added for a scene stays pinned until the player unpins them.
+- **Before production,** use **Flesh out** and **New character for this scene** a few times with the real text model. The automated tests use a fixture provider.
+- **Provider cost.** Nothing runs by itself until a player turns on **Auto flesh out**. See the [campaign cast runbook](campaign-cast.md#character-tracking-r3-flesh-out).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

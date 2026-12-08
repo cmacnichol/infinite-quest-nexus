@@ -322,7 +322,7 @@ export function checkFleshOutProposal(input): { ok: true; tag: "story" | "sugges
 - A suggestion must be fiction, within the field's limit and free of mechanics language. It must not contradict a recorded value of another field. Check only what a program can check: the same field, and pronouns. The prompt asks for the rest.
 - `appearance.description` text can be sorted into structured fields. That uses the tag Suggested, because the split is the model's reading (D51).
 
-- [ ] **Step 1: Write the failing tests** for each rule and each origin: Starting, world, Discovered, Added. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run.** **Step 5: Commit.** `feat(domain): decide what Flesh out may propose`
+- [x] **Step 1: Write the failing tests** for each rule and each origin: Starting, world, Discovered, Added. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run.** **Step 5: Commit.** `feat(domain): decide what Flesh out may propose`
 
 ### Task 8: The manual action
 
@@ -342,8 +342,8 @@ export function checkFleshOutProposal(input): { ok: true; tag: "story" | "sugges
 - A provider failure returns the safe error and a retry button. It does not retry beyond the existing repair attempt.
 - **Accepting** is an ordinary edit: `edit_authored_profile` for world characters, an override for a Discovered or Added Character, and `writeStartingCharacterProfile` for the Starting Character. Story-tagged values keep their evidence fence, so a value whose quote has been corrected is refused.
 
-- [ ] **Step 1: Write the failing tests:** `tags each proposal on the server`; `drops a story proposal whose quote does not support it`; `never sends stats, triggers or trackers, for a Game campaign too`; `refuses a stale preview`; `the Starting Character saves through the profile`; `an accepted suggestion is a user edit and not an Observation`; `rewind follows the existing rule for authored edits`; `the old route still answers an older client`; `another owner gets 404`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run and `pnpm check`.** **Step 5: Commit.** `feat(cast): Flesh out a character from the story and the world`
+- [x] **Step 1: Write the failing tests:** `tags each proposal on the server`; `drops a story proposal whose quote does not support it`; `never sends stats, triggers or trackers, for a Game campaign too`; `refuses a stale preview`; `the Starting Character saves through the profile`; `an accepted suggestion is a user edit and not an Observation`; `rewind follows the existing rule for authored edits`; `the old route still answers an older client`; `another owner gets 404`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run and `pnpm check`.** **Step 5: Commit.** `feat(cast): Flesh out a character from the story and the world`
 
 ### Task 9: Automatic runs
 
@@ -376,8 +376,8 @@ CREATE TABLE campaign_cast_flesh_out_jobs (
 - The worker never edits the character. It stores proposals and sets `ready`.
 - The table is not portable. A branch, archive or transfer drops it, and the settings travel as today. Register this choice in the portability registry.
 
-- [ ] **Step 1: Write the failing tests:** `creates one job for a discovered character when the setting is on`; `none when off, for a world character, for the Starting Character, during a history scan, or on import, branch and transfer`; `accepting all suggestions after a history scan creates none, for items with and without their discovery job`; `answering a review item from a normal turn creates one`; `a second creation path for the same character adds none`; `two workers: one call`; `a crash after dispatch makes no second call`; `an invalid answer and a dropped connection each make one call only`; `no provider: the character is created and the job fails with provider_unavailable`; `a failed job leaves the turn accepted and the next generation starts`; `rewind past the character cancels it`; `turning the checkbox on for an old character queues one, and off and on again queues none`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus `tests/unit/campaign-cast-discovery-worker.test.ts` and the portability registry tests.** **Step 5: Commit.** `feat(cast): flesh out new characters once when asked to`
+- [x] **Step 1: Write the failing tests:** `creates one job for a discovered character when the setting is on`; `none when off, for a world character, for the Starting Character, during a history scan, or on import, branch and transfer`; `accepting all suggestions after a history scan creates none, for items with and without their discovery job`; `answering a review item from a normal turn creates one`; `a second creation path for the same character adds none`; `two workers: one call`; `a crash after dispatch makes no second call`; `an invalid answer and a dropped connection each make one call only`; `no provider: the character is created and the job fails with provider_unavailable`; `a failed job leaves the turn accepted and the next generation starts`; `rewind past the character cancels it`; `turning the checkbox on for an old character queues one, and off and on again queues none`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run, plus `tests/unit/campaign-cast-discovery-worker.test.ts` and the portability registry tests.** **Step 5: Commit.** `feat(cast): flesh out new characters once when asked to`
 
 ### Task 10: Review and workspace
 
@@ -399,8 +399,8 @@ CREATE TABLE campaign_cast_flesh_out_jobs (
 - The settings text says: `Makes one provider call for each new character. You review the result.`
 - The count line: `Automatic calls in this campaign: {n} Flesh out, {m} photos.` It counts dispatched jobs, also failed ones.
 
-- [ ] **Step 1: Write the failing tests,** including `a proposal value with markup is shown as text` and `closing the panel with edits asks first`. In each client's browser file: manual run, untick one, save, undo; an automatic item is reviewed; the selector's thin notice opens Flesh out; the list fits at 390 pixels (one client).
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement, Nexus then web-next.** **Step 4: Run, plus both `character-matching` browser files.** **Step 5: Commit.** `feat(web): review Flesh out proposals field by field`
+- [x] **Step 1: Write the failing tests,** including `a proposal value with markup is shown as text` and `closing the panel with edits asks first`. In each client's browser file: manual run, untick one, save, undo; an automatic item is reviewed; the selector's thin notice opens Flesh out; the list fits at 390 pixels (one client).
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement, Nexus then web-next.** **Step 4: Run, plus both `character-matching` browser files.** **Step 5: Commit.** `feat(web): review Flesh out proposals field by field`
 
 ### Task 11: New character for this scene
 
@@ -421,14 +421,26 @@ CREATE TABLE campaign_cast_flesh_out_jobs (
 - A rewind to before the character was made removes the character. A rewind that only removes the mention leaves the pin off, as the journal says at that turn.
 - Accepting does not start Auto flesh out. The character has just been written.
 
-- [ ] **Step 1: Write the failing tests** for each rule. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run.** **Step 5: Commit.** `feat(cast): suggest a new character for the current scene`
+- [x] **Step 1: Write the failing tests** for each rule. **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run.** **Step 5: Commit.** `feat(cast): suggest a new character for the current scene`
 
 ### Task 12: The 10c gate
 
-- [ ] **Step 1: One D16 test for all prompts,** `tests/unit/storyteller-prompt-audit.test.ts`: discovery, Flesh out, scene suggestions and v21, built from a campaign full of stats, triggers and trackers, contain none of their names or values. Task 15 adds portraits.
-- [ ] **Step 2: Runbook boundary:** queued automatic jobs stay queued under an older build; which settings to turn off before a rollback. User guide pages.
-- [ ] **Step 3: Full gate,** then a real run in both clients with a configured provider, with the user's permission for the cost.
-- [ ] **Step 4: Commit.** `docs: Flesh out operations and guide`. Review, then ask the user before pushing.
+- [x] **Step 1: One D16 test for all prompts,** `tests/unit/storyteller-prompt-audit.test.ts`: discovery, Flesh out, scene suggestions and v21, built from a campaign full of stats, triggers and trackers, contain none of their names or values. Task 15 adds portraits.
+- [x] **Step 2: Runbook boundary:** queued automatic jobs stay queued under an older build; which settings to turn off before a rollback. User guide pages.
+- [x] **Step 3: Full gate.** The real run in both clients with a configured provider is not done. It needs the user's permission for the cost.
+- [x] **Step 4: Commit.** `docs: Flesh out operations and guide`. Review, then ask the user before pushing.
+
+**As built (10c):**
+
+- **No new response format.** Flesh out uses `cast-draft-v1`, where an empty `evidenceIds` list marks an invented value. Scene suggestions use `cast-suggestion-v1`, and the concept becomes the personality. A suggestion is therefore `{ name, role, personality }`, without aliases or a full profile. **Flesh out** fills in the rest.
+- **What is never proposed.** `appearance.description` and `unclassifiedNotes` are also left out. A story value that the player changes is saved without its evidence fence.
+- **`resolve` has no `expectedProfileRevision`,** because the Starting Character never has a job. It refuses a field that is filled in or was never proposed (422).
+- **The automation request also has `expectedCharacterRevision`.** `autoPhoto` is accepted for the Starting Character, and `autoFleshOut` is not.
+- **A rewind keeps `set_automation`** when the same event keeps turn evidence for that character. Jobs of characters that no longer exist are cancelled.
+- **The character's detail response has the finished run too,** so the page can offer **Review suggestions**.
+- **The scene pin's row is not deleted at the first mention.** The unpin is a journal event at that turn. A rewind removes it, so the pin comes back, and the row makes it temporary again. A turn that the character leads also ends the pin. A branch or a transfer copies the row.
+- **A suggested name is also dropped** when it is one word of a known name, a job title or a group. The server checks this again when the player adds the character.
+- **The D16 test** is `tests/unit/storyteller-game-data-exclusion.test.ts`, which existed and covered the story, the reviewer, discovery and Organize. Flesh out and scene suggestions were added to it.
 
 ---
 

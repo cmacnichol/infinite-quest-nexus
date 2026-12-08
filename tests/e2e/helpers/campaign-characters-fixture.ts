@@ -100,13 +100,13 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
   if (fleshOut) {
     overrides[ids.added] = {}; characters[ids.added].pointOfViewEligible = true;
     runs = [{ jobId: "cccccccc-cccc-4ccc-8ccc-ccccccccccc1", characterId: ids.discovered, name: "Mara", proposals: [
-      { path: "story.goals", value: "Keep the gate shut until dawn", tag: "story", evidence: quoted(ids.discovered, "Mara waits at the gate.") },
+      { path: "story.motivations", value: "Keep the gate shut until dawn", tag: "story", evidence: quoted(ids.discovered, "Mara waits at the gate.") },
       { path: "story.personality", value: "Patient and dry", tag: "suggested", evidence: [] }] }];
   }
   const runOf = (id: string) => runs.find(item => item.characterId === id);
   const tobin: FleshOutReviewItem["proposals"] = [
     { path: "story.role", value: "Smith", tag: "story", evidence: quoted(ids.added, "Tobin, the smith, lowers his hammer.") },
-    { path: "story.goals", value: "Pay off the forge", tag: "suggested", evidence: [] },
+    { path: "story.motivations", value: "Pay off the forge", tag: "suggested", evidence: [] },
     { path: "appearance.eyes", value: "Grey", tag: "suggested", evidence: [] }];
   const cast = (): SuggestibleIdentity[] => Object.values(characters).map(person => ({ characterId: person.id, names: [person.name, ...person.aliases],
     learnedAliases: (person.learnedAliases ?? []).map((entry: { alias: string }) => entry.alias), ignored: person.ignored, removed: false }));

@@ -3,6 +3,8 @@ import { planGenerationPromptContext } from "../../services/runtime/src/generati
 import { choiceRepairPreparedRequest } from "../../services/runtime/src/generation-executor-adapter.js";
 import { prepareContinuityRepair, prepareContinuityReview } from "../../services/runtime/src/story-continuity-review-adapter.js";
 import { prepareCastDiscoveryExecution, createCastDiscoveryExtractor } from "../../services/runtime/src/campaign-cast-discovery-adapter.js";
+import { buildCastFleshOutInput } from "../../services/runtime/src/cast-flesh-out.js";
+import { buildSceneSuggestionInput } from "../../services/runtime/src/cast-scene-suggestions.js";
 import { organizeCampaignCharacterProfileForOwner } from "../../services/runtime/src/provider-character-organization-adapter.js";
 import { buildCastDiscoverySource } from "../../packages/domain/src/campaign-cast-discovery.js";
 import { generationStagePolicy } from "../../packages/domain/src/campaign-generation-policy.js";
@@ -177,6 +179,19 @@ describe("Storyteller prompts carry no game data", () => {
     const sent = execute.mock.calls[0]![0].preparedRequest!.body;
     expect(sent).toContain("A lighthouse keeper.");
     expectNoGameData(sent);
+  });
+
+  it("Flesh out and the suggestions for a scene", () => {
+    const mechanics = { rpgStats: stats, defaultTriggers: triggers, eventTriggers: triggers, pendingEventTriggers: pending, trackers };
+    const boundary = { turnNumber: 1, timelineRevision: 0 };
+    const source = { boundary, castRevision: 1, textProviderProfileId: null, storyStyle: "Slow.", latestScene: "Mara waits.", worldContent: { ...mechanics, world: { premise: "A lighthouse coast.", ...mechanics }, playableCharacters: [{ id: "mara", name: "Mara", ...mechanics }] } };
+    const character = { id, name: "Mara", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null }, pinned: true, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0, profile: { "story.role": "Keeper", ...mechanics } };
+    for (const starting of [null, { profile: { ...characterProfileSchema.parse({ story: { background: "Raised here." } }), ...mechanics }, revision: 1 }]) {
+      const sent = JSON.stringify(buildCastFleshOutInput({ ...source, character, evidence: [], observedPaths: [], starting } as never, "Older"));
+      expect(sent).toContain("A lighthouse coast."); expectNoGameData(sent);
+    }
+    const scene = JSON.stringify(buildSceneSuggestionInput({ ...source, knownNames: ["Mara"], nonCharacterRules: [], location: "Pier", ...mechanics } as never, "A sailor"));
+    expect(scene).toContain("Mara waits."); expectNoGameData(scene);
   });
 
   describe("character Organize", () => {

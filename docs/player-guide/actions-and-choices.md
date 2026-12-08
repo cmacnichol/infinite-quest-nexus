@@ -54,8 +54,8 @@ Choose the first character again to bring the choices back.
 **Who is in the list.** The Starting Character always is. Others are listed when
 **Available as point of view** is ticked on their page in **Characters**. A
 character who is dead or missing can still be chosen. If a character is only a
-name so far, a notice says that the narrator will invent the rest. Choose **Open
-character** to fill in their page first.
+name so far, a notice says so, and the narrator invents the rest. Choose **Flesh
+out** in the notice to fill in their page first.
 
 **What the character brings.** The story uses their own profile, appearance and
 last known situation, and new illustrations show them. The other characters,

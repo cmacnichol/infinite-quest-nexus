@@ -482,6 +482,34 @@ The fact rules were measured on 100 invented paragraphs in `tests/fixtures/cast-
 
 See [the deployment notes](deployment.md#character-tracking-r2-facts-and-status).
 
+## Character tracking R3 Flesh out
+
+Release 10c suggests details for characters, on request and once for each new character if the player turns that on. It also suggests new characters for a scene.
+
+| Action | Provider calls | What it writes |
+| --- | --- | --- |
+| **Flesh out** on a character's page (`POST …/cast/:characterId/flesh-out-preview`) | One, and one more to repair an invalid answer | Nothing. The player's choices are saved as ordinary edits |
+| **Auto flesh out** (worker) | One for each character, for ever. No repair and no retry | A row in `campaign_cast_flesh_out_jobs` with the suggestions |
+| **New character for this scene** (`POST …/cast/scene-suggestions`) | One, and one more to repair an invalid answer | Nothing. `POST …/cast/scene-characters` adds the chosen one |
+
+- **All of them use the campaign's text provider,** with the response formats `cast-draft-v1` and `cast-suggestion-v1` that earlier releases already use. A model that has verified these needs nothing new.
+- **Automatic jobs.** `campaign_cast_flesh_out_jobs` holds at most one row for each character. A worker sets `dispatched_at` before it calls the provider. If it stops after that, the job ends as `failed` with `outcome_unknown` and is never sent again. A failed row stays, because it is what prevents a second call. Do not delete it to retry. The player can use **Flesh out** by hand.
+- **Order.** An automatic job waits while the campaign has an unfinished generation. A failed job does not affect the story.
+- **Cost.** `campaigns.auto_flesh_out_new_characters` is off by default. History scans never start a run. The campaign settings show the number of calls, which counts rows with `dispatched_at`, also failed ones.
+- **Temporary pins.** `campaign_cast_scene_pins` names the characters that are pinned until a turn mentions them. The unpin is an ordinary journal event at that turn, so a rewind to before it pins them again. The row goes away when the player pins or unpins, or when a rewind removes the character.
+- **Copies and archives.** Neither table is in an archive. An imported campaign keeps the pin as an ordinary one. A branch or a transfer keeps the pin temporary. Suggestions that wait for review are not copied.
+
+To see what automatic runs did:
+
+```sql
+SELECT campaign_id, status, diagnostic_code, count(*) AS jobs, count(dispatched_at) AS calls
+  FROM campaign_cast_flesh_out_jobs
+ GROUP BY campaign_id, status, diagnostic_code
+ ORDER BY campaign_id, status;
+```
+
+See [the deployment notes](deployment.md#character-tracking-r3-flesh-out).
+
 ## Character tracking R1b writers
 
 Release R1b of [character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) is the first release to write the Starting Character shapes that R0 only read. It adds no new persisted shape: every value below is one the R0 readers already accept. See [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).

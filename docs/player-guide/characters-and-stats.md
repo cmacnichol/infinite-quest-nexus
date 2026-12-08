@@ -109,6 +109,8 @@ Choose **Add character** in the list, enter a name, and choose **Save character*
 
 Where it is turned on, **Add from world** lists characters from the campaign's world version that you can still add. Choose one under **World character** and review the changes. **Always include in context** pins a new character. Choose **Add to campaign** to finish. If someone in the campaign already matches, choose that character and then **Apply world profile to** them instead. Their campaign name and aliases stay.
 
+**New character for this scene** suggests up to four people who could join the current scene. You can write a direction first. It makes one call to your text provider, and sometimes a second call to repair the answer. Choose **Add** beside one of them. The new character is pinned, so the narrator knows about them, and the pin ends when the story first mentions them. Choose **Pin** or **Unpin** yourself to keep it your way. Adding someone does not write them into your next turn, so mention them in your direction if you want them to appear now.
+
 ### While a turn is being written
 
 You cannot save character changes while a story turn is being written or is waiting for you to recover it. The page says so and turns off its editing buttons. Keep the page open to keep what you typed. The Story page and the new web app notice when the turn is finished. In Nexus, choose **Check again**.
@@ -117,13 +119,27 @@ You cannot save character changes while a story turn is being written or is wait
 
 **Organize with AI** is on the Starting Character's page. It asks the campaign's text model to sort the character's existing notes and details into the right fields. Review each proposal beside the existing value, untick any you do not want, and choose **Apply selected**. This saves the ticked proposals at once. **Cancel** changes nothing.
 
-## Draft a character from story evidence
+## Flesh out a character
 
-Open a supporting character from **Characters** and choose **Draft from story** at the top of the page. The Starting Character does not have this button. In the panel that opens, you can write a **Direction (optional)** for the campaign's text model. Then choose **Draft from story** in the panel. If the panel says that an eligible story citation is required, the story does not yet have a passage about this character that can be used.
+**Flesh out** asks the campaign's text model for details that a character does not have yet. It is at the top of each character's page, also the Starting Character's. Each time you ask, it makes one call to your text provider, and sometimes a second call to repair the answer.
 
-The suggestions fill blank fields only. Review each one beside its current value, the quoted passage and the link to the turn. **Creative guidance** marks optional writing guidance that has no passage behind it. Untick any suggestion you do not want.
+1. Choose **Flesh out**. You can write a **Direction (optional)**, such as "older than they look".
+2. Choose **Suggest details**. Only blank fields get a suggestion.
+3. Review the suggestions. **From the story** marks a value that a passage states. Its quote and turn are below it, and it starts ticked. **Suggested** marks a value that the model invented. It starts without a tick.
+4. Tick what you want, change the text if you like, and choose **Save selected**.
 
-**Apply selected suggestions** saves the ticked suggestions to the character at once, as your own edits. To change one afterwards, choose **Edit** in its section. If the story passage changed before you applied the suggestions, the page tells you to run **Draft from story** again. You can also enter your own details directly.
+Nothing is saved before that. The saved values are your own edits, and one **Undo** takes back all of them.
+
+### Auto flesh out
+
+The game can ask for these suggestions by itself when a new character joins the campaign.
+
+- **For the whole campaign,** turn on **Auto flesh out for new characters** in the campaign's character settings, next to **Character matching**. It is off at first. The same place shows how many automatic calls the campaign has made.
+- **For one character,** use **Auto flesh out** on their page.
+- **What it costs.** It makes one call for each character, and never a second one, also if the call fails or you turn it off and on again.
+- **Who gets it.** It covers characters that the story introduces and characters that you add. It does not cover the Starting Character, characters from the world or characters found by **Scan earlier story**.
+
+An automatic run never changes a character. **Needs attention** lists it under **Suggested details**, and the character's page shows **Review suggestions**. Save the ones you want, or choose **Dismiss suggestions**. *Accept all suggestions* does not answer these.
 
 ## Manage a campaign character
 
