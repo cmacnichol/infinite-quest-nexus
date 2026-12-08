@@ -78,6 +78,8 @@ export type RuntimeConfig = {
   castContextEnabled?: boolean;
   /** New eligible jobs use v5 unless an operator performs a compatible-reader rollback. */
   historyCoverageEnabled?: boolean;
+  /** New jobs with history coverage freeze the stable-prefix context order. Frozen jobs keep their own order. */
+  stablePrefixContextEnabled?: boolean;
   castBackfillEnabled?: boolean;
   textProviderConcurrency?: number;
   /** Operator capability ceiling; defaults to R3 for Max campaign memory. */
@@ -311,6 +313,7 @@ export function loadRuntimeConfig(): RuntimeConfig {
     castAutoMatchEnabled: booleanSetting("CAST_AUTO_MATCH_ENABLED", true) && castDiscoveryEnabled,
     castContextEnabled: booleanSetting("CAST_CONTEXT_ENABLED", true) && castEditingEnabled && (castDiscoveryEnabled || castContextWithoutDiscoveryEnabled),
     historyCoverageEnabled: booleanSetting("HISTORY_COVERAGE_ENABLED", true),
+    stablePrefixContextEnabled: booleanSetting("STABLE_PREFIX_CONTEXT_ENABLED", false),
     castBackfillEnabled: booleanSetting("CAST_BACKFILL_ENABLED", false) && castDiscoveryEnabled,
     textProviderConcurrency: requiredIntegerSetting("TEXT_PROVIDER_CONCURRENCY", 2, 1, 1000),
     storyMemoryCapability: storyMemoryCapabilitySetting(),

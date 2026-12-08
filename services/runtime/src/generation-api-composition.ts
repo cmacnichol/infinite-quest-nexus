@@ -445,6 +445,8 @@ export type ApiGenerationOperatorConfig = StoryMemoryOperatorConfig & Readonly<{
   pointOfViewContextEnabled?: boolean;
   /** Installation auto-match; with the other cast flags it resolves the campaign's Character tracking level. */
   castAutoMatchEnabled?: boolean;
+  /** New jobs with history coverage freeze the stable-prefix context order. */
+  stablePrefixContextEnabled?: boolean;
 }>;
 
 export function createApiGenerationApplication(
@@ -464,6 +466,7 @@ export function createApiGenerationApplication(
         ? resolveStoryMemoryPromptSnapshot(client, { ownerUserId, scope: "campaign", campaignId }, storyMemoryPolicy.policy.continuityReview, storyMemoryPolicy.castContext === true, castStoryMemoryProtocolVersion(storyMemoryPolicy.promptProtocol))
         : resolveStoryPromptSnapshot(client, { ownerUserId, scope: "campaign", campaignId }),
       promptProtocolVersion: providers.promptTools.protocolVersion,
+      stablePrefixContextEnabled: resolvedOperatorConfig.stablePrefixContextEnabled === true,
       resolveStoryMemoryPolicySnapshot: (client, scope) => resolveStoryMemoryPolicySnapshot(client, scope, {
          installedCapability: resolvedOperatorConfig.installedCapability,
          enforceEnabled: resolvedOperatorConfig.enforceEnabled,

@@ -1,5 +1,6 @@
 import { captureCancelledIllustrationActivity, captureGenerationActivity } from "./generation-activity.js";
 import type {
+  GenerationContextLayout,
   GenerationRequest,
   GenerationReviewDetail,
   GenerationResult,
@@ -150,6 +151,8 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
   }>) => Promise<StoryMemoryPolicySnapshot | null>;
   /** Whether a new job freezes the Point-of-View marker (`context_options.pointOfView`). Absent means never. */
   usesPointOfViewContext?: (client: DatabaseClient, scope: Readonly<{ ownerUserId: string; campaignId: string }>) => Promise<boolean>;
+  /** Whether a new job with history coverage freezes the stable-prefix order (`context_options.contextLayout`). Absent means never. */
+  stablePrefixContextEnabled?: boolean;
   /** Trusted, local-only queue metadata. It is deliberately not a browser request field. */
   resolveQueuedResponsePolicy?: (client: DatabaseClient, scope: Readonly<{
     ownerUserId: string; campaignId: string; providerProfileId: string; requestedModel: string;
@@ -478,6 +481,9 @@ export function createPostgresGenerationCommandRepository(
     }
     return { storyMemoryPolicy, pointOfViewCharacterId };
   };
+  const frozenContextLayout = (storyMemoryPolicy: StoryMemoryPolicySnapshot | null): { contextLayout?: GenerationContextLayout } =>
+    dependencies.stablePrefixContextEnabled === true && isHistoryCoverageContextProtocol(storyMemoryPolicy?.contextProtocol)
+      ? { contextLayout: "stable-prefix-v1" } : {};
   return {
     async enqueueAppend(scope, request) {
       const requestedModel = requestedModelFor(request);
@@ -592,6 +598,7 @@ export function createPostgresGenerationCommandRepository(
           narrationMaxWords: storyLength.maxWords
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
+          , ...frozenContextLayout(storyMemoryPolicy)
         };
         await client.query("SAVEPOINT enqueue_generation_insert");
         try {
@@ -799,6 +806,7 @@ export function createPostgresGenerationCommandRepository(
           narrationMaxWords: storyLength.maxWords
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
+          , ...frozenContextLayout(storyMemoryPolicy)
         };
         await client.query("SAVEPOINT enqueue_replacement_insert");
         try {
