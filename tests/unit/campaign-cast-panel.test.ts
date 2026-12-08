@@ -639,6 +639,20 @@ describe("legacy cast panel", () => {
       expect(view.resolveFleshOut.mock.calls).toEqual([["campaign", SERA, expect.objectContaining({ expectedCastRevision: 1, expectedBoundary: boundary, accept: [{ path: "story.role", value: "Ferryman" }] })]]);
       expect(view.edit).not.toHaveBeenCalled(); expect(view.find("Undo")).toBeDefined(); expect(view.find("Flesh out")).toBeDefined(); view.panel.requestClose();
     });
+    it("asks about the open section and the suggestions before leaving, and keeps both until each is answered", async () => {
+      const view = waiting(); await open(view); view.click("Review suggestions"); tick(view, "story.personality");
+      const fleshOut = () => view.dialog.querySelector(".cast-flesh-out")!, answer = (root: Element, text: string) => [...root.querySelectorAll("button")].find(item => item.textContent === text)!.click();
+      view.editSection("Identity"); view.type("identity.pronouns", "she/her");
+      view.panel.requestClose(); await view.settle();
+      expect(view.dialog.textContent).toContain("Discard unsaved changes to Identity?"); expect(fleshOut().textContent).not.toContain("Discard your choices");
+      view.click("Discard changes"); await view.settle();
+      expect(fleshOut().textContent).toContain("Discard your choices in Flesh out?"); expect(view.dialog.hasAttribute("open")).toBe(true);
+      answer(fleshOut(), "Keep editing"); await view.settle();
+      expect(view.dialog.hasAttribute("open")).toBe(true); expect(view.dialog.querySelector<HTMLInputElement>(".cast-flesh-out [data-path='story.personality'] input[type=checkbox]")!.checked).toBe(true);
+      view.panel.requestClose(); await view.settle();
+      if (view.find("Discard changes")) { view.click("Discard changes"); await view.settle(); }
+      answer(fleshOut(), "Discard"); await view.settle(); expect(view.dialog.hasAttribute("open")).toBe(false);
+    });
     it("is dismissed with an empty list", async () => {
       const view = waiting(); await open(view); view.click("Review suggestions"); view.click("Dismiss suggestions");
       await vi.waitFor(() => expect(view.dialog.textContent).toContain("The suggestions were dismissed."));

@@ -12,7 +12,8 @@ import { storeStartingProfile } from "./starting-profile.js";
 export const fleshOutAnswer = (proposals: unknown) => ({ content: JSON.stringify({ proposals }), responseId: "r", finishReason: "stop", outputLimited: false, modelInstanceId: "m", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, reportedCost: null, rawMetadata: {} });
 
 /** A Game campaign with a world character, one accepted turn, and a text provider that answers what the test sets. */
-export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: string, extend?: (app: FastifyInstance, resolveOwner: () => Promise<{ ownerUserId: string }>) => Promise<void>) {
+export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: string, extend?: (app: FastifyInstance, resolveOwner: () => Promise<{ ownerUserId: string }>) => Promise<void>,
+  context: { castContextEnabled?: boolean; storyMemoryCapability?: "r3" } = {}) {
   const worldId = randomUUID(), versionId = randomUUID(), campaignId = randomUUID(), turnId = randomUUID(), narration = "Mara has blue eyes. Ilya waits.";
   const scope = { ownerUserId, campaignId }, boundary = { turnNumber: 1, timelineRevision: 0 };
   const content = worldContentSchema.parse({ world: { title: "Fixture", premise: "A drowned coast.", tone: "Quiet", genre: "Mystery" }, rpgStats: [{ id: "grit", name: "STAT-CANARY", value: 41, min: 0, max: 99, note: "" }],
@@ -25,7 +26,7 @@ export async function castFleshOutFixture(pool: DatabasePool, ownerUserId: strin
   await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)", [turnId, ownerUserId, campaignId, narration]);
   const execute = vi.fn(async (_request: { systemPrompt: string; input: string }) => fleshOutAnswer([]));
   const providers = { resolution: { resolveDirect: vi.fn(async (): Promise<unknown> => ({ status: "resolved", providerProfileId: randomUUID(), model: "m" })) }, execution: { text: vi.fn(async () => ({ execute, model: "m", contextWindowTokens: 100_000, maxOutputTokens: 4096 })) } };
-  const config = { castEditingEnabled: true, castPresetsEnabled: true, castLifecycleEnabled: true, castDiscoveryEnabled: true } as const;
+  const config = { castEditingEnabled: true, castPresetsEnabled: true, castLifecycleEnabled: true, castDiscoveryEnabled: true, ...context } as const;
   const repository = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true, lifecycleEnabled: true, discoveryEnabled: true });
   const app = Fastify();
   let owner = ownerUserId;
