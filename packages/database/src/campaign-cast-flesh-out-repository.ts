@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { CastScope, CastSnapshot } from "../../contracts/src/campaign-cast.js";
+import { castWriteResultSchema, type CastScope, type CastSnapshot, type CastWriteResult } from "../../contracts/src/campaign-cast.js";
 import { fleshOutProposalsSchema, type FleshOutProposal, type FleshOutReviewItem } from "../../contracts/src/campaign-cast-flesh-out.js";
 import { CampaignCastError, type CastFleshOutContext } from "../../application/src/campaign-cast/ports.js";
 import type { CastFleshOutClaim, CastFleshOutDiagnostic, CastFleshOutJobPort } from "../../application/src/campaign-cast/flesh-out.js";
@@ -28,9 +28,11 @@ export async function queueAutomaticFleshOut(client: DatabaseClient, scope: Cast
     WHERE c.id=$1 AND c.owner_user_id=$2 ON CONFLICT (campaign_id,character_id) DO NOTHING`, [scope.campaignId, scope.ownerUserId, characterId]);
 }
 
-export async function readFleshOutJob(client: DatabaseClient, scope: CastScope, id: string): Promise<{ characterId: string; status: string; proposals: FleshOutProposal[] } | null> {
-  const row = (await client.query("SELECT character_id,status,proposals FROM campaign_cast_flesh_out_jobs WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3 FOR UPDATE", [id, scope.campaignId, scope.ownerUserId])).rows[0];
-  return row ? { characterId: row.character_id, status: row.status, proposals: fleshOutProposalsSchema.parse(row.proposals ?? []) } : null;
+type FleshOutDismissal = { requestHash: string; result: CastWriteResult };
+export async function readFleshOutJob(client: DatabaseClient, scope: CastScope, id: string): Promise<{ characterId: string; status: string; proposals: FleshOutProposal[]; dismissal: FleshOutDismissal | null } | null> {
+  const row = (await client.query("SELECT character_id,status,proposals,dismissal_receipt FROM campaign_cast_flesh_out_jobs WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3 FOR UPDATE", [id, scope.campaignId, scope.ownerUserId])).rows[0];
+  return row ? { characterId: row.character_id, status: row.status, proposals: fleshOutProposalsSchema.parse(row.proposals ?? []),
+    dismissal: row.dismissal_receipt ? { requestHash: row.dismissal_receipt.requestHash, result: castWriteResultSchema.parse(row.dismissal_receipt.result) } : null } : null;
 }
 
 /** The finished runs that wait for an answer, oldest first. A character that left the cast or is ignored has none. */
@@ -43,8 +45,8 @@ export async function readFleshOutReviewItems(client: DatabaseClient, scope: Cas
   });
 }
 
-export async function resolveFleshOutJob(client: DatabaseClient, id: string): Promise<void> {
-  await client.query("UPDATE campaign_cast_flesh_out_jobs SET status='resolved',updated_at=clock_timestamp() WHERE id=$1 AND status='ready'", [id]);
+export async function resolveFleshOutJob(client: DatabaseClient, id: string, dismissal: FleshOutDismissal | null = null): Promise<void> {
+  await client.query("UPDATE campaign_cast_flesh_out_jobs SET status='resolved',dismissal_receipt=$2,updated_at=clock_timestamp() WHERE id=$1 AND status='ready'", [id, dismissal && JSON.stringify(dismissal)]);
 }
 
 /** After a rewind: the characters that no longer exist have nothing left to fill in or to review. */

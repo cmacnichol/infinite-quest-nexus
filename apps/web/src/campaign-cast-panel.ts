@@ -103,8 +103,8 @@ export function createLegacyCastPanel(options: {
   let reviewChoices: ReviewChoices = new Map();
   /** The open form, when leaving it can lose what the user typed. */
   let form: UnsavedView & { dispose(): void } | null = null;
-  /** The one place that knows what is unsaved; leaving asks it first. */
-  const unsaved = (): UnsavedView | null => [page, form, fleshOut].find(view => view?.dirty()) ?? null;
+  /** The one place that knows what is unsaved; leaving asks each of them first. */
+  const unsaved = (): UnsavedView[] => [page, form, fleshOut].filter(view => view !== null).filter(view => view.dirty());
   let fleshOut: ReturnType<typeof createFleshOutPanel> | null = null;
   /** Writes the open page has in flight; navigation waits for them. */
   let writes = 0, leaving = false, startingOnlyMode = false;
@@ -189,13 +189,22 @@ export function createLegacyCastPanel(options: {
   function closePanel() {
     disposeView(); epoch++; clearInterval(lockPoll); workspace.close(); operationKeys.clear(); dialog.close(); returnFocus?.focus();
   }
+  /** One question after the other. The first "keep editing" ends it. */
+  async function confirmUnsaved(): Promise<boolean> {
+    const asked = new Set<UnsavedView>();
+    for (;;) {
+      const view = unsaved().find(item => !asked.has(item));
+      if (!view) return true;
+      asked.add(view);
+      if (!await view.confirmLeave()) return false;
+    }
+  }
   /** Leaving unsaved edits asks first; a write in flight finishes before anything moves. */
   function requestNavigation(action: () => void) {
     if (writes > 0 || leaving) return;
-    const view = unsaved();
-    if (!view) { action(); return; }
+    if (!unsaved().length) { action(); return; }
     leaving = true;
-    void view.confirmLeave().then(discard => { leaving = false; if (discard) action(); });
+    void confirmUnsaved().then(discard => { leaving = false; if (discard) action(); });
   }
   /** Makes leaving the form in `host` ask `question` while `dirty` is true. Until it is answered, the form cannot be used or submitted. */
   function guardForm(host: HTMLElement, dirty: () => boolean, question: string) {
@@ -660,7 +669,7 @@ export function createLegacyCastPanel(options: {
   /** `notice` says what led here. It shows on the page, or beside the error when the character cannot be read. */
   async function openDetail(id: string, back: PageBack = toRoster, notice = "", suggestions = false): Promise<number | undefined> {
     if (writes > 0 || leaving) return;
-    if (unsaved()) { requestNavigation(() => { void openDetail(id, back, notice, suggestions); }); return; }
+    if (unsaved().length) { requestNavigation(() => { void openDetail(id, back, notice, suggestions); }); return; }
     rosterVisible = false; workspace.select(id);
     const token = ++epoch; shell("Character"); status("Loading character…");
     try {
@@ -1089,7 +1098,7 @@ export function createLegacyCastPanel(options: {
   }
   function message(error: unknown) { return error instanceof Error ? error.message : "The request failed. Please try again."; }
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); const keep = dialog.querySelector<HTMLButtonElement>("[data-keep-editing]"); if (keep) keep.click(); else requestClose(); });
-  const guardUnload = (event: BeforeUnloadEvent) => { if (unsaved()) { event.preventDefault(); event.returnValue = ""; } };
+  const guardUnload = (event: BeforeUnloadEvent) => { if (unsaved().length) { event.preventDefault(); event.returnValue = ""; } };
   window.addEventListener("beforeunload", guardUnload);
   /** The host is going away (a single-page route change): nothing of the panel outlives it, and unsaved edits are not asked about. */
   function dispose() {
