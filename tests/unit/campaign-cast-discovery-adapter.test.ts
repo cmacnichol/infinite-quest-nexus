@@ -89,7 +89,7 @@ describe("cast discovery runtime execution", () => {
   it("freezes a distinct nonstream discovery plan before dispatch", async () => {
     const f = fixture();
     const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f });
-    expect(saved.plan).toMatchObject({ protocolVersion: "cast-discovery-v1", requestTimeoutMs: 120000,
+    expect(saved.plan).toMatchObject({ protocolVersion: "cast-discovery-v1", requestTimeoutMs: 300000,
       candidates: [{ modelId: "frozen-model", maxOutputTokens: 2048 }] });
     expect(saved.plan.prompt).toContain(CAST_DISCOVERY_SYSTEM_PROMPT);
     expect(saved.admission?.frozenResponseContracts.contracts["cast_discovery:nonstream"]).toBeDefined();
