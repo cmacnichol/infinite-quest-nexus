@@ -1,4 +1,4 @@
-import { castTrackedFieldSchema, castFieldSchema, castAuthoredPathSchema, castAuthoredValuesSchema, type CastCharacter, type CastObservation } from "../../contracts/src/campaign-cast.js";
+import { castTrackedFieldSchema, castFieldSchema, castAuthoredPathSchema, castAuthoredValuesSchema, isCastFeatureList, splitCastFeatures, type CastCharacter, type CastObservation } from "../../contracts/src/campaign-cast.js";
 import { characterProfileSchema } from "../../contracts/src/world-library.js";
 import { castEvidenceOrder, resolveSeededCastProfile } from "./campaign-cast.js";
 import { normalizeEntityTerm } from "./entity-references.js";
@@ -81,7 +81,7 @@ export function previewCastMerge(target: CastCharacter, source: CastCharacter, t
 
 /** Convert projected observations to the shape required by authored profile edits. */
 export function castMergeAuthoredValue(path: string, value: string | string[]): string | string[] {
-  return path === "appearance.distinguishingFeatures" && typeof value === "string" ? [value] : value;
+  return isCastFeatureList(path) && typeof value === "string" ? splitCastFeatures(value) : value;
 }
 
 /** A preview is actionable only when every possible resolution can be retained. */

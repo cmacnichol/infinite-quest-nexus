@@ -7,7 +7,7 @@ import { castPromoteSchema, castPromoteResultSchema, type CastPromotionPreview }
 import { castMergeRequestSchema, castUnmergePreviewSchema, castUnmergeRequestSchema } from "../../contracts/src/campaign-cast-merge.js";
 import { castMergeAuthoredValue, castMergeNeedsUnavailableWriter, previewCastMerge } from "../../domain/src/campaign-cast-merge.js";
 import { editAuthoredCastProfileSchema, castFromWorldPreviewQuerySchema, castFromWorldSchema, type EditAuthoredCastProfile, type CastFromWorld, type CastFromWorldPreviewQuery, type CastFromWorldPreview } from "../../contracts/src/campaign-cast-authored.js";
-import { castMatchQuerySchema, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
+import { isCastFeatureList, type CastTrackedField, castMatchQuerySchema, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
 import { isBlockedByNonCharacterRule } from "../../domain/src/campaign-cast-name-matching.js";
 import { buildCastDiscoverySource, supportsCastDraftFact, extractCastDraftFactSpan } from "../../domain/src/campaign-cast-discovery.js";
 import { castMatchConfirmation, castMatchedName, castRangesOverlap, heldLearnedAlias, isConfirmationMarker, isMatchHeldByMerge, projectCastAttachments } from "../../domain/src/campaign-cast-attachments.js";
@@ -595,7 +595,7 @@ export async function readPointOfViewCastWithClient(client: DatabaseClient, rawS
 /** The latest fact that holds a projected value. Mirrors projectCastProfile: a superseded death (or user-evidenced status) still holds the status. */
 function currentFieldObservation(observations: readonly CastObservation[], retracted: ReadonlySet<string>, field: string, value: string): CastObservation | undefined {
   const superseded = new Set(observations.flatMap(item => item.supersedesObservationId ? [item.supersedesObservationId] : []));
-  return observations.filter(item => item.field === field && item.value === value && item.mode === "fact" && !retracted.has(item.id)
+  return observations.filter(item => item.field === field && (item.value === value || isCastFeatureList(field)) && item.mode === "fact" && !retracted.has(item.id)
     && (!superseded.has(item.id) || field === "state.status" && (item.value === "dead" || item.evidence.kind === "user")))
     .sort((a, b) => { const left = castEvidenceOrder(a.evidence), right = castEvidenceOrder(b.evidence); return left[0] - right[0] || left[1] - right[1]; }).at(-1);
 }
@@ -617,6 +617,10 @@ function pointOfViewSituation(projected: Awaited<ReturnType<typeof snapshotProje
   return pointOfViewSituationSchema.parse({ version: POINT_OF_VIEW_SITUATION_VERSION, characterId: person.id,
     name: projectCastFictionText(person.name, 200) || "Unnamed character", asOfTurn: boundary.turnNumber, fields });
 }
+
+const STRUCTURED_APPEARANCE = [["appearance.ancestryOrSpecies", "ancestry or species"], ["appearance.apparentAge", "apparent age"], ["appearance.genderPresentation", "gender presentation"],
+  ["appearance.build", "build"], ["appearance.skinOrComplexion", "skin"], ["appearance.face", "face"], ["appearance.eyes", "eyes"], ["appearance.hair", "hair"],
+  ["appearance.distinguishingFeatures", "distinguishing features"], ["appearance.otherVisualDetails", "other details"]] as const satisfies readonly (readonly [CastTrackedField, string])[];
 
 /** Caller owns the transaction. Lock and read retained authority without initializing cast rows. */
 export async function captureCastGenerationSnapshotWithClient(client: DatabaseClient, rawScope: CastScope,
@@ -667,6 +671,19 @@ export async function captureCastGenerationSnapshotWithClient(client: DatabaseCl
       if (field === "story.goals" && source === "override" && value.trim().length > 600) { const sent = fields.at(-1); if (sent?.field === field) sent.truncated = true; }
     }
     const isStarting = starting !== undefined && person.origin.kind === "protagonist";
+    if (options.version === "cast-context-v3" && !isStarting && !person.campaignProfile) {
+      // Without an authored profile, the recorded looks are single fields. They are sent as the one summary that authored looks use.
+      const looks = STRUCTURED_APPEARANCE.flatMap(([field, label]) => {
+        const value = projectCastFictionText(person.profile[field]), override = detail.overrides.find(item => item.field === field);
+        if (override?.evidence.kind === "user") return value ? [{ text: `${label}: ${value}`, evidence: override.evidence, id: override.evidence.editId, edited: true }] : [];
+        const observation = currentFieldObservation(detail.observations, projected.retractedObservationIds, field, person.profile[field] ?? "");
+        return value && observation ? [{ text: `${label}: ${value}`, evidence: observation.evidence, id: observation.id, edited: false }] : [];
+      });
+      const latest = [...looks].sort((left, right) => castEvidenceOrder(left.evidence)[0] - castEvidenceOrder(right.evidence)[0]).at(-1);
+      // One value has one authority. It is the player's only when the player wrote all of it.
+      if (latest) add("appearance.summary", looks.map(item => item.text).join("; "), looks.every(item => item.edited) ? "override" : "observation",
+        sourceId(latest.id, "appearance.summary"), castEvidenceOrder(latest.evidence)[0], latest.evidence.kind);
+    }
     const profile = isStarting ? starting.authority.profile : person.campaignProfile;
     if (profile) {
       const addAuthored = (path: string, value: unknown) => isStarting ? add(path, value, "authored", sourceId(starting.evidenceId, path))

@@ -567,6 +567,15 @@ Release 10a reads the formats that releases 10b to 10d will write. Nothing chang
 - **Deploy it everywhere before release 10b.** An older binary cannot read a discovery job from 10b, and one such job can stop discovery for every campaign.
 - **After a rollback from 10b, 10c or 10d to this release,** it holds the work it cannot run. The [campaign cast runbook](campaign-cast.md#character-tracking-r2-to-r4-readers) lists what is held and how to find it.
 
+### Character tracking R2 facts and status
+
+Release 10b records facts and status from ordinary prose and sends status to the story. It adds no migration. Deploy release 10a everywhere first, then replace every API and worker node together. Rolling deploys are not supported.
+
+- **It is a rollback boundary.** You can go back only to release 10a. An older binary cannot read a discovery job with the fact policy `sentence_v2`, and one such job can stop discovery for every campaign. It also cannot run `story-v21-character-status`.
+- **Going back to 10a needs no database change.** Release 10a keeps unfinished discovery jobs and scans queued, and parks unfinished story jobs. The player discards a parked story and sends the turn again. Recorded status stays, and 10a shows it, but its new story jobs do not send it. It can show a character with several distinguishing features as a conflict. Going forward again resolves both.
+- **Before production,** play a few turns with the real text model and compare the recorded facts with the prose. The automated tests use invented paragraphs and a fixture provider.
+- **Direct models** that have not verified `cast-discovery-v2` continue with the old rules. See the [campaign cast runbook](campaign-cast.md#character-tracking-r2-facts-and-status).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

@@ -307,7 +307,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   function startEdit(group: Group) {
     if (pending || generationLocked || open?.name === group.name) return;
     const begin = () => {
-      setOpen({ name: group.name, paths: group.fields.filter(field => field.policy.editable).map(field => field.path), edited: new Map(), shown: new Map(), latest: false });
+      setOpen({ name: group.name, paths: group.fields.filter(field => field.policy.editable && !field.policy.removeOnly).map(field => field.path), edited: new Map(), shown: new Map(), latest: false });
       notice = null; retraction = null; render();
       root.querySelector<HTMLElement>(`[data-section="${group.name}"] [data-path] input, [data-section="${group.name}"] [data-path] textarea, [data-section="${group.name}"] [data-path] select`)?.focus();
     };
@@ -438,6 +438,13 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     return region;
   }
 
+  /** Saves the removal of older text at once. An empty correction also hides what the story recorded. */
+  async function removeText(field: PageField) {
+    const section = sectionFor(field.path);
+    if (pending || generationLocked) return;
+    await run(section, [{ kind: "field", path: field.path, value: "" }], new Map([[field.path, field.label]]), false);
+  }
+
   function renderReadField(field: PageField): HTMLElement | null {
     if (!hasFieldValue(field) && field.origin !== "conflicted" && field.origin !== "claim") return null;
     const row = el("div"); row.className = "character-page-field"; row.dataset.path = field.path;
@@ -451,6 +458,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
       if (observationId) item.append(button("This is wrong", () => { void startRetraction(field.path, observationId); }, pending || generationLocked));
       row.append(item);
     }
+    if (field.policy.removeOnly && field.policy.editable && open) row.append(button("Remove this text", () => { void removeText(field); }, pending || generationLocked));
     const retractable = options.retraction ? retractableFieldObservation(field) : null;
     if (retractable) row.append(button("This is wrong", () => { void startRetraction(field.path, retractable); }, pending || generationLocked));
     if (retraction?.path === field.path) {

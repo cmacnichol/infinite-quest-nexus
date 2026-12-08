@@ -46,6 +46,20 @@ describe("sheet provenance", () => {
     d.observations = [fact("a", "appearance.description", "Armored", 20)];
     expect(field(d, "appearance.description")).toMatchObject({ origin: "user", storyDiffers: { value: "Armored", turn: 20 } });
   });
+  it("gives a status its turn and quote, also when a later fact tried to replace a death", () => {
+    const d = detail(), death = fact("death", "state.status", "dead", 3), later = fact("later", "state.status", "alive", 5, "death");
+    if (death.evidence.kind === "turn") death.evidence.quote = "Mira died at dawn.";
+    d.observations = [death, later]; d.character.profile["state.status"] = "dead";
+    expect(field(d, "state.status")).toMatchObject({ value: "dead", origin: "observed", observedTurn: 3, quote: "Mira died at dawn." });
+    expect(field(detail(), "state.status")).toMatchObject({ value: null, origin: "unknown" });
+    expect(field(detail(), "state.status")).not.toHaveProperty("quote");
+  });
+  it("shows distinguishing features as a list and older appearance text last, under its own label", () => {
+    const d = detail(); d.character.profile["appearance.distinguishingFeatures"] = "a scar; a raven tattoo"; d.character.profile["appearance.description"] = "Tall and grey";
+    d.observations = [fact("a", "appearance.distinguishingFeatures", "a scar", 3), fact("b", "appearance.distinguishingFeatures", "a raven tattoo", 4), fact("c", "appearance.description", "Tall and grey", 2)];
+    expect(field(d, "appearance.distinguishingFeatures")).toMatchObject({ value: ["a scar", "a raven tattoo"], origin: "observed", observedTurn: 4 });
+    expect(field(d, "appearance.description")).toMatchObject({ label: "Other visual details (older text)", value: "Tall and grey" });
+  });
   it("leaves Main Character provenance empty", () => {
     const profile = { name: "Mira", profile: characterProfileSchema.parse({}) } as any;
     for (const f of buildCharacterSheet({ kind: "protagonist", profile, revision: 1 }).sections.flatMap(s => s.fields)) expect(f).toMatchObject({ editTurn: null, observedTurn: null, replacedEditTurn: null, storyDiffers: null, retractable: null, retractableObservationIds: [] });

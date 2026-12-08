@@ -194,6 +194,23 @@ integration("readers for the tracking R2 to R4 formats", () => {
     expect(await capture("cast-context-v3")).toEqual([{ field: "state.status", value: "dead", source: "observation", evidenceKind: "turn", evidenceId: `${death}:state.status`, effectiveTurn: 1 }]);
   });
 
+  it("sends a Discovered Character's structured appearance in a v3 snapshot", async () => {
+    const f = await campaign(2), repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
+    const cast = await repo.current(f.scope);
+    const mara = (await repo.create(f.scope, { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: randomUUID(), name: "Mara", aliases: [], profile: {} })).character.id;
+    const evidence = { kind: "turn" as const, turnId: f.turnIds[0]!, turnNumber: 1, narrationRevision: 0, sourceHash: sha256("Mara has blue eyes."), paragraphId: "p1", quote: "Mara has blue eyes." };
+    await repo.applyBatch(f.scope, { boundary: { turnNumber: 2, timelineRevision: 0 }, idempotencyKey: randomUUID(),
+      commands: ([["appearance.eyes", "blue"], ["appearance.distinguishingFeatures", "a scar"], ["appearance.distinguishingFeatures", "a raven tattoo"]] as const).map(([field, value]) =>
+        ({ kind: "observe" as const, characterId: mara, field, value, mode: "fact" as const, speakerCharacterId: null, supersedesObservationId: null, evidence })) });
+    const capture = async (version: "cast-context-v2" | "cast-context-v3") => (await withTransaction(pool, client =>
+      captureCastGenerationSnapshotWithClient(client, f.scope, { discoveryEnabled: false, version }))).snapshot.fiction!.find(item => item.characterId === mara)!.fields;
+    expect(await capture("cast-context-v2")).toEqual([]);
+    const [summary, ...rest] = await capture("cast-context-v3");
+    expect(rest).toEqual([]);
+    expect(summary).toMatchObject({ field: "appearance.summary", source: "observation", effectiveTurn: 1 });
+    expect(summary!.value).toContain("blue"); expect(summary!.value).toContain("a scar; a raven tattoo");
+  });
+
   it("leaves a portrait image job queued and runs a cover job beside it", async () => {
     const f = await campaign(1), providerProfileId = randomUUID();
     await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,provider_role,base_url,default_model,context_window_tokens,max_output_tokens,temperature,configuration)

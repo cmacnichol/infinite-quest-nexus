@@ -37,7 +37,7 @@ Open **Needs attention** to work through names the game was not sure about. Pass
 
 Creating a separate character or attaching an identity does not automatically approve disputed details. **Skip for now** leaves the item undecided for another pass.
 
-For a detail supported by the original narration, **Apply and next** accepts the proposed value as an observation from that turn. For example, accepting an older location does not replace a more recent location. Conflicting stable details can still require a decision. To choose the value yourself, open **Set an override**, change the text if you want, and choose **Keep as override**. The story does not replace an override, except for goals, location, condition and current clothing, which a later turn can still update. To drop an override, choose **Edit** in that section of the character's page and use the button under the field, such as **Use discovered value**. **Dismiss detail** records no character fact. These choices affect this campaign, not the world version or previously accepted narration.
+For a detail supported by the original narration, **Apply and next** accepts the proposed value as an observation from that turn. For example, accepting an older location does not replace a more recent location. Conflicting stable details can still require a decision. To choose the value yourself, open **Set an override**, change the text if you want, and choose **Keep as override**. The story does not replace an override, except for goals, location, condition, current clothing and status, which a later turn can still update. To drop an override, choose **Edit** in that section of the character's page and use the button under the field, such as **Use discovered value**. **Dismiss detail** records no character fact. These choices affect this campaign, not the world version or previously accepted narration.
 
 In character review, **Skip for now** only moves past an item for the current review session. **Dismiss** hides that proposed identity and its details for the same source; **Dismiss detail** hides just that proposed detail, including when you then attach or create the identity. Neither action deletes the story or bans a name. A different turn or corrected narration can produce new evidence to review. Open **Dismissed** and choose **Undo** to return a decision to pending review. Earlier dismissals made before this recovery workflow remain effective but cannot be listed or undone here. Dismissals are operational inbox decisions and do not travel with campaign archives or branches, so imported or branched history can be reviewed again.
 
@@ -75,7 +75,7 @@ In the list, **Point of view** marks the character the next turn follows, and **
 
 Labels on the page show where a value came from. **Your edit** and **From story** include the turn. **Unverified claim** marks something that was said but not confirmed. **Conflict** means the story gives different values: choose **Edit**, then **Use this** beside the right one, and save.
 
-Goals, location, condition and current clothing follow the story. You can edit them, and a later turn can replace your edit. The page then says which edit was replaced. Your edits to a supporting character's other details stay until you change or clear them. If the story later says something different, the page shows **Story differs** with the story's value.
+Goals, location, condition, current clothing and status follow the story. You can edit them, and a later turn can replace your edit. The page then says which edit was replaced. [Dead](#dead-missing-or-departed) is the exception. Your edits to a supporting character's other details stay until you change or clear them. If the story later says something different, the page shows **Story differs** with the story's value.
 
 If a detail from the story is wrong, choose **This is wrong** under it. The page shows what the field will say afterwards. Choose **Confirm** to go ahead. This is available for supporting characters, when the detail can be withdrawn.
 
@@ -89,6 +89,19 @@ To drop an edit, choose **Edit** in that section and use the button under the fi
 These buttons save at once. You do not need to choose **Save**.
 
 For a character that came from the world, the **Appearance** section also has a field named **Observed in story**. It holds what the story has said about their looks, separate from the world's own description.
+
+The story fills the separate appearance fields, such as hair, eyes and build. A character from before these fields existed can also show **Other visual details (older text)**. You can read that text but not change it. Choose **Edit** and then **Remove this text** when the other fields cover it. **Undo** brings it back.
+
+### Dead, missing or departed
+
+When the narration says that someone died, went missing, left for good or came back, the game records it as the character's **Status**. The page shows the turn and the sentence it came from. A character without a recorded status shows none.
+
+- **To set or change a status,** choose **Edit** in the **Story** section. A later turn can replace your choice, except that the story never takes back **Dead** by itself.
+- **If someone in the story only says that a character is dead,** or if a dead character seems to be alive again, **Needs attention** asks you. **Set status to** saves your answer as your own edit. *Accept all suggestions* does not answer these.
+- **The narrator is told about status.** A dead or departed character is left out of what the narrator reads unless your direction, the current scene or an open plot thread involves them. Pinning them does not change this. **Likely included for this input** shows who is left out and why.
+- **If your point-of-view character dies,** the story does not end by itself. You decide how it goes on, or choose someone else to follow.
+
+The game records status in new turns. It does not go back to turns it has already read, and **Scan earlier story** skips those turns too. Set the status yourself for someone who died earlier.
 
 ### Add a character
 

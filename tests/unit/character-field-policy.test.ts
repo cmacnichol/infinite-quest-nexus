@@ -98,6 +98,14 @@ describe("fieldPolicy", () => {
     for (const path of ["appearance.clothing", "appearance.equipmentAndAccessories"]) expect(subjectFields(cast("added")).map((field) => field.path)).not.toContain(path);
   });
 
+  it("every campaign character takes structured appearance, and older text can only be read or removed", () => {
+    for (const origin of ["discovered", "added", "startingCast"] as const) {
+      expect(subjectFields(cast(origin)).map((field) => field.path), origin).toContain("appearance.distinguishingFeatures");
+      expect(fieldPolicy(cast(origin), "appearance.description", context()), origin).toMatchObject({ editable: true, removeOnly: true });
+      expect(fieldPolicy(cast(origin), "appearance.eyes", context()), origin).not.toHaveProperty("removeOnly");
+    }
+  });
+
   it("an Added Character shows and routes appearance.hair as a cast-edit correction", () => {
     for (const origin of ["added", "discovered"] as const) {
       expect(subjectFields(cast(origin)).map((field) => field.path), origin).toEqual(expect.arrayContaining(["appearance.hair", "appearance.eyes"]));

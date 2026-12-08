@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { NON_STARTING_ACTIONS, ROLE_EDITS, campaignId, expectMoreActions, ids, openCard, openStoryPage, pointOfViewInCharacters, routeCharactersApi, section } from "./helpers/campaign-characters-fixture.js";
+import { NON_STARTING_ACTIONS, ROLE_EDITS, campaignId, expectMoreActions, ids, openCard, openStoryPage, pointOfViewInCharacters, routeCharactersApi, section, statusAndDetailsInCharacters } from "./helpers/campaign-characters-fixture.js";
 import { captureViewport, setZoom, zoomContext } from "./helpers/native-zoom.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
@@ -137,6 +137,11 @@ for (const width of [1366, 390]) {
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   });
 }
+
+test("a status set by the story can be changed and undone, and older appearance text can be removed", async ({ page }) => {
+  const api = await fixture(page);
+  await statusAndDetailsInCharacters(api, () => openCharacters(page));
+});
 
 test("the selector, the Point of view badge and the checkbox stay in step", async ({ page }) => {
   await fixture(page, "flexible_scene");

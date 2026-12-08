@@ -467,6 +467,21 @@ SELECT id, campaign_id, world_id, target_type, status
 
 See [the deployment notes](deployment.md#character-tracking-r2-to-r4-readers).
 
+## Character tracking R2 facts and status
+
+Release 10b records more from ordinary prose and tells the story who is dead or gone. It adds no migration and no setting.
+
+- **New discovery jobs freeze the fact policy `sentence_v2`** and the response schema `cast-discovery-v2`. Speech, negation, plans and conditions now refuse only the clause they are in. Before, one quotation mark in a paragraph refused all its facts. Jobs that were frozen earlier, and their retries, keep the old rules.
+- **A direct model needs a verified `cast-discovery-v2`.** If it has verified only `cast-discovery-v1`, its new jobs use the old fact policy. Discovery continues, but finds less and records no status. Verify the model's structured output for the new schema to change this. Jobs with `factPolicy` missing in `execution_snapshot.admission` use the old policy.
+- **Status is an observation on `state.status`** with the value `dead`, `missing`, `departed` or `alive`. Discovery never replaces `dead`. Text that contradicts a recorded death goes to review, and accepting it saves a State Edit that can be undone. A death that only a speaker claims also goes to review.
+- **The history is not read again.** A scan skips a turn that discovery has already finished. Deaths in those turns need a status set by hand.
+- **New story jobs with cast editing and cast context** use `story-v21-character-status` with `current-continuity-v12`, or `current-continuity-v13` with history coverage. The snapshot names the Starting Character when nobody switched. `dead` and `departed` characters are left out with the omission reason `status` unless the direction, the scene or an open thread involves them, or they led the turn before.
+- **Appearance.** Discovered Characters get separate appearance fields. The story receives them as one appearance summary. Several distinguishing features are kept together and are not a conflict.
+
+The fact rules were measured on 100 invented paragraphs in `tests/fixtures/cast-facts/sentence-v2.v1.json`. `tests/unit/cast-fact-evaluation.test.ts` fails if a later change passes the limits. There are no figures from a real text model yet.
+
+See [the deployment notes](deployment.md#character-tracking-r2-facts-and-status).
+
 ## Character tracking R1b writers
 
 Release R1b of [character tracking](../superpowers/specs/2026-11-30-character-tracking-and-cast-generation-design.md) is the first release to write the Starting Character shapes that R0 only read. It adds no new persisted shape: every value below is one the R0 readers already accept. See [ADR 0046](../architecture/0046-point-of-view-character-per-turn.md).

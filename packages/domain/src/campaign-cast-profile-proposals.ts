@@ -1,4 +1,4 @@
-import { CAST_POV_SITUATION_FIELDS, type CastTrackedField, type CastOrigin } from "../../contracts/src/campaign-cast.js";
+import { CAST_POV_SITUATION_FIELDS, splitCastFeatures, type CastTrackedField, type CastOrigin } from "../../contracts/src/campaign-cast.js";
 import type { CharacterProfile } from "../../contracts/src/world-library.js";
 import { authoredPathForCastField, PROFILE_EDIT_PROPOSAL_REASON } from "../../contracts/src/campaign-cast-discovery.js";
 import { isSeededFixedCandidateHidden } from "./campaign-cast.js";
@@ -31,14 +31,13 @@ export function authoredValueForCastField(profile: CharacterProfile | undefined,
 }
 
 const FEATURES = "appearance.distinguishingFeatures";
-const featureList = (value: string) => value.split(";").map(item => item.trim()).filter(Boolean);
 /** The value a proposal puts in the profile. A new distinguishing feature joins the recorded ones; every other value replaces the old one. */
 export function proposedValueForCastField(current: string | undefined, field: CastTrackedField, value: string): string {
-  return field === FEATURES && current?.trim() ? [...featureList(current), value].join("; ") : value;
+  return field === FEATURES && current?.trim() ? [...splitCastFeatures(current), value].join("; ") : value;
 }
 /** The shape the authored profile stores for a field. */
 export function authoredShapeForCastField(field: CastTrackedField, value: string): string | string[] {
-  return field === FEATURES ? featureList(value) : value;
+  return field === FEATURES ? splitCastFeatures(value) : value;
 }
 
 /** Splits discovered observations into Observations to record and lasting changes to propose for review. */
@@ -49,7 +48,7 @@ export function partitionAuthoredObservations<T extends { field: CastTrackedFiel
     if (!isLastingFieldFor(subject, observation.field)) { observe.push(observation); continue; }
     const current = currentValue(observation.field)?.trim().toLowerCase();
     const value = observation.value.trim().toLowerCase();
-    if (current !== undefined && (observation.field === FEATURES ? featureList(current).includes(value) : current === value)) continue;
+    if (current !== undefined && (observation.field === FEATURES ? splitCastFeatures(current).includes(value) : current === value)) continue;
     propose.push(observation);
   }
   return { observe, propose };

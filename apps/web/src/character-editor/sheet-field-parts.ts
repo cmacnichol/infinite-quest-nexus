@@ -25,6 +25,7 @@ export function provenanceNotes(field: CharacterField): { badge: string; notes: 
   const badge = field.origin === "user" && field.editTurn !== null ? `Your edit · turn ${field.editTurn}` : field.origin === "observed" && field.observedTurn !== null ? `From story · turn ${field.observedTurn}` : field.origin === "claim" ? "Unverified claim" : field.origin === "conflicted" ? "Conflict" : "";
   const notes: string[] = [];
   if (field.replacedEditTurn !== null) notes.push(`Replaced your edit from turn ${field.replacedEditTurn}`);
+  if (field.quote) notes.push(`“${field.quote}”`);
   if (field.storyDiffers) notes.push(`Story differs: ${field.storyDiffers.value} · turn ${field.storyDiffers.turn}`);
   return { badge, notes };
 }

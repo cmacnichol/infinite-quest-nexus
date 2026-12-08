@@ -1,5 +1,5 @@
 import {
-  castObservationSchema, castOverrideSchema, castEvidenceOrder, isCastStateField, stateEditReplacement,
+  castObservationSchema, castOverrideSchema, castEvidenceOrder, isCastFeatureList, isCastStateField, joinCastFeatures, splitCastFeatures, stateEditReplacement,
   type StateEditPrecedence,
   type CastCommand, type CastEvidence, type CastObservation, type CastOverride, type CastProfile
 } from "../../contracts/src/campaign-cast.js";
@@ -65,7 +65,12 @@ export function projectCastProfile(input: ProjectCastProfileInput): CastProfile 
     const fieldValues = values.get(observation.field) ?? new Set<string>();
     fieldValues.add(observation.value);
     values.set(observation.field, fieldValues);
-    if (observation.field.startsWith("state.") || observation.field === "story.goals" || fieldValues.size === 1) {
+    if (isCastFeatureList(observation.field)) {
+      // A scar and a tattoo are two features, not a conflict.
+      const features = splitCastFeatures(profile[observation.field] ?? ""), known = new Set(features.map((item) => item.toLowerCase()));
+      const joined = joinCastFeatures([...features, ...splitCastFeatures(observation.value).filter((item) => !known.has(item.toLowerCase()))]);
+      if (joined.length <= 2_000) profile[observation.field] = joined;
+    } else if (observation.field.startsWith("state.") || observation.field === "story.goals" || fieldValues.size === 1) {
       profile[observation.field] = observation.value;
     } else {
       delete profile[observation.field];
