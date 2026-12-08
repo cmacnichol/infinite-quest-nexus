@@ -56,7 +56,7 @@ import {
 } from "./canonical-fact-reference-remapping.js";
 import { readTurnPage } from "./play-loop-read-repository.js";
 import type { DatabaseClient, DatabasePool } from "./pool.js";
-import { readStartingProfile } from "./starting-profile-repository.js";
+import { adoptStartingProfile, readStartingProfile } from "./starting-profile-repository.js";
 import { applyCastBoundaryChange, copyCampaignCast, copyTurnPovCharacters } from "./campaign-cast-lifecycle.js";
 import {
   createPostgresWorldCampaignTransactionPort,
@@ -1205,6 +1205,7 @@ function createPostgresCampaignAuthorityRepository(
       const { characterIds: branchCharacterIds } = await copyCampaignCast(client, scope, branchCast,
         parsed.targetTurnNumber, branchTurnIds);
       await copyTurnPovCharacters(client, scope, branchCast, branchTurnIds, branchCharacterIds);
+      await adoptStartingProfile(client, branchCast);
       const memoryScope = {
         ownerUserId: scope.ownerUserId,
         campaignId: branchCampaignId,

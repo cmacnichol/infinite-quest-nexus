@@ -20,8 +20,12 @@ import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import {
   createDatabasePool,
   initialOwnerId,
+  withTransaction,
   type DatabasePool
 } from "../../packages/database/src/pool.js";
+import { applyCastBoundaryChange } from "../../packages/database/src/campaign-cast-lifecycle.js";
+import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
+import { adoptStartingProfile, readStartingProfile, writeStartingCharacterProfile } from "../../packages/database/src/starting-profile-repository.js";
 import * as repositoryModule from "../../packages/database/src/campaign-transfer-character-repository.js";
 import { createPostgresWorldRepositoryAdapters } from "../../packages/database/src/world-repository.js";
 import { createPostgresWorldCampaignTransactionPort } from "../../packages/database/src/world-campaign-transaction.js";
@@ -320,7 +324,7 @@ integration("campaign transfer and character PostgreSQL adapters", () => {
     ));
     expect(foreignUpdate).toMatchObject({ ok: false, failure: { reason: "campaign_not_found" } });
 
-    await pool.query("UPDATE campaigns SET character_profile = '{\"name\":\"Incomplete\"}'::jsonb WHERE id = $1", [campaign.id]);
+    await pool.query("UPDATE campaigns SET character_profile = '{\"name\":\"Incomplete\"}'::jsonb, character_profile_revision = 2 WHERE id = $1", [campaign.id]);
     await expect(transactions.read((transaction) => repository.getCampaignCharacterProfile(
       transaction,
       { ownerUserId, campaignId: campaign.id },
@@ -359,6 +363,113 @@ integration("campaign transfer and character PostgreSQL adapters", () => {
       "SELECT character_profile_revision,character_profile FROM campaigns WHERE id=$1 AND owner_user_id=$2",
       [campaign.id, ownerUserId]
     )).resolves.toMatchObject({ rows: [{ character_profile_revision: 1 }] });
+  });
+
+  describe("the one writer", () => {
+    const repository = repositoryModule.createPostgresCharacterProfileRepository();
+    const save = (campaignId: string, expectedRevision: number, name: string) => createPostgresWorldCampaignTransactionPort(pool).command((transaction) =>
+      repository.updateCampaignCharacterProfile(transaction, { ownerUserId, campaignId }, campaignCharacterProfileUpdateSchema.parse({
+        expectedRevision, name, profile: characterProfileSchema.parse({ story: { role: `${name} role` } }), editSource: "manual" })));
+    /** Every place the profile is stored, so a test can compare them all at once. */
+    const stored = async (campaignId: string) => (await pool.query(
+      `SELECT (SELECT jsonb_build_object('revision',character_profile_revision,'profile',character_profile) FROM campaigns WHERE id=$1) AS copy,
+              (SELECT revision FROM campaign_cast_state WHERE campaign_id=$1) AS "castRevision",
+              (SELECT coalesce(jsonb_agg(jsonb_build_object('turn',effective_turn_number,'key',idempotency_key,'receipt',receipt,'command',item->'command') ORDER BY sequence),'[]')
+                 FROM campaign_cast_events, jsonb_array_elements(payload) item WHERE campaign_id=$1 AND item->'command'->>'kind'='set_starting_profile') AS events,
+              (SELECT coalesce(jsonb_agg(jsonb_build_array(revision,edit_source) ORDER BY revision),'[]') FROM campaign_character_profile_edits WHERE campaign_id=$1) AS edits`,
+      [campaignId])).rows[0] as { copy: { revision: number; profile: unknown }; castRevision: number; events: { turn: number; key: string; receipt: Record<string, unknown>; command: Record<string, unknown> }[]; edits: unknown[] };
+    async function turns(campaignId: string, through: number) {
+      for (let number = 1; number <= through; number++) await pool.query(
+        `INSERT INTO turns(owner_user_id,campaign_id,turn_number,action,narration,choices,state_snapshot_private,model_metadata)
+         VALUES($1,$2,$3,'Go.','They went on.','[]','{}','{}') ON CONFLICT DO NOTHING`, [ownerUserId, campaignId, number]);
+      await pool.query("UPDATE campaigns SET active_turn_number=$2 WHERE id=$1", [campaignId, through]);
+    }
+
+    it("a save appends one event and updates the copy to the same value and revision", async () => {
+      const { campaign } = await campaignFixture("Writer save"), before = await stored(campaign.id);
+      expect(before.events).toHaveLength(1);
+      unwrap(await save(campaign.id, 1, "Saved Hero"));
+      const after = await stored(campaign.id), event = after.events[1]!;
+      expect(after.events).toHaveLength(2);
+      expect(after.castRevision).toBe(before.castRevision + 1);
+      expect(event).toMatchObject({ turn: 0, key: "starting-profile:2", command: { profileRevision: 2, editSource: "manual" }, receipt: { revision: after.castRevision } });
+      expect(event.receipt).not.toHaveProperty("result");
+      expect(after.copy).toEqual({ revision: 2, profile: event.command.campaignProfile });
+      expect(after.edits).toEqual([[1, "world_version_seed"], [2, "manual"]]);
+    });
+
+    it("an edit made at turn 5 survives a rewind to turn 2", async () => {
+      const { campaign } = await campaignFixture("Writer rewind");
+      await turns(campaign.id, 5);
+      unwrap(await save(campaign.id, 1, "Turn Five Hero"));
+      await withTransaction(pool, async (client) => {
+        await client.query("UPDATE campaigns SET active_turn_number=2 WHERE id=$1", [campaign.id]);
+        await client.query("DELETE FROM turns WHERE campaign_id=$1 AND turn_number>2", [campaign.id]);
+        await applyCastBoundaryChange(client, { ownerUserId, campaignId: campaign.id }, { turnNumber: 2, changeKey: crypto.randomUUID() });
+      });
+      expect(await withTransaction(pool, (client) => readStartingProfile(client, { ownerUserId, campaignId: campaign.id }))).toMatchObject({ revision: 2, stored: { name: "Turn Five Hero" } });
+      unwrap(await save(campaign.id, 2, "Turn Two Hero"));
+      expect(await stored(campaign.id)).toMatchObject({ copy: { revision: 3, profile: { name: "Turn Two Hero" } } });
+    });
+
+    it("later characters and their values are still in the cached cast after a profile save", async () => {
+      const { campaign } = await campaignFixture("Writer cache"), scope = { ownerUserId, campaignId: campaign.id };
+      await turns(campaign.id, 3);
+      const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true }), cast = await repo.current(scope);
+      const iven = await repo.create(scope, { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: crypto.randomUUID(),
+        name: "Iven", aliases: [], profile: { "state.location": "The harbor" } });
+      unwrap(await save(campaign.id, 1, "Cached Hero"));
+      const cached = (await pool.query("SELECT revision,profile FROM campaign_cast_profiles WHERE campaign_id=$1 AND character_id=$2", [campaign.id, iven.character.id])).rows;
+      expect(cached).toEqual([{ revision: iven.revision + 1, profile: expect.objectContaining({ "state.location": "The harbor" }) }]);
+      expect((await repo.current(scope)).characters.map((person) => person.name).sort()).toEqual(["Cached Hero", "Iven"]);
+    });
+
+    it("a campaign without a stored profile has no event until the first edit", async () => {
+      const { campaign } = await campaignFixture("Writer inherited");
+      await pool.query("DELETE FROM campaign_cast_events WHERE campaign_id=$1", [campaign.id]);
+      await pool.query("DELETE FROM campaign_character_profile_edits WHERE campaign_id=$1", [campaign.id]);
+      await pool.query("UPDATE campaigns SET character_profile=NULL,character_profile_revision=0 WHERE id=$1", [campaign.id]);
+      await withTransaction(pool, (client) => adoptStartingProfile(client, { ownerUserId, campaignId: campaign.id }));
+      expect((await stored(campaign.id)).events).toEqual([]);
+      unwrap(await save(campaign.id, 0, "First Edit"));
+      expect(await stored(campaign.id)).toMatchObject({ copy: { revision: 1 }, events: [{ command: { profileRevision: 1 } }], edits: [[1, "manual"]] });
+    });
+
+    it("two saves with the same expected revision: one wins, and the other changes nothing", async () => {
+      const { campaign } = await campaignFixture("Writer race");
+      const results = await Promise.all([save(campaign.id, 1, "First"), save(campaign.id, 1, "Second")]);
+      expect(results.filter((result) => result.ok)).toHaveLength(1);
+      expect(results.find((result) => !result.ok)).toMatchObject({ failure: { reason: "state_revision_changed" } });
+      const after = await stored(campaign.id);
+      expect(after.events).toHaveLength(2);
+      expect(after.edits).toHaveLength(2);
+      expect(after.copy).toEqual({ revision: 2, profile: after.events[1]!.command.campaignProfile });
+    });
+
+    it("a rejected save leaves the journal, the copy and the edits table unchanged", async () => {
+      const { campaign } = await campaignFixture("Writer rollback"), before = await stored(campaign.id);
+      expect((await save(campaign.id, 7, "Stale")).ok).toBe(false);
+      await expect(withTransaction(pool, async (client) => {
+        await writeStartingCharacterProfile(client, { ownerUserId, campaignId: campaign.id }, { name: "Undone", profile: characterProfileSchema.parse({}) }, "manual");
+        throw new Error("later step failed");
+      })).rejects.toThrow("later step failed");
+      expect(await stored(campaign.id)).toEqual(before);
+    });
+
+    it("adopts a newer profile from the campaign row once, at its own revision", async () => {
+      const { campaign } = await campaignFixture("Writer adopt"), scope = { ownerUserId, campaignId: campaign.id };
+      const adopt = () => withTransaction(pool, (client) => adoptStartingProfile(client, scope));
+      const before = await stored(campaign.id);
+      await adopt();
+      expect(await stored(campaign.id)).toEqual(before);
+      await pool.query(`UPDATE campaigns SET character_profile=jsonb_set(character_profile,'{name}','"Older Release"'),character_profile_revision=7 WHERE id=$1`, [campaign.id]);
+      await adopt();
+      await adopt();
+      const after = await stored(campaign.id);
+      expect(after.events.map((event) => event.command.profileRevision)).toEqual([1, 7]);
+      expect(after.events[1]!.command.campaignProfile).toEqual(after.copy.profile);
+      expect(after.edits).toEqual(before.edits);
+    });
   });
 
   it("persists AI organizer protocol provenance and refuses an unversioned organized edit", async () => {

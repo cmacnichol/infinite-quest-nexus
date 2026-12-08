@@ -2475,8 +2475,11 @@ integration("deterministic owner-wide System Archive export", () => {
       const imported = imports.withAtomicImport(owner, { destination, ignore: {} }, tx => tx.insertLogicalDomains(records));
       if (scenario === "restore-undo-detach") {
         await imported;
-        expect((await pool.query("SELECT count(*)::int AS events FROM campaign_cast_events WHERE campaign_id=$1", [campaignId])).rows)
-          .toEqual([{ events: 8 }]);
+        // The archive's own eight events, and the Starting Character's profile, which an import moves into the journal.
+        const isProfile = `payload @> '[{"command":{"kind":"set_starting_profile"}}]'`;
+        expect((await pool.query(`SELECT count(*) FILTER (WHERE NOT ${isProfile})::int AS archived, count(*) FILTER (WHERE ${isProfile})::int AS profiles
+            FROM campaign_cast_events WHERE campaign_id=$1`, [campaignId])).rows)
+          .toEqual([{ archived: 8, profiles: 1 }]);
       } else {
         await expect(imported).rejects.toThrow(domain === "campaigns" ? "Invalid cast archive relationships" : "character link");
         expect((await pool.query("SELECT (SELECT count(*) FROM worlds)::int worlds, (SELECT count(*) FROM campaign_cast_events)::int events")).rows)

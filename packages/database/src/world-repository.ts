@@ -52,6 +52,7 @@ import {
   resolvePlayableCharacters, resolveWorldCharacters
 } from "../../domain/src/world-characters.js";
 import type { DatabasePool } from "./pool.js";
+import { writeStartingCharacterProfile } from "./starting-profile-repository.js";
 import {
   createPostgresWorldCampaignTransactionPort,
   worldCampaignDatabaseClient
@@ -1265,12 +1266,12 @@ function createPostgresCampaignRepository(
       const campaign = await client.query<{ id: string }>(
         `INSERT INTO campaigns (
            owner_user_id, world_version_id, title, story_length_profile, story_context_budget_tokens, turn_control_style,
-           selected_character_id, character_snapshot, character_profile, character_profile_revision, legacy_settings, first_appearance_eligible, selected_character_world_id,
+           selected_character_id, character_snapshot, legacy_settings, first_appearance_eligible, selected_character_world_id,
            character_tracking, character_matching
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [scope.ownerUserId, request.worldVersionId, request.title, request.storyLengthProfile,
-          request.storyContextBudgetTokens, request.turnControlStyle, seed.character.id, json(snapshot), campaignProfile ? json(campaignProfile) : null,
-          campaignProfile ? 1 : 0, json({ useRpgStats: seed.rpgStats.length > 0 }), collaborators.castPresetsEnabled === true, source.world_id,
+          request.storyContextBudgetTokens, request.turnControlStyle, seed.character.id, json(snapshot),
+          json({ useRpgStats: seed.rpgStats.length > 0 }), collaborators.castPresetsEnabled === true, source.world_id,
           // New campaigns track and use characters unless the request names another level; imports and branches keep theirs.
           request.characterTracking ?? "track_and_use", request.characterMatching ?? "confident_v3"]
       );
@@ -1278,12 +1279,7 @@ function createPostgresCampaignRepository(
       if (!campaignId) throw new Error("Could not create campaign.");
       await ensureStartingCharacterCastRow(client, { ownerUserId: scope.ownerUserId, campaignId });
       if (campaignProfile) {
-        await client.query(
-          `INSERT INTO campaign_character_profile_edits (
-             owner_user_id, campaign_id, revision, previous_profile, next_profile, edit_source
-           ) VALUES ($1,$2,1,NULL,$3,'world_version_seed')`,
-          [scope.ownerUserId, campaignId, json(campaignProfile)]
-        );
+        await writeStartingCharacterProfile(client, { ownerUserId: scope.ownerUserId, campaignId }, campaignProfile, "world_version_seed");
       }
       const defaultTrackers = normalizeCampaignTrackers(seed.defaultTriggers);
       const initialTrackers = normalizeCampaignTrackers(

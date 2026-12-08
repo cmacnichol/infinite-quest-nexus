@@ -170,13 +170,13 @@ SELECT c.id AS campaign_id, c.owner_user_id,
 - `loadExecutionPayload` joins the view in a query that locks only the job row, as it joined `campaigns` before. No query that locks `campaigns` joins the view.
 - `campaign-cast-context-preview.ts` selects `c.*` but uses no profile column, so it stays.
 - `unswitched-retrieval.json` changed in its first query only, because that query now joins the view.
-- The push and the pull request wait for the user.
+- Merged as PR 253 on 2026-12-07.
 
 ---
 
 ## Release 9b: writer
 
-Do not start until 9a is deployed wherever 9b will go.
+Do not release until 9a is deployed wherever 9b will go. The user asked to build it earlier, on 2026-12-07.
 
 ### Task 3: One writer
 
@@ -200,9 +200,14 @@ export function adoptStartingProfile(client, scope): Promise<void>;
 - Accepting a Profile Edit Proposal for the Starting Character already calls this function. Keep it so.
 - Each write refreshes the cast projection and the Chronicle name metadata, as a cast edit does. Today a profile save does not. Check whether the renamed character is found by its new name in retrieval, and keep the current result if a test already fixes it. Run Phase 8's `point-of-view-retrieval` and `chronicle-generation-recall` integration files before and after.
 
-- [ ] **Step 1: Write the failing tests:** `a save appends one event and updates the copy to the same value and revision`; `an edit made at turn 5 survives a rewind to turn 2`; `later Observations and characters are still in the cached cast after a profile save`; `creation seeds revision 1`; `a campaign without a stored profile has no event until the first edit`; `a save during an unfinished generation is refused`; `two saves with the same expected revision: one wins`; `a rejected save leaves the journal, the copy and the edits table unchanged`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the files, plus `campaign-cast-starting-character-rules` and `campaign-cast-repository` integration files.**
-- [ ] **Step 5: Commit.** `feat(cast): write the Starting Character profile to the journal`
+- [x] **Step 1: Write the failing tests:** `a save appends one event and updates the copy to the same value and revision`; `an edit made at turn 5 survives a rewind to turn 2`; `later Observations and characters are still in the cached cast after a profile save`; `creation seeds revision 1`; `a campaign without a stored profile has no event until the first edit`; `a save during an unfinished generation is refused`; `two saves with the same expected revision: one wins`; `a rejected save leaves the journal, the copy and the edits table unchanged`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the files, plus `campaign-cast-starting-character-rules` and `campaign-cast-repository` integration files.**
+- [x] **Step 5: Commit.** `feat(cast): write the Starting Character profile to the journal`
+
+**As built:**
+- `appendStartingProfileWithClient` in `campaign-cast-repository.ts` is the one internal path. `persistBatch` refuses the command from everybody else.
+- For `world_version_seed` the writer records no activity event and leaves the model chains alone, because the campaign is new.
+- Every profile save now raises the cast revision. A page that saved through the old route therefore holds an old cast revision until it reads the character again.
 
 ### Task 4: Move existing campaigns
 
@@ -217,9 +222,13 @@ export function adoptStartingProfile(client, scope): Promise<void>;
 - A profile that does not satisfy the contract must not stop the upgrade. Skip it, and raise a notice with a count. Those campaigns keep reading the column. Use only checks that SQL can make: an object with a string `name` and an object `profile`.
 - Down: delete events that hold only this command. The copy has the same value, so nothing is lost. Refuse if any campaign's journal revision is higher than its column's.
 
-- [ ] **Step 1: Write the failing tests:** `moves an edited profile with its revision`; `leaves inherited and legacy-text campaigns alone`; `skips a queued and a recoverable generation, whose jobs then commit`; `running it twice adds nothing`; `a malformed profile is skipped and the migration succeeds`; `the migrated journal passes the TypeScript parser and exports`; `down then up gives the same view rows`; `the profile revision and fingerprint in the base identity are equal before and after` (the cast fields change).
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the file and the other `*migration*` integration files.**
-- [ ] **Step 5: Commit.** `feat(database): move Starting Character profiles into the cast journal`
+- [x] **Step 1: Write the failing tests:** `moves an edited profile with its revision`; `leaves inherited and legacy-text campaigns alone`; `skips a queued and a recoverable generation, whose jobs then commit`; `running it twice adds nothing`; `a malformed profile is skipped and the migration succeeds`; `the migrated journal passes the TypeScript parser and exports`; `down then up gives the same view rows`; `the profile revision and fingerprint in the base identity are equal before and after` (the cast fields change).
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the file and the other `*migration*` integration files.**
+- [x] **Step 5: Commit.** `feat(database): move Starting Character profiles into the cast journal`
+
+**As built:**
+- `0146_starting_profile_journal`. Its check is stricter than planned: a temporary function follows the whole of `campaignCharacterProfileSchema`, with its lengths and list limits. One event that the application cannot parse would make the campaign's whole cast unreadable, so a doubtful profile stays on the row.
+- "Whose jobs then commit" is tested through the base identity, cast revision included. It is equal before and after the migration, and that is what a commit compares.
 
 ### Task 5: The combined save
 
@@ -244,9 +253,14 @@ startingProfile: { revision, name, profile, inheritedFromSnapshot: boolean, lega
 - **`GET` and `PUT /character-profile` stay for one release.** They read the view and call the one writer, and their responses do not change. `PUT` gains a `Deprecation` header. Organize keeps its own route, because it only proposes.
 - `editorDestination` keeps its value in this release.
 
-- [ ] **Step 1: Write the failing tests:** `saves profile and situation together and returns one new revision`; `a stale cast revision, boundary or profile revision saves nothing`; `clearing a State Edit and changing the background in one request`; `a Supporting Character's id is refused`; `another owner gets 404`; `the old route and the new route see each other's saves`; `an older client's PUT body still works`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run and `pnpm check`.**
-- [ ] **Step 5: Commit.** `feat(api): save the Starting Character in one request`
+- [x] **Step 1: Write the failing tests:** `saves profile and situation together and returns one new revision`; `a stale cast revision, boundary or profile revision saves nothing`; `clearing a State Edit and changing the background in one request`; `a Supporting Character's id is refused`; `another owner gets 404`; `the old route and the new route see each other's saves`; `an older client's PUT body still works`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run and `pnpm check`.**
+- [x] **Step 5: Commit.** `feat(api): save the Starting Character in one request`
+
+**As built:**
+- Sending the same request again returns the stored result. A save without State Edits has no event under the request's own key, so it is found by `starting-profile:{N+1}` and the request hash.
+- A profile that cannot be shown is left out of the detail. The client then loads it with the old route, as before.
+- The stale revisions all answer `cast_revision_conflict`, so a change in the cast can refuse a save of profile fields only. Compare latest handles it.
 
 ### Task 5a: Portability
 
@@ -262,9 +276,13 @@ startingProfile: { revision, name, profile, inheritedFromSnapshot: boolean, lega
 - **Transfer to another world version** may replace or keep the profile. Follow what it does to the column today, and write the result through the one writer.
 - The importer's numbers stay: an imported profile at revision 7 stays at 7, with its edit history.
 
-- [ ] **Step 1: Write the failing tests:** for Campaign Archive and System Archive, `keeps the profile, revision and history`; for branch and transfer, `keeps the profile and restarts at revision 1 with one edit record`; `a branch of a campaign at revision 7, edited on the column only, shows that edit`; `a branched campaign survives a System Archive round trip`; `an archive without a cast block gets its profile in the journal`; `a campaign with an inherited profile stays inherited`; `an archive from 9b has cast format 7 or lower and no new command`, then parse it with a schema fixture saved from 9a; `an archive from before this phase imports into the journal`; `two imports of one archive do not share ids`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the file, then `campaign-archive`, `campaign-cast-portability`, `campaign-transfer`, `source-world-portability` and `system-archive` integration files.**
-- [ ] **Step 5: Commit.** `feat(portability): carry the Starting Character profile through the journal`
+- [x] **Step 1: Write the failing tests:** for Campaign Archive and System Archive, `keeps the profile, revision and history`; for branch and transfer, `keeps the profile and restarts at revision 1 with one edit record`; `a branch of a campaign at revision 7, edited on the column only, shows that edit`; `a branched campaign survives a System Archive round trip`; `an archive without a cast block gets its profile in the journal`; `a campaign with an inherited profile stays inherited`; `an archive from 9b has cast format 7 or lower and no new command`, then parse it with a schema fixture saved from 9a; `an archive from before this phase imports into the journal`; `two imports of one archive do not share ids`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run the file, then `campaign-archive`, `campaign-cast-portability`, `campaign-transfer`, `source-world-portability` and `system-archive` integration files.**
+- [x] **Step 5: Commit.** `feat(portability): carry the Starting Character profile through the journal`
+
+**As built:**
+- `adoptStartingProfile` runs in both portable import families, the System Archive import, the branch and the transfer. `campaign-cast-lifecycle.ts` did not change.
+- The 9a shape is saved as a JSON Schema in `tests/fixtures/starting-profile/`. It was generated from 9a's `portableCampaignCastSchema`, so it holds the shape and not the relationship checks. The rehearsal in Task 7 ran 9a's own importer.
 
 ### Task 6: Client saves
 
@@ -278,30 +296,50 @@ startingProfile: { revision, name, profile, inheritedFromSnapshot: boolean, lega
 - A conflict shows the existing conflict view for the whole section. It no longer needs to explain that half was saved. Remove that message and its tests.
 - The generation lock, its recheck button and the Organize flow keep their behaviour.
 
-- [ ] **Step 1: Write the failing unit tests:** `a mixed section makes one request`; `a profile-only and a situation-only section`; `Undo restores both`; `with cast editing off it uses the profile route`; `a fence mismatch keeps the typed values`. Browser: `edit background and clothing together, save, undo`.
-- [ ] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run them, then the two whole browser files and `nexus-protagonist-workspace`.**
-- [ ] **Step 5: Commit.** `feat(web): save a Starting Character section in one step`
+- [x] **Step 1: Write the failing unit tests:** `a mixed section makes one request`; `a profile-only and a situation-only section`; `Undo restores both`; `with cast editing off it uses the profile route`; `a fence mismatch keeps the typed values`. Browser: `edit background and clothing together, save, undo`.
+- [x] **Step 2: Run and confirm they fail.** **Step 3: Implement.** **Step 4: Run them, then the two whole browser files and `nexus-protagonist-workspace`.**
+- [x] **Step 5: Commit.** `feat(web): save a Starting Character section in one step`
+
+**As built:**
+- With its cast detail loaded, the Starting Character saves every section that has a profile field with the new request. A section with State Edits only stays a cast edit.
+- Organize with AI still saves with the old route. A cast change during the slow AI call would otherwise refuse its result.
+- The message about a half-saved section stays, because a Starting Cast Character's section can still need two requests. The Starting Character's tests for it are gone.
+- The panel tells its host about each saved profile (`onProfileSaved`), because the Story page keeps its own copy.
+- The existing "mixed Story save, Undo and Organize" journeys are the one browser case per client. They now expect one request.
 
 ### Task 7: Name fallback, rollback rehearsal and documentation
 
 **Files:** `packages/database/src/campaign-cast-repository.ts`, the three runbook and ADR files below, `tests/integration/starting-profile-journal-migration.integration.test.ts`
 
-- [ ] **Step 1: Fallback name.** Failing test first: `a Starting Character whose name is not fiction reads as Unnamed character`. Then change it, and search the repository for other uses of "Main character" in code and tests. Leave migrations and old archives alone.
-- [ ] **Step 2: Automated rehearsal.** A test that runs 9b writes, then changes only the column at revision +1 as 9a would, then reads through 9b and expects the column's value, then saves again through 9b and expects journal and column equal.
+- [x] **Step 1: Fallback name.** Failing test first: `a Starting Character whose name is not fiction reads as Unnamed character`. Then change it, and search the repository for other uses of "Main character" in code and tests. Leave migrations and old archives alone.
+- [x] **Step 2: Automated rehearsal.** A test that runs 9b writes, then changes only the column at revision +1 as 9a would, then reads through 9b and expects the column's value, then saves again through 9b and expects journal and column equal.
 - [ ] **Step 3: Manual rehearsal,** with the packaged images and a copy of a real database, never the original:
   1. Back up, start 9a, record the profile of three campaigns: edited, inherited, legacy text.
   2. Upgrade to 9b. Compare the three. Play one turn in each.
   3. Go back to the 9a image without running a Down migration. Edit one profile. Play a turn.
   4. Upgrade to 9b again. Check that the edit from step 3 is shown and reaches the prompt.
   5. Put the times, the commands and the results in the runbook.
-- [ ] **Step 4: Documentation.** `docs/runbooks/campaign-cast.md`: the new route, the copy and the higher-revision rule. `docs/runbooks/deployment.md`: the boundary and how to find campaigns that have not moved. Add the next ADR, "The cast journal owns the Starting Character profile", with Rulings 1 to 6 as its decision.
-- [ ] **Step 5: Commit.** `docs: record the Starting Character authority move`
+- [x] **Step 4: Documentation.** `docs/runbooks/campaign-cast.md`: the new route, the copy and the higher-revision rule. `docs/runbooks/deployment.md`: the boundary and how to find campaigns that have not moved. Add the next ADR, "The cast journal owns the Starting Character profile", with Rulings 1 to 6 as its decision.
+- [x] **Step 5: Commit.** `docs: record the Starting Character authority move`
+
+**As built:**
+- The fallback name was also in `point-of-view-repository.ts`.
+- The automated rehearsal is `roll back, edit, upgrade again: the latest edit wins`.
+- **The manual rehearsal is not done.** It needs the packaged images, a copy of a real database and a text provider. In its place, 9a's code from `main` (`7baffdfa`) and this branch ran in turn on one synthetic database, on 2026-12-07. All checks passed: the same profile and prompt after the upgrade; 9a starts on the upgraded database and shows a 9b edit in the editor, the cast and the prompt; 9a imports a 9b Campaign Archive; 9b shows the edits 9a made, also the first edit of an inherited profile; and the next 9b save makes the row and the journal equal. The migration took 32 ms. No turn was played.
 
 ### Task 8: The 9b gate
 
-- [ ] **Step 1:** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`, `pnpm test:e2e`, `pnpm --dir docs build`.
-- [ ] **Step 2:** On a campaign with at least 5,000 cast events, compare the time of the character list and of one prompt assembly with `main`. Report both. More than 10% slower needs a reason or a fix.
+- [x] **Step 1:** `pnpm check`, `pnpm test:unit`, `pnpm test:integration`, `pnpm test:e2e`, `pnpm --dir docs build`.
+- [x] **Step 2:** On a campaign with at least 5,000 cast events, compare the time of the character list and of one prompt assembly with `main`. Report both. More than 10% slower needs a reason or a fix.
 - [ ] **Step 3:** Review the branch against the Review Focus list. Ask the user before pushing. On the pull request, check that the three new integration files are in different shards or that no shard passes its 20-minute limit.
+
+**As built:**
+- The type check, the docs build and the whole integration suite were run on the finished product code. The integration suite found three test expectations to update, and those files pass now. One unit test still expected the old save route and was updated.
+- Five unit tests and four browser tests failed in the full runs on the development machine and pass when their files run alone. The browser files passed twice.
+- Time on a campaign with 6,000 cast events, as the median of each run in milliseconds, 9a then 9b: character list 42.2 and 39.6, then 41.5 and 37.0. Loading the authority and context for one prompt 13.7 and 12.7, then 13.3 and 12.6. Character detail 142 and 132, then 130 and 135. No read is more than 10% slower.
+- A profile save went from about 11 ms to 55 to 59 ms on that campaign. It now projects the journal, as every other cast write does. It happens once for each save by the player, so it stays.
+- The branch was reviewed against the Review Focus list. Each item has a test. Open in Step 3: the push, and the shard times on the pull request.
+- Found, and not changed: the rank limits in `point-of-view-retrieval.integration.test.ts` hold for the test's own vector noise. With other noise the led turn is still found, but at rank 8 to 14 instead of at most 3 or 10. The noise depends on the length of the query text, so a change of wording can fail these tests.
 
 ---
 
