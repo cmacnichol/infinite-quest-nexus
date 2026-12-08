@@ -3,6 +3,7 @@ import {
   storyLengthWordRange,
   type StoryLengthWordRange
 } from "../../contracts/src/story-settings.js";
+import type { GenerationContextLayout } from "../../contracts/src/generation.js";
 export {
   composeStoryMemorySystemPrompt,
   STORY_MEMORY_PROMPT_PROTOCOL_VERSION,
@@ -26,36 +27,35 @@ export function compactStoryLengthWordRange(storyLength: StoryLengthWordRange): 
   };
 }
 
-/** Stable v5 provider-wire projection. Legacy context objects keep their original insertion order. */
-export function projectHistoryCoverageContext<T extends Record<string, unknown>>(context: T): T {
-  const projected: Record<string, unknown> = {};
-  const consumed = new Set<string>();
-  const append = (key: string) => {
-    if (!Object.hasOwn(context, key)) return;
-    projected[key] = context[key];
-    consumed.add(key);
-  };
+const HISTORY_CONTEXT_ORDER = [
+  "authoritativeRules", "worldCanon",
+  "selectedCharacterId", "selectedCharacterAuthority", "pointOfViewSituation", "pointOfViewHistory",
+  "cast", "worldReferences", "currentContinuity",
+  "protectedFacts", "protectedFactsOmitted", "storyLedger",
+  "chronicle", "recentTurns"
+] as const;
 
-  append("authoritativeRules");
-  append("worldCanon");
-  append("selectedCharacterId");
-  append("selectedCharacterAuthority");
-  append("pointOfViewSituation");
-  append("pointOfViewHistory");
-  append("cast");
-  append("worldReferences");
-  append("currentContinuity");
-  append("protectedFacts");
-  append("protectedFactsOmitted");
-  append("storyLedger");
-  append("chronicle");
-  append("recentTurns");
-  for (const [key, value] of Object.entries(context)) {
-    if (key === "currentScene" || consumed.has(key)) continue;
-    projected[key] = value;
-  }
-  append("currentScene");
-  return projected as T;
+/**
+ * Providers reuse a repeated prompt only up to the first changed byte. Facts and the ledger grow at the end, so they
+ * come before everything that changes on each turn or on a Point-of-View switch.
+ */
+const STABLE_PREFIX_CONTEXT_ORDER = [
+  "authoritativeRules", "worldCanon",
+  "protectedFacts", "protectedFactsOmitted", "storyLedger",
+  "selectedCharacterId", "selectedCharacterAuthority", "pointOfViewSituation", "pointOfViewHistory",
+  "cast", "worldReferences", "currentContinuity",
+  "chronicle", "recentTurns"
+] as const;
+
+/**
+ * History provider-wire projection: the listed keys, then any other key, then `currentScene`. The layout is frozen on
+ * the job; without one the original order is sent. Legacy context objects keep their original insertion order.
+ */
+export function projectHistoryCoverageContext<T extends Record<string, unknown>>(context: T, layout: GenerationContextLayout | null = null): T {
+  const order: readonly string[] = layout === "stable-prefix-v1" ? STABLE_PREFIX_CONTEXT_ORDER : HISTORY_CONTEXT_ORDER;
+  const unlisted = Object.keys(context).filter((key) => key !== "currentScene" && !order.includes(key));
+  const keys = [...order, ...unlisted, "currentScene"].filter((key) => Object.hasOwn(context, key));
+  return Object.fromEntries(keys.map((key) => [key, context[key]])) as T;
 }
 
 /** Sent only with an `authoritative_context.pointOfViewSituation` block (R1c, D35). */
@@ -122,7 +122,8 @@ export function buildStoryMemoryUserPrompt(
   fictionGuidance: string[] = [],
   storyLength: StoryLengthWordRange = storyLengthWordRange(DEFAULT_STORY_LENGTH_PROFILE),
   inputMode: "action" | "scene" = "action",
-  historyCoverage = false
+  historyCoverage = false,
+  layout: GenerationContextLayout | null = null
 ): string {
   const prompt = JSON.parse(buildStoryUserPrompt(context, action, compact, fictionGuidance, storyLength, inputMode)) as {
     instructions: string[];
@@ -140,7 +141,7 @@ export function buildStoryMemoryUserPrompt(
     "storyLedger records earlier player intent, not proof of events. Accepted narration and current canonical state establish outcomes. Unlisted history is unknown; do not invent it."
   );
   if (historyCoverage && prompt.authoritative_context && typeof prompt.authoritative_context === "object" && !Array.isArray(prompt.authoritative_context)) {
-    prompt.authoritative_context = projectHistoryCoverageContext(prompt.authoritative_context as Record<string, unknown>);
+    prompt.authoritative_context = projectHistoryCoverageContext(prompt.authoritative_context as Record<string, unknown>, layout);
   }
   return JSON.stringify(prompt);
 }

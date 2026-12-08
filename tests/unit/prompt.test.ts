@@ -91,3 +91,35 @@ describe("Point-of-View situation prompt authority", () => {
     expect(Object.keys(withoutAuthority)).toEqual(["selectedCharacterId", "pointOfViewSituation", "currentScene"]);
   });
 });
+
+describe("history context key order", () => {
+  const DEFAULT_ORDER = ["authoritativeRules", "worldCanon", "selectedCharacterId", "selectedCharacterAuthority", "pointOfViewSituation", "pointOfViewHistory",
+    "cast", "worldReferences", "currentContinuity", "protectedFacts", "protectedFactsOmitted", "storyLedger", "chronicle", "recentTurns", "unlisted", "currentScene"];
+  const STABLE_ORDER = ["authoritativeRules", "worldCanon", "protectedFacts", "protectedFactsOmitted", "storyLedger", "selectedCharacterId", "selectedCharacterAuthority",
+    "pointOfViewSituation", "pointOfViewHistory", "cast", "worldReferences", "currentContinuity", "chronicle", "recentTurns", "unlisted", "currentScene"];
+  const context = () => Object.fromEntries([...DEFAULT_ORDER].reverse().map((key) => [key, { key }]));
+
+  it("the default order is unchanged", () => {
+    expect(Object.keys(projectHistoryCoverageContext(context()))).toEqual(DEFAULT_ORDER);
+    expect(Object.keys(projectHistoryCoverageContext(context(), null))).toEqual(DEFAULT_ORDER);
+  });
+
+  it("stable-prefix-v1 sends facts and ledger before per-turn keys, and an unlisted key after recentTurns", () => {
+    const projected = projectHistoryCoverageContext(context(), "stable-prefix-v1");
+    expect(Object.keys(projected)).toEqual(STABLE_ORDER);
+    expect(projected).toEqual(context());
+  });
+
+  it("stable-prefix-v1 keeps the character, situation and history together after the ledger when other keys are absent", () => {
+    const { selectedCharacterAuthority: _authority, cast: _cast, worldReferences: _references, unlisted: _unlisted, ...rest } = context();
+    expect(Object.keys(projectHistoryCoverageContext(rest, "stable-prefix-v1"))).toEqual(["authoritativeRules", "worldCanon", "protectedFacts", "protectedFactsOmitted", "storyLedger",
+      "selectedCharacterId", "pointOfViewSituation", "pointOfViewHistory", "currentContinuity", "chronicle", "recentTurns", "currentScene"]);
+  });
+
+  it("buildStoryMemoryUserPrompt keeps the layout through its own projection", () => {
+    const keys = (layout?: "stable-prefix-v1") => Object.keys(JSON.parse(buildStoryMemoryUserPrompt(
+      projectHistoryCoverageContext(context(), layout), "Climb.", false, [], undefined, "action", true, layout)).authoritative_context);
+    expect(keys("stable-prefix-v1")).toEqual(STABLE_ORDER);
+    expect(keys()).toEqual(DEFAULT_ORDER);
+  });
+});
