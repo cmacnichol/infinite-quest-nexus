@@ -98,21 +98,22 @@ for (const width of [1366, 390]) {
     await expectMoreActions(dialog, []);
     await expectNoSecondEditor(page);
 
-    // A mixed Story save: Personality goes to the profile, Goals to the cast, in that order.
+    // A mixed Story save: Personality belongs to the profile and Goals is a State Edit. One request saves both.
     const story = section(dialog, "Story");
     await story.getByRole("button", { name: "Edit", exact: true }).click();
     await story.getByLabel("Personality", { exact: true }).fill("Wary");
     await story.getByLabel("Goals", { exact: true }).fill("Reach the coast");
     await story.getByRole("button", { name: "Save", exact: true }).click();
     await expect(story.getByRole("status")).toContainText("Saved Personality and Goals.");
-    expect(api.writes.map(write => `${write.method} ${write.path.split(`/campaigns/${campaignId}`)[1]}`)).toEqual(["PUT /character-profile", `PATCH /cast/${ids.starting}`]);
+    expect(api.writes.map(write => `${write.method} ${write.path.split(`/campaigns/${campaignId}`)[1]}`)).toEqual([`PUT /cast/${ids.starting}/starting-profile`]);
     expect(api.writes[0]!.body.profile.story.personality).toBe("Wary");
-    expect(api.writes[1]!.body.setOverrides).toEqual({ "story.goals": "Reach the coast" });
+    expect(api.writes[0]!.body.situation).toEqual([{ action: "set", field: "story.goals", value: "Reach the coast" }]);
     await expect(story).toContainText("Wary"); await expect(story).toContainText("Reach the coast");
 
-    // Undo puts both back.
+    // Undo puts both back, in one request too.
     await story.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(story.getByRole("status")).toContainText("Undone.");
+    expect(api.writes).toHaveLength(2);
     expect(api.starting.profile.story.personality).toBe("Quiet");
     expect(api.overrides[ids.starting]!["story.goals"]).toBe("Deliver the letter");
     await expect(story).toContainText("Quiet"); await expect(story).toContainText("Deliver the letter");

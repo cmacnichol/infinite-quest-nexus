@@ -27,8 +27,6 @@ import {
   playerRpgStatSchema
 } from "../../contracts/src/generation.js";
 import {
-  type CharacterProfile,
-  type CampaignCharacterProfileUpdate,
   campaignCharacterProfileSchema,
   campaignCharacterProfileUpdateSchema,
   characterProfileSchema,
@@ -45,7 +43,7 @@ import {
   remapCorrectionSnapshotFactIds
 } from "./canonical-fact-reference-remapping.js";
 import type { DatabaseClient } from "./pool.js";
-import { readStartingProfile } from "./starting-profile-repository.js";
+import { adoptStartingProfile, readStartingProfile, writeStartingCharacterProfile } from "./starting-profile-repository.js";
 import { worldCampaignDatabaseClient } from "./world-campaign-transaction.js";
 
 const profileReadRowSchema = z.object({
@@ -179,11 +177,11 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
         name: request.name,
         profile: request.profile
       });
-      const revision = await writeStartingCharacterProfile(client, scope, nextProfile, request.editSource,
+      const { profileRevision } = await writeStartingCharacterProfile(client, scope, nextProfile, request.editSource,
         request.editSource === "ai_organized" ? request.organizerProtocolVersion : undefined);
       return success({
         campaignId: scope.campaignId,
-        revision,
+        revision: profileRevision,
         ...nextProfile
       });
     }
@@ -199,63 +197,6 @@ async function lockStartingProfile(client: DatabaseClient, scope: CampaignScope)
   if (!locked.rowCount) return null;
   const current = await readStartingProfile(client, scope);
   return parsePersisted(profileLockRowSchema, { characterProfile: current.stored, characterProfileRevision: current.revision }, scope);
-}
-
-/**
- * Writes the campaign's Starting Character profile: the single authority for `campaigns.character_profile`. The caller
- * holds the campaign row lock. Records the edit, deactivates cached model chains and returns the new profile revision.
- */
-export async function writeStartingCharacterProfile(
-  client: DatabaseClient,
-  scope: CampaignScope,
-  next: { name: string; profile: CharacterProfile },
-  editSource: CampaignCharacterProfileUpdate["editSource"],
-  organizerProtocolVersion?: string
-): Promise<number> {
-  const current = await lockStartingProfile(client, scope);
-  if (!current) throw new WorldCampaignApplicationError("not_found", "campaign_not_found", { campaignId: scope.campaignId });
-  const nextProfile = campaignCharacterProfileSchema.parse(next);
-  const revision = current.characterProfileRevision + 1;
-  await client.query(
-    `UPDATE campaigns
-        SET character_profile = $3,
-            character_profile_revision = $4,
-            updated_at = now()
-      WHERE id = $1 AND owner_user_id = $2`,
-    [scope.campaignId, scope.ownerUserId, json(nextProfile), revision],
-  );
-  await client.query(
-    `INSERT INTO campaign_character_profile_edits (
-       owner_user_id, campaign_id, revision, previous_profile, next_profile, edit_source
-     ) VALUES ($1, $2, $3, $4, $5, $6)`,
-    [
-      scope.ownerUserId,
-      scope.campaignId,
-      revision,
-      current.characterProfile ? json(current.characterProfile) : null,
-      json(nextProfile),
-      editSource
-    ],
-  );
-  await client.query(
-    `UPDATE model_chains
-        SET active = false, updated_at = now()
-      WHERE campaign_id = $1 AND owner_user_id = $2`,
-    [scope.campaignId, scope.ownerUserId],
-  );
-  await client.query(
-    `INSERT INTO activity_events (
-       owner_user_id, campaign_id, event_type, correlation_id, details
-     ) VALUES ($1, $2, 'campaign_character_profile_updated', $4, $3)`,
-    [scope.ownerUserId, scope.campaignId, json({
-      characterProfileRevision: revision,
-      editSource,
-      organizerProtocolVersion: editSource === "ai_organized"
-        ? organizerProtocolVersion ?? null
-        : null
-    }), scope.campaignId],
-  );
-  return revision;
 }
 
 const sourceRowSchema = z.object({
@@ -632,6 +573,7 @@ async function cloneTransferredCampaign(
   const transferCast = { ownerUserId: scope.ownerUserId, campaignId };
   const { characterIds: transferCharacterIds } = await copyCampaignCast(client, scope, transferCast, source.active_turn_number, turnIds, source.world_id !== target.world_id);
   await copyTurnPovCharacters(client, scope, transferCast, turnIds, transferCharacterIds);
+  await adoptStartingProfile(client, transferCast);
   const memoryScope = { ownerUserId: scope.ownerUserId, campaignId, worldVersionId: target.id };
   const memoryCount = await memory.rebuildCampaignMemories(client, memoryScope);
   await enqueueChunkIndexBestEffort(client, memory, memoryScope);

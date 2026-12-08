@@ -54,7 +54,8 @@ integration("finding the turns a character led", () => {
     const group = String(campaigns += 1).padStart(4, "0");
     const id = () => `${run}-${group}-4000-8000-${String(next += 1).padStart(12, "0")}`;
     const worldId = id(), worldVersionId = id(), campaignId = id(), providerId = id(), scope = { ownerUserId, campaignId };
-    const worldContent = options.world ?? { world: { title: "Led turns" } }, characterProfile = { name: "Alden" };
+    // A name without a `profile` is not a stored shape: the cast would show "Unnamed character", and those words would join the query.
+    const worldContent = options.world ?? { world: { title: "Led turns" } }, characterProfile = { name: "Alden", profile: {} };
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Led turns')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [worldVersionId, worldId, ownerUserId, JSON.stringify(worldContent)]);
     await pool.query(`INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile,character_snapshot,selected_character_id,selected_character_world_id)
@@ -106,6 +107,7 @@ integration("finding the turns a character led", () => {
           async resolve() { return { status: "resolved", resolutionSource: "dedicated_embedding", resolvedRole: "embedding", providerProfileId: providerId, providerType: "openai_compatible", model: "led" }; },
           async load() { return { id: providerId, model: "led", providerType: "openai_compatible", configuration: { embeddingDimensions: DIMENSIONS } }; },
           // The vectors say nothing useful, so only words, names and leaders can find a turn.
+          // They still add noise to the order, and it changes with the length of the query text. The rank limits below were set for this noise.
           async embed(_provider: unknown, documents: readonly string[]) { return { embeddings: documents.map((document) => JSON.parse(vector(document.length)) as number[]), responseId: "led", usage: {}, reportedCost: null }; },
           async fingerprint() { return "led-fingerprint"; }, async recordHealth() {}, async recordCost() { return null; }, logDiagnostic() {}
         } } as unknown as ChronicleGenerationTransactionDependencies;

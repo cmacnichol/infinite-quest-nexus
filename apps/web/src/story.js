@@ -164,11 +164,10 @@ const castPanel = composition.cast ? createLegacyCastPanel({ api: composition.ca
   playMode: () => playModeForTurnControl(campaignTurnControlStyle()),
   loadProfile: async (campaign) => characterPageProfile(await apiClient.campaigns.getCharacterProfile(campaign)),
   castEditing: () => castEditingAvailable,
-  saveProfile: async (campaign, update) => {
-    const saved = await apiClient.campaigns.updateCharacterProfile(campaign, update);
+  saveProfile: (campaign, update) => apiClient.campaigns.updateCharacterProfile(campaign, update),
+  onProfileSaved: (campaign, saved) => {
     if (state.campaignId === campaign) state.playerConfig = { ...(state.playerConfig || {}), selectedCharacterName: saved.name,
       characterProfile: { name: saved.name, profile: saved.profile }, characterProfileRevision: saved.revision };
-    return saved;
   },
   organizeCharacter: (campaign, request) => apiClient.campaigns.organizeCharacter(campaign, request),
   navigateToTurn: async (turn) => { await ensureCompleteTurnHistory(); navigateToTurn(turn); },
