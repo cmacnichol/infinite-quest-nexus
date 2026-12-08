@@ -321,7 +321,7 @@ export function castWorldNames(people: NonNullable<DiscoveryValidationInput["wor
   });
 }
 /** Recorded pronouns as the fact rules use them. Mixed or other pronouns count as unknown. */
-function factPronouns(value: string | undefined): FactSubject["pronouns"] {
+export function castFactPronouns(value: string | undefined): FactSubject["pronouns"] {
   const forms = new Set([...(value ?? "").toLowerCase().matchAll(/\b(?:she|he|they)\b/gu)].map((match) => match[0]));
   return forms.size === 1 ? [...forms][0] as "she" : null;
 }
@@ -461,11 +461,11 @@ function validateDiscovery(input: DiscoveryValidationInput, explicitIdentity: bo
     const review: ValidatedCandidate["review"] = [];
     if (sentenceFacts) {
       const person = known.get(candidate.existingCharacterId ?? "");
-      const subject: FactSubject = { characterId: person?.id ?? "", pronouns: factPronouns(person?.profile["identity.pronouns"]),
+      const subject: FactSubject = { characterId: person?.id ?? "", pronouns: castFactPronouns(person?.profile["identity.pronouns"]),
         names: [...new Set([candidate.name, ...candidate.aliases, ...(person ? [person.name, ...castEffectiveAliases(person), ...historicalNamesOf(person.id)] : [])])] };
       const isSubjectName = (names: readonly string[]) => names.some((name) => subject.names.some((own) => normalizeEntityTerm(own) === normalizeEntityTerm(name)));
       const others: FactSubject[] = [
-        ...knownCharacters.filter((other) => other.id !== person?.id).map((other) => ({ characterId: other.id, pronouns: factPronouns(other.profile["identity.pronouns"]),
+        ...knownCharacters.filter((other) => other.id !== person?.id).map((other) => ({ characterId: other.id, pronouns: castFactPronouns(other.profile["identity.pronouns"]),
           names: [other.name, ...castEffectiveAliases(other), ...historicalNamesOf(other.id)] })),
         // People nobody recorded yet make a pronoun as ambiguous as known ones do.
         ...[...(input.worldCharacters ?? []).map((other) => [other.name, ...other.aliases]), ...output.characters.filter((other) => other.localKey !== candidate.localKey && !other.existingCharacterId).map((other) => [other.name, ...other.aliases])]
