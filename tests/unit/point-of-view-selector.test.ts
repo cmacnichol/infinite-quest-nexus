@@ -68,7 +68,7 @@ describe("point-of-view selector view", () => {
     const read = selection({ candidates: [person(ALDEN, "Alden", { thin: true }), person(MARA, "Mara", { thin: true })] });
     expect(pointOfViewSelectorView(state(read), played).notice).toBeNull();
     expect(pointOfViewSelectorView(state(read, MARA), played)).toMatchObject({ enabled: true,
-      notice: { kind: "thin", text: "Only a name so far. The narrator will invent the rest.", characterLinkId: MARA } });
+      notice: { kind: "thin", text: "Only a name so far.", characterLinkId: MARA } });
   });
 
   it("shows the latest turn's choices only to the character who led it", () => {

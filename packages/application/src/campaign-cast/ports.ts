@@ -43,6 +43,8 @@ export interface CampaignCastWritePort {
   edit(scope: CastScope, id: string, request: EditCastCharacter): Promise<CastWriteResult>;
   current(scope: CastScope): Promise<CastSnapshot>;
   detail(scope: CastScope, id: string): Promise<CastDetail>;
+  /** The finished automatic run of one character, or null. */
+  fleshOutReview(scope: CastScope, id: string): Promise<import("@infinite-quest/contracts").FleshOutReviewItem | null>;
   setAutomation(scope: CastScope, id: string, request: import("@infinite-quest/contracts").CastAutomationRequest): Promise<CastWriteResult>;
   resolveFleshOut(scope: CastScope, jobId: string, request: import("@infinite-quest/contracts").ResolveFleshOut): Promise<CastWriteResult>;
   matches(scope: CastScope, query: Partial<import("@infinite-quest/contracts").CastMatchQuery>): Promise<import("@infinite-quest/contracts").CastMatchPage>;

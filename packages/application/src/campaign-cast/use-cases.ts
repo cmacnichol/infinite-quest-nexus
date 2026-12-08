@@ -71,6 +71,7 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
       if (!fleshOut) throw new CampaignCastError("cast_discovery_unavailable");
       return fleshOutPreviewResponseSchema.parse(await fleshOut.preview(castScopeSchema.parse(scope), id, fleshOutPreviewRequestSchema.parse(input)));
     },
+    fleshOutReview: (scope: CastScope, id: string) => repository.fleshOutReview(castScopeSchema.parse(scope), id),
     async setAutomation(scope: CastScope, id: string, input: unknown) {
       const { castAutomationRequestSchema } = await import("@infinite-quest/contracts");
       return castWriteResultSchema.parse(await repository.setAutomation(castScopeSchema.parse(scope), id, castAutomationRequestSchema.parse(input)));

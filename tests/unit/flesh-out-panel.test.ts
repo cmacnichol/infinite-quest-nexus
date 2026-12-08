@@ -1,15 +1,15 @@
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import type { FleshOutProposal } from "../../packages/contracts/src/index.js";
-import { createFleshOutPanel } from "../../apps/web/src/character-editor/flesh-out-panel.js";
+import { createFleshOutPanel, type FleshOutJobProposals } from "../../apps/web/src/character-editor/flesh-out-panel.js";
 
 const span = { evidenceId: "e", characterId: "c", turnId: "t", turnNumber: 3, narrationRevision: 0, sourceHash: "h", paragraphId: "p1", start: 0, end: 5, quote: "Mara rows the ferry." };
 const story: FleshOutProposal = { path: "story.role", value: "Ferryman", tag: "story", evidence: [span] };
 const suggested: FleshOutProposal = { path: "story.personality", value: "Patient", tag: "suggested", evidence: [] };
 function setup(proposals: FleshOutProposal[] = [story, suggested], overrides: Record<string, unknown> = {}) {
   const { document, window } = parseHTML("<html><body></body></html>"), values: Record<string, string> = {};
-  const save = vi.fn(async (): Promise<string | null> => null), dismiss = vi.fn(async (): Promise<string | null> => null), suggest = vi.fn(async (_direction: string) => proposals), openTurn = vi.fn();
-  const panel = createFleshOutPanel(document as never, { value: path => values[path] ?? "", label: path => path, limit: () => ({ maxLength: 2000 }), locked: () => false, lockedNote: "Locked", suggest, save, dismiss, openTurn,
+  const save = vi.fn(async (): Promise<string | null> => null), dismiss = vi.fn(async (): Promise<string | null> => null), suggest = vi.fn(async (_direction: string) => proposals), openTurn = vi.fn(), run: { job: FleshOutJobProposals | null } = { job: null };
+  const panel = createFleshOutPanel(document as never, { value: path => values[path] ?? "", label: path => path, limit: () => ({ maxLength: 2000 }), locked: () => false, lockedNote: "Locked", suggest, save, dismiss, openTurn, job: () => run.job,
     explain: error => (error as Error).message, ...overrides });
   document.body.append(panel.action as never, panel.region as never);
   const find = (text: string) => [...panel.region.querySelectorAll("button")].find(item => item.textContent === text);
@@ -19,7 +19,7 @@ function setup(proposals: FleshOutProposal[] = [story, suggested], overrides: Re
   const check = (path: string) => row(path).querySelector<HTMLInputElement>("input[type=checkbox]")!;
   const input = (path: string) => row(path).querySelector<HTMLTextAreaElement>("textarea, input:not([type=checkbox])")!;
   const change = (target: HTMLElement, name: string) => target.dispatchEvent(new window.Event(name));
-  return { panel, values, save, dismiss, suggest, openTurn, find, click, tick, row, check, input, change, text: () => panel.region.textContent };
+  return { panel, run, values, save, dismiss, suggest, openTurn, find, click, tick, row, check, input, change, text: () => panel.region.textContent };
 }
 
 describe("the Flesh out panel", () => {
@@ -67,8 +67,8 @@ describe("the Flesh out panel", () => {
     await view.click("Suggest details"); expect(view.text()).toContain("Suggestions are unavailable."); await view.click("Try again"); expect(view.text()).toContain("There is nothing to suggest.");
   });
   it("reviews the suggestions of an automatic run without a new call", async () => {
-    const view = setup(); view.panel.show({ jobId: "job", proposals: [story] });
+    const view = setup(); view.run.job = { jobId: "job", proposals: [story] }; view.panel.refresh(); expect(view.panel.action.textContent).toBe("Review suggestions"); view.panel.action.click();
     expect(view.find("Suggest details")).toBeUndefined(); await view.click("Save selected"); expect(view.save).toHaveBeenCalledWith(expect.anything(), "job"); expect(view.suggest).not.toHaveBeenCalled();
-    view.panel.show({ jobId: "second", proposals: [story] }); await view.click("Dismiss suggestions"); expect(view.dismiss).toHaveBeenCalledWith("second"); expect(view.text()).toContain("The suggestions were dismissed.");
+    view.run.job = { jobId: "second", proposals: [story] }; view.panel.show(); view.run.job = null; await view.click("Dismiss suggestions"); expect(view.dismiss).toHaveBeenCalledWith("second"); expect(view.text()).toContain("The suggestions were dismissed."); expect(view.panel.action.textContent).toBe("Flesh out"); expect(view.find("Suggest details")).toBeDefined();
   });
 });

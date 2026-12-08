@@ -1,4 +1,4 @@
-import { createsAutomaticFleshOut, queueAutomaticFleshOut } from "./campaign-cast-flesh-out-repository.js";
+import { createsAutomaticFleshOut, queueAutomaticFleshOut, readFleshOutReviewItems } from "./campaign-cast-flesh-out-repository.js";
 import { reviewCastDetailSchema, reviewCastDetailResultSchema, type ReviewCastDetail } from "../../contracts/src/campaign-cast-discovery.js";
 import { isSeededFixedCandidateHidden, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { z } from "zod";
@@ -115,8 +115,9 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
             ...(saved ? { resolvedCharacterId: effective(saved.character.id), details: details ?? [] } : {}),
             source: { turnId: row.source.turnId, turnNumber: row.source.turnNumber, narrationRevision: row.source.narrationRevision, ...(query.view === "review" ? { sourceHash: row.source.sourceHash } : {}) } };
         });
+        const fleshOut = query.view === "review" && !query.cursor ? await readFleshOutReviewItems(client, scope, cast) : [];
         return castCandidateListSchema.parse({ revision: cast.revision, boundary: cast.boundary, candidates,
-          nextCursor: listed.length > query.limit ? page.at(-1)!.id : null, counts: countCastReviewItems(items) });
+          nextCursor: listed.length > query.limit ? page.at(-1)!.id : null, counts: countCastReviewItems(items), ...(fleshOut.length ? { fleshOut } : {}) });
       });
     },
     async resolveDetail(rawScope: CastScope, rawId: string, rawRequest: ReviewCastDetail) {

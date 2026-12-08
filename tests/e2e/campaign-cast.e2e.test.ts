@@ -1685,22 +1685,22 @@ test("Nexus Starting Cast page refuses an empty name without losing the section 
   await expect(identity.getByRole('status')).toContainText('Saved Name and Role.');
 });
 
-for (const seeded of [false, true]) test(`Nexus ${seeded ? 'Starting Cast' : 'supporting'} page ignores a late story draft after switching character`, async ({ page }) => {
+for (const seeded of [false, true]) test(`Nexus ${seeded ? 'Starting Cast' : 'supporting'} page ignores a late Flesh out answer after switching character`, async ({ page }) => {
   await fixture(page, false, true, false, false, seeded, false, true); await openNexusCampaignCharacters(page);
   const dialog = page.locator('#campaignCastDialog');
   await dialog.getByRole('button', { name: 'Mara', exact: true }).click();
-  await dialog.locator('.character-page-actions').getByRole('button', { name: 'Draft from story', exact: true }).click();
+  await dialog.locator('.character-page-actions').getByRole('button', { name: 'Flesh out', exact: true }).click();
   let release!: () => void; let started = false;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  await page.route('**/draft-preview', async route => { started = true; await gate; await route.fulfill({ json: { boundary: { turnNumber: 1, timelineRevision: 0 }, characterRevision: 0, proposals: [{ path: 'story.otherGuidance', value: 'Late old-character advice', evidenceIds: [] }], evidence: [], omitted: [] } }); });
-  await dialog.locator('.cast-flesh-out').getByRole('button', { name: 'Draft from story', exact: true }).click();
+  await page.route('**/flesh-out-preview', async route => { started = true; await gate; await route.fulfill({ json: { boundary: { turnNumber: 1, timelineRevision: 0 }, castRevision: 0, characterRevision: 0, profileRevision: null, proposals: [{ path: 'story.otherGuidance', value: 'Late old-character advice', tag: 'suggested', evidence: [] }], omitted: [] } }); });
+  await dialog.locator('.cast-flesh-out').getByRole('button', { name: 'Suggest details', exact: true }).click();
   await expect.poll(() => started).toBe(true);
   await dialog.getByRole('button', { name: 'Back to characters', exact: true }).click();
   await dialog.getByRole('button', { name: 'Iven', exact: true }).click();
   release();
   await expect(dialog.locator('.character-page h1')).toHaveText('Iven');
   await expect(dialog).not.toContainText('Late old-character advice');
-  await expect(dialog.getByRole('button', { name: 'Apply selected suggestions', exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Save selected', exact: true })).toHaveCount(0);
 });
 
 test("Nexus Add needs a name before it saves", async ({ page }) => {

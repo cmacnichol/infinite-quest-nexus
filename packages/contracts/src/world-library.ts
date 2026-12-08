@@ -325,6 +325,8 @@ export const campaignUpdateSchema = z.object({
   turnControlStyle: campaignTurnControlStyleSchema.optional(),
   characterTracking: characterTrackingSettingSchema.optional(),
   characterMatching: characterMatchingSettingSchema.optional(),
+  autoFleshOutNewCharacters: z.boolean().optional(),
+  autoPhotoNewCharacters: z.boolean().optional(),
   expectedTurnControlStyle: campaignTurnControlStyleSchema.optional(),
   expectedActiveTurnNumber: z.coerce.number().int().min(0).optional(),
   expectedStateRevision: z.coerce.number().int().min(0).optional()
@@ -337,7 +339,9 @@ export const campaignUpdateSchema = z.object({
   value.storyContextBudgetTokens !== undefined ||
   value.turnControlStyle !== undefined ||
   value.characterTracking !== undefined ||
-  value.characterMatching !== undefined
+  value.characterMatching !== undefined ||
+  value.autoFleshOutNewCharacters !== undefined ||
+  value.autoPhotoNewCharacters !== undefined
 ), "At least one field is required.");
 
 export const campaignWorldMigrationSchema = z.object({

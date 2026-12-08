@@ -45,9 +45,11 @@ export async function registerCampaignCastRoutes(app: FastifyInstance, options: 
         if (path === `${base}/discovery`) return await options.application.discoveryStatus(scope);
         if (path === `${base}/candidates`) return await options.application.candidates(scope, request.query as never);
         if (path === `${base}/from-world-preview`) return await options.application.fromWorldPreview(scope, request.query as never);
-        if (method === "GET") return ids.characterId
-          ? { ...await options.application.detail(scope, ids.characterId), capabilities }
-          : { ...await options.application.list(scope, request.query as never), capabilities };
+        if (method === "GET" && ids.characterId) {
+          const detail = await options.application.detail(scope, ids.characterId), fleshOut = options.enabled ? await options.application.fleshOutReview(scope, ids.characterId) : null;
+          return { ...detail, ...(fleshOut ? { fleshOut } : {}), capabilities };
+        }
+        if (method === "GET") return { ...await options.application.list(scope, request.query as never), capabilities };
         if (!options.enabled) throw new CampaignCastError("cast_editing_disabled");
         if (path === `${base}/non-character-rules`) return await options.application.addNonCharacterRule(scope, request.body as never);
         if (path === `${base}/non-character-rules/remove`) return await options.application.removeNonCharacterRule(scope, request.body as never);

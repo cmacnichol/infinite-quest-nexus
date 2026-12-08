@@ -42,7 +42,7 @@ describe("point-of-view control", () => {
     expect(select.getAttribute("aria-describedby")).toContain(status.id);
     expect(link.hidden).toBe(false);
     link.dispatchEvent(new Event("click"));
-    expect(onOpenCharacter).toHaveBeenCalledWith("m", link);
+    expect(link.textContent).toBe("Flesh out"); expect(onOpenCharacter).toHaveBeenCalledWith("m", link, true);
     handle.update(viewOf({ notice: { kind: "unavailable", text: "Turn on Story Memory." } }));
     expect(link.hidden).toBe(true);
   });

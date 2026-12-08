@@ -16,6 +16,8 @@ export function createFleshOutPanel(doc: Document, options: {
   locked(): boolean; /** The reason shown for a lock; it goes away with the lock. */ lockedNote: string; suggest(direction: string): Promise<readonly FleshOutProposal[]>;
   /** Each resolves to null when saved, or to why it was not. */
   save(choices: FleshOutChoice[], jobId: string | null): Promise<string | null>; dismiss(jobId: string): Promise<string | null>;
+  /** The finished automatic run of this character, if one waits. */
+  job(): FleshOutJobProposals | null;
   openTurn(turn: number): void; explain(error: unknown): string;
 }) {
   let rows: Row[] = [], jobId: string | null = null, direction = "", note = "", busy = false, failed = false;
@@ -35,7 +37,8 @@ export function createFleshOutPanel(doc: Document, options: {
   function propose(proposals: readonly FleshOutProposal[]) { rows = proposals.map(proposal => ({ path: proposal.path, proposal, text: fieldInputText(proposal.value), ticked: startsTicked(proposal) })); }
   function setOpen(open: boolean) { region.hidden = !open; action.setAttribute("aria-expanded", String(open)); render(); }
   /** Opens under the page header; focus follows it so a narrow screen shows it. */
-  function show(job?: FleshOutJobProposals | null) {
+  function show() {
+    const job = rows.length && !jobId ? null : options.job();
     if (job && job.jobId !== jobId) { jobId = job.jobId; propose(job.proposals); note = ""; }
     setOpen(true); region.tabIndex = -1; region.focus();
   }
@@ -105,7 +108,7 @@ export function createFleshOutPanel(doc: Document, options: {
     return group;
   }
   function render() {
-    region.replaceChildren();
+    region.replaceChildren(); action.textContent = jobId || options.job() ? "Review suggestions" : "Flesh out";
     if (region.hidden) return;
     if (note === options.lockedNote && !options.locked()) note = "";
     const off = busy || options.locked() || question !== null;
@@ -128,5 +131,6 @@ export function createFleshOutPanel(doc: Document, options: {
       ask.append(el("p", text), button("Discard", () => answer(true)), keep); region.append(ask);
     }
   }
+  render();
   return { action, region, show, dirty, confirmLeave, refresh: render, dispose() { question?.resolve(false); question = null; } };
 }

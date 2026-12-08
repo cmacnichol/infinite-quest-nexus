@@ -1455,7 +1455,9 @@ function createPostgresCampaignRepository(
              story_context_budget_tokens = COALESCE($10, story_context_budget_tokens),
              turn_control_style = COALESCE($11, turn_control_style),
              character_tracking = COALESCE($12, character_tracking),
-             character_matching = COALESCE($13, character_matching), updated_at = now()
+             character_matching = COALESCE($13, character_matching),
+             auto_flesh_out_new_characters = COALESCE($14, auto_flesh_out_new_characters),
+             auto_photo_new_characters = COALESCE($15, auto_photo_new_characters), updated_at = now()
           WHERE id = $1 AND owner_user_id = $2
           RETURNING id, title, status, active_turn_number AS "activeTurnNumber",
             text_provider_profile_id AS "textProviderProfileId",
@@ -1468,7 +1470,8 @@ function createPostgresCampaignRepository(
           request.textProviderProfileId !== undefined, request.textProviderProfileId ?? null,
           request.imageProviderProfileId !== undefined, request.imageProviderProfileId ?? null,
           request.storyLengthProfile ?? null, request.storyContextBudgetTokens ?? null,
-          request.turnControlStyle ?? null, request.characterTracking ?? null, request.characterMatching ?? null]
+          request.turnControlStyle ?? null, request.characterTracking ?? null, request.characterMatching ?? null,
+          request.autoFleshOutNewCharacters ?? null, request.autoPhotoNewCharacters ?? null]
       );
       const row = updated.rows[0];
       if (!row) return failure("campaign_not_found", { campaignId: scope.campaignId });

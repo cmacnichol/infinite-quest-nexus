@@ -16,7 +16,7 @@ import { matchUndoMessage, renderMatchFeed } from "./character-editor/match-feed
 import { renderReviewCreateForm } from "./character-editor/review-create-form.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
 import { answerReviewGroup, buildReviewQueue, createCharactersWorkspaceSession, groupReviewIdentities, loadCastReview, undoReviewAnswer, type CampaignCastApi, type CastReview, type ReviewAnswerApi, type ReviewAnswerContext, type ReviewAnswerResult, type ReviewFence, type ReviewGroup } from "@infinite-quest/client-web";
-import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, EditStartingProfileResult, CharacterMatchingSetting, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
+import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, FleshOutReviewItem, EditStartingProfileResult, CharacterMatchingSetting, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
 import { normalizeCastAlias } from "@infinite-quest/contracts";
 import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
 import type { CHARACTER_ACTIONS, CurrentPointOfView } from "@infinite-quest/client-core";
@@ -27,7 +27,7 @@ const STALE_EVIDENCE = "The story or this character changed. Suggest details aga
 /** The actions that need the cast lifecycle API and capability. */
 const LIFECYCLE_ACTIONS: readonly string[] = ["merge", "remove", "restore", "addToWorldDraft", "undoMerge"];
 type List = Awaited<ReturnType<CampaignCastApi["list"]>>;
-type Detail = CastDetail & { capabilities?: List["capabilities"] };
+type Detail = CastDetail & { capabilities?: List["capabilities"]; fleshOut?: FleshOutReviewItem | undefined };
 /** Where a character page's back button leads instead of the list. */
 type PageBack = { label: string; action(): void };
 /** A view that can hold edits the user has not saved. */
@@ -64,7 +64,7 @@ export function untrackedRangeText(status: CastDiscoveryStatus | null): string |
 }
 
 export function createLegacyCastPanel(options: {
-  api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "lifecycle" | "reviewDecision" | "dismissedReview">>; campaignId(): string | null; generationActive(): boolean;
+  api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "resolveFleshOut" | "setAutomation" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "resolveFleshOut" | "setAutomation" | "lifecycle" | "reviewDecision" | "dismissedReview">>; campaignId(): string | null; generationActive(): boolean;
   campaignPage?: boolean;
   /** Resolves true while a generation is queued, active or recoverable. */
   checkLock?(campaign: string): Promise<boolean>;
@@ -156,10 +156,10 @@ export function createLegacyCastPanel(options: {
   }
   let recovery: Awaited<ReturnType<CampaignCastApi["workspaceStatus"]>>["recovery"];
   let rosterVisible = false;
-  let attention: { identities: number | null; details: number | null; conflicts: number | null } | null = null;
+  let attention: CharactersWorkspaceStatus["counts"] | null = null;
   function attentionSummary() {
     if (!attention) return "Attention counts are unavailable.";
-    return `Attention — identity matches: ${attention.identities ?? "unavailable"} · details: ${attention.details ?? "unavailable"} · conflicts: ${attention.conflicts ?? "unavailable"}`;
+    return `Attention — identity matches: ${attention.identities ?? "unavailable"} · details: ${attention.details ?? "unavailable"} · conflicts: ${attention.conflicts ?? "unavailable"}${attention.fleshOut ? ` · characters with suggestions: ${attention.fleshOut}` : ""}`;
   }
   const workspace = createCharactersWorkspaceSession({ api: options.api, onChange(next) {
     if (!dialog.open || next.campaignId !== campaign) return;
@@ -287,7 +287,8 @@ export function createLegacyCastPanel(options: {
     const questions = heading("Identity questions"), identities = node("div"), withheld = heading("Withheld details"), details = node("div"), conflicting = heading(`Conflicts (${attention?.conflicts ?? "unavailable"})`);
     const undoButton = outcome?.undo ? button("Undo", () => { undoButton!.disabled = true; void undoAnswer(outcome); }) : null;
     if (undoButton) result.append(undoButton);
-    dialog.append(questions, identities, withheld, details, button("Review identity questions and details", () => loadReview()), conflicting);
+    const suggested = node("section"); suggested.hidden = true; suggested.setAttribute("aria-label", "Suggested details");
+    dialog.append(questions, identities, withheld, details, button("Review identity questions and details", () => loadReview()), suggested, conflicting);
     identities.textContent = "Loading identity questions…"; details.textContent = "Loading withheld details…";
     // Undo is offered before the list is read. Once it runs, that read draws nothing; the undo loads the screen again.
     let undoing = false;
@@ -331,6 +332,10 @@ export function createLegacyCastPanel(options: {
           details.append(button(`${entry.candidate.proposal.name} · ${fieldLabel(item.field)} · turn ${entry.candidate.source.turnNumber}`, () => loadReview(`detail:${item.characterId}:${item.field}:${entry.candidate.id}`)));
         }
         if (!details.children.length) details.textContent = "No withheld details.";
+        // Accept all suggestions answers identities only, so these are reviewed on the character's page.
+        const runs = matches.fleshOut ?? []; suggested.hidden = !runs.length;
+        if (runs.length) suggested.replaceChildren(heading(`Suggested details (${runs.length})`), ...runs.map(item => button(`${item.name} · ${item.proposals.length} ${item.proposals.length === 1 ? "suggestion" : "suggestions"}`,
+          () => { void openDetail(item.characterId, { label: "Back to review", action: () => { void loadAttention(); } }, "", true); })));
         if (outcome && !(outcome.next && reviewGroups?.focus(outcome.next))) questions.focus();
       } catch {
         if (!drawing()) return;
@@ -632,9 +637,9 @@ export function createLegacyCastPanel(options: {
   }
   const toRoster: PageBack = { label: "Back to characters", action: () => { void loadRoster(); } };
   /** `notice` says what led here. It shows on the page, or beside the error when the character cannot be read. */
-  async function openDetail(id: string, back: PageBack = toRoster, notice = ""): Promise<number | undefined> {
+  async function openDetail(id: string, back: PageBack = toRoster, notice = "", suggestions = false): Promise<number | undefined> {
     if (writes > 0 || leaving) return;
-    if (unsaved()) { requestNavigation(() => { void openDetail(id, back, notice); }); return; }
+    if (unsaved()) { requestNavigation(() => { void openDetail(id, back, notice, suggestions); }); return; }
     rosterVisible = false; workspace.select(id);
     const token = ++epoch; shell("Character"); status("Loading character…");
     try {
@@ -645,6 +650,7 @@ export function createLegacyCastPanel(options: {
       if (!current(token)) return;
       renderPage(campaignSubject(detail, loaded ? startingProfileOf(loaded) : null), loaded?.stats ?? [], false, back);
       focusTitle(); dialog.querySelector(".cast-page-feedback")!.textContent = notice;
+      if (suggestions) fleshOut?.show();
       options.onShown?.();
       return token;
     } catch (error) {
@@ -766,7 +772,7 @@ export function createLegacyCastPanel(options: {
     /** Refreshes after a successful write unless a newer write or reload has started; a failed write keeps its fence for Compare latest. */
     function refreshLater() {
       const sequence = ++refreshes;
-      void reread(() => sequence === refreshes && stillCurrent()).then(read => { if (read) page?.update(subject, pageContext()); }).catch(() => { /* The page keeps what the write returned. */ });
+      void reread(() => sequence === refreshes && stillCurrent()).then(read => { if (read) { const restoreFocus = keepFocus(dialog); page?.update(subject, pageContext()); fleshOut?.refresh(); automation?.refresh(); restoreFocus(); } }).catch(() => { /* The page keeps what the write returned. */ });
     }
     /** Every failed write from the page. One refused for a generation shows the lock at once. */
     function writeFailed(error: unknown) {
@@ -783,6 +789,18 @@ export function createLegacyCastPanel(options: {
         return { subject };
       } catch (error) { writeFailed(error); throw error; } finally { writes--; }
     }
+    /** A write of the character that is not a sheet request. `saved` adjusts the character before it is read again. */
+    async function castWrite(send: () => Promise<CastWriteResult>, saved?: (next: Detail) => Detail): Promise<{ subject: CampaignSubject }> {
+      writes++; refreshes++; feedback.textContent = "";
+      try {
+        subject = castWritten(await send());
+        if (saved && subject.detail) subject = { ...subject, detail: saved(subject.detail as Detail) } as CampaignSubject;
+        title(subject); if (stillCurrent() && writes === 1) refreshLater();
+        return { subject };
+      } catch (error) { writeFailed(error); throw error; } finally { writes--; }
+    }
+    /** The fences and the key of such a write. The same request sent again has the same key. */
+    const castFence = (operation: string, payload: unknown) => { const { revision, boundary } = subject.detail!; return { expectedCastRevision: revision, expectedBoundary: boundary, idempotencyKey: operationKey(operation, [campaign, characterId, payload, revision, boundary]) }; };
     const lifecycle = options.api.lifecycle, lifecycleAvailable = Boolean(lifecycle && capabilities?.castLifecycle);
     function launch(action: Parameters<typeof showLifecycle>[0], target: CastDetail, mergeEventId?: string) {
       if (!lifecycle || !lifecycleAvailable) return;
@@ -907,6 +925,7 @@ export function createLegacyCastPanel(options: {
         }
         return problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 && !isGenerationRefusal(error) ? "This character changed. Suggest details again." : fallback;
       };
+      const withoutRun = ({ fleshOut: _answered, ...next }: Detail): Detail => next;
       return createFleshOutPanel(document, {
         value: path => { const value = pageFields().find(field => field.path === path)?.value ?? ""; return Array.isArray(value) ? value.join("\n") : value; },
         label: labelOf, limit: path => sheetFieldLimit(subject.origin === "starting" ? { kind: "main", profile: subject.profile, detail: subject.detail } : { kind: "cast", detail: subject.detail }, path),
@@ -918,7 +937,13 @@ export function createLegacyCastPanel(options: {
           try { return (await options.api.fleshOutPreview!(campaign, characterId, { expectedCastRevision: revision, expectedBoundary: boundary, ...(direction ? { direction } : {}) })).proposals; }
           catch (error) { throw new Error(await explain(error, "Suggestions are unavailable. Check the campaign's text provider, then try again.")); }
         },
-        async save(choices) {
+        job: () => options.api.resolveFleshOut ? (subject.detail as Detail | null)?.fleshOut ?? null : null,
+        async save(choices, jobId) {
+          if (jobId) {
+            const accept = choices.map(({ path, value }) => ({ path, value }));
+            const problem = await page!.apply(choices.map(({ path, value }) => ({ path, label: labelOf(path), value })), { send: () => castWrite(() => options.api.resolveFleshOut!(campaign, jobId, { ...castFence("flesh-out-save", [jobId, accept]), accept }), withoutRun) });
+            return problem ? explain(lastWriteError, problem) : null;
+          }
           const fences = choices.flatMap(choice => choice.fence ? [choice.fence] : []);
           const problem = await page!.apply(choices.map(({ path, value }) => ({ path, label: labelOf(path), value })), { decorate(request) {
             const body = request.body as { set?: object; setOverrides?: object }, paths = new Set(Object.keys({ ...body.set, ...body.setOverrides }));
@@ -927,8 +952,37 @@ export function createLegacyCastPanel(options: {
           } });
           return problem ? explain(lastWriteError, problem) : null;
         },
-        dismiss: async () => null
+        async dismiss(jobId) {
+          if (await readLock()) { pushLock?.(); return GENERATION_LOCK; }
+          try {
+            await castWrite(() => options.api.resolveFleshOut!(campaign, jobId, { ...castFence("flesh-out-dismiss", jobId), accept: [] }), withoutRun);
+            page?.update(subject, pageContext()); return null;
+          } catch (error) { return explain(error, "Could not dismiss the suggestions. Please try again."); }
+        }
       });
+    }
+    /** **Auto flesh out**: one run, for a character that the story or the player added. */
+    function renderAutomation(): { region: HTMLElement; refresh(): void } | null {
+      const shown = subject.detail?.character;
+      if (!shown || !characterId || !options.api.setAutomation || shown.removed || shown.mergedIntoCharacterId || shown.originProfile || shown.origin.kind !== "discovered" && shown.origin.kind !== "manual") return null;
+      const region = node("div"), label = node("label"), input = node("input"), help = node("p", "Suggests details once, for you to review. Makes one provider call."), result = node("p");
+      region.className = "cast-automation"; input.type = "checkbox"; help.id = "cast-auto-flesh-out-help"; input.setAttribute("aria-describedby", help.id); result.setAttribute("role", "status");
+      label.append(input, " Auto flesh out"); region.append(label, help, result);
+      const refresh = () => { input.checked = subject.detail?.character.automation?.autoFleshOut === true; input.disabled = !enabled || locked() || writes > 0; };
+      input.addEventListener("change", async () => {
+        const autoFleshOut = input.checked; input.disabled = true; result.textContent = "Saving…";
+        try {
+          if (await readLock()) { pushLock?.(); throw new Error(GENERATION_LOCK); }
+          const expectedCharacterRevision = subject.detail!.character.revision;
+          await castWrite(() => options.api.setAutomation!(campaign, characterId, { ...castFence("automation", autoFleshOut), expectedCharacterRevision, autoFleshOut }));
+          if (stillCurrent()) page?.update(subject, pageContext());
+          result.textContent = autoFleshOut ? "Auto flesh out is on." : "Auto flesh out is off.";
+        } catch (error) {
+          if ((error as { statusCode?: number })?.statusCode === 409 && !isGenerationRefusal(error)) { result.textContent = "This character changed. Try again."; refreshLater(); } else result.textContent = message(error);
+        }
+        if (stillCurrent()) { refresh(); input.focus(); }
+      });
+      refresh(); return { region, refresh };
     }
     /** Organize with AI, on the Starting Character's page only; the organized profile is saved through the profile authority. */
     function renderOrganize(): { action: HTMLButtonElement; region: HTMLElement } | null {
@@ -956,18 +1010,18 @@ export function createLegacyCastPanel(options: {
     /** Each header action's region shows right under the page header rather than at the end of the dialog. */
     fleshOut = renderFleshOut();
     const tools = [fleshOut, renderOrganize()].filter(item => item !== null);
-    const headerActions = tools.map(item => item.action), headerRegions = tools.map(item => item.region);
+    const headerActions = tools.map(item => item.action), automation = renderAutomation(), headerRegions = [...tools.map(item => item.region), ...(automation ? [automation.region] : [])];
     /** The page's lock re-read (Check again, Save) also refreshes Organize with AI, Flesh out and the rows below the page. */
-    const checkPageLock = async () => { const held = await readLock(); organizer?.setLocked(held); fleshOut?.refresh(); refreshRows(); return held; };
+    const checkPageLock = async () => { const held = await readLock(); organizer?.setLocked(held); fleshOut?.refresh(); automation?.refresh(); refreshRows(); return held; };
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: checkPageLock, onAction,
       pointOfViewFallback: () => pointOfView?.fallbackName ?? null,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
-      ...(headerActions.length ? { headerActions, headerRegions } : {}),
+      ...(headerActions.length || headerRegions.length ? { headerActions, headerRegions } : {}),
       async reload() { refreshes++; await reread(); return { subject }; },
       ...(retraction ? { retraction } : {}), ...(learnedAliases ? { learnedAliases } : {}) });
     pushLock = () => {
       const restoreFocus = keepFocus(dialog);
-      page?.update(subject, pageContext()); fleshOut?.refresh(); refreshRows(); restoreFocus();
+      page?.update(subject, pageContext()); fleshOut?.refresh(); automation?.refresh(); refreshRows(); restoreFocus();
     };
     if (startingOnly || !detail) return;
     if (lifecycleAvailable) for (const merge of detail.character.activeMerges ?? []) {
@@ -1024,7 +1078,7 @@ export function createLegacyCastPanel(options: {
     window.removeEventListener("beforeunload", guardUnload); dialog.remove();
   }
   /** `"starting"` opens the Starting Character's page; any other string opens that character. `onShown` reports what is shown. */
-  return { requestClose, dispose, async open(target?: string | "starting" | HTMLElement | null, opener?: HTMLElement | null): Promise<void> {
+  return { requestClose, dispose, async open(target?: string | "starting" | HTMLElement | null, opener?: HTMLElement | null, show: { fleshOut?: boolean } = {}): Promise<void> {
     const id = options.campaignId(); if (!id || dialog.open) return;
     const opening = ++openings;
     const characterId = typeof target === "string" ? target : null;
@@ -1037,7 +1091,7 @@ export function createLegacyCastPanel(options: {
     if (!options.castEditing()) { await openStartingOnly(); return; }
     workspace.open(campaign); await loadRoster(undefined, undefined, false, characterId !== null);
     if (!dialog.open || opening !== openings || startingOnlyMode || !characterId) return;
-    if (characterId === "starting") await openStarting(); else await openDetail(characterId);
+    if (characterId === "starting") await openStarting(); else await openDetail(characterId, undefined, "", show.fleshOut === true);
   } };
   /** Story and web-next poll the lock while a character page is open, so a generation that starts shows on it. The poll compares
    * with what the page shows, not with the lock before the read: the host's own `generationActive` can turn on between polls.

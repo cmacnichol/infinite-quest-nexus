@@ -4,7 +4,7 @@ import { castLifecycleChangeSchema, castMergeRequestSchema, castMergePreviewSche
   castPromotionPreviewSchema, castPromoteSchema, castPromoteResultSchema, type CastLifecycleChange, type CastMergeRequest,
   type CastUnmergeRequest, type CastPromote } from "@infinite-quest/contracts";
 import { castWorldChoicesSchema, pointOfViewSelectionSchema } from "@infinite-quest/contracts";
-import { fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema, type FleshOutPreviewRequest } from "@infinite-quest/contracts";
+import { castAutomationRequestSchema, fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema, fleshOutReviewItemSchema, resolveFleshOutSchema, type CastAutomationRequest, type FleshOutPreviewRequest, type ResolveFleshOut } from "@infinite-quest/contracts";
 import { castFromWorldPreviewQuerySchema, castFromWorldPreviewSchema, castFromWorldSchema, editAuthoredCastProfileSchema,
   type CastFromWorld, type CastFromWorldPreviewQuery, type EditAuthoredCastProfile } from "@infinite-quest/contracts";
 import { castContextPreviewRequestSchema, castContextExplanationSchema, type CastContextPreviewRequest } from "@infinite-quest/contracts";
@@ -29,7 +29,9 @@ import { campaignUpdateSchema, castMatchPageSchema, castMatchQuerySchema, forget
 const capabilities = z.object({ castEditing: z.boolean(), castPresets: z.boolean().optional(), castLifecycle: z.boolean().optional(), castReviewDecisions: z.boolean().optional(), castObservationDecisions: z.boolean().optional(), castReviewDecisionReadVersion: z.literal(1).optional() });
 export const castListResponseSchema = castSnapshotSchema.extend({ characters: z.array(castRosterCharacterSchema), nextCursor: z.uuid().nullable(), recentWindow: z.number().int().positive().optional(), capabilities,
   attention: z.array(z.object({ characterId: z.uuid(), review: z.boolean(), conflict: z.boolean(), reviewCount: z.number().int().nonnegative().optional(), conflictCount: z.number().int().nonnegative().optional() }).strict()).max(50).optional() });
-export const castDetailResponseSchema = castDetailSchema.extend({ capabilities });
+export const castDetailResponseSchema = castDetailSchema.extend({ capabilities,
+  /** A finished automatic Flesh out run that waits for an answer. */
+  fleshOut: fleshOutReviewItemSchema.optional() });
 export function createCampaignCastApi(options: NexusHttpClientOptions = {
   basePath: "/api/v1", session: { authorization: async () => ({}), onUnauthorized: async () => false }
 }) {
@@ -71,6 +73,15 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
     fleshOutPreview(campaignId: string, id: string, input: FleshOutPreviewRequest, signal?: AbortSignal) {
       const path = `${pathFor(campaignId)}/${encodeURIComponent(id)}/flesh-out-preview`, value = validatedRequest(fleshOutPreviewRequestSchema, input, "POST", path);
       return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: fleshOutPreviewResponseSchema, ...(signal ? { signal } : {}) });
+    },
+    /** Answers an automatic run. An empty `accept` dismisses it. */
+    resolveFleshOut(campaignId: string, jobId: string, input: ResolveFleshOut) {
+      const path = `${pathFor(campaignId)}/flesh-out/${encodeURIComponent(jobId)}/resolve`, value = validatedRequest(resolveFleshOutSchema, input, "POST", path);
+      return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castWriteResultSchema });
+    },
+    setAutomation(campaignId: string, id: string, input: CastAutomationRequest) {
+      const path = `${characterPath(campaignId, id)}/automation`, value = validatedRequest(castAutomationRequestSchema, input, "PUT", path);
+      return http.request({ method: "PUT", path, body: { kind: "json", value }, responseSchema: castWriteResultSchema });
     },
     pointOfView: (campaignId: string, signal?: AbortSignal) => http.request({ method: "GET", path: `${pathFor(campaignId)}/point-of-view`,
       responseSchema: pointOfViewSelectionSchema, ...(signal ? { signal } : {}) }),

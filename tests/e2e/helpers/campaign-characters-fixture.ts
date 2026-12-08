@@ -5,7 +5,7 @@ import type { ZodType } from "zod";
 import {
   applyCastPointOfViewAndAliasCommand, campaignSummarySchema, campaignUpdateSchema, castCandidateListSchema, castCandidateResolutionSchema, castEffectiveAliases, castMatchPageSchema,
   castWriteResultSchema, charactersWorkspaceStatusSchema, editStartingProfileResultSchema, editStartingProfileSchema, detachCastAttachmentResultSchema, detachCastAttachmentSchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
-  normalizeCastAlias, normalizeNonCharacterPhrase, pointOfViewSelectionSchema, resolveCastCandidateSchema, resolveCharacterMatching, reviewDecisionRequestSchema, reviewDecisionResultSchema, type CharacterMatchingSetting
+  fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema, normalizeCastAlias, normalizeNonCharacterPhrase, resolveFleshOutSchema, type FleshOutReviewItem, pointOfViewSelectionSchema, resolveCastCandidateSchema, resolveCharacterMatching, reviewDecisionRequestSchema, reviewDecisionResultSchema, type CharacterMatchingSetting
 } from "../../../packages/contracts/src/index.js";
 import type { SuggestibleIdentity } from "../../../packages/domain/src/campaign-cast-name-matching.js";
 
@@ -44,7 +44,7 @@ export type Write = { method: string; path: string; body: any };
 /** Two more characters of the review seed, with a shared last name. */
 export const vanes = { aldous: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", elena: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2" } as const;
 /** `characterMatching` null is a campaign from before automatic matching, which shows the upgrade notice. */
-export type CharactersApiOptions = { review?: boolean; characterMatching?: CharacterMatchingSetting | null };
+export type CharactersApiOptions = { review?: boolean; characterMatching?: CharacterMatchingSetting | null; fleshOut?: boolean };
 type Candidate = { id: string; state: "pending" | "resolved" | "dismissed"; decisionId: string; paragraph: number; quote: string; name: string; role?: string; undoneEvent?: string };
 /** `confirmed` is what `learn_alias` stored when the user made the match; an automatic match has none. */
 type Match = { eventId: string; characterId: string; paragraph: number; quote: string; confirmed?: string; detached: boolean };
@@ -52,9 +52,10 @@ type Match = { eventId: string; characterId: string; paragraph: number; quote: s
 /**
  * `flexible_scene` makes a Storyteller campaign, which shows *Available as point of view*; the default is a Game campaign.
  * `review` adds five passages in Needs attention, an automatic match (Aldous Vane) and a confirmed one that taught an alias (Mara).
+ * `fleshOut` makes Tobin only a name, lets Flesh out answer for him, and gives Mara a finished automatic run that waits for an answer.
  * The suggestions come from the server's own rules: Mara (twice), Captain Holt and the crowd have one, and Vane is ambiguous.
  */
-export async function routeCharactersApi(page: Page, turnControlStyle: "flexible_action" | "flexible_scene" = "flexible_action", { review = false, characterMatching = "confident_v3" }: CharactersApiOptions = {}) {
+export async function routeCharactersApi(page: Page, turnControlStyle: "flexible_action" | "flexible_scene" = "flexible_action", { review = false, characterMatching = "confident_v3", fleshOut = false }: CharactersApiOptions = {}) {
   const { isBlockedByNonCharacterRule, isTeachableForm, matchedForm, suggestCastIdentity } = await matchingRules;
   const boundary = { turnNumber: 1, timelineRevision: 0 }, sourceHash = "a".repeat(64);
   let castRevision = 0, reviewRevision = 0;
@@ -93,6 +94,20 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     matches.push({ eventId: crypto.randomUUID(), characterId: ids.discovered, confirmed: "the gatekeeper", detached: false, ...passage("At dusk the gatekeeper opens the small door.") },
       { eventId: crypto.randomUUID(), characterId: vanes.aldous, detached: false, ...passage("On the pier, Aldous leans on the rail.") });
   }
+  const quoted = (characterId: string, quote: string) => [{ evidenceId: crypto.randomUUID(), characterId, turnId, turnNumber: 1, narrationRevision: 0, sourceHash, paragraphId: "p1", start: 0, end: quote.length, quote }];
+  /** The automatic runs that wait for an answer. */
+  let runs: FleshOutReviewItem[] = [];
+  if (fleshOut) {
+    overrides[ids.added] = {}; characters[ids.added].pointOfViewEligible = true;
+    runs = [{ jobId: "cccccccc-cccc-4ccc-8ccc-ccccccccccc1", characterId: ids.discovered, name: "Mara", proposals: [
+      { path: "story.goals", value: "Keep the gate shut until dawn", tag: "story", evidence: quoted(ids.discovered, "Mara waits at the gate.") },
+      { path: "story.personality", value: "Patient and dry", tag: "suggested", evidence: [] }] }];
+  }
+  const runOf = (id: string) => runs.find(item => item.characterId === id);
+  const tobin: FleshOutReviewItem["proposals"] = [
+    { path: "story.role", value: "Smith", tag: "story", evidence: quoted(ids.added, "Tobin, the smith, lowers his hammer.") },
+    { path: "story.goals", value: "Pay off the forge", tag: "suggested", evidence: [] },
+    { path: "appearance.eyes", value: "Grey", tag: "suggested", evidence: [] }];
   const cast = (): SuggestibleIdentity[] => Object.values(characters).map(person => ({ characterId: person.id, names: [person.name, ...person.aliases],
     learnedAliases: (person.learnedAliases ?? []).map((entry: { alias: string }) => entry.alias), ignored: person.ignored, removed: false }));
   const world = [{ entityId: "world-sera", names: ["Sera"], characterId: ids.startingCast }];
@@ -122,7 +137,7 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     overrides: Object.entries(overrides[id] ?? {}).map(([field, value]) => ({ field, value, evidence: { kind: "user", editId: crypto.randomUUID(), effectiveTurnNumber: 1 } })),
     autoMatches: matches.filter(match => match.characterId === id && !match.detached).map(match => ({ eventId: match.eventId, characterId: id, basis: "unique_name",
       sourceRanges: [{ turnId, narrationRevision: 0, sourceHash, paragraphId: `p${match.paragraph}`, start: 0, end: match.quote.length }], observationIds: [], turnNumber: 1, quote: match.quote, ...(match.confirmed ? { confirmed: true } : {}) })),
-    identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities: { castEditing: true, castLifecycle: true } });
+    identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, ...(runOf(id) ? { fleshOut: runOf(id) } : {}), capabilities: { castEditing: true, castLifecycle: true } });
   const bump = (id: string) => { castRevision++; characters[id].revision++; return { character: character(id), revision: castRevision, boundary }; };
   const settings: { characterMatching: CharacterMatchingSetting | null; nonCharacterRules: string[] } = { characterMatching, nonCharacterRules: [] };
   const campaign = { ...settings, id: campaignId, title: "Characters fixture", status: "active", activeTurnNumber: 1, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", worldId, worldTitle: "Fixture world",
@@ -142,7 +157,7 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
   /** Needs attention, Matched automatically, Learned aliases and the Not characters list. Null for any other request. */
   function matchingRoute(route: Route, method: string, tail: string, body: any): Promise<void> | null {
     const [first, second, third, fourth] = tail.split("/") as [string, string?, string?, string?];
-    if (method === "GET" && tail === "candidates") return reply(route, castCandidateListSchema, { revision: castRevision, boundary, nextCursor: null, counts: { identities: pending().length, details: 0 },
+    if (method === "GET" && tail === "candidates") return reply(route, castCandidateListSchema, { revision: castRevision, boundary, nextCursor: null, counts: { identities: pending().length, details: 0 }, ...(runs.length ? { fleshOut: runs } : {}),
       candidates: pending().map(item => {
         const undone = item.undoneEvent ? { characterId: matches.find(match => match.eventId === item.undoneEvent)?.characterId } : undefined;
         return { id: item.id, reason: undone ? "detached_attachment" : "identity_needs_review", reviewRevision, proposal: proposal(item),
@@ -210,17 +225,24 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
       const matching = tail ? matchingRoute(route, method, tail, method === "GET" ? null : request.postDataJSON()) : null;
       if (matching) return matching;
       if (tail === "workspace-status") return reply(route, charactersWorkspaceStatusSchema, { revision: castRevision, boundary, capabilities: { editing: true, discovery: true, autoMatch: true, backfill: false, context: true }, contextDisabledReason: null,
-        counts: { identities: pending().length, details: 0, conflicts: 0 }, characterMatching: resolveCharacterMatching(true, campaign.characterMatching), tracking: { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: pending().length, firstGap: null } });
+        counts: { identities: pending().length, details: 0, conflicts: 0, fleshOut: runs.length }, newCharacters: { autoFleshOut: campaign.autoFleshOutNewCharacters, autoPhoto: campaign.autoPhotoNewCharacters }, automaticCalls: { fleshOut: fleshOut ? 1 : 0, photo: 0 }, characterMatching: resolveCharacterMatching(true, campaign.characterMatching), tracking: { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: pending().length, firstGap: null } });
       if (tail === "point-of-view") {
         const eligible = Object.keys(characters).map(character).filter(person => person.origin.kind === "protagonist" || person.pointOfViewEligible);
         return reply(route, pointOfViewSelectionSchema, { playMode: turnControlStyle === "flexible_scene" ? "story_only" : "game", available: turnControlStyle === "flexible_scene", unavailableReason: null,
           startingCharacterId: ids.starting, selectedCharacterId: ids.starting, fallback: null,
-          candidates: eligible.map(person => ({ characterId: person.id, name: person.name, startingCharacter: person.origin.kind === "protagonist", status: null, thin: false, lastKnownLocation: null })) });
+          candidates: eligible.map(person => ({ characterId: person.id, name: person.name, startingCharacter: person.origin.kind === "protagonist", status: null, thin: fleshOut && person.id === ids.added && !Object.keys(person.profile).length, lastKnownLocation: null })) });
       }
       if (tail === "discovery") return send(route, { enabled: true, state: "complete", activeTurnNumber: 1, coverageStartTurn: 1, trackedThroughTurn: 1, unresolvedCount: pending().length, firstGap: null });
       if (tail?.startsWith("scans")) return send(route, { scan: null, capabilities: { castBackfill: false } });
       if (!tail) return send(route, { revision: castRevision, boundary, characters: url.searchParams.get("filter") === "conflicts" ? [] : Object.keys(characters).map(character), nextCursor: null, capabilities: { castEditing: true, castLifecycle: true } });
       const [id, action] = tail.split("/");
+      if (id === "flesh-out") {
+        const input = resolveFleshOutSchema.parse(request.postDataJSON()), refused = refusal(input), run = runs.find(item => item.jobId === action);
+        if (refused || !run) return refuse(route, refused ?? "cast_revision_conflict");
+        runs = runs.filter(item => item !== run);
+        for (const item of input.accept) overrides[run.characterId]![item.path] = item.value as string;
+        return reply(route, castWriteResultSchema, bump(run.characterId));
+      }
       if (!characters[id!]) return send(route, { code: "cast_not_found" }, 404);
       if (method === "GET" && !action) return send(route, detail(id!));
       if (method === "PUT" && action === "starting-profile") {
@@ -230,8 +252,13 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
         for (const item of input.situation ?? []) { if (item.action === "set") overrides[id!]![item.field] = item.value; else delete overrides[id!]![item.field]; }
         return reply(route, editStartingProfileResultSchema, { ...bump(id!), startingProfile: startingProfile() });
       }
+      if (action === "flesh-out-preview") {
+        fleshOutPreviewRequestSchema.parse(request.postDataJSON());
+        return reply(route, fleshOutPreviewResponseSchema, { boundary, castRevision, characterRevision: characters[id!].revision, profileRevision: null, proposals: tobin, omitted: [] });
+      }
       const body = request.postDataJSON(), refused = refusal(body, characters[id!]);
       if (refused) return refuse(route, refused);
+      if (action === "automation") { characters[id!].automation = { autoFleshOut: body.autoFleshOut === true, autoPhoto: false }; return reply(route, castWriteResultSchema, bump(id!)); }
       if (method === "PATCH" && !action) {
         for (const [field, value] of Object.entries(body.setOverrides ?? {})) overrides[id!]![field] = value as string;
         for (const field of body.clearOverrides ?? []) delete overrides[id!]![field];

@@ -42,7 +42,7 @@ import { buildScopedEntityCatalog } from "../../domain/src/entity-references.js"
 import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-world-identities.js";
 import { sha256, stableStringify, truncateAtBoundary } from "../../domain/src/text.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
-import { createsAutomaticFleshOut, queueAutomaticFleshOut, readFleshOutJob, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
+import { createsAutomaticFleshOut, queueAutomaticFleshOut, readFleshOutJob, readFleshOutReviewItems, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
 import { castAutomationRequestSchema, resolveFleshOutSchema } from "../../contracts/src/campaign-cast-flesh-out.js";
 
 const ordinal = z.number().int().nonnegative();
@@ -1822,6 +1822,14 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         return { ...(profileWrite?.result ?? { character: person, revision: state.revision, boundary }), startingProfile };
       });
     },
+    async fleshOutReview(rawScope, rawId) {
+      const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId);
+      if (!(await pool.query("SELECT 1 FROM campaign_cast_flesh_out_jobs WHERE campaign_id=$1 AND owner_user_id=$2 AND character_id=$3 AND status='ready'", [scope.campaignId, scope.ownerUserId, id])).rowCount) return null;
+      return withTransaction(pool, async (client) => {
+        const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
+        return (await readFleshOutReviewItems(client, scope, await snapshot(client, scope, campaign, state, { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision }))).find(item => item.characterId === id) ?? null;
+      });
+    },
     async setAutomation(rawScope, rawId, rawRequest) {
       const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId), request = castAutomationRequestSchema.parse(rawRequest);
       return withTransaction(pool, async (client) => {
@@ -1924,7 +1932,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         // operational revision; authority and source changes retain their own fences.
         const readFingerprint = async () => {
           const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,starting.character_profile_revision,
-            c.selected_character_id,c.character_tracking,c.character_matching,c.non_character_rules,s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
+            c.selected_character_id,c.character_tracking,c.character_matching,c.non_character_rules,c.auto_flesh_out_new_characters,c.auto_photo_new_characters,
+            (SELECT jsonb_build_array(count(*),count(dispatched_at),max(updated_at)) FROM campaign_cast_flesh_out_jobs j WHERE j.campaign_id=c.id) AS flesh_out_jobs,
+            s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
             FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id
             LEFT JOIN campaign_cast_state s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
             LEFT JOIN campaign_story_memory_enrollments e ON e.campaign_id=c.id AND e.owner_user_id=c.owner_user_id
@@ -1932,9 +1942,12 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           if (!row) throw new CampaignCastError("cast_not_found");
           trackingSetting = characterTrackingSettingSchema.nullable().parse(row.character_tracking);
           matchingSetting = characterMatchingSettingSchema.nullable().parse(row.character_matching);
+          newCharacters = { autoFleshOut: row.auto_flesh_out_new_characters, autoPhoto: row.auto_photo_new_characters };
+          automaticCalls = { fleshOut: row.flesh_out_jobs[1], photo: 0 };
           return stableStringify(row);
         };
         let trackingSetting: CharacterTrackingSetting | null = null, matchingSetting: CharacterMatchingSetting | null = null;
+        let newCharacters = { autoFleshOut: false, autoPhoto: false }, automaticCalls = { fleshOut: 0, photo: 0 };
         const fastFingerprint = await readFingerprint(), cached = statusCache.get(cacheKey);
         if (statusOnly && cached?.fingerprint === fastFingerprint) return cached.value;
         const campaign = await lockCampaign(client, scope), state = await initialize(client, scope, campaign);
@@ -1962,6 +1975,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           reviewIds.add(item.characterId);
           addAttention(item.characterId, item.kind === "identity" ? 1 : item.pendingIndexes.length);
         }
+        const fleshOutItems = await readFleshOutReviewItems(client, scope, projected.snapshot);
+        for (const item of fleshOutItems) { reviewIds.add(item.characterId); addAttention(item.characterId, 1); }
         let conflicts = 0;
         const decisionCounts = (await client.query(`SELECT
           LEAST(10000,count(*) FILTER (WHERE p.resolution_receipt IS NOT NULL))::integer AS identities,
@@ -1997,7 +2012,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           revision: state.revision, boundary, capabilities: { editing: options.editingEnabled === true,
             discovery: options.discoveryEnabled === true, autoMatch: options.castAutoMatchEnabled === true && options.discoveryEnabled === true && options.editingEnabled === true, backfill: options.backfillEnabled === true,
             context }, narratorState, contextDisabledReason: context ? null : "Story Memory or character context is unavailable.",
-          counts: { ...countCastReviewItems(reviewItems), conflicts }, reviewDecisions: decisionCounts, changeToken: sha256(fingerprint), tracking, characterTracking,
+          counts: { ...countCastReviewItems(reviewItems), conflicts, fleshOut: fleshOutItems.length }, newCharacters, automaticCalls, reviewDecisions: decisionCounts, changeToken: sha256(fingerprint), tracking, characterTracking,
           characterMatching: resolveCharacterMatching(options.castAutoMatchEnabled === true, matchingSetting), recovery } };
         statusCache.delete(cacheKey);
         statusCache.set(cacheKey, { fingerprint, value });

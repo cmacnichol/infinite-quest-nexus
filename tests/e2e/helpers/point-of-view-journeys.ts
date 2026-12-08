@@ -153,8 +153,8 @@ export function pointOfViewJourneys(surface: Surface): void {
   test("a thin character shows the notice and can still be chosen", async ({ page }) => {
     const api = await openStory(page, surface);
     await selector(page).selectOption(people.tobin);
-    await expect(page.locator("#pointOfViewNotice")).toHaveText("Only a name so far. The narrator will invent the rest.");
-    await expect(page.getByRole("button", { name: "Open character" })).toBeVisible();
+    await expect(page.locator("#pointOfViewNotice")).toHaveText("Only a name so far.");
+    await expect(page.getByRole("button", { name: "Flesh out", exact: true })).toBeVisible();
     await page.locator(ui.draft).fill("He steps out of the crowd.");
     await page.locator(ui.submit).click();
     await expect.poll(() => api.writes.length).toBe(1);

@@ -49,8 +49,8 @@ export function createCampaignCharacters(options: CampaignCharactersOptions) {
   });
   return {
     /** `"starting"` opens the Starting Character's page; a character id opens that character; nothing opens the cast list. */
-    open(target?: "starting" | string | null, opener?: HTMLElement | null): Promise<void> {
-      return typeof target === "string" ? panel.open(target, opener ?? null) : panel.open(opener ?? null);
+    open(target?: "starting" | string | null, opener?: HTMLElement | null, show?: { fleshOut?: boolean }): Promise<void> {
+      return typeof target === "string" ? panel.open(target, opener ?? null, show) : panel.open(opener ?? null);
     },
     dispose(): void { panel.dispose(); }
   };

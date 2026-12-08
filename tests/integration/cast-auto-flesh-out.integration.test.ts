@@ -5,6 +5,7 @@ import { runCastDiscoveryOnce } from "../../packages/application/src/campaign-ca
 import { createCastFleshOutJobRepository } from "../../packages/database/src/campaign-cast-flesh-out-repository.js";
 import { createCastDiscoveryJobRepository, enqueueCastDiscoveryWithClient } from "../../packages/database/src/campaign-cast-job-repository.js";
 import { applyCastBoundaryChange } from "../../packages/database/src/campaign-cast-lifecycle.js";
+import { updateCampaign } from "../helpers/memory-aware-services.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { buildCastDiscoverySource } from "../../packages/domain/src/campaign-cast-discovery.js";
@@ -167,6 +168,35 @@ integration("automatic Flesh out", () => {
     expect((await f.app.inject({ method: "PUT", url: `${f.base}/${added}/automation`, payload })).statusCode).toBe(409);
     f.signInAs(randomUUID());
     expect((await f.app.inject({ method: "PUT", url: `${f.base}/${added}/automation`, payload })).statusCode).toBe(404);
+  });
+
+  it("lists a finished run in Needs attention and on the character, and counts the calls of a failed one too", async () => {
+    const f = await fixture(), id = await f.add(), get = async (tail: string) => (await f.app.inject({ url: `${f.base}/${tail}` })).json();
+    f.execute.mockResolvedValue(fleshOutAnswer([{ path: "story.role", value: "Ferry keeper", evidenceIds: [] }]));
+    expect(await get("workspace-status")).toMatchObject({ newCharacters: { autoFleshOut: true, autoPhoto: false }, automaticCalls: { fleshOut: 0, photo: 0 }, counts: { fleshOut: 0 } });
+    await f.run(); const [job] = await f.jobs(), item = { jobId: job!.id, characterId: id, name: "Mara", proposals: [expect.objectContaining({ path: "story.role", value: "Ferry keeper" })] };
+    expect(await get("candidates?view=review")).toMatchObject({ candidates: [], counts: { identities: 0, details: 0 }, fleshOut: [item] });
+    expect(await get("workspace-status")).toMatchObject({ automaticCalls: { fleshOut: 1 }, counts: { fleshOut: 1 } });
+    expect((await f.detail(id)).fleshOut).toMatchObject(item);
+    await f.add("Corin"); f.execute.mockRejectedValue(new Error("down")); await f.run();
+    expect(await get("workspace-status")).toMatchObject({ automaticCalls: { fleshOut: 2 }, counts: { fleshOut: 1 } });
+    expect((await f.answer(job!.id, [])).statusCode).toBe(200);
+    expect(await get("candidates?view=review")).not.toHaveProperty("fleshOut"); expect(await f.detail(id)).not.toHaveProperty("fleshOut");
+    expect(await get("workspace-status")).toMatchObject({ automaticCalls: { fleshOut: 2 }, counts: { fleshOut: 0 } });
+  });
+
+  it("hides a run of an ignored character, and shows it again", async () => {
+    const f = await fixture(), id = await f.add(); f.execute.mockResolvedValue(fleshOutAnswer([{ path: "story.role", value: "Ferry keeper", evidenceIds: [] }])); await f.run();
+    const ignore = async (ignored: boolean) => f.app.inject({ method: "PATCH", url: `${f.base}/${id}`, payload: { ...await f.write(), expectedCharacterRevision: (await f.detail(id)).character.revision, ignored } });
+    const listed = async () => ((await f.app.inject({ url: `${f.base}/candidates?view=review` })).json().fleshOut ?? []).length;
+    expect((await ignore(true)).statusCode).toBe(200); expect(await listed()).toBe(0);
+    expect((await ignore(false)).statusCode).toBe(200); expect(await listed()).toBe(1);
+  });
+
+  it("saves the campaign settings, and an update without them keeps them", async () => {
+    const f = await fixture(false); await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2)", [f.campaignId, ownerUserId]);
+    await updateCampaign(pool, f.campaignId, { autoFleshOutNewCharacters: true }); await updateCampaign(pool, f.campaignId, { characterMatching: "strict" });
+    expect((await pool.query("SELECT auto_flesh_out_new_characters AS text,auto_photo_new_characters AS photo FROM campaigns WHERE id=$1", [f.campaignId])).rows[0]).toEqual({ text: true, photo: false });
   });
 
   describe("answering a finished run", () => {

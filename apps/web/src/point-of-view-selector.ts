@@ -8,7 +8,8 @@ export type PointOfViewSelectorHandle = { update(view: PointOfViewSelectorView |
  */
 export function mountPointOfViewSelector(host: HTMLElement, options: {
   onChoose(characterId: string): void;
-  onOpenCharacter(characterId: string, opener: HTMLElement): void;
+  /** `fleshOut` asks for the character's Flesh out panel as well. */
+  onOpenCharacter(characterId: string, opener: HTMLElement, fleshOut: boolean): void;
 }): PointOfViewSelectorHandle {
   const document = host.ownerDocument;
   const create = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string) => {
@@ -25,7 +26,7 @@ export function mountPointOfViewSelector(host: HTMLElement, options: {
   select.id = "pointOfViewSelect"; label.setAttribute("for", select.id);
   detail.id = "pointOfViewDetail"; text.id = "pointOfViewNotice";
   text.setAttribute("role", "status"); text.setAttribute("aria-live", "polite");
-  link.type = "button"; link.textContent = "Open character";
+  link.type = "button";
   label.append(caption);
   const control = create("div", "point-of-view-control");
   control.append(initials, select);
@@ -33,9 +34,9 @@ export function mountPointOfViewSelector(host: HTMLElement, options: {
   host.append(label, control, detail, notice);
   host.hidden = true;
 
-  let shownOptions = "", linkId: string | null = null;
+  let shownOptions = "", linkId: string | null = null, fleshOut = false;
   select.addEventListener("change", () => options.onChoose(select.value));
-  link.addEventListener("click", () => { if (linkId) options.onOpenCharacter(linkId, link); });
+  link.addEventListener("click", () => { if (linkId) options.onOpenCharacter(linkId, link, fleshOut); });
 
   const setText = (element: HTMLElement, value: string) => { if (element.textContent !== value) element.textContent = value; };
   return {
@@ -61,6 +62,8 @@ export function mountPointOfViewSelector(host: HTMLElement, options: {
       setText(text, view.notice?.text ?? "");
       select.setAttribute("aria-describedby", [view.selected.detail ? detail.id : "", view.notice ? text.id : ""].filter(Boolean).join(" "));
       linkId = view.notice?.characterLinkId ?? null;
+      fleshOut = view.notice?.kind === "thin";
+      setText(link, fleshOut ? "Flesh out" : "Open character");
       link.hidden = linkId === null;
     }
   };

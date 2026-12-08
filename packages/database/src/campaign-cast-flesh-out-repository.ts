@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { CastScope } from "../../contracts/src/campaign-cast.js";
-import { fleshOutProposalsSchema, type FleshOutProposal } from "../../contracts/src/campaign-cast-flesh-out.js";
+import type { CastScope, CastSnapshot } from "../../contracts/src/campaign-cast.js";
+import { fleshOutProposalsSchema, type FleshOutProposal, type FleshOutReviewItem } from "../../contracts/src/campaign-cast-flesh-out.js";
 import { CampaignCastError, type CastFleshOutContext } from "../../application/src/campaign-cast/ports.js";
 import type { CastFleshOutClaim, CastFleshOutDiagnostic, CastFleshOutJobPort } from "../../application/src/campaign-cast/flesh-out.js";
 import { fleshOutEligiblePaths } from "../../domain/src/cast-flesh-out.js";
@@ -31,6 +31,16 @@ export async function queueAutomaticFleshOut(client: DatabaseClient, scope: Cast
 export async function readFleshOutJob(client: DatabaseClient, scope: CastScope, id: string): Promise<{ characterId: string; status: string; proposals: FleshOutProposal[] } | null> {
   const row = (await client.query("SELECT character_id,status,proposals FROM campaign_cast_flesh_out_jobs WHERE id=$1 AND campaign_id=$2 AND owner_user_id=$3 FOR UPDATE", [id, scope.campaignId, scope.ownerUserId])).rows[0];
   return row ? { characterId: row.character_id, status: row.status, proposals: fleshOutProposalsSchema.parse(row.proposals ?? []) } : null;
+}
+
+/** The finished runs that wait for an answer, oldest first. A character that left the cast or is ignored has none. */
+export async function readFleshOutReviewItems(client: DatabaseClient, scope: CastScope, cast: CastSnapshot): Promise<FleshOutReviewItem[]> {
+  const rows = (await client.query("SELECT id,character_id,proposals FROM campaign_cast_flesh_out_jobs WHERE campaign_id=$1 AND owner_user_id=$2 AND status='ready' ORDER BY created_at,id LIMIT 200", [scope.campaignId, scope.ownerUserId])).rows;
+  return rows.flatMap(row => {
+    const person = cast.characters.find(item => item.id === row.character_id);
+    return !person || person.removed || person.mergedIntoCharacterId || person.ignored ? []
+      : [{ jobId: row.id, characterId: person.id, name: person.name, proposals: fleshOutProposalsSchema.parse(row.proposals) }];
+  });
 }
 
 export async function resolveFleshOutJob(client: DatabaseClient, id: string): Promise<void> {

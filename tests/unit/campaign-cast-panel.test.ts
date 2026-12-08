@@ -597,6 +597,52 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
+  describe("an automatic Flesh out run", () => {
+    const proposals = [{ path: "story.role", value: "Ferryman", tag: "suggested", evidence: [] }, { path: "story.personality", value: "<b>Calm</b>", tag: "suggested", evidence: [] }];
+    function waiting(overrides: Record<string, unknown> = {}) {
+      let mara = person(MARA, "Mara", { origin: { kind: "discovered" }, automation: { autoFleshOut: true, autoPhoto: false } }), run: object | undefined = { jobId: SERA, characterId: MARA, name: "Mara", proposals };
+      const resolveFleshOut = vi.fn(async (_campaign: string, _job: string, body: { accept: { path: string; value: string }[] }) => {
+        run = undefined; if (body.accept.length) mara = { ...mara, revision: 2, profile: Object.fromEntries(body.accept.map(item => [item.path, item.value])) };
+        return { revision: body.accept.length ? 2 : 1, boundary, character: mara };
+      });
+      const setAutomation = vi.fn(async (_campaign: string, _id: string, body: { autoFleshOut: boolean }) => { mara = { ...mara, revision: 2, automation: { autoFleshOut: body.autoFleshOut, autoPhoto: false } }; return { revision: 2, boundary, character: mara }; });
+      const edit = vi.fn(), castApi = api([mara], { fleshOutPreview: vi.fn(), resolveFleshOut, setAutomation, edit, ...overrides });
+      castApi.detail = vi.fn(async () => ({ ...detailOf(mara, { castEditing: true }), revision: mara.revision as number, ...(run ? { fleshOut: run } : {}) }));
+      const candidates = castApi.candidates as (...input: unknown[]) => Promise<object>;
+      castApi.candidates = vi.fn(async (...input: unknown[]) => ({ ...await candidates(...input), ...(run ? { fleshOut: [run] } : {}) })) as never;
+      return { ...setup(castApi), resolveFleshOut, setAutomation, edit };
+    }
+    const open = async (view: ReturnType<typeof waiting>) => { await view.panel.open(MARA); await vi.waitFor(() => expect(view.dialog.querySelector(".character-page")).not.toBeNull()); };
+    const tick = (view: ReturnType<typeof waiting>, path: string) => { const check = view.dialog.querySelector<HTMLInputElement>(`[data-path="${path}"] input[type=checkbox]`)!; check.checked = true; check.dispatchEvent(new view.window.Event("change")); };
+
+    it("is reviewed from Needs attention and saved in one request", async () => {
+      const view = waiting(); await view.panel.open();
+      [...view.dialog.querySelectorAll("button")].find(entry => entry.textContent?.startsWith("Needs attention"))!.click();
+      await vi.waitFor(() => expect(view.find("Mara · 2 suggestions")).toBeDefined()); view.click("Mara · 2 suggestions");
+      await vi.waitFor(() => expect(view.dialog.querySelector(".cast-flesh-out fieldset")).not.toBeNull());
+      expect(view.dialog.querySelector(".cast-flesh-out b")).toBeNull(); expect(view.find("Suggest details")).toBeUndefined();
+      tick(view, "story.role"); view.click("Save selected");
+      await vi.waitFor(() => expect(view.dialog.textContent).toContain("Saved Role"));
+      expect(view.resolveFleshOut.mock.calls).toEqual([["campaign", SERA, expect.objectContaining({ expectedCastRevision: 1, expectedBoundary: boundary, accept: [{ path: "story.role", value: "Ferryman" }] })]]);
+      expect(view.edit).not.toHaveBeenCalled(); expect(view.find("Undo")).toBeDefined(); expect(view.find("Flesh out")).toBeDefined(); view.panel.requestClose();
+    });
+    it("is dismissed with an empty list", async () => {
+      const view = waiting(); await open(view); view.click("Review suggestions"); view.click("Dismiss suggestions");
+      await vi.waitFor(() => expect(view.dialog.textContent).toContain("The suggestions were dismissed."));
+      expect(view.resolveFleshOut.mock.calls[0]![2]).toMatchObject({ accept: [] }); view.panel.requestClose();
+    });
+    it("is turned off on the character's page", async () => {
+      const view = waiting(); await open(view); const box = view.dialog.querySelector<HTMLInputElement>(".cast-automation input")!;
+      expect(box.checked).toBe(true); box.checked = false; box.dispatchEvent(new view.window.Event("change"));
+      await vi.waitFor(() => expect(view.dialog.textContent).toContain("Auto flesh out is off."));
+      expect(view.setAutomation).toHaveBeenCalledWith("campaign", MARA, expect.objectContaining({ expectedCharacterRevision: 1, autoFleshOut: false })); view.panel.requestClose();
+    });
+    it("opens with the character when the selector asks for it", async () => {
+      const view = waiting(); await view.panel.open(MARA, null, { fleshOut: true });
+      expect(view.dialog.querySelector<HTMLElement>(".cast-flesh-out")!.hidden).toBe(false); view.panel.requestClose();
+    });
+  });
+
   it("Flesh out applies nothing while no suggestion is ticked", async () => {
     const mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
     const evidence = { evidenceId: "e1", characterId: MARA, turnId: SERA, turnNumber: 2, narrationRevision: 1, sourceHash: "h", paragraphId: "p1", start: 0, end: 10, quote: "Mara rows the ferry." };
