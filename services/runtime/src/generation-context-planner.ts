@@ -269,7 +269,7 @@ export function planGenerationPromptContext(
   frozenContextProtocol?: string,
   /** True for a Storyteller job under story-only-v2: every `trackers` key is dropped, not filtered. */
   trackersInactive = false,
-  /** The job's frozen key order, never the current setting. */
+  /** The job's frozen key order. Null for a job from before the layout. */
   contextLayout: GenerationContextLayout | null = null
 ) {
   const authority = context.authority;

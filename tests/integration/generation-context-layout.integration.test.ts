@@ -35,10 +35,9 @@ integration("the frozen context layout", () => {
   // A worker claims the oldest job of any campaign.
   beforeEach(async () => { await pool.query("UPDATE generation_jobs SET status='cancelled' WHERE status NOT IN ('completed','cancelled','failed')"); });
 
-  const application = (stablePrefixContextEnabled: boolean, historyCoverageEnabled = true) => createApiGenerationApplication(pool, apiProviderGraph(pool, credentialSecret).generation, undefined, {
+  const application = (historyCoverageEnabled = true) => createApiGenerationApplication(pool, apiProviderGraph(pool, credentialSecret).generation, undefined, {
     installedCapability: "r3", enforceEnabled: false, pointOfViewContextEnabled: true, castEditingEnabled: true, castDiscoveryEnabled: false, castContextEnabled: true,
-    historyCoverageEnabled, stablePrefixContextEnabled });
-  const on = () => application(true), off = () => application(false);
+    historyCoverageEnabled });
 
   async function campaign({ characterTracking = "track_and_use", style = "flexible_scene", facts = [] as string[] } = {}) {
     const worldId = randomUUID(), worldVersionId = randomUUID(), campaignId = randomUUID(), scope = { ownerUserId, campaignId };
@@ -72,12 +71,14 @@ integration("the frozen context layout", () => {
 
   const body = (extra: Record<string, unknown> = {}, context: Record<string, unknown> = {}) => ({ action: "Open the door.", requestedInputMode: "scene", resolvedInputMode: "scene",
     providerProfileId, idempotencyKey: randomUUID(), context: { budgetTokens: 16_000, ...context }, ...extra });
-  const append = async (f: Campaign, jobs = on(), extra: Record<string, unknown> = {}) => (await jobs.enqueueAppend(f.scope, generationRequestSchema.parse(body(extra)))).id;
+  const append = async (f: Campaign, jobs = application(), extra: Record<string, unknown> = {}) => (await jobs.enqueueAppend(f.scope, generationRequestSchema.parse(body(extra)))).id;
   const options = async (jobId: string) => (await pool.query("SELECT context_options FROM generation_jobs WHERE id=$1", [jobId])).rows[0].context_options;
+  /** The job as a build without this layout stores and reads it. */
+  const withoutLayout = (jobId: string) => pool.query("UPDATE generation_jobs SET context_options=context_options-'contextLayout' WHERE id=$1", [jobId]);
   /** What submission froze. The job is then cancelled, so the campaign can take another. */
   const frozen = async (jobId: string) => {
     const value = await options(jobId);
-    await off().cancel({ ownerUserId, jobId });
+    await application().cancel({ ownerUserId, jobId });
     return { layout: value.contextLayout, protocol: value.storyMemoryPolicy?.contextProtocol };
   };
 
@@ -122,12 +123,12 @@ integration("the frozen context layout", () => {
   const factsFirst = (request: ProviderRequest) => { const keys = sentKeys(request); return keys.indexOf("protectedFacts") < keys.indexOf("selectedCharacterId"); };
   const turnCount = async (f: Campaign) => (await pool.query("SELECT count(*)::int AS count FROM turns WHERE campaign_id=$1 AND turn_number=3", [f.scope.campaignId])).rows[0].count;
 
-  it("append and replace-latest freeze the layout when the setting is on, with and without a switch", async () => {
+  it("append and replace-latest freeze the layout, with and without a switch", async () => {
     const f = await campaign(), { mara } = f;
     const expected = { layout: STABLE, protocol: "current-continuity-v13" };
     expect(await frozen(await append(f))).toEqual(expected);
-    expect(await frozen(await append(f, on(), { pointOfViewCharacterId: mara }))).toEqual(expected);
-    const replace = async () => (await on().enqueueReplacement(f.scope, generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }))).id;
+    expect(await frozen(await append(f, application(), { pointOfViewCharacterId: mara }))).toEqual(expected);
+    const replace = async () => (await application().enqueueReplacement(f.scope, generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }))).id;
     expect(await frozen(await replace())).toEqual(expected);
     await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1 AND turn_number=2", [f.scope.campaignId, mara]);
     const switched = await replace();
@@ -135,12 +136,9 @@ integration("the frozen context layout", () => {
     expect(await frozen(switched)).toEqual(expected);
   });
 
-  it("freezes no layout when the setting is off, or without history coverage", async () => {
+  it("freezes no layout without history coverage", async () => {
     const f = await campaign(), untracked = await campaign({ characterTracking: "off" });
-    const job = await append(f, off());
-    expect(await options(job)).not.toHaveProperty("contextLayout");
-    expect(await frozen(job)).toEqual({ layout: undefined, protocol: "current-continuity-v13" });
-    expect(await frozen(await append(f, application(true, false)))).toEqual({ layout: undefined, protocol: "current-continuity-v12" });
+    expect(await frozen(await append(f, application(false)))).toEqual({ layout: undefined, protocol: "current-continuity-v12" });
     expect(await frozen(await append(untracked))).toEqual({ layout: undefined, protocol: "current-continuity-v3" });
   });
 
@@ -148,7 +146,7 @@ integration("the frozen context layout", () => {
     const f = await campaign();
     const request = generationRequestSchema.parse(body({ contextLayout: STABLE }, { contextLayout: STABLE }));
     expect(JSON.stringify(request)).not.toContain("contextLayout");
-    expect(await options((await off().enqueueAppend(f.scope, request)).id)).not.toHaveProperty("contextLayout");
+    expect(await options((await application(false).enqueueAppend(f.scope, request)).id)).not.toHaveProperty("contextLayout");
   });
 
   it("a worker that claims a job with an unknown layout refuses it before any provider call", async () => {
@@ -159,9 +157,11 @@ integration("the frozen context layout", () => {
     expect(job).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible", recovery_metadata: { reason: "generation_base_identity_policy_invalid" } });
   });
 
-  it("a job sends the order it froze, not the current setting", async () => {
+  it("a job from before the layout keeps the original order", async () => {
     const before = await campaign(), after = await campaign();
-    const old = await run(await append(before, off()));
+    const queuedBefore = await append(before);
+    await withoutLayout(queuedBefore);
+    const old = await run(queuedBefore);
     expect(old.job).toMatchObject({ status: "completed", error_code: null });
     expect(factsFirst(old.requests[0]!)).toBe(false);
     const stable = await run(await append(after));
@@ -184,7 +184,7 @@ integration("the frozen context layout", () => {
     // What a build without this layout does with the job: it rebuilds the original order.
     const f = await campaign(), jobId = await append(f);
     await run(jobId, { loseWorkerAfterDraft: true });
-    await pool.query("UPDATE generation_jobs SET context_options=context_options-'contextLayout' WHERE id=$1", [jobId]);
+    await withoutLayout(jobId);
     const resumed = await run(jobId);
     expect(resumed.requests).toEqual([]);
     expect(resumed.job.error_code).toBe("generation_checkpoint_incompatible");
@@ -196,9 +196,9 @@ integration("the frozen context layout", () => {
     const coverage = (covered: boolean) => (request: ProviderRequest) => String(request.input).startsWith('{"authoritative_context"') ? story()
       : JSON.stringify({ covered, missing_required_beats: covered ? [] : ["The door opens."], contradictions: [] });
     const first = await run(jobId, { content: coverage(false) });
-    const review = await on().getReview({ ownerUserId, jobId });
+    const review = await application().getReview({ ownerUserId, jobId });
     expect(review.stage).toBe("scene_coverage");
-    await off().decideReview({ ownerUserId, jobId }, { reviewId: review.reviewId, revision: review.revision, decision: "retry" });
+    await application().decideReview({ ownerUserId, jobId }, { reviewId: review.reviewId, revision: review.revision, decision: "retry" });
     const second = await run(jobId, { content: coverage(true) });
     expect(second.job).toMatchObject({ status: "completed", error_code: null });
     const messages = (request: ProviderRequest) => JSON.parse(serializeProviderRequest(provider as never, request).body).messages as { role: string; content: string }[];

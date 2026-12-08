@@ -636,11 +636,11 @@ See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-start
 
 ## Stable-prefix story context rollback boundary
 
-This release adds `STABLE_PREFIX_CONTEXT_ENABLED`, which is `false` by default. While it is on, new jobs store `context_options.contextLayout`. It adds no migration. While it is off, jobs are stored and sent as before, and there is no boundary.
+From this release, new jobs with history coverage send their context in a new order and store it as `context_options.contextLayout`. The content does not change. It adds no migration and no setting. Jobs that were queued before the upgrade finish in the original order.
 
-- **Before you turn it on,** replace every API and worker node with this release and verify that no older image remains. Rolling deploys are not supported while it is on.
-- **An older build ignores the marker** and sends the original order. A job that has no draft yet runs normally. A job with a validated draft stops as `recoverable` with `generation_checkpoint_incompatible`, because the request no longer matches its draft. Retry refuses that code, so the player must discard the job and send the turn again.
-- **To roll back,** turn the setting off and restart the API nodes. Let the unfinished jobs finish, or discard them, and then change the build. This query lists the jobs that are left:
+- **Replace every API and worker node together.** Rolling deploys are not supported, because an older worker ignores the stored order.
+- **An older build sends the original order.** A job that has no draft yet runs normally. A job with a validated draft stops as `recoverable` with `generation_checkpoint_incompatible`, because the request no longer matches its draft. Retry refuses that code, so the player must discard the job and send the turn again.
+- **To roll back,** stop new turns, let the unfinished jobs finish or discard them, and then change the build. This query lists the jobs that are left:
 
     ```sql
     SELECT id, owner_user_id, campaign_id, status, error_code, created_at
@@ -651,7 +651,7 @@ This release adds `STABLE_PREFIX_CONTEXT_ENABLED`, which is `false` by default. 
     ```
 - **Accepted turns are not affected.** They do not store the layout.
 
-See [Turn on the stable-prefix order](story-memory-rollout.md#turn-on-the-stable-prefix-order) and [ADR 0052](../architecture/0052-stable-prefix-story-context.md).
+See [Measure prompt caching](story-memory-rollout.md#measure-prompt-caching) and [ADR 0052](../architecture/0052-stable-prefix-story-context.md).
 
 ## Tracking R1a: Storyteller mode
 

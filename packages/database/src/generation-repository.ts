@@ -151,8 +151,6 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
   }>) => Promise<StoryMemoryPolicySnapshot | null>;
   /** Whether a new job freezes the Point-of-View marker (`context_options.pointOfView`). Absent means never. */
   usesPointOfViewContext?: (client: DatabaseClient, scope: Readonly<{ ownerUserId: string; campaignId: string }>) => Promise<boolean>;
-  /** Whether a new job with history coverage freezes the stable-prefix order (`context_options.contextLayout`). Absent means never. */
-  stablePrefixContextEnabled?: boolean;
   /** Trusted, local-only queue metadata. It is deliberately not a browser request field. */
   resolveQueuedResponsePolicy?: (client: DatabaseClient, scope: Readonly<{
     ownerUserId: string; campaignId: string; providerProfileId: string; requestedModel: string;
@@ -453,6 +451,11 @@ async function activeGenerationConflict(client: DatabaseClient | DatabasePool, o
   });
 }
 
+/** New jobs with history coverage freeze the stable-prefix key order. A job from an earlier build has no layout and keeps the original order. */
+function frozenContextLayout(storyMemoryPolicy: StoryMemoryPolicySnapshot | null): { contextLayout?: GenerationContextLayout } {
+  return isHistoryCoverageContextProtocol(storyMemoryPolicy?.contextProtocol) ? { contextLayout: "stable-prefix-v1" } : {};
+}
+
 export function createPostgresGenerationCommandRepository(
   pool: DatabasePool,
   dependencies: PostgresGenerationCommandRepositoryDependencies,
@@ -481,9 +484,6 @@ export function createPostgresGenerationCommandRepository(
     }
     return { storyMemoryPolicy, pointOfViewCharacterId };
   };
-  const frozenContextLayout = (storyMemoryPolicy: StoryMemoryPolicySnapshot | null): { contextLayout?: GenerationContextLayout } =>
-    dependencies.stablePrefixContextEnabled === true && isHistoryCoverageContextProtocol(storyMemoryPolicy?.contextProtocol)
-      ? { contextLayout: "stable-prefix-v1" } : {};
   return {
     async enqueueAppend(scope, request) {
       const requestedModel = requestedModelFor(request);

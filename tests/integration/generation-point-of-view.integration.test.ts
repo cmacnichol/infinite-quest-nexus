@@ -137,6 +137,7 @@ integration("submitting a turn with a point of view", () => {
       const job = jobs[kind], before = previous[kind], base = job.generation_base_identity;
       expect(job).toMatchObject(switchedTo(f.alden));
       before.context_options.pointOfView = { characterId: f.alden };
+      before.context_options.contextLayout = "stable-prefix-v1";
       Object.assign(before.context_options.storyMemoryPolicy, { promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" });
       // A stored profile starts at revision 1. The recorded release kept it on the campaign, at 0.
       before.generation_base_identity.characterProfileRevision = 1;

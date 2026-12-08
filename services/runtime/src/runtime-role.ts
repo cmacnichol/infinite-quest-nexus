@@ -63,7 +63,7 @@ export type RuntimeRoleDependencies = Readonly<{
     pool: DatabasePool,
     providers: ApiProviderApplicationComposition["generation"],
     operatorConfig: Readonly<{ installedCapability: "r1" | "r2" | "r3" | null; enforceEnabled: boolean; pointOfViewContextEnabled?: boolean;
-      castDiscoveryEnabled?: boolean; castAutoMatchEnabled?: boolean; stablePrefixContextEnabled?: boolean }>
+      castDiscoveryEnabled?: boolean; castAutoMatchEnabled?: boolean }>
   ): GenerationApplication;
   createApiIllustration(
     pool: DatabasePool,
@@ -282,7 +282,6 @@ async function dispatchResolvedRuntimeRole(
       pointOfViewContextEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast,
       castDiscoveryEnabled: config.castDiscoveryEnabled === true,
       castAutoMatchEnabled: config.castAutoMatchEnabled === true,
-      stablePrefixContextEnabled: config.stablePrefixContextEnabled === true,
       ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
     });
     const illustration = dependencies.createApiIllustration(pool, providerGraph.illustration);
@@ -343,7 +342,6 @@ async function dispatchResolvedRuntimeRole(
     pointOfViewContextEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast,
     castDiscoveryEnabled: config.castDiscoveryEnabled === true,
     castAutoMatchEnabled: config.castAutoMatchEnabled === true,
-    stablePrefixContextEnabled: config.stablePrefixContextEnabled === true,
     ...(config.castContextEnabled === true ? { castContextEnabled: true, castEditingEnabled: config.castEditingEnabled === true && !!dependencies.createApiCast, historyCoverageEnabled: config.historyCoverageEnabled !== false } : {})
   });
   const illustration = dependencies.createApiIllustration(pool, apiProviderGraph.illustration);

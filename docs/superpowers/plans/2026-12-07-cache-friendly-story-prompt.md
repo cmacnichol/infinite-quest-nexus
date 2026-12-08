@@ -18,10 +18,10 @@
 | PR | Tasks | Changes what is sent? |
 | --- | --- | --- |
 | 1. Measure | 1, 2 | No |
-| 2. Layout, switched off by default | 3, 4, 5 | Only when the operator turns it on |
+| 2. Layout | 3, 4, 5 | Yes, the key order of new jobs with history coverage |
 | 3. OpenRouter session | 6 | One header |
 
-Task 7 is the trial that decides whether the layout becomes the default.
+Task 7 measures the effect with live providers.
 
 **Status:** the user accepted the rulings on 2026-12-08. PR 1 (Tasks 1 and 2) is merged. PR 2 (Tasks 3 to 5) is built. PR 3 is not started.
 
@@ -88,20 +88,20 @@ Accepted by the user on 2026-12-08.
    - **Why:** v5 to v13 already combine cast, history, point of view and status. One more dimension there would double them. `context_options.pointOfView` is the precedent for a separate marker.
    - **Cost if wrong:** an older binary ignores the marker. See the rollback boundary below.
 4. **The layout applies only to jobs with history coverage.** Other jobs have no `protectedFacts`, so they would gain nothing.
-5. **An operator setting, off by default.** It becomes the default only after Task 7.
+5. **No operator setting.** Every new job with history coverage gets the layout. The first version of this plan had a setting that was off until Task 7. The user removed it on 2026-12-08, because it would be used only once.
 6. **The OpenRouter session value is a hash.** It is derived from the owner and campaign ids, and it is sent only to `https://openrouter.ai`. OpenRouter already receives every prompt, and this lets it link one campaign's turns.
    - **Why it is needed:** without it, OpenRouter identifies a conversation by its first system and user messages. Our user message changes every turn, so each turn looks like a new conversation.
 
 ## Global Constraints
 
-- **Identifiers:** layout `stable-prefix-v1`; job field `context_options.contextLayout`; setting `STABLE_PREFIX_CONTEXT_ENABLED`, default `false`; usage field `cachedInputTokens`; log fields `cachedInputTokens` and `firstOutputMs`.
+- **Identifiers:** layout `stable-prefix-v1`; job field `context_options.contextLayout`; usage field `cachedInputTokens`; log fields `cachedInputTokens` and `firstOutputMs`.
 - **Same content.** For one job, both layouts have deeply equal `authoritative_context` values. Only key order differs.
 - **Frozen jobs replay unchanged.** A job without `contextLayout` sends the same bytes as before, under every protocol.
 - **Database state stays authoritative.** No `previous_response_id` across turns. This follows `docs/architecture/0010-dynamic-chronicle-context.md`. Caching here is only the provider recognising repeated input.
 - **D16 and the fiction boundary are untouched.** No new text enters a prompt.
 - **Privacy:** logs and stored usage get numbers only. The session hash is not logged.
 - **No migration is expected.** `prepared_text_physical_attempts.usage` and `provider_cost_events.usage_metadata` are JSON objects.
-- **Rollback boundary.** A build without PR 2 runs v21 jobs but ignores `contextLayout`, and rebuilds the old order. If the job already has a validated draft, `compatibleValidatedMainDraft` compares the input hash and throws `generation_checkpoint_incompatible`. Retry refuses that code, so the player must discard the job and send the turn again. To roll back: turn the setting off, finish or discard active jobs, then change the binary. No rolling deploys while the setting is on.
+- **Rollback boundary.** A build without PR 2 runs v21 jobs but ignores `contextLayout`, and rebuilds the old order. If the job already has a validated draft, `compatibleValidatedMainDraft` compares the input hash and throws `generation_checkpoint_incompatible`. Retry refuses that code, so the player must discard the job and send the turn again. To roll back: stop new turns, finish or discard active jobs, then change the binary. Rolling deploys are not supported.
 - **Switched and unswitched jobs both use `current-continuity-v13`,** which is in `isHistoryCoverageContextProtocol`, so both get the layout. The v20 and v21 contracts name their blocks by key, not by position, so the new order needs no prompt text change.
 - **Which campaigns get it.** History coverage needs cast context. That means Story Memory is on, cast editing and cast context are on for the installation, and the campaign's character tracking is `track_and_use` or not chosen. Other campaigns use `current-continuity-v3` and keep today's order.
 - **Later protocols.** A new history protocol must be added to `isHistoryCoverageContextProtocol`, or its jobs get no layout. Both layouts place an unlisted key after `recentTurns`, so a new key cannot break the stable prefix by accident.
@@ -117,7 +117,7 @@ Accepted by the user on 2026-12-08.
 ## Review Focus
 
 1. **The order is applied twice.** The planner projects the context, then `buildStoryMemoryUserPrompt` projects it again. If only the first call gets the layout, the second silently restores the old order (Task 3).
-2. **A worker stops after the draft is validated, and another worker resumes after the setting changes.** The job must use its frozen layout, not the current setting (Task 4).
+2. **A worker stops after the draft is validated, and another worker resumes.** The job must use its frozen layout. A job queued before the upgrade has none, and keeps the old order (Task 4).
 3. **The fact allowlist.** Facts sent under the new order can still be superseded, and facts that were not sent cannot (Task 3).
 4. **A provider reports no cache count.** Store nothing. Zero means "reported, no hit" (Task 1).
 5. **Two campaigns, or two owners, must not share a session value** (Task 6).
@@ -137,7 +137,7 @@ Accepted by the user on 2026-12-08.
 | Modify `services/runtime/src/generation-context-planner.ts` | Pass the layout to every projection. |
 | Modify `services/runtime/src/generation-executor-adapter.ts` | Read the frozen layout; log the new fields; supply the session value. |
 | Modify `packages/database/src/generation-execution-repository.ts` | Refuse an unknown layout when a worker claims the job. |
-| Modify `packages/database/src/{config,generation-repository}.ts`, `services/runtime/src/{generation-api-composition,runtime-role}.ts` | Setting and enqueue. |
+| Modify `packages/database/src/generation-repository.ts` | Freeze the layout at enqueue. |
 | Create `docs/architecture/0052-stable-prefix-story-context.md` | The decision. |
 
 ---
@@ -268,31 +268,28 @@ chronicle, recentTurns, (other keys), currentScene
 ### Task 4: Freeze the layout on each job
 
 **Files:**
-- Modify: `packages/database/src/config.ts`, `packages/database/src/generation-repository.ts`, `packages/database/src/generation-execution-repository.ts`, `services/runtime/src/generation-api-composition.ts`, `services/runtime/src/runtime-role.ts`, `services/runtime/src/generation-executor-adapter.ts`, `compose.yaml`, `deploy/swarm/stack.yaml`
-- Test: `tests/unit/security-config.test.ts`, `tests/unit/generation-executor-adapter.test.ts`
+- Modify: `packages/database/src/generation-repository.ts`, `packages/database/src/generation-execution-repository.ts`, `services/runtime/src/generation-executor-adapter.ts`
+- Test: `tests/integration/generation-point-of-view.integration.test.ts`, `tests/unit/generation-executor-adapter.test.ts`
 - Create: `tests/integration/generation-context-layout.integration.test.ts`
 
 **Decisions:**
-- Enqueue has two writers of `contextSnapshot`: append and replace-latest. Both write `contextLayout: "stable-prefix-v1"` when the setting is on and `isHistoryCoverageContextProtocol(storyMemoryPolicy?.contextProtocol)` is true. The policy can be null.
+- Enqueue has two writers of `contextSnapshot`: append and replace-latest. Both write `contextLayout: "stable-prefix-v1"` when `isHistoryCoverageContextProtocol(storyMemoryPolicy?.contextProtocol)` is true. The policy can be null.
 - Use the policy that `resolvePolicyAndPointOfView` returns. It is resolved once, and a switch does not change its protocol.
 - **An unknown layout is refused in two places.** The claim in `generation-execution-repository.ts` and the executor each have a `try` block that reads the frozen markers. Read the layout in both. A failure becomes `generation_checkpoint_incompatible` before any provider call.
 - `generationJobNeedsNewerBinary` stays unchanged. It returns false for every job today and is the place to hold jobs of a later release. PR 2 can read every layout it writes.
 - The server writes the field after `...request.context`. Check that the public request schema strips a `contextLayout` sent by a client.
-- Two roles compose the API in `runtime-role.ts`. Both must pass the setting. The worker does not read it; it reads the job.
 - `planGenerationPromptContext` runs twice for each job: once to reserve space and once to send. Both calls get the frozen layout.
 - `generationContextFingerprint` sorts keys, so the layout does not change it. The input hash on the checkpoint does depend on order. That is why the layout must come from the job.
-- The setting belongs in Compose and both services of the Swarm stack, beside `HISTORY_COVERAGE_ENABLED`.
 
 - [x] **Step 1: Write the failing tests.**
-  - `security-config.test.ts`: `STABLE_PREFIX_CONTEXT_ENABLED is off by default and can be turned on`.
   - `generation-executor-adapter.test.ts`: `refuses a job with an unknown context layout before any provider call`.
   - Integration:
-    - `append and replace-latest freeze the layout when the setting is on`, with and without a point-of-view switch.
+    - `append and replace-latest freeze the layout`, with and without a point-of-view switch.
     - `a claim refuses an unknown layout`.
-    - `no layout is frozen when the setting is off, or without history coverage` (v12, and v3 with the campaign's tracking off).
+    - `no layout is frozen without history coverage` (v12, and v3 with the campaign's tracking off).
     - `a client cannot set the layout`.
-    - `a job queued before the setting was turned on runs with the old order`.
-    - `a validated draft resumes after the setting is turned off`: no second provider call, one accepted turn.
+    - `a job from before the layout keeps the original order`.
+    - `a validated draft resumes on another worker`: no second provider call, one accepted turn.
     - `a recovery request starts with the original input`: the repair body shares its whole first user message with the first request.
     - `a fact superseded under the new order is accepted, and an unsent fact is refused`.
 - [x] **Step 2: Run and confirm they fail. Step 3: Implement.**
@@ -307,7 +304,7 @@ chronicle, recentTurns, (other keys), currentScene
 
 - [x] **Step 1: Write the ADR.** Include the evidence table, the rejected orders, why the layout is separate from the protocol, and the rollback boundary. State that it follows ADR 0010: no provider response chain, and database state stays authoritative.
 - [x] **Step 2: Correct stale text.** `docs/concepts/context-construction.md` says `previous_response_id` is used for recovery. `story-context-integrity.md` and the current serializer say that story recovery is self-contained. Keep the second statement.
-- [x] **Step 3: Runbook.** How to turn the setting on and off, the query from Task 2, and the rollback steps. Add a rollback boundary section to `deployment.md`, in the form of the point-of-view one, with a query that lists unfinished jobs where `context_options ? 'contextLayout'`.
+- [x] **Step 3: Runbook.** What raises the cached share, beside the query from Task 2. Add a rollback boundary section to `deployment.md`, in the form of the point-of-view one, with a query that lists unfinished jobs where `context_options ? 'contextLayout'`.
 - [x] **Step 4: Provider guide.**
   - Most OpenRouter providers cache automatically. Claude and Alibaba need explicit markers, which the app does not send.
   - OpenRouter's response cache (`cache_enabled` in a preset) is a different feature. It repeats a whole answer for an identical request.
@@ -347,18 +344,18 @@ sessionKey?: string;
 
 ---
 
-## Task 7: Trial, then decide the default
+## Task 7: Measure the effect
 
 Live provider calls cost money and send story text. Get the user's approval before this task. Use copied campaigns, following the canary rules in `docs/runbooks/story-memory-rollout.md`.
 
-- [ ] **Step 1: OpenRouter.** Copy one long campaign twice. Use one model and one provider. Play the same 10 directions in each copy, one copy with the setting off and one with it on. In both, change the Point-of-View Character at turn 4 and change back at turn 7. Use a Storyteller campaign with a Point-of-View Candidate. Keep the gaps between turns similar. Compare `cached_percent`, cost per turn, `firstOutputMs` and total time. Report the two turns that switch separately. Both should keep the cached share of the facts. Play one v21 turn in each copy before the 10 directions, so that the upgrade does not count as a miss.
+- [ ] **Step 1: OpenRouter.** Copy one long campaign twice. Use one model and one provider. Play the same 10 directions in each copy, one copy on a build with PR 1 only and one on a build with PR 2. Use a separate database for each build. In both, change the Point-of-View Character at turn 4 and change back at turn 7. Use a Storyteller campaign with a Point-of-View Candidate. Keep the gaps between turns similar. Compare `cached_percent`, cost per turn, `firstOutputMs` and total time. Report the two turns that switch separately. Both should keep the cached share of the facts. Play one v21 turn in each copy before the 10 directions, so that the upgrade does not count as a miss.
 - [ ] **Step 2: LM Studio.** Do the same with the configured local model, a context size it can hold, and the structured-output endpoint. The measurements above used native chat only. Compare `firstOutputMs`. Use an `lmstudio` profile first, because it sends no tracking requests. If an OpenAI-compatible profile is in use for LM Studio, repeat 5 turns with it, with tracking on. Keep automatic Flesh out off. Note which other requests reached that model between turns.
 - [ ] **Step 3: Quality.** Run the live copied-campaign mode in `docs/runbooks/story-continuity-evaluation.md` against each copy, within its call and cost limits. Its deterministic mode uses a synthetic provider and says nothing about quality. Then compare the 10 pairs of turns without knowing which layout made them. Look for forgotten facts, ignored corrections, contradicted current state and wrong point of view.
-- [ ] **Step 4: Decide.** Make the layout the default only if all of these hold:
+- [ ] **Step 4: Decide.** Keep the layout if all of these hold:
   - The cached share rises clearly above the baseline on at least one provider in use.
   - Validation failures, repairs and continuity findings do not rise.
   - The blind comparison shows no pattern of worse continuity.
-- [ ] **Step 5: Follow the decision.** If it passes, change the default to `true` in `config.ts`, `compose.yaml`, `deploy/swarm/stack.yaml` and `security-config.test.ts`, and add the results to the ADR. If it fails, leave it off and record why.
+- [ ] **Step 5: Follow the decision.** Add the results to the ADR. If the layout fails, stop writing `contextLayout` for new jobs in `generation-repository.ts`, keep the reader for jobs that have it, and record why.
 
 **What to expect.** The stored prompts suggest a ceiling of about 42% on average and 55% in long campaigns. The median turn arrives about 17 minutes after the previous one, so a provider that forgets within a few minutes will often miss. On OpenRouter the gain may be mostly cost. `firstOutputMs` will show how much time is spent before writing starts.
 

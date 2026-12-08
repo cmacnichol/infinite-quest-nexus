@@ -34,7 +34,6 @@ const securitySettingNames = [
   "CAST_AUTO_MATCH_ENABLED",
   "CAST_CONTEXT_ENABLED",
   "HISTORY_COVERAGE_ENABLED",
-  "STABLE_PREFIX_CONTEXT_ENABLED",
   "CAST_BACKFILL_ENABLED",
   "TEXT_PROVIDER_CONCURRENCY",
   "SYSTEM_ARCHIVE_UPLOAD_TTL_SECONDS",
@@ -111,12 +110,6 @@ describe("runtime security configuration", () => {
     expect(loadRuntimeConfig()).toMatchObject({ castContextEnabled: false, castDiscoveryEnabled: true });
     process.env.HISTORY_COVERAGE_ENABLED = "false";
     expect(loadRuntimeConfig()).toMatchObject({ historyCoverageEnabled: false });
-  });
-  it("STABLE_PREFIX_CONTEXT_ENABLED is off by default and can be turned on", () => {
-    minimumEnvironment();
-    expect(loadRuntimeConfig()).toMatchObject({ stablePrefixContextEnabled: false });
-    process.env.STABLE_PREFIX_CONTEXT_ENABLED = "true";
-    expect(loadRuntimeConfig()).toMatchObject({ stablePrefixContextEnabled: true });
   });
   it("bounds shared text provider capacity", () => {
     minimumEnvironment();

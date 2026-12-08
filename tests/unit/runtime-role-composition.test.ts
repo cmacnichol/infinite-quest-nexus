@@ -93,8 +93,7 @@ const defaultStoryMemoryOperatorConfig = {
   enforceEnabled: false,
   pointOfViewContextEnabled: false,
   castDiscoveryEnabled: false,
-  castAutoMatchEnabled: false,
-  stablePrefixContextEnabled: false
+  castAutoMatchEnabled: false
 } as const;
 
 function dependencies(controller: AbortController) {
@@ -144,13 +143,6 @@ describe("runtime role generation composition", () => {
     const controller = new AbortController(), { values } = dependencies(controller);
     await dispatchRuntimeRole({ ...config(role), castContextEnabled: true }, pool, controller.signal, values, providerTransport, generationEvents);
     expect(values.createApiGeneration).toHaveBeenCalledWith(pool, apiGenerationProviders, expect.objectContaining({ castContextEnabled: true }));
-  });
-  it.each(["api", "all"] as const)("forwards the stable-prefix setting to new-job capture in the %s role", async (role) => {
-    for (const stablePrefixContextEnabled of [true, false]) {
-      const controller = new AbortController(), { values } = dependencies(controller);
-      await dispatchRuntimeRole({ ...config(role), stablePrefixContextEnabled }, pool, controller.signal, values, providerTransport, generationEvents);
-      expect(values.createApiGeneration).toHaveBeenCalledWith(pool, apiGenerationProviders, expect.objectContaining({ stablePrefixContextEnabled }));
-    }
   });
   it.each(["api", "all"] as const)("enables V3 only when the %s role has editing and a cast API", async (role) => {
     for (const [editing, hasCast] of [[false, true], [true, false], [true, true]] as const) {
@@ -377,8 +369,7 @@ describe("runtime role generation composition", () => {
       enforceEnabled: true,
       pointOfViewContextEnabled: false,
       castDiscoveryEnabled: false,
-      castAutoMatchEnabled: false,
-      stablePrefixContextEnabled: false
+      castAutoMatchEnabled: false
     });
   });
 

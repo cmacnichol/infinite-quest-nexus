@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-08. Off by default until a live trial.
+Accepted 2026-12-08. The effect on live providers is not measured yet.
 
 ## Context
 
@@ -36,10 +36,10 @@ chronicle, recentTurns, (other keys), currentScene
 1. **The content is the same.** Both layouts send deeply equal values. The fact allowlist and the review evidence are read by key, so they do not change.
 2. **The character comes after the ledger.** A switch of the Point-of-View Character changes it. If it came first, each switch would lose the whole gain.
 3. **Instructions, length, the current input and the task stay at the end.** They are small, and a model follows instructions near the end of a long prompt better.
-4. **The job freezes its layout** as `context_options.contextLayout`. A worker reads the job, never the setting, because a validated draft is bound to the exact request that produced it. A worker refuses a job with an unknown layout before any provider call.
+4. **The job freezes its layout** as `context_options.contextLayout`. Jobs that were queued by an earlier build have no layout and keep the original order, because a validated draft is bound to the exact request that produced it. A worker refuses a job with an unknown layout before any provider call.
 5. **The layout is not a context protocol.** The protocols v5 to v13 already combine cast, history, point of view and status, and one more choice would double them. `context_options.pointOfView` is the precedent for a separate marker.
 6. **Only jobs with history coverage get it.** Other jobs have no `protectedFacts`.
-7. **The operator setting `STABLE_PREFIX_CONTEXT_ENABLED` turns it on for new jobs.** The default is `false`. A client cannot set the layout.
+7. **Every new job with history coverage gets it.** There is no setting. The content is the same, so an operator has no choice to make, and a switch would be used once. A client cannot set the layout.
 
 This follows [ADR 0010](0010-dynamic-chronicle-context.md). The application sends no `previous_response_id` and keeps no provider conversation. Database state stays authoritative, and each request is complete without the cache.
 
@@ -48,6 +48,7 @@ This follows [ADR 0010](0010-dynamic-chronicle-context.md). The application send
 - **Ledger before facts:** 19%, and 15% from turn 100. The ledger grows on almost every turn, so the facts after it are not reused.
 - **Facts and ledger in settled blocks of 16 turns, with or without a sorted Chronicle:** 45%, about one point more than the simple order in the same run. It would change the shape that the fact allowlist, the evidence manifest and the evaluators read.
 - **A provider response chain:** refused by ADR 0010.
+- **An operator setting, off until a trial:** it would add a second path to keep and document, for a single use.
 
 ## Consequences
 

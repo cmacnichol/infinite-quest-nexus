@@ -30,4 +30,4 @@ Retrieval can combine semantic similarity, entity and keyword matches, recency, 
 
 Story requests never depend on a provider conversation. Each one is complete, also a recovery request, and does not send `previous_response_id`. Provider response IDs are kept for diagnostics only.
 
-Many providers reuse the start of a recent prompt when the next one starts the same way. With `STABLE_PREFIX_CONTEXT_ENABLED`, new jobs with history coverage send facts and the story ledger before the parts that change on each turn, so more of the prompt can be reused. The content is the same. See [ADR 0052](../architecture/0052-stable-prefix-story-context.md) and [Turn on the stable-prefix order](../runbooks/story-memory-rollout.md#turn-on-the-stable-prefix-order).
+Many providers reuse the start of a recent prompt when the next one starts the same way. New jobs with history coverage send facts and the story ledger before the parts that change on each turn, so more of the prompt can be reused. See [ADR 0052](../architecture/0052-stable-prefix-story-context.md).
