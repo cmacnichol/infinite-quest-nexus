@@ -1531,7 +1531,7 @@ describe("durable cast discovery", () => {
         calls++;
         expect(request.preparedRequest?.body).toContain("Mara has blue eyes.");
         expect(request.preparedRequest?.body).toContain("infinite_quest_cast_discovery_v1");
-        expect(policy?.requestTimeoutMs).toBe(120000);
+        expect(policy?.requestTimeoutMs).toBe(300000);
         if (outcome === "timeout") throw Object.assign(new Error("Deterministic provider deadline"), { routeFailureReason: "deadline" });
         return { content: outcome === "malformed" ? "{incomplete" : JSON.stringify(proposal()), responseId: "cast-runtime-fixture", finishReason: "stop", outputLimited: false,
           modelInstanceId: "fixture", usage: { inputTokens: 17, outputTokens: 19, totalTokens: 36 },

@@ -89,7 +89,7 @@ describe("cast discovery runtime execution", () => {
   it("freezes a distinct nonstream discovery plan before dispatch", async () => {
     const f = fixture();
     const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f });
-    expect(saved.plan).toMatchObject({ protocolVersion: "cast-discovery-v1", requestTimeoutMs: 120000,
+    expect(saved.plan).toMatchObject({ protocolVersion: "cast-discovery-v1", requestTimeoutMs: 300000,
       candidates: [{ modelId: "frozen-model", maxOutputTokens: 2048 }] });
     expect(saved.plan.prompt).toContain(CAST_DISCOVERY_SYSTEM_PROMPT);
     expect(saved.admission?.frozenResponseContracts.contracts["cast_discovery:nonstream"]).toBeDefined();
@@ -139,17 +139,17 @@ describe("cast discovery runtime execution", () => {
     await expect(createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value)).rejects.toThrow();
     expect(execute).not.toHaveBeenCalled();
   });
-  it("caps large profile and preset output allowances before freezing the request", async () => {
+  it("honors the provider Maximum Output when freezing the request", async () => {
     const f = fixture();
     const execution = { ...f.execution, maxOutputTokens: 48000, contextWindowTokens: 163840 };
     f.ports.discoverModels.mockResolvedValue([{ id: "frozen-model", contextWindowTokens: 163840, maxOutputTokens: 48000 }]);
     const ports = { ...f.ports, resolvePreset: async () => ({ ...(await f.ports.resolvePreset()), config: { model: "frozen-model", max_tokens: 48000 } }) };
     const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports });
-    expect(saved.plan.candidates[0]?.maxOutputTokens).toBe(4096);
+    expect(saved.plan.candidates[0]?.maxOutputTokens).toBe(48000);
     const c = await claim(); c.value.execution = saved;
     const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
     await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
-    expect(JSON.parse(execute.mock.calls[0]![0].preparedRequest!.body).max_tokens).toBe(4096);
+    expect(JSON.parse(execute.mock.calls[0]![0].preparedRequest!.body).max_tokens).toBe(48000);
   });
   it.each([0, 2])("dispatches checked frozen bytes with retry generation %i and bounded fiction input", async (retryGeneration) => {
     const f = await claim();
@@ -175,7 +175,7 @@ describe("cast discovery runtime execution", () => {
   it("rejects incomplete provider output instead of accepting empty coverage", async () => {
     const f = await claim();
     const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => ({ ...result, outputLimited: true }));
-    expect(await createCastDiscoveryExtractor({ executor: { execute } }).extract(f.value)).toBeNull();
+    await expect(createCastDiscoveryExtractor({ executor: { execute } }).extract(f.value)).rejects.toMatchObject({ diagnostic: "output_limit" });
   });
   it("fails closed for snapshots without frozen admission", async () => {
     const f = await claim(); delete f.value.execution.admission;

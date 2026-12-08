@@ -12,7 +12,7 @@ export type CastDiscoveryClaim = {
   execution: CastDiscoveryExecution; attempt: number; retryGeneration?: number; leaseToken: string; output: CastDiscoveryOutput | null;
   identities: CastDiscoveryIdentitySnapshot;
 };
-export type CastDiscoveryDiagnostic = "provider_timeout" | "provider_failed" | "invalid_output" | "source_requires_manual_scan" | "publication_failed" | "dispatch_deferred";
+export type CastDiscoveryDiagnostic = "provider_timeout" | "provider_failed" | "invalid_output" | "output_limit" | "source_requires_manual_scan" | "publication_failed" | "dispatch_deferred";
 export type CastDiscoveryPublication = "disabled" | "lost_lease" | "stale_source" | "generation_active" | "complete" | "next_chunk";
 export interface CastDiscoveryJobPort {
   claim(workerId: string): Promise<CastDiscoveryClaim | null>;
@@ -28,7 +28,7 @@ export interface CastDiscoveryWorkerApplication {
   runNext(workerId: string): Promise<boolean>;
 }
 export class CastDiscoveryExtractionError extends Error {
-  constructor(readonly diagnostic: "provider_timeout" | "provider_failed" | "source_requires_manual_scan" | "dispatch_deferred") {
+  constructor(readonly diagnostic: "provider_timeout" | "provider_failed" | "output_limit" | "source_requires_manual_scan" | "dispatch_deferred") {
     super(diagnostic);
     this.name = "CastDiscoveryExtractionError";
   }

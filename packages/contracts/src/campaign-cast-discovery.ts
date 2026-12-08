@@ -28,11 +28,10 @@ export const castDiscoveryFrozenIdentitySchema = z.object({
   identityPolicy: castIdentityPolicySchema.default("strict"),
   promptIdentifier: castDiscoveryPromptIdentifierSchema.default("cast-discovery-prompt-v1")
 }).strict().refine((value) => castDiscoveryPolicyPrompt[value.identityPolicy] === value.promptIdentifier, "Invalid discovery policy and prompt combination.");
-export const CAST_DISCOVERY_TIMEOUT_MS = 120000;
-export const CAST_DISCOVERY_MAX_OUTPUT_TOKENS = 4096;
+export const CAST_DISCOVERY_TIMEOUT_MS = 300000;
 // Existing durable jobs retain their original frozen execution policy.
 export function isCastDiscoveryTimeout(value: unknown): value is number {
-  return value === 30000 || value === CAST_DISCOVERY_TIMEOUT_MS;
+  return value === 30000 || value === 120000 || value === CAST_DISCOVERY_TIMEOUT_MS;
 }
 export const castDiscoveryStatusSchema = z.object({
   enabled: z.boolean(), activeTurnNumber: z.number().int().nonnegative(),
@@ -45,7 +44,7 @@ export const castDiscoveryStatusSchema = z.object({
   unresolvedCount: z.number().int().nonnegative(),
   firstGap: z.object({ turnNumber: z.number().int().positive(), jobId: z.uuid().nullable(),
     status: z.enum(["missing", "queued", "running", "retry_wait", "failed", "cancelled"]),
-    diagnosticCode: z.enum(["admission_unavailable", "provider_timeout", "provider_failed", "invalid_output",
+    diagnosticCode: z.enum(["admission_unavailable", "provider_timeout", "provider_failed", "invalid_output", "output_limit",
       "source_requires_manual_scan", "publication_failed"]).nullable() }).strict().nullable()
 }).strict();
 export type CastDiscoveryStatus = z.infer<typeof castDiscoveryStatusSchema>;
