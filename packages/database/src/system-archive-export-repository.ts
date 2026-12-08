@@ -713,8 +713,8 @@ const DOMAIN_SQL = {
                       AND asset->>'role'='world_version_asset' AND asset->>'assetId'=campaign.character_snapshot->>'photoAssetId')
                  THEN campaign.character_snapshot
                  ELSE campaign.character_snapshot - 'photoAssetId' END,
-               'characterProfile',campaign.character_profile,
-               'characterProfileRevision',campaign.character_profile_revision,
+               'characterProfile',starting.character_profile,
+               'characterProfileRevision',starting.character_profile_revision,
                'campaignRecordVersion',4,'firstAppearanceEligible',campaign.first_appearance_eligible,
                'selectedCharacterWorldId',campaign.selected_character_world_id,
                'createdAt',campaign.created_at,'updatedAt',campaign.updated_at,
@@ -741,6 +741,7 @@ const DOMAIN_SQL = {
                ELSE '{}'::jsonb END
            ) AS envelope
       FROM campaigns campaign
+      JOIN campaign_starting_profiles starting ON starting.campaign_id=campaign.id AND starting.owner_user_id=campaign.owner_user_id
      WHERE campaign.owner_user_id=$1`,
   turns: `
     SELECT '00:' || turn_row.id::text AS sort_key,

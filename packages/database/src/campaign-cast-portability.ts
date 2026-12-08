@@ -27,7 +27,7 @@ export async function exportCampaignCast(client: DatabaseClient, scope: CastScop
   }) && event.attachment.observationIds.every((id: string) => observationIds.has(id))).map((event) => event.id));
   const active = (await client.query("SELECT active_turn_number FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0].active_turn_number;
   const retained = events.map((event) => ({ ...event, attachment: validAttachments.has(event.id) ? event.attachment : undefined, effectiveTurnNumber: Math.min(event.effectiveTurnNumber, active),
-    commands: event.commands.map((raw: unknown) => castStoredCommandSchema.parse(raw)).filter((item: ReturnType<typeof castStoredCommandSchema.parse>) => (item.command.kind !== "observe" || observationIds.has(item.observationId)) && (item.command.kind !== "detach" || validAttachments.has(item.command.eventId)))
+    commands: event.commands.map((raw: unknown) => castStoredCommandSchema.parse(raw)).filter((item: ReturnType<typeof castStoredCommandSchema.parse>) => item.command.kind !== "set_starting_profile" && (item.command.kind !== "observe" || observationIds.has(item.observationId)) && (item.command.kind !== "detach" || validAttachments.has(item.command.eventId)))
       .map((item: ReturnType<typeof castStoredCommandSchema.parse>) => {
         const command = item.command;
         if ((command.kind === "create" || command.kind === "mention") && command.evidence?.kind === "turn") {

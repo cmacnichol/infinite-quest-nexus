@@ -85,6 +85,7 @@ export function createCastReferenceTranslator(maps: CastReferenceMaps, rules: Ca
       case "set_point_of_view_eligible":
       case "learn_alias":
       case "forget_alias":
+      case "set_starting_profile":
       case "ignore": return { ...source, characterId: characterId(source.characterId) };
     }
   }

@@ -41,7 +41,7 @@ import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.
 
 const ordinal = z.number().int().nonnegative();
 const campaignSchema = z.object({ active_turn_number: ordinal, world_version_id: z.uuid(),
-  selected_character_id: z.string().nullable(), selected_character_world_id: z.uuid().nullable(), character_profile: z.unknown(), character_snapshot: z.unknown() });
+  selected_character_id: z.string().nullable(), selected_character_world_id: z.uuid().nullable(), character_profile: z.unknown(), character_profile_revision: ordinal, character_snapshot: z.unknown() });
 type Campaign = z.infer<typeof campaignSchema>;
 const stateSchema = z.object({ revision: ordinal, timeline_revision: ordinal });
 type State = z.infer<typeof stateSchema>;
@@ -52,10 +52,18 @@ const eventSchema = z.object({ id: z.uuid(), effective_turn_number: ordinal,
 const characterRowSchema = z.object({ id: z.uuid(), origin: castOriginSchema, first_observed_turn: ordinal });
 
 async function lockCampaign(client: DatabaseClient, scope: CastScope): Promise<Campaign> {
-  const result = await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
-    FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE`, [scope.campaignId, scope.ownerUserId]);
-  if (!result.rows[0]) throw new CampaignCastError("cast_not_found");
-  return campaignSchema.parse(result.rows[0]);
+  await client.query("SELECT 1 FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId]);
+  return readCampaign(client, scope);
+}
+
+/** Lock-free. Read after the lock, not with it: see `readStartingProfile`. */
+async function readCampaign(client: DatabaseClient, scope: CastScope): Promise<Campaign> {
+  const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,c.selected_character_id,c.selected_character_world_id,c.character_snapshot,
+      starting.character_profile,starting.character_profile_revision
+    FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id
+    WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
+  if (!row) throw new CampaignCastError("cast_not_found");
+  return campaignSchema.parse(row);
 }
 
 async function readState(client: DatabaseClient, scope: CastScope): Promise<State | null> {
@@ -310,6 +318,12 @@ async function projectJournal(client: DatabaseClient, scope: CastScope, campaign
       person.revision++;
       continue;
     }
+    if (command.kind === "set_starting_profile") {
+      // Its content reaches the projection through protagonistProfile. Here it only counts as a change of that row.
+      if (person.origin.kind !== "protagonist") throw new Error("Invalid persisted cast identity.");
+      person.revision++;
+      continue;
+    }
     if (command.kind === "remove" || command.kind === "restore") { person.removed = command.kind === "remove"; person.revision++; continue; }
     if (command.kind === "set_point_of_view_eligible" || command.kind === "learn_alias" || command.kind === "forget_alias") {
       // A Learned alias is never visible before the turn that taught it, even if its event is stored at an earlier boundary.
@@ -552,10 +566,7 @@ async function collectDraftEvidence(client: DatabaseClient, scope: CastScope, bo
 export async function readPointOfViewSituationWithClient(client: DatabaseClient, rawScope: CastScope,
   options: { boundary: CastBoundary; characterId?: string }): Promise<PointOfViewSituation | null> {
   const scope = castScopeSchema.parse(rawScope), boundary = castBoundarySchema.parse(options.boundary);
-  const row = (await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
-    FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
-  if (!row) throw new CampaignCastError("cast_not_found");
-  const campaign = campaignSchema.parse(row), state = await readState(client, scope);
+  const campaign = await readCampaign(client, scope), state = await readState(client, scope);
   const projected = await snapshotProjection(client, scope, campaign, state, boundary, "yield");
   const person = projected.snapshot.characters.find(item => options.characterId === undefined ? item.origin.kind === "protagonist" : item.id === options.characterId);
   return person ? pointOfViewSituation(projected, person, boundary) : null;
@@ -564,10 +575,7 @@ export async function readPointOfViewSituationWithClient(client: DatabaseClient,
 /** Lock-free. The current cast as the prompt reads it, and each character's situation from the same projection. */
 export async function readPointOfViewCastWithClient(client: DatabaseClient, rawScope: CastScope) {
   const scope = castScopeSchema.parse(rawScope);
-  const row = (await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
-    FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
-  if (!row) throw new CampaignCastError("cast_not_found");
-  const campaign = campaignSchema.parse(row), state = await readState(client, scope);
+  const campaign = await readCampaign(client, scope), state = await readState(client, scope);
   const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 };
   const projected = await snapshotProjection(client, scope, campaign, state, boundary, "yield");
   return { activeTurnNumber: campaign.active_turn_number, startingAuthority: characterFictionAuthority(campaign.character_profile, campaign.character_snapshot),
@@ -612,8 +620,7 @@ export async function captureCastGenerationSnapshotWithClient(client: DatabaseCl
   // profile and have no journal evidence, so they are captured here with the profile revision as their source.
   const starting = options.pointOfViewCharacterId === undefined ? undefined : {
     authority: characterFictionAuthority(campaign.character_profile, campaign.character_snapshot),
-    evidenceId: `starting-profile:${(await client.query<{ character_profile_revision: number }>("SELECT character_profile_revision FROM campaigns WHERE id=$1 AND owner_user_id=$2",
-      [scope.campaignId, scope.ownerUserId])).rows[0]!.character_profile_revision}`
+    evidenceId: `starting-profile:${campaign.character_profile_revision}`
   };
   const fiction = modern ? projected.snapshot.characters.filter(person => !person.removed && !person.mergedIntoCharacterId).map(person => {
     const detail = projected.details.find(item => item.characterId === person.id)!;
@@ -698,10 +705,7 @@ export async function readCastSnapshotWithClient(client: DatabaseClient, scope: 
 
 /** The current cast and its journal, without a lock or a write. */
 async function readCastProjection(client: DatabaseClient, scope: CastScope, turnNumber?: number) {
-  const row = (await client.query(`SELECT active_turn_number,world_version_id,selected_character_id,selected_character_world_id,character_profile,character_snapshot
-    FROM campaigns WHERE id=$1 AND owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
-  if (!row) throw new CampaignCastError("cast_not_found");
-  const campaign = campaignSchema.parse(row), state = await readState(client, scope);
+  const campaign = await readCampaign(client, scope), state = await readState(client, scope);
   return snapshotProjection(client, scope, campaign, state, { turnNumber: turnNumber ?? campaign.active_turn_number, timelineRevision: state?.timeline_revision ?? 0 });
 }
 
@@ -819,6 +823,7 @@ async function persistBatch(client: DatabaseClient, scope: CastScope, campaign: 
   beforeUndo?: CastSnapshot): Promise<CastBatchReceipt> {
   if (!validatedObservationDecision && batch.commands.some(command => command.kind === "retract_observation" || command.kind === "restore_observation"))
     throw new Error("Observation decisions require the dedicated workflow.");
+  if (batch.commands.some(command => command.kind === "set_starting_profile")) throw new Error("Starting Character profile writes require the dedicated workflow.");
   const payload: StoredCommand[] = batch.commands.map((command) => ({ command,
     ...(command.kind === "create" ? { characterId: publicCharacterId ?? randomUUID() } : {}),
     ...(command.kind === "observe" ? { observationId: randomUUID() } : {}) }));
@@ -1707,9 +1712,10 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         // Poll unchanged workspaces with indexed scope reads only. Triggers bump
         // operational revision; authority and source changes retain their own fences.
         const readFingerprint = async () => {
-          const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,c.character_profile_revision,
+          const row = (await client.query(`SELECT c.active_turn_number,c.world_version_id,starting.character_profile_revision,
             c.selected_character_id,c.character_tracking,c.character_matching,c.non_character_rules,s.revision,s.timeline_revision,s.workspace_revision,e.capability, (SELECT revision FROM campaign_cast_review_sequences r WHERE r.campaign_id=c.id AND r.owner_user_id=c.owner_user_id) AS review_revision
-            FROM campaigns c LEFT JOIN campaign_cast_state s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
+            FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id
+            LEFT JOIN campaign_cast_state s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
             LEFT JOIN campaign_story_memory_enrollments e ON e.campaign_id=c.id AND e.owner_user_id=c.owner_user_id
             WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
           if (!row) throw new CampaignCastError("cast_not_found");

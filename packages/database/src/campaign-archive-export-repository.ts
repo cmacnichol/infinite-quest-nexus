@@ -237,10 +237,11 @@ export async function loadCampaignArchiveExportSnapshot(
   const client = await pool.connect();
   try {
     await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const campaign = (await client.query<SnapshotCampaign>(`SELECT c.*,w.id AS world_id,w.title AS world_title,wv.version_number,wv.content,cs.*,cs.revision AS state_revision
+    const campaign = (await client.query<SnapshotCampaign>(`SELECT c.*,starting.character_profile,starting.character_profile_revision,w.id AS world_id,w.title AS world_title,wv.version_number,wv.content,cs.*,cs.revision AS state_revision
       FROM campaigns c JOIN world_versions wv ON wv.id=c.world_version_id AND wv.owner_user_id=c.owner_user_id
       JOIN worlds w ON w.id=wv.world_id AND w.owner_user_id=c.owner_user_id
       JOIN campaign_state cs ON cs.campaign_id=c.id AND cs.owner_user_id=c.owner_user_id
+      JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id AND starting.owner_user_id=c.owner_user_id
      WHERE c.id=$1 AND c.owner_user_id=$2`, [campaignId, ownerUserId])).rows[0];
     if (!campaign) throw Object.assign(new Error("Campaign not found."), { statusCode: 404, expose: true });
     const turns = (await client.query<Record<string, any>>(`SELECT id,turn_number,action,input_mode,input_mode_source,narration,choices,custom_action_suggestion,image_prompt,image_url,

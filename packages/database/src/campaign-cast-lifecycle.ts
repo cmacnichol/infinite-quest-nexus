@@ -104,6 +104,8 @@ export async function copyCampaignCast(client: DatabaseClient, source: CastScope
   for (const event of events) {
     const payload = event.payload.filter((item: { command: unknown; characterId?: string; observationId?: string }) => {
       const command = castCommandSchema.parse(item.command);
+      // The destination starts its own profile revisions on its campaign row. A copied revision would hide later edits there.
+      if (command.kind === "set_starting_profile") return false;
       if (command.kind === "create") return characterIds.has(item.characterId!);
       if (command.kind === "observe") return observationIds.has(item.observationId!);
       if (command.kind === "mention") return characterIds.has(command.characterId) && turnIds.has(command.evidence.turnId);

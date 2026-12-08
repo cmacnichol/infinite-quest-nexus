@@ -301,3 +301,26 @@ describe("cast archive format v6", () => {
     }
   });
 });
+
+describe("set_starting_profile", () => {
+  const startingId = "00000000-0000-4000-8000-0000000000a1", otherId = "00000000-0000-4000-8000-0000000000a2";
+  const command = (characterId: string) => ({ kind: "set_starting_profile", characterId, profileRevision: 2,
+    campaignProfile: { name: "Mara", profile: { story: { role: "courier" } } }, editSource: "manual" });
+  it("parses the whole profile with every edit source the database allows", () => {
+    for (const editSource of ["world_version_seed", "manual", "ai_organized", "imported", "branch", "transfer"]) {
+      expect(castCommandSchema.parse({ ...command(startingId), editSource })).toMatchObject({ profileRevision: 2, campaignProfile: { name: "Mara", profile: { story: { role: "courier" } } }, editSource });
+    }
+    expect(castCommandSchema.safeParse({ ...command(startingId), editSource: "other" }).success).toBe(false);
+    expect(castCommandSchema.safeParse({ ...command(startingId), profileRevision: 0 }).success).toBe(false);
+    expect(castCommandSchema.safeParse({ ...command(startingId), campaignProfile: null }).success).toBe(false);
+  });
+  it.each(SUPPORTED_CAST_ARCHIVE_VERSIONS.flatMap(version => [[version, startingId], [version, otherId]] as const))("an archive of format %i with the command for %s is refused", (formatVersion, characterId) => {
+    const event = (index: number, commands: object[]) => ({ id: `00000000-0000-4000-8000-00000000000${index}`, effectiveTurnNumber: 0, revision: index, commands });
+    const archive = { formatVersion, revision: 2, characters: [
+      { id: startingId, origin: { kind: "protagonist", selectedCharacterId: null }, firstObservedTurn: 0 },
+      { id: otherId, origin: { kind: "manual" }, firstObservedTurn: 0 }],
+      events: [event(1, [{ characterId: otherId, command: { kind: "create", name: "Iven", aliases: [], origin: { kind: "manual" } } }])] };
+    expect(portableCampaignCastSchema.safeParse(archive).success).toBe(true);
+    expect(portableCampaignCastSchema.safeParse({ ...archive, events: [...archive.events, event(2, [{ command: command(characterId) }])] }).success).toBe(false);
+  });
+});

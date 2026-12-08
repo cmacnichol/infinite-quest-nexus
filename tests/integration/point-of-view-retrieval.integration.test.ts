@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { defaultStoryMemoryPolicy, storyMemoryPolicyHash, storyMemoryPolicySchema, type StoryMemoryPolicySnapshot } from "../../packages/contracts/src/story-memory-policy.js";
+import { campaignCharacterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { captureCastGenerationSnapshotWithClient, createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
 import { loadPostgresChronicleGenerationCandidates } from "../../packages/database/src/chronicle-context-repository.js";
 import type { ChronicleGenerationTransactionDependencies } from "../../packages/database/src/chronicle-repository.js";
@@ -203,6 +204,21 @@ integration("finding the turns a character led", () => {
     expect((await f.search(mara)).led[0]).toBe(led);
   });
 
+  it.each(PATHS)("%s: a direction with the name the journal holds finds a turn the Starting Character led", async (path) => {
+    const f = await campaign(path), mara = await f.create("Mara"), eventId = randomUUID();
+    const led = await f.turns({ text: LED }, ...many(40, (index) => decoy(index).replace("Alden", "Corin")), ...many(60, filler));
+    const direction = DIRECTION.replace("Alden", "Corin"), before = await f.search(mara, { direction });
+    const command = { kind: "set_starting_profile", characterId: f.alden, profileRevision: 1, editSource: "manual", campaignProfile: campaignCharacterProfileSchema.parse({ name: "Corin", profile: {} }) };
+    const revision = (await pool.query("UPDATE campaign_cast_state SET revision=revision+1 WHERE campaign_id=$1 RETURNING revision", [f.scope.campaignId])).rows[0].revision;
+    await pool.query(`INSERT INTO campaign_cast_events(id,owner_user_id,campaign_id,effective_turn_number,timeline_revision,idempotency_key,request_hash,payload,receipt)
+      VALUES($1,$2,$3,0,0,$4,$5,$6,$7)`, [eventId, ownerUserId, f.scope.campaignId, `fixture:${eventId}`, "c".repeat(64),
+      JSON.stringify([{ command }]), JSON.stringify({ eventId, revision, characterIds: [], observationIds: [] })]);
+    const found = await f.search(mara, { direction });
+    expect(found.rank(led)).toBeLessThanOrEqual(3);
+    expect(before.rank(led) ?? Infinity).toBeGreaterThan(found.rank(led)!);
+    if (path === "chunks") { expect(before.led).toEqual([]); expect(found.led[0]).toBe(led); }
+  });
+
   it("a job from before point-of-view switching issues the same retrieval queries", async () => {
     const recorded: unknown[] = [];
     for (const path of PATHS) {
@@ -212,7 +228,8 @@ integration("finding the turns a character led", () => {
       const label = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu, (value) => names.get(value) ?? names.set(value, `id-${names.size + 1}`).get(value)!);
       recorded.push({ path, queries: queries.map(({ text, values }) => ({ sql: text.split("\n").map((line) => line.trim()), values: JSON.parse(label(JSON.stringify(values))) })) });
     }
-    // Recorded by running this test on the release before point-of-view switching.
+    // Recorded by running this test on the release before point-of-view switching. Since then only the first query changed:
+    // it reads the Starting Character's profile through the campaign_starting_profiles view.
     await expect(`${JSON.stringify(recorded, null, 1)}\n`).toMatchFileSnapshot("../fixtures/point-of-view/unswitched-retrieval.json");
   });
 });

@@ -429,12 +429,13 @@ async function loadContextCampaign(
 ): Promise<ContextCampaignRow> {
   const result = await client.query<ContextCampaignRow>(
     `SELECT c.id, c.title, c.active_turn_number, c.turn_control_style, c.world_version_id, c.selected_character_id,
-            c.character_snapshot, c.character_profile, c.character_profile_revision,
+            c.character_snapshot, starting.character_profile, starting.character_profile_revision,
             wv.content AS world_content,
             cs.scratchpad_private, cs.scratchpad_safe_for_prompt, cs.trackers
        FROM campaigns c
        JOIN world_versions wv ON wv.id = c.world_version_id AND wv.owner_user_id = c.owner_user_id
        JOIN campaign_state cs ON cs.campaign_id = c.id AND cs.owner_user_id = c.owner_user_id
+       JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
       WHERE c.id = $1 AND c.owner_user_id = $2`,
     [scope.campaignId, scope.ownerUserId]
   );

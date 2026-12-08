@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { castBatchReceiptSchema, castCommandSchema, castObservationSchema, type CastCommand } from "../../packages/contracts/src/campaign-cast.js";
+import { campaignCharacterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { createCastReferenceTranslator, type CastReferenceMaps, type CastReferenceRules } from "../../packages/domain/src/campaign-cast-references.js";
 
 const ids = {
@@ -123,7 +124,10 @@ describe("campaign cast reference translation", () => {
     { source: { kind: "remove", characterId: ids.character }, expected: { characterId: target.character } },
     { source: { kind: "restore", characterId: ids.character }, expected: { characterId: target.character } },
     { source: { kind: "pin", characterId: ids.character, value: true }, expected: { characterId: target.character } },
-    { source: { kind: "ignore", characterId: ids.character, value: true }, expected: { characterId: target.character } }
+    { source: { kind: "ignore", characterId: ids.character, value: true }, expected: { characterId: target.character } },
+    { source: { kind: "set_starting_profile", characterId: ids.character, profileRevision: 3, editSource: "manual",
+      campaignProfile: campaignCharacterProfileSchema.parse({ name: "Mara", profile: { story: { background: ids.other } } }) },
+      expected: { characterId: target.character, campaignProfile: { name: "Mara", profile: { story: { background: ids.other } } } } }
   ];
   it.each(commands)("translates $source.kind references", ({ source, expected }) => {
     const translated = createCastReferenceTranslator(maps, rules).event({ id: ids.event, commands: [{ command: source }] });

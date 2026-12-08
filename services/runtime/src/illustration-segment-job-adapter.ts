@@ -1516,12 +1516,13 @@ async function loadBriefIllustrationStoryContext(
     `SELECT campaigns.title AS campaign_title, world_versions.content AS world_content,
             target.id AS target_turn_id, generation.context_options #>> '{pointOfView,characterId}' AS job_character_id,
             generation.expected_turn_number - 1 AS base_turn_number,
-            campaigns.character_snapshot, campaigns.character_profile,
+            campaigns.character_snapshot, starting.character_profile,
             COALESCE(previous.narration, '') AS previous_narration,
             COALESCE(preceding.source_text, '') AS preceding_excerpt,
             COALESCE(config.art_style, '') AS art_style
        FROM campaigns
        JOIN world_versions ON world_versions.id = campaigns.world_version_id AND world_versions.owner_user_id = campaigns.owner_user_id
+       JOIN campaign_starting_profiles starting ON starting.campaign_id = campaigns.id AND starting.owner_user_id = campaigns.owner_user_id
        LEFT JOIN campaign_illustration_configs config
          ON config.campaign_id = campaigns.id AND config.owner_user_id = campaigns.owner_user_id
        LEFT JOIN turns target

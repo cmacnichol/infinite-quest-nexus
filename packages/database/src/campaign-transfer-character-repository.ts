@@ -45,6 +45,7 @@ import {
   remapCorrectionSnapshotFactIds
 } from "./canonical-fact-reference-remapping.js";
 import type { DatabaseClient } from "./pool.js";
+import { readStartingProfile } from "./starting-profile-repository.js";
 import { worldCampaignDatabaseClient } from "./world-campaign-transaction.js";
 
 const profileReadRowSchema = z.object({
@@ -108,8 +109,8 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
       const result = await client.query(
         `SELECT c.selected_character_id AS "selectedCharacterId",
                 c.character_snapshot AS "characterSnapshot",
-                c.character_profile AS "characterProfile",
-                c.character_profile_revision AS "characterProfileRevision",
+                starting.character_profile AS "characterProfile",
+                starting.character_profile_revision AS "characterProfileRevision",
                 cs.rpg_stats AS "rpgStats",
                 cs.default_triggers AS "defaultTriggers",
                 cs.trackers
@@ -117,6 +118,7 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
            JOIN campaign_state cs
              ON cs.campaign_id = c.id
             AND cs.owner_user_id = c.owner_user_id
+           JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id AND starting.owner_user_id = c.owner_user_id
           WHERE c.id = $1 AND c.owner_user_id = $2`,
         [scope.campaignId, scope.ownerUserId],
       );
@@ -150,17 +152,8 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
           campaignId: scope.campaignId
         });
       }
-      const current = await client.query(
-        `SELECT character_profile AS "characterProfile",
-                character_profile_revision AS "characterProfileRevision"
-           FROM campaigns
-          WHERE id = $1 AND owner_user_id = $2
-          FOR UPDATE`,
-        [scope.campaignId, scope.ownerUserId],
-      );
-      const raw = current.rows[0];
-      if (!raw) return failure("campaign_not_found", { campaignId: scope.campaignId });
-      const row = parsePersisted(profileLockRowSchema, raw, scope);
+      const row = await lockStartingProfile(client, scope);
+      if (!row) return failure("campaign_not_found", { campaignId: scope.campaignId });
       if (row.characterProfileRevision !== request.expectedRevision) {
         return failure("state_revision_changed", {
           campaignId: scope.campaignId,
@@ -197,6 +190,17 @@ export function createPostgresCharacterProfileRepository(): CharacterProfileRepo
   };
 }
 
+/** Locks the campaign, then reads its Starting Character profile in a second statement: see `readStartingProfile`. */
+async function lockStartingProfile(client: DatabaseClient, scope: CampaignScope) {
+  const locked = await client.query(
+    "SELECT 1 FROM campaigns WHERE id = $1 AND owner_user_id = $2 FOR UPDATE",
+    [scope.campaignId, scope.ownerUserId],
+  );
+  if (!locked.rowCount) return null;
+  const current = await readStartingProfile(client, scope);
+  return parsePersisted(profileLockRowSchema, { characterProfile: current.stored, characterProfileRevision: current.revision }, scope);
+}
+
 /**
  * Writes the campaign's Starting Character profile: the single authority for `campaigns.character_profile`. The caller
  * holds the campaign row lock. Records the edit, deactivates cached model chains and returns the new profile revision.
@@ -208,14 +212,8 @@ export async function writeStartingCharacterProfile(
   editSource: CampaignCharacterProfileUpdate["editSource"],
   organizerProtocolVersion?: string
 ): Promise<number> {
-  const current = parsePersisted(profileLockRowSchema, (await client.query(
-    `SELECT character_profile AS "characterProfile",
-            character_profile_revision AS "characterProfileRevision"
-       FROM campaigns
-      WHERE id = $1 AND owner_user_id = $2
-      FOR UPDATE`,
-    [scope.campaignId, scope.ownerUserId],
-  )).rows[0], scope);
+  const current = await lockStartingProfile(client, scope);
+  if (!current) throw new WorldCampaignApplicationError("not_found", "campaign_not_found", { campaignId: scope.campaignId });
   const nextProfile = campaignCharacterProfileSchema.parse(next);
   const revision = current.characterProfileRevision + 1;
   await client.query(
@@ -316,7 +314,7 @@ async function loadTransferSource(client: DatabaseClient, scope: CampaignScope, 
   const result = await client.query(
     `SELECT c.id, c.title, c.status, c.active_turn_number, c.story_length_profile, c.story_context_budget_tokens, c.turn_control_style,
             c.character_tracking, c.auto_flesh_out_new_characters, c.auto_photo_new_characters, c.character_matching, c.non_character_rules,
-            c.selected_character_id, c.character_snapshot, c.character_profile, c.legacy_settings, c.first_appearance_eligible, c.selected_character_world_id,
+            c.selected_character_id, c.character_snapshot, c.legacy_settings, c.first_appearance_eligible, c.selected_character_world_id,
             c.text_provider_profile_id, c.image_provider_profile_id, c.world_version_id,
             w.id AS world_id, w.title AS world_title, wv.version_number AS world_version_number,
             wv.content AS world_content, cs.revision AS state_revision, cs.scratchpad_private,
@@ -340,7 +338,8 @@ async function loadTransferSource(client: DatabaseClient, scope: CampaignScope, 
   if (!result.rows[0]) {
     throw new WorldCampaignApplicationError("not_found", "campaign_not_found", { campaignId: scope.campaignId });
   }
-  const parsed = sourceRowSchema.safeParse(result.rows[0]);
+  const starting = await readStartingProfile(client, scope);
+  const parsed = sourceRowSchema.safeParse({ ...result.rows[0], character_profile: starting.stored });
   if (!parsed.success) transferUnavailable(scope);
   return parsed.data;
 }
