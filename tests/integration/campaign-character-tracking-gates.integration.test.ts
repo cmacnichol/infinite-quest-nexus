@@ -189,7 +189,8 @@ integration("campaign Character tracking gates", () => {
     expect(await discoveryJobs(scope.campaignId)).toBe(1);
     expect(await lastMentionedTurn()).toBe(3);
     const frozen = await frozenAtEnqueue(scope, allOn);
-    expect(frozen.pointOfView).toEqual({ characterId: null });
+    const starting = (await pool.query("SELECT id FROM campaign_cast_characters WHERE campaign_id=$1 AND origin->>'kind'='protagonist'", [scope.campaignId])).rows;
+    expect(frozen.pointOfView).toEqual({ characterId: starting[0].id });
     expect(frozen.storyMemoryPolicy?.castContext).toBe(true);
   });
 
