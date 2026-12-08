@@ -131,7 +131,7 @@ export function createPointOfViewSession(options: { load(campaignId: string): Pr
     },
     choose(characterId) {
       if (!state?.read.available || !state.read.candidates.some((person) => person.characterId === characterId)) return;
-      state = { read: state.read, chosenId: characterId, lostName: null };
+      state = { read: state.read, chosenId: characterId === state.read.selectedCharacterId ? null : characterId, lostName: null };
       options.onChange();
     },
     view: (input) => state && pointOfViewSelectorView(state, input),

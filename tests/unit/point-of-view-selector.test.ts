@@ -165,6 +165,16 @@ describe("selector session", () => {
     expect(session.view(played)?.notice).toBeNull();
   });
 
+  it("choosing the server's character again follows the server, also after an undo changes it", async () => {
+    const load = vi.fn(async () => selection({ selectedCharacterId: MARA }));
+    const session = createPointOfViewSession({ load, onChange: () => undefined });
+    await session.open("a"); session.choose(ALDEN); session.choose(MARA);
+    expect(session.submissionId(true)).toBe(MARA);
+    load.mockResolvedValue(selection());
+    await session.refresh();
+    expect(session.submissionId(true)).toBe(ALDEN);
+  });
+
   it("refuses a character that is not offered", async () => {
     const session = createPointOfViewSession({ load: async () => selection(), onChange: () => undefined });
     await session.open("a"); session.choose(ILSE);

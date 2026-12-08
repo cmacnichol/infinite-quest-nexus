@@ -11,9 +11,9 @@ export type CampaignCharactersOptions = {
   turnControlStyle(): unknown;
   generationActive(): boolean;
   navigateToTurn(turn: number): Promise<void>;
-  /** The list or a character page is shown, by any route. */
   /** The Story page's selector: who the next turn follows. */
   pointOfView?(): Promise<CurrentPointOfView | null>;
+  /** The list or a character page is shown, by any route. */
   onShown?(): void;
   onClosed?(): void;
 };
