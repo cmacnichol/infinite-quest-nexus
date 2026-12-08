@@ -23,10 +23,24 @@ type SafeValue = string | string[];
 const safeValue = (value: unknown, limit: number): SafeValue => Array.isArray(value)
   ? value.map((item) => projectCastFictionText(item, limit)).filter(Boolean).slice(0, 20) : projectCastFictionText(value, limit);
 
+type SceneInput = { world: { premise: string }; storyStyle: string; latestScene: string };
+/** The world, the style and the scene, as both suggestion prompts send them. */
+export function fleshOutWorld(context: Pick<CastFleshOutContext, "worldContent" | "storyStyle" | "latestScene">) {
+  const world = worldSchema.parse(context.worldContent ?? {}).world ?? {};
+  return { world: { premise: projectCastFictionText(world.premise, 8000), genre: projectCastFictionText(world.genre, 500), tone: projectCastFictionText(world.tone, 2000) },
+    storyStyle: projectCastFictionText(context.storyStyle, 4000), latestScene: projectCastFictionText(context.latestScene, 6000) };
+}
+/** Cuts the scene first, then the style, then the premise, until the input fits. */
+export function shrinkFleshOutScene(input: SceneInput, tooLarge: () => boolean): void {
+  const cut = (text: string) => text.length > 400 ? text.slice(0, Math.floor(text.length / 2)) : "";
+  while (input.latestScene && tooLarge()) input.latestScene = cut(input.latestScene);
+  while (input.storyStyle && tooLarge()) input.storyStyle = cut(input.storyStyle);
+  while (input.world.premise && tooLarge()) input.world.premise = cut(input.world.premise);
+}
+
 /** Everything the provider sees. Only named fiction fields go in, so stats, triggers and trackers cannot. The scene is cut first. */
 export function buildCastFleshOutInput(context: CastFleshOutContext, direction = "", available = Number.POSITIVE_INFINITY) {
   const person = context.character, profile = fleshOutProfile(person, context.starting?.profile ?? null);
-  const world = worldSchema.parse(context.worldContent ?? {}).world ?? {};
   const eligiblePaths = fleshOutEligiblePaths(person, context.starting?.profile ?? null, context.observedPaths);
   const authored: Record<string, SafeValue> = {};
   let size = 0;
@@ -37,14 +51,8 @@ export function buildCastFleshOutInput(context: CastFleshOutContext, direction =
   }
   const input = { name: projectCastFictionText(person.name, 200), aliases: person.aliases.map((value) => projectCastFictionText(value, 200)).filter(Boolean),
     current: Object.fromEntries(Object.entries(person.profile).map(([path, value]) => [path, projectCastFictionText(value, 2000)]).filter(([, value]) => value)), authored, eligiblePaths,
-    evidence: context.evidence.map(({ evidenceId, quote }) => ({ evidenceId, quote })), direction: projectCastFictionText(direction, 2000),
-    world: { premise: projectCastFictionText(world.premise, 8000), genre: projectCastFictionText(world.genre, 500), tone: projectCastFictionText(world.tone, 2000) },
-    storyStyle: projectCastFictionText(context.storyStyle, 4000), latestScene: projectCastFictionText(context.latestScene, 6000) };
-  const tooLarge = () => estimateStoryTokens(CAST_FLESH_OUT_SYSTEM_PROMPT_V1 + JSON.stringify(input)) > available;
-  const cut = (text: string) => text.length > 400 ? text.slice(0, Math.floor(text.length / 2)) : "";
-  while (input.latestScene && tooLarge()) input.latestScene = cut(input.latestScene);
-  while (input.storyStyle && tooLarge()) input.storyStyle = cut(input.storyStyle);
-  while (input.world.premise && tooLarge()) input.world.premise = cut(input.world.premise);
+    evidence: context.evidence.map(({ evidenceId, quote }) => ({ evidenceId, quote })), direction: projectCastFictionText(direction, 2000), ...fleshOutWorld(context) };
+  shrinkFleshOutScene(input, () => estimateStoryTokens(CAST_FLESH_OUT_SYSTEM_PROMPT_V1 + JSON.stringify(input)) > available);
   return input;
 }
 

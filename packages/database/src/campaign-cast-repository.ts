@@ -43,7 +43,9 @@ import { castDiscoveryWorldIdentities } from "../../domain/src/campaign-cast-wor
 import { sha256, stableStringify, truncateAtBoundary } from "../../domain/src/text.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
 import { createsAutomaticFleshOut, queueAutomaticFleshOut, readFleshOutJob, readFleshOutReviewItems, resolveFleshOutJob } from "./campaign-cast-flesh-out-repository.js";
-import { castAutomationRequestSchema, resolveFleshOutSchema } from "../../contracts/src/campaign-cast-flesh-out.js";
+import { castAutomationRequestSchema, createSceneCharacterSchema, resolveFleshOutSchema } from "../../contracts/src/campaign-cast-flesh-out.js";
+import { addScenePin, endScenePin } from "./campaign-cast-scene-pin-repository.js";
+import { isNewSceneName } from "../../domain/src/cast-scene.js";
 
 const ordinal = z.number().int().nonnegative();
 const campaignSchema = z.object({ active_turn_number: ordinal, world_version_id: z.uuid(),
@@ -1054,15 +1056,19 @@ async function fleshOutContext(client: DatabaseClient, scope: CastScope, campaig
   if (character.removed) throw new CampaignCastError("cast_character_removed");
   if (character.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
   const observations = projected.details.find(item => item.characterId === id)?.observations ?? [];
+  return { character, boundary, castRevision: state.revision, evidence: await collectDraftEvidence(client, scope, boundary, character, observations, projected.retractedObservationIds),
+    observedPaths: [...new Set(eligibleDraftObservations(observations, projected.retractedObservationIds).map(item => item.field))],
+    starting: character.origin.kind === "protagonist" ? { profile: startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot).profile, revision: campaign.character_profile_revision } : null,
+    ...await readSceneSource(client, scope) };
+}
+/** The campaign's text provider, and what the suggestions may read about the world, the style and the latest scene. */
+async function readSceneSource(client: DatabaseClient, scope: CastScope) {
   const source = (await client.query<{ text_provider_profile_id: string | null; content: unknown; story_style: string | null; latest_scene: string | null }>(
     `SELECT c.text_provider_profile_id,w.content,
         (SELECT o.content FROM prompt_template_overrides o WHERE o.owner_user_id=c.owner_user_id AND o.prompt_key='story_system' AND (o.campaign_id=c.id OR o.campaign_id IS NULL) ORDER BY o.campaign_id NULLS LAST LIMIT 1) AS story_style,
         (SELECT n.effective_narration FROM effective_turn_narrations n WHERE n.campaign_id=c.id AND n.owner_user_id=c.owner_user_id AND n.turn_number=c.active_turn_number LIMIT 1) AS latest_scene
       FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
-  return { character, boundary, castRevision: state.revision, evidence: await collectDraftEvidence(client, scope, boundary, character, observations, projected.retractedObservationIds),
-    observedPaths: [...new Set(eligibleDraftObservations(observations, projected.retractedObservationIds).map(item => item.field))],
-    starting: character.origin.kind === "protagonist" ? { profile: startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot).profile, revision: campaign.character_profile_revision } : null,
-    textProviderProfileId: source?.text_provider_profile_id ?? null, worldContent: source?.content ?? null, storyStyle: source?.story_style ?? "", latestScene: source?.latest_scene ?? "" };
+  return { textProviderProfileId: source?.text_provider_profile_id ?? null, worldContent: source?.content ?? null, storyStyle: source?.story_style ?? "", latestScene: source?.latest_scene ?? "" };
 }
 
 async function verifyDraftFences(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State, boundary: CastBoundary,
@@ -1150,7 +1156,7 @@ export async function applyAuthoredProfileEditWithClient(client: DatabaseClient,
     value === "" && field !== "appearance.description" ? { kind: "clear_override", characterId: id, field }
       : { kind: "override", characterId: id, field, value }));
   for (const field of request.clearOverrides ?? []) commands.push({ kind: "clear_override", characterId: id, field });
-  if (request.pinned !== undefined) commands.push({ kind: "pin", characterId: id, value: request.pinned });
+  if (request.pinned !== undefined) { commands.push({ kind: "pin", characterId: id, value: request.pinned }); await endScenePin(client, scope, id); }
   if (request.ignored !== undefined) commands.push({ kind: "ignore", characterId: id, value: request.ignored });
   return (await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey, commands }, hash, id, false, undefined, true)).result!;
 }
@@ -1218,7 +1224,7 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           ...(person.activeMerges?.length ? { aliasChanges: castAliasDelta(person.aliases, aliases) } : {}) });
       }
       for (const field of edit.clearOverrides ?? []) commands.push({ kind: "clear_override", characterId, field });
-      if (edit.pinned !== undefined) commands.push({ kind: "pin", characterId, value: edit.pinned });
+      if (edit.pinned !== undefined) { commands.push({ kind: "pin", characterId, value: edit.pinned }); await endScenePin(client, scope, characterId); }
       if (edit.ignored !== undefined) commands.push({ kind: "ignore", characterId, value: edit.ignored });
       // The Starting Character's value is never stored: false was refused above, true alone returned the current detail, and a
       // true sent with situation State Edits is skipped here, so only the State Edits are written.
@@ -1591,6 +1597,38 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         const context = await fleshOutContext(client, scope, campaign, state, id);
         if (request.expectedCharacterRevision !== undefined && context.character.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
         return context;
+      });
+    },
+    async sceneContext(rawScope, request) {
+      const scope = castScopeSchema.parse(rawScope);
+      return withTransaction(pool, async client => {
+        const campaign = await lockCampaign(client, scope);
+        if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled");
+        const state = await initialize(client, scope, campaign);
+        if (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision || campaign.active_turn_number !== request.expectedBoundary.turnNumber) throw new CampaignCastError("cast_revision_conflict");
+        if ((await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2 AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
+        const cast = await snapshot(client, scope, campaign, state, request.expectedBoundary);
+        return { boundary: request.expectedBoundary, castRevision: state.revision, knownNames: await readCastKnownNames(client, scope, cast),
+          nonCharacterRules: (await readCampaignMatchingSettings(client, scope)).nonCharacterRules,
+          location: cast.characters.find(person => person.origin.kind === "protagonist")?.profile["state.location"] ?? "", ...await readSceneSource(client, scope) };
+      });
+    },
+    /** Auto flesh out never runs for this character: it has just been written. */
+    async createSceneCharacter(rawScope, raw) {
+      const scope = castScopeSchema.parse(rawScope), request = createSceneCharacterSchema.parse(raw), { name, role, personality } = request.suggestion;
+      const hash = sha256(stableStringify({ operation: "scene-character", request }));
+      return withTransaction(pool, async client => {
+        const { campaign, state, prior } = await openWrite(client, scope, request, hash);
+        if (prior) return prior;
+        const cast = await snapshot(client, scope, campaign, state, request.expectedBoundary), { nonCharacterRules } = await readCampaignMatchingSettings(client, scope);
+        if (!isNewSceneName(name, await readCastKnownNames(client, scope, cast), nonCharacterRules)) throw new CampaignCastError("cast_invalid_request", [{ path: "suggestion.name", code: "known_name" }]);
+        try { [name, role, personality].forEach(validateCastFiction); } catch { throw new CampaignCastError("cast_invalid_request"); }
+        const characterId = randomUUID();
+        const { result } = await persistBatch(client, scope, campaign, state, { boundary: request.expectedBoundary, idempotencyKey: request.idempotencyKey, commands: [
+          { kind: "create", name, aliases: [], origin: { kind: "manual" } }, { kind: "override", characterId, field: "story.role", value: role },
+          { kind: "override", characterId, field: "story.personality", value: personality }, { kind: "pin", characterId, value: true }] }, hash, characterId);
+        await addScenePin(client, scope, characterId);
+        return result!;
       });
     },
     editAuthoredProfile, fromWorldPreview, fromWorld,

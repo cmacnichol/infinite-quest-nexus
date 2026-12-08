@@ -4,7 +4,7 @@ import { castLifecycleChangeSchema, castMergeRequestSchema, castMergePreviewSche
   castPromotionPreviewSchema, castPromoteSchema, castPromoteResultSchema, type CastLifecycleChange, type CastMergeRequest,
   type CastUnmergeRequest, type CastPromote } from "@infinite-quest/contracts";
 import { castWorldChoicesSchema, pointOfViewSelectionSchema } from "@infinite-quest/contracts";
-import { castAutomationRequestSchema, fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema, fleshOutReviewItemSchema, resolveFleshOutSchema, type CastAutomationRequest, type FleshOutPreviewRequest, type ResolveFleshOut } from "@infinite-quest/contracts";
+import { castAutomationRequestSchema, fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema, fleshOutReviewItemSchema, resolveFleshOutSchema, createSceneCharacterSchema, sceneSuggestionsRequestSchema, sceneSuggestionsResponseSchema, type CreateSceneCharacter, type SceneSuggestionsRequest, type CastAutomationRequest, type FleshOutPreviewRequest, type ResolveFleshOut } from "@infinite-quest/contracts";
 import { castFromWorldPreviewQuerySchema, castFromWorldPreviewSchema, castFromWorldSchema, editAuthoredCastProfileSchema,
   type CastFromWorld, type CastFromWorldPreviewQuery, type EditAuthoredCastProfile } from "@infinite-quest/contracts";
 import { castContextPreviewRequestSchema, castContextExplanationSchema, type CastContextPreviewRequest } from "@infinite-quest/contracts";
@@ -77,6 +77,15 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
     /** Answers an automatic run. An empty `accept` dismisses it. */
     resolveFleshOut(campaignId: string, jobId: string, input: ResolveFleshOut) {
       const path = `${pathFor(campaignId)}/flesh-out/${encodeURIComponent(jobId)}/resolve`, value = validatedRequest(resolveFleshOutSchema, input, "POST", path);
+      return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castWriteResultSchema });
+    },
+    /** Up to four people who could join the current scene. It writes nothing. */
+    sceneSuggestions(campaignId: string, input: SceneSuggestionsRequest) {
+      const path = `${pathFor(campaignId)}/scene-suggestions`, value = validatedRequest(sceneSuggestionsRequestSchema, input, "POST", path);
+      return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: sceneSuggestionsResponseSchema });
+    },
+    createSceneCharacter(campaignId: string, input: CreateSceneCharacter) {
+      const path = `${pathFor(campaignId)}/scene-characters`, value = validatedRequest(createSceneCharacterSchema, input, "POST", path);
       return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castWriteResultSchema });
     },
     setAutomation(campaignId: string, id: string, input: CastAutomationRequest) {

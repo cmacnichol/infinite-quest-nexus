@@ -3,6 +3,7 @@ import { findCastMentions } from "../../domain/src/campaign-cast-mentions.js";
 import type { CastScope } from "../../contracts/src/campaign-cast.js";
 import { resolveCharacterTracking, type CharacterTrackingInstallation, type CharacterTrackingSetting, type EffectiveCharacterTracking } from "../../contracts/src/campaign-character-settings.js";
 import type { DatabaseClient } from "./pool.js";
+import { readScenePins } from "./campaign-cast-scene-pin-repository.js";
 import { applyCastBatchWithClient, rebuildCastWithClient } from "./campaign-cast-repository.js";
 
 /**
@@ -40,6 +41,11 @@ export async function recordAcceptedTurnCastMentions(client: DatabaseClient, sco
             sourceRange: { turnId, narrationRevision: source.narrationRevision, sourceHash: source.sourceHash,
               paragraphId: mention.paragraphId, start: mention.start, end: mention.end } })) });
       }
+      // A character added for a scene has arrived, so they compete for context like everyone else.
+      const arrived = new Set([...mentions.map(mention => mention.characterId), row.pov_character_id]), pins = await readScenePins(client, scope);
+      const released = cast.characters.filter(person => person.pinned && pins.has(person.id) && arrived.has(person.id));
+      if (released.length) await applyCastBatchWithClient(client, scope, { boundary: cast.boundary, idempotencyKey: `scene-pin:${turnId}:${source.narrationRevision}:${source.timelineRevision}`,
+        commands: released.map(person => ({ kind: "pin" as const, characterId: person.id, value: false })) });
     }
     await client.query("RELEASE SAVEPOINT cast_lexical_mentions");
   } catch (error) {

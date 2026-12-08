@@ -12,6 +12,7 @@ import { CHARACTER_MATCHING_UPGRADE_NOTICE, EDITING_OFF_REASON, castNarratorNoti
 import { renderCastReview } from "./cast-review-queue.js";
 import { createReviewSource } from "./character-review-source.js";
 import { choiceKey, isGenerationConflict, isReviewConflict, renderReviewGroups, type ReviewChoices, type ReviewOutcome } from "./character-editor/review-groups-view.js";
+import { renderSceneCharacters } from "./character-editor/scene-characters.js";
 import { matchUndoMessage, renderMatchFeed } from "./character-editor/match-feed-view.js";
 import { renderReviewCreateForm } from "./character-editor/review-create-form.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
@@ -64,7 +65,7 @@ export function untrackedRangeText(status: CastDiscoveryStatus | null): string |
 }
 
 export function createLegacyCastPanel(options: {
-  api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "resolveFleshOut" | "setAutomation" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "resolveFleshOut" | "setAutomation" | "lifecycle" | "reviewDecision" | "dismissedReview">>; campaignId(): string | null; generationActive(): boolean;
+  api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "resolveFleshOut" | "setAutomation" | "sceneSuggestions" | "createSceneCharacter" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "resolveFleshOut" | "setAutomation" | "sceneSuggestions" | "createSceneCharacter" | "lifecycle" | "reviewDecision" | "dismissedReview">>; campaignId(): string | null; generationActive(): boolean;
   campaignPage?: boolean;
   /** Resolves true while a generation is queued, active or recoverable. */
   checkLock?(campaign: string): Promise<boolean>;
@@ -558,6 +559,7 @@ export function createLegacyCastPanel(options: {
           campaign, syncLock, id => void openDetail(id));
       }, !enabled));
     }
+    if (options.api.sceneSuggestions && options.api.createSceneCharacter) secondaryActions.push(button("New character for this scene", () => { void openScene(); }, !enabled));
     const filters = characterFilterChips(list?.recentWindow, list?.capabilities.castLifecycle !== undefined).map(chip => [chip.value, chip.label] as [CharacterFilter, string]);
     const notice = node("div"), result = node("p"), host = node("div"); notice.className = "cast-matching-notice"; result.setAttribute("role", "status");
     matchingNotice = { body: node("div"), result, shown: false }; notice.append(matchingNotice.body, result); dialog.append(notice, host); drawMatchingNotice();
@@ -580,6 +582,25 @@ export function createLegacyCastPanel(options: {
     // The cursor belongs to the search that was shown. Text typed since then starts a new list.
     const shown = query;
     if (list!.nextCursor) dialog.append(button("Load more characters", () => { void loadRoster(query === shown && list?.nextCursor || undefined); }));
+  }
+  async function openScene() {
+    if (!await leaveListToAdd("New character for this scene")) return;
+    const token = epoch, host = node("section"); dialog.append(host);
+    const changed = (error: unknown) => (error as { statusCode?: number })?.statusCode === 409 && !isGenerationRefusal(error);
+    renderSceneCharacters(host, {
+      async blocked() { return await syncLock() ? null : GENERATION_LOCK; },
+      async suggest(direction) {
+        const { revision, boundary } = await options.api.list(campaign);
+        return options.api.sceneSuggestions!(campaign, { expectedCastRevision: revision, expectedBoundary: boundary, ...(direction ? { direction } : {}) });
+      },
+      async add(suggestion, fence) {
+        writes++; let created: string;
+        try { created = (await options.api.createSceneCharacter!(campaign, { ...fence, idempotencyKey: operationKey("scene-character", [suggestion, fence]), suggestion })).character.id; } finally { writes--; }
+        if (!current(token)) return;
+        operationKeys.clear(); await openDetail(created, toRoster, `${suggestion.name} was added. They stay pinned until the story mentions them.`);
+      },
+      explain: error => changed(error) ? "The cast or the story changed. Suggest again." : message(error)
+    });
   }
   /** Only a name is needed to add someone; the rest is edited on their page. */
   function renderAddForm() {

@@ -5,7 +5,7 @@ import type { ZodType } from "zod";
 import {
   applyCastPointOfViewAndAliasCommand, campaignSummarySchema, campaignUpdateSchema, castCandidateListSchema, castCandidateResolutionSchema, castEffectiveAliases, castMatchPageSchema,
   castWriteResultSchema, charactersWorkspaceStatusSchema, editStartingProfileResultSchema, editStartingProfileSchema, detachCastAttachmentResultSchema, detachCastAttachmentSchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
-  fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema, normalizeCastAlias, normalizeNonCharacterPhrase, resolveFleshOutSchema, type FleshOutReviewItem, pointOfViewSelectionSchema, resolveCastCandidateSchema, resolveCharacterMatching, reviewDecisionRequestSchema, reviewDecisionResultSchema, type CharacterMatchingSetting
+  createSceneCharacterSchema, sceneSuggestionsRequestSchema, sceneSuggestionsResponseSchema, fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema, normalizeCastAlias, normalizeNonCharacterPhrase, resolveFleshOutSchema, type FleshOutReviewItem, pointOfViewSelectionSchema, resolveCastCandidateSchema, resolveCharacterMatching, reviewDecisionRequestSchema, reviewDecisionResultSchema, type CharacterMatchingSetting
 } from "../../../packages/contracts/src/index.js";
 import type { SuggestibleIdentity } from "../../../packages/domain/src/campaign-cast-name-matching.js";
 
@@ -236,6 +236,17 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
       if (tail?.startsWith("scans")) return send(route, { scan: null, capabilities: { castBackfill: false } });
       if (!tail) return send(route, { revision: castRevision, boundary, characters: url.searchParams.get("filter") === "conflicts" ? [] : Object.keys(characters).map(character), nextCursor: null, capabilities: { castEditing: true, castLifecycle: true } });
       const [id, action] = tail.split("/");
+      if (id === "scene-suggestions") {
+        const refused = refusal(sceneSuggestionsRequestSchema.parse(request.postDataJSON()));
+        return refused ? refuse(route, refused) : reply(route, sceneSuggestionsResponseSchema, { boundary, castRevision, suggestions: [{ name: "Corin Vale", role: "Ferry pilot", personality: "Talks to the river more than to people." }] });
+      }
+      if (id === "scene-characters") {
+        const input = createSceneCharacterSchema.parse(request.postDataJSON()), refused = refusal(input), created = crypto.randomUUID();
+        if (refused) return refuse(route, refused);
+        characters[created] = { id: created, name: input.suggestion.name, aliases: [], origin: { kind: "manual" }, pinned: true, ignored: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 };
+        observed[created] = {}; overrides[created] = { "story.role": input.suggestion.role, "story.personality": input.suggestion.personality };
+        castWriteResultSchema.parse(bump(created)); return send(route, { character: character(created), revision: castRevision, boundary }, 201);
+      }
       if (id === "flesh-out") {
         const input = resolveFleshOutSchema.parse(request.postDataJSON()), refused = refusal(input), run = runs.find(item => item.jobId === action);
         if (refused || !run) return refuse(route, refused ?? "cast_revision_conflict");

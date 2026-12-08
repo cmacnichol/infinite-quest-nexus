@@ -68,6 +68,19 @@ export function fleshOutJourneys(host: FleshOutHost) {
     expect(sent()).toEqual([]); expect(errors).toEqual([]);
   });
 
+  test(`${host.name}: a new character for this scene is added and opens on their page`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { dialog, sent, errors } = await open(page);
+    await button(dialog, "New character for this scene").click(); await dialog.getByLabel("Direction (optional)", { exact: true }).fill("Someone from the river");
+    await button(dialog, "Suggest characters").click();
+    const add = button(dialog.getByRole("article", { name: "Corin Vale", exact: true }), "Add Corin Vale");
+    await expect(add).toBeVisible(); expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44); expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    expect(sent()).toEqual(["POST /cast/scene-suggestions"]); await add.click();
+    await expect(dialog.locator(".character-page h1")).toHaveText("Corin Vale"); await expect(dialog).toContainText("They stay pinned until the story mentions them."); await expect(button(dialog, "Unpin")).toBeVisible();
+    await expect(dialog.locator(".character-page")).toContainText("Ferry pilot");
+    expect(sent()).toEqual(["POST /cast/scene-suggestions", "POST /cast/scene-characters"]); expect(errors).toEqual([]);
+  });
+
   test(`${host.name}: the suggestions fit a narrow screen`, async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { dialog, errors } = await open(page);

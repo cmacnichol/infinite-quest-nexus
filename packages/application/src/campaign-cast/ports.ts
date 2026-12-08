@@ -9,6 +9,10 @@ export type CastFleshOutContext = { character: import("@infinite-quest/contracts
   starting: { profile: import("@infinite-quest/contracts").CharacterProfile; revision: number } | null;
   textProviderProfileId: string | null; worldContent: unknown; storyStyle: string; latestScene: string };
 
+/** What scene suggestions may read. `knownNames` holds every name in the campaign and its world, also of ignored and removed characters. */
+export type CastSceneContext = { boundary: CastBoundary; castRevision: number; knownNames: string[]; nonCharacterRules: string[]; location: string;
+  textProviderProfileId: string | null; worldContent: unknown; storyStyle: string; latestScene: string };
+
 export interface CampaignCastWritePort {
   previewObservationDecision?(scope: CastScope, characterId: string, observationId: string, request: import("@infinite-quest/contracts").ObservationDecisionRequest): Promise<import("@infinite-quest/contracts").ObservationDecisionPreview>;
   applyObservationDecision?(scope: CastScope, characterId: string, observationId: string, request: import("@infinite-quest/contracts").ObservationDecisionRequest): Promise<import("@infinite-quest/contracts").ObservationDecisionResult>;
@@ -21,6 +25,8 @@ export interface CampaignCastWritePort {
   changeRemoval?(scope: CastScope, id: string, action: "remove" | "restore", request: import("@infinite-quest/contracts").CastLifecycleChange): Promise<CastWriteResult>;
   /** `expectedCharacterRevision` is absent for Flesh out: the cast revision already covers the character. */
   draftPreviewContext?(scope: CastScope, id: string, input: { expectedCastRevision: number; expectedBoundary: CastBoundary; expectedCharacterRevision?: number | undefined }): Promise<CastFleshOutContext>;
+  sceneContext(scope: CastScope, input: { expectedCastRevision: number; expectedBoundary: CastBoundary }): Promise<CastSceneContext>;
+  createSceneCharacter(scope: CastScope, request: import("@infinite-quest/contracts").CreateSceneCharacter): Promise<CastWriteResult>;
   worldChoices?(scope: CastScope): Promise<import("@infinite-quest/contracts").CastWorldChoices>;
   fromWorldPreview?(scope: CastScope, input: import("@infinite-quest/contracts").CastFromWorldPreviewQuery): Promise<import("@infinite-quest/contracts").CastFromWorldPreview>;
   fromWorld?(scope: CastScope, input: import("@infinite-quest/contracts").CastFromWorld): Promise<CastWriteResult>;

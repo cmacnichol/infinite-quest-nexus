@@ -22,7 +22,8 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
   discovery?: { retryFailed(scope: CastScope, id: string, request: RetryCastDiscovery): Promise<CastDiscoveryRetryResult> },
   scans?: CastBackfillApplication,
   fleshOut?: { preview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").FleshOutPreviewRequest): Promise<import("@infinite-quest/contracts").FleshOutPreviewResponse>;
-    draftPreview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").CastDraftPreviewRequest): Promise<import("@infinite-quest/contracts").CastDraftPreviewResponse> }) {
+    draftPreview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").CastDraftPreviewRequest): Promise<import("@infinite-quest/contracts").CastDraftPreviewResponse>;
+    sceneSuggestions(scope: CastScope, request: import("@infinite-quest/contracts").SceneSuggestionsRequest): Promise<import("@infinite-quest/contracts").SceneSuggestionsResponse> }) {
   return {
     async previewObservationDecision(scope: CastScope, characterId: string, observationId: string, request: ObservationDecisionRequest) {
       if (!repository.previewObservationDecision) throw new CampaignCastError("cast_editing_disabled");
@@ -70,6 +71,15 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
       const { fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema } = await import("@infinite-quest/contracts");
       if (!fleshOut) throw new CampaignCastError("cast_discovery_unavailable");
       return fleshOutPreviewResponseSchema.parse(await fleshOut.preview(castScopeSchema.parse(scope), id, fleshOutPreviewRequestSchema.parse(input)));
+    },
+    async sceneSuggestions(scope: CastScope, input: unknown) {
+      const { sceneSuggestionsRequestSchema, sceneSuggestionsResponseSchema } = await import("@infinite-quest/contracts");
+      if (!fleshOut) throw new CampaignCastError("cast_discovery_unavailable");
+      return sceneSuggestionsResponseSchema.parse(await fleshOut.sceneSuggestions(castScopeSchema.parse(scope), sceneSuggestionsRequestSchema.parse(input)));
+    },
+    async createSceneCharacter(scope: CastScope, input: unknown) {
+      const { createSceneCharacterSchema } = await import("@infinite-quest/contracts");
+      return castWriteResultSchema.parse(await repository.createSceneCharacter(castScopeSchema.parse(scope), createSceneCharacterSchema.parse(input)));
     },
     fleshOutReview: (scope: CastScope, id: string) => repository.fleshOutReview(castScopeSchema.parse(scope), id),
     async setAutomation(scope: CastScope, id: string, input: unknown) {

@@ -28,6 +28,16 @@ export const resolveFleshOutSchema = z.object({ ...castWriteBase,
 export const castAutomationRequestSchema = z.object({ ...castWriteBase, expectedCharacterRevision: ordinal,
   autoFleshOut: z.boolean().optional(), autoPhoto: z.boolean().optional() }).strict()
   .refine((value) => value.autoFleshOut !== undefined || value.autoPhoto !== undefined, "Automation needs at least one flag.");
+/** Someone who could join the current scene. `personality` is one to three sentences about how they act and speak. */
+export const sceneSuggestionSchema = z.object({ name: z.string().trim().min(1).max(200), role: z.string().trim().min(1).max(2000), personality: z.string().trim().min(1).max(1000) }).strict();
+export const sceneSuggestionsRequestSchema = fleshOutPreviewRequestSchema;
+export const sceneSuggestionsResponseSchema = z.object({ boundary: castBoundarySchema, castRevision: ordinal, suggestions: z.array(sceneSuggestionSchema).max(4) }).strict();
+/** Creates one of them. The character is pinned until a turn mentions them. */
+export const createSceneCharacterSchema = z.object({ ...castWriteBase, suggestion: sceneSuggestionSchema }).strict();
+export type SceneSuggestion = z.infer<typeof sceneSuggestionSchema>;
+export type SceneSuggestionsRequest = z.infer<typeof sceneSuggestionsRequestSchema>;
+export type SceneSuggestionsResponse = z.infer<typeof sceneSuggestionsResponseSchema>;
+export type CreateSceneCharacter = z.infer<typeof createSceneCharacterSchema>;
 export type FleshOutReviewItem = z.infer<typeof fleshOutReviewItemSchema>;
 export type ResolveFleshOut = z.infer<typeof resolveFleshOutSchema>;
 export type CastAutomationRequest = z.infer<typeof castAutomationRequestSchema>;

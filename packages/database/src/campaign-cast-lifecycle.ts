@@ -7,6 +7,7 @@ import { sha256, stableStringify } from "../../domain/src/text.js";
 import { reconcileCastDiscoveryBoundary } from "./campaign-cast-job-repository.js";
 import { cancelCastScansWithClient } from "./campaign-cast-backfill-repository.js";
 import { cancelFleshOutOfMissingCharacters } from "./campaign-cast-flesh-out-repository.js";
+import { copyScenePins } from "./campaign-cast-scene-pin-repository.js";
 import { copyCastPhotos } from "./campaign-cast-photo-repository.js";
 
 export async function applyCastBoundaryChange(client: DatabaseClient, scope: CastScope,
@@ -147,6 +148,7 @@ export async function copyCampaignCast(client: DatabaseClient, source: CastScope
   }
   await rebuildCastWithClient(client, destination);
   await copyCastPhotos(client, source, destination, characterIds);
+  await copyScenePins(client, source, destination, characterIds);
   return { characterIds };
 }
 
