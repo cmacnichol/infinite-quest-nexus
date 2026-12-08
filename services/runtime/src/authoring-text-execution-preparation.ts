@@ -369,6 +369,9 @@ export async function prepareDirectAuthoringTextExecution(input: Readonly<{
   options?: DirectAuthoringTextPlanOptions;
   selectionOverride?: TextModelSelection;
   textExecutionOverrides?: TextExecutionOverrides | null;
+  campaign?: Readonly<{ campaignId: string; operation: string }>;
+  /** A durable id that allows one dispatched request for ever, also across processes. */
+  singleDispatchScopeId?: string;
 }>): Promise<PreparedDirectAuthoringTextExecution | null> {
   const options = input.options;
   const selection = input.selectionOverride ?? input.execution.textSelection
@@ -416,7 +419,7 @@ export async function prepareDirectAuthoringTextExecution(input: Readonly<{
   const repairOperations = new Set<DirectAuthoringTextOperationV2>([
     "castSuggestionRepair", "castDraftRepair", "supportingCharacterRepair", "worldOutlineRepair", "seedCharacterRepair", "standaloneCharacterRepair", "organizerRepair"
   ]);
-  const requestScopeId = randomUUID();
+  const requestScopeId = input.singleDispatchScopeId ?? randomUUID();
   const activeInvocations = new Map<string, string>();
   return Object.freeze({
     readAccounting: async () => {
@@ -489,7 +492,9 @@ export async function prepareDirectAuthoringTextExecution(input: Readonly<{
           ownerUserId: input.ownerUserId,
           requestScopeId,
           invocationId,
-          operation: repair ? "repair" : "initial"
+          operation: repair ? "repair" : "initial",
+          ...(input.campaign ? { campaign: { ...input.campaign, providerProfileId: input.execution.id } } : {}),
+          ...(input.singleDispatchScopeId ? { singleDispatch: true as const } : {})
         }
       });
     }

@@ -21,7 +21,7 @@ export type CharacterPageOptions = {
   /** Who the next turn follows when this character is no longer the point of view. */
   pointOfViewFallback?(): string | null;
   extraIdentity?: HTMLElement; headerActions?: HTMLElement[];
-  /** Host regions opened by header actions (Organize with AI, Draft from story); shown right under the header. */
+  /** Host regions opened by header actions (Organize with AI, Flesh out); shown right under the header. */
   headerRegions?: HTMLElement[];
   /** Loads the latest character for *Compare latest* after a 409; without it the page only reports the conflict. */
   reload?(): Promise<{ subject: CampaignSubject }>;
@@ -30,11 +30,14 @@ export type CharacterPageOptions = {
   /** *Remove* on a Learned alias. After a failed write the host reads the character before it sends this one; an alias that is gone by then counts as removed. */
   learnedAliases?: { forget(alias: string): Promise<{ subject: CampaignSubject }> };
 };
-export type CharacterPageHandle = { dirty(): boolean; /** Whether the page shows the generation lock. */ locked(): boolean; confirmLeave(): Promise<boolean>; update(subject: CampaignSubject, context: CharacterPolicyContext): void; dispose(): void };
+export type CharacterPageHandle = { dirty(): boolean; /** Whether the page shows the generation lock. */ locked(): boolean; confirmLeave(): Promise<boolean>;
+  /** Saves values chosen outside a section, with the page's one Undo. Resolves to null when saved, or to why it was not. `send` replaces the page's own requests with one. */
+  apply(changes: { path: string; label: string; value: string | string[] }[], options?: { decorate?(request: SheetRequest): SheetRequest; send?(): Promise<{ subject: CampaignSubject }> }): Promise<string | null>;
+  update(subject: CampaignSubject, context: CharacterPolicyContext): void; dispose(): void };
 
 type SectionName = "Appearance" | "Story" | "Identity" | "Campaign stats" | "Notes";
 type Group = { name: SectionName; fields: PageField[] };
-type Notice = { section: SectionName; message: string; conflict?: boolean; undo?: { operations: SheetUndo[]; stamp: string } };
+type Notice = { /** Null shows it under the page header. */ section: SectionName | null; message: string; conflict?: boolean; undo?: { operations: SheetUndo[]; stamp: string } };
 
 /** §7.3 page order; Campaign stats is the page's name for Mechanics. */
 const ORDER: readonly SectionName[] = ["Appearance", "Story", "Identity", "Campaign stats", "Notes"];
@@ -206,23 +209,25 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     await run(open.name, [action.change], new Map([[action.change.path, action.saved]]), false);
   }
   /** Writes the ordered requests, stopping at the first failure; each saved request's fields return to the story's value. */
-  async function run(name: SectionName, changes: SheetChange[], labels: Map<string, string>, close: boolean) {
+  async function run(name: SectionName | null, changes: SheetChange[], labels: Map<string, string>, close: boolean, outside: Parameters<CharacterPageHandle["apply"]>[1] = {}) {
     pending = true; notice = null; render();
     if (!await lockAllows()) { if (current()) finish(null); return; }
     const key = operationKey(), before = subject, ctx = effectiveContext(), plan = sectionRequests(before, changes, ctx, key);
     if (!plan.ok) return finish({ section: name, message: plan.reason });
+    const planned = outside.send ? plan.requests.slice(0, 1) : plan.requests;
     // Each change belongs to the one request its own route builds; the plan keeps that order.
     const endpointOf = (change: SheetChange) => { const probe = sectionRequests(before, [change], ctx, "probe"); return probe.ok ? probe.requests[0]!.endpoint : null; };
-    const requestChanges = plan.requests.length === 1 ? [changes] : plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint));
+    const requestChanges = planned.length === 1 ? [changes] : plan.requests.map(request => changes.filter(change => endpointOf(change) === request.endpoint));
     const requestPaths = requestChanges.map(group => group.map(changeKey));
     const requestLabels = requestPaths.map(paths => paths.map(path => labels.get(path)!));
     let saved = 0;
-    for (const planned of plan.requests) {
-      const request = saved ? refenced(planned, requestChanges[saved]!, ctx, key) : planned;
+    for (const next of planned) {
+      const request = saved ? refenced(next, requestChanges[saved]!, ctx, key) : next;
       try {
-        const result = await options.write(request); if (!current()) return;
+        const result = outside.send ? await outside.send() : await options.write(outside.decorate?.(request) ?? request); if (!current()) return;
         subject = result.subject;
-        for (const path of requestPaths[saved]!) open?.edited.delete(path);
+        // Text typed into a section stays when the value came from elsewhere.
+        if (name) for (const path of requestPaths[saved]!) open?.edited.delete(path);
         saved++;
       } catch (error) {
         if (!current()) return;
@@ -429,8 +434,8 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     return header;
   }
 
-  function renderNotice(section: SectionName): HTMLElement | null {
-    if (notice?.section !== section) return null;
+  function renderNotice(section: SectionName | null): HTMLElement | null {
+    if (!notice || notice.section !== section) return null;
     const region = el("div"); region.className = "character-page-notice"; region.setAttribute("role", notice.conflict ? "alert" : "status");
     region.append(el("span", notice.message));
     if (notice.undo) region.append(button("Undo", () => { void undo(); }, pending || generationLocked));
@@ -563,6 +568,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     const all = groups(), container = el("div"); container.className = "character-page";
     container.append(renderHeader(all.flatMap(group => group.fields)));
     for (const region of options.headerRegions ?? []) { region.classList.add("character-page-header-region"); container.append(region); }
+    const headerNotice = renderNotice(null); if (headerNotice) container.append(headerNotice);
     if (generationLocked) {
       const lock = el("div"); lock.className = "character-page-lock"; lock.setAttribute("role", "status");
       lock.append(el("p", lockReason()), button("Check again", () => { void checkAgain(); }));
@@ -577,6 +583,15 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     dirty,
     locked: () => generationLocked,
     confirmLeave: askDiscard,
+    async apply(values, outside) {
+      if (pending || generationLocked || confirmation) return generationLocked ? lockReason() : "Finish the current change first.";
+      await run(null, values.map(({ path, value }) => ({ kind: "field", path, value })), new Map(values.map(item => [item.path, item.label])), false, outside);
+      if (!current()) return null;
+      const result = notice as Notice | null;
+      if (result?.undo) return null;
+      // The caller shows the reason next to the values.
+      notice = null; render(); return result?.message ?? (generationLocked ? lockReason() : "Could not save. Please try again.");
+    },
     update(next, nextContext) {
       if (!current()) return;
       syncDraft();

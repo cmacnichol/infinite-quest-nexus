@@ -89,12 +89,19 @@
 .character-page-lock > p, .character-page-confirm > p { flex: 1 1 100%; color: var(--text); }
 .character-page-notice button, .character-page-lock button, .character-page-confirm button { margin: 0; }
 
-/* Organize with AI and Draft from story */
-.cast-organize, .cast-story-draft { display: grid; gap: .6rem; min-width: 0; }
-.cast-organize > p:empty, .cast-story-draft[hidden], .profile-organize-review[hidden] { display: none; }
-.cast-story-draft:not([hidden]), .profile-organize-review:not([hidden]) {
+/* Organize with AI and Flesh out */
+.cast-organize, .cast-flesh-out { display: grid; gap: .6rem; min-width: 0; }
+.cast-organize > p:empty, .cast-flesh-out[hidden], .profile-organize-review[hidden] { display: none; }
+.cast-flesh-out:not([hidden]), .profile-organize-review:not([hidden]) {
   padding: .9rem; border: 1px solid color-mix(in srgb, var(--purple) 40%, var(--line)); border-radius: 14px; background: color-mix(in srgb, var(--panel-2) 55%, transparent);
 }
+.cast-flesh-out > h2, .cast-flesh-out > p { margin: 0; }
+.cast-flesh-out > p:empty { display: none; }
+.cast-flesh-out fieldset { display: grid; gap: .45rem; margin: 0; }
+.cast-flesh-out fieldset > button { justify-self: start; }
+.flesh-out-tag { justify-self: start; padding: .1rem .5rem; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .8rem; }
+.flesh-out-tag[data-tag="story"] { border-color: color-mix(in srgb, var(--purple) 55%, var(--line)); color: var(--text); }
+.flesh-out-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .profile-organize-review { display: grid; gap: .6rem; min-width: 0; }
 .profile-organize-review h3 { margin: 0; }
 .profile-organize-review > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .65rem; align-items: start; padding: .6rem 0; border-top: 1px solid var(--line); }

@@ -1,9 +1,10 @@
+import { buildCharacterPage, sheetFieldLimit } from "@infinite-quest/client-core";
 import { castActivityText, campaignSubject, castComparisonFieldLabel, characterFilterChips, GENERATION_LOCK_REASON as GENERATION_LOCK, presetField, retractionRequest, sectionRequest, sectionRequests, startingSubject, type CampaignSubject, type CharacterPolicyContext, type PlayMode, type SheetRequest, type StartingProfile } from "@infinite-quest/client-core";
 import { renderCastRoster } from "./character-editor/cast-roster-view.js";
 import { isGenerationRefusal, mountCharacterPage, type CharacterPageHandle } from "./character-editor/character-page-view.js";
 import { keepFocus } from "./character-editor/keep-focus.js";
 import { renderObservationReview } from "./character-editor/observation-review.js";
-import { createStoryDraftReview } from "./character-editor/story-draft.js";
+import { createFleshOutPanel } from "./character-editor/flesh-out-panel.js";
 import { canOrganize, organizeProfileAction } from "./character-editor/profile-organize.js";
 import { showLifecycle } from "./character-editor/cast-lifecycle.js";
 import { renderWorldCastPicker } from "./character-editor/world-cast-picker.js";
@@ -22,7 +23,7 @@ import type { CHARACTER_ACTIONS, CurrentPointOfView } from "@infinite-quest/clie
 
 const fields = SUPPORTING_FIELDS.map(field => [field.path as CastField, field.label] as const);
 const CAST_EDITING_OFF = "Character editing for other Cast members is turned off for this installation.";
-const STALE_EVIDENCE = "The cited story evidence changed. Run Draft from story again to review fresh evidence.";
+const STALE_EVIDENCE = "The story or this character changed. Suggest details again.";
 /** The actions that need the cast lifecycle API and capability. */
 const LIFECYCLE_ACTIONS: readonly string[] = ["merge", "remove", "restore", "addToWorldDraft", "undoMerge"];
 type List = Awaited<ReturnType<CampaignCastApi["list"]>>;
@@ -63,7 +64,7 @@ export function untrackedRangeText(status: CastDiscoveryStatus | null): string |
 }
 
 export function createLegacyCastPanel(options: {
-  api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "draftPreview" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "draftPreview" | "lifecycle" | "reviewDecision" | "dismissedReview">>; campaignId(): string | null; generationActive(): boolean;
+  api: Omit<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "lifecycle" | "reviewDecision" | "dismissedReview"> & Partial<Pick<CampaignCastApi, "worldChoices" | "scans" | "sourceTurn" | "fromWorld" | "fromWorldPreview" | "editAuthoredProfile" | "fleshOutPreview" | "lifecycle" | "reviewDecision" | "dismissedReview">>; campaignId(): string | null; generationActive(): boolean;
   campaignPage?: boolean;
   /** Resolves true while a generation is queued, active or recoverable. */
   checkLock?(campaign: string): Promise<boolean>;
@@ -102,7 +103,8 @@ export function createLegacyCastPanel(options: {
   /** The open form, when leaving it can lose what the user typed. */
   let form: UnsavedView & { dispose(): void } | null = null;
   /** The one place that knows what is unsaved; leaving asks it first. */
-  const unsaved = (): UnsavedView | null => [page, form].find(view => view?.dirty()) ?? null;
+  const unsaved = (): UnsavedView | null => [page, form, fleshOut].find(view => view?.dirty()) ?? null;
+  let fleshOut: ReturnType<typeof createFleshOutPanel> | null = null;
   /** Writes the open page has in flight; navigation waits for them. */
   let writes = 0, leaving = false, startingOnlyMode = false;
   /** Shows a lock change on the open page. */
@@ -182,7 +184,7 @@ export function createLegacyCastPanel(options: {
     const result = node("button", text); result.type = "button"; result.disabled = disabled;
     result.addEventListener("click", action); return result;
   }
-  function disposeView() { rosterView?.dispose(); rosterView = null; page?.dispose(); page = null; reviewGroups?.dispose(); reviewGroups = null; form?.dispose(); form = null; pushLock = null; }
+  function disposeView() { rosterView?.dispose(); rosterView = null; page?.dispose(); page = null; reviewGroups?.dispose(); reviewGroups = null; form?.dispose(); form = null; fleshOut?.dispose(); fleshOut = null; pushLock = null; }
   function closePanel() {
     disposeView(); epoch++; clearInterval(lockPoll); workspace.close(); operationKeys.clear(); dialog.close(); returnFocus?.focus();
   }
@@ -700,7 +702,7 @@ export function createLegacyCastPanel(options: {
   function renderPage(initial: CampaignSubject, initialStats: LoadedProfile["stats"], startingOnly: boolean, back = toRoster) {
     let subject = initial, refreshes = 0;
     /** Failed writes from the page, and how many of them `subject` was read after. Until it has caught up, Remove on an alias and the match rows read before they write. */
-    let failedWrites = 0, readAfter = 0;
+    let failedWrites = 0, readAfter = 0, lastWriteError: unknown = null;
     const unread = () => readAfter < failedWrites;
     const detail = subject.detail as Detail | null, characterId = detail?.character.id ?? null;
     const nameOf = (value: CampaignSubject) => value.origin === "starting" ? value.profile.name : value.detail.character.name;
@@ -768,7 +770,7 @@ export function createLegacyCastPanel(options: {
     }
     /** Every failed write from the page. One refused for a generation shows the lock at once. */
     function writeFailed(error: unknown) {
-      failedWrites++;
+      failedWrites++; lastWriteError = error;
       if (isGenerationRefusal(error)) { lockedByServer = true; if (stillCurrent()) pushLock?.(); }
     }
     async function write(request: SheetRequest): Promise<{ subject: CampaignSubject }> {
@@ -891,70 +893,42 @@ export function createLegacyCastPanel(options: {
       for (const { item, canUndo } of mergeButtons) item.disabled = locked() || !canUndo;
       refreshFacts?.(enabled && !locked());
     };
-    /** Re-renders an open Draft from story region, so its controls follow the generation lock. */
-    let refreshDraft: (() => void) | null = null;
-    /** Draft from story: preview story suggestions for blank fields, then save the chosen ones with their evidence fences. */
-    function renderDraftFromStory(): { action: HTMLButtonElement; region: HTMLElement } | null {
+    /** Flesh out: suggestions for blank fields. The chosen ones are saved as ordinary edits, with one Undo. */
+    function renderFleshOut(): ReturnType<typeof createFleshOutPanel> | null {
       const shown = subject.detail;
-      if (!shown || !characterId || subject.origin === "starting" || !options.api.draftPreview || shown.character.removed || shown.character.mergedIntoCharacterId) return null;
-      const region = node("section"); region.className = "cast-story-draft"; region.hidden = true; region.setAttribute("aria-label", "Draft from story");
-      const review = createStoryDraftReview(), applied = new Map<string, string>();
-      let note = "";
-      const toggle = button("Draft from story", () => {
-        region.hidden = !region.hidden; toggle.setAttribute("aria-expanded", String(!region.hidden)); render();
-        // The region opens under the page header; focus follows it so a narrow screen shows it.
-        if (!region.hidden) { region.tabIndex = -1; region.focus(); }
-      });
-      toggle.setAttribute("aria-expanded", "false"); toggle.setAttribute("aria-controls", region.id = "cast-story-draft");
-      const valueOf = (path: string) => {
-        const detail = subject.detail!, value = subject.origin === "startingCast" ? presetField(detail, path).effective : detail.character.profile[path as CastField];
-        return Array.isArray(value) ? value.join("\n") : value ?? "";
+      if (!shown || !characterId || !options.api.fleshOutPreview || shown.character.removed || shown.character.mergedIntoCharacterId) return null;
+      const pageFields = () => buildCharacterPage(subject, pageContext()).sections.flatMap(section => section.fields);
+      const labelOf = (path: string) => pageFields().find(field => field.path === path)?.label ?? fieldLabel(path);
+      /** A refusal leaves the shown character stale; read it again so the next attempt is fenced to the latest. */
+      const explain = async (error: unknown, fallback: string) => {
+        const problem = error as { statusCode?: number; domainCode?: string };
+        if (problem?.statusCode === 409 && !isGenerationRefusal(error) && stillCurrent()) {
+          try { if (await reread(stillCurrent)) page?.update(subject, pageContext()); } catch { /* The next attempt reports the problem. */ }
+        }
+        return problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 && !isGenerationRefusal(error) ? "This character changed. Suggest details again." : fallback;
       };
-      const labelOf = (path: string) => presetFields.find(field => field.path === path)?.label ?? SUPPORTING_FIELDS.find(field => field.path === path)?.label ?? path;
-      function render() {
-        if (region.hidden || !stillCurrent()) return;
-        region.replaceChildren();
-        if (note === GENERATION_LOCK && !locked()) note = "";
-        if (note) { const line = node("p", note); line.setAttribute("role", "status"); region.append(line); }
-        review.render(region, { eligible: Boolean(subject.detail?.draftFromStoryEligible), locked: locked() || !enabled || writes > 0, value: valueOf, label: labelOf,
-          async fetch(direction) {
-            note = "";
-            if (await readLock()) { note = GENERATION_LOCK; pushLock?.(); throw new Error(GENERATION_LOCK); }
-            const detail = subject.detail!;
-            return options.api.draftPreview!(campaign, characterId!, { expectedCastRevision: detail.revision, expectedBoundary: detail.boundary, expectedCharacterRevision: detail.character.revision, ...(direction ? { direction } : {}) });
-          },
-          apply(path, value) { applied.set(path, value); },
-          turn: turn => requestNavigation(() => { closePanel(); void options.navigateToTurn(turn); }),
-          refresh() { if (applied.size) void save(); else render(); }
-        });
-      }
-      async function save() {
-        const values = new Map(applied); applied.clear();
-        const fences = review.fences().filter(fence => values.get(fence.path) === fence.value);
-        try {
-          if (await readLock()) { note = GENERATION_LOCK; pushLock?.(); return; }
-          if (!stillCurrent()) return;
-          const plan = sectionRequests(subject, [...values].map(([path, value]) => ({ kind: "field" as const, path, value })), pageContext(), crypto.randomUUID());
-          if (!plan.ok) { note = plan.reason; return; }
-          for (const request of plan.requests) {
-            const body = request.body as { set?: object; setOverrides?: object };
-            const paths = new Set(Object.keys({ ...body.set, ...body.setOverrides }));
-            const own = request.endpoint === "profile" || request.endpoint === "startingProfile" ? [] : fences.filter(fence => paths.has(fence.path));
-            const result = await write(own.length ? { ...request, body: { ...request.body, draftEvidenceFences: own } } as SheetRequest : request);
-            if (stillCurrent()) page?.update(result.subject, pageContext());
-          }
-          note = "Saved the selected suggestions.";
-        } catch (error) {
-          const problem = error as { statusCode?: number; domainCode?: string };
-          note = isGenerationRefusal(error) ? GENERATION_LOCK : problem?.domainCode === "cast_draft_evidence_changed" ? STALE_EVIDENCE : problem?.statusCode === 409 ? "This character changed. Run Draft from story again." : message(error);
-          // A rejected save leaves the shown character stale; read it again so the next draft is fenced to the latest.
-          if (problem?.statusCode === 409 && stillCurrent()) {
-            try { if (await reread(stillCurrent)) page?.update(subject, pageContext()); } catch { /* The next draft reports the problem. */ }
-          }
-        } finally { review.reset(); render(); }
-      }
-      refreshDraft = render;
-      return { action: toggle, region };
+      return createFleshOutPanel(document, {
+        value: path => { const value = pageFields().find(field => field.path === path)?.value ?? ""; return Array.isArray(value) ? value.join("\n") : value; },
+        label: labelOf, limit: path => sheetFieldLimit(subject.origin === "starting" ? { kind: "main", profile: subject.profile, detail: subject.detail } : { kind: "cast", detail: subject.detail }, path),
+        locked: () => locked() || !enabled || writes > 0, lockedNote: GENERATION_LOCK, openTurn: turn => requestNavigation(() => { closePanel(); void options.navigateToTurn(turn); }),
+        explain: error => message(error),
+        async suggest(direction) {
+          if (await readLock()) { pushLock?.(); throw new Error(GENERATION_LOCK); }
+          const { revision, boundary } = subject.detail!;
+          try { return (await options.api.fleshOutPreview!(campaign, characterId, { expectedCastRevision: revision, expectedBoundary: boundary, ...(direction ? { direction } : {}) })).proposals; }
+          catch (error) { throw new Error(await explain(error, "Suggestions are unavailable. Check the campaign's text provider, then try again.")); }
+        },
+        async save(choices) {
+          const fences = choices.flatMap(choice => choice.fence ? [choice.fence] : []);
+          const problem = await page!.apply(choices.map(({ path, value }) => ({ path, label: labelOf(path), value })), { decorate(request) {
+            const body = request.body as { set?: object; setOverrides?: object }, paths = new Set(Object.keys({ ...body.set, ...body.setOverrides }));
+            const own = request.endpoint === "profile" ? [] : request.endpoint === "startingProfile" ? fences : fences.filter(fence => paths.has(fence.path));
+            return own.length ? { ...request, body: { ...request.body, draftEvidenceFences: own } } as SheetRequest : request;
+          } });
+          return problem ? explain(lastWriteError, problem) : null;
+        },
+        dismiss: async () => null
+      });
     }
     /** Organize with AI, on the Starting Character's page only; the organized profile is saved through the profile authority. */
     function renderOrganize(): { action: HTMLButtonElement; region: HTMLElement } | null {
@@ -980,10 +954,11 @@ export function createLegacyCastPanel(options: {
       return { action: organizer.action, region };
     }
     /** Each header action's region shows right under the page header rather than at the end of the dialog. */
-    const tools = [renderDraftFromStory(), renderOrganize()].filter(item => item !== null);
+    fleshOut = renderFleshOut();
+    const tools = [fleshOut, renderOrganize()].filter(item => item !== null);
     const headerActions = tools.map(item => item.action), headerRegions = tools.map(item => item.region);
-    /** The page's lock re-read (Check again, Save) also refreshes Organize with AI, Draft from story's controls and the rows below the page. */
-    const checkPageLock = async () => { const held = await readLock(); organizer?.setLocked(held); refreshDraft?.(); refreshRows(); return held; };
+    /** The page's lock re-read (Check again, Save) also refreshes Organize with AI, Flesh out and the rows below the page. */
+    const checkPageLock = async () => { const held = await readLock(); organizer?.setLocked(held); fleshOut?.refresh(); refreshRows(); return held; };
     page = mountCharacterPage(host, { subject, context: pageContext(), playMode: options.playMode(), stats: initialStats, write, checkLock: checkPageLock, onAction,
       pointOfViewFallback: () => pointOfView?.fallbackName ?? null,
       actionAvailable: action => lifecycleAvailable || !LIFECYCLE_ACTIONS.includes(action),
@@ -992,7 +967,7 @@ export function createLegacyCastPanel(options: {
       ...(retraction ? { retraction } : {}), ...(learnedAliases ? { learnedAliases } : {}) });
     pushLock = () => {
       const restoreFocus = keepFocus(dialog);
-      page?.update(subject, pageContext()); refreshDraft?.(); refreshRows(); restoreFocus();
+      page?.update(subject, pageContext()); fleshOut?.refresh(); refreshRows(); restoreFocus();
     };
     if (startingOnly || !detail) return;
     if (lifecycleAvailable) for (const merge of detail.character.activeMerges ?? []) {

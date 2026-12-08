@@ -11,7 +11,7 @@ import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-p
 import { logger } from "../../../packages/logger/src/index.js";
 import { createCastBackfillRepository } from "../../../packages/database/src/campaign-cast-backfill-repository.js";
 import { createApiCastBackfillApplication } from "./campaign-cast-backfill-composition.js";
-import { createCastDraftPreview } from "./cast-draft-preview.js";
+import { createCastFleshOut } from "./cast-flesh-out.js";
 
 export function createApiCampaignCastApplication(pool: DatabasePool, config: Pick<RuntimeConfig, "castLifecycleEnabled" | "castPresetsEnabled" | "castEditingEnabled" | "castDiscoveryEnabled" | "castBackfillEnabled" | "castAutoMatchEnabled" | "castContextEnabled" | "storyMemoryCapability">,
   providers?: Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | "prepareCastDiscoveryExecution" | "authoringTextPlans">) {
@@ -45,7 +45,7 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
       // Recheck all guards after metadata I/O, including races with corrections and other retries.
       return jobs.retryFailed(scope, id, request, execution);
     }
-  }, createApiCastBackfillApplication(pool, config, providers), createCastDraftPreview(repository, providers));
+  }, createApiCastBackfillApplication(pool, config, providers), createCastFleshOut(repository, providers));
 }
 
 export function createWorkerCampaignCastApplication(pool: DatabasePool, config: Pick<RuntimeConfig, "castPresetsEnabled" | "castDiscoveryEnabled" | "castBackfillEnabled" | "castAutoMatchEnabled" | "castContextEnabled" | "storyMemoryCapability">,

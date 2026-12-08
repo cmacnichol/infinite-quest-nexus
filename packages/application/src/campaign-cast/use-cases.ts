@@ -21,7 +21,8 @@ import { castDiscoveryStatusSchema, castCandidateQuerySchema, castCandidateListS
 export function createCampaignCastApplication(repository: CampaignCastWritePort,
   discovery?: { retryFailed(scope: CastScope, id: string, request: RetryCastDiscovery): Promise<CastDiscoveryRetryResult> },
   scans?: CastBackfillApplication,
-  draftPreview?: (scope: CastScope, id: string, request: import("@infinite-quest/contracts").CastDraftPreviewRequest) => Promise<import("@infinite-quest/contracts").CastDraftPreviewResponse>) {
+  fleshOut?: { preview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").FleshOutPreviewRequest): Promise<import("@infinite-quest/contracts").FleshOutPreviewResponse>;
+    draftPreview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").CastDraftPreviewRequest): Promise<import("@infinite-quest/contracts").CastDraftPreviewResponse> }) {
   return {
     async previewObservationDecision(scope: CastScope, characterId: string, observationId: string, request: ObservationDecisionRequest) {
       if (!repository.previewObservationDecision) throw new CampaignCastError("cast_editing_disabled");
@@ -62,8 +63,13 @@ export function createCampaignCastApplication(repository: CampaignCastWritePort,
     },
     async draftPreview(scope: CastScope, id: string, request: import("@infinite-quest/contracts").CastDraftPreviewRequest) {
       const { castDraftPreviewRequestSchema, castDraftPreviewResponseSchema } = await import("@infinite-quest/contracts");
-      if (!draftPreview) throw new CampaignCastError("cast_discovery_unavailable");
-      return castDraftPreviewResponseSchema.parse(await draftPreview(castScopeSchema.parse(scope), id, castDraftPreviewRequestSchema.parse(request)));
+      if (!fleshOut) throw new CampaignCastError("cast_discovery_unavailable");
+      return castDraftPreviewResponseSchema.parse(await fleshOut.draftPreview(castScopeSchema.parse(scope), id, castDraftPreviewRequestSchema.parse(request)));
+    },
+    async fleshOutPreview(scope: CastScope, id: string, input: unknown) {
+      const { fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema } = await import("@infinite-quest/contracts");
+      if (!fleshOut) throw new CampaignCastError("cast_discovery_unavailable");
+      return fleshOutPreviewResponseSchema.parse(await fleshOut.preview(castScopeSchema.parse(scope), id, fleshOutPreviewRequestSchema.parse(input)));
     },
     ...(scans ? { scans } : {}),
     async retryDiscovery(scope: CastScope, id: string, request: RetryCastDiscovery) {

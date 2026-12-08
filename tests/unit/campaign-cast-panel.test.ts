@@ -556,27 +556,27 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
-  it("Draft from story previews, then saves the chosen suggestions with their evidence fences", async () => {
+  it("Flesh out previews, then saves the chosen suggestions with their evidence fences", async () => {
     let mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
     const evidence = { evidenceId: "e1", characterId: MARA, turnId: SERA, turnNumber: 2, narrationRevision: 1, sourceHash: "h", paragraphId: "p1", start: 0, end: 10, quote: "Mara rows the ferry." };
     const fence = { path: "story.role", value: "Ferryman", evidence: [evidence] };
-    const draftPreview = vi.fn(async () => ({ boundary, characterRevision: 1, proposals: [{ path: "story.role", value: "Ferryman", evidenceIds: ["e1"], draftEvidenceFence: fence }], evidence: [evidence], omitted: [] }));
+    const fleshOutPreview = vi.fn(async () => ({ boundary, castRevision: 1, characterRevision: 1, profileRevision: null, proposals: [{ path: "story.role", value: "Ferryman", tag: "story", evidence: [evidence] }], omitted: [] }));
     const edit = vi.fn(async (_campaign: string, _id: string, body: { setOverrides?: Record<string, string> }) => { mara = { ...mara, profile: { ...body.setOverrides }, revision: 2 }; return { revision: 2, boundary, character: mara }; });
-    const castApi = api([mara], { draftPreview, edit });
-    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }));
+    const castApi = api([mara], { fleshOutPreview, edit });
+    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }));
     const { panel, dialog, click, settle } = setup(castApi);
     await panel.open(); click("Mara"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
-    const toggle = dialog.querySelector<HTMLButtonElement>(".character-page button[aria-controls='cast-story-draft']")!;
-    expect(toggle.textContent).toBe("Draft from story"); toggle.click();
+    const toggle = dialog.querySelector<HTMLButtonElement>(".character-page button[aria-controls='cast-flesh-out']")!;
+    expect(toggle.textContent).toBe("Flesh out"); toggle.click();
     // The region opens right under the page header, not at the end of the dialog.
-    expect(dialog.querySelector(".character-page > header")?.nextElementSibling?.className).toContain("cast-story-draft");
-    dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click();
-    await vi.waitFor(() => expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Suggestion: Ferryman"));
-    expect(draftPreview).toHaveBeenCalledWith("campaign", MARA, expect.objectContaining({ expectedCastRevision: 1, expectedCharacterRevision: 1, expectedBoundary: boundary }));
+    expect(dialog.querySelector(".character-page > header")?.nextElementSibling?.className).toContain("cast-flesh-out");
+    [...dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Suggest details")!.click();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-flesh-out")?.querySelector("[data-path='story.role'] input, [data-path='story.role'] textarea")).toBeTruthy());
+    expect(fleshOutPreview).toHaveBeenCalledWith("campaign", MARA, { expectedCastRevision: 1, expectedBoundary: boundary });
     expect(edit).not.toHaveBeenCalled();
-    click("Apply selected suggestions");
-    await vi.waitFor(() => expect(dialog.textContent).toContain("Saved the selected suggestions."));
+    click("Save selected");
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Saved Role"));
     expect(edit.mock.calls[0]![2]).toMatchObject({ setOverrides: { "story.role": "Ferryman" }, draftEvidenceFences: [fence] });
     expect(dialog.querySelector('[data-section="Identity"]')?.textContent).toContain("Ferryman");
     panel.requestClose();
@@ -597,46 +597,46 @@ describe("legacy cast panel", () => {
     panel.requestClose();
   });
 
-  it("Draft from story applies nothing while no suggestion is ticked", async () => {
+  it("Flesh out applies nothing while no suggestion is ticked", async () => {
     const mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
     const evidence = { evidenceId: "e1", characterId: MARA, turnId: SERA, turnNumber: 2, narrationRevision: 1, sourceHash: "h", paragraphId: "p1", start: 0, end: 10, quote: "Mara rows the ferry." };
-    const draftPreview = vi.fn(async () => ({ boundary, characterRevision: 1, proposals: [{ path: "story.role", value: "Ferryman", evidenceIds: ["e1"], draftEvidenceFence: { path: "story.role", value: "Ferryman", evidence: [evidence] } }], evidence: [evidence], omitted: [] }));
+    const fleshOutPreview = vi.fn(async () => ({ boundary, castRevision: 1, characterRevision: 1, profileRevision: null, proposals: [{ path: "story.role", value: "Ferryman", tag: "story", evidence: [evidence] }], omitted: [] }));
     const edit = vi.fn();
-    const castApi = api([mara], { draftPreview, edit });
-    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }));
+    const castApi = api([mara], { fleshOutPreview, edit });
+    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }));
     const { panel, dialog, window, click, find, settle } = setup(castApi);
     await panel.open(); click("Mara"); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
-    dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-story-draft']")!.click();
-    dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click();
-    await vi.waitFor(() => expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Suggestion: Ferryman"));
-    const apply = find("Apply selected suggestions") as HTMLButtonElement, check = dialog.querySelector<HTMLInputElement>(".cast-story-draft input[type=checkbox]")!;
+    dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-flesh-out']")!.click();
+    [...dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Suggest details")!.click();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-flesh-out")?.querySelector("[data-path='story.role'] input, [data-path='story.role'] textarea")).toBeTruthy());
+    const apply = find("Save selected") as HTMLButtonElement, check = dialog.querySelector<HTMLInputElement>(".cast-flesh-out input[type=checkbox]")!;
     expect(apply.disabled).toBe(false);
     check.checked = false; check.dispatchEvent(new window.Event("change"));
     expect(apply.disabled).toBe(true);
     apply.click(); await settle();
     expect(edit).not.toHaveBeenCalled();
-    expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Suggestion: Ferryman");
-    expect(dialog.querySelector(".cast-story-draft")?.textContent).not.toContain("Save character");
+    expect(dialog.querySelector(".cast-flesh-out")?.querySelector("[data-path='story.role'] input, [data-path='story.role'] textarea")).toBeTruthy();
+    expect(dialog.querySelector(".cast-flesh-out")?.textContent).not.toContain("Save character");
     check.checked = true; check.dispatchEvent(new window.Event("change"));
     expect(apply.disabled).toBe(false);
     panel.requestClose();
   });
 
-  it("Draft from story refuses under the generation lock without reading the story", async () => {
+  it("Flesh out refuses under the generation lock without reading the story", async () => {
     let active = false;
-    const draftPreview = vi.fn();
+    const fleshOutPreview = vi.fn();
     const mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
-    const castApi = api([mara], { draftPreview });
-    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }));
+    const castApi = api([mara], { fleshOutPreview });
+    castApi.detail = vi.fn(async () => detailOf(mara, { castEditing: true }));
     const { panel, dialog, settle } = setup(castApi, { checkLock: async () => active });
     await panel.open(); [...dialog.querySelectorAll("button")].find(button => button.textContent === "Mara")!.click(); await settle();
     await vi.waitFor(() => expect(dialog.querySelector(".character-page")).not.toBeNull());
-    dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-story-draft']")!.click();
+    dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-flesh-out']")!.click();
     active = true;
-    dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click();
-    await vi.waitFor(() => expect(dialog.querySelector(".cast-story-draft")?.textContent).toContain("Finish or resolve the current generation before editing characters."));
-    expect(draftPreview).not.toHaveBeenCalled();
+    [...dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Suggest details")!.click();
+    await vi.waitFor(() => expect(dialog.querySelector(".cast-flesh-out")?.textContent).toContain("Finish or resolve the current generation before editing characters."));
+    expect(fleshOutPreview).not.toHaveBeenCalled();
     panel.requestClose();
   });
 
@@ -1052,11 +1052,11 @@ describe("the generation lock on an open page", () => {
     view.panel.dispose();
   });
 
-  it("Draft from story keeps the focus in its direction", async () => {
+  it("Flesh out keeps the focus in its direction", async () => {
     const mara = person(MARA, "Mara", { origin: { kind: "discovered" } });
-    const view = lockPage({}, undefined, { draftPreview: vi.fn(), detail: async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }) });
-    await view.panel.open(MARA); await view.tick(); view.dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-story-draft']")!.click();
-    const fact = () => view.dialog.querySelector<HTMLTextAreaElement>("#story-draft-direction")!; fact().focus(); const before = fact();
+    const view = lockPage({}, undefined, { fleshOutPreview: vi.fn(), detail: async () => detailOf(mara, { castEditing: true }) });
+    await view.panel.open(MARA); await view.tick(); view.dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-flesh-out']")!.click();
+    const fact = () => view.dialog.querySelector<HTMLTextAreaElement>("#flesh-out-direction")!; fact().focus(); const before = fact();
     view.server.active = true; await view.poll();
     // The direction is off during a generation; the focus stays on the page.
     expect(fact()).not.toBe(before); expect(view.focus.on?.isConnected).toBe(true); expect(view.dialog.querySelector(".character-page")!.contains(view.focus.on)).toBe(true);
@@ -1087,15 +1087,15 @@ describe("the generation lock on an open page", () => {
     view.panel.dispose();
   });
 
-  it("Draft from story refused for a generation shows the lock, and drops it when the lock clears", async () => {
+  it("Flesh out refused for a generation shows the lock, and drops it when the lock clears", async () => {
     const mara = person(MARA, "Mara", { origin: { kind: "discovered" } }), evidence = { evidenceId: "e", turnNumber: 1, quote: "A guard." };
-    const draftPreview = vi.fn(async () => ({ boundary, characterRevision: 1, proposals: [{ path: "story.role", value: "Guard", evidenceIds: ["e"], draftEvidenceFence: { path: "story.role", value: "Guard", evidence: [evidence] } }], evidence: [evidence], omitted: [] }));
+    const fleshOutPreview = vi.fn(async () => ({ boundary, castRevision: 1, characterRevision: 1, profileRevision: null, proposals: [{ path: "story.role", value: "Guard", tag: "story", evidence: [evidence] }], omitted: [] }));
     const edit = vi.fn(async () => { throw refusedFor("cast_generation_active"); });
-    const view = lockPage({}, undefined, { draftPreview, edit, detail: async () => detailOf(mara, { castEditing: true }, { draftFromStoryEligible: true }) });
-    await view.panel.open(MARA); await view.tick(); view.dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-story-draft']")!.click();
-    view.dialog.querySelector<HTMLButtonElement>(".cast-story-draft .story-draft-review > button")!.click(); await view.tick();
-    view.click("Apply selected suggestions"); await view.tick(); expect(edit).toHaveBeenCalledTimes(1);
-    const region = () => view.dialog.querySelector(".cast-story-draft")!.textContent;
+    const view = lockPage({}, undefined, { fleshOutPreview, edit, detail: async () => detailOf(mara, { castEditing: true }) });
+    await view.panel.open(MARA); await view.tick(); view.dialog.querySelector<HTMLButtonElement>("button[aria-controls='cast-flesh-out']")!.click();
+    [...view.dialog.querySelectorAll<HTMLButtonElement>(".cast-flesh-out > button")].find(item => item.textContent === "Suggest details")!.click(); await view.tick();
+    view.click("Save selected"); await view.tick(); expect(edit).toHaveBeenCalledTimes(1);
+    const region = () => view.dialog.querySelector(".cast-flesh-out")!.textContent;
     expect(view.locked()).toBe(true); expect(region()).toContain(LOCK); expect(region()).not.toContain("This character changed");
     await view.poll(); expect(view.locked()).toBe(false); expect(region()).not.toContain(LOCK);
     view.panel.dispose();

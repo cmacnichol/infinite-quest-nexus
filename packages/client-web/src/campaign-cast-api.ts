@@ -4,7 +4,7 @@ import { castLifecycleChangeSchema, castMergeRequestSchema, castMergePreviewSche
   castPromotionPreviewSchema, castPromoteSchema, castPromoteResultSchema, type CastLifecycleChange, type CastMergeRequest,
   type CastUnmergeRequest, type CastPromote } from "@infinite-quest/contracts";
 import { castWorldChoicesSchema, pointOfViewSelectionSchema } from "@infinite-quest/contracts";
-import { castDraftPreviewRequestSchema, castDraftPreviewResponseSchema, type CastDraftPreviewRequest } from "@infinite-quest/contracts";
+import { fleshOutPreviewRequestSchema, fleshOutPreviewResponseSchema, type FleshOutPreviewRequest } from "@infinite-quest/contracts";
 import { castFromWorldPreviewQuerySchema, castFromWorldPreviewSchema, castFromWorldSchema, editAuthoredCastProfileSchema,
   type CastFromWorld, type CastFromWorldPreviewQuery, type EditAuthoredCastProfile } from "@infinite-quest/contracts";
 import { castContextPreviewRequestSchema, castContextExplanationSchema, type CastContextPreviewRequest } from "@infinite-quest/contracts";
@@ -68,9 +68,9 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
         return http.request({ method: "POST", path: characterPath(campaign, id) + "/promote", body: { kind: "json", value: castPromoteSchema.parse(input) }, responseSchema: castPromoteResultSchema });
       }
     },
-    draftPreview(campaignId: string, id: string, input: CastDraftPreviewRequest, signal?: AbortSignal) {
-      const path = `${pathFor(campaignId)}/${encodeURIComponent(id)}/draft-preview`, value = validatedRequest(castDraftPreviewRequestSchema, input, "POST", path);
-      return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castDraftPreviewResponseSchema, ...(signal ? { signal } : {}) });
+    fleshOutPreview(campaignId: string, id: string, input: FleshOutPreviewRequest, signal?: AbortSignal) {
+      const path = `${pathFor(campaignId)}/${encodeURIComponent(id)}/flesh-out-preview`, value = validatedRequest(fleshOutPreviewRequestSchema, input, "POST", path);
+      return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: fleshOutPreviewResponseSchema, ...(signal ? { signal } : {}) });
     },
     pointOfView: (campaignId: string, signal?: AbortSignal) => http.request({ method: "GET", path: `${pathFor(campaignId)}/point-of-view`,
       responseSchema: pointOfViewSelectionSchema, ...(signal ? { signal } : {}) }),

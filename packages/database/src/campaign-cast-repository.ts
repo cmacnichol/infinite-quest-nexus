@@ -7,7 +7,7 @@ import { castPromoteSchema, castPromoteResultSchema, type CastPromotionPreview }
 import { castMergeRequestSchema, castUnmergePreviewSchema, castUnmergeRequestSchema } from "../../contracts/src/campaign-cast-merge.js";
 import { castMergeAuthoredValue, castMergeNeedsUnavailableWriter, previewCastMerge } from "../../domain/src/campaign-cast-merge.js";
 import { editAuthoredCastProfileSchema, castFromWorldPreviewQuerySchema, castFromWorldSchema, type EditAuthoredCastProfile, type CastFromWorld, type CastFromWorldPreviewQuery, type CastFromWorldPreview } from "../../contracts/src/campaign-cast-authored.js";
-import { isCastFeatureList, type CastTrackedField, castMatchQuerySchema, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
+import { isCastFeatureList, joinCastFeatures, type CastTrackedField, castMatchQuerySchema, detachCastAttachmentSchema, forgetCastAliasSchema, normalizeCastAlias } from "../../contracts/src/campaign-cast.js";
 import { isBlockedByNonCharacterRule } from "../../domain/src/campaign-cast-name-matching.js";
 import { buildCastDiscoverySource, supportsCastDraftFact, extractCastDraftFactSpan } from "../../domain/src/campaign-cast-discovery.js";
 import { castMatchConfirmation, castMatchedName, castRangesOverlap, heldLearnedAlias, isConfirmationMarker, isMatchHeldByMerge, projectCastAttachments } from "../../domain/src/campaign-cast-attachments.js";
@@ -29,12 +29,13 @@ import {
   type StateEditPrecedence, type CastDetail, type CastEvidence, type CastObservation, type CastOverride, type CastProfile, type CastScope, type CastSnapshot, type CastDraftEvidenceFence
 } from "../../contracts/src/campaign-cast.js";
 import { castLifecycleChangeSchema, castWriteResultSchema as lifecycleWriteResultSchema, createCastCharacterSchema, editCastCharacterSchema, type CreateCastCharacter, type EditCastCharacter, type CastWriteResult } from "../../contracts/src/campaign-cast.js";
-import { CampaignCastError, type CampaignCastRepositoryPort, type CampaignCastWritePort } from "../../application/src/campaign-cast/index.js";
+import { type CastFleshOutContext, CampaignCastError, type CampaignCastRepositoryPort, type CampaignCastWritePort } from "../../application/src/campaign-cast/index.js";
 import { castAuthoredFieldLimit, castEvidenceOrder, isCastUpdatingPath, isSeededFixedCandidateHidden, projectCastAutomation, projectCastProfile, resolveSeededCastProfile, validateCastFiction } from "../../domain/src/campaign-cast.js";
 import { writeStartingCharacterProfile } from "./starting-profile-repository.js";
 import { editStartingProfileSchema, startingProfileViewSchema, type StartingProfileView } from "../../contracts/src/campaign-cast.js";
 import { effectiveCampaignCharacter } from "../../domain/src/world-characters.js";
-import { characterProfileSchema, worldContentSchema, worldPointOfViewEligible, type PlayableCharacter } from "../../contracts/src/world-library.js";
+import { checkFleshOutProposal, fleshOutEligiblePaths, fleshOutProfile, profileValue } from "../../domain/src/cast-flesh-out.js";
+import { characterProfileSchema, worldContentSchema, worldPointOfViewEligible, type CharacterProfile, type PlayableCharacter } from "../../contracts/src/world-library.js";
 import { characterFictionAuthority, projectCastFictionText, projectCastName } from "../../domain/src/character-fiction-authority.js";
 import { normalizeEntityTerm } from "../../domain/src/entity-references.js";
 import { buildScopedEntityCatalog } from "../../domain/src/entity-references.js";
@@ -1037,8 +1038,27 @@ export async function seedCampaignCastWithClient(client: DatabaseClient, rawScop
   return persistBatch(client, scope, campaign, state, batch, hash, input.characterId, false, attachment, true);
 }
 
+async function fleshOutContext(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State, id: string): Promise<CastFleshOutContext> {
+  const boundary = { turnNumber: campaign.active_turn_number, timelineRevision: state.timeline_revision };
+  const projected = await snapshotProjection(client, scope, campaign, state, boundary);
+  const character = projected.snapshot.characters.find(item => item.id === id);
+  if (!character) throw new CampaignCastError("cast_not_found");
+  if (character.removed) throw new CampaignCastError("cast_character_removed");
+  if (character.mergedIntoCharacterId) throw new CampaignCastError("cast_character_merged");
+  const observations = projected.details.find(item => item.characterId === id)?.observations ?? [];
+  const source = (await client.query<{ text_provider_profile_id: string | null; content: unknown; story_style: string | null; latest_scene: string | null }>(
+    `SELECT c.text_provider_profile_id,w.content,
+        (SELECT o.content FROM prompt_template_overrides o WHERE o.owner_user_id=c.owner_user_id AND o.prompt_key='story_system' AND (o.campaign_id=c.id OR o.campaign_id IS NULL) ORDER BY o.campaign_id NULLS LAST LIMIT 1) AS story_style,
+        (SELECT n.effective_narration FROM effective_turn_narrations n WHERE n.campaign_id=c.id AND n.owner_user_id=c.owner_user_id AND n.turn_number=c.active_turn_number LIMIT 1) AS latest_scene
+      FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2`, [scope.campaignId, scope.ownerUserId])).rows[0];
+  return { character, boundary, castRevision: state.revision, evidence: await collectDraftEvidence(client, scope, boundary, character, observations, projected.retractedObservationIds),
+    observedPaths: [...new Set(eligibleDraftObservations(observations, projected.retractedObservationIds).map(item => item.field))],
+    starting: character.origin.kind === "protagonist" ? { profile: startingProfileView(campaign.character_profile ?? null, campaign.character_profile_revision, campaign.character_snapshot).profile, revision: campaign.character_profile_revision } : null,
+    textProviderProfileId: source?.text_provider_profile_id ?? null, worldContent: source?.content ?? null, storyStyle: source?.story_style ?? "", latestScene: source?.latest_scene ?? "" };
+}
+
 async function verifyDraftFences(client: DatabaseClient, scope: CastScope, campaign: Campaign, state: State, boundary: CastBoundary,
-  person: CastCharacter, fences: CastDraftEvidenceFence[] | undefined, edits: Record<string, unknown>): Promise<void> {
+  person: CastCharacter, fences: CastDraftEvidenceFence[] | undefined, edits: Record<string, unknown>, starting: CharacterProfile | null = null): Promise<void> {
   if (!fences?.length) return;
   const fail = (): never => { throw new CampaignCastError("cast_draft_evidence_changed"); };
   const projected = await snapshotProjection(client, scope, campaign, state, boundary);
@@ -1046,13 +1066,10 @@ async function verifyDraftFences(client: DatabaseClient, scope: CastScope, campa
   const eligible = await collectDraftEvidence(client, scope, boundary, person, observations, projected.retractedObservationIds);
   if (new Set(fences.map(item => item.path)).size !== fences.length) fail();
   for (const fence of fences) {
-    const allowed = person.campaignProfile ? castAuthoredPathSchema.safeParse(fence.path).success : castFieldSchema.safeParse(fence.path).success;
-    if (!allowed || edits[fence.path] !== fence.value || isCastUpdatingPath(fence.path) || eligibleDraftObservations(observations, projected.retractedObservationIds).some(item => item.field === fence.path)
-      || !person.campaignProfile && fence.value.length > 2000) fail();
-    try { validateCastFiction(fence.value); } catch { fail(); }
-    const [section, key] = fence.path.split(".");
-    const authored = key && person.campaignProfile ? (person.campaignProfile as any)[section!]?.[key] : undefined;
-    if ((person.profile as Record<string, string>)[fence.path]?.trim() || typeof authored === "string" && authored.trim()) fail();
+    const checked = checkFleshOutProposal({ path: fence.path, value: fence.value, hasProfile: fleshOutProfile(person, starting) !== null, names: [person.name, ...person.aliases], pronouns: undefined, evidence: fence.evidence,
+      eligiblePaths: fleshOutEligiblePaths(person, starting, eligibleDraftObservations(observations, projected.retractedObservationIds).map(item => item.field)) });
+    const edited = edits[fence.path];
+    if (!checked.ok || (Array.isArray(edited) ? joinCastFeatures(edited) : edited) !== fence.value) fail();
     for (const evidence of fence.evidence) {
       const current = eligible.find(item => item.evidenceId === evidence.evidenceId);
       if (!current || stableStringify(current) !== stableStringify(evidence) || !supportsCastDraftFact({ paragraph: current.quote, quote: current.quote, names: [person.name, ...person.aliases], field: fence.path, value: fence.value })) fail();
@@ -1535,15 +1552,9 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
         if (!options.editingEnabled) throw new CampaignCastError("cast_editing_disabled");
         if (state.revision !== request.expectedCastRevision || state.timeline_revision !== request.expectedBoundary.timelineRevision || campaign.active_turn_number !== request.expectedBoundary.turnNumber) throw new CampaignCastError("cast_revision_conflict");
         if ((await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2 AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`, [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_generation_active");
-        const projected = await snapshotProjection(client, scope, campaign, state, request.expectedBoundary);
-        const character = projected.snapshot.characters.find(item => item.id === id);
-        if (!character) throw new CampaignCastError("cast_not_found");
-        if (character.origin.kind === "protagonist") throw new CampaignCastError("cast_protagonist_read_only");
-        if (character.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
-        const observations = projected.details.find(item => item.characterId === id)?.observations ?? [];
-        const evidence = await collectDraftEvidence(client, scope, request.expectedBoundary, character, observations, projected.retractedObservationIds);
-        const source = (await client.query("SELECT c.text_provider_profile_id,w.content FROM campaigns c JOIN world_versions w ON w.id=c.world_version_id AND w.owner_user_id=c.owner_user_id WHERE c.id=$1 AND c.owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
-        return { character, boundary: request.expectedBoundary, evidence, observedPaths: [...new Set(eligibleDraftObservations(observations, projected.retractedObservationIds).map(item => item.field))], textProviderProfileId: source?.text_provider_profile_id ?? null, worldContent: source?.content ?? null };
+        const context = await fleshOutContext(client, scope, campaign, state, id);
+        if (request.expectedCharacterRevision !== undefined && context.character.revision !== request.expectedCharacterRevision) throw new CampaignCastError("cast_revision_conflict");
+        return context;
       });
     },
     editAuthoredProfile, fromWorldPreview, fromWorld,
@@ -1765,6 +1776,8 @@ export function createPostgresCampaignCastRepository(pool: DatabasePool, options
           // The same value is a change only when a later story fact has replaced the edit.
           return edit?.value === change.value && !stateEditReplacement(edit, details!.observations, projected.retractedObservationIds) ? [] : [command.data];
         });
+        await verifyDraftFences(client, scope, campaign, state, boundary, person, request.draftEvidenceFences,
+          Object.fromEntries((request.draftEvidenceFences ?? []).map((fence) => [fence.path, profileValue(next.profile, fence.path)])), shown.profile);
         const unchanged = stableStringify({ name: shown.name, profile: shown.profile }) === stableStringify(next);
         const profileWrite = unchanged ? null : await writeStartingCharacterProfile(client, scope, next, request.editSource, request.organizerProtocolVersion, hash);
         const written = await readCampaign(client, scope), current = (await readState(client, scope))!;
