@@ -33,6 +33,7 @@ const pointOfViewCandidateSchema = z.object({
   characterId: z.uuid().nullable(),
   name: pointOfViewNameSchema,
   startingCharacter: z.boolean(),
+  photoAssetId: z.uuid().nullable().optional(),
   status: z.string().nullable(),
   /** The name is all the story would get: no guidance, no recorded profile value and no appearance. */
   thin: z.boolean(),

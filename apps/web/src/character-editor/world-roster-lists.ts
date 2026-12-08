@@ -1,8 +1,10 @@
 import type { PlayableCharacter } from "@infinite-quest/contracts";
+import { characterAvatar } from "./character-avatar.js";
 import {
   addPreset,
   filterWorldCharacters,
   groupWorldRoster,
+  initialsOf,
   isThinWorldCharacter,
   profileHasGuidance,
   worldCharacterSummary,
@@ -60,6 +62,7 @@ function renderRow(document: Document, list: WorldRosterList, item: WorldRosterI
   const { detail, description } = cardText(character);
   const detailNode = document.createElement("span"); detailNode.textContent = detail;
   const descriptionNode = document.createElement("span"); descriptionNode.textContent = description;
+  if (character.photoAssetId) { card.classList.add("has-photo"); card.append(characterAvatar(document, "character-roster-photo", { initials: initialsOf(label), photoAssetId: character.photoAssetId }).element); }
   card.append(name);
   if (item.both) { const badge = document.createElement("span"); badge.className = "world-roster-badge"; badge.textContent = "Both"; card.append(badge); }
   if (list === "canStartAs" && isThinWorldCharacter(character)) {

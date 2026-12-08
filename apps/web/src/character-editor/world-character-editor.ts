@@ -54,6 +54,8 @@ export type WorldCharacterEditorOptions = {
   characterId: string;
   /** An existing character opens the detailed editor; a new one opens the quick form. */
   detailed: boolean;
+  /** The reference photo control, or the line that says why there is none yet. */
+  photo?: HTMLElement | null;
   state(): WorldCharacterEditorState;
   /** Capture the raw form into the session, without validation. */
   flush(): void;
@@ -196,8 +198,9 @@ export function mountWorldCharacterEditor(root: HTMLElement, session: WorldFormS
       if (section && label) move(label, sections.get(section)!);
     }
     const identity = sections.get("identity")!;
-    identity.append(placement.root, pointOfView.label, thin);
-    cleanup.push(() => { quickFields?.remove(); placement.root.remove(); pointOfView.label.remove(); thin.remove(); });
+    const photo = options.photo ?? null;
+    identity.append(placement.root, pointOfView.label, thin, ...(photo ? [photo] : []));
+    cleanup.push(() => { quickFields?.remove(); placement.root.remove(); pointOfView.label.remove(); thin.remove(); photo?.remove(); });
     move(byId("characterMechanics"), sections.get("mechanics")!);
     move(byId("characterImportedGuidance"), sections.get("notes")!);
     for (const id of ["characterGenerator", "characterGeneratorUnavailable", "characterStatus", "deleteCharacter", "characterWorldGuidanceHint"]) move(byId(id), identity);

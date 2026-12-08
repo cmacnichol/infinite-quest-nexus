@@ -98,6 +98,7 @@ export function createNoopSessionPort(): SessionPort {
   return noOpSessionPort;
 }
 export * from "./campaign-cast-api.js";
+export { createWorldCharacterPhotos, type CharacterPhotoPort } from "./character-photo-api.js";
 export {
   createIndexedDbDraftDatabase,
   createStoryActionDraftStore

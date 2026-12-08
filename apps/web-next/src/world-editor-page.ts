@@ -3,11 +3,15 @@ import {
   duplicateNameMessage,
   duplicateNameOf,
   groupWorldRoster,
+  initialsOf,
   isThinWorldCharacter,
   worldPublishIssues,
   type WorldRosterList
 } from "@infinite-quest/client-core";
 import type { PlayableCharacter } from "@infinite-quest/contracts";
+import { createWorldCharacterPhotos } from "@infinite-quest/client-web";
+import { characterAvatar } from "../../web/src/character-editor/character-avatar.js";
+import { createPhotoControl, type CharacterPhotoControl } from "../../web/src/character-editor/photo-control.js";
 import { mountAppShell } from "./app-shell-lifecycle";
 import type { AuthoringJobsApi } from "./authoring-jobs-api";
 import type { AuthoringApply } from "../../../packages/contracts/src/authoring.js";
@@ -58,6 +62,7 @@ import {
   beginDraftSave,
   completeDraftSave,
   createWorldEditorState,
+  setWorldCharacterPhoto,
   draftReadiness,
   editWorldDraft,
   failDraftSave,
@@ -426,6 +431,67 @@ export function mountWorldEditorPage(
   const pendingStructuredValidations = new Map<string, PendingStructuredValidation>();
   const pendingJsonInputs = new Map<string, PendingJsonInput>();
   let nextItemIdentity = 1;
+  // A control stays with its character while the editor is open, so a portrait in progress is not lost between renders.
+  const photoControls = new Map<string, CharacterPhotoControl>();
+  let savedCharacterIds: ReadonlySet<string> = new Set();
+
+  function rememberSavedCharacters(draft: EditableWorldDraft): void {
+    savedCharacterIds = new Set(draft.playableCharacters.flatMap((entry) => {
+      const id = (entry as { id?: unknown } | null)?.id;
+      return typeof id === "string" ? [id] : [];
+    }));
+  }
+
+  function disposePhotoControls(): void {
+    for (const control of photoControls.values()) control.dispose();
+    photoControls.clear();
+  }
+
+  function characterPhotoRegion(characterId: string): HTMLElement {
+    if (!savedCharacterIds.has(characterId)) {
+      const note = document.createElement("p");
+      note.className = "character-photo-unsaved";
+      note.textContent = "To add a reference photo, save the draft first.";
+      return note;
+    }
+    const existing = photoControls.get(characterId);
+    if (existing) return existing.element;
+    const control = createPhotoControl(document, {
+      port: createWorldCharacterPhotos({
+        worldId,
+        characterId,
+        revision: () => state?.revision ?? 0,
+        changed: ({ photoAssetId, draftRevision }) => {
+          if (disposed || !state) return;
+          state = setWorldCharacterPhoto(state, characterId, photoAssetId, draftRevision);
+          showChangedPhoto(characterId);
+        }
+      }),
+      name: () => textValue((state?.draft.playableCharacters as Array<{ id?: unknown; name?: unknown }> | undefined)
+        ?.find((entry) => entry?.id === characterId)?.name),
+      editable: () => !isReadOnly() && state?.status !== "saving"
+    });
+    photoControls.set(characterId, control);
+    return control.element;
+  }
+
+  /** Follows a photo in the list and in the JSON of the shown character. The rest of the form keeps its state. */
+  function showChangedPhoto(characterId: string): void {
+    renderStatus();
+    if (!state || activeSection !== "characters") return;
+    const items = state.draft.playableCharacters;
+    const selected = selectedIndexes.get("playableCharacters") ?? 0;
+    const count = sectionContent.querySelector<HTMLElement>("[data-result-count]");
+    const list = sectionContent.querySelector<HTMLElement>("[data-collection-list]");
+    if (count && list) {
+      renderCollectionResults(count, list, COLLECTIONS.playableCharacters, items, selected, searches.get("playableCharacters") ?? "");
+    }
+    const shown = items[selected] as { id?: unknown } | undefined;
+    const advanced = sectionContent.querySelector<HTMLTextAreaElement>("[data-advanced-json]");
+    if (shown?.id === characterId && advanced && !pendingJsonInputs.has(advanced.dataset.jsonEditorKey ?? "")) {
+      advanced.value = serializeAdvancedJson(shown);
+    }
+  }
 
   function createItemIdentity(): string {
     const identity = `editor-item-${nextItemIdentity}`;
@@ -631,6 +697,7 @@ export function mountWorldEditorPage(
         control.setAttribute("aria-readonly", String(readOnly));
       }
     }
+    for (const control of photoControls.values()) control.update();
   }
 
   function renderOverviewFields(): void {
@@ -751,6 +818,10 @@ export function mountWorldEditorPage(
     const heading = document.createElement("h3");
     heading.textContent = collectionItemSummary(spec.kind, record, index);
     detail.append(heading);
+    if (spec.collection === "playableCharacters" && !isReadOnly()) {
+      const characterId = textValue((record as { id?: unknown }).id);
+      if (characterId) detail.append(characterPhotoRegion(characterId));
+    }
 
     if (spec.kind !== "asset") {
       const structured = structuredFieldsFor(spec.kind, record);
@@ -1002,6 +1073,8 @@ export function mountWorldEditorPage(
         const select = button("select-item", textValue(item.entry.name).trim() || `Character ${item.index + 1}`);
         select.dataset.itemIndex = String(item.index);
         select.setAttribute("aria-current", String(item.index === selected));
+        const name = textValue(item.entry.name);
+        if (item.entry.photoAssetId) select.prepend(characterAvatar(document, "world-roster-photo", { initials: initialsOf(name), photoAssetId: item.entry.photoAssetId }).element);
         if (item.both) {
           const badge = document.createElement("span");
           badge.className = "world-roster-badge";
@@ -1157,7 +1230,9 @@ export function mountWorldEditorPage(
     coverAssetId = "";
     coverChanged = false;
     coverRetryOnly = false;
+    disposePhotoControls();
     state = createWorldEditorState(world);
+    rememberSavedCharacters(state.draft);
     renderWorldContext(world);
     pendingStructuredValidations.clear();
     pendingJsonInputs.clear();
@@ -1462,6 +1537,11 @@ export function mountWorldEditorPage(
       return;
     }
     if (state.status === "saved" && requestedCover === undefined) return;
+    // A photo on its way changes the revision and the character that this save sends.
+    for (const control of photoControls.values()) {
+      await control.settled();
+      if (disposed || saveController !== controller) return;
+    }
     const expectedRevision = state.revision;
     if (expectedRevision === null) return;
     state = beginDraftSave(state);
@@ -1471,6 +1551,7 @@ export function mountWorldEditorPage(
       const result = await saveWorldDraft(worldId, expectedRevision, state.draft, controller.signal);
       if (disposed || saveController !== controller || controller.signal.aborted) return;
       state = completeDraftSave(state, { revision: result.revision, content: result.content });
+      rememberSavedCharacters(state.draft);
       resetItemIdentities(state.draft);
       conflictHost.replaceChildren();
       renderOverviewFields();
@@ -2023,6 +2104,7 @@ export function mountWorldEditorPage(
       loadController?.abort(new DOMException("World Editor closed", "AbortError"));
       saveController?.abort(new DOMException("World Editor closed", "AbortError"));
       setDirtyGuard(false);
+      disposePhotoControls();
       root.removeEventListener("input", onInput);
       root.removeEventListener("change", onChange);
       root.removeEventListener("click", onClick);

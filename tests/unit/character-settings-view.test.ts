@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CharacterMatchingSetting, CharacterTrackingSetting } from "../../packages/contracts/src/index.js";
 import { mountCharacterSettings } from "../../apps/web/src/character-editor/character-settings-view.js";
 
-type Current = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null; autoFleshOutNewCharacters?: boolean };
+type Current = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null; autoFleshOutNewCharacters?: boolean; autoPhotoNewCharacters?: boolean };
 const deferred = <T = void>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; };
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const statusOf = ({ characterTracking, characterMatching }: Current, extra: { tracking?: object; matching?: object; editing?: boolean } = {}) => ({
@@ -44,6 +44,17 @@ describe("Character tracking and matching settings", () => {
     box().checked = true; box().dispatchEvent(new (view.document.defaultView as never as { Event: typeof Event }).Event("change")); await settle(); await settle();
     expect(view.save).toHaveBeenCalledWith({ autoFleshOutNewCharacters: true }); expect(box().checked).toBe(true);
     expect(view.host.querySelector('[data-result="auto-flesh-out"]')!.textContent).toBe("Auto flesh out for new characters saved. It applies to characters added from now on.");
+  });
+
+  it("shows and saves Auto photo for new characters, and hides it on a server without it", async () => {
+    let supported = true;
+    const view = await mounted({ status: async () => ({ ...statusOf(view?.stored ?? { characterTracking: null, characterMatching: null }), newCharacters: { autoFleshOut: false, ...(supported ? { autoPhoto: view?.stored.autoPhotoNewCharacters ?? false } : {}) } }), refresh: false });
+    await view.view.refresh(); const box = view.host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")[1]!;
+    expect(box.closest("label")!.textContent).toBe("Auto photo for new characters"); expect(box.closest("div")!.textContent).toContain("Makes one image provider call.");
+    box.checked = true; box.dispatchEvent(new (view.document.defaultView as never as { Event: typeof Event }).Event("change")); await settle(); await settle();
+    expect(view.save).toHaveBeenCalledWith({ autoPhotoNewCharacters: true });
+    expect(view.host.querySelector('[data-result="auto-photo"]')!.textContent).toBe("Auto photo for new characters saved. It applies to characters added from now on.");
+    supported = false; await view.view.refresh(); expect(box.closest("div")!.hidden).toBe(true);
   });
 
   it("shows the tracking select, the matching options and the rules", async () => {

@@ -1949,6 +1949,7 @@ footer p:first-child {
 
 .collection-toolbar button,
 .collection-detail button,
+.collection-detail .character-photo-upload,
 .pending-removals button,
 .advanced-json button,
 .collection-switches button {

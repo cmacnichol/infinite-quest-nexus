@@ -11,6 +11,7 @@ import {
   removeCollectionItem,
   replaceWorldDraft,
   restoreCollectionItem,
+  setWorldCharacterPhoto,
   updateCollectionItem,
   validateWorldDraft
 } from "../../apps/web-next/src/world-editor-state.js";
@@ -239,6 +240,19 @@ describe("World Editor draft state", () => {
       message: "A world premise is recommended."
     });
     expect(draftReadiness(state).sections[0]).toEqual({ section: "Overview", ready: true, issueCount: 1 });
+  });
+
+  it("follows a saved photo without changing the other edits or the status", () => {
+    const photo = "aaaaaaaa-1111-4111-8111-111111111111";
+    let state = createWorldEditorState({ ...worldAggregateFixture, draftContent: { ...worldAggregateFixture.draftContent!, playableCharacters: [{ id: "a", name: "Ada" }, { id: "b", name: "Bo" }] } });
+    state = setWorldCharacterPhoto(state, "a", photo, 9);
+    expect([state.status, state.revision]).toEqual(["saved", 9]);
+    expect(state.draft.playableCharacters).toEqual([{ id: "a", name: "Ada", photoAssetId: photo }, { id: "b", name: "Bo" }]);
+    state = setWorldCharacterPhoto(updateCollectionItem(state, "playableCharacters", 0, { id: "a", name: "Ada V", photoAssetId: photo }), "a", null, 10);
+    expect([state.status, state.revision, state.draft.playableCharacters[0]]).toEqual(["unsaved", 10, { id: "a", name: "Ada V" }]);
+    // A removed character that comes back has the photo that the server has.
+    state = setWorldCharacterPhoto(removeCollectionItem(state, "playableCharacters", 0), "a", photo, 11);
+    expect(restoreCollectionItem(state, state.pendingRemovals[0]!.id).draft.playableCharacters[0]).toEqual({ id: "a", name: "Ada V", photoAssetId: photo });
   });
 
   it("transitions through saving and completes with the server revision and content", () => {

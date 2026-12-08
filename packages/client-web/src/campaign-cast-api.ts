@@ -20,6 +20,7 @@ import { castRosterCharacterSchema, castSnapshotSchema, castDetailSchema, castLi
   type CastListQuery, type CreateCastCharacter, type EditCastCharacter } from "@infinite-quest/contracts";
 import { createNexusHttpClient, type NexusHttpClientOptions } from "./http-client.js";
 import { validatedRequest } from "./api-client.js";
+import { campaignCharacterPhotos } from "./character-photo-api.js";
 import { readerTurnResponseSchema, readerTurnNumberSchema } from "@infinite-quest/contracts";
 import { castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, castBackfillRetrySchema,
   type CastBackfillRequest, type CastBackfillRetry } from "@infinite-quest/contracts";
@@ -88,6 +89,7 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
       const path = `${pathFor(campaignId)}/scene-characters`, value = validatedRequest(createSceneCharacterSchema, input, "POST", path);
       return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castWriteResultSchema });
     },
+    photos: (campaignId: string, id: string) => campaignCharacterPhotos(http, campaignId, id),
     setAutomation(campaignId: string, id: string, input: CastAutomationRequest) {
       const path = `${characterPath(campaignId, id)}/automation`, value = validatedRequest(castAutomationRequestSchema, input, "PUT", path);
       return http.request({ method: "PUT", path, body: { kind: "json", value }, responseSchema: castWriteResultSchema });

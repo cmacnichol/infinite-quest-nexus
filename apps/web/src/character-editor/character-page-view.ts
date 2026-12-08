@@ -1,3 +1,4 @@
+import { characterAvatar } from "./character-avatar.js";
 import { keepFocus } from "./keep-focus.js";
 import { castPointOfViewEligible, type CastCharacter } from "@infinite-quest/contracts";
 import { actionPolicy, isPointOfViewCharacter, type CHARACTER_ACTIONS, type CharacterAction } from "../../../../packages/client-core/src/characters/action-policy.js";
@@ -396,7 +397,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
   function renderHeader(fields: PageField[]): HTMLElement {
     const header = el("header"); header.className = "character-page-header";
     const built = page(), card = headerCard(subject, context, fields.filter(field => field.origin === "conflicted").length);
-    const initials = el("span", card.initials); initials.className = "character-page-initials"; initials.setAttribute("aria-hidden", "true");
+    const picture = characterAvatar(doc, "character-page-initials", card).element;
     const identity = el("div"); identity.className = "character-page-identity";
     const role = el("p", card.role); role.className = "character-page-role";
     identity.append(el("h1", card.name), role);
@@ -407,7 +408,7 @@ export function mountCharacterPage(root: HTMLElement, options: CharacterPageOpti
     identity.append(badges);
     const situation = situationLine(subject);
     if (situation) { const asOf = el("p", situation); asOf.className = "character-page-as-of"; identity.append(asOf); }
-    header.append(initials, identity);
+    header.append(picture, identity);
     const actions = el("div"); actions.className = "character-page-actions";
     const ctx = effectiveContext(), character = subject.detail?.character;
     const available = (action: CharacterAction) => options.actionAvailable?.(action) ?? true;

@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { mountPointOfViewSelector } from "../../apps/web/src/point-of-view-selector.js";
 import type { PointOfViewSelectorView } from "../../packages/client-core/src/index.js";
 
-const alden = { id: "a", name: "Alden Vey", initials: "AV", detail: "Current", current: true };
-const mara = { id: "m", name: "Mara", initials: "M", detail: "Last seen: Harbor (turn 4)", current: false };
+const alden = { id: "a", name: "Alden Vey", initials: "AV", detail: "Current", current: true, photoAssetId: null };
+const mara = { id: "m", name: "Mara", initials: "M", detail: "Last seen: Harbor (turn 4)", current: false, photoAssetId: null };
 const viewOf = (extra: Partial<PointOfViewSelectorView> = {}): PointOfViewSelectorView =>
   ({ visible: true, enabled: true, selected: alden, options: [alden, mara], notice: null, choicesVisible: true, placeholder: "What does Alden Vey do?", ...extra });
 

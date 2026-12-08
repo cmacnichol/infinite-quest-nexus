@@ -9,14 +9,20 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { campaignCreateSchema, characterProfileSchema, worldContentSchema, type WorldContent } from "../../packages/contracts/src/world-library.js";
 import { createPostgresCampaignCastRepository } from "../../packages/database/src/campaign-cast-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
-import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
+import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { supportsSecureGeneratedArchiveStaging } from "../../services/api/src/archive-io.js";
 import { registerCharacterPhotoRoutes } from "../../services/api/src/character-photo-routes.js";
 import { createCharacterPhotoApplication, createWorldCharacterPhotoApplication } from "../../services/runtime/src/character-photo-composition.js";
 import type { CharacterPhotoPublication } from "../../services/runtime/src/character-photo-publication.js";
 import { createPrivateCharacterPhotoPublicationComposition } from "../../services/runtime/src/character-photo-publication-composition.js";
 import { insertImageProvider, portraitPublication, runPortraitJob } from "../helpers/character-portrait-worker.js";
-import { createWorld, publishWorld, updateWorldDraft } from "../helpers/memory-aware-services.js";
+import { branchCampaign, createWorld, previewCampaignWorldTransfer, publishWorld, transferCampaignWorld, updateWorldDraft } from "../helpers/memory-aware-services.js";
+import { campaignTransferCommitRequestSchema, campaignTransferPreviewRequestSchema } from "../../packages/contracts/src/campaign-transfer.js";
+import type { SystemRecordEnvelope } from "../../packages/contracts/src/system-archives.js";
+import { loadCampaignArchiveExportSnapshot } from "../../packages/database/src/campaign-archive-export-repository.js";
+import { createPostgresPortableFamilyMutationRepository } from "../../packages/database/src/portable-import-family-repository.js";
+import { createPostgresSystemArchiveExportRepository } from "../../packages/database/src/system-archive-export-repository.js";
+import { campaignArchivePayloads } from "../../services/runtime/src/campaign-archive-export-composition.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
 import { createPostgresWorldRepositoryAdapters } from "../../packages/database/src/world-repository.js";
 
@@ -175,6 +181,49 @@ integration("World character photos", () => {
       expect(generation.job).toMatchObject({ status: "completed", assetId: photos[1].assetId });
       expect((await w.choose("ilya", photos[1].assetId)).statusCode).toBe(200);
       expect((await pool.query("SELECT cover_asset_id FROM worlds WHERE id=$1", [w.worldId])).rows[0].cover_asset_id).toBeNull();
+    });
+
+    it("carries photos from every writer into a branch, a transfer and both archives, also for another user", async () => {
+      const w = await world(uploads), hero = await asset(); await w.choose("hero", hero);
+      const version = await w.publish(), c = await campaign(version), base = `/api/v1/campaigns/${c.scope.campaignId}/cast`;
+      const add = async (name: string) => { const { revision, boundary } = await c.repository.current(c.scope);
+        return (await c.repository.create(c.scope, { expectedCastRevision: revision, expectedBoundary: boundary, idempotencyKey: randomUUID(), name, aliases: [], profile: { "appearance.eyes": "grey" } })).character.id; };
+      const uploaded = await add("Uploaded"), generated = await add("Generated"), library = await add("Library"), picture = await asset();
+      const form = new FormData(); form.append("expectedAssetId", "");
+      form.append("file", new Blob([await sharp({ create: { width: 32, height: 32, channels: 3, background: "#654321" } }).png().toBuffer() as never]), "photo.png");
+      const body = new Response(form);
+      expect((await w.app.inject({ method: "POST", url: `${base}/${uploaded}/photo/upload`, headers: { "content-type": body.headers.get("content-type")! }, payload: Buffer.from(await body.arrayBuffer()) })).statusCode).toBe(201);
+      expect((await w.app.inject({ method: "POST", url: `${base}/${generated}/photo/generate`, payload: { expectedAssetId: null, idempotencyKey: randomUUID() } })).statusCode).toBe(202);
+      await runPortraitJob(pool, portraits.coordinator);
+      expect((await w.app.inject({ method: "PUT", url: `${base}/${library}/photo`, payload: { assetId: picture, expectedAssetId: null } })).statusCode).toBe(200);
+      const photos = await c.photos();
+      expect(Object.fromEntries(Object.entries(photos).map(([name, photo]) => [name, photo?.source]))).toEqual({ Hero: "library", Uploaded: "uploaded", Generated: "generated", Library: "library" });
+      expect([photos.Hero!.assetId, photos.Library!.assetId]).toEqual([hero, picture]);
+      const named = async (campaignId: string, ownerId = ownerUserId) => Object.fromEntries((await c.repository.current({ ownerUserId: ownerId, campaignId })).characters.map(person => [person.name, person.photo]));
+
+      expect(await named((await branchCampaign(pool, c.scope.campaignId, { targetTurnNumber: (await c.repository.current(c.scope)).boundary.turnNumber, title: "Photo branch" })).id)).toEqual(photos);
+      const request = campaignTransferPreviewRequestSchema.parse({ targetWorldVersionId: await (await world()).publish() }), preview = await previewCampaignWorldTransfer(pool, c.scope.campaignId, request);
+      const transfer = await transferCampaignWorld(pool, c.scope.campaignId, campaignTransferCommitRequestSchema.parse({ ...request, idempotencyKey: randomUUID(), expectedActiveTurnNumber: preview.expectedActiveTurnNumber,
+        expectedStateRevision: preview.expectedStateRevision, sourceFingerprint: preview.sourceFingerprint }));
+      expect(await named(transfer.targetCampaignId)).toMatchObject({ Uploaded: photos.Uploaded, Generated: photos.Generated, Library: photos.Library });
+
+      const snapshot = await loadCampaignArchiveExportSnapshot(pool, ownerUserId, c.scope.campaignId), payload = JSON.parse(JSON.stringify(campaignArchivePayloads(snapshot)));
+      const ids = Object.values(photos).map(photo => photo!.assetId);
+      expect(payload.campaign.archiveRecords.castPhotos.photos.map((photo: { assetId: string }) => photo.assetId).sort()).toEqual([...ids].sort());
+      const other = randomUUID(); await pool.query("INSERT INTO users(id,display_name) VALUES($1,'Second user')", [other]);
+      const restoredIds = new Map(await Promise.all(ids.map(async id => [id, await asset("campaign", other)] as const)));
+      const published = ids.map(id => { const record = snapshot.assets.records.find(candidate => candidate.sourceAssetId === id)!;
+        return { sourceAssetIds: [id], records: [{ ...record, archivePath: undefined }], result: { assetId: restoredIds.get(id)!, contentHash: record.contentHash, byteLength: record.byteLength, mimeType: record.mimeType } }; });
+      const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
+      const restored = await withTransaction(pool, client => mutations.commitCampaignZip(client, { owner: { ownerUserId: other }, destination: { kind: "embedded" }, authorityFingerprint: randomUUID().replaceAll("-", "").repeat(2), publishedAssets: published,
+        payload: { archiveFormat: "manifest_v1", sourceName: "photos.zip", ...payload, embeddedWorldImportRequest: { sourceName: "photos.zip", worldExport: { format: "infinite-quest-world", formatVersion: 1, title: w.title, content: payload.world.content } } } } as never));
+      expect(await named(restored.campaignId!, other)).toEqual(Object.fromEntries(Object.entries(photos).map(([name, photo]) => [name, { assetId: restoredIds.get(photo!.assetId), source: photo!.source }])));
+
+      const exported = async (id: string) => { const found: SystemRecordEnvelope[] = [];
+        await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot({ ownerUserId: id }, async view => { for await (const record of view.streamDomain("campaigns")) found.push(record); });
+        return found.flatMap(({ sourceId, record }) => ((record as { castPhotos?: { photos: { assetId: string }[] } }).castPhotos?.photos ?? []).map(photo => ({ sourceId, assetId: photo.assetId }))); };
+      expect((await exported(ownerUserId)).filter(item => item.sourceId === c.scope.campaignId).map(item => item.assetId).sort()).toEqual([...ids].sort());
+      expect((await exported(other)).map(item => item.assetId).sort()).toEqual([...restoredIds.values()].sort());
     });
   });
 });

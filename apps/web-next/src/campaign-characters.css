@@ -1,5 +1,5 @@
 /* The shared Characters panel (apps/web/public/campaign-cast.css, character-page.css) read through web-next's tokens. */
-.cast-dialog {
+.cast-dialog, .character-photo, .character-photo-library, .world-roster-photo {
   --panel: var(--surface-entry);
   --panel-2: var(--surface-muted);
   --line: var(--rule);
@@ -12,13 +12,22 @@
   --danger: var(--status-error);
   --success: #2e7d4f;
   --shadow: 0 12px 32px rgba(16, 20, 24, .18);
+}
+
+.cast-dialog, .character-photo-library {
   background: var(--surface-page);
   color: var(--text-primary);
   /* campaign-cast.css hard-codes a #0009 halo; the token keeps it quiet in the light theme. */
   box-shadow: var(--shadow);
 }
 
-:root[data-theme="dark"] .cast-dialog {
+:root[data-theme="dark"] .cast-dialog, :root[data-theme="dark"] .character-photo, :root[data-theme="dark"] .character-photo-library {
   --shadow: 0 12px 32px rgba(0, 0, 0, .5);
   --success: #7fd19b;
 }
+
+/* A roster character's photo in the world editor. */
+.world-roster-photo { display: inline-grid; place-items: center; width: 2rem; height: 2rem; margin-right: .5rem; border-radius: .4rem; background: var(--panel-2); color: var(--text); font-size: .75rem; vertical-align: middle; }
+.collection-detail .character-photo { margin-block: .75rem; }
+.collection-detail .character-photo .character-photo-upload { padding: 9px 12px; border-color: var(--accent); border-radius: 0; background: transparent; color: var(--accent-hover); font-family: "Chakra Petch", sans-serif; font-size: .75rem; font-weight: 600; }
+.collection-detail .character-photo-upload > input { border: 0; }

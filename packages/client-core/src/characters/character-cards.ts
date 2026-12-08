@@ -6,7 +6,7 @@ import { campaignOrigin } from "./subject.js";
 import { recentFilterLabel } from "./workspace.js";
 
 export type CardBadge = { kind: "started" | "pointOfView" | "status" | "pinned" | "needsReview" | "conflict"; label: string };
-export type CharacterCard = { id: string; name: string; initials: string; role: string; badges: CardBadge[]; lastSeen: string };
+export type CharacterCard = { id: string; name: string; initials: string; photoAssetId: string | null; role: string; badges: CardBadge[]; lastSeen: string };
 export type CardAttention = { reviewCount?: number; conflictCount?: number; review?: boolean; conflict?: boolean };
 
 /** First letter of the first two words, upper-cased; "?" for an empty name. */
@@ -34,7 +34,7 @@ export function characterCard(character: CastCharacter, attention: CardAttention
   if (attention?.review || attention?.reviewCount) badges.push({ kind: "needsReview", label: withCount("Needs review", attention.reviewCount) });
   if (attention?.conflict || attention?.conflictCount) badges.push({ kind: "conflict", label: withCount("Conflict", attention.conflictCount) });
   const role = character.profile["story.role"];
-  return { id: character.id, name: character.name, initials: initialsOf(character.name),
+  return { id: character.id, name: character.name, initials: initialsOf(character.name), photoAssetId: character.photo?.assetId ?? null,
     role: typeof role === "string" && role.trim() ? role : "No role", badges, lastSeen: castRosterRow(character).lastSeen };
 }
 

@@ -2,7 +2,6 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { CampaignCastError } from "../../../packages/application/src/campaign-cast/index.js";
 import { CAST_PHOTO_MAXIMUM_BYTES } from "../../../packages/contracts/src/campaign-cast-photos.js";
-import type { CharacterPhotoApplication, WorldCharacterPhotoApplication } from "../../runtime/src/character-photo-composition.js";
 import { sendCastError } from "./campaign-cast-routes.js";
 
 /** A roster id is any short text, not always a UUID. */
@@ -61,7 +60,7 @@ function registerPhotoRoutes<Scope>(app: FastifyInstance, base: string, applicat
 
 /** Reference photos of campaign characters, and of characters in a world draft. A campaign's link is not part of the cast journal, so its routes need no cast revision. */
 export async function registerCharacterPhotoRoutes(app: FastifyInstance, options: {
-  application: CharacterPhotoApplication; worldApplication?: WorldCharacterPhotoApplication; resolveOwner(): Promise<{ ownerUserId: string }>;
+  application: PhotoRoutes<{ ownerUserId: string; campaignId: string }>; worldApplication?: PhotoRoutes<{ ownerUserId: string; worldId: string }>; resolveOwner(): Promise<{ ownerUserId: string }>;
 }) {
   registerPhotoRoutes(app, "/api/v1/campaigns/:campaignId/cast/:characterId", options.application, async (request) => {
     const { campaignId, characterId: id } = campaignParams.parse(request.params);

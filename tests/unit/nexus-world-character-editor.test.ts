@@ -286,7 +286,7 @@ describe("Nexus world character editor", () => {
         mounted.push(tracked);
         return tracked;
       },
-      modalFormSnapshot: () => ({}), captureWorldCharacterForm: () => {}, updateCharacterUseControls: () => {}, saveCharacterFromModal: async () => true,
+      worldCharacterPhotoRegion: () => null, modalFormSnapshot: () => ({}), captureWorldCharacterForm: () => {}, updateCharacterUseControls: () => {}, saveCharacterFromModal: async () => true,
       dismissEditDialog: async () => "dismissed", configuredDefaultTextProvider: () => ({}), playableCharacterSchema, characterFromForm: () => mira(),
       characterApi: {}, sectionRefineRequest: () => ({}), worldContentFromForm: () => ({}), updateWorldCharacterDuplicateWarning: () => {},
       setCharacterStatus: () => {}, setCharacterModalControls: () => {}, setCharacterProfileOrganizationProgress: () => {},
@@ -294,7 +294,7 @@ describe("Nexus world character editor", () => {
     };
     const start = script.indexOf('elements.worldCharacterEditor.addEventListener("close", () => {');
     const closeListener = script.slice(start, script.indexOf("\n});\n", start) + 4);
-    const state = "let worldCharacterEditor = null, worldCharacterSession = null, suggestionApply = null, editingCharacterId = '', characterProfileOrganizationResult = null, worldCharacterMechanicsRecovery = false, worldCharacterInvalidControl = null, characterModalWorkingCharacter = null, characterEditorDraft = null, characterModalBusy = false, characterDialogClosedAt = 0;";
+    const state = "let worldCharacterPhoto = null, worldCharacterEditor = null, worldCharacterSession = null, suggestionApply = null, editingCharacterId = '', characterProfileOrganizationResult = null, worldCharacterMechanicsRecovery = false, worldCharacterInvalidControl = null, characterModalWorkingCharacter = null, characterEditorDraft = null, characterModalBusy = false, characterDialogClosedAt = 0;";
     const nexus = Function(...Object.keys(bindings), `${state}\n${nexusFunction("openWorldCharacterEditor")}\n${closeListener}\nreturn { open: openWorldCharacterEditor, editor: () => worldCharacterEditor };`)(...Object.values(bindings));
 
     nexus.open(null, { preset: { campaignUse: "supporting", startingCastDefault: false }, concept: true });

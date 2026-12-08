@@ -851,6 +851,9 @@ details.world-roster-list > .world-roster-list-heading { justify-content: flex-e
 .world-roster-add-menu { position: absolute; right: 0; z-index: 5; display: grid; gap: 4px; min-width: 12rem; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2, #1b1f2e); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
 .world-roster-add-menu[hidden] { display: none; }
 .world-roster-add-menu .button { justify-content: flex-start; min-height: 44px; text-align: left; }
+#worldCharacterEditor .character-photo { margin-block: 1rem; }
+.character-roster-card.has-photo { position: relative; min-height: 64px; padding-left: 66px; }
+.character-roster-card .character-roster-photo { position: absolute; top: 10px; left: 10px; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 8px; background: var(--panel-2); }
 .character-roster-card .world-roster-badge, .character-roster-card .world-roster-flag { justify-self: start; padding: 1px 8px; border-radius: 999px; font-size: .7rem; font-weight: 700; }
 .character-roster-card .world-roster-badge { border: 1px solid color-mix(in srgb, var(--purple) 50%, transparent); color: var(--text); }
 .character-roster-card .world-roster-flag { border: 1px dashed var(--line); }

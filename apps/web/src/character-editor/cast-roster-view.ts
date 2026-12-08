@@ -1,3 +1,4 @@
+import { characterAvatar } from "./character-avatar.js";
 import { castRosterRow, characterCard, trackingSummary, type CastAttention, type CharacterPolicyContext } from "@infinite-quest/client-core";
 import type { CastCharacter, CastDiscoveryStatus, CharacterFilter } from "@infinite-quest/contracts";
 
@@ -77,11 +78,11 @@ export function renderCastRoster(host: HTMLElement, options: CastRosterViewOptio
   function renderCard(person: CastCharacter): HTMLElement {
     const card = characterCard(person, options.attention[person.id], options.cards!.context);
     const item = doc.createElement("article"); item.className = "cast-roster-row cast-roster-card"; item.dataset.characterId = card.id;
-    const initials = doc.createElement("span"); initials.className = "cast-card-initials"; initials.setAttribute("aria-hidden", "true"); initials.textContent = card.initials;
+    const picture = characterAvatar(doc, "cast-card-initials", card);
     const role = doc.createElement("p"); role.className = "cast-card-role"; role.textContent = card.role;
     const badges = badgeList(card.badges);
     const seen = doc.createElement("p"); seen.className = "cast-roster-last-seen"; seen.textContent = card.lastSeen;
-    item.append(initials, button(card.name, () => options.onOpen(card.id)), role, badges, seen);
+    item.append(picture.element, button(card.name, () => options.onOpen(card.id)), role, badges, seen);
     return item;
   }
   /** Narrows the loaded cards at once; the debounced query then asks the server. */
