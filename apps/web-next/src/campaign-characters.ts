@@ -13,6 +13,7 @@ export type CampaignCharactersOptions = {
   navigateToTurn(turn: number): Promise<void>;
   /** The list or a character page is shown, by any route. */
   onShown?(): void;
+  onClosed?(): void;
 };
 
 /** As story's `campaignTurnControlStyle()`: an unknown or missing style is Flexible action. */
@@ -40,7 +41,8 @@ export function createCampaignCharacters(options: CampaignCharactersOptions) {
     saveProfile: (campaign, update) => api.campaigns.updateCharacterProfile(campaign, update),
     organizeCharacter: (campaign, request) => api.campaigns.organizeCharacter(campaign, request),
     navigateToTurn: options.navigateToTurn,
-    onShown: () => options.onShown?.()
+    onShown: () => options.onShown?.(),
+    onClosed: () => options.onClosed?.()
   });
   return {
     /** `"starting"` opens the Starting Character's page; a character id opens that character; nothing opens the cast list. */

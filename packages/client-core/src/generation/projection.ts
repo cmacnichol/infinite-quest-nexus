@@ -385,7 +385,8 @@ export function turnFromGenerationResult(result: GenerationResult): TurnSummary 
     imageUrl: null,
     acceptedAt: result.acceptedAt,
     chronicleRetrieval: copyValue(result.chronicleRetrieval),
-    reportedCost: copyValue(result.reportedCost)
+    reportedCost: copyValue(result.reportedCost),
+    ...(result.pointOfViewCharacterId === undefined ? {} : { pointOfViewCharacterId: result.pointOfViewCharacterId })
   };
 }
 

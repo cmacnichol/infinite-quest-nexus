@@ -52,7 +52,8 @@ export function mountPointOfViewSelector(host: HTMLElement, options: {
           return item;
         }));
       }
-      for (const item of select.querySelectorAll("option")) item.selected = item.value === view.selected.id;
+      const chosen = [...select.querySelectorAll("option")].find((item) => item.value === view.selected.id);
+      if (chosen && !chosen.selected) chosen.selected = true;
       select.disabled = !view.enabled;
       setText(initials, view.selected.initials);
       setText(detail, view.selected.detail);

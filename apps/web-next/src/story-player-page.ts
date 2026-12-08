@@ -1,4 +1,4 @@
-import { browserDeviceStorage, type CampaignCastApi } from "@infinite-quest/client-web";
+import { browserDeviceStorage, createCampaignCastApi, type CampaignCastApi } from "@infinite-quest/client-web";
 import { createCampaignCharacters } from "./campaign-characters";
 import {
   buildCurrentStateUpdate,
@@ -23,6 +23,7 @@ import type {
 import { mountAppShell } from "./app-shell-lifecycle";
 import { createStoryPlayerComposition, type StoryPlayerComposition } from "./story-player-composition";
 import { createStoryGenerationController } from "./story-player-generation";
+import { createStoryPointOfView } from "./story-point-of-view";
 import { createStoryUiModel, type StoryUiPhase } from "./story-player-model";
 import { createStoryHistoryController } from "./story-player-history";
 import { renderStoryDialogs, renderStoryPlayerView, type StoryPlayerViewState } from "./story-player-view";
@@ -210,6 +211,29 @@ export function mountStoryPlayerPage(
     // Illustration refresh is deliberately independent: failures never alter accepted narration.
     illustrationRequestKey = null;
   };
+  const castApi = options.cast ?? createCampaignCastApi();
+  const pointOfView = createStoryPointOfView(root.ownerDocument, {
+    load: (campaignId) => castApi.pointOfView(campaignId),
+    scope: () => {
+      const campaign = projection.campaign;
+      const latest = projection.turns.find((turn) => turn.turnNumber === campaign?.activeTurnNumber);
+      return campaign === null ? null : {
+        campaignId: campaign.id,
+        storyteller: composerCampaign()?.turnControlStyle === "flexible_scene",
+        hasAcceptedTurn: campaign.activeTurnNumber > 0,
+        locked: projection.generation !== null || (latest !== undefined && latest.id === replacementTurnId),
+        latestTurnCharacterId: latest?.pointOfViewCharacterId ?? null
+      };
+    },
+    onChange() {
+      if (disposed) return;
+      const { choiceSelection, choiceBaseText } = ui.get();
+      // A choice selected for the turn's own character is not sent for another. What the player typed stays.
+      if (choiceSelection.length && pointOfView.control()?.view.choicesVisible === false) ui.setChoiceDraft({ baseText: choiceBaseText, selectedIndexes: [] }, choiceBaseText);
+      else render();
+    },
+    onOpenCharacter: (characterId, opener) => openCharacters(characterId, opener)
+  });
   const generation = createStoryGenerationController({
     workflow: composition.workflow,
     campaignStore: composition.campaignStore,
@@ -222,6 +246,7 @@ export function mountStoryPlayerPage(
       retainedAppendDraft = null;
       composition.failedTurnPrompts?.clear(result.campaignId);
       refreshCompletionResources(result.campaignId, result.turnNumber);
+      void pointOfView.accepted();
     },
     onSubmitted(run, submission) {
       const campaign = projection.campaign;
@@ -230,7 +255,9 @@ export function mountStoryPlayerPage(
       }
     },
     onError() {
-      if (!disposed) ui.setMessage("Story generation could not be completed. Your accepted turns are unchanged.");
+      if (disposed) return;
+      ui.setMessage("Story generation could not be completed. Your accepted turns are unchanged.");
+      void pointOfView.refresh();
     }
   });
   const tools = createStoryToolsController({
@@ -546,6 +573,14 @@ export function mountStoryPlayerPage(
       retainAppendDraft(sync.campaign.id, generation.expectedTurnNumber, stored.jobId, stored.request.action, stored.request.resolvedInputMode);
     }
   };
+  const submittedPointOfView = (sync: import("@infinite-quest/contracts").CampaignSyncStatus): string | undefined => {
+    if (sync.pendingGeneration?.operationKind !== "append") return undefined;
+    try {
+      return composition.pendingSubmissions.load(sync.campaign.id)?.request.pointOfViewCharacterId;
+    } catch {
+      return undefined;
+    }
+  };
   const isUnrecoverableAppendFailure = (): boolean => {
     const generation = projection.generation;
     if (generation?.operation.operationKind !== "append" || generation.result.state !== "failed") return false;
@@ -555,8 +590,9 @@ export function mountStoryPlayerPage(
   const submitPreparedTurn = async (submission: PreparedStoryTurnSubmission) => {
     submittedDraft = submission.action;
     const pinnedReplacementTurnId = replacementTurnId;
+    const pointOfViewCharacterId = pointOfView.submissionId();
     const accepted = pinnedReplacementTurnId === null
-      ? await generation.submitAppend(submission)
+      ? await generation.submitAppend({ ...submission, ...(pointOfViewCharacterId ? { pointOfViewCharacterId } : {}) })
       : await tools.retryLatest(pinnedReplacementTurnId, submission);
     if (!accepted) {
       if (!disposed) ui.setMessage("Story generation could not be started. Your accepted turns are unchanged.");
@@ -629,6 +665,7 @@ export function mountStoryPlayerPage(
     const campaign = projection.campaign;
     const latest = campaign === null ? null : projection.turns.find((turn) => turn.turnNumber === campaign.activeTurnNumber) ?? null;
     if (!latest) return;
+    pointOfView.followLatestTurn();
     replacementTurnId = latest.id;
     composerDraftEditRevision += 1;
     ui.restoreComposerDraft(latest.action);
@@ -717,7 +754,8 @@ export function mountStoryPlayerPage(
       activityRecords: tools.activity(),
       illustrations: illustrations.get(),
       reviewDecisionInFlight,
-      reviewDecisionError
+      reviewDecisionError,
+      pointOfView: pointOfView.control()
     };
     const activeCampaign = projection.campaign;
     const canWriteCampaign = canWriteCurrentCampaign();
@@ -963,6 +1001,7 @@ export function mountStoryPlayerPage(
           storyMemorySettings = saved;
           storyMemoryDraft = saved.level;
           storyMemoryError = null;
+          void pointOfView.refresh();
           ui.setActiveDialog(null);
           ui.setMessage("Campaign memory saved for newly queued turns. Existing jobs keep their saved memory policy.");
         }).catch(() => {
@@ -1144,7 +1183,9 @@ export function mountStoryPlayerPage(
     for (const control of root.querySelectorAll<HTMLButtonElement>("[data-action='discard-generation']")) {
       control.addEventListener("click", () => {
         void generation.discard().then((discarded) => {
-          if (discarded) restoreRetainedAppendDraft();
+          if (!discarded) return;
+          restoreRetainedAppendDraft();
+          void pointOfView.refresh();
         });
       });
     }
@@ -1292,6 +1333,7 @@ export function mountStoryPlayerPage(
       captureHydratedAppendDraft(sync);
       if (sync.generationRecovery?.status === "failed") restoreRetainedAppendDraft();
       syncComposer();
+      void pointOfView.open(submittedPointOfView(sync));
       if (route.turnNumber === null) ui.setViewTurnNumber(sync.campaign.activeTurnNumber);
       else if (!await history.loadTurn(route.turnNumber)) {
         if (disposed || nextController.signal.aborted) return;
@@ -1346,16 +1388,17 @@ export function mountStoryPlayerPage(
   const charactersButton = root.querySelector<HTMLButtonElement>("[data-story-characters]");
   /** The shared Characters panel, created on first open so a page that never opens it adds no dialog, listener or poll. */
   let characters: ReturnType<typeof createCampaignCharacters> | null = null;
-  const openCharacters = (target: "starting" | null, opener: HTMLElement | null): void => {
+  const openCharacters = (target: "starting" | string | null, opener: HTMLElement | null): void => {
     if (disposed || !projection.campaign) return;
     characters ??= createCampaignCharacters({
       api: composition.api,
-      ...(options.cast ? { cast: options.cast } : {}),
+      cast: castApi,
       campaignId: () => projection.campaign?.id ?? null,
       turnControlStyle: () => composerCampaign()?.turnControlStyle,
       generationActive: () => projection.generation !== null,
       navigateToTurn: async (turn) => { await history.loadTurn(turn); },
-      onShown: consumePendingCharacters
+      onShown: consumePendingCharacters,
+      onClosed: () => { void pointOfView.refresh(); }
     });
     void characters.open(target, opener);
   };

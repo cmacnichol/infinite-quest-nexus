@@ -252,12 +252,15 @@ export function pointOfViewJourneys(surface: Surface): void {
     await page.locator(ui.draft).fill("She climbs the stairs.");
     await page.locator(ui.submit).click();
     await expect.poll(() => api.writes.length).toBe(1);
-    // Nexus hides the whole input while a turn is being written, so this looks for the element and not for what is shown.
-    const submitted = page.locator("#pointOfViewSelect");
-    await expect(submitted).toBeDisabled();
+    // Both clients hide the input while a turn is being written. It comes back when the turn needs attention.
+    await expect(selector(page)).toBeHidden();
     await page.reload();
-    await expect(submitted).toHaveValue(people.sera);
-    await expect(submitted).toBeDisabled();
+    await expect.poll(() => api.listReads).toBe(2);
+    api.job = "unavailable";
+    await expect(page.locator(ui.discard)).toHaveText("Discard and choose again");
+    await page.locator(ui.discard).click();
+    await expect(selector(page)).toHaveValue(people.sera);
+    await expect(selector(page)).toBeEnabled();
     expect(api.writes).toHaveLength(1);
     expectClean(api);
   });
