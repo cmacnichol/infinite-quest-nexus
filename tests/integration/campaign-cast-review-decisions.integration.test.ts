@@ -309,7 +309,7 @@ describe('cast review decisions', () => {
     expect((await f.pages('all')).map(item => item.id)).toEqual(items.map(item => item.id));
 
     const workspace = await f.repo.workspaceRead!(f.scope);
-    expect(workspace.status.counts).toEqual({ ...counts, conflicts: 0 });
+    expect(workspace.status.counts).toEqual({ ...counts, conflicts: 0, fleshOut: 0 });
     expect(workspace.attentionCounts).toEqual({ [mara.id]: { review: 3, conflict: 0 }, [starting.id]: { review: 1, conflict: 0 } });
     const withoutCharacter = identities.filter(item => !item.proposal.existingCharacterId).length;
     expect(withoutCharacter).toBe(1);
@@ -378,7 +378,7 @@ describe('cast review decisions', () => {
     expect(ids).toEqual([...shown, aliased].sort());
     expect(list.counts).toEqual({ identities: 5, details: 0 });
     const workspace = await f.repo.workspaceRead!(f.scope, true);
-    expect(workspace.status.counts).toEqual({ identities: 5, details: 0, conflicts: 0 });
+    expect(workspace.status.counts).toEqual({ identities: 5, details: 0, conflicts: 0, fleshOut: 0 });
     expect(workspace.status.tracking?.unresolvedCount).toBe(5);
   });
 
