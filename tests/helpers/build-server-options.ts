@@ -535,8 +535,6 @@ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacter
     listWorldVersionPlayableCharacters: unexpected,
     migrateCampaignWorldVersion: unexpected,
     syncPlayerCampaignConfig: unexpected,
-    getCampaignCharacterProfile: unexpected,
-    updateCampaignCharacterProfile: unexpected,
     organizeCampaignCharacterProfile: unexpected,
     organizeWorldCharacterProfile: unexpected,
     previewCampaignWorldTransfer: unexpected,

@@ -90,7 +90,7 @@ for (const width of [1366, 390]) {
     await shoot(page, `characters-starting-organize-${width}`);
     await review.getByRole("button", { name: "Apply selected", exact: true }).click();
     await expect(dialog.locator(".cast-organize")).toContainText("Applied the selected proposals.");
-    const organized = api.writes.slice(before).filter(write => write.path.endsWith("/character-profile"));
+    const organized = api.writes.slice(before).filter(write => write.path.endsWith("/starting-profile"));
     expect(organized).toHaveLength(1);
     expect(organized[0]!.body).toMatchObject({ editSource: "ai_organized", profile: { story: { motivations: "Keep the letter safe" } } });
     await expect(story).toContainText("Keep the letter safe");

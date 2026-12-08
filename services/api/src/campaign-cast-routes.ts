@@ -10,11 +10,10 @@ export function sendCastError(error: unknown, request: FastifyRequest, reply: Fa
     error: "CastValidationError", message: "Check the character fields and request limits.", correlationId: request.id, details: { fields: error.issues.map(issue => ({ path: issue.path.join("."), code: issue.code })) } });
   if (!(error instanceof CampaignCastError)) throw error;
   const status = ["cast_not_found", "cast_world_character_unavailable", "cast_photo_not_found", "cast_photo_character_unsaved"].includes(error.code) ? 404 : ["cast_lifecycle_disabled", "cast_presets_disabled", "cast_editing_disabled", "cast_discovery_disabled", "cast_discovery_admission_required", "cast_discovery_unavailable", "cast_photo_storage_failed"].includes(error.code) ? 503
-    : ["cast_merge_invalid", "cast_invalid_request", "cast_protagonist_read_only", "cast_starting_character_fixed", "cast_not_starting_character", "cast_invalid_field_class", "cast_not_seeded", "cast_fixed_field_override", "cast_non_character_known_name", "cast_photo_file_required", "cast_photo_type", "cast_photo_unreadable", "cast_photo_dimensions", "cast_photo_prompt_refused"].includes(error.code) ? 422
+    : ["cast_merge_invalid", "cast_invalid_request", "cast_starting_character_fixed", "cast_not_starting_character", "cast_invalid_field_class", "cast_not_seeded", "cast_fixed_field_override", "cast_non_character_known_name", "cast_photo_file_required", "cast_photo_type", "cast_photo_unreadable", "cast_photo_dimensions", "cast_photo_prompt_refused"].includes(error.code) ? 422
     : error.code === "cast_photo_too_large" ? 413 : 409;
   return reply.code(status).send({ code: error.code, error: "CampaignCastError", message: error.code in castPhotoErrorMessages ? castPhotoErrorMessages[error.code as keyof typeof castPhotoErrorMessages] : error.message,
-    correlationId: request.id, details: { code: error.code, ...(error.fields.length ? { fields: error.fields } : {}) }, ...(error.code === "cast_protagonist_read_only"
-    ? { editorDestination: `/api/v1/campaigns/${(request.params as { campaignId: string }).campaignId}/character-profile` } : {}) });
+    correlationId: request.id, details: { code: error.code, ...(error.fields.length ? { fields: error.fields } : {}) } });
 }
 
 export async function registerCampaignCastRoutes(app: FastifyInstance, options: {
@@ -64,6 +63,8 @@ export async function registerCampaignCastRoutes(app: FastifyInstance, options: 
           return { ...detail, ...(fleshOut ? { fleshOut } : {}), capabilities };
         }
         if (method === "GET") return { ...await options.application.list(scope, request.query as never), capabilities };
+        // The Starting Character's profile can be saved with cast editing off; the repository refuses the rest of that request.
+        if (path.endsWith("/starting-profile")) return await options.application.editStartingProfile(scope, ids.characterId!, request.body as never);
         if (!options.enabled) throw new CampaignCastError("cast_editing_disabled");
         if (path === `${base}/non-character-rules`) return await options.application.addNonCharacterRule(scope, request.body as never);
         if (path === `${base}/non-character-rules/remove`) return await options.application.removeNonCharacterRule(scope, request.body as never);
@@ -81,7 +82,6 @@ export async function registerCampaignCastRoutes(app: FastifyInstance, options: 
         if (path === `${base}/scene-characters`) return reply.code(201).send(await options.application.createSceneCharacter(scope, request.body));
         if (path.endsWith("/flesh-out-preview")) return await options.application.fleshOutPreview(scope, ids.characterId!, request.body);
         if (path.endsWith("/draft-preview")) return await options.application.draftPreview(scope, ids.characterId!, request.body as never);
-        if (path.endsWith("/starting-profile")) return await options.application.editStartingProfile(scope, ids.characterId!, request.body as never);
         if (path.endsWith("/forget-alias")) return await options.application.forgetAlias(scope, ids.characterId!, request.body as never);
         if (ids.eventId) return await options.application.detachAttachment(scope, ids.characterId!, ids.eventId, request.body as never);
         if (ids.jobId) return await options.application.retryDiscovery(scope, ids.jobId, request.body as never);

@@ -1,6 +1,6 @@
 # Character Editor, automatic matching and point-of-view redesign
 
-Status: **Approved 2026-12-02** after design review (§11) and two grilling rounds (§8). Phases 0 to 8 and 10 are built. Phase 9 ends with release 9c. The [handoff](../../review/2026-12-06-character-editor-redesign-handoff.md) has the state of each pull request. Baseline: `main` at `2fb32003`.
+Status: **Approved 2026-12-02** after design review (§11) and two grilling rounds (§8). All phases are built. Release 9c, the last part of Phase 9, waits for 9b to run for one release. The [handoff](../../review/2026-12-06-character-editor-redesign-handoff.md) has the state of each pull request. Baseline: `main` at `2fb32003`.
 
 This brief starts a complete redesign of character editing, automatic character matching and point-of-view switching, with one aim: make them easier to use. It gathers every character change since the unified editor work (2026-11-08) and the R0 reader release (#221–#223), reverses several earlier decisions, and proposes a phased plan. Task-level implementation plans follow per phase once this brief is approved.
 

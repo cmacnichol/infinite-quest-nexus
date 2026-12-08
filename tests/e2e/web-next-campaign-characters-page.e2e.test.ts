@@ -127,7 +127,7 @@ for (const width of [1366, 390]) {
     await expect(dialog.locator(".cast-organize")).toContainText("Applied the selected proposals.");
     // The proposal is a POST to /character-profile/organize; Apply is the only write after it.
     const organized = api.writes.slice(before).filter(write => !write.path.endsWith("/character-profile/organize"));
-    expect(organized.map(write => `${write.method} ${write.path.split(`/campaigns/${campaignId}`)[1]}`)).toEqual(["PUT /character-profile"]);
+    expect(organized.map(write => `${write.method} ${write.path.split(`/campaigns/${campaignId}`)[1]}`)).toEqual([`PUT /cast/${ids.starting}/starting-profile`]);
     expect(organized[0]!.body).toMatchObject({ editSource: "ai_organized", profile: { story: { motivations: "Keep the letter safe" } } });
     await expect(story).toContainText("Keep the letter safe");
     await expectNoSecondEditor(page);
@@ -163,7 +163,7 @@ for (const width of [1366, 390]) {
     const saved = api.writes.at(-1)!;
     if (origin === "startingCast") expect(saved).toMatchObject({ method: "POST", path: `/api/v1/campaigns/${campaignId}/cast/${ids[origin]}/authored-profile`, body: { set: { "story.role": after } } });
     else expect(saved).toMatchObject({ method: "PATCH", path: `/api/v1/campaigns/${campaignId}/cast/${ids[origin]}`, body: { setOverrides: { "story.role": after } } });
-    expect(api.writes.filter(write => write.path.endsWith("/character-profile"))).toEqual([]);
+    expect(api.writes.filter(write => write.path.endsWith("/starting-profile"))).toEqual([]);
 
     const count = api.writes.length;
     await identity.getByRole("button", { name: "Undo", exact: true }).click();

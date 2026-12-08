@@ -116,7 +116,7 @@ Legend for **Disposition**: **Retained** (same concept, new implementation)
 - **Entry points:** Campaign list card; Dashboard campaign card.
 - **Primary actions:** Edit config (title, provider, response length, turn-control style), edit character profile, view/edit runtime state (scratchpad/trackers/mechanics — 4-tab equivalent of current `editStateDialog`), view cost summary, migrate/transfer world version (preview → commit), rewind/branch, export, archive/delete, "Play" (→ Story Player).
 - **Data displayed:** Config, character profile/snapshot, runtime state, cost-by-category, turn history summary, pending-job indicator if one is active.
-- **API dependencies:** `GET/PATCH /api/v1/campaigns/:id`, character-profile endpoints, `GET/PATCH .../state`, `GET .../cost-summary`, `GET .../sync-status`, migrate/transfer endpoints, `POST .../rewind`, `POST .../branch`, `GET .../export`, `DELETE /campaigns/:id`.
+- **API dependencies:** `GET/PATCH /api/v1/campaigns/:id`, cast endpoints, `POST .../character-profile/organize`, `GET/PATCH .../state`, `GET .../cost-summary`, `GET .../sync-status`, migrate/transfer endpoints, `POST .../rewind`, `POST .../branch`, `GET .../export`, `DELETE /campaigns/:id`.
 - **Major components:** Tabbed layout (Overview / State / Cost / History), world-version migration preview panel, transfer preview panel, rewind/branch confirmation (destructive-action pattern), pending-job banner (links into Story Player if a job is active).
 - **Required states:** Loading, viewing, editing, migration/transfer-blocked-while-generating (explicit message per `FEATURE_IMPLEMENTATION_MATRIX.md`), error, a job-in-progress banner state.
 - **Permission behavior:** None.

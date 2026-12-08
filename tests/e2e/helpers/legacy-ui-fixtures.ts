@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import { campaignCharacterProfileUpdateSchema, characterProfileSchema } from "../../../packages/contracts/src/world-library.js";
+import { startingCharacterCast } from "./starting-character-cast.js";
 import { quietLeafApiPayloads } from "../../fixtures/quiet-leaf-payloads.js";
 import type {
   LegacyUiFixture,
@@ -197,10 +197,7 @@ export async function installLegacyUiFixture(
   const requests: LegacyUiRequestRecord[] = [];
   const writes: LegacyUiRouteInstrumentation["writes"] = [];
   const pendingDelays: Array<() => void> = [];
-  let campaignProfile = {
-    campaignId: fixture.campaignId, revision: 3, name: "The Observer",
-    profile: characterProfileSchema.parse({ story: { role: "Guide" } })
-  };
+  const cast = startingCharacterCast({ name: "The Observer", profile: { story: { role: "Guide" } }, revision: 3, legacyCharacterText: "She wears a blue cloak.", selectedCharacterId: "fixture-observer" });
 
   const fulfill = async (route: Route, body: unknown, status = 200) => {
     const serialized = JSON.stringify(body);
@@ -253,6 +250,8 @@ export async function installLegacyUiFixture(
     }
 
     const failureStatus = options.failures?.[key] ?? options.failures?.[path];
+    const castPath = `/api/v1/campaigns/${fixture.campaignId}/cast`;
+    const castAnswer = !failureStatus && path.startsWith(castPath) ? cast.answer(method, path.slice(castPath.length), method === "GET" ? undefined : request.postDataJSON()) : null;
     let result: { status: number; responseBytes: number };
     if (failureStatus) {
       result = await fulfill(route, { error: "Fixture failure", message: "A configured synthetic route failure." }, failureStatus);
@@ -290,14 +289,8 @@ export async function installLegacyUiFixture(
       result = await fulfill(route, fixture.worldDetails.get(id) ?? {});
     } else if (path === `/api/v1/world-versions/${fixture.worldVersionId}/playable-characters`) {
       result = await fulfill(route, { characters: [{ id: "fixture-observer", name: "The Observer", rpgStatCount: 0, defaultTriggerCount: 0 }], startingCastCandidates: [], readiness: { ready: true, issues: [] } });
-    } else if (path === `/api/v1/campaigns/${fixture.campaignId}/character-profile` && method === "PUT") {
-      const { name, profile } = campaignCharacterProfileUpdateSchema.parse(request.postDataJSON());
-      campaignProfile = { ...campaignProfile, name, profile, revision: campaignProfile.revision + 1 };
-      result = await fulfill(route, campaignProfile);
-    } else if (path === `/api/v1/campaigns/${fixture.campaignId}/character-profile` && method === "GET") {
-      const { name, profile } = campaignProfile;
-      result = await fulfill(route, { ...campaignProfile, characterId: "fixture-observer", storedProfile: { name, profile },
-        inheritedFromSnapshot: false, legacyCharacterText: "She wears a blue cloak.", rpgStats: [], defaultTriggers: [] });
+    } else if (castAnswer) {
+      result = await fulfill(route, castAnswer.json, castAnswer.status);
     } else if (path === `/api/v1/campaigns/${fixture.campaignId}/sync-status`) {
       result = await fulfill(route, fixture.syncStatus);
     } else if (path === `/api/v1/campaigns/${fixture.campaignId}/turns`) {

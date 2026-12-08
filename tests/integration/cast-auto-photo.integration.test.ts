@@ -103,7 +103,7 @@ integration("Automatic photo", () => {
     expect((await f.jobs()).map(job => job.character_id)).toEqual([id]);
     const profile = characterProfileSchema.parse({ story: { role: "Scout" }, appearance: { eyes: "Amber" } });
     await withTransaction(pool, async client => {
-      const revision = (await client.query("SELECT character_profile_revision AS value FROM campaigns WHERE id=$1", [f.campaignId])).rows[0].value + 1;
+      const revision = (await client.query("SELECT character_profile_revision AS value FROM campaign_starting_profiles WHERE campaign_id=$1", [f.campaignId])).rows[0].value + 1;
       await appendStartingProfileWithClient(client, f.scope, { profileRevision: revision, campaignProfile: { name: "Iven", profile }, editSource: "manual" });
     });
     expect((await f.jobs()).slice(1)).toMatchObject([{ character_id: starting, prompt: expect.stringContaining("Amber") }]);

@@ -138,7 +138,7 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     overrides: Object.entries(overrides[id] ?? {}).map(([field, value]) => ({ field, value, evidence: { kind: "user", editId: crypto.randomUUID(), effectiveTurnNumber: 1 } })),
     autoMatches: matches.filter(match => match.characterId === id && !match.detached).map(match => ({ eventId: match.eventId, characterId: id, basis: "unique_name",
       sourceRanges: [{ turnId, narrationRevision: 0, sourceHash, paragraphId: `p${match.paragraph}`, start: 0, end: match.quote.length }], observationIds: [], turnNumber: 1, quote: match.quote, ...(match.confirmed ? { confirmed: true } : {}) })),
-    identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, ...(runOf(id) ? { fleshOut: runOf(id) } : {}), capabilities: { castEditing: true, castLifecycle: true } });
+    identityEvents: [], unresolvedCandidateIds: [], ...(runOf(id) ? { fleshOut: runOf(id) } : {}), capabilities: { castEditing: true, castLifecycle: true } });
   const bump = (id: string) => { castRevision++; characters[id].revision++; return { character: character(id), revision: castRevision, boundary }; };
   const settings: { characterMatching: CharacterMatchingSetting | null; nonCharacterRules: string[] } = { characterMatching, nonCharacterRules: [] };
   const campaign = { ...settings, id: campaignId, title: "Characters fixture", status: "active", activeTurnNumber: 1, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", worldId, worldTitle: "Fixture world",
@@ -216,8 +216,6 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     }
     return reply(route, nonCharacterRuleListSchema, { rules: campaign.nonCharacterRules });
   }
-  const profileView = () => ({ campaignId, name: starting.name, profile: starting.profile, revision: starting.revision, characterId: null, storedProfile: null, inheritedFromSnapshot: false,
-    legacyCharacterText: "Iven", rpgStats: [], defaultTriggers: [] });
   await page.route("**/api/v1/**", async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method();
     if (method !== "GET") writes.push({ method, path, body: request.headers()["content-type"]?.startsWith("multipart/") ? null : request.postDataJSON() });
@@ -305,10 +303,6 @@ export async function routeCharactersApi(page: Page, turnControlStyle: "flexible
     if (path.endsWith("/story-memory")) return send(route, { level: "standard", reviewMode: "observe", availableLevels: ["off", "standard", "enhanced", "max"] });
     if (path.endsWith("/character-profile/organize")) return send(route, { candidate: { ...starting.profile, story: { ...starting.profile.story, motivations: "Keep the letter safe" } },
       evidence: [{ path: "story.motivations", source: "Personality", quote: "Quiet" }], unassignedText: [], conflicts: [], warnings: [], protocolVersion: "fixture-1" });
-    if (path.endsWith("/character-profile")) {
-      if (method === "PUT") { const body = request.postDataJSON(); starting.name = body.name; starting.profile = body.profile; starting.revision++; bump(ids.starting); return send(route, { campaignId, name: starting.name, profile: starting.profile, revision: starting.revision }); }
-      return send(route, profileView());
-    }
     if (path.endsWith("/memory/metrics")) return send(route, { turns: 1, estimatedCompleteHistoryTokens: 10, memoryCount: 0, embeddedMemories: 0, semanticHealth: { indexedMemories: 0, jobStatus: "idle" } });
     if (path.endsWith("/cost-summary")) return send(route, { hasReportedCosts: false, totals: [] });
     if (path.endsWith("/memory/embedding-config")) return send(route, { enabled: false, retrievalImplementation: "disabled", retrievalShadowEnabled: false, model: null, documentPrefix: null, queryPrefix: null, batchSize: 1 });

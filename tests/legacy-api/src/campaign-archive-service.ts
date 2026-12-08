@@ -192,8 +192,9 @@ export async function captureCampaignArchiveSnapshot(pool: DatabasePool, campaig
     await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const ownerUserId = await initialOwnerId(client);
     const campaignResult = await client.query<SnapshotCampaign>(
-      `SELECT c.*, w.id AS world_id, w.title AS world_title, wv.version_number, wv.content, cs.*, cs.revision AS state_revision
+      `SELECT c.*, starting.character_profile, starting.character_profile_revision, w.id AS world_id, w.title AS world_title, wv.version_number, wv.content, cs.*, cs.revision AS state_revision
          FROM campaigns c
+         JOIN campaign_starting_profiles starting ON starting.campaign_id = c.id
          JOIN world_versions wv ON wv.id=c.world_version_id AND wv.owner_user_id=c.owner_user_id
          JOIN worlds w ON w.id=wv.world_id AND w.owner_user_id=c.owner_user_id
          JOIN campaign_state cs ON cs.campaign_id=c.id AND cs.owner_user_id=c.owner_user_id

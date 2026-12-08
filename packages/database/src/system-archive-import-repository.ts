@@ -29,6 +29,7 @@ import { validateWorldCharacterLinks, worldContentSchema } from "../../contracts
 import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { importCampaignCast } from "./campaign-cast-portability.js";
 import { adoptStartingProfile } from "./starting-profile-repository.js";
+import { campaignCharacterProfileSchema, type CampaignCharacterProfile } from "../../contracts/src/world-library.js";
 import { importCastPhotos } from "./campaign-cast-photo-repository.js";
 import { portableCastReferences, portableCastReceiptAssetIds, type PortableCampaignCast } from "../../contracts/src/campaign-cast.js";
 
@@ -826,10 +827,10 @@ async function insertLogicalRecord(
              id,owner_user_id,world_version_id,title,status,active_turn_number,
              legacy_settings,text_provider_profile_id,image_provider_profile_id,
              story_length_profile,turn_control_style,selected_character_id,character_snapshot,
-             character_profile,character_profile_revision,created_at,updated_at,first_appearance_eligible,selected_character_world_id,
+             created_at,updated_at,first_appearance_eligible,selected_character_world_id,
              character_tracking,auto_flesh_out_new_characters,auto_photo_new_characters,character_matching,non_character_rules
            ) VALUES (
-             $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::jsonb
+             $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,$17,$18,$19,$20,$21,$22::jsonb
            )`,
           [
             record.sourceId,
@@ -845,8 +846,6 @@ async function insertLogicalRecord(
             normalizeHistoricalTurnControlStyle(record.authority.turnControlStyle),
             record.selectedCharacterId,
             record.characterSnapshot === null ? null : json(record.characterSnapshot),
-            record.characterProfile === null ? null : json(record.characterProfile),
-            record.characterProfileRevision,
             record.createdAt,
             record.updatedAt,
             "firstAppearanceEligible" in record && record.firstAppearanceEligible === true,
@@ -865,8 +864,8 @@ async function insertLogicalRecord(
         `INSERT INTO campaigns (
            id,owner_user_id,world_version_id,title,status,active_turn_number,
            legacy_settings,turn_control_style,selected_character_id,character_snapshot,
-           character_profile,character_profile_revision,created_at,updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14)`,
+           created_at,updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11,$12)`,
         [
           record.sourceId,
           ownerUserId,
@@ -878,8 +877,6 @@ async function insertLogicalRecord(
           turnControlStyle(record.settings.turnControlStyle),
           record.selectedCharacterId,
           record.characterSnapshot === null ? null : json(record.characterSnapshot),
-          record.characterProfile === null ? null : json(record.characterProfile),
-          record.characterProfileRevision,
           record.createdAt,
           record.updatedAt
         ]
@@ -2440,7 +2437,7 @@ export function createPostgresSystemArchiveImportRepository(
       const pendingWorldForks: PendingWorldFork[] = [];
       const pendingCanonicalSupersessions: PendingCanonicalSupersession[] = [];
       const pendingCast: { campaignId: string; cast: PortableCampaignCast }[] = [];
-      const pendingStartingProfiles: string[] = [];
+      const pendingStartingProfiles: { campaignId: string; profile: CampaignCharacterProfile; revision: number }[] = [];
       const pendingCastPhotos: { campaignId: string; photos: unknown }[] = [];
       const pendingTurnPov: { turnId: string; campaignId: string; povCharacterId: string }[] = [];
       const restoredPromptIds = new Set<string>();
@@ -2591,8 +2588,8 @@ export function createPostgresSystemArchiveImportRepository(
               { turns: new Map(references.turns.map((id) => [id, id])), worlds: new Map(references.worlds.map((id) => [id, id])), assets: new Map(receiptAssets.map(id => [id, id])) });
             castCharacterIds.set(entry.campaignId, imported.characterIds);
           }
-          // Every campaign, also one without a cast block. The profile's edit history is imported by now.
-          for (const campaignId of pendingStartingProfiles.splice(0)) await adoptStartingProfile(client, { ownerUserId: owner.ownerUserId, campaignId });
+          // Also for a campaign without a cast block. The profile's edit history is imported by now.
+          for (const entry of pendingStartingProfiles.splice(0)) await adoptStartingProfile(client, { ownerUserId: owner.ownerUserId, campaignId: entry.campaignId }, entry.profile, entry.revision);
           for (const entry of pendingCastPhotos.splice(0)) {
             const assetsToCheck = (entry.photos as { photos: { assetId: string }[] }).photos.map((photo) => photo.assetId);
             const present = new Set((await client.query<{ id: string }>("SELECT id FROM assets WHERE owner_user_id=$1 AND id=ANY($2::uuid[])",
@@ -2681,7 +2678,12 @@ export function createPostgresSystemArchiveImportRepository(
               }
               if (envelope.domain === "campaigns") {
                 campaignIds.add(envelope.record.sourceId);
-                pendingStartingProfiles.push(envelope.record.sourceId);
+                if (envelope.record.characterProfile !== null) {
+                  // The archive format allows a longer name than a campaign does.
+                  const profile = campaignCharacterProfileSchema.safeParse(envelope.record.characterProfile);
+                  if (!profile.success) throw repositoryError("System Archive campaign character profile is not valid.", 400);
+                  pendingStartingProfiles.push({ campaignId: envelope.record.sourceId, profile: profile.data, revision: envelope.record.characterProfileRevision });
+                }
                 if (envelope.record.cast) pendingCast.push({ campaignId: envelope.record.sourceId, cast: envelope.record.cast });
                 if (envelope.record.castPhotos) pendingCastPhotos.push({ campaignId: envelope.record.sourceId, photos: envelope.record.castPhotos });
               }

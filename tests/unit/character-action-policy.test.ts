@@ -8,7 +8,7 @@ const id = "10000000-0000-4000-8000-000000000001";
 const otherId = "10000000-0000-4000-8000-000000000002";
 const ACTIONS: CharacterAction[] = ["pin", "ignore", "remove", "restore", "merge", "undoMerge", "promote", "addToWorldDraft"];
 const detail = (edit: (character: CastDetail["character"]) => void = () => {}): CastDetail => {
-  const d: CastDetail = { character: { id, name: "Mira", aliases: [], origin: { kind: "manual" }, profile: {}, revision: 3, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }, revision: 4, boundary: { turnNumber: 20, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [], editorDestination: null };
+  const d: CastDetail = { character: { id, name: "Mira", aliases: [], origin: { kind: "manual" }, profile: {}, revision: 3, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }, revision: 4, boundary: { turnNumber: 20, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [] };
   edit(d.character);
   return d;
 };

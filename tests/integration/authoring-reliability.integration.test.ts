@@ -155,7 +155,7 @@ integration("authoring reliability API, runtime provider and PostgreSQL", () => 
   async function snapshot() {
     const worlds = await pool.query("SELECT id, title, updated_at FROM worlds ORDER BY id");
     const drafts = await pool.query("SELECT world_id, revision, content FROM world_drafts ORDER BY world_id");
-    const profiles = await pool.query("SELECT id, character_profile_revision, character_profile FROM campaigns ORDER BY id");
+    const profiles = await pool.query("SELECT campaign_id, character_profile_revision, character_profile FROM campaign_starting_profiles ORDER BY campaign_id");
     const versions = await pool.query("SELECT * FROM world_versions ORDER BY id");
     return { worlds: worlds.rows, drafts: drafts.rows, profiles: profiles.rows, versions: versions.rows };
   }

@@ -18,8 +18,8 @@ import { matchUndoMessage, renderMatchFeed } from "./character-editor/match-feed
 import { renderReviewCreateForm } from "./character-editor/review-create-form.js";
 import { buildCharacterSheet } from "@infinite-quest/client-core";
 import { answerReviewGroup, buildReviewQueue, createCharactersWorkspaceSession, groupReviewIdentities, loadCastReview, undoReviewAnswer, type CampaignCastApi, type CastReview, type ReviewAnswerApi, type ReviewAnswerContext, type ReviewAnswerResult, type ReviewFence, type ReviewGroup } from "@infinite-quest/client-web";
-import type { CampaignCharacterProfile, CampaignCharacterProfileUpdate, CampaignCharacterProfileView, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, FleshOutReviewItem, EditStartingProfileResult, CharacterMatchingSetting, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
-import { normalizeCastAlias } from "@infinite-quest/contracts";
+import type { CampaignCharacterProfileUpdate, CampaignRuntimeState, CharacterProfileOrganizationRequest, CharacterProfileOrganizationResult, CharacterFilter, CastDetail, CastDiscoveryStatus, CastField, CastWriteResult, FleshOutReviewItem, EditStartingProfileResult, CharacterMatchingSetting, CharactersWorkspaceStatus } from "@infinite-quest/contracts";
+import { editStartingProfileSchema, normalizeCastAlias } from "@infinite-quest/contracts";
 import { castScanRecovery, castTrackingOffMessage, renderLegacyCastScan } from "./campaign-cast-scan-panel.js";
 import type { CHARACTER_ACTIONS, CurrentPointOfView } from "@infinite-quest/client-core";
 
@@ -35,22 +35,21 @@ type PageBack = { label: string; action(): void };
 /** A view that can hold edits the user has not saved. */
 type UnsavedView = Pick<CharacterPageHandle, "dirty" | "confirmLeave">;
 const reviewFence = ({ matches }: CastReview): ReviewFence => ({ revision: matches.revision, boundary: matches.boundary, reviewRevision: matches.candidates[0]?.reviewRevision ?? 0 });
-/** What Organize with AI reads besides the profile: the same legacy text, stats and triggers the old Nexus door sent. */
-type OrganizerSources = Pick<CampaignCharacterProfileView, "characterId" | "legacyCharacterText" | "rpgStats" | "defaultTriggers">;
-type LoadedProfile = { profile: CampaignCharacterProfile; revision: number; stats: { name: string; value: number }[]; organizer?: OrganizerSources };
-const startingProfileOf = (loaded: LoadedProfile): StartingProfile => ({ ...loaded.profile, revision: loaded.revision });
-/** The hosts' `loadProfile`: the campaign profile read, reduced to what the page shows and what the organizer reads. */
-export function characterPageProfile(view: CampaignCharacterProfile & { revision: number } & Partial<OrganizerSources>): LoadedProfile {
-  const organizer: OrganizerSources = { characterId: view.characterId ?? null, legacyCharacterText: view.legacyCharacterText ?? "", rpgStats: [...view.rpgStats ?? []], defaultTriggers: [...view.defaultTriggers ?? []] };
-  return { profile: { name: view.name, profile: view.profile }, revision: view.revision, stats: organizer.rpgStats.map(stat => ({ name: stat.name, value: stat.value })), organizer };
-}
-/** The organizer request for the Starting Character: its profile with the legacy character text, stats and triggers. */
-export function startingOrganizeRequest(loaded: LoadedProfile): CharacterProfileOrganizationRequest {
-  const { name, profile } = loaded.profile, sources = loaded.organizer;
-  return { expectedRevision: loaded.revision, character: {
+/** What the Starting Character's page shows from the campaign's state. */
+type StartingState = Pick<CampaignRuntimeState, "rpgStats">;
+const statsOf = (state: StartingState) => state.rpgStats.map(stat => ({ name: stat.name, value: stat.value }));
+const startingProfileOf = (detail: CastDetail): StartingProfile => {
+  if (!detail.startingProfile) throw new Error("The Starting Character's profile could not be read.");
+  const { name, profile, revision } = detail.startingProfile;
+  return { name, profile, revision };
+};
+/** The organizer request for the Starting Character: its profile with the legacy character text. The server adds the campaign's stats and triggers. */
+export function startingOrganizeRequest(detail: CastDetail): CharacterProfileOrganizationRequest {
+  const { name, profile, revision } = startingProfileOf(detail), { origin } = detail.character;
+  return { expectedRevision: revision, character: {
     // The world character the campaign started from; a campaign without one gets an opaque id, as the old door did.
-    id: sources?.characterId || crypto.randomUUID(), name, characterText: sources?.legacyCharacterText ?? "", profile,
-    rpgStats: [...sources?.rpgStats ?? []], defaultTriggers: [...sources?.defaultTriggers ?? []], source: {},
+    id: origin.kind === "protagonist" && origin.selectedCharacterId || crypto.randomUUID(), name, characterText: detail.startingProfile!.legacyCharacterText, profile,
+    rpgStats: [], defaultTriggers: [], source: {},
     // The schema's defaults; the organizer does not read them.
     campaignUse: "playable", startingCastDefault: true, alwaysInContext: false
   } };
@@ -71,12 +70,11 @@ export function createLegacyCastPanel(options: {
   /** Resolves true while a generation is queued, active or recoverable. */
   checkLock?(campaign: string): Promise<boolean>;
   playMode(): PlayMode;
-  /** The Starting Character's campaign profile, with its campaign stats. */
-  loadProfile(campaign: string): Promise<LoadedProfile>;
+  /** The campaign's current state, for the Starting Character's stats. */
+  loadState(campaign: string): Promise<StartingState>;
   /** Whether this installation edits Cast members; when off, only the Starting Character's page opens. */
   castEditing(): boolean;
-  saveProfile?(campaign: string, update: CampaignCharacterProfileUpdate): Promise<CampaignCharacterProfile & { revision: number }>;
-  /** The Starting Character's profile as a save left it, by either route. */
+  /** The Starting Character's profile as a save left it. */
   onProfileSaved?(campaign: string, profile: StartingProfile): void;
   /** Asks the organizer for evidence-backed profile assignments; without it the Starting Character page has no Organize action. */
   organizeCharacter?(campaign: string, request: CharacterProfileOrganizationRequest): Promise<CharacterProfileOrganizationResult>;
@@ -669,9 +667,9 @@ export function createLegacyCastPanel(options: {
       const [detail] = await Promise.all([options.api.detail(campaign, id) as Promise<Detail>, readLock(), readPointOfView()]);
       if (!current(token)) return;
       enabled = detail.capabilities?.castEditing ?? enabled;
-      const loaded = detail.character.origin.kind === "protagonist" ? await options.loadProfile(campaign) : null;
+      const state = detail.character.origin.kind === "protagonist" ? await options.loadState(campaign) : null;
       if (!current(token)) return;
-      renderPage(campaignSubject(detail, loaded ? startingProfileOf(loaded) : null), loaded?.stats ?? [], false, back);
+      renderPage(campaignSubject(detail), state ? statsOf(state) : [], null, back);
       focusTitle(); dialog.querySelector(".cast-page-feedback")!.textContent = notice;
       if (suggestions) fleshOut?.show();
       options.onShown?.();
@@ -682,13 +680,13 @@ export function createLegacyCastPanel(options: {
       dialog.append(button(back.label, back.action)); focusTitle();
     }
   }
-  /** Cast editing off: the Starting Character's own page, its profile fields editable through the profile authority. */
+  /** Cast editing off: the Starting Character's own page, where only its profile can be saved. */
   async function openStartingOnly() {
     startingOnlyMode = true; workspace.close(); rosterVisible = false; const token = ++epoch; shell("Characters"); status("Loading character…");
     try {
-      const [loaded] = await Promise.all([options.loadProfile(campaign), readLock()]);
+      const [detail, state] = await Promise.all([findStarting().then(id => options.api.detail(campaign, id)), options.loadState(campaign), readLock()]);
       if (!current(token)) return;
-      renderPage(startingSubject(startingProfileOf(loaded)), loaded.stats, true);
+      renderPage(startingSubject(startingProfileOf(detail)), statsOf(state), detail);
       options.onShown?.();
     } catch (error) {
       if (!current(token)) return;
@@ -696,28 +694,32 @@ export function createLegacyCastPanel(options: {
       dialog.append(button("Retry loading", () => { void openStartingOnly(); }));
     }
   }
-  /** Opens the Starting Character's page from the roster entry; one missing from the loaded list opens from its profile. */
+  async function findStarting(): Promise<string> {
+    const starting = (await options.api.list(campaign, { filter: "main", limit: 1 })).characters.find(person => person.origin.kind === "protagonist");
+    if (!starting) throw new Error("This campaign has no Starting Character.");
+    return starting.id;
+  }
+  /** Opens the Starting Character's page. The loaded list may not hold its entry. */
   async function openStarting() {
     const entry = list?.characters.find(person => person.origin.kind === "protagonist");
     if (entry) { await openDetail(entry.id); return; }
     rosterVisible = false; const token = ++epoch; shell("Character"); status("Loading character…");
     try {
-      const [loaded] = await Promise.all([options.loadProfile(campaign), readLock()]);
-      if (!current(token)) return;
-      renderPage(startingSubject(startingProfileOf(loaded)), loaded.stats, false);
-      options.onShown?.();
+      const id = await findStarting();
+      if (current(token)) await openDetail(id);
     } catch (error) {
       if (!current(token)) return;
       shell("Character"); status(`Could not load this character: ${message(error)}`);
       dialog.append(button("Back to characters", () => { void loadRoster(); }));
     }
   }
+  /** A change of the profile alone, as the one save the server has for it. */
+  function profileSave(at: CastDetail, { expectedRevision, ...profile }: CampaignCharacterProfileUpdate): Extract<SheetRequest, { endpoint: "startingProfile" }> {
+    const fence = { expectedCastRevision: at.revision, expectedBoundary: at.boundary, expectedProfileRevision: expectedRevision };
+    return { endpoint: "startingProfile", body: editStartingProfileSchema.parse({ ...fence, ...profile, idempotencyKey: operationKey("starting-profile", [campaign, fence, profile]) }) };
+  }
   async function sendSheetRequest(characterId: string | null, request: SheetRequest) {
-    if (request.endpoint === "profile") {
-      if (!options.saveProfile) throw new Error("Character editing is unavailable.");
-      return await options.saveProfile(campaign, request.body);
-    }
-    if (!characterId) throw new Error("Character editing is unavailable.");
+    if (!characterId || request.endpoint === "profile") throw new Error("Character editing is unavailable.");
     if (request.endpoint === "startingProfile") {
       if (!options.api.editStartingProfile) throw new Error("Character editing is unavailable.");
       return await options.api.editStartingProfile(campaign, characterId, request.body);
@@ -728,8 +730,9 @@ export function createLegacyCastPanel(options: {
     }
     return await options.api.edit(campaign, characterId, request.body);
   }
-  function renderPage(initial: CampaignSubject, initialStats: LoadedProfile["stats"], startingOnly: boolean, back = toRoster) {
-    let subject = initial, refreshes = 0;
+  /** `startingOnly` is the Starting Character's cast record when cast editing is off. The page does not show it: it only fences the profile saves. */
+  function renderPage(initial: CampaignSubject, initialStats: { name: string; value: number }[], startingOnly: CastDetail | null, back = toRoster) {
+    let subject = initial, record = startingOnly, refreshes = 0;
     /** Failed writes from the page, and how many of them `subject` was read after. Until it has caught up, Remove on an alias and the match rows read before they write. */
     let failedWrites = 0, readAfter = 0, lastWriteError: unknown = null;
     const unread = () => readAfter < failedWrites;
@@ -764,25 +767,22 @@ export function createLegacyCastPanel(options: {
     const feedback = node("p"); feedback.setAttribute("role", "status"); feedback.className = "cast-page-feedback";
     const host = node("div"); dialog.append(feedback, host);
     const title = (value: CampaignSubject) => { const heading = dialog.querySelector<HTMLElement>("#cast-title"); if (heading) heading.textContent = nameOf(value); };
-    async function load(): Promise<CampaignSubject> {
-      if (!characterId) return startingSubject(startingProfileOf(await options.loadProfile(campaign)));
+    async function load(): Promise<{ subject: CampaignSubject; record: CastDetail | null }> {
+      if (record) { const latest = await options.api.detail(campaign, record.character.id); return { subject: startingSubject(startingProfileOf(latest)), record: latest }; }
+      if (!characterId) return { subject, record };
       const [next] = await Promise.all([options.api.detail(campaign, characterId) as Promise<Detail>, readPointOfView()]);
       enabled = next.capabilities?.castEditing ?? enabled;
-      if (next.character.origin.kind !== "protagonist") return campaignSubject(next);
-      return campaignSubject(next, next.startingProfile ? null : startingProfileOf(await options.loadProfile(campaign)));
+      return { subject: campaignSubject(next), record };
     }
     /** Loads the character and makes it the page's subject, unless `wanted` says no by then. A read that started before a failed write does not count as read after it. */
     async function reread(wanted = () => true): Promise<boolean> {
       const seen = failedWrites, fresh = await load();
       if (!wanted()) return false;
-      subject = fresh; readAfter = seen; if (stillCurrent()) title(fresh); return true;
+      ({ subject, record } = fresh); readAfter = seen; if (stillCurrent()) title(subject); return true;
     }
     /** The subject as the write left it, so Undo is fenced to the write's own revisions; a later refresh fills in the rest. */
     function written(request: SheetRequest, result: unknown): CampaignSubject {
-      if (request.endpoint === "profile") {
-        const saved = result as CampaignCharacterProfile & { revision: number };
-        return subject.origin === "starting" ? { ...subject, profile: { name: saved.name, profile: saved.profile, revision: saved.revision } } : subject;
-      }
+      if (record) { record = { ...record, ...result as EditStartingProfileResult }; return startingSubject(startingProfileOf(record)); }
       const next = castWritten(result as CastWriteResult | undefined);
       if (request.endpoint !== "startingProfile" || next.origin !== "starting" || !next.detail) return next;
       const { startingProfile } = result as EditStartingProfileResult;
@@ -802,12 +802,13 @@ export function createLegacyCastPanel(options: {
       failedWrites++; lastWriteError = error;
       if (isGenerationRefusal(error)) { lockedByServer = true; if (stillCurrent()) pushLock?.(); }
     }
-    async function write(request: SheetRequest): Promise<{ subject: CampaignSubject }> {
+    async function write(sheetRequest: SheetRequest): Promise<{ subject: CampaignSubject }> {
       writes++; refreshes++; feedback.textContent = "";
       try {
-        const result = await sendSheetRequest(characterId, request);
+        const request = sheetRequest.endpoint === "profile" ? profileSave((record ?? subject.detail)!, sheetRequest.body) : sheetRequest;
+        const result = await sendSheetRequest(record?.character.id ?? characterId, request);
         subject = written(request, result); title(subject);
-        if (subject.origin === "starting" && (request.endpoint === "profile" || request.endpoint === "startingProfile")) options.onProfileSaved?.(campaign, subject.profile);
+        if (subject.origin === "starting" && request.endpoint === "startingProfile") options.onProfileSaved?.(campaign, subject.profile);
         if (stillCurrent() && writes === 1) refreshLater();
         return { subject };
       } catch (error) { writeFailed(error); throw error; } finally { writes--; }
@@ -970,7 +971,7 @@ export function createLegacyCastPanel(options: {
           const fences = choices.flatMap(choice => choice.fence ? [choice.fence] : []);
           const problem = await page!.apply(choices.map(({ path, value }) => ({ path, label: labelOf(path), value })), { decorate(request) {
             const body = request.body as { set?: object; setOverrides?: object }, paths = new Set(Object.keys({ ...body.set, ...body.setOverrides }));
-            const own = request.endpoint === "profile" ? [] : request.endpoint === "startingProfile" ? fences : fences.filter(fence => paths.has(fence.path));
+            const own = request.endpoint === "startingProfile" ? fences : fences.filter(fence => paths.has(fence.path));
             return own.length ? { ...request, body: { ...request.body, draftEvidenceFences: own } } as SheetRequest : request;
           } });
           return problem ? explain(lastWriteError, problem) : null;
@@ -1023,19 +1024,22 @@ export function createLegacyCastPanel(options: {
     }
     /** Organize with AI, on the Starting Character's page only; the organized profile is saved through the profile authority. */
     function renderOrganize(): { action: HTMLButtonElement; region: HTMLElement } | null {
-      if (subject.origin !== "starting" || !options.organizeCharacter || !options.saveProfile) return null;
+      if (subject.origin !== "starting" || !options.organizeCharacter || !options.api.editStartingProfile) return null;
+      const startingId = (record ?? subject.detail)!.character.id;
       const region = node("section"); region.className = "cast-organize"; region.setAttribute("aria-label", "Organize with AI");
       organizer = organizeProfileAction({ host: region,
         async checkLock() { const held = await readLock(); if (stillCurrent() && page?.locked() !== held) pushLock?.(); return held; },
         async organize() {
-          const loaded = await options.loadProfile(campaign), { name, profile } = loaded.profile;
-          if (!canOrganize(profile, loaded.organizer?.legacyCharacterText)) throw new Error("Add notes or story details to this character before organizing it.");
-          const result = await options.organizeCharacter!(campaign, startingOrganizeRequest(loaded));
-          return { ...result, name, current: profile, revision: loaded.revision };
+          const latest = await options.api.detail(campaign, startingId), { name, profile, revision } = startingProfileOf(latest);
+          if (!canOrganize(profile, latest.startingProfile!.legacyCharacterText)) throw new Error("Add notes or story details to this character before organizing it.");
+          const result = await options.organizeCharacter!(campaign, startingOrganizeRequest(latest));
+          return { ...result, name, current: profile, revision };
         },
         async apply(profile, revision, result) {
           try {
-            const saved = await write({ endpoint: "profile", body: { name: result.name, profile, expectedRevision: revision, editSource: "ai_organized", organizerProtocolVersion: result.protocolVersion } });
+            // The review takes time. Only a change of the profile makes it out of date, not a new story fact.
+            const latest = await options.api.detail(campaign, startingId);
+            const saved = await write(profileSave(latest, { name: result.name, profile, expectedRevision: revision, editSource: "ai_organized", organizerProtocolVersion: result.protocolVersion }));
             if (stillCurrent()) page?.update(saved.subject, pageContext());
           } catch (error) {
             if (isGenerationRefusal(error)) throw new Error(GENERATION_LOCK);

@@ -14,6 +14,7 @@ import { assertPointOfViewCharacter, hasSwitchedPointOfView, readPointOfViewCont
   type PointOfViewCheck } from "../../packages/database/src/point-of-view-repository.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import { removeCast, storeStartingProfile } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("who a turn belongs to", () => {
@@ -30,8 +31,9 @@ integration("who a turn belongs to", () => {
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Point of view')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
       [worldVersionId, worldId, ownerUserId, JSON.stringify({ world: { title: "Point of view" } })]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Point of view',$4,$5)",
-      [campaignId, ownerUserId, worldVersionId, activeTurnNumber, JSON.stringify({ name: "Alden", profile: { story: { role: "courier" } } })]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Point of view',$4)",
+      [campaignId, ownerUserId, worldVersionId, activeTurnNumber]);
+    await storeStartingProfile(pool, campaignId, { name: "Alden", profile: { story: { role: "courier" } } });
     return { ownerUserId, campaignId };
   }
 
@@ -231,12 +233,15 @@ integration("who a turn belongs to", () => {
     const f = await fixture(), mara = await f.create("Mara");
     for (const leader of [null, mara, f.alden]) await f.turn(leader);
     const branch = await emptyCampaign(2), copies = new Map([[f.turnIds[0]!, randomUUID()], [f.turnIds[1]!, randomUUID()]]);
+    await removeCast(pool, branch.campaignId);
     await withTransaction(pool, async (client) => {
       for (const [index, id] of [...copies.values()].entries()) await client.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,$4,$5)",
         [id, ownerUserId, branch.campaignId, index + 1, `You act in turn ${index + 1}.`]);
       const { characterIds } = await copyCampaignCast(client, f.scope, branch, 2, copies);
       await copyTurnPovCharacters(client, f.scope, branch, copies, characterIds);
     });
+    // The profile is not part of the cast copy; a branch stores it after the cast.
+    await storeStartingProfile(pool, branch.campaignId, { name: "Alden", profile: { story: { role: "courier" } } });
     expect((await withTransaction(pool, (client) => readPointOfViewContext(client, branch, { characterId: randomUUID(), baseTurnNumber: 2 }))).history.runs)
       .toEqual([{ name: "Alden", fromTurn: 1, toTurn: 1 }, { name: "Mara", fromTurn: 2, toTurn: 2 }]);
   });
@@ -340,6 +345,9 @@ integration("who a turn belongs to", () => {
 
     it("answers a campaign without cast rows and creates none", async () => {
       const scope = await emptyCampaign();
+      await removeCast(pool, scope.campaignId);
+      // Without a stored profile, the campaign reads the character it started with.
+      await pool.query("UPDATE campaigns SET character_snapshot=$2 WHERE id=$1", [scope.campaignId, JSON.stringify({ id: "alden", name: "Alden", characterText: "", profile: { story: { role: "courier" } } })]);
       await storyteller(scope);
       const rows = async () => (await pool.query("SELECT (SELECT count(*) FROM campaign_cast_characters WHERE campaign_id=$1) AS people,(SELECT count(*) FROM campaign_cast_state WHERE campaign_id=$1) AS state", [scope.campaignId])).rows[0];
       const before = await rows();

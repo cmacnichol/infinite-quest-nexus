@@ -785,11 +785,10 @@ function createPostgresCampaignAuthorityRepository(
         `INSERT INTO campaigns (
            owner_user_id, world_version_id, title, status, active_turn_number,
            story_length_profile, story_context_budget_tokens, turn_control_style, selected_character_id,
-           character_snapshot, character_profile, character_profile_revision,
-           legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
+           character_snapshot, legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
            character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters,
            character_matching, non_character_rules
-         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb)
+         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb)
          RETURNING id`,
         [
           scope.ownerUserId,
@@ -801,8 +800,6 @@ function createPostgresCampaignAuthorityRepository(
           source.turnControlStyle,
           source.selectedCharacterId,
           json(source.characterSnapshot),
-          source.characterProfile === null ? null : json(source.characterProfile),
-          source.characterProfile === null ? 0 : 1,
           json(source.legacySettings),
           source.textProviderProfileId,
           source.imageProviderProfileId,
@@ -1205,7 +1202,7 @@ function createPostgresCampaignAuthorityRepository(
       const { characterIds: branchCharacterIds } = await copyCampaignCast(client, scope, branchCast,
         parsed.targetTurnNumber, branchTurnIds);
       await copyTurnPovCharacters(client, scope, branchCast, branchTurnIds, branchCharacterIds);
-      await adoptStartingProfile(client, branchCast);
+      await adoptStartingProfile(client, branchCast, source.characterProfile, 1);
       const memoryScope = {
         ownerUserId: scope.ownerUserId,
         campaignId: branchCampaignId,

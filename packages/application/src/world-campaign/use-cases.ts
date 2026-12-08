@@ -213,8 +213,6 @@ export function createWorldCampaignApplication(
         turns: { campaignId: scope.campaignId, turns: page.turns, nextCursor: page.nextCursor }
       });
     },
-    getCampaignCharacterProfile: (scope) => read(scope, (database) => dependencies.characters.getCampaignCharacterProfile(database, scope)),
-    updateCampaignCharacterProfile: (scope, request) => transition(scope, (database) => dependencies.characters.updateCampaignCharacterProfile(database, scope, request)),
     organizeCampaignCharacterProfile: (scope, request) => collaborate(scope, () => dependencies.characterOrganizer.organizeCampaignCharacterProfile(scope, request)),
     organizeWorldCharacterProfile: (scope, request) => collaborate(scope, () => dependencies.characterOrganizer.organizeWorldCharacterProfile(scope, request)),
     previewCampaignWorldTransfer: (scope, request) => read(scope, (database) => dependencies.transfers.previewCampaignWorldTransfer(database, scope, request)),

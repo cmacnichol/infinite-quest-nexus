@@ -289,6 +289,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
     person.fieldSources = { "story.role": "campaign_edit", "story.personality": "campaign_edit", "story.goals": "authored" };
   }
   const overrides = new Map<string, Record<string, string>>();
+  const startingProfile = { name: "Iven", profile: characterProfileSchema.parse({}), revision: 0, inheritedFromSnapshot: false, legacyCharacterText: "Iven" };
   const writes: any[] = [], profileWrites: any[] = [], campaignWrites: any[] = [];
   const campaign: Record<string, any> = { id: campaignId, title: "Cast fixture", status: "active", activeTurnNumber: 1, createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", worldId, worldTitle: "Fixture world",
     worldVersionId: versionId, worldVersionNumber: 1, latestWorldVersionNumber: 1, worldUpdateAvailable: false,
@@ -363,7 +364,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
         const input = request.postDataJSON(), person = characters.find((c) => c.id === protagonistId); profileWrites.push(input);
         if (input.expectedCastRevision !== revision) return send(route, { code: "cast_revision_conflict" }, 409);
         revision++; person.revision++; person.name = input.name;
-        return send(route, { character: person, revision, boundary, startingProfile: { name: input.name, profile: input.profile, revision: input.expectedProfileRevision + 1, inheritedFromSnapshot: false, legacyCharacterText: "Iven" } });
+        return send(route, { character: person, revision, boundary, startingProfile: Object.assign(startingProfile, { name: input.name, profile: input.profile, revision: input.expectedProfileRevision + 1 }) });
       }
       if (request.method() !== "GET") {
         const input = request.postDataJSON(); writes.push(input);
@@ -384,17 +385,17 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
       }
       if (id) {
         const person = characters.find((c) => c.id === id);
-        if (observationFixture && id === candidateId) return send(route, { character: person, revision, boundary, capabilities: { castEditing: true, castObservationDecisions: true }, observations: sourceInvalid ? [] : [{ id: protagonistId, characterId: candidateId, field: "story.role", value: "guide", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: turn.id, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: turn.narration } }], observationDecisionStatus: [{ observationId: protagonistId, state: sourceInvalid ? "read_only" : retracted ? "retracted" : "eligible", retractionEventId: retracted ? versionId : null, reason: sourceInvalid ? "source_invalid" : null }], retractedObservationHistory: sourceInvalid ? [{ id: protagonistId, characterId: candidateId, field: "story.role", value: "guide", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: turn.id, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: turn.narration } }] : [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null });
+        if (observationFixture && id === candidateId) return send(route, { character: person, revision, boundary, capabilities: { castEditing: true, castObservationDecisions: true }, observations: sourceInvalid ? [] : [{ id: protagonistId, characterId: candidateId, field: "story.role", value: "guide", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: turn.id, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: turn.narration } }], observationDecisionStatus: [{ observationId: protagonistId, state: sourceInvalid ? "read_only" : retracted ? "retracted" : "eligible", retractionEventId: retracted ? versionId : null, reason: sourceInvalid ? "source_invalid" : null }], retractedObservationHistory: sourceInvalid ? [{ id: protagonistId, characterId: candidateId, field: "story.role", value: "guide", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: turn.id, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: turn.narration } }] : [], overrides: [], identityEvents: [], unresolvedCandidateIds: [] });
         if (conflictFixture && id === candidateId) return send(route, { character: person, draftFromStoryEligible: eligible, revision, boundary, capabilities: { castEditing: enabled },
           // The campaign edits behind the seeded profile's role and personality, at turn 1.
-          ...(seededFixture ? { authoredHistory: [{ eventId: versionId, seedEventId: protagonistId, effectiveTurnNumber: 1, set: { "story.role": "Captain", "story.personality": "Patient" }, reset: [] }] } : {}), observations: ["guide", "guard"].map((value, index) => ({ id: index ? "77777777-7777-4777-8777-777777777778" : "77777777-7777-4777-8777-777777777777", characterId: id, field: "story.role", value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: turn.id, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: turn.narration } })), overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null });
-        return send(route, { character: person, revision, boundary, capabilities: { castEditing: enabled, ...(reviewFixture ? { castLifecycle: false } : {}) }, observations: id === protagonistId ? [] : [{
+          ...(seededFixture ? { authoredHistory: [{ eventId: versionId, seedEventId: protagonistId, effectiveTurnNumber: 1, set: { "story.role": "Captain", "story.personality": "Patient" }, reset: [] }] } : {}), observations: ["guide", "guard"].map((value, index) => ({ id: index ? "77777777-7777-4777-8777-777777777778" : "77777777-7777-4777-8777-777777777777", characterId: id, field: "story.role", value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: turn.id, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: turn.narration } })), overrides: [], identityEvents: [], unresolvedCandidateIds: [] });
+        return send(route, { character: person, revision, boundary, capabilities: { castEditing: enabled, ...(reviewFixture ? { castLifecycle: false } : {}) }, ...(id === protagonistId ? { startingProfile } : {}), observations: id === protagonistId ? [] : [{
           id: "77777777-7777-4777-8777-777777777777", characterId: id, field: "story.role", value: "gatekeeper", mode: "claim",
           speakerCharacterId: protagonistId, supersedesObservationId: null,
           evidence: { kind: "turn", turnId: turn.id, turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: turn.narration }
         }],
           overrides: Object.entries(overrides.get(id) ?? {}).map(([field, value]) => ({ field, value, evidence: { kind: "user", editId: protagonistId, effectiveTurnNumber: 1 } })),
-          identityEvents: [], unresolvedCandidateIds: [], editorDestination: id === protagonistId ? `/api/v1/campaigns/${campaignId}/character-profile` : null });
+          identityEvents: [], unresolvedCandidateIds: [] });
       }
       const query = url.searchParams.get("query")?.toLowerCase() ?? "";
       const matches = characters.filter((c) => (url.searchParams.get("filter") !== "conflicts" || c.id === (conflictFixture ? candidateId : protagonistId)) && [c.name, ...c.aliases].some((name: string) => name.toLowerCase().includes(query)));
@@ -416,8 +417,6 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
     if (path.endsWith("/turns")) return send(route, { campaignId, turns: [turn], nextCursor: null });
     if (path.endsWith("/state")) return send(route, { campaignId, activeTurnNumber: 1, revision: 1, viewedTurnNumber: 1, isCurrent: true, updatedAt: "2026-09-16T12:00:00.000Z", canonicalFacts: [], openThreads: [], continuitySummary: "", scratchpad: "", rpgStats: [], trackers: [], eventTriggers: [], pendingEventTriggers: [], recordedResolution: null });
     if (path.endsWith("/story-memory")) return send(route, { level: "standard", reviewMode: "observe", availableLevels: ["off", "standard", "enhanced", "max"] });
-    if (path.endsWith("/character-profile")) { const input = request.method() === "PUT" ? request.postDataJSON() : null; if (input) { profileWrites.push(input); return send(route, { campaignId, name: input.name, profile: input.profile, revision: 1 }); } return send(route, { campaignId, name: input?.name ?? "Iven", profile: input?.profile ?? {}, revision: input ? 1 : 0,
-      characterId: null, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "Iven", rpgStats: [], defaultTriggers: [] }); }
     if (path.endsWith("/memory/metrics")) return send(route, { turns: 1, estimatedCompleteHistoryTokens: 10, memoryCount: 0, embeddedMemories: 0, semanticHealth: { indexedMemories: 0, jobStatus: "idle" } });
     if (path.endsWith("/cost-summary")) return send(route, { hasReportedCosts: false, totals: [] });
     if (path.endsWith("/memory/embedding-config")) return send(route, { enabled: false, retrievalImplementation: "disabled", retrievalShadowEnabled: false, model: null, documentPrefix: null, queryPrefix: null, batchSize: 1 });
@@ -431,7 +430,7 @@ async function fixture(page: Page, deferredDetails = false, conflictFixture = fa
   await page.route(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/story/${campaignId}*`, (route) => route.fulfill({ contentType: "text/html", body: html }));
   await page.goto(`http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? 43173}/story/${campaignId}${deepLink ? `?character=${candidateId}` : ""}`);
   await expect(page.locator("#storyTitle")).toHaveText("Cast fixture");
-  return { characters, writes, profileWrites, campaign, campaignWrites, failCampaignWrites: () => { campaignWriteFails = true; }, setInvalidSource: () => { sourceInvalid = true; retracted = true; }, advanceRevision: () => { revision++; }, setLock: (value: boolean) => { liveLock = value; }, conflict: () => { conflict = true; }, disable: () => { enabled = false; },
+  return { characters, writes, profileWrites, startingProfile, campaign, campaignWrites, failCampaignWrites: () => { campaignWriteFails = true; }, setInvalidSource: () => { sourceInvalid = true; retracted = true; }, advanceRevision: () => { revision++; }, setLock: (value: boolean) => { liveLock = value; }, conflict: () => { conflict = true; }, disable: () => { enabled = false; },
     publishDiscovery: () => {
       revision++; trackingComplete = true; pendingMatch = false;
       let person = characters.find((character) => character.origin.kind === "discovered");
@@ -853,9 +852,9 @@ for (const surface of ["legacy", "next", "campaign"] as const) for (const width 
   const eventId = "99999999-9999-4999-8999-999999999999", boundary = { turnNumber: 1, timelineRevision: 0 };
   const writes: any[] = []; let detached = false;
   const send = (route: Route, value: unknown) => route.fulfill({ contentType: "application/json", body: JSON.stringify(value) });
-  await page.route(`**/cast/${protagonistId}`, route => send(route, { revision: 0, boundary, capabilities: { castEditing: true }, character: { id: protagonistId, name: "Iven", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 1 }, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, autoMatches: detached ? [] : [{ eventId, characterId: protagonistId, basis: "unique_name", sourceRanges: [{ turnId: "55555555-5555-4555-8555-555555555555", narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", start: 0, end: 4 }], observationIds: [], turnNumber: 1, quote: "Iven is the gatekeeper." }] }));
+  await page.route(`**/cast/${protagonistId}`, route => send(route, { startingProfile: api.startingProfile, revision: 0, boundary, capabilities: { castEditing: true }, character: { id: protagonistId, name: "Iven", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 1 }, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: detached ? [] : [{ eventId, characterId: protagonistId, basis: "unique_name", sourceRanges: [{ turnId: "55555555-5555-4555-8555-555555555555", narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", start: 0, end: 4 }], observationIds: [], turnNumber: 1, quote: "Iven is the gatekeeper." }] }));
   await page.route(`**/cast/${protagonistId}/attachments/${eventId}/detach`, route => { writes.push(route.request().postDataJSON()); detached = true; return send(route, { revision: 1, boundary, detachedEventId: eventId, character: { id: protagonistId, name: "Iven", aliases: [], origin: { kind: "protagonist", selectedCharacterId: null }, profile: {}, pinned: false, ignored: false, revision: 0, firstObservedTurn: 0, lastObservedTurn: 1 } }); });
-  await page.route(`**/cast/${supportingId}`, route => send(route, { revision: 0, boundary, character: supporting, observations: [], overrides: [], autoMatches: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null }));
+  await page.route(`**/cast/${supportingId}`, route => send(route, { revision: 0, boundary, character: supporting, observations: [], overrides: [], autoMatches: [], identityEvents: [], unresolvedCandidateIds: [] }));
   let remainingDetails = 2; const decisions: any[] = [];
   await page.route("**/cast/candidates?**", route => {
     const url = new URL(route.request().url()); if (url.searchParams.get("view") === "review") return send(route, { revision: 0, boundary, nextCursor: null, candidates: remainingDetails ? [{ id: candidateId, reason: "detail_needs_review", resolvedCharacterId: supportingId, proposal: { localKey: "mara", name: "Mara", aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: "Iven is the gatekeeper." }], observations: [] }, source: { turnId: "55555555-5555-4555-8555-555555555555", turnNumber: 1, narrationRevision: 0 }, details: [{ observationIndex: 2 - remainingDetails, field: "story.role", value: "gatekeeper", quote: "Iven is the gatekeeper.", reason: "unverified", canAcceptObservation: true, allowedActions: remainingDetails === 2 ? ["accept", "dismiss"] : ["dismiss"], sourceHash: "a".repeat(64) }] }] : [] });
@@ -1220,7 +1219,7 @@ test("live generation locks character editing and preserves the unsaved draft", 
 test("a generation on an open page disables Organize with AI and leaves its proposal and focus", async ({ page }, info) => {
   const api = await fixture(page); await open(page);
   await page.route("**/character-profile/organize", route => route.fulfill({ json: { candidate: characterProfileSchema.parse({ story: { goals: "Find the ferry" } }), evidence: [], conflicts: [], warnings: [], unassignedText: [], protocolVersion: "fixture" } }));
-  await page.route("**/character-profile", async route => route.request().method() === "GET" ? route.fulfill({ json: { campaignId, name: "Iven", profile: characterProfileSchema.parse({ story: { role: "Scout" } }), revision: 1, characterId: null, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "", rpgStats: [], defaultTriggers: [] } }) : route.fallback());
+  Object.assign(api.startingProfile, { profile: characterProfileSchema.parse({ story: { role: "Scout" } }), revision: 1 });
   const dialog = page.locator("#campaignCastDialog");
   await dialog.getByRole("button", { name: "Iven", exact: true }).click();
   const organize = dialog.getByRole("button", { name: "Organize with AI", exact: true }), goals = dialog.locator('.profile-organize-review input[data-profile-path="story.goals"]');
@@ -1407,7 +1406,7 @@ for (const width of [1280, 390]) test(`lifecycle review, merge, undo, remove and
   const previewGate = new Promise<void>(resolve => { releasePreview = resolve; });
   const person = () => ({ id: candidateId, name: "Mara", aliases: [], origin: { kind: "manual" }, profile: { "story.role": "Guide" }, pinned: false, ignored: false, revision, firstObservedTurn: 1, lastObservedTurn: 1, removed, activeMerges: merged ? [{ mergeEventId: mergeId, sourceCharacterId: sourceId, sourceName: "Sera", canUndo: true }] : [] });
   const source = () => ({ id: sourceId, name: "Sera", aliases: [], origin: { kind: "discovered" }, profile: { "story.role": "Guard" }, pinned: false, ignored: false, removed: false, revision: 0, firstObservedTurn: 1, lastObservedTurn: 1 });
-  const detail = (character: any) => ({ character, revision, boundary, observations: [], overrides: [], autoMatches: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities: { castEditing: true, castLifecycle: true } });
+  const detail = (character: any) => ({ character, revision, boundary, observations: [], overrides: [], autoMatches: [], identityEvents: [], unresolvedCandidateIds: [], capabilities: { castEditing: true, castLifecycle: true } });
   await page.route("**/api/v1/**", async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname, tail = path.split("/cast/")[1];
     const send = (json: unknown, status = 200) => route.fulfill({ status, json });
@@ -1519,7 +1518,7 @@ for (const castLifecycle of [false, true]) test(`campaign settings shows whether
   await page.route("**/api/v1/meta", route => route.fulfill({ json: { application: { name: "Nexus", version: "test", commit: null, builtAt: null }, capabilities } }));
   await page.route("**/cast**", route => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith(`/cast/${candidateId}`)) return route.fulfill({ json: { character: person, revision: 0, boundary, observations: [], overrides: [], autoMatches: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities } });
+    if (path.endsWith(`/cast/${candidateId}`)) return route.fulfill({ json: { character: person, revision: 0, boundary, observations: [], overrides: [], autoMatches: [], identityEvents: [], unresolvedCandidateIds: [], capabilities } });
     if (path.endsWith("/cast")) return route.fulfill({ json: { revision: 0, boundary, characters: [person], nextCursor: null, capabilities } });
     return route.fallback();
   });
@@ -1543,7 +1542,7 @@ test("rollback keeps Removed readable while lifecycle actions are unavailable", 
     const req = route.request(), url = new URL(req.url());
     if (!url.pathname.includes("/cast")) return route.fallback();
     if (req.method() !== "GET") { writes++; return route.fulfill({ status: 503, json: { code: "cast_lifecycle_disabled" } }); }
-    if (url.pathname.endsWith(`/cast/${candidateId}`)) return route.fulfill({ json: { character: person, revision: 1, boundary, observations: [], overrides: [], autoMatches: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities: { castEditing: true, castLifecycle: false } } });
+    if (url.pathname.endsWith(`/cast/${candidateId}`)) return route.fulfill({ json: { character: person, revision: 1, boundary, observations: [], overrides: [], autoMatches: [], identityEvents: [], unresolvedCandidateIds: [], capabilities: { castEditing: true, castLifecycle: false } } });
     if (url.pathname.endsWith("/cast")) return route.fulfill({ json: { revision: 1, boundary, characters: url.searchParams.get("filter") === "removed" ? [person] : [], nextCursor: null, capabilities: { castEditing: true, castLifecycle: false } } });
     return route.fallback();
   });
@@ -1587,7 +1586,7 @@ async function dirtyMaraPage(page: Page, api: Awaited<ReturnType<typeof fixture>
   const person = api.characters.find(item => item.id === candidateId);
   await page.route("**/cast?*", route => route.fulfill({ json: { revision: 0, boundary, characters: api.characters, nextCursor: null, capabilities } }));
   await page.route(`**/cast/${candidateId}`, route => route.request().method() === "GET"
-    ? route.fulfill({ json: { revision: 0, boundary, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, capabilities } })
+    ? route.fulfill({ json: { revision: 0, boundary, character: person, observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], capabilities } })
     : route.fallback());
   await openNexusCampaignCharacters(page);
   const sheet = page.locator("#campaignCastDialog");
@@ -1724,7 +1723,7 @@ test("Nexus page Use discovered value clears the author's override in one write"
     return route.fulfill({ json: { revision: 0, boundary: { turnNumber: 1, timelineRevision: 0 }, capabilities: { castEditing: true },
       character: { ...api.characters.find(person => person.id === candidateId), profile: { 'story.role': 'Captain' } },
       observations: [{ id: "77777777-7777-4777-8777-777777777777", characterId: candidateId, field: "story.role", value: "guide", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: "55555555-5555-4555-8555-555555555555", turnNumber: 1, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p1", quote: "Mara waits at the gate." } }],
-      identityEvents: [], unresolvedCandidateIds: [], editorDestination: null,
+      identityEvents: [], unresolvedCandidateIds: [],
       overrides: [{ field: 'story.role', value: 'Captain', evidence: { kind: 'user', editId: protagonistId, effectiveTurnNumber: 1 } }] } });
   });
   await openNexusCampaignCharacters(page);
@@ -1854,7 +1853,7 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1280, 39
 
 for (const surface of ["legacy", "next"] as const) for (const width of [1280, 390]) test(`Matched automatically undoes a match and the page removes a Learned alias ${surface} at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
-  await fixture(page);
+  const { startingProfile } = await fixture(page);
   const boundary = { turnNumber: 1, timelineRevision: 0 }, writes: any[] = [], names = ["your mother", "the captain"]; let revision = 0;
   const person = () => ({ id: protagonistId, name: "Iven", aliases: [], ...(names.length ? { learnedAliases: names.map(alias => ({ alias, learnedFromTurn: 1 })) } : {}), origin: { kind: "protagonist", selectedCharacterId: null }, profile: {}, pinned: false, ignored: false, revision, firstObservedTurn: 0, lastObservedTurn: 1 });
   const eventId = (index: number) => `9999999${index}-9999-4999-8999-999999999999`, events = [...names];
@@ -1862,7 +1861,7 @@ for (const surface of ["legacy", "next"] as const) for (const width of [1280, 39
   const write = (route: Route, alias: string, extra: object = {}) => { writes.push(route.request().postDataJSON()); names.splice(names.indexOf(alias), 1); revision++; return route.fulfill({ json: { revision, boundary, character: person(), ...extra } }); };
   await page.route("**/cast/*/attachments/*/detach", route => write(route, "your mother", { detachedEventId: eventId(0) }));
   await page.route("**/cast/*/forget-alias", route => write(route, route.request().postDataJSON().alias));
-  await page.route(`**/cast/${protagonistId}`, route => route.fulfill({ json: { revision, boundary, capabilities: { castEditing: true }, character: person(), observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], editorDestination: null, autoMatches: [] } }));
+  await page.route(`**/cast/${protagonistId}`, route => route.fulfill({ json: { startingProfile, revision, boundary, capabilities: { castEditing: true }, character: person(), observations: [], overrides: [], identityEvents: [], unresolvedCandidateIds: [], autoMatches: [] } }));
   if (surface === "legacy") await open(page); else await openNext(page);
   const dialog = page.locator("#campaignCastDialog");
   const fits = async (selector: string) => {

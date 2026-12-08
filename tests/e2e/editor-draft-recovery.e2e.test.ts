@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { routeStartingCharacterCast, startingCharacterCast } from "./helpers/starting-character-cast.js";
 
 /**
  * Draft recovery on the Starting Character's page in the Characters workspace, reached from the Story view's
@@ -24,18 +24,10 @@ for (const surface of ["Story", "campaign"] as const) {
         operationKind: "append", replacementTurnId: null, attempts: 1, errorCode: null, errorMessage: null, resultTurnId: null
       } : null
     } }));
-    let latest = { name: "The Observer", profile: characterProfileSchema.parse({ story: { role: "Scout" } }), revision: 3 };
+    const cast = startingCharacterCast({ name: "The Observer", profile: { story: { role: "Scout" } }, revision: 3, selectedCharacterId: "fixture-observer" });
     let writes = 0;
-    await page.route(`**/api/v1/campaigns/${fixture.campaignId}/character-profile`, route => {
-      if (route.request().method() === "GET") return route.fulfill({ json: { ...latest, campaignId: fixture.campaignId, characterId: "fixture-observer", storedProfile: { name: latest.name, profile: latest.profile }, inheritedFromSnapshot: false, legacyCharacterText: "", rpgStats: [], defaultTriggers: [] } });
-      writes++;
-      const body = route.request().postDataJSON();
-      if (conflict && writes === 1) {
-        latest = { name: "Concurrent name", profile: characterProfileSchema.parse({ story: { role: "Guide" } }), revision: 4 };
-        return route.fulfill({ status: 409, json: { error: "Conflict", message: "Revision changed", code: "state_revision_changed", details: { code: "state_revision_changed" }, correlationId: "fixture-revision" } });
-      }
-      latest = { name: body.name, profile: body.profile, revision: latest.revision + 1 };
-      return route.fulfill({ json: { ...latest, campaignId: fixture.campaignId } });
+    await routeStartingCharacterCast(page, fixture.campaignId, cast, () => {
+      if (++writes === 1 && conflict) cast.changeElsewhere({ name: "Concurrent name", profile: { story: { role: "Guide" } } });
     });
     const isStory = surface === "Story";
     if (isStory) {

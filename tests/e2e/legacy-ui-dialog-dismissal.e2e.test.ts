@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { startingCharacterId } from "./helpers/starting-character-cast.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
@@ -198,7 +199,7 @@ test("busy world save cannot be dismissed", async ({ page }) => {
 
 test("Starting Character section Save keeps its immediate server-authoritative meaning while busy", async ({ page }) => {
   const fixtureCampaign = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });
-  const path = `/api/v1/campaigns/${fixtureCampaign.campaignId}/character-profile`;
+  const path = `/api/v1/campaigns/${fixtureCampaign.campaignId}/cast/${startingCharacterId}/starting-profile`;
   const instrumentation = await installLegacyUiFixture(page, fixtureCampaign, { delays: { [`PUT ${path}`]: 1000 }, manualDelayReleaseTimeoutMs: 10000 });
   await page.goto(`${origin}/nexus/index.html#campaigns`);
   await page.locator(`#campaignList [data-campaign-id="${fixtureCampaign.campaignId}"]`).click();

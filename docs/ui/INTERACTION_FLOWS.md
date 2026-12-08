@@ -184,7 +184,7 @@ character authoring.**
 - **Alternate paths:** Same pattern for campaign-level character-profile organize (`POST /campaigns/:id/character-profile/organize`).
 - **Error paths:** Generation failure → retry the AI-assist step; user can always fall back to manual entry without AI assistance.
 - **Completion state:** Character profile persisted only after explicit user save — never auto-persisted.
-- **APIs:** `POST .../playable-characters/generate`, `.../organize`, `POST /campaigns/:id/character-profile/organize`, `PUT /campaigns/:id/character-profile`.
+- **APIs:** `POST .../playable-characters/generate`, `.../organize`, `POST /campaigns/:id/character-profile/organize`, `PUT /campaigns/:id/cast/:characterId/starting-profile`.
 - **Screens:** NEX-WORLD-DETAIL, NEX-CAMPAIGN-DETAIL.
 - **Current implementation status:** Implemented and wired — treat this as the reference pattern for "AI output requires human confirmation" (`PRODUCT_UX.md` §Reviewer-decision behavior).
 

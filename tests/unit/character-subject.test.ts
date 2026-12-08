@@ -3,7 +3,7 @@ import { characterProfileSchema, type CastDetail } from "../../packages/contract
 import { campaignOrigin, campaignSubject, startingSubject, subjectFromLegacyContext, type StartingProfile } from "../../packages/client-core/src/characters/subject.js";
 
 const id = "10000000-0000-4000-8000-000000000001";
-const detail = (): CastDetail => ({ character: { id, name: "Mira", aliases: ["M"], origin: { kind: "manual" }, profile: {}, revision: 3, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }, revision: 4, boundary: { turnNumber: 20, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [], editorDestination: null });
+const detail = (): CastDetail => ({ character: { id, name: "Mira", aliases: ["M"], origin: { kind: "manual" }, profile: {}, revision: 3, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }, revision: 4, boundary: { turnNumber: 20, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [] });
 const seeded = () => { const d = detail(), profile = characterProfileSchema.parse({ story: { role: "Guide" } }); d.character.originProfile = { seedEventId: id, worldVersionId: id, entityId: "mira", rosterName: "Mira", rosterAliases: [], legacyCharacterText: "", profile, evidence: { kind: "world", worldVersionId: id, sourcePath: "/x" } }; return d; };
 const startingProfile = (): StartingProfile => ({ name: "Mira", profile: characterProfileSchema.parse({}), revision: 1 });
 

@@ -260,7 +260,6 @@ async function installHarness(page: Page, options: HarnessOptions = {}): Promise
     if (request.method() === "GET" && path === `/api/v1/campaigns/${options.campaign ?? campaignId}/turns`) return respond(payloads.turns);
     if (request.method() === "GET" && (path === `/api/v1/campaigns/${options.campaign ?? campaignId}/state` || path === `/api/v1/campaigns/${options.campaign ?? campaignId}/state/inspection`)) return respond(payloads.runtimeState);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${options.campaign ?? campaignId}/story-memory`) return respond({ level: "off", reviewMode: "off", availableLevels: ["off"] });
-    if (request.method() === "GET" && path === `/api/v1/campaigns/${options.campaign ?? campaignId}/character-profile`) return respond({ campaignId: options.campaign ?? campaignId, revision: 1, name: "", profile: {}, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "", rpgStats: [], defaultTriggers: [] });
     if (request.method() === "GET" && path === `/api/v1/campaigns/${options.campaign ?? campaignId}/illustration-config`) return respond(payloads.illustrationConfig);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${options.campaign ?? campaignId}/illustration-segments`) return respond(payloads.illustrationSegments);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${options.campaign ?? campaignId}/image-jobs`) return respond({ jobs: [] });

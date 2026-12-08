@@ -52,7 +52,7 @@ Writes require `expectedCastRevision`, `expectedBoundary` (turn number and timel
 
 Create accepts a name, aliases, and a sparse profile. Edit supports name/aliases, `setOverrides`, `clearOverrides`, `pinned`, `ignored`, and `pointOfViewEligible` (from Phase 5; see [Character editor redesign point-of-view writer](#character-editor-redesign-point-of-view-writer)). Setting a field to an empty string deliberately overrides any discovered value; clearing that override restores the supported discovered value, or leaves the field unknown when none exists. Names are not identity keys, so two characters can share a name. There is no public delete operation.
 
-Detail returns observations, current overrides, identity-event evidence, automatic attachments, and `unresolvedCandidateIds`. Writes to the Starting Character (the protagonist) are refused with one of two codes, listed after the table below; its profile is saved with its own route (see [Character editor redesign Starting Character profile](#character-editor-redesign-starting-character-profile)). Pin/ignore flags influence selection when the separate character-context gate is enabled.
+Detail returns observations, current overrides, identity-event evidence, automatic attachments, and `unresolvedCandidateIds`. Writes to the Starting Character (the protagonist) are refused with one code, described after the table below; its profile is saved with its own route (see [Character editor redesign Starting Character profile](#character-editor-redesign-starting-character-profile)). Pin/ignore flags influence selection when the separate character-context gate is enabled.
 
 | Response | Meaning |
 | --- | --- |
@@ -61,8 +61,7 @@ Detail returns observations, current overrides, identity-event evidence, automat
 | 409 `cast_generation_active` | Queued, active, or recoverable generation prevents an authority edit |
 | 409 `cast_idempotency_conflict` | Same key used with different input |
 | 422 `cast_invalid_request` | Invalid contract or fiction value |
-| 422 `cast_starting_character_fixed` | The Starting Character can never take this action. No `editorDestination` |
-| 422 `cast_protagonist_read_only` | Use the existing protagonist editor; carries `editorDestination` |
+| 422 `cast_starting_character_fixed` | The Starting Character cannot take this action |
 | 503 `cast_editing_disabled` | Operator gate is off |
 
 Submitting a turn can also be refused because of the chosen Point-of-View Character. These come from the generation routes, not the cast routes. All are HTTP 422, and no job is created:
@@ -77,22 +76,22 @@ Submitting a turn can also be refused because of the chosen Point-of-View Charac
 
 `pov_character_unavailable` is also the error code of a job that was already accepted; see [point-of-view switching](#character-editor-redesign-point-of-view-switching).
 
-**Starting Character refusals.** Two codes cover a refused write to the Starting Character, both HTTP 422:
+**Starting Character refusals.** A refused write to the Starting Character returns 422 `cast_starting_character_fixed`:
 
-- `cast_starting_character_fixed`, with no `editorDestination`, for actions the Starting Character can never take:
+- Actions the Starting Character can never take:
   - Remove and Restore;
   - Merge on either side, including merge preview and a self-merge;
   - promotion preview and Promote;
   - a PATCH containing `ignored`, `name`, `aliases` or `pointOfViewEligible: false`, with or without other fields (`pointOfViewEligible: true` is a no-op; see [Character editor redesign point-of-view writer](#character-editor-redesign-point-of-view-writer));
   - an authored-profile request containing `ignored`, `name`, `aliases` or `resetIdentity`, with or without other fields.
-- `cast_protagonist_read_only`, with `editorDestination` pointing to `/api/v1/campaigns/{id}/character-profile`, for every other refused write:
+- Writes that belong to its profile. Save them with the [starting-profile route](#character-editor-redesign-starting-character-profile):
   - a PATCH of other fields;
   - an authored-profile request of other fields;
   - draft preview;
   - an observation decision on a field outside the situation fields (Part 3b allows retract and restore on the situation fields only);
   - review detail confirm of a stable-field item (accept, and confirm of a situation-field item, are allowed from Part 3b).
 
-Compatibility window: `cast_protagonist_read_only` keeps its `editorDestination` through a compatibility window, then retires. The window starts with the release that first lets the Starting Character retract facts, undo State Edits, accept or confirm review items and undo Automatic matches. It ends one release after that release. That first release is Phase 3 Part 3b, described under Character editor redesign Starting Character writers below. No client reads either code today. `cast_protagonist_read_only` retires one release after Part 3b ships; its remaining uses then become `cast_starting_character_fixed` or a field-level code, so do not build a client on it.
+Until Phase 9c, the second group returned `cast_protagonist_read_only` with an `editorDestination`. Both are gone.
 
 ## History and portability
 
@@ -271,15 +270,15 @@ Phase 3 Part 3b of the [character editor redesign](../superpowers/specs/2026-12-
 
 **Newly allowed for the Starting Character:**
 
-- **Retract and restore** an Observation on a situation field (`state.location`, `state.condition`, `state.clothing`, `story.goals`, `state.status`; `CAST_POV_SITUATION_FIELDS`). The projected situation falls back to the next fact, or to unknown, and restoring the fact brings it back. An observation on any other field is still refused with `cast_protagonist_read_only`. An unknown or detached observation id returns `cast_invalid_request`, as for other characters. The detail read's `observationDecisionStatus` reports a situation fact as `eligible`, or `retracted` once retracted, so clients can offer Retract and Restore; a fact on any other field stays `read_only` with reason `protagonist`.
+- **Retract and restore** an Observation on a situation field (`state.location`, `state.condition`, `state.clothing`, `story.goals`, `state.status`; `CAST_POV_SITUATION_FIELDS`). The projected situation falls back to the next fact, or to unknown, and restoring the fact brings it back. An observation on any other field is refused with `cast_starting_character_fixed`. An unknown or detached observation id returns `cast_invalid_request`, as for other characters. The detail read's `observationDecisionStatus` reports a situation fact as `eligible`, or `retracted` once retracted, so clients can offer Retract and Restore; a fact on any other field stays `read_only` with reason `protagonist`.
 - **Accept** of a pending review item (not a Profile Edit Proposal), as an Observation.
-- **Confirm** of a situation-field review item, as a State Edit. Confirm of a stable-field item still returns `cast_protagonist_read_only` with `editorDestination`, so no cast override that the validator refuses is written.
+- **Confirm** of a situation-field review item, as a State Edit. Confirm of a stable-field item returns `cast_starting_character_fixed`, so no cast override that the validator refuses is written.
 - **Undo of its State Edits.** This was already allowed by the R1b writer.
-- **Detach** (undo) of an Automatic match attachment. The match's Observations leave the projection and the identity returns to review as an identity-only candidate. The Starting Character's profile and profile revision are never touched. The Starting Character has no identity or seed event, so detach has nothing else to target. A detach of any other event, or a repeated detach, returns `cast_invalid_request` with no `editorDestination`, as for other characters. Detach is written only through the detach route; the generic batch port refuses it.
+- **Detach** (undo) of an Automatic match attachment. The match's Observations leave the projection and the identity returns to review as an identity-only candidate. The Starting Character's profile and profile revision are never touched. The Starting Character has no identity or seed event, so detach has nothing else to target. A detach of any other event, or a repeated detach, returns `cast_invalid_request`, as for other characters. Detach is written only through the detach route; the generic batch port refuses it.
 
 The review candidate listing now offers accept for the Starting Character, and confirm only on situation fields. Profile Edit Proposals (R1b) keep their path: confirm or dismiss only.
 
-**Still refused.** Remove, Restore, Merge, Promote, Ignore and name or alias changes return `cast_starting_character_fixed`. Other Starting Character writes keep `cast_protagonist_read_only` with `editorDestination` through the compatibility window described under API contract. Behaviour for Discovered, Added and Starting Cast characters is unchanged.
+**Still refused.** Remove, Restore, Merge, Promote, Ignore and name or alias changes return `cast_starting_character_fixed`, and so does every other refused write. Behaviour for Discovered, Added and Starting Cast characters is unchanged.
 
 **Rollback boundary.** Part 3b is the first release that writes retract, restore and detach on the Starting Character, and it is a rollback boundary. After it ships, roll back only to a binary that has Part 3a, never an earlier one. A binary older than Part 3a still reads these journal shapes but cannot export them, so that campaign's Campaign Archive export and its owner's System Archive export fail; see [Deployment and rollback](deployment.md#character-editor-redesign-starting-character-writers-rollback-boundary). Do not delete data to force a downgrade.
 
@@ -420,9 +419,9 @@ Phase 8a lets another Cast member lead a turn in a Storyteller campaign. This is
 
 ## Character editor redesign Starting Character profile
 
-The Starting Character's profile moves into the cast journal in three releases. Phase 9a only reads it there. Phase 9b writes it there and keeps a copy on the campaign row. Phase 9c will remove the copy. [ADR 0051](../architecture/0051-cast-journal-owns-starting-character-profile.md) records the decision.
+The Starting Character's profile is in the cast journal. It moved there in three releases. Phase 9a only read it there. Phase 9b wrote it there and kept a copy on the campaign row. Phase 9c removed the copy and the old route. [ADR 0051](../architecture/0051-cast-journal-owns-starting-character-profile.md) records the decision.
 
-Every reader uses the view `campaign_starting_profiles`. To see the profile a campaign really uses, query the view, not `campaigns.character_profile`:
+Every reader uses the view `campaign_starting_profiles`. To see the profile a campaign uses, query the view:
 
 ```sql
 SELECT character_profile, character_profile_revision
@@ -430,13 +429,13 @@ SELECT character_profile, character_profile_revision
  WHERE campaign_id = '<campaign id>';
 ```
 
-- **Where the profile comes from.** The view compares the campaign row with the latest `set_starting_profile` command in `campaign_cast_events`. The higher profile revision wins, and the journal wins when they are equal. From Phase 9b each save writes both, so they are equal. They differ after a rollback to Phase 9a, which edits the row only. That edit has the higher revision, so it wins when Phase 9b returns. A null profile still means that the campaign reads its world snapshot.
-- **Saving (Phase 9b).** `PUT /api/v1/campaigns/:campaignId/cast/:characterId/starting-profile` saves the profile and the State Edits of one section together. Both are written, or neither. Send `expectedCastRevision`, `expectedBoundary`, `expectedProfileRevision`, an `idempotencyKey`, the whole `name` and `profile`, `editSource`, and optionally `situation`, a list of `set` and `clear` actions on situation fields. The body limit is 4 MiB. Another character returns 422 `cast_not_starting_character`. A change to the cast or the profile since the page was read returns 409 `cast_revision_conflict` and saves nothing.
-- **The old route.** `PUT /api/v1/campaigns/:campaignId/character-profile` still works and writes the same event. It now sends the header `Deprecation: true`. The clients use it for Organize with AI and while cast editing is off.
+- **Where the profile comes from.** The view reads the latest `set_starting_profile` command in `campaign_cast_events`. Without one, the profile is null and the campaign reads its world snapshot.
+- **Saving.** `PUT /api/v1/campaigns/:campaignId/cast/:characterId/starting-profile` saves the profile and the State Edits of one section together. Both are written, or neither. Send `expectedCastRevision`, `expectedBoundary`, `expectedProfileRevision`, an `idempotencyKey`, the whole `name` and `profile`, `editSource`, and optionally `situation`, a list of `set` and `clear` actions on situation fields. The body limit is 4 MiB. Another character returns 422 `cast_not_starting_character`. A change to the cast or the profile since the page was read returns 409 `cast_revision_conflict` and saves nothing. While cast editing is off, the route still saves the profile. With `situation` or `draftEvidenceFences` it then returns 503 `cast_editing_disabled`.
+- **The old route.** `GET` and `PUT /api/v1/campaigns/:campaignId/character-profile` were removed in Phase 9c and return 404. The cast detail holds the profile as `startingProfile`. `POST .../character-profile/organize` stays. It proposes values and saves nothing.
 - **What a save does.** It raises the profile revision and the cast revision by one, adds an edit record, ends the active model chains, and is refused during an unfinished generation. Its event has the effective turn 0, so a rewind does not undo it.
-- **Copies and archives.** Campaign Archives and System Archives leave the command out. They carry the profile itself, as before, and archive formats do not change, so Phase 9a can import them. An import writes the profile into the new campaign's journal at the same revision. A branch or a transfer writes it at revision 1. An archive that holds the command is refused.
+- **Copies and archives.** Campaign Archives and System Archives leave the command out. They carry the profile itself, as before, and archive formats do not change. An import writes the profile into the new campaign's journal at the same revision. A branch or a transfer writes it at revision 1. An archive that holds the command is refused.
 - **Names that cannot be shown.** A Starting Character without a usable name now reads as "Unnamed character". An unfinished generation of such a campaign becomes stale once.
-- **Deployment.** See [Starting Character profile readers](deployment.md#character-editor-redesign-starting-character-profile-readers) and [Starting Character profile writer](deployment.md#character-editor-redesign-starting-character-profile-writer).
+- **Deployment.** See [Starting Character profile readers](deployment.md#character-editor-redesign-starting-character-profile-readers), [Starting Character profile writer](deployment.md#character-editor-redesign-starting-character-profile-writer) and [Starting Character profile cleanup](deployment.md#character-editor-redesign-starting-character-profile-cleanup).
 
 ## Character tracking R2 to R4 readers
 
@@ -552,7 +551,7 @@ Release R1b of [character tracking](../superpowers/specs/2026-11-30-character-tr
 - **Profile Edit Proposals.** A lasting story change for the Starting Character, or for a Starting Cast Character, is no longer dropped or recorded as an Observation. It is held for review as a candidate row whose `reason`, and whose `resolution_receipt.pendingObservations` entry `reason`, are both `profile_edit_proposal`. Discovery publication and identity review (attaching a candidate to one of these characters, or seeding a Starting Cast Character from it) both create it, and record only the other observations. Its receipt is anchored at its source turn, so rewinding to that turn keeps it a proposal. A value equal to the current authored value, which for the Starting Character is the inherited snapshot profile until it is first edited, is not proposed. The review shows that authored value as **Current**, and names the profile field **Apply** replaces when it differs from the cast field. The lasting fields of the Starting Character are every cast field except the situation fields (location, condition, clothing, goals and status). The lasting fields of a Starting Cast Character are those where `isSeededFixedCandidateHidden` is true for its campaign profile. `appearance.description` maps to the authored path `appearance.otherVisualDetails`; every other field maps to the authored path of the same name.
   - **Apply to profile** is the existing review decision `confirm`. For the Starting Character it saves through `writeStartingCharacterProfile` with edit source `manual`; for a Starting Cast Character it saves through the `edit_authored_profile` command. `accept` is refused for a proposal. Applying a Starting Character proposal also fences on the campaign profile revision the review listed it at (`profileRevision` in the review detail, sent back as `expectedProfileRevision`), so a profile edit made elsewhere after the proposal was shown is never silently overwritten: the stale Apply fails with `cast_revision_conflict` and the proposal stays pending. A Starting Cast proposal is already fenced by its character revision.
   - **Dismiss** is the existing `dismiss`. It leaves the profile unchanged and suppresses the same proposal on repeat publication.
-- **State Edits and status.** The Starting Character accepts `override` and `clear_override` on the situation fields (`state.location`, `state.condition`, `state.clothing`, `story.goals`) and on `state.status`; any other field still returns `cast_protagonist_read_only`, and name, aliases and ignore still return `cast_starting_character_fixed`. Status (`alive`, `dead`, `missing`, `departed`) is set by user State Edits only: discovery does not detect it yet. A Starting Cast Character may override `state.status` too. The user may set any value, including reverting from `dead`. Story generation reads the Starting Character's cast situation only through the Point-of-View block described under Character tracking R1c below.
+- **State Edits and status.** The Starting Character accepts `override` and `clear_override` on the situation fields (`state.location`, `state.condition`, `state.clothing`, `story.goals`) and on `state.status`; any other field, name, aliases and ignore return `cast_starting_character_fixed`. Status (`alive`, `dead`, `missing`, `departed`) is set by user State Edits only: discovery does not detect it yet. A Starting Cast Character may override `state.status` too. The user may set any value, including reverting from `dead`. Story generation reads the Starting Character's cast situation only through the Point-of-View block described under Character tracking R1c below.
 
 **Portability.** The shapes above already travel through the R0 archive readers, and the integration tests cover them:
 

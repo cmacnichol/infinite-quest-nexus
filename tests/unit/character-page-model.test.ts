@@ -9,7 +9,7 @@ const id = "10000000-0000-4000-8000-000000000001";
 const otherId = "10000000-0000-4000-8000-000000000002";
 const fact = (key: string, field: CastObservation["field"], value: string, turn: number): CastObservation => ({ id: key, characterId: id, field, value, mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: { kind: "turn", turnId: id, turnNumber: turn, narrationRevision: 0, sourceHash: "a".repeat(64), paragraphId: "p", quote: value } });
 const detail = (origin: CastDetail["character"]["origin"] = { kind: "manual" }, edit: (character: CastDetail["character"]) => void = () => {}): CastDetail => {
-  const d: CastDetail = { character: { id, name: "Mira", aliases: [], origin, profile: {}, revision: 1, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }, revision: 1, boundary: { turnNumber: 20, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [], editorDestination: null };
+  const d: CastDetail = { character: { id, name: "Mira", aliases: [], origin, profile: {}, revision: 1, pinned: false, ignored: false, firstObservedTurn: 0, lastObservedTurn: 0, lastMentionedTurn: null }, revision: 1, boundary: { turnNumber: 20, timelineRevision: 0 }, observations: [], overrides: [], identityEvents: [], autoMatches: [], unresolvedCandidateIds: [] };
   edit(d.character);
   return d;
 };

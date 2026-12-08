@@ -5,6 +5,7 @@ import { createPostgresCampaignCastRepository } from "../../packages/database/sr
 import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { castEffectiveAliases, castPointOfViewEligible, type CastCommand } from "../../packages/contracts/src/campaign-cast.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("cast v7 journal projection", () => {
@@ -22,8 +23,9 @@ integration("cast v7 journal projection", () => {
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Cast v7 fixture')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
       [worldVersionId, worldId, ownerUserId, JSON.stringify({ entities: [] })]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Cast v7 fixture',3,$4)",
-      [campaignId, ownerUserId, worldVersionId, JSON.stringify({ name: "Iven", profile: { story: { role: "courier" } } })]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Cast v7 fixture',3)",
+      [campaignId, ownerUserId, worldVersionId]);
+    await storeStartingProfile(pool, campaignId, { name: "Iven", profile: { story: { role: "courier" } } });
     return { scope: { ownerUserId, campaignId }, boundary: { turnNumber: 3, timelineRevision: 0 } };
   }
 

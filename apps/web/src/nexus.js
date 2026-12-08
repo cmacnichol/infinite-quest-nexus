@@ -3,7 +3,7 @@ import { MAX_PLAYABLE_CHARACTERS, playableCharacterSchema } from "@infinite-ques
 import { renderPlayModeSelect } from "./play-mode-select.js";
 import { openCastSuggestions } from "./character-editor/suggest-cast.js";
 import { bindWorldRosterAdd, renderWorldRosterLists } from "./character-editor/world-roster-lists.js";
-import { characterPageProfile, createLegacyCastPanel } from "./campaign-cast-panel.js";
+import { createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { createWorldFormSession } from "./character-editor/world-form-session.js";
 import { createPhotoControl } from "./character-editor/photo-control.js";
 import { duplicateNameMessage, mountWorldCharacterEditor, worldEditorSectionForPath } from "./character-editor/world-character-editor.js";
@@ -8042,12 +8042,11 @@ const campaignCastPanel = createLegacyCastPanel({
   generationActive: () => false,
   checkLock: async id => campaignCharacterGenerationLocked(await characterApi.generation.syncStatus(id)),
   playMode: () => playModeForTurnControl(campaignTurnControlStyle(selectedCampaign?.turnControlStyle)),
-  loadProfile: async id => characterPageProfile(await characterApi.campaigns.getCharacterProfile(id)),
+  loadState: id => characterApi.campaigns.state(id),
   castEditing: () => castEditingEnabled !== false,
   // This page has no selector, so the server's choice is the current one. Game campaigns do not ask.
   pointOfView: async id => playModeForTurnControl(campaignTurnControlStyle(selectedCampaign?.turnControlStyle)) === "storyteller"
     ? currentPointOfView({ read: await campaignCastApi.pointOfView(id), chosenId: null, lostName: null }) : null,
-  saveProfile: (campaign, update) => characterApi.campaigns.updateCharacterProfile(campaign, update),
   organizeCharacter: (campaign, request) => characterApi.campaigns.organizeCharacter(campaign, request),
   navigateToTurn: async turn => { if (selectedCampaign) window.location.assign("/story/" + encodeURIComponent(selectedCampaign.id) + "?turn=" + encodeURIComponent(turn)); },
   onMatchingChanged: (campaign, characterMatching) => campaignCharacterSettingsChanged(campaign, { characterMatching })

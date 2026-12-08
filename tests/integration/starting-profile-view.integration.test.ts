@@ -21,6 +21,7 @@ import { createPostgresSystemArchiveExportRepository } from "../../packages/data
 import { readTurnVisualReference } from "../../packages/database/src/turn-visual-reference.js";
 import { organizeCampaignCharacterProfileForOwner } from "../../services/runtime/src/provider-character-organization-adapter.js";
 import { branchCampaign, getCampaignCharacterProfile, importLegacyStory, listCampaigns, previewCampaignWorldTransfer, rewindCampaign, transferCampaignWorld, updateCampaignCharacterProfile } from "../helpers/memory-aware-services.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("Starting Character profile view", () => {
@@ -43,9 +44,7 @@ integration("Starting Character profile view", () => {
     return { scope, repo, characterId };
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>;
-  const setColumn = (f: Fixture, profile: unknown, revision: number) => pool.query(
-    "UPDATE campaigns SET character_profile=$2,character_profile_revision=$3 WHERE id=$1", [f.scope.campaignId, profile === null ? null : JSON.stringify(profile), revision]);
-  /** No writer emits this command in release 9a, so the journal row is fixture data, as release 9b will store it. */
+  /** Adds one profile event, without the checks and the edit record of a save. */
   async function setJournal(f: Fixture, profile: ReturnType<typeof person>, profileRevision: number, characterId = f.characterId, more: CastCommand[] = [], client: Pick<DatabasePool, "query"> = pool) {
     const eventId = randomUUID();
     const revision = Number((await client.query("UPDATE campaign_cast_state SET revision=revision+1 WHERE campaign_id=$1 RETURNING revision", [f.scope.campaignId])).rows[0]!.revision);
@@ -57,23 +56,19 @@ integration("Starting Character profile view", () => {
   const read = (scope: Fixture["scope"]) => withTransaction(pool, client => readStartingProfile(client, scope));
   const starting = async (f: Fixture) => (await f.repo.current(f.scope)).characters.find(item => item.id === f.characterId)!;
 
-  it("the view returns the column without an event, the journal when equal, and whichever has the higher revision", async () => {
+  it("the view returns the last event, and nothing without one", async () => {
     const f = await fixture();
-    await setColumn(f, person("Column"), 3);
-    expect(await read(f.scope)).toMatchObject({ stored: { name: "Column" }, revision: 3 });
-    await setJournal(f, person("Older"), 2);
-    expect(await read(f.scope)).toMatchObject({ stored: { name: "Column" }, revision: 3 });
-    await setJournal(f, person("Equal"), 3);
-    expect(await read(f.scope)).toMatchObject({ stored: { name: "Equal" }, revision: 3, effective: { name: "Equal" } });
-    await setJournal(f, person("Newer"), 4);
-    expect(await read(f.scope)).toMatchObject({ stored: { name: "Newer" }, revision: 4 });
-    await setColumn(f, person("Column again"), 5);
-    expect(await read(f.scope)).toMatchObject({ stored: { name: "Column again" }, revision: 5 });
+    await storeStartingProfile(pool, f.scope.campaignId, null);
+    expect(await read(f.scope)).toMatchObject({ stored: null, revision: 0 });
+    await setJournal(f, person("First"), 1);
+    expect(await read(f.scope)).toMatchObject({ stored: { name: "First" }, revision: 1, effective: { name: "First" } });
+    await setJournal(f, person("Second"), 2);
+    expect(await read(f.scope)).toMatchObject({ stored: { name: "Second" }, revision: 2 });
   });
 
   it("null profile and revision 0 stay so, and the world snapshot is read", async () => {
     const f = await fixture();
-    await setColumn(f, null, 0);
+    await storeStartingProfile(pool, f.scope.campaignId, null);
     await pool.query("UPDATE campaigns SET character_snapshot=jsonb_build_object('id',selected_character_id,'name','Snapshot Mara','characterText','A courier.') WHERE id=$1", [f.scope.campaignId]);
     const row = (await pool.query("SELECT character_profile,character_profile_revision FROM campaign_starting_profiles WHERE campaign_id=$1", [f.scope.campaignId])).rows[0];
     expect(row).toEqual({ character_profile: null, character_profile_revision: 0 });
@@ -83,7 +78,7 @@ integration("Starting Character profile view", () => {
   it("two owners never see each other's rows", async () => {
     const f = await fixture(), otherOwner = randomUUID();
     await pool.query("INSERT INTO users(id,display_name) VALUES($1,'Other owner')", [otherOwner]);
-    await setColumn(f, person("Mine"), 1);
+    await setJournal(f, person("Mine"), 1);
     await expect(read({ ownerUserId: otherOwner, campaignId: f.scope.campaignId })).rejects.toThrow();
     const rows = (await pool.query("SELECT 1 FROM campaign_starting_profiles WHERE owner_user_id=$1", [otherOwner])).rows;
     expect(rows).toEqual([]);
@@ -118,9 +113,9 @@ integration("Starting Character profile view", () => {
     expect((await destination.repo.current(destination.scope)).characters.find(item => item.origin.kind === "protagonist")).toMatchObject({ pinned: true });
   });
 
-  it.each(["branch", "transfer"] as const)("a %s of a campaign with the command at revision 7 shows an edit made afterwards on the column", async operation => {
+  it.each(["branch", "transfer"] as const)("a %s of a campaign with the command at revision 7 restarts at revision 1", async operation => {
     const f = await fixture();
-    await setColumn(f, person("Before"), 6);
+    await setJournal(f, person("Before"), 6);
     await setJournal(f, person("Journal"), 7);
     let campaignId: string;
     if (operation === "branch") {
@@ -134,11 +129,8 @@ integration("Starting Character profile view", () => {
       campaignId = (await transferCampaignWorld(pool, f.scope.campaignId, campaignTransferCommitRequestSchema.parse({ ...request, idempotencyKey: randomUUID(),
         expectedActiveTurnNumber: preview.expectedActiveTurnNumber, expectedStateRevision: preview.expectedStateRevision, sourceFingerprint: preview.sourceFingerprint }))).targetCampaignId;
     }
-    const copy = { ...f, scope: { ownerUserId, campaignId } };
-    // The copy starts again at revision 1. A copied revision 7 would hide the column's next edits.
     expect((await pool.query("SELECT idempotency_key FROM campaign_cast_events WHERE campaign_id=$1 AND payload::text LIKE '%set_starting_profile%'", [campaignId])).rows).toEqual([{ idempotency_key: "starting-profile:1" }]);
-    await setColumn(copy, person("Edited copy"), 2);
-    expect(await read(copy.scope)).toMatchObject({ stored: { name: "Edited copy" }, revision: 2 });
+    expect(await read({ ownerUserId, campaignId })).toMatchObject({ stored: { name: "Journal" }, revision: 1 });
   });
 
   it("a Starting Character whose name is not fiction reads as Unnamed character", async () => {
@@ -170,10 +162,10 @@ integration("Starting Character profile view", () => {
   });
 
   describe("readers", () => {
-    /** The campaign row holds an older profile than the journal, as a release 9b campaign does when 9a reads it. */
+    /** A campaign whose profile was edited, so a reader of an earlier event shows. */
     async function newerInJournal() {
       const f = await fixture();
-      await setColumn(f, person("Stale Name", "stale role"), 3);
+      await setJournal(f, person("Stale Name", "stale role"), 3);
       await setJournal(f, campaignCharacterProfileSchema.parse({ name: "Journal Name", profile: { story: { role: "harbor pilot" },
         identity: { aliases: ["The Pilot"] }, appearance: { hair: "copper braid" } } }), 4);
       const row = (await pool.query("SELECT world_version_id,active_turn_number FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0];
@@ -184,17 +176,17 @@ integration("Starting Character profile view", () => {
       { ...f.scope, operationKind: "append", expectedTurnNumber: activeTurn + 1, baseIdentityVersion, castContextVersion: "cast-context-v2",
         ...(baseIdentityVersion === "generation-base-v5" ? { pointOfViewCharacterId: f.characterId } : {}) }));
 
-    it.each(["generation-base-v3", "generation-base-v4", "generation-base-v5"] as const)("%s names the same profile from the journal as from the campaign row", async version => {
+    it.each(["generation-base-v3", "generation-base-v4", "generation-base-v5"] as const)("%s names the profile and its revision", async version => {
       const f = await fixture(), active = (await f.repo.current(f.scope)).boundary.turnNumber;
-      const pick = async () => { const { characterProfileRevision, characterProfileFingerprint, pointOfViewProfileFingerprint } = (await base(f, active, version)).baseIdentity as Record<string, unknown>;
-        return { characterProfileRevision, characterProfileFingerprint, pointOfViewProfileFingerprint }; };
-      await setColumn(f, person("Same", "same role"), 3);
-      const column = await pick();
-      expect(column).toMatchObject({ characterProfileRevision: 3, characterProfileFingerprint: expect.any(String) });
-      await setColumn(f, person("Older", "older role"), 2);
-      expect(await pick()).not.toEqual(column);
+      const pick = async () => { const { characterProfileRevision, characterProfileFingerprint } = (await base(f, active, version)).baseIdentity as Record<string, unknown>;
+        return { characterProfileRevision, characterProfileFingerprint }; };
       await setJournal(f, person("Same", "same role"), 3);
-      expect(await pick()).toEqual(column);
+      const first = await pick();
+      expect(first).toMatchObject({ characterProfileRevision: 3, characterProfileFingerprint: expect.any(String) });
+      await setJournal(f, person("Other", "other role"), 4);
+      const second = await pick();
+      expect(second).toMatchObject({ characterProfileRevision: 4 });
+      expect(second.characterProfileFingerprint).not.toBe(first.characterProfileFingerprint);
     });
 
     it("the prompt's character authority", async () => {
@@ -265,7 +257,7 @@ integration("Starting Character profile view", () => {
       expect((await listCampaigns(pool)).find(item => item.id === f.scope.campaignId)).toMatchObject({ selectedCharacterName: "Journal Name" });
       expect(await getCampaignCharacterProfile(pool, f.scope.campaignId)).toMatchObject({ name: "Journal Name", revision: 4 });
       const next = { ...person("Saved Name", "captain"), editSource: "manual" as const };
-      await expect(updateCampaignCharacterProfile(pool, f.scope.campaignId, { ...next, expectedRevision: 3 })).rejects.toMatchObject({ statusCode: 409 });
+      await expect(updateCampaignCharacterProfile(pool, f.scope.campaignId, { ...next, expectedRevision: 3 })).rejects.toMatchObject({ code: "cast_revision_conflict" });
       expect(await updateCampaignCharacterProfile(pool, f.scope.campaignId, { ...next, expectedRevision: 4 })).toMatchObject({ revision: 5 });
       expect(await read(f.scope)).toMatchObject({ stored: { name: "Saved Name" }, revision: 5 });
       expect((await pool.query("SELECT previous_profile->>'name' AS name FROM campaign_character_profile_edits WHERE campaign_id=$1 AND revision=5", [f.scope.campaignId])).rows).toEqual([{ name: "Journal Name" }]);
@@ -280,7 +272,7 @@ integration("Starting Character profile view", () => {
 
     it("the Characters workspace notices a newer profile in the journal", async () => {
       const f = await fixture();
-      await setColumn(f, person("Stale Name"), 3);
+      await setJournal(f, person("Stale Name"), 3);
       expect(JSON.stringify(await f.repo.workspaceRead!(f.scope))).toContain("Stale Name");
       await setJournal(f, person("Journal Name"), 4);
       expect(JSON.stringify(await f.repo.workspaceRead!(f.scope))).toContain("Journal Name");
@@ -296,10 +288,10 @@ integration("Starting Character profile view", () => {
 
     it("a save that waited for another save's lock gets the revision conflict, not a server error", async () => {
       const f = await fixture();
-      await setColumn(f, person("Before"), 3);
+      await setJournal(f, person("Before"), 3);
       const first = await pool.connect();
       try {
-        // The other save as release 9b does it: it locks the campaign, then writes the journal only.
+        // The other save: it locks the campaign, then writes the journal.
         await first.query("BEGIN");
         await first.query("SELECT 1 FROM campaigns WHERE id=$1 FOR UPDATE", [f.scope.campaignId]);
         const second = updateCampaignCharacterProfile(pool, f.scope.campaignId, { ...person("Second"), expectedRevision: 3, editSource: "manual" }).catch((error: unknown) => error);
@@ -307,7 +299,7 @@ integration("Starting Character profile view", () => {
         await first.query("UPDATE campaigns SET updated_at=now() WHERE id=$1", [f.scope.campaignId]);
         await setJournal(f, person("First"), 4, f.characterId, [], first);
         await first.query("COMMIT");
-        expect(await second).toMatchObject({ statusCode: 409 });
+        expect(await second).toMatchObject({ code: "cast_revision_conflict" });
       } finally {
         await first.query("ROLLBACK");
         first.release();

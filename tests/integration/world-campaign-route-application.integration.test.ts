@@ -12,6 +12,7 @@ import { supportsSecureGeneratedArchiveStaging } from "../../services/api/src/ar
 import { buildServer } from "../../services/api/src/server.js";
 import { createApiWorldCampaignApplication } from "../helpers/runtime-application-fixtures.js";
 import { inertStorageServerOptions, serverOptions } from "../helpers/build-server-options.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe.sequential : describe.skip;
@@ -716,27 +717,18 @@ integration("world campaign Fastify production application cutover", () => {
     forget(trackedCampaigns, campaign.id);
   });
 
-  it("exercises character profile and campaign transfer routes against production PostgreSQL", async () => {
+  it("the removed route returns 404, and Organize and campaign transfer work against production PostgreSQL", async () => {
     const sourceWorld = await createPublishedWorld("transfer source");
     const targetWorld = await createPublishedWorld("transfer target");
     const source = await createCampaign("transfer source", sourceWorld.published.worldVersionId);
 
-    const profile = await app.inject({
-      method: "GET",
-      url: `/api/v1/campaigns/${source.campaign.id}/character-profile`
-    });
-    expect(profile.statusCode).toBe(200);
-    expect(profile.json()).toMatchObject({ campaignId: source.campaign.id, revision: 0 });
-
-    const update = await app.inject({
-      method: "PUT",
-      url: `/api/v1/campaigns/${source.campaign.id}/character-profile`,
-      payload: { expectedRevision: 0, name: "Route Explorer", profile: {} }
-    });
-    expect(update.statusCode).toBe(200);
-    expect(update.json()).toMatchObject({ campaignId: source.campaign.id, revision: 1 });
-    // The combined save replaces this route.
-    expect(update.headers.deprecation).toBe("true");
+    // The Starting Character is read and saved as a cast member. The route of its own is gone.
+    for (const method of ["GET", "PUT"] as const) {
+      const removed = await app.inject({ method, url: `/api/v1/campaigns/${source.campaign.id}/character-profile`,
+        ...(method === "PUT" ? { payload: { expectedRevision: 0, name: "Route Explorer", profile: {} } } : {}) });
+      expect(removed.statusCode).toBe(404);
+    }
+    await storeStartingProfile(pool, source.campaign.id, { name: "Route Explorer", profile: {} });
 
     const organize = await withTextProvidersUnavailable(() => app.inject({
       method: "POST",

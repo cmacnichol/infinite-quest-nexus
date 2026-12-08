@@ -6,6 +6,7 @@ import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool 
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { POINT_OF_VIEW_SITUATION_VERSION } from "../../packages/contracts/src/campaign-cast-context.js";
 import { sha256 } from "../../packages/domain/src/text.js";
+import { removeCast, storeStartingProfile } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("Point-of-View situation read", () => {
@@ -22,8 +23,9 @@ integration("Point-of-View situation read", () => {
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Point-of-View situation')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
       [worldVersionId, worldId, ownerUserId, JSON.stringify({ world: { title: "Point-of-View situation" } })]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Point-of-View situation',1,$4)",
-      [campaignId, ownerUserId, worldVersionId, JSON.stringify({ name: "Iven", profile: { story: { role: "courier" } } })]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Point-of-View situation',1)",
+      [campaignId, ownerUserId, worldVersionId]);
+    await storeStartingProfile(pool, campaignId, { name: "Iven", profile: { story: { role: "courier" } } });
     return { ownerUserId, campaignId };
   }
 
@@ -88,6 +90,7 @@ integration("Point-of-View situation read", () => {
 
   it("returns null when the campaign has no Starting Character cast row", async () => {
     const scope = await campaign();
+    await removeCast(pool, scope.campaignId);
     expect(await withTransaction(pool, client => readPointOfViewSituationWithClient(client, scope, { boundary: { turnNumber: 1, timelineRevision: 0 } }))).toBeNull();
   });
 

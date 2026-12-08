@@ -90,7 +90,6 @@ async function installFixture(page: Page): Promise<Fixture> {
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/turns`) return respond(turns());
     if (request.method() === "GET" && (path === `/api/v1/campaigns/${fixture.campaignId}/state` || path === `/api/v1/campaigns/${fixture.campaignId}/state/inspection`)) return respond(fixture.runtimeState);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/story-memory`) return respond({ level: "off", reviewMode: "off", availableLevels: ["off"] });
-    if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/character-profile`) return respond({ campaignId: fixture.campaignId, revision: 1, name: "", profile: {}, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "", rpgStats: [], defaultTriggers: [] });
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/illustration-config`) return respond(fixture.illustrationConfig);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/illustration-segments`) return respond(fixture.illustrationSegments);
     if (request.method() === "GET" && path === `/api/v1/campaigns/${fixture.campaignId}/image-jobs`) return respond({ jobs: [] });

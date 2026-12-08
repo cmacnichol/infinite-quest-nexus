@@ -1,7 +1,6 @@
 import type {
   CampaignBranchResponse,
   CampaignBranchRequest,
-  CampaignCharacterProfile,
   CampaignCharacterProfileUpdate,
   CampaignCreateResponse,
   CampaignCreateRequest,
@@ -12,7 +11,6 @@ import type {
   CampaignRuntimeStateContent,
   CampaignRuntimeStateUpdate,
   CampaignSyncStatus,
-  CampaignTracker,
   CampaignTransferCommitRequest,
   CampaignTransferFinding,
   CampaignTransferPreviewRequest,
@@ -21,8 +19,6 @@ import type {
   CharacterProfileOrganizationResult,
   CharacterProfileOrganizationRequest,
   PlayerCampaignConfig,
-  PlayerEventTrigger,
-  PlayerRpgStat,
   PlayableCharacter,
   CastSuggestionPreviewRequest,
   CastSuggestionPreviewResponse,
@@ -410,24 +406,6 @@ export type CampaignStateEditSource = Readonly<
 export type CampaignStateCorrectionSource = CampaignRuntimeState;
 export type CampaignStateCorrectionView = DeepReadonly<CampaignStateCorrectionSource>;
 
-export type CharacterProfileView = Readonly<{
-  campaignId: string;
-  characterId: string | null;
-  revision: number;
-  name: string;
-  profile: DeepReadonly<CampaignCharacterProfile["profile"]>;
-  storedProfile: DeepReadonly<CampaignCharacterProfile> | null;
-  inheritedFromSnapshot: boolean;
-  legacyCharacterText: string;
-  rpgStats: readonly DeepReadonly<PlayerRpgStat>[];
-  defaultTriggers: readonly DeepReadonly<PlayerEventTrigger | CampaignTracker>[];
-}>;
-export type CharacterProfileUpdateView = Readonly<{
-  campaignId: string;
-  revision: number;
-  name: string;
-  profile: DeepReadonly<CampaignCharacterProfile["profile"]>;
-}>;
 export type CharacterProfileOrganizationView = DeepReadonly<CharacterProfileOrganizationResult>;
 
 export type DashboardProviderCostTotalView = Readonly<{

@@ -53,7 +53,7 @@ integration("campaign cast editing API", () => {
     const main = (await app.inject({ url: base })).json().characters.find((row: {origin:{kind:string}}) => row.origin.kind === "protagonist");
     const rejected = await app.inject({ method: "POST", url: base + "/" + main.id + "/remove", payload: command(restored.json().revision,main.revision) });
     expect(rejected.statusCode).toBe(422); expect(rejected.json().code).toBe("cast_starting_character_fixed");
-    expect(rejected.json()).not.toHaveProperty("editorDestination"); await app.close();
+    await app.close();
   });
   it("keeps lifecycle writers gated independently of cast editing and presets", async () => {
     const { app, base, write } = await fixture(true, true);
@@ -986,10 +986,9 @@ integration("campaign cast editing API", () => {
       const ignore = await live.app.inject({ method: "PATCH", url: `${live.base}/${hero.id}`, payload: { ...live.write, expectedCharacterRevision: 0, ignored: true } });
       expect(ignore.statusCode).toBe(422);
       expect(ignore.json().code).toBe("cast_starting_character_fixed");
-      expect(ignore.json()).not.toHaveProperty("editorDestination");
       const patch = await live.app.inject({ method: "PATCH", url: `${live.base}/${hero.id}`, payload: { ...live.write, expectedCharacterRevision: 0, setOverrides: { "appearance.description": "Tall" } } });
       expect(patch.statusCode).toBe(422);
-      expect(patch.json()).toMatchObject({ code: "cast_protagonist_read_only", editorDestination: expect.stringContaining("character-profile") });
+      expect(patch.json()).toMatchObject({ code: "cast_starting_character_fixed" });
       expect((await live.app.inject({ method: "POST", url: live.base, payload: { ...live.write, ownerUserId: randomUUID(), name: "Mara", aliases: [], profile: {} } })).statusCode).toBe(422);
       expect((await live.app.inject({ method: "POST", url: live.base, payload: { ...live.write, name: "x".repeat(350_000), aliases: [], profile: {} } })).statusCode).toBe(413);
     } finally { await live.app.close(); }

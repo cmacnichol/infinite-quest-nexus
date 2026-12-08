@@ -3,7 +3,6 @@ import type {
   BoundedCampaignTurnPageRequest,
   CampaignBranchRequest,
   CampaignBranchView,
-  CampaignCharacterProfileUpdate,
   CampaignCreateView,
   CampaignCreateRequest,
   CampaignListSource,
@@ -32,8 +31,6 @@ import type {
   CampaignWorldMigrationRequest,
   CharacterProfileOrganizationRequest,
   CharacterProfileOrganizationView,
-  CharacterProfileUpdateView,
-  CharacterProfileView,
   DashboardSource,
   DashboardView,
   CastSuggestionPreviewRequest,
@@ -134,11 +131,6 @@ export interface BoundedCampaignTurnPagePort {
   readTurnPage(scope: CampaignScope, request: BoundedCampaignTurnPageRequest): Promise<BoundedCampaignTurnPageSource>;
 }
 
-export interface CharacterProfileRepositoryPort {
-  getCampaignCharacterProfile(transaction: WorldCampaignReadContext, scope: CampaignScope): Promise<CharacterProfileView>;
-  updateCampaignCharacterProfile(transaction: WorldCampaignCommandContext, scope: CampaignScope, request: CampaignCharacterProfileUpdate): Promise<WorldCampaignRepositoryResult<CharacterProfileUpdateView>>;
-}
-
 /** Temporary 14c -> 14d provider/prompt collaborator; it carries no profile or credential object. */
 export interface CharacterProfileOrganizerPort {
   organizeCampaignCharacterProfile(scope: CampaignScope, request: CharacterProfileOrganizationRequest): Promise<CharacterProfileOrganizationView>;
@@ -181,7 +173,6 @@ export type WorldCampaignApplicationDependencies = Readonly<{
   state: CampaignStateRepositoryPort;
   sync: CampaignSyncRepositoryPort;
   turnPages: BoundedCampaignTurnPagePort;
-  characters: CharacterProfileRepositoryPort;
   characterOrganizer: CharacterProfileOrganizerPort;
   transfers: CampaignTransferRepositoryPort;
   dashboard: DashboardRepositoryPort;
@@ -250,8 +241,6 @@ export interface WorldCampaignApplication {
   getCampaignRuntimeState(scope: CampaignScope, requestedTurnNumber?: number, includeRecordedResolution?: boolean): Promise<CampaignStateCorrectionView>;
   updateCampaignRuntimeState(scope: CampaignScope, request: CampaignRuntimeStateUpdate): Promise<CampaignStateCorrectionView>;
   getCampaignSyncStatus(scope: CampaignScope, request: SyncStatusRequest): Promise<CampaignSyncStatusView>;
-  getCampaignCharacterProfile(scope: CampaignScope): Promise<CharacterProfileView>;
-  updateCampaignCharacterProfile(scope: CampaignScope, request: CampaignCharacterProfileUpdate): Promise<CharacterProfileUpdateView>;
   organizeCampaignCharacterProfile(scope: CampaignScope, request: CharacterProfileOrganizationRequest): Promise<CharacterProfileOrganizationView>;
   organizeWorldCharacterProfile(scope: WorldScope, request: CharacterProfileOrganizationRequest): Promise<CharacterProfileOrganizationView>;
   previewCampaignWorldTransfer(scope: CampaignScope, request: CampaignTransferPreviewRequest): Promise<CampaignTransferView>;

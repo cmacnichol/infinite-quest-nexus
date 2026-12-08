@@ -26,6 +26,7 @@ import {
 } from "../../services/runtime/src/illustration-segment-job-adapter.js";
 import { importLegacyStory } from "../helpers/memory-aware-services.js";
 import { apiProviderGraph, createProvider } from "../helpers/provider-application-fixtures.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -412,7 +413,7 @@ integration("illustration accuracy", () => {
   describe("the character who led the turn", () => {
     async function led() {
       const imported = await campaign({ segmentPromptMode: "direct" }), scope = { ownerUserId, campaignId: imported.campaignId };
-      await pool.query("UPDATE campaigns SET character_profile=$2 WHERE id=$1", [scope.campaignId, JSON.stringify({ name: "Alden", profile: { appearance: { hair: "copper braid" } } })]);
+      await storeStartingProfile(pool, scope.campaignId, { name: "Alden", profile: { appearance: { hair: "copper braid" } } });
       await pool.query("UPDATE turns SET image_prompt='A ferry at dusk.', narration=$2 WHERE campaign_id=$1", [scope.campaignId, acceptedNarration]);
       const turns = (await pool.query<{ id: string }>("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number", [scope.campaignId])).rows.map((row) => row.id);
       const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });

@@ -159,7 +159,7 @@ export function createCastCandidateRepository(pool: DatabasePool, editingEnabled
         // (a State Edit); confirming a stable field belongs to the profile authority, so it keeps the editor refusal.
         const reviewedField = row.proposal.observations[request.observationIndex]?.field as string | undefined;
         const startingConfirmAllowed = request.action === "confirm" && reviewedField !== undefined && (CAST_POV_SITUATION_FIELDS as readonly string[]).includes(reviewedField);
-        if (character.origin.kind === "protagonist" && request.action === "confirm" && !proposalDetail && !startingConfirmAllowed) throw new CampaignCastError("cast_protagonist_read_only");
+        if (character.origin.kind === "protagonist" && request.action === "confirm" && !proposalDetail && !startingConfirmAllowed) throw new CampaignCastError("cast_starting_character_fixed");
         if (request.expectedReviewRevision !== undefined && request.expectedReviewRevision !== await readReviewRevision(client, scope)) throw new CampaignCastError("cast_revision_conflict");
         if (row.status !== "pending" || character.revision !== request.expectedCharacterRevision || cast.revision !== request.expectedCastRevision
           || stableStringify(cast.boundary) !== stableStringify(request.expectedBoundary)) throw new CampaignCastError("cast_revision_conflict");

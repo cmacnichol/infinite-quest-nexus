@@ -32,6 +32,7 @@ import {
   storyContinuityCandidateOutput,
   storyContinuitySourceOracle
 } from "../fixtures/story-continuity/scenarios.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -482,20 +483,17 @@ integration("story context payload baseline shape", () => {
   it("loads the complete classified effective character authority before optional Chronicle retrieval", async () => {
     const fixture = await importedCampaign("character-authority");
     const relationship = "Maintains the full long relationship description. ".repeat(90).trim();
-    await pool.query(
-      `UPDATE campaigns SET selected_character_id='mira', character_profile=$2::jsonb, character_profile_revision=1
-        WHERE id=$1 AND owner_user_id=$3`,
-      [fixture.campaignId, JSON.stringify({
-        name: "Campaign Mira",
-        profile: {
-          identity: { aliases: ["Fox"], unknownIdentity: "PRIVATE_UNKNOWN" },
-          story: { keyRelationships: relationship, unknownStory: "PRIVATE_UNKNOWN" },
-          appearance: { clothing: "blue cloak", unknownAppearance: "PRIVATE_UNKNOWN" },
-          unclassifiedNotes: "Complete fiction note.",
-          extension: "PRIVATE_UNKNOWN"
-        }
-      }), ownerUserId]
-    );
+    await pool.query("UPDATE campaigns SET selected_character_id='mira' WHERE id=$1 AND owner_user_id=$2", [fixture.campaignId, ownerUserId]);
+    await storeStartingProfile(pool, fixture.campaignId, {
+      name: "Campaign Mira",
+      profile: {
+        identity: { aliases: ["Fox"], unknownIdentity: "PRIVATE_UNKNOWN" },
+        story: { keyRelationships: relationship, unknownStory: "PRIVATE_UNKNOWN" },
+        appearance: { clothing: "blue cloak", unknownAppearance: "PRIVATE_UNKNOWN" },
+        unclassifiedNotes: "Complete fiction note.",
+        extension: "PRIVATE_UNKNOWN"
+      }
+    });
 
     const loaded = await withAuthorityRead(async (client) => {
       const scope = {
@@ -669,11 +667,8 @@ integration("story context payload baseline shape", () => {
 
     it("F2 sends the edited campaign character profile rather than only its selected ID", async () => {
       const fixture = await importedCampaign("f2");
-      await pool.query(
-        `UPDATE campaigns SET selected_character_id='mira', character_profile=$2::jsonb, character_profile_revision=1
-          WHERE id=$1 AND owner_user_id=$3`,
-        [fixture.campaignId, JSON.stringify({ name: "Mira", profile: { story: { motivations: storyContinuitySourceOracle.f2EditedCharacter.snippet } } }), ownerUserId]
-      );
+      await pool.query("UPDATE campaigns SET selected_character_id='mira' WHERE id=$1 AND owner_user_id=$2", [fixture.campaignId, ownerUserId]);
+      await storeStartingProfile(pool, fixture.campaignId, { name: "Mira", profile: { story: { motivations: storyContinuitySourceOracle.f2EditedCharacter.snippet } } });
       const captured = await dispatch(fixture.campaignId, "Ask Mira to guide the company.");
 
       expect(captured.body).toContain(storyContinuitySourceOracle.f2EditedCharacter.snippet);
@@ -870,11 +865,8 @@ Use only the bounded supplied context. Do not claim that all campaign history wa
 
     it("F2 sends the edited campaign character profile rather than only its selected ID", async () => {
       const fixture = await enrolledCampaign("f2");
-      await pool.query(
-        `UPDATE campaigns SET selected_character_id='mira', character_profile=$2::jsonb, character_profile_revision=1
-          WHERE id=$1 AND owner_user_id=$3`,
-        [fixture.campaignId, JSON.stringify({ name: "Mira", profile: { story: { motivations: storyContinuitySourceOracle.f2EditedCharacter.snippet } } }), ownerUserId]
-      );
+      await pool.query("UPDATE campaigns SET selected_character_id='mira' WHERE id=$1 AND owner_user_id=$2", [fixture.campaignId, ownerUserId]);
+      await storeStartingProfile(pool, fixture.campaignId, { name: "Mira", profile: { story: { motivations: storyContinuitySourceOracle.f2EditedCharacter.snippet } } });
       const captured = await dispatchR1(fixture.campaignId, "Ask Mira to guide the company.");
 
       expect(captured.body).toContain(storyContinuitySourceOracle.f2EditedCharacter.snippet);

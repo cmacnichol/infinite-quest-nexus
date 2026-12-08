@@ -56,6 +56,7 @@ import type { MemoryApplication } from "../../packages/application/src/index.js"
 import type { MemoryGenerationAuthorityContext } from "../../packages/application/src/memory/types.js";
 import { POINT_OF_VIEW_SITUATION_VERSION } from "../../packages/contracts/src/campaign-cast-context.js";
 import { saveStoryMemoryEnrollment } from "../../packages/database/src/story-memory-policy-repository.js";
+import { storeStartingProfile, storedStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -1798,10 +1799,7 @@ integration("durable Story Engine integration", () => {
         unclassifiedNotes: ""
       }
     };
-    await pool.query(
-      "UPDATE campaigns SET character_profile = $2, character_profile_revision = 5, updated_at = now() WHERE id = $1",
-      [imported.campaignId, JSON.stringify(branchProfile)]
-    );
+    await storeStartingProfile(pool, imported.campaignId, branchProfile, 5);
     replies.push({ content: validStory() });
     await queue(imported.campaignId);
     await runGenerationJob(pool, "story-worker-branch", 30, credentialSecret);
@@ -1812,13 +1810,7 @@ integration("durable Story Engine integration", () => {
       activeTurnNumber: 2
     });
     expect(branched.id).not.toBe(imported.campaignId);
-    expect(await pool.query(
-      `SELECT character_profile, character_profile_revision
-         FROM campaigns WHERE id = $1`,
-      [branched.id]
-    )).toMatchObject({
-      rows: [{ character_profile: branchProfile, character_profile_revision: 1 }]
-    });
+    expect(await storedStartingProfile(pool, branched.id)).toMatchObject({ character_profile: branchProfile, character_profile_revision: 1 });
     expect(await pool.query(
       `SELECT revision, edit_source, next_profile
          FROM campaign_character_profile_edits WHERE campaign_id = $1`,

@@ -25,7 +25,6 @@ import {
   type CampaignTransferView,
   type CampaignUpdateView,
   type CampaignUpdateSource,
-  type CharacterProfileView,
   type DashboardView,
   type DashboardSource,
   type GeneratedPlayableCharacterView,
@@ -528,7 +527,6 @@ describe("world and campaign application use cases", () => {
     expectTypeOf<CampaignUpdateView["turnControlStyle"]>().toEqualTypeOf<"action_only" | "flexible_action" | "flexible_scene">();
     expectTypeOf<CampaignPlayerConfigSyncRequest["expectedStateRevision"]>().toEqualTypeOf<number>();
     expectTypeOf<CampaignStateEditView["snapshot"]["canonicalFacts"]>().toMatchTypeOf<readonly unknown[]>();
-    expectTypeOf<CharacterProfileView["revision"]>().toEqualTypeOf<number>();
     expectTypeOf<PlayableCharacterSummaryView["readiness"]["ready"]>().toEqualTypeOf<boolean>();
     expectTypeOf<CampaignTransferView["sourceFingerprint"]>().toEqualTypeOf<string>();
     expectTypeOf<CampaignTransferResultView["reused"]>().toEqualTypeOf<boolean>();
@@ -567,7 +565,7 @@ describe("world and campaign application use cases", () => {
     expectTypeOf<WorldCampaignApplication>().toHaveProperty("getCampaignRuntimeState");
     expectTypeOf<WorldCampaignApplication>().toHaveProperty("getCampaignSyncStatus");
     expectTypeOf<WorldCampaignApplication>().toHaveProperty("getWorldVersionPlayableCharacterSummary");
-    expectTypeOf<WorldCampaignApplication>().toHaveProperty("getCampaignCharacterProfile");
+    expectTypeOf<WorldCampaignApplication>().toHaveProperty("organizeCampaignCharacterProfile");
     expectTypeOf<WorldCampaignApplication>().toHaveProperty("previewCampaignWorldTransfer");
     expectTypeOf<WorldCampaignApplication>().toHaveProperty("getDashboard");
     expectTypeOf<WorldCampaignApplication>().toHaveProperty("getSessionProfile");
@@ -619,10 +617,6 @@ function minimalDependencies(
     },
     sync: { readCampaignSyncSnapshot: unimplemented },
     turnPages,
-    characters: {
-      getCampaignCharacterProfile: unimplemented,
-      updateCampaignCharacterProfile: unimplemented
-    },
     characterOrganizer: {
       organizeCampaignCharacterProfile: unimplemented,
       organizeWorldCharacterProfile: unimplemented

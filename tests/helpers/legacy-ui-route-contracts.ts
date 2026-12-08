@@ -65,8 +65,6 @@ export const legacyDashboardRouteContracts = [
   dashboard("POST", "/api/v1/campaigns"),
   dashboard("PATCH", "/api/v1/campaigns/:campaignId"),
   dashboard("DELETE", "/api/v1/campaigns/:campaignId"),
-  dashboard("GET", "/api/v1/campaigns/:campaignId/character-profile"),
-  dashboard("PUT", "/api/v1/campaigns/:campaignId/character-profile"),
   dashboard("POST", "/api/v1/campaigns/:campaignId/character-profile/organize"),
   dashboard("POST", "/api/v1/campaigns/:campaignId/migrate-world"),
   dashboard("POST", "/api/v1/campaigns/:campaignId/transfer-world/preview"),

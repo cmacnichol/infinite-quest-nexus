@@ -33,6 +33,7 @@ import { createPostgresCampaignCastRepository } from "../../packages/database/sr
 import { importLegacyStory } from "../helpers/memory-aware-services.js";
 import { createPortableFamilyPreviewAdapter } from "../../services/runtime/src/portable-import-export-composition.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const archiveCleanupTestState = vi.hoisted(() => ({
   failOncePaths: new Set<string>()
@@ -121,11 +122,12 @@ integration("campaign archive export", () => {
     sourceWorldVersionId = firstVersion.rows[0]!.id;
     mismatchedWorldVersionId = secondVersion.rows[0]!.id;
     const campaign = await pool.query<{ id: string }>(
-      `INSERT INTO campaigns (owner_user_id, world_version_id, title, active_turn_number, character_profile, character_profile_revision)
-       VALUES ($1,$2,'Archive campaign',1,$3::jsonb,1) RETURNING id`,
-      [ownerUserId, firstVersion.rows[0]!.id, JSON.stringify({ name: "Avery", profile: { identity: { aliases: [] } } })]
+      `INSERT INTO campaigns (owner_user_id, world_version_id, title, active_turn_number)
+       VALUES ($1,$2,'Archive campaign',1) RETURNING id`,
+      [ownerUserId, firstVersion.rows[0]!.id]
     );
     campaignId = campaign.rows[0]!.id;
+    await storeStartingProfile(pool, campaignId, { name: "Avery", profile: { identity: { aliases: [] } } });
     await pool.query(
       "INSERT INTO campaign_state (campaign_id, owner_user_id) VALUES ($1,$2)",
       [campaignId, ownerUserId]

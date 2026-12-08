@@ -1,7 +1,7 @@
 import { playModeForTurnControl, type CurrentPointOfView } from "@infinite-quest/client-core";
 import { createCampaignCastApi, type CampaignCastApi, type NexusApiClient } from "@infinite-quest/client-web";
 import type { CampaignTurnControlStyle } from "@infinite-quest/contracts";
-import { characterPageProfile, createLegacyCastPanel } from "../../web/src/campaign-cast-panel.js";
+import { createLegacyCastPanel } from "../../web/src/campaign-cast-panel.js";
 
 export type CampaignCharactersOptions = {
   /** The story player's API client (`composition.api`). */
@@ -38,9 +38,8 @@ export function createCampaignCharacters(options: CampaignCharactersOptions) {
       return Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable");
     },
     playMode: () => playModeForTurnControl(turnControlStyle(options.turnControlStyle())),
-    loadProfile: async campaign => characterPageProfile(await api.campaigns.getCharacterProfile(campaign)),
+    loadState: campaign => api.campaigns.state(campaign),
     castEditing: () => true,
-    saveProfile: (campaign, update) => api.campaigns.updateCharacterProfile(campaign, update),
     organizeCharacter: (campaign, request) => api.campaigns.organizeCharacter(campaign, request),
     navigateToTurn: options.navigateToTurn,
     pointOfView: async () => await options.pointOfView?.() ?? null,

@@ -37,7 +37,7 @@ import {
 } from "./story-generation-monitor.js";
 import { handleStoryEscape } from "./story-keyboard.js";
 import { bindLegacyTabGroup } from "./legacy-tabs.js";
-import { characterPageProfile, createLegacyCastPanel } from "./campaign-cast-panel.js";
+import { createLegacyCastPanel } from "./campaign-cast-panel.js";
 import { mountPointOfViewSelector } from "./point-of-view-selector.js";
 import { createStoryStreamRenderer } from "./story-stream-renderer.js";
 import {
@@ -162,9 +162,8 @@ const castPanel = composition.cast ? createLegacyCastPanel({ api: composition.ca
     return Boolean(status.pendingGeneration || status.generationRecovery?.status === "recoverable");
   },
   playMode: () => playModeForTurnControl(campaignTurnControlStyle()),
-  loadProfile: async (campaign) => characterPageProfile(await apiClient.campaigns.getCharacterProfile(campaign)),
+  loadState: campaign => apiClient.campaigns.state(campaign),
   castEditing: () => castEditingAvailable,
-  saveProfile: (campaign, update) => apiClient.campaigns.updateCharacterProfile(campaign, update),
   onProfileSaved: (campaign, saved) => {
     if (state.campaignId === campaign) state.playerConfig = { ...(state.playerConfig || {}), selectedCharacterName: saved.name,
       characterProfile: { name: saved.name, profile: saved.profile }, characterProfileRevision: saved.revision };

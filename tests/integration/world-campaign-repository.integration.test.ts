@@ -570,12 +570,12 @@ integration("PostgreSQL world campaign repository adapters", () => {
     expect(rows[0]!.selected).toBe(campaign.selected_character_id);
     expect(campaign.selected_character_id).not.toBeNull();
     expect((await pool.query("SELECT 1 FROM campaign_cast_state WHERE campaign_id=$1", [created.id])).rowCount).toBe(1);
-    // Creation seeds revision 1 in the journal, with the same value on the campaign row and one edit record.
-    const seeded = (await pool.query(`SELECT c.character_profile_revision AS revision, c.character_profile=item->'command'->'campaignProfile' AS same,
+    // Creation seeds revision 1 in the journal, with one edit record.
+    const seeded = (await pool.query(`SELECT starting.character_profile_revision AS revision, starting.character_profile=item->'command'->'campaignProfile' AS same,
         item->'command'->>'editSource' AS source, e.effective_turn_number AS turn,
         (SELECT count(*)::int FROM campaign_character_profile_edits WHERE campaign_id=c.id) AS edits,
         (SELECT count(*)::int FROM activity_events WHERE campaign_id=c.id AND event_type='campaign_character_profile_updated') AS updates
-      FROM campaigns c JOIN campaign_cast_events e ON e.campaign_id=c.id, jsonb_array_elements(e.payload) item WHERE c.id=$1`, [created.id])).rows;
+      FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id JOIN campaign_cast_events e ON e.campaign_id=c.id, jsonb_array_elements(e.payload) item WHERE c.id=$1`, [created.id])).rows;
     expect(seeded).toEqual([{ revision: 1, same: true, source: "world_version_seed", turn: 0, edits: 1, updates: 0 }]);
   });
 

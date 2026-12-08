@@ -23,7 +23,7 @@ integration("cast observation decisions", () => {
     const narration = "Mara waits at the harbor.";
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Decision')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,'{}')", [versionId, worldId, ownerUserId]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Decision',1,'{}')", [campaignId, ownerUserId, versionId]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Decision',1)", [campaignId, ownerUserId, versionId]);
     await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,1,$4)", [turnId, ownerUserId, campaignId, narration]);
     const scope = { ownerUserId, campaignId }, boundary = { turnNumber: 1, timelineRevision: 0 };
     const repo = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true });
@@ -109,7 +109,7 @@ integration("cast observation decisions", () => {
     const content = { world: { title: "Decision" }, playableCharacters: [{ id: "mara", name: "Mara", characterText: "", campaignUse: "supporting", profile: { story: { goals: "Find home" } } }] };
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Decision')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)", [versionId, worldId, ownerUserId, JSON.stringify(content)]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Decision',2,'{}')", [campaignId, ownerUserId, versionId]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Decision',2)", [campaignId, ownerUserId, versionId]);
     const evidence: Extract<CastEvidence, { kind: "turn" }>[] = [];
     for (const turnNumber of [1, 2]) {
       const turnId = randomUUID(), narration = `Mara has blue hair in scene ${turnNumber}.`;
@@ -178,15 +178,15 @@ integration("cast observation decisions", () => {
     await expect(f.repo.applyObservationDecision(f.scope, hero.id, randomUUID(), request)).rejects.toMatchObject({ code: "cast_invalid_request" });
   });
 
-  it("refuses retraction of a Starting Character fact outside the situation fields with cast_protagonist_read_only", async () => {
+  it("refuses retraction of a Starting Character fact outside the situation fields with cast_starting_character_fixed", async () => {
     const f = await projectionFixture();
     const hero = (await f.repo.current(f.scope)).characters.find(item => item.origin.kind === "protagonist")!;
     const receipt = await f.repo.applyBatch(f.scope, { boundary: f.boundary, idempotencyKey: randomUUID(), commands: [{ kind: "observe", characterId: hero.id, field: "appearance.description", value: "blue hair", mode: "fact", speakerCharacterId: null, supersedesObservationId: null, evidence: f.evidence[0]! }] });
     const detail = await f.repo.detail(f.scope, hero.id);
     expect(detail.observationDecisionStatus).toContainEqual({ observationId: receipt.observationIds[0], state: "read_only", retractionEventId: null, reason: "protagonist" });
     const request = { action: "retract" as const, expectedCastRevision: detail.revision, expectedCharacterRevision: detail.character.revision, expectedBoundary: f.boundary, idempotencyKey: randomUUID() };
-    await expect(f.repo.previewObservationDecision(f.scope, hero.id, receipt.observationIds[0]!, request)).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
-    await expect(f.repo.applyObservationDecision(f.scope, hero.id, receipt.observationIds[0]!, request)).rejects.toMatchObject({ code: "cast_protagonist_read_only" });
+    await expect(f.repo.previewObservationDecision(f.scope, hero.id, receipt.observationIds[0]!, request)).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
+    await expect(f.repo.applyObservationDecision(f.scope, hero.id, receipt.observationIds[0]!, request)).rejects.toMatchObject({ code: "cast_starting_character_fixed" });
   });
 
   it("reveals an older dynamic fact when the latest is retracted and restores the latest", async () => {
@@ -328,7 +328,7 @@ integration("cast observation decisions", () => {
         await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Transfer')", [worldId, ownerUserId]);
         await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,'{}')", [versionId, worldId, ownerUserId]);
       }
-      await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Copy',2,'{}')", [campaignId, ownerUserId, versionId]);
+      await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Copy',2)", [campaignId, ownerUserId, versionId]);
       const turnIds = new Map<string, string>();
       for (const item of f.evidence) {
         const mapped = randomUUID(); turnIds.set(item.turnId, mapped);
@@ -358,7 +358,7 @@ integration("cast observation decisions", () => {
     expect(corrected?.formatVersion).toBe(5);
     expect(corrected?.events.flatMap(event => event.commands).some(item => item.command.kind === "retract_observation")).toBe(true);
     const correctedCampaignId = randomUUID(), correctedScope = { ownerUserId, campaignId: correctedCampaignId }, correctedTurns = new Map<string, string>();
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Corrected copy',2,'{}')", [correctedCampaignId, ownerUserId, source.world_version_id]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Corrected copy',2)", [correctedCampaignId, ownerUserId, source.world_version_id]);
     for (const item of f.evidence) {
       const mapped = randomUUID(); correctedTurns.set(item.turnId, mapped);
       await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) SELECT $1,$2,$3,turn_number,narration FROM turns WHERE id=$4", [mapped, ownerUserId, correctedCampaignId, item.turnId]);
@@ -428,7 +428,7 @@ integration("cast observation decisions", () => {
     const source = (await pool.query("SELECT world_version_id FROM campaigns WHERE id=$1", [f.scope.campaignId])).rows[0];
     for (const through of [0, 1, 2]) {
       const campaignId = randomUUID(), destination = { ownerUserId, campaignId }, turns = new Map<string, string>();
-      await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,character_profile) VALUES($1,$2,$3,'Branch',$4,'{}')", [campaignId, ownerUserId, source.world_version_id, through]);
+      await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Branch',$4)", [campaignId, ownerUserId, source.world_version_id, through]);
       for (const item of f.evidence.filter(e => e.turnNumber <= through)) {
         const mapped = randomUUID(); turns.set(item.turnId, mapped);
         await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) SELECT $1,$2,$3,turn_number,narration FROM turns WHERE id=$4", [mapped, ownerUserId, campaignId, item.turnId]);

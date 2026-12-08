@@ -11,7 +11,6 @@ import { assertContinuityReviewPromptSnapshot } from "../../packages/contracts/s
 import { reviewBindingHash } from "../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import {
-  campaignCharacterProfileUpdateSchema,
   characterProfileSchema
 } from "../../packages/contracts/src/world-library.js";
 import {
@@ -22,9 +21,7 @@ import {
 } from "../../packages/database/src/generation-execution-repository.js";
 import { createPostgresGenerationCommandRepository } from "../../packages/database/src/generation-repository.js";
 import { createGenerationExecutor } from "../../services/runtime/src/generation-executor-adapter.js";
-import { createPostgresCharacterProfileRepository } from "../../packages/database/src/campaign-transfer-character-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
-import { createPostgresWorldCampaignTransactionPort } from "../../packages/database/src/world-campaign-transaction.js";
 import { saveStoryMemoryEnrollment } from "../../packages/database/src/story-memory-policy-repository.js";
 import { createApiGenerationApplication as composeGeneration } from "../../services/runtime/src/generation-api-composition.js";
 import {
@@ -34,7 +31,7 @@ import {
   type DatabasePool
 } from "../../packages/database/src/pool.js";
 import { readTurnReportedCostsForTest } from "../helpers/provider-application-fixtures.js";
-import { importLegacyStory } from "../helpers/memory-aware-services.js";
+import { importLegacyStory, updateCampaignCharacterProfile } from "../helpers/memory-aware-services.js";
 import { providerPromptProtocolVersion, loadPromptSnapshotForTest } from "../helpers/provider-application-fixtures.js";
 import { apiProviderGraph, createProvider } from "../helpers/provider-application-fixtures.js";
 import { memoryGeneration } from "../helpers/memory-applications.js";
@@ -48,6 +45,7 @@ import { CAST_DISCOVERY_SYSTEM_PROMPT } from "../../packages/contracts/src/promp
 import { resolveGenerationAuthoritySnapshot } from "../../packages/database/src/generation-authority.js";
 import { withTransaction } from "../../packages/database/src/pool.js";
 import { ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
+import { raiseStartingProfileRevision, storeStartingProfile, storedStartingProfile } from "../helpers/starting-profile.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -660,7 +658,7 @@ integration("PostgreSQL generation execution repository", () => {
 
     const staleCampaign = await campaign();
     const stale = await readyFinalKeepCommit(staleCampaign.campaignId, "final-keep-stale-worker");
-    await pool.query("UPDATE campaigns SET character_profile_revision=character_profile_revision+1 WHERE id=$1", [staleCampaign.campaignId]);
+    await raiseStartingProfileRevision(pool, staleCampaign.campaignId);
     await expect(stale.repository.commitAcceptedTurn(acceptedCommitInput({
       scope: stale.scope, job: stale.job, story: stale.story, responseId: stale.responseId
     }))).rejects.toMatchObject({ code: "stale_campaign" });
@@ -1385,33 +1383,11 @@ integration("PostgreSQL generation execution repository", () => {
     const repository = createPostgresGenerationExecutionRepository(pool);
     const claim = await repository.claimNext({ workerId: "profile-fence-worker", leaseSeconds: 30 });
     expect(claim?.jobId).toBe(queued.id);
-    const original = (await pool.query<{ character_profile: unknown }>(
-      "SELECT character_profile FROM campaigns WHERE id=$1 AND owner_user_id=$2",
-      [imported.campaignId, ownerUserId]
-    )).rows[0]!.character_profile;
+    const original = await storedStartingProfile(pool, imported.campaignId);
 
     // Defensive stale-data simulation. Normal profile writes are rejected while this job is active.
-    await pool.query(
-      `UPDATE campaigns
-          SET character_profile=$3::jsonb, character_profile_revision=character_profile_revision + 1
-        WHERE id=$1 AND owner_user_id=$2`,
-      [imported.campaignId, ownerUserId, JSON.stringify({ name: "Out-of-band Mira", profile: { story: { role: "Changed" } } })]
-    );
-    if (original === null) {
-      await pool.query(
-        `UPDATE campaigns
-            SET character_profile=NULL, character_profile_revision=character_profile_revision + 1
-          WHERE id=$1 AND owner_user_id=$2`,
-        [imported.campaignId, ownerUserId]
-      );
-    } else {
-      await pool.query(
-        `UPDATE campaigns
-            SET character_profile=$3::jsonb, character_profile_revision=character_profile_revision + 1
-          WHERE id=$1 AND owner_user_id=$2`,
-        [imported.campaignId, ownerUserId, JSON.stringify(original)]
-      );
-    }
+    await storeStartingProfile(pool, imported.campaignId, { name: "Out-of-band Mira", profile: { story: { role: "Changed" } } }, original.character_profile_revision + 1);
+    await storeStartingProfile(pool, imported.campaignId, original.character_profile ?? { name: "Mira", profile: {} }, original.character_profile_revision + 2);
 
     await expect(repository.loadExecutionPayload({
       workerId: "profile-fence-worker", leaseSeconds: 30, claim: claim!
@@ -1433,10 +1409,7 @@ integration("PostgreSQL generation execution repository", () => {
     expect(claim?.jobId).toBe(queued.id);
 
     // This direct SQL mutation represents corrupted persisted authority. A null profile remains a supported fallback.
-    await pool.query(
-      "UPDATE campaigns SET character_profile='{\"name\":\"Incomplete\"}'::jsonb WHERE id=$1 AND owner_user_id=$2",
-      [imported.campaignId, ownerUserId]
-    );
+    await storeStartingProfile(pool, imported.campaignId, { name: "Incomplete" }, (await storedStartingProfile(pool, imported.campaignId)).character_profile_revision);
 
     await expect(repository.loadExecutionPayload({
       workerId: "malformed-profile-fence-worker", leaseSeconds: 30, claim: claim!
@@ -1500,24 +1473,11 @@ integration("PostgreSQL generation execution repository", () => {
     await expect(enrolledPolicyCommands().discard({ ownerUserId, jobId: queued.id }))
       .resolves.toMatchObject({ status: "discarded" });
 
-    const profiles = createPostgresCharacterProfileRepository();
-    const transactions = createPostgresWorldCampaignTransactionPort(pool);
     const profile = characterProfileSchema.parse({ story: { role: "Edited after discard" } });
-    const current = (await pool.query<{ character_profile_revision: number }>(
-      "SELECT character_profile_revision FROM campaigns WHERE id=$1 AND owner_user_id=$2",
-      [imported.campaignId, ownerUserId]
-    )).rows[0];
-    if (!current) throw new Error("Expected the campaign profile revision after discard.");
-    await expect(transactions.command((transaction) => profiles.updateCampaignCharacterProfile(
-      transaction,
-      { ownerUserId, campaignId: imported.campaignId },
-      campaignCharacterProfileUpdateSchema.parse({
-        expectedRevision: current.character_profile_revision,
-        name: "Recovered authority", profile, editSource: "manual"
-      })
-    ))).resolves.toMatchObject({ ok: true, value: {
-      revision: current.character_profile_revision + 1, name: "Recovered authority"
-    } });
+    const current = await storedStartingProfile(pool, imported.campaignId);
+    await expect(updateCampaignCharacterProfile(pool, imported.campaignId, {
+      expectedRevision: current.character_profile_revision, name: "Recovered authority", profile, editSource: "manual"
+    })).resolves.toMatchObject({ revision: current.character_profile_revision + 1, name: "Recovered authority" });
 
     const requeued = await queueEnrolledPolicy(imported.campaignId, "Queue using the revised authority.");
     await expect(pool.query<{ generation_base_identity: Record<string, unknown> }>(
@@ -1545,12 +1505,7 @@ integration("PostgreSQL generation execution repository", () => {
     await expect(repository.markCommitting(scope)).resolves.toBe(true);
 
     // Defensive stale-data simulation after capture, distinct from supported profile editing.
-    await pool.query(
-      `UPDATE campaigns
-          SET character_profile=$3::jsonb, character_profile_revision=character_profile_revision + 1
-        WHERE id=$1 AND owner_user_id=$2`,
-      [imported.campaignId, ownerUserId, JSON.stringify({ name: "Changed after capture", profile: { story: { role: "Changed" } } })]
-    );
+    await storeStartingProfile(pool, imported.campaignId, { name: "Changed after capture", profile: { story: { role: "Changed" } } }, (await storedStartingProfile(pool, imported.campaignId)).character_profile_revision + 1);
     await expect(repository.commitAcceptedTurn(acceptedCommitInput({
       scope, job, story: supersedingStory([])
     }))).rejects.toMatchObject({ code: "stale_campaign" });

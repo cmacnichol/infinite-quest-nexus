@@ -397,7 +397,6 @@ async function installJourneyApi(page: Page, options: { readonly imageFailure?: 
         return respond(response);
       }
       if (resource === "story-memory" && method === "GET") return respond({ level: "off", reviewMode: "off", availableLevels: ["off"] });
-      if (resource === "character-profile" && method === "GET") return respond({ campaignId, revision: 1, name: "Mira Vale", profile: {}, storedProfile: null, inheritedFromSnapshot: false, legacyCharacterText: "", rpgStats: [], defaultTriggers: [] });
       if (resource === "illustration-config" && method === "GET") {
         return respond(options.imageFailure ? illustrationConfigResponseSchema.parse({ ...basePayloads.illustrationConfig, enabled: true, sourcePolicy: "generate_only" }) : basePayloads.illustrationConfig);
       }

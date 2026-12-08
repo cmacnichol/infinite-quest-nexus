@@ -6,6 +6,7 @@ import { recordAcceptedTurnCastMentions } from "../../packages/database/src/camp
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { castFleshOutFixture } from "../helpers/cast-flesh-out-fixture.js";
+import { removeCast } from "../helpers/starting-profile.js";
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 integration("New character for this scene", () => {
@@ -107,7 +108,7 @@ integration("New character for this scene", () => {
   });
 
   it("stays temporary in a branch", async () => {
-    const f = await fixture(), copy = await fixture(); await f.create();
+    const f = await fixture(), copy = await fixture(); await f.create(); await removeCast(pool, copy.campaignId);
     await withTransaction(pool, client => copyCampaignCast(client, f.scope, copy.scope, 1, new Map([[f.turnId, copy.turnId]])));
     expect(await f.pins(copy.campaignId)).toEqual([(await copy.people()).find(person => person.name === "Corin Vale")!.id]);
   });

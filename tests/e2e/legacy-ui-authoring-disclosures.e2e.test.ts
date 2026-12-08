@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
 import { quietLeafApiPayloads } from "../fixtures/quiet-leaf-payloads.js";
 import { installLegacyUiFixture, legacyUiFixture } from "./helpers/legacy-ui-fixtures.js";
+import { startingCharacterId } from "./helpers/starting-character-cast.js";
 import { captureEvidence } from "./helpers/evidence.js";
 
 const origin = `http://127.0.0.1:${process.env.PLAYWRIGHT_LEGACY_PORT ?? "43173"}`;
@@ -139,11 +140,11 @@ async function openStartingCharacterPage(page: Page, campaignId: string) {
 
 for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize provenance survive Save at ${width}px`, async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });
-  const path = `/api/v1/campaigns/${fixture.campaignId}/character-profile`;
+  const path = `/api/v1/campaigns/${fixture.campaignId}/cast/${startingCharacterId}/starting-profile`;
   const api = await installLegacyUiFixture(page, fixture);
   const saves = () => api.writes.filter(write => write.path === path && write.method === "PUT").map(write => write.body);
   const protocolVersion = "fixture-organizer-reviewed-v3";
-  await page.route(`**${path}/organize`, route => route.fulfill({ json: {
+  await page.route(`**/api/v1/campaigns/${fixture.campaignId}/character-profile/organize`, route => route.fulfill({ json: {
     candidate: characterProfileSchema.parse({ appearance: { clothing: "blue cloak" } }),
     evidence: [{ path: "appearance.clothing", source: "legacyGuidance", quote: "blue cloak" }],
     conflicts: [], warnings: [], unassignedText: [], protocolVersion
@@ -156,7 +157,7 @@ for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize pr
   await identity.getByRole("button", { name: "Save", exact: true }).click();
   await expect(identity.getByRole("status")).toContainText("Saved Aliases.");
   expect(saves()).toHaveLength(1);
-  expect(saves()[0]).toMatchObject({ expectedRevision: 3, profile: { identity: { aliases: ["Wren, the Keeper", "North Star"] } } });
+  expect(saves()[0]).toMatchObject({ expectedProfileRevision: 3, profile: { identity: { aliases: ["Wren, the Keeper", "North Star"] } } });
   expect(saves()[0]).not.toHaveProperty("organizerProtocolVersion");
   await dialog.getByRole("button", { name: "Organize with AI", exact: true }).click();
   const review = dialog.locator(".profile-organize-review");
@@ -168,7 +169,7 @@ for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize pr
   await expect(dialog.locator(".cast-organize")).toContainText("Applied the selected proposals.");
   expect(saves()).toHaveLength(2);
   expect(saves()[1]).toMatchObject({
-    expectedRevision: 4, editSource: "ai_organized", organizerProtocolVersion: protocolVersion,
+    expectedProfileRevision: 4, editSource: "ai_organized", organizerProtocolVersion: protocolVersion,
     profile: { identity: { aliases: ["Wren, the Keeper", "North Star"] }, appearance: { clothing: "blue cloak" } }
   });
   await expect(identity).toContainText("North Star");
@@ -179,7 +180,7 @@ for (const width of [1440, 390]) test(`campaign aliases and reviewed Organize pr
   await identity.getByRole("button", { name: "Save", exact: true }).click();
   await expect(identity.getByRole("status")).toContainText("Saved Role.");
   expect(saves()).toHaveLength(3);
-  expect(saves()[2]).toMatchObject({ expectedRevision: 5, profile: { story: { role: "Archivist" }, appearance: { clothing: "blue cloak" } } });
+  expect(saves()[2]).toMatchObject({ expectedProfileRevision: 5, profile: { story: { role: "Archivist" }, appearance: { clothing: "blue cloak" } } });
   expect(saves()[2]).not.toHaveProperty("organizerProtocolVersion");
   expect((saves()[2] as { editSource?: string } | undefined)?.editSource).not.toBe("ai_organized");
 });
@@ -360,7 +361,7 @@ test("existing imported advanced character round-trips source, unknown fields, a
 });
 test("campaign Organize review survives generation lock and profile conflict", async ({ page }) => {
   const fixture = legacyUiFixture({ turnCount: 1, worldCount: 1, campaignCount: 1 });
-  const path = `/api/v1/campaigns/${fixture.campaignId}/character-profile`;
+  const path = `/api/v1/campaigns/${fixture.campaignId}/cast/${startingCharacterId}/starting-profile`;
   const api = await installLegacyUiFixture(page, fixture);
   const saves = () => api.writes.filter(write => write.path === path && write.method === "PUT");
   let generationActive = false, conflict = true, conflicts = 0;
@@ -369,14 +370,14 @@ test("campaign Organize review survives generation lock and profile conflict", a
     pendingGeneration: generationActive ? { id: "88888888-8888-4888-8888-888888888888", status: "generating", action: "Look", expectedTurnNumber: 2,
       createdAt: "2026-09-16T12:00:00.000Z", updatedAt: "2026-09-16T12:00:00.000Z", operationKind: "append", replacementTurnId: null } : null
   } }));
-  await page.route(`**${path}/organize`, route => route.fulfill({ json: {
+  await page.route(`**/api/v1/campaigns/${fixture.campaignId}/character-profile/organize`, route => route.fulfill({ json: {
     candidate: characterProfileSchema.parse({ appearance: { clothing: "blue cloak" } }),
     evidence: [{ path: "appearance.clothing", source: "legacyGuidance", quote: "blue cloak" }], conflicts: [], warnings: [], unassignedText: [], protocolVersion: "fixture-organizer-v1"
   } }));
   await page.route(`**${path}`, route => {
     if (route.request().method() === "PUT" && conflict) {
       conflict = false; conflicts++;
-      return route.fulfill({ status: 409, json: { error: "fixture_error", message: "Profile changed", details: { code: "state_revision_changed" } } });
+      return route.fulfill({ status: 409, json: { error: "fixture_error", message: "Profile changed", code: "cast_revision_conflict", details: { code: "cast_revision_conflict" } } });
     }
     return route.fallback();
   });

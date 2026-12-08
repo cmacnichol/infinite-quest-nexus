@@ -36,6 +36,7 @@ import {
   supportsSecureGeneratedArchiveStaging,
 } from "../../services/api/src/archive-io.js";
 import { inspectSystemArchiveForPreview } from "../../services/runtime/src/system-archive-composition.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
 
 const fixtureRoot = resolve("tests/fixtures/system-archives/v1-minimal");
 const sha256 = (value: Uint8Array | string): string => createHash("sha256").update(value).digest("hex");
@@ -944,9 +945,8 @@ async function seedRepresentativeOwner(pool: DatabasePool, assetRoot: string): P
     const campaign = await pool.query<{ id: string }>(
       `INSERT INTO campaigns (
          owner_user_id,world_version_id,title,active_turn_number,turn_control_style,
-         selected_character_id,character_snapshot,character_profile,character_profile_revision,
-         first_appearance_eligible,selected_character_world_id
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11) RETURNING id`,
+         selected_character_id,character_snapshot,first_appearance_eligible,selected_character_world_id
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) RETURNING id`,
       [
         ownerUserId,
         latestVersionByWorld.get(worldId),
@@ -955,14 +955,13 @@ async function seedRepresentativeOwner(pool: DatabasePool, assetRoot: string): P
         campaignIndex === 0 ? "flexible_scene" : "flexible_action",
         campaignIndex === 0 ? representativeCharacterSnapshot.id : null,
         campaignIndex === 0 ? JSON.stringify(representativeCharacterSnapshot) : null,
-        campaignIndex === 0 ? JSON.stringify(currentCharacterProfile) : null,
-        campaignIndex === 0 ? 2 : 0,
         campaignIndex === 0,
         campaignIndex === 0 ? worldId : null,
       ],
     );
     const campaignId = campaign.rows[0]!.id;
     campaignIds.push(campaignId);
+    if (campaignIndex === 0) await storeStartingProfile(pool, campaignId, currentCharacterProfile, 2);
     await pool.query(
       `INSERT INTO campaign_state (
          campaign_id,owner_user_id,scratchpad_private,trackers,default_triggers,
@@ -2636,10 +2635,10 @@ async function assertImportedAuthority(
       created_at: Date;
       updated_at: Date;
     }>(
-      `SELECT id,owner_user_id,world_version_id,title,status,active_turn_number,legacy_settings,
-              turn_control_style,selected_character_id,character_snapshot,character_profile,
-              character_profile_revision,first_appearance_eligible,selected_character_world_id,created_at,updated_at
-         FROM campaigns ORDER BY title`,
+      `SELECT c.id,c.owner_user_id,c.world_version_id,c.title,c.status,c.active_turn_number,c.legacy_settings,
+              c.turn_control_style,c.selected_character_id,c.character_snapshot,starting.character_profile,
+              starting.character_profile_revision,c.first_appearance_eligible,c.selected_character_world_id,c.created_at,c.updated_at
+         FROM campaigns c JOIN campaign_starting_profiles starting ON starting.campaign_id=c.id ORDER BY c.title`,
     );
     expect(campaigns.rows).toEqual([
       {
