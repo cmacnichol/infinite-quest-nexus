@@ -11,6 +11,8 @@ export type ProjectCastProfileInput = {
   overrides: readonly CastOverride[];
   retractedObservationIds?: ReadonlySet<string>;
   stateEditPrecedence?: StateEditPrecedence;
+  /** The status edits that can take back a recorded death. The overrides, unless a caller projects the observations alone. */
+  statusEdits?: readonly CastOverride[];
 };
 
 export function validateCastFiction(value: string): string {
@@ -49,12 +51,17 @@ export function projectCastProfile(input: ProjectCastProfileInput): CastProfile 
   }
   const profile: CastProfile = {};
   const values = new Map<CastObservation["field"], Set<string>>();
+  // A user who sets another status after a death ends it, so later story facts count again.
+  const revivals = (input.statusEdits ?? input.overrides).filter((item) => item.field === "state.status" && item.value !== "dead").map((item) => item.evidence);
+  let death: CastEvidence | null = null;
+  const revivedBy = (evidence: CastEvidence) => revivals.some((item) => death !== null && castEvidenceOrder(item)[0] >= castEvidenceOrder(death)[0] && castEvidenceOrder(item)[0] < castEvidenceOrder(evidence)[0]);
   for (const observation of observations.sort((a, b) => compareEvidence(a.evidence, b.evidence))) {
     if (observation.mode !== "fact" || observation.evidence.kind === "turn" && observation.evidence.invalidated || input.retractedObservationIds?.has(observation.id)) continue;
     // A superseded death remains a barrier until reviewed or its source is retracted.
     if (superseded.has(observation.id) && !(observation.field === "state.status" && (observation.value === "dead" || observation.evidence.kind === "user"))) continue;
     // A recorded death is not reversed by a later automatic fact; reversal is a review decision.
-    if (observation.field === "state.status" && profile["state.status"] === "dead" && observation.value !== "dead" && observation.evidence.kind !== "user") continue;
+    if (observation.field === "state.status" && profile["state.status"] === "dead" && observation.value !== "dead" && observation.evidence.kind !== "user" && !revivedBy(observation.evidence)) continue;
+    if (observation.field === "state.status" && observation.value === "dead") death = observation.evidence;
     const fieldValues = values.get(observation.field) ?? new Set<string>();
     fieldValues.add(observation.value);
     values.set(observation.field, fieldValues);
@@ -92,7 +99,7 @@ export function resolveSeededCastProfile(input: ProjectCastProfileInput & {
   profile: import("../../contracts/src/world-library.js").CharacterProfile;
   restoreGoalsAfterTurn?: number;
 }): { profile: CastProfile; sources: Partial<Record<keyof CastProfile, "authored" | "observation" | "override">> } {
-  const projected = projectCastProfile({ observations: input.observations, overrides: [], ...(input.retractedObservationIds ? { retractedObservationIds: input.retractedObservationIds } : {}) });
+  const projected = projectCastProfile({ observations: input.observations, overrides: [], statusEdits: input.overrides, ...(input.retractedObservationIds ? { retractedObservationIds: input.retractedObservationIds } : {}) });
   const superseded = new Set(input.observations.map((item) => item.supersedesObservationId).filter(Boolean));
   const latest = (field: CastObservation["field"], after = -1) => input.observations
     .filter((item) => item.field === field && item.mode === "fact" && !(item.evidence.kind === "turn" && item.evidence.invalidated) && !superseded.has(item.id) && !input.retractedObservationIds?.has(item.id) && castEvidenceOrder(item.evidence)[0] > after)
@@ -135,7 +142,7 @@ export function resolveSeededCastProfile(input: ProjectCastProfileInput & {
 /** Authority class for the shared editor and server write guards. */
 /** Paths that update from the story, which Draft from story must never propose. */
 export function isCastUpdatingPath(path: string): boolean {
-  return isCastStateField(path);
+  return isCastStateField(path) || path === "state.status";
 }
 
 /** The per-path character limit for an authored campaign value. */
@@ -147,7 +154,7 @@ export function castAuthoredFieldLimit(path: string): number {
 export function seededCastFieldPolicy(path: string): "identity" | "fixed" | "updating" | "observed" | "unknown" {
   if (path === "name" || path === "identity.aliases") return "identity";
   if (path === "appearance.description") return "observed";
-  if (["story.goals", "state.location", "state.condition", "state.clothing"].includes(path)) return "updating";
+  if (["story.goals", "state.location", "state.condition", "state.clothing", "state.status"].includes(path)) return "updating";
   if (path === "unclassifiedNotes" || path.startsWith("identity.") || path.startsWith("story.") || path.startsWith("appearance.")) return "fixed";
   return "unknown";
 }
