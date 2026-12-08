@@ -247,6 +247,8 @@ export async function loadPostgresChronicleGenerationCandidatesContext(
     worldVersionId: scope.worldVersionId,
     query: scope.query,
     throughTurnNumber: baseTurnNumber,
+    ...(isGenerationBaseIdentityV5(authorityContext.baseIdentity) && authorityContext.baseIdentity.pointOfViewCharacterId
+      ? { pointOfViewCharacterId: authorityContext.baseIdentity.pointOfViewCharacterId } : {}),
     ...(authorityContext.authority.castSnapshot ? { castSnapshot: castGenerationSnapshotSchema.parse(authorityContext.authority.castSnapshot) } : {}),
     ...(scope.retrievalBudgetTokens === undefined ? {} : { retrievalBudgetTokens: scope.retrievalBudgetTokens }),
     ...(scope.storyMemoryPolicy === undefined ? {} : { storyMemoryPolicy: scope.storyMemoryPolicy }),

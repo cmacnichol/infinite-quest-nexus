@@ -29,8 +29,13 @@ type Cast = Readonly<{ startingCharacterId: string; find(id: string): CastCharac
 
 /** The cast as it is now. The projection has already followed merge chains, so one step reaches the target. */
 async function readCast(client: DatabaseClient, scope: CastScope): Promise<Cast> {
-  const startingCharacterId = await ensureStartingCharacterCastRow(client, scope);
-  const people = new Map((await readCastSnapshotWithClient(client, scope)).characters.map((person) => [person.id, person]));
+  const starting = (people: readonly CastCharacter[]) => people.find((person) => person.origin.kind === "protagonist")?.id;
+  let { characters } = await readCastSnapshotWithClient(client, scope);
+  if (!starting(characters)) {
+    await ensureStartingCharacterCastRow(client, scope);
+    ({ characters } = await readCastSnapshotWithClient(client, scope));
+  }
+  const startingCharacterId = starting(characters)!, people = new Map(characters.map((person) => [person.id, person]));
   const find = (id: string) => people.get(id);
   return {
     startingCharacterId, find,
@@ -159,11 +164,19 @@ export async function resolveJobPointOfView(client: DatabaseClient, scope: CastS
   return contextAvailable && (switched || characterId !== startingCharacterId) ? characterId : null;
 }
 
-/** Accepted turns through `throughTurn` led by these Cast members, with merged ids followed and null read as the Starting Character. */
-export async function readLedTurnIds(client: DatabaseClient, scope: CastScope,
-  input: { characterIds: readonly string[]; throughTurn: number }): Promise<string[]> {
-  if (!input.characterIds.length) return [];
-  const cast = await readCast(client, scope), wanted = new Set(input.characterIds.map(cast.resolve));
-  return (await readLeaders(client, scope, input.throughTurn))
-    .filter((turn) => wanted.has(cast.resolve(turn.pov_character_id ?? cast.startingCharacterId))).map((turn) => turn.id);
+/** Who led the accepted turns through `throughTurn`, with merged ids followed and null read as the Starting Character. */
+export async function readTurnLeaders(client: DatabaseClient, scope: CastScope, throughTurn: number): Promise<Readonly<{
+  /** Somebody other than this character led one of the turns. */
+  othersLed(characterId: string): boolean;
+  ledTurnIds(characterIds: readonly string[]): string[];
+}>> {
+  const cast = await readCast(client, scope);
+  const turns = (await readLeaders(client, scope, throughTurn)).map((turn) => ({ id: turn.id, leader: cast.resolve(turn.pov_character_id ?? cast.startingCharacterId) }));
+  return {
+    othersLed: (characterId) => turns.some((turn) => turn.leader !== cast.resolve(characterId)),
+    ledTurnIds: (characterIds) => {
+      const wanted = new Set(characterIds.map(cast.resolve));
+      return turns.filter((turn) => wanted.has(turn.leader)).map((turn) => turn.id);
+    }
+  };
 }

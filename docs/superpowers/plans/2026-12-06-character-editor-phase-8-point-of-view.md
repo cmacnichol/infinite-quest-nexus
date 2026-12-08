@@ -614,7 +614,7 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
   - Send `entity.id` **and** `equivalentIds` to `loadEntityRankFamily`, and compare both in `chunkQueryPlanInput`. With only the new id, no stored chunk that names Alden would match, which is worse than today.
 - **Their name is no longer dropped.** `cutoffSafeEntityCatalog` removes a `character` entry that no loaded memory names. `campaign` entries are exempt, so the new entry survives.
 
-- [ ] **Step 1: Write the failing tests.** Each runs `loadPostgresChronicleGenerationCandidates`, with the chunk index and on the legacy path. After Part 8.0, keyword search alone finds an easy passage, so a small fixture would prove nothing. Use many passages that share the direction's common words and a tight budget, and check the led passage's entity contribution and rank as well as the result.
+- [x] **Step 1: Write the failing tests.** Each runs `loadPostgresChronicleGenerationCandidates`, with the chunk index and on the legacy path. After Part 8.0, keyword search alone finds an easy passage, so a small fixture would prove nothing. Use many passages that share the direction's common words and a tight budget, and check the led passage's entity contribution and rank as well as the result.
   - `finds a led turn on the first turn after a switch`: every accepted turn was led by Alden, and the chosen character is Mara.
   - `finds a turn by the character who led it when the text never names them`
   - `more than 16 passages that name the character do not push out the led one`
@@ -625,10 +625,12 @@ Start from a `main` that contains Part 8.0. Record every "from `main`" fixture t
   - `does not match a led turn after the cutoff or from another campaign`
   - `a v10 job whose only leader is also the chosen character returns the same candidates as a v8 job`: the direction names the Starting Character.
   - `a v19 job issues the same retrieval queries as before`: compare SQL text and parameters with a recording from `main`.
-- [ ] **Step 2: Run them.** The isolation case and the last two must pass from the start, because they guard behaviour that must not change. The others must fail. If one passes, its fixture is too easy.
-- [ ] **Step 3: Implement.** Keep the query forms listed under [Repair review focus](#repair-review-focus). Compare the query time at 2,000 turns before and after.
-- [ ] **Step 4: Run the files, plus** `chronicle-generation-recall`, `chronicle-chunk-retrieval` and `campaign-cast-v2-context` integration tests, and `pnpm check`. Turn the rule off once by hand, and confirm that the first test fails again.
-- [ ] **Step 5: Commit.** `feat(chronicle): find turns by the character who led them`
+- [x] **Step 2: Run them.** The isolation case and the last two must pass from the start, because they guard behaviour that must not change. The others must fail. If one passes, its fixture is too easy.
+- [x] **Step 3: Implement.** Keep the query forms listed under [Repair review focus](#repair-review-focus). Compare the query time at 2,000 turns before and after.
+- [x] **Step 4: Run the files, plus** `chronicle-generation-recall`, `chronicle-chunk-retrieval` and `campaign-cast-v2-context` integration tests, and `pnpm check`. Turn the rule off once by hand, and confirm that the first test fails again.
+- [x] **Step 5: Commit.** `feat(chronicle): find turns by the character who led them`
+
+**As built:** retrieval gets `pointOfViewCharacterId` alone, because the captured cast already holds the Starting Character. `readTurnLeaders` replaces `readLedTurnIds`. It reads the leaders once and answers both questions: did anybody else lead, and which turns did these characters lead. On `main`'s code 9 of the 15 cases fail and the guards pass. At 2,000 turns the rule adds about 20 ms to a 190 ms search.
 
 ### Task 6: Run and commit
 

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyCastBoundaryChange, copyCampaignCast, copyTurnPovCharacters } from "../../packages/database/src/campaign-cast-lifecycle.js";
 import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
-import { assertPointOfViewCharacter, hasSwitchedPointOfView, readLedTurnIds, readPointOfViewContext, resolvePointOfViewDefault,
+import { assertPointOfViewCharacter, hasSwitchedPointOfView, readPointOfViewContext, readTurnLeaders, resolvePointOfViewDefault,
   type PointOfViewCheck } from "../../packages/database/src/point-of-view-repository.js";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { sha256 } from "../../packages/domain/src/text.js";
@@ -76,7 +76,7 @@ integration("who a turn belongs to", () => {
       context: (characterId: string, baseTurnNumber = turnIds.length) => withTransaction(pool, (client) => readPointOfViewContext(client, scope, { characterId, baseTurnNumber })),
       history: async (baseTurnNumber = turnIds.length) => (await withTransaction(pool, (client) => readPointOfViewContext(client, scope, { characterId: alden, baseTurnNumber }))).history,
       switched: (throughTurn = turnIds.length) => withTransaction(pool, (client) => hasSwitchedPointOfView(client, scope, throughTurn)),
-      led: (characterIds: string[], throughTurn = turnIds.length) => withTransaction(pool, (client) => readLedTurnIds(client, scope, { characterIds, throughTurn }))
+      led: (characterIds: string[], throughTurn = turnIds.length) => withTransaction(pool, async (client) => (await readTurnLeaders(client, scope, throughTurn)).ledTurnIds(characterIds))
     };
   }
 
@@ -247,10 +247,21 @@ integration("who a turn belongs to", () => {
     expect(await f.led([])).toEqual([]);
   });
 
+  it("says whether somebody else led, through a merge", async () => {
+    const f = await fixture(), mara = await f.create("Mara"), marin = await f.create("Marin");
+    const othersLed = (characterId: string, throughTurn: number) => withTransaction(pool, async (client) => (await readTurnLeaders(client, f.scope, throughTurn)).othersLed(characterId));
+    for (const leader of [null, mara, marin]) await f.turn(leader);
+    expect([await othersLed(f.alden, 0), await othersLed(f.alden, 1), await othersLed(mara, 1), await othersLed(f.alden, 2)]).toEqual([false, false, true, true]);
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE id=$1", [f.turnIds[0], marin]);
+    expect(await othersLed(marin, 3)).toBe(true);
+    await f.merge(mara, marin);
+    expect(await othersLed(marin, 3)).toBe(false);
+  });
+
   it("never returns led turns of another campaign or owner", async () => {
     const f = await fixture(), other = await fixture();
     await f.turn(null); await other.turn(null);
     expect(await f.led([other.alden])).toEqual([]);
-    await expect(withTransaction(pool, (client) => readLedTurnIds(client, { ...f.scope, ownerUserId: randomUUID() }, { characterIds: [f.alden], throughTurn: 1 }))).rejects.toThrow();
+    await expect(withTransaction(pool, (client) => readTurnLeaders(client, { ...f.scope, ownerUserId: randomUUID() }, 1))).rejects.toThrow();
   });
 });
