@@ -1,4 +1,4 @@
-import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, z, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
+import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationContextLayoutSchema, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, z, type GenerationContextLayout, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
 import { protectedFactSchema, protectedFactSourceCoverageSchema } from "./story-history-facts.js";
 export type { ReviewEvidenceReference } from "@infinite-quest/contracts";
@@ -73,6 +73,11 @@ export function hasGenerationCharacterAuthority(value: GenerationBaseIdentity): 
 export function readFrozenGenerationPointOfView(contextOptions: unknown): { characterId: string | null } | null {
   if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "pointOfView")) return null;
   return generationPointOfViewInputSchema.parse((contextOptions as Record<string, unknown>).pointOfView);
+}
+/** Reads the frozen `context_options.contextLayout` job input; absent means the original key order. Throws on an unknown layout. */
+export function readFrozenContextLayout(contextOptions: unknown): GenerationContextLayout | null {
+  if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "contextLayout")) return null;
+  return generationContextLayoutSchema.parse((contextOptions as Record<string, unknown>).contextLayout);
 }
 type FrozenPointOfViewMarkers = Readonly<{
   storyMemoryPolicy: StoryMemoryPolicySnapshot | null;

@@ -5,6 +5,7 @@ import type { StoryMemoryPolicy } from "../../../packages/contracts/src/story-me
 import { HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol } from "../../../packages/contracts/src/story-memory-policy.js";
 import { canonicalEvidenceJson, createStoryEvidence, generationEvidenceManifestHash, hasGenerationCharacterAuthority, historyCoverageDiagnosticsSchema, type GenerationContextCandidate, type GenerationEvidenceManifest, type StoryEvidence } from "../../../packages/application/src/memory/generation-context.js";
 import type { MemoryGenerationAuthorityContext } from "../../../packages/application/src/index.js";
+import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
 import type { StoryLengthWordRange } from "../../../packages/contracts/src/story-settings.js";
 import { ContextBudgetError, buildStoryMemoryUserPrompt, buildStoryUserPrompt, containsMechanicsLanguage, estimatedInputSafetyAllowanceTokens, estimateStoryTokens, planContext, projectHistoryCoverageContext, serializeProviderRequest, type TextProviderProfile } from "../../../packages/story-engine/src/index.js";
 import { selectWorldFictionReferences, sha256, stableStringify } from "../../../packages/domain/src/index.js";
@@ -267,7 +268,9 @@ export function planGenerationPromptContext(
   reviewInputLimit?: number,
   frozenContextProtocol?: string,
   /** True for a Storyteller job under story-only-v2: every `trackers` key is dropped, not filtered. */
-  trackersInactive = false
+  trackersInactive = false,
+  /** The job's frozen key order. Null for a job from before the layout. */
+  contextLayout: GenerationContextLayout | null = null
 ) {
   const authority = context.authority;
   const historyCoverage = isHistoryCoverageContextProtocol(frozenContextProtocol);
@@ -474,7 +477,7 @@ export function planGenerationPromptContext(
     const situatedContext = withPointOfViewBlocks(sentContext, {
       ...(pointOfViewSituation && selectedIds.has(POINT_OF_VIEW_BLOCK_ID) ? { pointOfViewSituation } : {}),
       ...(pointOfViewHistory && selectedIds.has(POINT_OF_VIEW_HISTORY_BLOCK_ID) ? { pointOfViewHistory } : {}) });
-    return historyCoverage ? projectHistoryCoverageContext(situatedContext) : situatedContext;
+    return historyCoverage ? projectHistoryCoverageContext(situatedContext, contextLayout) : situatedContext;
   };
   const planOptions = (planBlocks: readonly ContextBudgetBlock[]) => ({
     blocks: planBlocks,
@@ -490,7 +493,7 @@ export function planGenerationPromptContext(
       if (ledgerMeasurementActive) ledgerWriterSerializationCount++;
       if (factMeasurementActive) factWriterSerializationCount++;
       return serialize(promptRoute === "story_memory"
-        ? buildStoryMemoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode, historyCoverage)
+        ? buildStoryMemoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode, historyCoverage, contextLayout)
         : buildStoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode)
       );
     },
@@ -498,7 +501,7 @@ export function planGenerationPromptContext(
       additionalRequestTokens: (selected: ReturnType<typeof promptContext>) => {
         if (ledgerMeasurementActive) ledgerWriterSerializationCount++;
         if (factMeasurementActive) factWriterSerializationCount++;
-        const body = serialize(buildStoryMemoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode, historyCoverage));
+        const body = serialize(buildStoryMemoryUserPrompt(selected, direction, false, guidance, storyLength, inputMode, historyCoverage, contextLayout));
         const manifest = generationSourceManifest(attemptId!, body, context, direction, selected,
           worldReferences.filter((reference) => (selected.worldReferences ?? []).some((entry) => entry.sourceId === reference.sourceId)));
         if (ledgerMeasurementActive) ledgerReviewerSerializationCount++;
@@ -826,7 +829,7 @@ export function planGenerationPromptContext(
   }
   const selectedContext = promptContext(plan.selected);
   const storyInput = promptRoute === "story_memory"
-    ? buildStoryMemoryUserPrompt(selectedContext, direction, false, guidance, storyLength, inputMode, historyCoverage)
+    ? buildStoryMemoryUserPrompt(selectedContext, direction, false, guidance, storyLength, inputMode, historyCoverage, contextLayout)
     : buildStoryUserPrompt(selectedContext, direction, false, guidance, storyLength, inputMode);
   const requestBody = serialize(storyInput);
   const historyDiagnostics = historyCoverage ? historyCoverageDiagnosticsSchema.parse({

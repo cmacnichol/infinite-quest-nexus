@@ -218,6 +218,8 @@ SELECT date_trunc('day', completed_at) AS day, returned_model, returned_provider
  ORDER BY 1 DESC;
 ```
 
+- **What raises the share.** New jobs with history coverage send the parts that rarely change first ([ADR 0052](../architecture/0052-stable-prefix-story-context.md)). Other campaigns get a low share. A campaign has history coverage when Story Memory, `CAST_EDITING_ENABLED`, `CAST_CONTEXT_ENABLED` and `HISTORY_COVERAGE_ENABLED` are on and its character tracking is **Track and use in story** or not chosen.
+- **The first turn after the upgrade reuses little,** because its order is new.
 - **It counts every request of a story job,** also repairs and reviews. Character tracking (`cast_discovery`) and Flesh out (`direct`) are not included.
 - **Missing rows are not misses.** Requests from before this release, and requests to a provider that reports no cached count, are left out.
 - **For a local model,** compare `firstOutputMs` in the `turn_generation_provider_completed` log instead. See [Logs and correlation](../operations/logs-and-correlation.md#turn-generation).

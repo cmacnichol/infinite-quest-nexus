@@ -1,4 +1,5 @@
 import { projectProviderFailureEvidence } from "../../../packages/contracts/src/provider-failure.js";
+import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
 import { bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, reviewBindingHash, type ContinuityReviewCheckpoint } from "../../../packages/application/src/memory/continuity-review-checkpoint.js";
 import { nextContinuityReviewAction } from "../../../packages/application/src/memory/continuity-review-attempt-policy.js";
@@ -9,7 +10,7 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenContextLayout, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
 import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
@@ -2182,11 +2183,13 @@ async function executeLoadedGeneration(
     : null;
   let needsNewerBinary: boolean;
   let frozenPointOfView: { characterId: string | null } | null = null;
+  let contextLayout: GenerationContextLayout | null = null;
   try {
     frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
     // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
     const markers = { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot, baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView };
     needsNewerBinary = generationJobNeedsNewerBinary(markers);
+    if (!needsNewerBinary) contextLayout = readFrozenContextLayout(job.context_options);
     if (!needsNewerBinary) assertGenerationPointOfViewMarkers(markers);
     if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
   } catch {
@@ -2919,7 +2922,8 @@ async function executeLoadedGeneration(
             ? planningReviewerRoute.effectiveContextWindowTokens - planningReviewerRoute.effectiveOutputTokens
             : undefined,
           frozenStoryMemoryPolicySnapshot?.contextProtocol,
-          storytellerTrackersInactive(generationPolicy)
+          storytellerTrackersInactive(generationPolicy),
+          contextLayout
         );
         const reservation = {
           recentTurnIds: reservationPlan.promptContext.recentTurns?.map((turn) => turn.sourceId) ?? [],
@@ -2967,7 +2971,8 @@ async function executeLoadedGeneration(
           ? planningReviewerRoute.effectiveContextWindowTokens - planningReviewerRoute.effectiveOutputTokens
           : undefined,
         frozenStoryMemoryPolicySnapshot?.contextProtocol,
-        storytellerTrackersInactive(generationPolicy)
+        storytellerTrackersInactive(generationPolicy),
+        contextLayout
       );
       promptContext = planned.promptContext;
       const { storyInput, contextPlan } = planned;

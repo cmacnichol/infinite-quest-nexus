@@ -4,7 +4,7 @@ import { storyTurnOutputSchema } from "../../packages/contracts/src/story-prompt
 import { describe, expect, it } from "vitest";
 import { planGenerationPromptContext, storyDirection } from "../../services/runtime/src/generation-context-planner.js";
 import { storyMemoryPolicySchema, defaultStoryMemoryPolicy } from "../../packages/contracts/src/story-memory-policy.js";
-import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
+import { CAST_V2_STORY_MEMORY_CONTEXT_POLICY_VERSION, CAST_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_STORY_MEMORY_CONTEXT_POLICY_VERSION, HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { estimateStoryTokens, estimatedInputSafetyAllowanceTokens, serializeProviderRequest } from "../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
 import { sha256, stableStringify } from "../../packages/domain/src/index.js";
@@ -1226,5 +1226,95 @@ describe.each([[HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, "cast
     expect(at("/pointOfViewHistory")).toMatchObject({ source: { kind: "cast", id: "point-of-view-history", revision: sha256(stableStringify(history("Alden"))), turnNumber: 4 },
       semanticRole: "current_continuity", selectionGroup: "protected", form: "complete" });
     expect(entries.some((entry) => JSON.stringify(entry).includes("Point of view changes to Mara."))).toBe(true);
+  });
+});
+
+describe("stable-prefix context layout", () => {
+  const alden = "33333333-3333-4333-8333-333333333333", mara = "44444444-4444-4444-8444-444444444444";
+  const names: Record<string, string> = { [alden]: "Alden", [mara]: "Mara" };
+  const factId = (number: number) => `${String(number).padStart(8, "0")}-1111-4111-8111-111111111111`;
+  const factText = (number: number) => `Recorded fact ${number}: the harbor lamp burns.`;
+
+  /** The job that writes turn `turn + 1`. Facts and ledger grow with the turn; everything else changes with it. */
+  function job(turn: number, protocol: string, leader = alden) {
+    const version = protocol === HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION ? "cast-context-v3" : "cast-context-v2";
+    const frozenPointOfView = protocol !== HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION;
+    const switched = leader !== alden;
+    const context: any = plannerContext(null);
+    const characters = [alden, mara].map((id) => ({ id, name: names[id], aliases: [], origin: id === alden ? { kind: "protagonist", selectedCharacterId: null } : { kind: "manual" },
+      profile: {}, pinned: true, ignored: false, revision: 1, firstObservedTurn: 0, lastObservedTurn: 0 }));
+    const snapshot = { version, scope: { ownerUserId: alden, campaignId: alden }, worldVersionId: alden,
+      revision: turn, boundary: { turnNumber: turn, timelineRevision: 0 }, coverageStartTurn: null, trackedThroughTurn: null, discoveryStatus: "off",
+      characters, details: characters.map(({ id }) => ({ characterId: id, observations: [], overrides: [] })),
+      fiction: characters.map(({ id }) => ({ characterId: id, fields: [{ field: "story.role", value: `${names[id]}'s role at turn ${turn}`, source: "authored", evidenceId: `seed:${id}:${turn}` }] })) };
+    Object.assign(context.authority, {
+      selectedCharacterId: leader, castSnapshot: snapshot,
+      characterAuthority: { name: names[leader], profile: { identity: { aliases: [] } } },
+      pointOfViewSituation: { version: "point-of-view-situation-v1", characterId: leader, name: names[leader], asOfTurn: turn,
+        fields: [{ field: "state.location", value: `Berth ${turn}`, source: "observation", turnNumber: turn }] },
+      ...(switched ? { pointOfViewHistory: { version: "point-of-view-history-v1", latestTurnCharacter: "Alden", runs: [{ name: "Alden", fromTurn: 1, toTurn: turn }], earlier: null },
+        recentLeaderIds: [alden, alden, alden], pointOfViewSwitch: { name: names[leader] } } : {}),
+      protectedFacts: Array.from({ length: turn - 1 }, (_, index) => ({ id: factId(index + 1), turnNumber: index + 1, content: factText(index + 1) })),
+      storyLedger: { omittedThroughTurn: null, entries: Array.from({ length: turn - 1 }, (_, index) => ({ turnId: `turn-${index + 1}`, turnNumber: index + 1, inputMode: "action", direction: `Direction ${index + 1}.` })) },
+      latestTurn: { action: `Action ${turn}`, narration: `Scene ${turn}`, inputMode: "action" }
+    });
+    context.authority.currentContinuity.continuitySummary = `Summary at turn ${turn}.`;
+    Object.assign(context.baseIdentity, { version: frozenPointOfView ? "generation-base-v5" : "generation-base-v4", baseTurnNumber: turn, baseTurnId: "latest",
+      castRevision: turn, castTimelineRevision: 0, castFingerprint: castGenerationSnapshotFingerprint(snapshot as never), castCoverageStartTurn: null, castTrackedThroughTurn: null,
+      ...(frozenPointOfView ? { pointOfViewCharacterId: leader, pointOfViewProfileFingerprint: "c".repeat(64) } : {}) });
+    context.recentTurns = [turn - 2, turn - 1].map((number) => ({ turnId: `turn-${number}`, turnNumber: number, inputMode: "action", action: `Direction ${number}.`, narration: `Outcome ${number}`,
+      narrationCorrectionRevision: 0, sourceHash: sha256(`source-${number}`) }));
+    context.candidates = [
+      { id: factId(900 + turn), turnId: `retrieved-${turn}`, ordinal: 1, kind: "canonical_fact", content: `Retrieved fact for turn ${turn}.`, tokenEstimate: 8, rank: 1 },
+      { id: `passage-${turn}`, turnId: `passage-turn-${turn}`, ordinal: 1, kind: "turn_fiction", content: `Retrieved passage for turn ${turn}.`, tokenEstimate: 8, rank: 2 }
+    ];
+    return context;
+  }
+  const plan = (context: any, protocol: string, layout?: "stable-prefix-v1" | null) => planGenerationPromptContext(context, plannerProvider(), "System", "Open the door.", [],
+    { profile: "brief", minWords: 100, maxWords: 120 }, "action", 32_000, 31_900, "attempt", "story_memory", defaultStoryMemoryPolicy("r2"),
+    undefined, undefined, undefined, protocol, false, layout);
+  const sent = (planned: ReturnType<typeof plan>) => JSON.parse(planned.storyInput).authoritative_context as Record<string, unknown>;
+  const v13 = HISTORY_STATUS_STORY_MEMORY_CONTEXT_POLICY_VERSION;
+  function sharedPrefix(left: string, right: string) {
+    let length = 0;
+    while (length < left.length && left[length] === right[length]) length++;
+    return left.slice(0, length);
+  }
+
+  it.each([["the Starting Character", alden], ["a switched character", mara]])("both layouts send deeply equal authority led by %s", (_name, leader) => {
+    const context = job(5, v13, leader);
+    const before = plan(context, v13), after = plan(context, v13, "stable-prefix-v1");
+    expect(Object.hasOwn(sent(after), "pointOfViewHistory")).toBe(leader === mara);
+    expect(sent(after)).toEqual(sent(before));
+    expect(Object.keys(sent(after))).toEqual([
+      "authoritativeRules", "worldCanon", "protectedFacts", "protectedFactsOmitted", "storyLedger", "selectedCharacterId", "selectedCharacterAuthority",
+      "pointOfViewSituation", ...(leader === mara ? ["pointOfViewHistory"] : []), "cast", "worldReferences", "currentContinuity", "chronicle", "recentTurns", "currentScene"
+    ]);
+    // The measured request is the one that is sent.
+    expect(after.contextPlan.serializedRequest).toBe(serializeProviderRequest(plannerProvider(), { systemPrompt: "System", input: after.storyInput }).body);
+  });
+
+  it("both layouts yield the same sent fact ids", () => {
+    const context = job(5, v13);
+    const ids = (layout?: "stable-prefix-v1") => sentCanonicalFactIds(plan(context, v13, layout).contextPlan.serializedRequest).sort();
+    expect(ids("stable-prefix-v1")).toEqual([1, 2, 3, 4, 905].map(factId));
+    expect(ids("stable-prefix-v1")).toEqual(ids());
+  });
+
+  it.each([["a later turn", alden], ["a first switch", mara]])("%s keeps the prefix through the last earlier fact", (_name, nextLeader) => {
+    const prefix = (layout?: "stable-prefix-v1") => sharedPrefix(plan(job(5, v13), v13, layout).storyInput, plan(job(6, v13, nextLeader), v13, layout).storyInput);
+    expect(prefix("stable-prefix-v1")).toContain(factText(4));
+    expect(prefix()).not.toContain(factText(1));
+  });
+
+  it.each([
+    [HISTORY_V3_STORY_MEMORY_CONTEXT_POLICY_VERSION, alden, "7b3385b98572cd83532a8502c43aa1919d35dfed8bac686ce2e4c84c951b5ab5"],
+    [HISTORY_POINT_OF_VIEW_STORY_MEMORY_CONTEXT_POLICY_VERSION, mara, "15f8a6464abdbfd004b96a1313fa76885fee157114865ed988a448212ea1f1eb"],
+    [v13, alden, "7b3385b98572cd83532a8502c43aa1919d35dfed8bac686ce2e4c84c951b5ab5"],
+    [v13, mara, "15f8a6464abdbfd004b96a1313fa76885fee157114865ed988a448212ea1f1eb"]
+  ])("a job without a layout sends the bytes it sent before (%s, led by %s)", (protocol, leader, recorded) => {
+    const context = job(5, protocol, leader);
+    expect(sha256(plan(context, protocol).contextPlan.serializedRequest)).toBe(recorded);
+    expect(plan(context, protocol, null).storyInput).toBe(plan(context, protocol).storyInput);
   });
 });

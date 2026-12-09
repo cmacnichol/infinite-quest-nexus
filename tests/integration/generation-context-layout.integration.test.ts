@@ -1,0 +1,231 @@
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
+import { PROMPT_TEMPLATE_CATALOG, type PromptTemplateKey } from "../../packages/contracts/src/prompt-library.js";
+import { toSafeProviderConfiguration } from "../../packages/application/src/providers/index.js";
+import { createPostgresCampaignCastRepository, ensureStartingCharacterCastRow } from "../../packages/database/src/campaign-cast-repository.js";
+import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
+import { migrateDatabase } from "../../packages/database/src/migrate.js";
+import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
+import { buildCanonicalChronicleFacts } from "../../packages/domain/src/chronicle-memory-helpers.js";
+import { sha256 } from "../../packages/domain/src/index.js";
+import { serializeProviderRequest, type ProviderRequest } from "../../packages/story-engine/src/index.js";
+import { createApiGenerationApplication } from "../../services/runtime/src/generation-api-composition.js";
+import { createGenerationExecutor, type GenerationExecutionCollaborators } from "../../services/runtime/src/generation-executor-adapter.js";
+import { memoryGeneration } from "../helpers/memory-applications.js";
+import { apiProviderGraph } from "../helpers/provider-application-fixtures.js";
+import { storeStartingProfile } from "../helpers/starting-profile.js";
+
+const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
+const credentialSecret = "context-layout-test-secret";
+const STABLE = "stable-prefix-v1";
+
+integration("the frozen context layout", () => {
+  let pool: DatabasePool, ownerUserId: string;
+  const providerProfileId = randomUUID();
+  beforeAll(async () => {
+    pool = createDatabasePool(process.env.TEST_DATABASE_URL!, 8);
+    await migrateDatabase(pool, resolve("database/migrations"));
+    ownerUserId = await initialOwnerId(pool);
+    await pool.query(`INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,provider_role,base_url,default_model,context_window_tokens,max_output_tokens,temperature,configuration)
+      VALUES($1,$2,'Context layout','openai_compatible','text','http://127.0.0.1:9912','layout-test',32768,4096,0,'{}')`, [providerProfileId, ownerUserId]);
+  }, 60_000);
+  afterAll(async () => { await pool?.end(); });
+  // A worker claims the oldest job of any campaign.
+  beforeEach(async () => { await pool.query("UPDATE generation_jobs SET status='cancelled' WHERE status NOT IN ('completed','cancelled','failed')"); });
+
+  const application = (historyCoverageEnabled = true) => createApiGenerationApplication(pool, apiProviderGraph(pool, credentialSecret).generation, undefined, {
+    installedCapability: "r3", enforceEnabled: false, pointOfViewContextEnabled: true, castEditingEnabled: true, castDiscoveryEnabled: false, castContextEnabled: true,
+    historyCoverageEnabled });
+
+  async function campaign({ characterTracking = "track_and_use", style = "flexible_scene", facts = [] as string[] } = {}) {
+    const worldId = randomUUID(), worldVersionId = randomUUID(), campaignId = randomUUID(), scope = { ownerUserId, campaignId };
+    await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Context layout')", [worldId, ownerUserId]);
+    await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,$4)",
+      [worldVersionId, worldId, ownerUserId, JSON.stringify({ world: { title: "Context layout" } })]);
+    await pool.query(`INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number,turn_control_style,character_tracking)
+      VALUES($1,$2,$3,'Context layout',0,$5,$4)`, [campaignId, ownerUserId, worldVersionId, characterTracking, style]);
+    await pool.query("INSERT INTO campaign_state(campaign_id,owner_user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [campaignId, ownerUserId]);
+    await pool.query("INSERT INTO campaign_story_memory_enrollments(campaign_id,owner_user_id,capability,review_mode) VALUES($1,$2,'r3','off') ON CONFLICT(campaign_id) DO UPDATE SET capability='r3',review_mode='off'", [campaignId, ownerUserId]);
+    await pool.query("INSERT INTO campaign_cast_state(owner_user_id,campaign_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [ownerUserId, campaignId]);
+    await withTransaction(pool, (client) => ensureStartingCharacterCastRow(client, scope));
+    await storeStartingProfile(pool, campaignId, { name: "Alden", profile: { story: { role: "courier" } } });
+    // Mara joins before the first turn, so a replaced turn can be hers.
+    const cast = createPostgresCampaignCastRepository(pool, { editingEnabled: true, lifecycleEnabled: true, castPresetsEnabled: true });
+    const fences = async () => { const current = await cast.current(scope); return { expectedCastRevision: current.revision, expectedBoundary: current.boundary, idempotencyKey: randomUUID() }; };
+    const { id: mara, revision } = (await cast.create(scope, { ...await fences(), name: "Mara", aliases: [], profile: { "story.role": "harbor keeper" } })).character;
+    await cast.edit(scope, mara, { ...await fences(), expectedCharacterRevision: revision, pointOfViewEligible: true } as never);
+    const turnId = randomUUID(), snapshot = { canonicalFacts: facts, canonicalFactUpdates: [] };
+    await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,action,narration,state_snapshot_private,accepted_at) VALUES($1,$2,$3,1,'Look around.','You see the harbor.',$4,'2026-01-01T00:00:00Z')",
+      [turnId, ownerUserId, campaignId, JSON.stringify(snapshot)]);
+    await pool.query("INSERT INTO turns(owner_user_id,campaign_id,turn_number,action,narration,state_snapshot_private,accepted_at) VALUES($1,$2,2,'Wait.','The harbor is quiet.',$3,'2026-01-01T00:01:00Z')",
+      [ownerUserId, campaignId, JSON.stringify({ canonicalFacts: [], canonicalFactUpdates: [] })]);
+    const stored = buildCanonicalChronicleFacts({ campaignId, turnId, ...snapshot, entityCatalog: [] });
+    for (const fact of stored) await pool.query(`INSERT INTO campaign_canonical_facts(id,owner_user_id,campaign_id,world_version_id,source_turn_id,source_turn_number,source_fact_index,content,normalized_content,valid_from_turn)
+      VALUES($1,$2,$3,$4,$5,1,$6,$7,lower($7),1)`, [fact.id, ownerUserId, campaignId, worldVersionId, turnId, fact.factIndex, fact.content]);
+    await pool.query("UPDATE campaigns SET active_turn_number=2 WHERE id=$1", [campaignId]);
+    return { scope, mara, factIds: stored.map((fact) => fact.id) };
+  }
+  type Campaign = Awaited<ReturnType<typeof campaign>>;
+
+  const body = (extra: Record<string, unknown> = {}, context: Record<string, unknown> = {}) => ({ action: "Open the door.", requestedInputMode: "scene", resolvedInputMode: "scene",
+    providerProfileId, idempotencyKey: randomUUID(), context: { budgetTokens: 16_000, ...context }, ...extra });
+  const append = async (f: Campaign, jobs = application(), extra: Record<string, unknown> = {}) => (await jobs.enqueueAppend(f.scope, generationRequestSchema.parse(body(extra)))).id;
+  const options = async (jobId: string) => (await pool.query("SELECT context_options FROM generation_jobs WHERE id=$1", [jobId])).rows[0].context_options;
+  /** The job as a build without this layout stores and reads it. */
+  const withoutLayout = (jobId: string) => pool.query("UPDATE generation_jobs SET context_options=context_options-'contextLayout' WHERE id=$1", [jobId]);
+  /** What submission froze. The job is then cancelled, so the campaign can take another. */
+  const frozen = async (jobId: string) => {
+    const value = await options(jobId);
+    await application().cancel({ ownerUserId, jobId });
+    return { layout: value.contextLayout, protocol: value.storyMemoryPolicy?.contextProtocol };
+  };
+
+  const story = (updates: unknown[] = []) => JSON.stringify({ narration: "You open the harbor door, and Alden steps in from the rain.", choices: ["Knock.", "Wait.", "Call out.", "Leave."], custom_action_suggestion: "Listen at the door.",
+    scratchpad: "", tracker_updates: [], image_prompt: "", continuity_summary: "The harbor door is open.", canonical_facts: updates.map((update) => (update as { content: string }).content),
+    superseded_facts: [], canonical_fact_updates: updates, open_threads: [] });
+  const illustrations = { enabled: false, sourcePolicy: "off", matchingScope: "world", confidenceProfile: "balanced", repetitionWindow: 5, providerProfileId: null, model: "",
+    size: "1024x1024", aspectRatio: "1:1", quality: "auto", outputFormat: "png", maxAttempts: 3, segmentWordCount: 10, imagesPerSegment: 1, segmentPromptMode: "direct",
+    refinementPrompt: "disabled", defaultRefinementPrompt: "disabled", artStyle: "", negativePrompt: "", defaultNegativePrompt: "", updatedAt: null,
+    campaignImageProviderProfileId: null, campaignTextProviderProfileId: null };
+  const provider = { id: providerProfileId, name: "Context layout", providerRole: "text", providerType: "openai_compatible", model: "layout-test", contextWindowTokens: 32_768, maxOutputTokens: 4_096, temperature: 0 };
+
+  /** Claims and runs the queued job with a synthetic provider. `loseWorkerAfterDraft` ends the lease once the draft is validated. */
+  async function run(jobId: string, settings: { content?: (request: ProviderRequest) => string; loseWorkerAfterDraft?: boolean } = {}) {
+    const requests: ProviderRequest[] = [], workerId = `layout-${randomUUID()}`, stored = createPostgresGenerationExecutionRepository(pool);
+    const profile = (await pool.query("SELECT base_url,request_timeout_ms,configuration FROM provider_profiles WHERE id=$1", [providerProfileId])).rows[0];
+    const repository = { ...stored, saveOrchestration: async (...args: Parameters<typeof stored.saveOrchestration>) => {
+      const saved = await stored.saveOrchestration(...args);
+      if (settings.loseWorkerAfterDraft && saved && "validatedMainDraft" in args[1]) await pool.query("UPDATE generation_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [jobId]);
+      return saved;
+    } };
+    const collaborators = {
+      memory: memoryGeneration(pool, credentialSecret),
+      illustration: { loadStreamingIllustrationConfig: async () => illustrations, createProvisionalSet: async () => null, createProvisionalSegment: async () => false,
+        promoteProvisionalSet: async () => undefined, orphanProvisionalSet: async () => undefined, enqueueAcceptedTurnIllustrationSegments: async () => null },
+      loadTextExecution: async () => ({ ...provider, requestTimeoutMs: profile.request_timeout_ms, configuration: toSafeProviderConfiguration(profile.configuration), endpointIdentity: sha256(profile.base_url),
+        execute: async (request: ProviderRequest) => {
+          requests.push(request);
+          return { content: settings.content?.(request) ?? story(), responseId: randomUUID(), finishReason: "stop", outputLimited: false, modelInstanceId: "synthetic",
+            usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 }, reportedCost: null, rawMetadata: {} };
+        } }),
+      promptFromSnapshot: (snapshot: Record<string, { content?: string }> | undefined, key: PromptTemplateKey) => snapshot?.[key]?.content ?? PROMPT_TEMPLATE_CATALOG[key].defaultContent,
+      recordProfileCost: async () => null, attributeGenerationCostsToTurn: async () => undefined
+    } as unknown as GenerationExecutionCollaborators;
+    const claim = await repository.claimNext({ workerId, leaseSeconds: 60 });
+    expect(claim?.jobId).toBe(jobId);
+    await createGenerationExecutor({ pool, repository, collaborators }).execute({ workerId, leaseSeconds: 60, claim: claim! });
+    const job = (await pool.query("SELECT status,error_code,attempts,recovery_metadata FROM generation_jobs WHERE id=$1", [jobId])).rows[0];
+    return { requests, job };
+  }
+  const sentKeys = (request: ProviderRequest) => Object.keys(JSON.parse(String(request.input)).authoritative_context);
+  const factsFirst = (request: ProviderRequest) => { const keys = sentKeys(request); return keys.indexOf("protectedFacts") < keys.indexOf("selectedCharacterId"); };
+  const turnCount = async (f: Campaign) => (await pool.query("SELECT count(*)::int AS count FROM turns WHERE campaign_id=$1 AND turn_number=3", [f.scope.campaignId])).rows[0].count;
+
+  it("append and replace-latest freeze the layout, with and without a switch", async () => {
+    const f = await campaign(), { mara } = f;
+    const expected = { layout: STABLE, protocol: "current-continuity-v13" };
+    expect(await frozen(await append(f))).toEqual(expected);
+    expect(await frozen(await append(f, application(), { pointOfViewCharacterId: mara }))).toEqual(expected);
+    const replace = async () => (await application().enqueueReplacement(f.scope, generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }))).id;
+    expect(await frozen(await replace())).toEqual(expected);
+    await pool.query("UPDATE turns SET pov_character_id=$2 WHERE campaign_id=$1 AND turn_number=2", [f.scope.campaignId, mara]);
+    const switched = await replace();
+    expect((await options(switched)).pointOfView).toEqual({ characterId: mara });
+    expect(await frozen(switched)).toEqual(expected);
+  });
+
+  it("freezes no layout without history coverage", async () => {
+    const f = await campaign(), untracked = await campaign({ characterTracking: "off" });
+    expect(await frozen(await append(f, application(false)))).toEqual({ layout: undefined, protocol: "current-continuity-v12" });
+    expect(await frozen(await append(untracked))).toEqual({ layout: undefined, protocol: "current-continuity-v3" });
+  });
+
+  it("a client cannot set the layout", async () => {
+    const f = await campaign();
+    const request = generationRequestSchema.parse(body({ contextLayout: STABLE }, { contextLayout: STABLE }));
+    expect(JSON.stringify(request)).not.toContain("contextLayout");
+    expect(await options((await application(false).enqueueAppend(f.scope, request)).id)).not.toHaveProperty("contextLayout");
+  });
+
+  it("a worker that claims a job with an unknown layout refuses it before any provider call", async () => {
+    const f = await campaign(), jobId = await append(f);
+    await pool.query(`UPDATE generation_jobs SET context_options=context_options||'{"contextLayout":"stable-prefix-v9"}' WHERE id=$1`, [jobId]);
+    const { requests, job } = await run(jobId);
+    expect(requests).toEqual([]);
+    expect(job).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible", recovery_metadata: { reason: "generation_base_identity_policy_invalid" } });
+  });
+
+  it("a job from before the layout keeps the original order", async () => {
+    const before = await campaign(), after = await campaign();
+    const queuedBefore = await append(before);
+    await withoutLayout(queuedBefore);
+    const old = await run(queuedBefore);
+    expect(old.job).toMatchObject({ status: "completed", error_code: null });
+    expect(factsFirst(old.requests[0]!)).toBe(false);
+    const stable = await run(await append(after));
+    expect(stable.job).toMatchObject({ status: "completed", error_code: null });
+    expect(sentKeys(stable.requests[0]!).slice(0, 6)).toEqual(["authoritativeRules", "worldCanon", "protectedFacts", "protectedFactsOmitted", "storyLedger", "selectedCharacterId"]);
+  });
+
+  it("a validated draft resumes on another worker without a second provider call", async () => {
+    const f = await campaign(), jobId = await append(f);
+    const lost = await run(jobId, { loseWorkerAfterDraft: true });
+    expect(lost.requests).toHaveLength(1);
+    expect(await turnCount(f)).toBe(0);
+    const resumed = await run(jobId);
+    expect(resumed.requests).toEqual([]);
+    expect(resumed.job).toMatchObject({ status: "completed", error_code: null, attempts: 2 });
+    expect(await turnCount(f)).toBe(1);
+  });
+
+  it("a validated draft is refused when the order it was sent in is gone", async () => {
+    // What a build without this layout does with the job: it rebuilds the original order.
+    const f = await campaign(), jobId = await append(f);
+    await run(jobId, { loseWorkerAfterDraft: true });
+    await withoutLayout(jobId);
+    const resumed = await run(jobId);
+    expect(resumed.requests).toEqual([]);
+    expect(resumed.job.error_code).toBe("generation_checkpoint_incompatible");
+    expect(await turnCount(f)).toBe(0);
+  });
+
+  it("a recovery request starts with the original input", async () => {
+    const f = await campaign({ style: "flexible_action" }), jobId = await append(f);
+    const coverage = (covered: boolean) => (request: ProviderRequest) => String(request.input).startsWith('{"authoritative_context"') ? story()
+      : JSON.stringify({ covered, missing_required_beats: covered ? [] : ["The door opens."], contradictions: [] });
+    const first = await run(jobId, { content: coverage(false) });
+    const review = await application().getReview({ ownerUserId, jobId });
+    expect(review.stage).toBe("scene_coverage");
+    await application().decideReview({ ownerUserId, jobId }, { reviewId: review.reviewId, revision: review.revision, decision: "retry" });
+    const second = await run(jobId, { content: coverage(true) });
+    expect(second.job).toMatchObject({ status: "completed", error_code: null });
+    const messages = (request: ProviderRequest) => JSON.parse(serializeProviderRequest(provider as never, request).body).messages as { role: string; content: string }[];
+    const original = messages(first.requests[0]!), rewrite = second.requests.find((request) => request.recoveryInput)!;
+    expect(messages(rewrite).length).toBeGreaterThan(original.length);
+    expect(messages(rewrite).slice(0, original.length)).toEqual(original);
+    expect(factsFirst(rewrite)).toBe(true);
+  });
+
+  it("accepts a superseded fact that was sent, and refuses one that was not", async () => {
+    const f = await campaign({ facts: ["The harbor lamp is lit."] }), other = await campaign();
+    const sentFact = f.factIds[0]!, unsentFact = randomUUID();
+    // An active fact that its turn does not record is withheld from the prompt.
+    await pool.query(`INSERT INTO campaign_canonical_facts(id,owner_user_id,campaign_id,world_version_id,source_turn_id,source_turn_number,source_fact_index,content,normalized_content,valid_from_turn)
+      SELECT $1,t.owner_user_id,t.campaign_id,c.world_version_id,t.id,1,0,'The harbor bell is cracked.','the harbor bell is cracked.',1
+        FROM turns t JOIN campaigns c ON c.id=t.campaign_id WHERE t.campaign_id=$2 AND t.turn_number=1`, [unsentFact, other.scope.campaignId]);
+    const active = async (id: string) => (await pool.query("SELECT valid_until_turn IS NULL AS active FROM campaign_canonical_facts WHERE id=$1", [id])).rows[0].active;
+    const supersede = (id: string) => story([{ content: "The harbor lamp is dark.", supersedes_fact_ids: [id] }]);
+    const accepted = await run(await append(f), { content: () => supersede(sentFact) });
+    expect(String(accepted.requests[0]!.input)).toContain(sentFact);
+    expect(accepted.job).toMatchObject({ status: "completed", error_code: null });
+    expect(await active(sentFact)).toBe(false);
+
+    const refused = await run(await append(other), { content: () => supersede(unsentFact) });
+    expect(String(refused.requests[0]!.input)).not.toContain(unsentFact);
+    expect(refused.job.status).not.toBe("completed");
+    expect(await active(unsentFact)).toBe(true);
+    expect(await turnCount(other)).toBe(0);
+  });
+});

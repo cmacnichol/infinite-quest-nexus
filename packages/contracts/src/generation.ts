@@ -124,6 +124,10 @@ export const generationRequestSchema = z.object({
 export const generationPointOfViewInputSchema = z.object({ characterId: z.string().uuid().nullable() }).strict();
 export type GenerationPointOfViewInput = z.infer<typeof generationPointOfViewInputSchema>;
 
+/** Frozen job input `context_options.contextLayout`, written by the server only. Absent means the original key order. */
+export const generationContextLayoutSchema = z.literal("stable-prefix-v1");
+export type GenerationContextLayout = z.infer<typeof generationContextLayoutSchema>;
+
 export const generationRetryLatestRequestSchema = generationRequestSchema.extend({
   expectedCurrentTurnNumber: z.coerce.number().int().min(1)
 });

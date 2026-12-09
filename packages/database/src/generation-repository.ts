@@ -1,5 +1,6 @@
 import { captureCancelledIllustrationActivity, captureGenerationActivity } from "./generation-activity.js";
 import type {
+  GenerationContextLayout,
   GenerationRequest,
   GenerationReviewDetail,
   GenerationResult,
@@ -450,6 +451,11 @@ async function activeGenerationConflict(client: DatabaseClient | DatabasePool, o
   });
 }
 
+/** New jobs with history coverage freeze the stable-prefix key order. A job from an earlier build has no layout and keeps the original order. */
+function frozenContextLayout(storyMemoryPolicy: StoryMemoryPolicySnapshot | null): { contextLayout?: GenerationContextLayout } {
+  return isHistoryCoverageContextProtocol(storyMemoryPolicy?.contextProtocol) ? { contextLayout: "stable-prefix-v1" } : {};
+}
+
 export function createPostgresGenerationCommandRepository(
   pool: DatabasePool,
   dependencies: PostgresGenerationCommandRepositoryDependencies,
@@ -592,6 +598,7 @@ export function createPostgresGenerationCommandRepository(
           narrationMaxWords: storyLength.maxWords
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
+          , ...frozenContextLayout(storyMemoryPolicy)
         };
         await client.query("SAVEPOINT enqueue_generation_insert");
         try {
@@ -799,6 +806,7 @@ export function createPostgresGenerationCommandRepository(
           narrationMaxWords: storyLength.maxWords
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
+          , ...frozenContextLayout(storyMemoryPolicy)
         };
         await client.query("SAVEPOINT enqueue_replacement_insert");
         try {

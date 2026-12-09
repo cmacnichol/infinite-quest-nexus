@@ -28,4 +28,6 @@ No provider-payload context knob is required. Infinite Quest assembles and trims
 
 Retrieval can combine semantic similarity, entity and keyword matches, recency, chronology, and open-thread relevance. Selected memory identifiers and hashes are recorded for diagnostics without logging private prompts.
 
-Provider `previous_response_id` values are immediate incomplete-response recovery optimizations. They are scoped by campaign, world version, endpoint, model, prompt protocol, and context configuration and are never authoritative cross-turn memory.
+Story requests never depend on a provider conversation. Each one is complete, also a recovery request, and does not send `previous_response_id`. Provider response IDs are kept for diagnostics only.
+
+Many providers reuse the start of a recent prompt when the next one starts the same way. New jobs with history coverage send facts and the story ledger before the parts that change on each turn, so more of the prompt can be reused. See [ADR 0052](../architecture/0052-stable-prefix-story-context.md).

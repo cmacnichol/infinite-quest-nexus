@@ -634,6 +634,25 @@ Phase 9c removes the old copy of the Starting Character's profile. Nothing chang
 
 See the [campaign cast runbook](campaign-cast.md#character-editor-redesign-starting-character-profile).
 
+## Stable-prefix story context rollback boundary
+
+From this release, new jobs with history coverage send their context in a new order and store it as `context_options.contextLayout`. The content does not change. It adds no migration and no setting. Jobs that were queued before the upgrade finish in the original order.
+
+- **Replace every API and worker node together.** Rolling deploys are not supported, because an older worker ignores the stored order.
+- **An older build sends the original order.** A job that has no draft yet runs normally. A job with a validated draft stops as `recoverable` with `generation_checkpoint_incompatible`, because the request no longer matches its draft. Retry refuses that code, so the player must discard the job and send the turn again.
+- **To roll back,** stop new turns, let the unfinished jobs finish or discard them, and then change the build. This query lists the jobs that are left:
+
+    ```sql
+    SELECT id, owner_user_id, campaign_id, status, error_code, created_at
+      FROM generation_jobs
+     WHERE context_options ? 'contextLayout'
+       AND status NOT IN ('completed', 'failed', 'discarded', 'cancelled')
+     ORDER BY created_at;
+    ```
+- **Accepted turns are not affected.** They do not store the layout.
+
+See [Measure prompt caching](story-memory-rollout.md#measure-prompt-caching) and [ADR 0052](../architecture/0052-stable-prefix-story-context.md).
+
 ## Tracking R1a: Storyteller mode
 
 Release R1a locks the Play Mode after the first accepted turn and is the first writer of `story-only-v2`. Apply migration `0143_story_only_v2`, which widens the `generation_jobs_generation_policy_valid` and `turns_generation_policy_valid` CHECK constraints to accept `story-only-v1` and `story-only-v2`. Rolling deploys are not supported: replace every API and worker node together.

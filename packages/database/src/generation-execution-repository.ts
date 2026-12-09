@@ -103,6 +103,7 @@ import {
   generationJobNeedsNewerBinary,
   isGenerationBaseIdentityV5,
   hasGenerationCharacterAuthority,
+  readFrozenContextLayout,
   readFrozenGenerationPointOfView,
   readGenerationBaseIdentity
 } from "../../application/src/memory/generation-context.js";
@@ -2108,6 +2109,7 @@ export function createPostgresGenerationExecutionRepository(
           pointOfView: readFrozenGenerationPointOfView(frozenContextOptions) };
         needsNewerBinary = generationJobNeedsNewerBinary(markers);
         if (!needsNewerBinary) {
+          readFrozenContextLayout(frozenContextOptions);
           assertGenerationPointOfViewMarkers(markers);
           assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
         }
