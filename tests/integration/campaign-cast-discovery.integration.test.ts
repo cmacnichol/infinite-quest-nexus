@@ -362,6 +362,69 @@ describe("durable cast discovery", () => {
     expect((await createPostgresCampaignCastRepository(pool).current(f.scope)).characters.find((person) => person.name === "Mara")?.origin)
       .toEqual({ kind: "world", worldVersionId: f.versionId, entityId: "mara-playable" });
   });
+  describe("a reply cut off at the output limit", () => {
+    const sentence = "Mara waits by the old bridge and watches the water. ";
+    const jobRow = async (id: string) => (await pool.query("SELECT status,diagnostic_code,chunk_ordinal,attempt,jsonb_array_length(chunks) AS chunks FROM campaign_cast_discovery_jobs WHERE id=$1", [id])).rows[0];
+    async function started(narration: string) {
+      const f = await fixture();
+      await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], narration]);
+      await f.enqueue();
+      const jobs = createCastDiscoveryJobRepository(pool, () => true);
+      return { f, jobs, first: (await jobs.claim("limit"))! };
+    }
+    const twoParagraphs = `${sentence.repeat(12)}\n\n${sentence.repeat(12)}`;
+    it("divides the part, then gives the first half one attempt and the second half two", async () => {
+      const { jobs, first } = await started(twoParagraphs);
+      expect(await jobs.fail(first, "output_limit")).toBe(true);
+      expect(await jobRow(first.id)).toEqual({ status: "queued", diagnostic_code: null, chunk_ordinal: 0, attempt: 1, chunks: 2 });
+      const half = (await jobs.claim("half"))!;
+      expect(half).toMatchObject({ id: first.id, chunkOrdinal: 0, chunkCount: 2, attempt: 2 });
+      expect(half.source.paragraphs.map((paragraph) => paragraph.id)).toEqual(["p1"]);
+      await jobs.checkpoint(half, emptyOutput);
+      expect(await jobs.publish(half)).toBe("next_chunk");
+      const rest = (await jobs.claim("rest"))!;
+      expect(rest).toMatchObject({ chunkOrdinal: 1, attempt: 1 });
+      expect(rest.source.paragraphs.map((paragraph) => paragraph.id)).toEqual(["p2"]);
+    });
+    it("fails the turn when the first half is cut off again, and Retry keeps the parts and receipts", async () => {
+      const { f, jobs, first } = await started(`${sentence.repeat(40)}\n\n${sentence.repeat(40)}`);
+      await jobs.fail(first, "output_limit");
+      await jobs.fail((await jobs.claim("half"))!, "output_limit");
+      expect(await jobRow(first.id)).toMatchObject({ status: "failed", diagnostic_code: "output_limit", chunks: 2 });
+      const cast = await createPostgresCampaignCastRepository(pool).current(f.scope);
+      await jobs.retryFailed(f.scope, first.id, { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: "retry-split" });
+      const retried = (await jobs.claim("retried"))!;
+      expect(retried).toMatchObject({ chunkOrdinal: 0, chunkCount: 2, attempt: 1, retryGeneration: 1 });
+      await jobs.fail(retried, "output_limit");
+      const quarter = (await jobs.claim("quarter"))!;
+      expect(quarter).toMatchObject({ chunkOrdinal: 0, chunkCount: 3 });
+      expect(quarter.source.paragraphs.map((paragraph) => paragraph.id)).toEqual(["p1.s1"]);
+      await jobs.checkpoint(quarter, emptyOutput);
+      await jobs.publish(quarter);
+      await jobs.fail((await jobs.claim("second-quarter"))!, "provider_failed");
+      await pool.query("UPDATE campaign_cast_discovery_jobs SET status='failed' WHERE id=$1", [first.id]);
+      const later = await createPostgresCampaignCastRepository(pool).current(f.scope);
+      await jobs.retryFailed(f.scope, first.id, { expectedCastRevision: later.revision, expectedBoundary: later.boundary, idempotencyKey: "retry-again" });
+      expect(await jobRow(first.id)).toMatchObject({ chunk_ordinal: 1, chunks: 3 });
+      expect((await pool.query("SELECT count(*)::integer n FROM campaign_cast_discovery_receipts WHERE job_id=$1", [first.id])).rows[0].n).toBe(1);
+    });
+    it("fails at once when the part is too small to divide", async () => {
+      const { jobs, first } = await started("Mara waits.");
+      await jobs.fail(first, "output_limit");
+      expect(await jobRow(first.id)).toMatchObject({ status: "failed", diagnostic_code: "output_limit", chunks: 1 });
+    });
+    it("fails at once when the turn already holds 32 parts", async () => {
+      const { jobs, first } = await started(Array.from({ length: 32 }, () => sentence.repeat(225)).join("\n\n"));
+      expect(first.chunkCount).toBe(32);
+      await jobs.fail(first, "output_limit");
+      expect(await jobRow(first.id)).toMatchObject({ status: "failed", diagnostic_code: "output_limit", chunks: 32 });
+    });
+    it("still waits and repeats the request after another failure", async () => {
+      const { jobs, first } = await started(twoParagraphs);
+      await jobs.fail(first, "provider_failed");
+      expect(await jobRow(first.id)).toMatchObject({ status: "retry_wait", diagnostic_code: "provider_failed", chunks: 1 });
+    });
+  });
   it("stops actual fallback dispatch after two calls while allowing the next source chunk", async () => {
     const f = await fixture();
     await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], "Mara waits by the bridge. ".repeat(900)]);
@@ -1172,6 +1235,28 @@ describe("durable cast discovery", () => {
     expect(review.candidates).toHaveLength(1);
     expect(review.candidates[0]).toMatchObject({ reason: "profile_edit_proposal", resolvedCharacterId: resolved.character.id,
       details: [{ observationIndex: 0, field: "story.role", value: "captain", reason: "profile_edit_proposal", allowedActions: ["dismiss", "confirm"] }] });
+  });
+  it("seeds a held world match whose evidence cites a segment of a divided paragraph", async () => {
+    const f = await fixture();
+    await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ world: { title: "Fixture" }, playableCharacters: [
+      { id: "mara", name: "Mara", campaignUse: "supporting", profile: { story: { role: "Guide" } } }] })]);
+    await pool.query("UPDATE campaigns SET first_appearance_eligible=true WHERE id=$1", [f.scope.campaignId]);
+    const filler = "The water keeps moving under the old stone bridge. ".repeat(20);
+    await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], `${filler}${filler}Mara has blue eyes. ${filler}`]);
+    await f.enqueue();
+    const jobs = createCastDiscoveryJobRepository(pool, () => true);
+    await jobs.fail((await jobs.claim("segment-whole"))!, "output_limit");
+    const first = (await jobs.claim("segment-first"))!;
+    await jobs.checkpoint(first, emptyOutput); expect(await jobs.publish(first)).toBe("next_chunk");
+    const second = (await jobs.claim("segment-second"))!;
+    expect(second.source.paragraphs.map((paragraph) => paragraph.id)).toEqual(["p1.s2"]);
+    await jobs.checkpoint(second, JSON.parse(JSON.stringify(proposal()).replaceAll('"paragraphId":"p1"', '"paragraphId":"p1.s2"')));
+    expect(await jobs.publish(second)).toBe("complete");
+    const editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true, castPresetsEnabled: true });
+    const pending = await editor.candidates(f.scope, { view: "review" });
+    const resolved = await editor.resolveCandidate(f.scope, pending.candidates[0]!.id, { action: "create", expectedCastRevision: pending.revision, expectedBoundary: pending.boundary, idempotencyKey: "seed-segment" });
+    expect(resolved.character.originProfile?.entityId).toBe("mara");
+    expect((await editor.detail(f.scope, resolved.character.id)).observations.map((item) => item.field)).toEqual(["appearance.description"]);
   });
   it("does not propose a Starting Character value equal to the profile it inherits from the snapshot", async () => {
     const f = await fixture(), editor = createPostgresCampaignCastRepository(pool, { editingEnabled: true });
