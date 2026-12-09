@@ -369,6 +369,18 @@ describe("prepared text executor stream durability", () => {
     expect(bypassed.prepared.payloadHash).toBe(cached.prepared.payloadHash);
   });
 
+  it("forwards the OpenRouter session without changing the reserved body", async () => {
+    const execute = vi.fn(async (_request: ProviderRequest) => result());
+    const executor = createPreparedTextExecutor({ attempts: repository(vi.fn()), loadAuthority: async () => authority(execute) });
+    const input = executionInput(vi.fn());
+    await executor.execute({ ...input, request: { ...input.request, sessionKey: "a".repeat(64) } });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute.mock.calls[0]![0]).toMatchObject({
+      sessionKey: "a".repeat(64),
+      preparedRequest: { body: input.preparedRequest.body, payloadHash: input.preparedRequest.payloadHash }
+    });
+  });
+
   it("waits for durable output evidence before exposing a provider chunk", async () => {
     let release!: (value: PhysicalAttemptRecord) => void;
     const persisted = new Promise<PhysicalAttemptRecord>((resolve) => { release = resolve; });

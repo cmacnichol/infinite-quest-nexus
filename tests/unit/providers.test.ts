@@ -25,6 +25,7 @@ import {
   providerTransportErrorDetails,
   reportedProviderCost,
   submitImageProvider,
+  type ProviderRequest,
   type ProviderTransport,
   type TextProviderProfile
 } from "../../packages/story-engine/src/providers.js";
@@ -1138,6 +1139,47 @@ describe("text provider adapters", () => {
         expect(result.usage).not.toHaveProperty("cachedInputTokens");
         expect(result.observedUsage).toEqual({ inputTokens: 100, outputTokens: 5, totalTokens: 105 });
       });
+  });
+
+  describe("OpenRouter session", () => {
+    const sessionKey = "a".repeat(64);
+    const openRouter: TextProviderProfile = { ...profile, providerType: "openrouter", baseUrl: "https://openrouter.ai/api/v1" };
+    async function sent(target: TextProviderProfile, request: Partial<ProviderRequest>) {
+      const calls: { session: string | null; body: string }[] = [];
+      const fetcher = async (url: string | URL | Request, init?: RequestInit) => {
+        if (init?.method !== "POST" || !/\/chat(\/completions)?$/.test(String(url))) {
+          return Response.json({ models: [{ key: target.model, type: "llm", loaded_instances: [{ id: target.model, config: { context_length: 32_768 } }] }] });
+        }
+        calls.push({ session: new Headers(init.headers).get("x-session-id"), body: String(init.body) });
+        return Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }], output: [{ type: "message", content: "{}" }] });
+      };
+      const result = await callTextProvider(target, { systemPrompt: "system", input: "input", ...request }, createTestProviderTransport(fetcher as typeof fetch));
+      expect(calls).toHaveLength(1);
+      return { ...calls[0]!, payloadHash: result.preparedRequest!.payloadHash };
+    }
+
+    it("sends x-session-id to OpenRouter", async () => {
+      expect((await sent(openRouter, { sessionKey })).session).toBe(sessionKey);
+      expect((await sent(openRouter, {})).session).toBeNull();
+    });
+
+    it.each([
+      ["a compatible endpoint", { ...openRouter, providerType: "openai_compatible", baseUrl: "https://api.openai.com/v1" }],
+      ["OpenRouter configured as a compatible endpoint", { ...openRouter, providerType: "openai_compatible" }],
+      ["LM Studio", { ...openRouter, providerType: "lmstudio", baseUrl: "http://127.0.0.1:1234" }],
+      ["another host with the openrouter type", { ...openRouter, baseUrl: "https://proxy.test/api/v1" }],
+      ["another port with the openrouter type", { ...openRouter, baseUrl: "https://openrouter.ai:8443/api/v1" }],
+      ["plain HTTP with the openrouter type", { ...openRouter, baseUrl: "http://openrouter.ai/api/v1" }],
+      ["a lookalike host with the openrouter type", { ...openRouter, baseUrl: "https://openrouter.ai.example.test/api/v1" }]
+    ] as [string, TextProviderProfile][])("does not send it to %s", async (_name, target) => {
+      expect((await sent(target, { sessionKey })).session).toBeNull();
+    });
+
+    it("leaves the body and payload hash unchanged", async () => {
+      const [without, withSession] = [await sent(openRouter, { canonicalBudgeting: true }), await sent(openRouter, { canonicalBudgeting: true, sessionKey })];
+      expect(withSession.body).toBe(without.body);
+      expect(withSession.payloadHash).toBe(without.payloadHash);
+    });
   });
 
   it("cancels oversized SSE responses and returns a safe typed failure", async () => {

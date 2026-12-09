@@ -23,7 +23,7 @@
 
 Task 7 measures the effect with live providers.
 
-**Status:** the user accepted the rulings on 2026-12-08. PR 1 (Tasks 1 and 2) is merged. PR 2 (Tasks 3 to 5) is built. PR 3 is not started.
+**Status:** the user accepted the rulings on 2026-12-08. PR 1 (Tasks 1 and 2) is merged. PR 2 (Tasks 3 to 5) and PR 3 (Task 6) are built. Task 7 is not started.
 
 **Checked against `main` at `a5641b4a`** (2026-12-08), which includes character editor Phases 8, 9 and 10. The planned order did not change in this check. Two facts did:
 
@@ -334,13 +334,14 @@ sessionKey?: string;
 - The value is `sha256("openrouter-session-v1|" + ownerUserId + "|" + campaignId)` in hex. That is 64 characters; the limit is 256.
 - Send it only when `providerType` is `openrouter` and the request origin is `https://openrouter.ai`.
 - `callCampaignTextProvider` supplies it for every story operation. World generation, character authoring, embeddings and images do not send it. Neither do character tracking, Flesh out and scene suggestions: they have their own paths, and their prompts share no start with the story's.
+- A continuity reviewer with its own route does not send it either. That route calls the prepared executor directly. It can use the story's model with other allowed providers, so a shared session could move the story away from its cache.
 - The prepared executor spreads `execution.request` into the final call, so the value reaches dispatch. Keep it out of both `canonicalRequest` functions.
 - A preset with a manual provider order keeps that order. OpenRouter ignores the session for routing then.
 
-- [ ] **Step 1: Write the failing tests:** `sends x-session-id to OpenRouter`; `does not send it to a compatible endpoint, LM Studio or another origin with the openrouter type`; `the session value leaves the body and payload hash unchanged`; `the prepared executor forwards it`; `two campaigns and two owners get different values, and one campaign keeps its value across turns`; `the value is not logged`.
-- [ ] **Step 2: Run and confirm they fail. Step 3: Implement.**
-- [ ] **Step 4: Document** what the header is and that it lets OpenRouter link the turns of one campaign.
-- [ ] **Step 5:** Run the three files, `pnpm check`, `pnpm test:unit`, `pnpm --dir docs build`. **Commit.** `feat(providers): keep a campaign on one OpenRouter provider`
+- [x] **Step 1: Write the failing tests:** `sends x-session-id to OpenRouter`; `does not send it to a compatible endpoint, LM Studio or another origin with the openrouter type`; `the session value leaves the body and payload hash unchanged`; `the prepared executor forwards it`; `two campaigns and two owners get different values, and one campaign keeps its value across turns`; `the value is not logged`.
+- [x] **Step 2: Run and confirm they fail. Step 3: Implement.**
+- [x] **Step 4: Document** what the header is and that it lets OpenRouter link the turns of one campaign.
+- [x] **Step 5:** Run the three files, `pnpm check`, `pnpm test:unit`, `pnpm --dir docs build`. **Commit.** `feat(providers): keep a campaign on one OpenRouter provider`
 
 ---
 

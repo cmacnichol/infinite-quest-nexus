@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { PreparedRouteTerminalError } from "../../packages/story-engine/src/preset-route-execution.js";
 import { describe, expect, it, vi } from "vitest";
 import { CampaignTrackerUpdateError } from "../../packages/domain/src/campaign-trackers.js";
@@ -866,6 +867,42 @@ describe("generation executor adapter", () => {
       const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 };
       expect(await completedLog(usage)).not.toHaveProperty("firstOutputMs");
       expect(await completedLog(usage, { deltas: [], onChunk: () => undefined })).not.toHaveProperty("firstOutputMs");
+    });
+  });
+
+  describe.each(["contract", "legacy"] as const)("provider session of a %s call", (path) => {
+    async function dispatch(overrides: Partial<GenerationExecutionPayload> = {}) {
+      const spies = (["info", "warn", "error"] as const).map((level) => vi.spyOn(logger, level).mockImplementation(() => undefined));
+      try {
+        const { job, provider, dependencies } = contractDispatchFixture();
+        Object.assign(job, overrides);
+        if (path === "legacy") delete (job.orchestration_private as { frozenResponseContracts?: unknown }).frozenResponseContracts;
+        provider.execute = vi.fn(async (request: any) => ({
+          content: "{}", responseId: "result", finishReason: "stop", outputLimited: false, modelInstanceId: "test",
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, reportedCost: null, rawMetadata: {},
+          preparedRequest: serializeProviderRequest({ ...provider, baseUrl: "" }, request)
+        }));
+        await callCampaignTextProvider(dependencies, provider, job, "story_generation", { systemPrompt: "rules", input: "action" });
+        return { sessionKey: provider.execute.mock.calls[0]![0].sessionKey as string, job, logs: JSON.stringify(spies.map((spy) => spy.mock.calls)) };
+      } finally { for (const spy of spies) spy.mockRestore(); }
+    }
+
+    it("keeps one value for a campaign and separates campaigns and owners", async () => {
+      const first = await dispatch();
+      expect(first.sessionKey).toBe(createHash("sha256")
+        .update(`openrouter-session-v1|${first.job.owner_user_id}|${first.job.campaign_id}`).digest("hex"));
+      const nextTurn = await dispatch({ id: "99999999-9999-4999-8999-999999999991" });
+      const otherCampaign = await dispatch({ campaign_id: "99999999-9999-4999-8999-999999999992" });
+      const otherOwner = await dispatch({ owner_user_id: "99999999-9999-4999-8999-999999999993" });
+      expect(nextTurn.sessionKey).toBe(first.sessionKey);
+      expect(new Set([first.sessionKey, otherCampaign.sessionKey, otherOwner.sessionKey]).size).toBe(3);
+    });
+
+    it("does not log the value", async () => {
+      const { sessionKey, logs } = await dispatch();
+      expect(sessionKey).toMatch(/^[0-9a-f]{64}$/);
+      expect(logs).toContain("turn_generation_provider_completed");
+      expect(logs).not.toContain(sessionKey);
     });
   });
 
