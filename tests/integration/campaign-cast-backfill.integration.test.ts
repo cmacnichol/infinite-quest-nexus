@@ -255,6 +255,20 @@ describe("accepted-history scan preview", () => {
     await pool.query("UPDATE turns SET narration='Mara waits.' WHERE id=$1", [f.turnIds[0]]);
     expect(await repo.preview(f.scope, f.request, f.execution)).toMatchObject({ completedTurns: 0, completedChunkReceipts: 0, estimatedChunkRequests: 3 });
   });
+  it("counts a turn whose job was divided by its stored parts", async () => {
+    const f = await fixture();
+    await pool.query("UPDATE turns SET narration=$2 WHERE id=$1", [f.turnIds[0], "Mara waits by the old bridge and watches the water. ".repeat(24)]);
+    await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[0]!, execution: f.execution, enabled: true }));
+    const jobs = createCastDiscoveryJobRepository(pool, () => true, () => true), repo = createCastBackfillRepository(pool);
+    await jobs.fail((await jobs.claim("divide"))!, "output_limit");
+    expect(await repo.preview(f.scope, f.request, f.execution)).toMatchObject({ completedTurns: 0, estimatedChunkRequests: 4 });
+    for (const expected of ["next_chunk", "complete"]) {
+      const claim = (await jobs.claim("part"))!;
+      await jobs.checkpoint(claim, { version: 1, characters: [] });
+      expect(await jobs.publish(claim)).toBe(expected);
+    }
+    expect(await repo.preview(f.scope, f.request, f.execution)).toMatchObject({ completedTurns: 1, completedChunkReceipts: 2, estimatedChunkRequests: 2 });
+  });
   it("rejects foreign ownership, stale boundaries and absent accepted history", async () => {
     const f = await fixture(), repo = createCastBackfillRepository(pool);
     await expect(repo.preview({ ...f.scope, ownerUserId: randomUUID() }, f.request, f.execution)).rejects.toMatchObject({ code: "cast_not_found" });

@@ -99,6 +99,46 @@ export function chunkCastDiscoverySource(source: CastDiscoverySource, targetToke
     : { status: "ready" as const, chunks };
 }
 
+/** Where to cut one text in two: a sentence end outside quotations, else any sentence end, else whitespace. */
+function middleCut(text: string): number | null {
+  const cuts = (pattern: RegExp) => [...text.matchAll(pattern)].map((match) => match.index + match[0].length)
+    .filter((end) => text.slice(0, end).trim() && text.slice(end).trim());
+  const balanced = (end: number) => {
+    const before = text.slice(0, end), count = (mark: RegExp) => before.match(mark)?.length ?? 0;
+    return count(/"/gu) % 2 === 0 && count(/“/gu) === count(/”/gu);
+  };
+  const sentenceEnds = cuts(/[.!?…]+[”"’')\]]*\s+/gu), outsideQuotations = sentenceEnds.filter(balanced);
+  const choices = outsideQuotations.length ? outsideQuotations : sentenceEnds.length ? sentenceEnds : cuts(/\s+/gu);
+  return choices.sort((a, b) => Math.abs(a - text.length / 2) - Math.abs(b - text.length / 2))[0] ?? null;
+}
+
+/** Two chunks that together hold exactly the text of one, or null when it cannot be divided. */
+export function splitCastDiscoveryChunk(chunk: CastDiscoverySource, usedParagraphIds: ReadonlySet<string>): [CastDiscoverySource, CastDiscoverySource] | null {
+  const { paragraphs } = chunk;
+  const size = (part: CastDiscoverySource["paragraphs"]) => estimateTokens(part.map((paragraph) => paragraph.text).join(""));
+  // A chunk this small did not fail because of its size.
+  if (size(paragraphs) < 200) return null;
+  const halves = (first: CastDiscoverySource["paragraphs"], second: CastDiscoverySource["paragraphs"]): [CastDiscoverySource, CastDiscoverySource] =>
+    [{ ...chunk, paragraphs: first }, { ...chunk, paragraphs: second }];
+  if (paragraphs.length > 1) {
+    const difference = (index: number) => Math.abs(size(paragraphs.slice(0, index)) - size(paragraphs.slice(index)));
+    let best = 1;
+    for (let index = 2; index < paragraphs.length; index++) if (difference(index) < difference(best)) best = index;
+    return halves(paragraphs.slice(0, best), paragraphs.slice(best));
+  }
+  const { id, text } = paragraphs[0]!;
+  const cut = middleCut(text);
+  if (cut === null) return null;
+  // One suffix only: stored evidence strips a single ".s<n>" to name the whole paragraph.
+  const base = id.replace(/\.s\d+$/u, "");
+  let ordinal = 0;
+  const nextId = () => {
+    do ordinal++; while (usedParagraphIds.has(`${base}.s${ordinal}`));
+    return `${base}.s${ordinal}`;
+  };
+  return halves([{ id: nextId(), text: text.slice(0, cut) }], [{ id: nextId(), text: text.slice(cut) }]);
+}
+
 type CastPersistedObservation = CastPersistedCandidate["observations"][number];
 /** `review` holds facts only a person can decide. Under `sentence_v2` every other unproven fact is dropped, and the rest of the candidate stands. */
 type ValidatedCandidate = CastPersistedCandidate & { resolvedOrigin: CastOrigin; identityBasis: CastIdentityBasis; review: { observation: CastPersistedObservation; reason: string }[] };

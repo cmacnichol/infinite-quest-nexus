@@ -288,7 +288,7 @@ async function prepareScan(client: DatabaseClient, scope: CastScope, request: Ca
       narrationRevision: row.correction_revision, timelineRevision: boundary.timelineRevision, narration: row.effective_narration });
     const chunks = chunkCastDiscoverySource(source);
     if (chunks.status !== "ready") { manualScanTurns.push(source.turnNumber); sources.push({ source, status: "failed" }); continue; }
-    const prior = (await client.query(`SELECT j.status,j.chunk_ordinal,j.checkpoint,
+    const prior = (await client.query(`SELECT j.status,j.chunk_ordinal,j.checkpoint,jsonb_array_length(j.chunks) AS chunk_count,
       (SELECT count(*)::integer FROM campaign_cast_discovery_receipts r WHERE r.job_id=j.id AND r.campaign_id=j.campaign_id
         AND r.owner_user_id=j.owner_user_id) AS receipt_count
       FROM campaign_cast_discovery_jobs j WHERE j.campaign_id=$1 AND j.owner_user_id=$2 AND j.turn_id=$3
@@ -296,10 +296,12 @@ async function prepareScan(client: DatabaseClient, scope: CastScope, request: Ca
     [scope.campaignId, scope.ownerUserId, source.turnId, source.narrationRevision, source.timelineRevision, source.sourceHash, CAST_DISCOVERY_PROTOCOL])).rows[0];
     const receipts = prior?.receipt_count ?? 0;
     completedChunkReceipts += receipts;
-    const complete = prior?.status === "complete" && receipts === chunks.chunks.length;
+    // An existing job may have divided a part after a cut-off reply, so its stored count wins.
+    const chunkCount: number = prior?.chunk_count ?? chunks.chunks.length;
+    const complete = prior?.status === "complete" && receipts === chunkCount;
     if (complete) completedTurns++;
     sources.push({ source, status: complete ? "complete" : "pending" });
-    estimatedChunkRequests += Math.max(0, chunks.chunks.length - receipts - (prior?.checkpoint ? 1 : 0));
+    estimatedChunkRequests += Math.max(0, chunkCount - receipts - (prior?.checkpoint ? 1 : 0));
   }
   // Deliberately project only public provider selection, never the frozen admission/configuration.
   return { sources, preview: castBackfillPreviewSchema.parse({ fromTurn: request.fromTurn, throughTurn: request.throughTurn, boundary, turnCount,

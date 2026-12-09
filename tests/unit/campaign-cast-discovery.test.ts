@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { castDiscoveryOutputSchema, castDiscoverySourceSchema, castCandidateListSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
-import { buildCastDiscoverySource, buildCastDiscoveryInput, chunkCastDiscoverySource, validateCastDiscovery, validateResolvedCastDiscovery, resolveCastDiscoveryEvidence, canAcceptReviewedCastObservation } from "../../packages/domain/src/campaign-cast-discovery.js";
+import { buildCastDiscoverySource, buildCastDiscoveryInput, chunkCastDiscoverySource, validateCastDiscovery, validateResolvedCastDiscovery, resolveCastDiscoveryEvidence, canAcceptReviewedCastObservation, splitCastDiscoveryChunk } from "../../packages/domain/src/campaign-cast-discovery.js";
+import { castSourceParagraphId } from "../../packages/domain/src/campaign-cast-attachments.js";
 import { estimateTokens } from "../../packages/domain/src/text.js";
 import type { CastCharacter } from "../../packages/contracts/src/campaign-cast.js";
 import { characterProfileSchema } from "../../packages/contracts/src/world-library.js";
@@ -765,5 +766,54 @@ describe("draft story factual support", () => {
     expect(extractCastDraftFactSpan("Mara has blue eyes.", ["Mara"])).toMatchObject({ quote: "Mara has blue eyes.", start: 0, end: 19 });
     expect(extractCastDraftFactSpan("Mara waits.", ["Mara"])).toBeNull();
     expect(extractCastDraftFactSpan("If Mara was a guide, she would know.", ["Mara"])).toBeNull();
+  });
+});
+
+describe("splitCastDiscoveryChunk", () => {
+  const chunk = (...paragraphs: [string, string][]) => ({ ...source(), paragraphs: paragraphs.map(([id, text]) => ({ id, text })) });
+  const sentences = (count: number, word = "river") => `The ${word} runs past the old mill and under the bridge. `.repeat(count);
+  const joined = (parts: ReturnType<typeof splitCastDiscoveryChunk>) => parts!.flatMap((part) => part.paragraphs).map((paragraph) => paragraph.text).join("");
+  const split = (input: ReturnType<typeof chunk>, used = input.paragraphs.map((paragraph) => paragraph.id)) => splitCastDiscoveryChunk(input, new Set(used));
+  const ids = (parts: ReturnType<typeof splitCastDiscoveryChunk>) => parts!.map((part) => part.paragraphs.map((paragraph) => paragraph.id));
+
+  it("cuts between paragraphs and keeps their ids and every other field", () => {
+    const input = chunk(["p1", sentences(10)], ["p2", sentences(10)], ["p3", sentences(20)]);
+    const parts = split(input);
+    expect(ids(parts)).toEqual([["p1", "p2"], ["p3"]]);
+    expect(joined(parts)).toBe(input.paragraphs.map((paragraph) => paragraph.text).join(""));
+    expect(parts![0]).toEqual({ ...input, paragraphs: input.paragraphs.slice(0, 2) });
+  });
+  it("cuts one paragraph at a sentence end into two segments of that paragraph", () => {
+    const input = chunk(["p1", sentences(30)]);
+    const parts = split(input);
+    expect(ids(parts)).toEqual([["p1.s1"], ["p1.s2"]]);
+    expect(joined(parts)).toBe(input.paragraphs[0]!.text);
+    expect(parts![0].paragraphs[0]!.text.trimEnd()).toMatch(/bridge\.$/u);
+    expect(ids(parts).flat().map(castSourceParagraphId)).toEqual(["p1", "p1"]);
+  });
+  it("numbers new segments of a segment without nesting", () => {
+    const input = chunk(["p3.s2", sentences(30)]);
+    const parts = split(input, ["p3.s1", "p3.s2"]);
+    expect(ids(parts)).toEqual([["p3.s3"], ["p3.s4"]]);
+    expect(joined(parts)).toBe(input.paragraphs[0]!.text);
+    expect(ids(parts).flat().map(castSourceParagraphId)).toEqual(["p3", "p3"]);
+  });
+  it.each([["straight", "\"", "\""], ["curly", "“", "”"]])("does not cut inside a %s quotation when another sentence end exists", (_name, open, close) => {
+    const text = `${sentences(8)}${open}${sentences(14)}Go now.${close} ${sentences(8)}`;
+    const parts = split(chunk(["p1", text]));
+    const first = parts![0].paragraphs[0]!.text;
+    expect(first.includes(open)).toBe(first.includes(`Go now.${close}`));
+    expect(joined(parts)).toBe(text);
+  });
+  it("falls back to whitespace and returns null when nothing can be cut", () => {
+    const words = "lantern ".repeat(300);
+    const parts = split(chunk(["p1", words]));
+    expect(joined(parts)).toBe(words);
+    expect(parts![0].paragraphs[0]!.text.endsWith(" ")).toBe(true);
+    expect(split(chunk(["p1", "a".repeat(2000)]))).toBeNull();
+  });
+  it("returns null for short text", () => {
+    expect(split(chunk(["p1", "Mara waits. Iven leaves."]))).toBeNull();
+    expect(split(chunk(["p1", "Mara waits."], ["p2", "Iven leaves."]))).toBeNull();
   });
 });

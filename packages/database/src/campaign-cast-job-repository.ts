@@ -7,8 +7,9 @@ import { deriveTextExecutionPlan, readTextExecutionPlan, readTextExecutionRouteB
 import { assertDirectResponseContractRouteBasisAuthority, bindFrozenResponseContractInvocationV2, readFrozenResponseContractsV2 } from "../../contracts/src/generation-response-contract.js";
 import { originalProviderSchemaVersion } from "../../contracts/src/provider-output-schema.js";
 import { castDiscoveryTrustedPrompt } from "../../contracts/src/prompt-library.js";
-import { buildCastDiscoverySource, chunkCastDiscoverySource } from "../../domain/src/campaign-cast-discovery.js";
+import { buildCastDiscoverySource, chunkCastDiscoverySource, splitCastDiscoveryChunk } from "../../domain/src/campaign-cast-discovery.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
+import { logger } from "../../logger/src/index.js";
 import { withTransaction, type DatabaseClient, type DatabasePool } from "./pool.js";
 import { applyValidatedCastDiscovery, captureCastDiscoveryIdentities } from "./campaign-cast-discovery-publication.js";
 import { initializeCastWithClient } from "./campaign-cast-repository.js";
@@ -354,6 +355,25 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
             lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,diagnostic_code=$4,
             available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,
           [claim.id, exhausted ? "failed" : "queued", !exhausted && calls.current_lease === 0 ? 1 : 0, exhausted ? "provider_failed" : null]);
+          return true;
+        }
+        if (code === "output_limit") {
+          // The same request would be cut off again, so the part is divided instead. The attempt stays spent:
+          // the first half keeps one dispatch at this ordinal. At attempt 2, claim() would report provider_failed.
+          const chunks = live.row.chunks as CastDiscoverySource[], ordinal = live.row.chunk_ordinal as number;
+          const halves = live.row.attempt < 2 && chunks.length < 32 ? splitCastDiscoveryChunk(chunks[ordinal]!,
+            new Set(chunks.flatMap((chunk) => chunk.paragraphs.map((paragraph) => paragraph.id)))) : null;
+          if (halves) {
+            const divided = chunks.toSpliced(ordinal, 1, ...halves);
+            await client.query(`UPDATE campaign_cast_discovery_jobs SET chunks=$2,status='queued',diagnostic_code=NULL,
+              lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,
+            [claim.id, JSON.stringify(divided)]);
+            logger.info({ event: "cast_discovery_chunk_split", jobId: claim.id, campaignId: claim.scope.campaignId,
+              turnNumber: live.row.turn_number, chunkOrdinal: ordinal, chunkCount: divided.length });
+          } else {
+            await client.query(`UPDATE campaign_cast_discovery_jobs SET status='failed',diagnostic_code=$2,
+              lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE id=$1`, [claim.id, code]);
+          }
           return true;
         }
         await client.query(`UPDATE campaign_cast_discovery_jobs SET status=$2,diagnostic_code=$3,lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,
