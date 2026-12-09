@@ -79,6 +79,8 @@ export type ProviderRequest = {
   preparedRequest?: PreparedProviderRequest;
   /** Caller cancellation/whole-route deadline, composed with the provider timeout. */
   abortSignal?: AbortSignal;
+  /** Opaque conversation key for OpenRouter's provider routing. Header-only: it never enters the hashed body. */
+  sessionKey?: string;
 };
 
 export type ProviderResult = {
@@ -767,7 +769,8 @@ export async function sendPreparedProviderRequest(
   profile: TextProviderProfile,
   prepared: PreparedProviderRequest,
   transport: ProviderTransport = defaultProviderTransport(),
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  sessionKey?: string
 ): Promise<Response> {
   const url = profile.providerType === "lmstudio" && !prepared.lmStudioChatCompletions
     ? `${lmStudioRoot(profile.baseUrl)}/api/v1/chat`
@@ -781,7 +784,10 @@ export async function sendPreparedProviderRequest(
       ...(profile.providerType === "openrouter" && prepared.responseCache?.enabled !== undefined
         ? { "X-OpenRouter-Cache": String(prepared.responseCache.enabled) } : {}),
       ...(profile.providerType === "openrouter" && prepared.responseCache?.ttlSeconds !== undefined
-        ? { "X-OpenRouter-Cache-TTL": String(prepared.responseCache.ttlSeconds) } : {})
+        ? { "X-OpenRouter-Cache-TTL": String(prepared.responseCache.ttlSeconds) } : {}),
+      // The key links a campaign's turns, so only OpenRouter itself may receive it.
+      ...(sessionKey && profile.providerType === "openrouter" && new URL(url).origin === "https://openrouter.ai"
+        ? { "x-session-id": sessionKey } : {})
     }, body: prepared.body },
     transport,
     signal
@@ -1205,7 +1211,7 @@ async function callOpenAiCompatible(profile: TextProviderProfile, request: Provi
     isOpenRouter: new URL(url).hostname === "openrouter.ai"
   });
   const send = async (preparedRequest: PreparedProviderRequest) => {
-    const response = await sendPreparedProviderRequest(profile, preparedRequest, transport, request.abortSignal);
+    const response = await sendPreparedProviderRequest(profile, preparedRequest, transport, request.abortSignal, request.sessionKey);
     await reportResponseHeaders(request, response);
     evidence = responseContractEvidence(response);
     return response;

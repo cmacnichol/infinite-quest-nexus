@@ -1668,6 +1668,11 @@ function timeFirstOutput(request: Pick<ProviderRequest, "onChunk">, startedAt: n
   };
 }
 
+/** Gives every turn of one campaign the same opaque value, so OpenRouter can keep it on the provider that cached its prompt. */
+function campaignSessionKey(job: GenerationExecutionPayload): string {
+  return sha256(`openrouter-session-v1|${job.owner_user_id}|${job.campaign_id}`);
+}
+
 export async function callCampaignTextProvider(
   dependencies: GenerationExecutorDependencies,
   provider: GenerationTextProvider,
@@ -1833,6 +1838,7 @@ export async function callCampaignTextProvider(
       const transportRequest = {
         ...preparedRequest,
         ...firstOutput.request,
+        sessionKey: campaignSessionKey(job),
         canonicalBudgeting: true,
         effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job)
       };
@@ -1978,6 +1984,7 @@ export async function callCampaignTextProvider(
     const transportRequest = {
       ...preparedRequest,
       ...firstOutput.request,
+      sessionKey: campaignSessionKey(job),
       // Every generation operation is serialized and checked before transport.
       // The transport adapter sends these prepared bytes without rebuilding them.
       canonicalBudgeting: true,
