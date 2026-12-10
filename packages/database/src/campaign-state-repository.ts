@@ -123,6 +123,7 @@ const branchCampaignRowSchema = z.object({
   legacySettings: z.record(z.string(), z.unknown()),
   textProviderProfileId: z.uuid().nullable(),
   imageProviderProfileId: z.uuid().nullable(),
+  characterTrackingProviderProfileId: z.uuid().nullable(),
   stateRevision: z.number().int().min(0),
   defaultTriggers: z.unknown(),
   initialStateSnapshot: z.record(z.string(), z.unknown()),
@@ -672,6 +673,7 @@ function createPostgresCampaignAuthorityRepository(
                 c.legacy_settings AS "legacySettings",
                 c.text_provider_profile_id AS "textProviderProfileId",
                 c.image_provider_profile_id AS "imageProviderProfileId",
+                c.character_tracking_provider_profile_id AS "characterTrackingProviderProfileId",
                 cs.revision AS "stateRevision", cs.default_triggers AS "defaultTriggers",
                 cs.initial_state_snapshot AS "initialStateSnapshot",
                 cs.import_provenance AS "importProvenance"
@@ -787,8 +789,8 @@ function createPostgresCampaignAuthorityRepository(
            story_length_profile, story_context_budget_tokens, turn_control_style, selected_character_id,
            character_snapshot, legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
            character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters,
-           character_matching, non_character_rules
-         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb)
+           character_matching, non_character_rules, character_tracking_provider_profile_id
+         ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20)
          RETURNING id`,
         [
           scope.ownerUserId,
@@ -809,7 +811,8 @@ function createPostgresCampaignAuthorityRepository(
           source.autoFleshOutNewCharacters,
           source.autoPhotoNewCharacters,
           source.characterMatching,
-          json(source.nonCharacterRules)
+          json(source.nonCharacterRules),
+          source.characterTrackingProviderProfileId
         ]
       );
       const branchCampaignId = branchCampaign.rows[0]?.id;

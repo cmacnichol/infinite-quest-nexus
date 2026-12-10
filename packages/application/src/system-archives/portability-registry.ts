@@ -294,7 +294,8 @@ export const SYSTEM_ARCHIVE_SOURCE_COLUMN_CLASSIFICATIONS = Object.freeze({
       "id", "world_version_id", "title", "status", "active_turn_number", "created_at", "updated_at",
       "text_provider_profile_id", "image_provider_profile_id", "story_length_profile", "story_context_budget_tokens", "selected_character_id",
       "character_snapshot", "turn_control_style", "first_appearance_eligible", "selected_character_world_id",
-      "character_tracking", "auto_flesh_out_new_characters", "auto_photo_new_characters", "character_matching", "non_character_rules"
+      "character_tracking", "auto_flesh_out_new_characters", "auto_photo_new_characters", "character_matching", "non_character_rules",
+      "character_tracking_provider_profile_id"
     ],
     portable_sanitized: ["legacy_settings"],
     owner_remapped: ["owner_user_id"]

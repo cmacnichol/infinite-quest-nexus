@@ -44,8 +44,9 @@ integration("campaign character settings", () => {
   const SET_COLUMNS = { character_tracking: "track_and_use", auto_flesh_out_new_characters: true, auto_photo_new_characters: true };
   const DEFAULT_COLUMNS = { character_tracking: null, auto_flesh_out_new_characters: false, auto_photo_new_characters: false };
 
-  async function archive(settings?: typeof SET) {
+  async function archive(settings?: typeof SET, prepare?: (campaignId: string) => Promise<void>) {
     const { scope, imported } = await fixture(settings);
+    await prepare?.(scope.campaignId);
     const snapshot = await loadCampaignArchiveExportSnapshot(pool, ownerUserId, scope.campaignId);
     const payload = JSON.parse(JSON.stringify(campaignArchivePayloads(snapshot)));
     const mutations = createPostgresPortableFamilyMutationRepository(createPostgresWorldRepositoryAdapters(pool, { memory: memoryGeneration(pool) }).worlds);
@@ -66,11 +67,10 @@ integration("campaign character settings", () => {
       [ownerUserId, `Tracking ${randomUUID()}`, role, enabled])).rows[0]!.id;
     profileIds.push(id); return id;
   };
-  // Other tests in this file resolve the owner's text providers; leave none of these behind.
+  // Other tests in this file resolve the owner's enabled text providers; leave none of these usable.
   afterEach(async () => {
-    const ids = profileIds.splice(0); if (!ids.length) return;
-    await pool.query("UPDATE campaigns SET character_tracking_provider_profile_id=NULL WHERE character_tracking_provider_profile_id=ANY($1::uuid[])", [ids]);
-    await pool.query("DELETE FROM provider_profiles WHERE id=ANY($1::uuid[])", [ids]);
+    const ids = profileIds.splice(0);
+    if (ids.length) await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=ANY($1::uuid[])", [ids]);
   });
   describe("tracking provider", () => {
     it("stores and clears the tracking provider, and the campaign list reads it", async () => {
@@ -96,6 +96,60 @@ integration("campaign character settings", () => {
       expect(campaignUpdateSchema.safeParse({ characterTrackingProviderProfileId: null }).success).toBe(true);
       expect(campaignUpdateSchema.safeParse({ characterTrackingProviderProfileId: "not-a-uuid" }).success).toBe(false);
     });
+    it("branch and transfer copy the tracking provider", async () => {
+      const { scope } = await fixture(), id = await profile();
+      await updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: id });
+      const branch = await branchCampaign(pool, scope.campaignId, { targetTurnNumber: 0, title: "Tracking provider branch" });
+      expect(await trackingProvider(branch.id)).toBe(id);
+      const destination = await fixture();
+      const version = (await pool.query("SELECT world_version_id FROM campaigns WHERE id=$1", [destination.scope.campaignId])).rows[0].world_version_id;
+      const request = campaignTransferPreviewRequestSchema.parse({ targetWorldVersionId: version });
+      const preview = await previewCampaignWorldTransfer(pool, scope.campaignId, request);
+      const transfer = await transferCampaignWorld(pool, scope.campaignId, campaignTransferCommitRequestSchema.parse({ ...request, idempotencyKey: randomUUID(),
+        expectedActiveTurnNumber: preview.expectedActiveTurnNumber, expectedStateRevision: preview.expectedStateRevision, sourceFingerprint: preview.sourceFingerprint }));
+      expect(await trackingProvider(transfer.targetCampaignId)).toBe(id);
+    });
+    it("a Campaign Archive does not carry the tracking provider", async () => {
+      const id = await profile();
+      const { payload, restore } = await archive(SET, campaignId => updateCampaign(pool, campaignId, { characterTrackingProviderProfileId: id }).then(() => undefined));
+      expect(JSON.stringify(payload)).not.toContain(id);
+      const restored = await restore(payload);
+      expect(await trackingProvider(restored.campaignId!)).toBeNull();
+    });
+    it("a System Archive carries the tracking provider and drops one whose profile is not restored", async () => {
+      const kept = await fixture(), lost = await fixture(), plain = await fixture(SET), id = await profile(), missing = randomUUID();
+      await updateCampaign(pool, kept.scope.campaignId, { characterTrackingProviderProfileId: id });
+      await updateCampaign(pool, lost.scope.campaignId, { characterTrackingProviderProfileId: id });
+      const records: SystemRecordEnvelope[] = [];
+      await createPostgresSystemArchiveExportRepository(pool, { sourceApplicationVersion: "0.1.0" }).withOwnerSnapshot({ ownerUserId }, async snapshot => {
+        for (const domain of SYSTEM_ARCHIVE_DOMAINS) for await (const record of snapshot.streamDomain(domain)) records.push(record);
+      });
+      const exported = (campaignId: string) => records.find(record => record.domain === "campaigns" && record.sourceId === campaignId)!.record as { authority: object; characterSettings?: Record<string, unknown> };
+      expect(exported(kept.scope.campaignId).characterSettings).toEqual({ characterTracking: null, autoFleshOutNewCharacters: false, autoPhotoNewCharacters: false, characterTrackingProviderProfileId: id });
+      expect(exported(kept.scope.campaignId).authority).not.toHaveProperty("characterTrackingProviderProfileId");
+      // A campaign without the setting keeps the record it had before the setting existed.
+      expect(exported(plain.scope.campaignId).characterSettings).toEqual({ characterTracking: "track_and_use", autoFleshOutNewCharacters: true, autoPhotoNewCharacters: true });
+      exported(lost.scope.campaignId).characterSettings!.characterTrackingProviderProfileId = missing;
+      const databaseName = `char_settings_${randomUUID().replaceAll("-", "")}`;
+      await pool.query(`CREATE DATABASE ${databaseName}`);
+      const url = new URL(process.env.TEST_DATABASE_URL!); url.pathname = `/${databaseName}`;
+      const destination = createDatabasePool(url.toString(), 4);
+      try {
+        await migrateDatabase(destination, resolve("database/migrations"));
+        const target = { ownerUserId: await initialOwnerId(destination) }, imports = createPostgresSystemArchiveImportRepository(destination);
+        await imports.withAtomicImport(target, { destination: await imports.destinationFingerprint(target, {}), ignore: {} }, async transaction => {
+          const photoAssets = records.flatMap(record => record.domain === "campaigns"
+            ? ((record.record as { castPhotos?: { photos: { assetId: string }[] } }).castPhotos?.photos ?? []).map(photo => photo.assetId) : []);
+          for (const assetId of new Set(photoAssets)) await transaction.database.query(`INSERT INTO assets(id,owner_user_id,content_hash,storage_driver,storage_path,mime_type,byte_length,pixel_width,pixel_height)
+            VALUES($1,$2,$3,'filesystem',$4,'image/png',20,1,1)`, [assetId, target.ownerUserId, randomUUID().replaceAll("-", "").padEnd(64, "0"), `synthetic/restored-${assetId}.png`]);
+          for (const domain of SYSTEM_ARCHIVE_DOMAINS) await transaction.insertLogicalDomains(records.filter(record => record.domain === domain));
+        });
+        const restored = async (campaignId: string) => (await destination.query("SELECT character_tracking_provider_profile_id AS id FROM campaigns WHERE id=$1", [campaignId])).rows[0].id;
+        expect(await restored(kept.scope.campaignId)).toBe(id);
+        expect(await restored(lost.scope.campaignId)).toBeNull();
+        expect(await restored(plain.scope.campaignId)).toBeNull();
+      } finally { await destination.end(); await pool.query(`DROP DATABASE ${databaseName}`); }
+    }, 60_000);
     it("returns to the story provider when the profile is deleted", async () => {
       const { scope } = await fixture(), id = await profile();
       await updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: id });
