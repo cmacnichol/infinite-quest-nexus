@@ -95,6 +95,17 @@ describe("cast discovery runtime execution", () => {
     expect(saved.admission?.frozenResponseContracts.contracts["cast_discovery:nonstream"]).toBeDefined();
     expect(f.execution.execute).not.toHaveBeenCalled(); expect(f.ports.resolvePreset).toHaveBeenCalledTimes(1);
   });
+  it("freezes a profile deadline longer than five minutes", async () => {
+    const f = fixture();
+    const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f, execution: { ...f.execution, requestTimeoutMs: 1_200_000 } });
+    expect(saved.plan).toMatchObject({ requestTimeoutMs: 1_200_000 });
+    expect(readCastDiscoveryExecution(JSON.parse(JSON.stringify(saved))).plan.requestTimeoutMs).toBe(1_200_000);
+  });
+  it("never freezes less than five minutes", async () => {
+    const f = fixture();
+    const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f, execution: { ...f.execution, requestTimeoutMs: 60_000 } });
+    expect(saved.plan).toMatchObject({ requestTimeoutMs: 300_000 });
+  });
   it("defaults to strict/v1 and keeps admitted unique-name/v2 work valid after the preference changes", async () => {
     const f = fixture();
     const strict = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f });

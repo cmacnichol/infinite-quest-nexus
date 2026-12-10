@@ -53,7 +53,7 @@ describe("durable cast discovery", () => {
   }, 60000);
   afterAll(async () => { await pool?.end(); });
   afterEach(async () => { await pool.query("DELETE FROM campaigns WHERE id=ANY($1::uuid[])", [campaignIds.splice(0)]); });
-  async function fixture(count = 1, initialize = true) {
+  async function fixture(count = 1, initialize = true, requestTimeoutMs = 30000) {
     const worldId = randomUUID(), versionId = randomUUID(), campaignId = randomUUID(), providerProfileId = randomUUID();
     campaignIds.push(campaignId);
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Discovery fixture')", [worldId, ownerUserId]);
@@ -69,12 +69,20 @@ describe("durable cast discovery", () => {
     const basis = { version: 2 as const, selection: { kind: "model" as const, modelId: "fixture" }, preset: null,
       candidates: [{ modelId: "fixture", providerPolicy: {}, contextWindowTokens: 8000, maxOutputTokens: 2000 }],
       presetSystemPrompt: "", parameters: {}, endpointReference: "fixture-endpoint", credentialReference: providerProfileId,
-      profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs: 30000, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
+      profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
     const execution = { providerProfileId, plan: deriveTextExecutionPlan({ ...basis, routeBasisHash: textExecutionRouteBasisHash(basis) }, CAST_DISCOVERY_SYSTEM_PROMPT) };
     const enqueue = (n = 0, enabled = true) => withTransaction(pool, (client) => enqueueCastDiscoveryWithClient(client, { scope, turnId: turnIds[n]!, execution, enabled }));
     return { scope, turnIds, enqueue, execution, versionId };
   }
   const emptyOutput = { version: 1 as const, characters: [] };
+  it("leases a job for its frozen deadline plus a minute", async () => {
+    const f = await fixture(1, true, 1_200_000);
+    await f.enqueue();
+    const claim = (await createCastDiscoveryJobRepository(pool, () => true).claim("slow-provider"))!;
+    expect(claim.execution.plan.requestTimeoutMs).toBe(1_200_000);
+    const lease = (await pool.query<{ seconds: string }>("SELECT extract(epoch FROM lease_expires_at-clock_timestamp()) AS seconds FROM campaign_cast_discovery_jobs WHERE id=$1", [claim.id])).rows[0]!;
+    expect(Number(lease.seconds)).toBeGreaterThan(1250); expect(Number(lease.seconds)).toBeLessThanOrEqual(1260);
+  });
   it("reserves a matching protagonist when its source world is unknown but not when it is known to differ", async () => {
     const f = await fixture(1, false), foreignWorld = randomUUID();
     await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ world: { title: "Fixture" }, playableCharacters: [

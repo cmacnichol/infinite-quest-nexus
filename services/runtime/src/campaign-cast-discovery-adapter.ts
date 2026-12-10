@@ -34,7 +34,8 @@ export async function prepareCastDiscoveryExecution(input: {
   if (input.execution.providerRole !== "text" || !["openrouter", "openai_compatible"].includes(input.execution.providerType)) {
     throw new Error("Cast discovery requires a schema-capable text provider.");
   }
-  const execution = { ...input.execution, requestTimeoutMs: CAST_DISCOVERY_TIMEOUT_MS };
+  // The profile's own deadline, so a slow provider can be given the time it needs. Never less than the older fixed five minutes.
+  const execution = { ...input.execution, requestTimeoutMs: Math.max(CAST_DISCOVERY_TIMEOUT_MS, input.execution.requestTimeoutMs) };
   const identityPolicy = input.identityPolicy ?? "strict";
   const promptIdentifier = castDiscoveryPolicyPrompt[identityPolicy];
   const promptFor = (factPolicy: CastFactPolicy) => castDiscoveryTrustedPrompt(promptIdentifier, factPolicy);
