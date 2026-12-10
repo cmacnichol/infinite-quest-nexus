@@ -154,6 +154,8 @@ The user accepted rulings 1 to 8 on 2026-12-10. Rulings 9 and 10 follow from the
 
 ## Release B: Unattended running
 
+**Detailed plan:** [Release B task plan](2026-12-10-complete-campaign-scan-release-b.md). It supersedes the task outlines below where they differ: the scan-automation switch (B8) is dropped because a scan already runs no automatic Flesh out or photos, and the tasks are reordered.
+
 **Outcome:** a scan of the whole story finishes without the user, across provider outages, restarts and story changes.
 
 ### Task B1: Scan columns and progress
@@ -214,6 +216,8 @@ The user accepted rulings 1 to 8 on 2026-12-10. Rulings 9 and 10 follow from the
 
 ## Release C: Clear tracking data
 
+**Detailed plan:** [Release C task plan](2026-12-10-complete-campaign-scan-release-c.md). It supersedes the task outlines below where they differ: events are classified by their key and content, pending review items are cancelled rather than deleted, and the screen copy moves to Release D.
+
 **Outcome:** one confirmed action returns a campaign to "tracking has not started" without losing characters or user decisions.
 
 ### Task C1: The clear operation
@@ -260,6 +264,8 @@ Publication has no memory of an earlier answer to a passage, so kept decisions n
   - rewind after Clear works.
 
 ## Release D: Campaign screen
+
+**Detailed plan:** [Release D task plan](2026-12-10-complete-campaign-scan-release-d.md). It supersedes the task outlines below where they differ.
 
 **Outcome:** everything above is reachable from the campaign's settings in Nexus and web-next.
 
