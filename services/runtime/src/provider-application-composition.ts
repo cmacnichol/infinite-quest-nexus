@@ -46,6 +46,7 @@ import { createProviderResponseFormatCapabilities, type ProviderResponseFormatCa
 import type { SchemaVerification, SchemaVerificationV2 } from "@infinite-quest/contracts";
 import type { DirectAuthoringTextPlanOptions, PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import { prepareCastDiscoveryExecution } from "./campaign-cast-discovery-adapter.js";
+import { createCastTrackingProviderResolver, type ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { createPreparedTextExecutor } from "./prepared-text-executor.js";
 import { readCampaignMatchingSettings } from "../../../packages/database/src/campaign-cast-matching-repository.js";
@@ -98,6 +99,8 @@ export type ProviderConsumerRuntime = Readonly<{
 export type ApiGenerationProviderCollaborators = ProviderConsumerRuntime & Readonly<{
   authoringTextPlans?: DirectAuthoringTextPlanOptions;
   prepareCastDiscoveryExecution?(input: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
+  /** Present exactly when `prepareCastDiscoveryExecution` is. Null: the story text provider tracks characters. */
+  resolveCastTrackingExecution?: ResolveCastTrackingExecution;
   /** Provider-free lexical mention tracking is available while editing is enabled; the campaign's level decides at commit. */
   castLexicalMentionsEnabled?: boolean;
   /** Installation flags each campaign's Character tracking level resolves against. */
@@ -387,6 +390,15 @@ function createInternals(
       castPresetsEnabled: options.castPresetsEnabled === true, ports: authoringTextPlans.ports, responseFormatCapabilities });
   };
 
+  const resolveCastTrackingExecution = createCastTrackingProviderResolver({
+    readCampaignTrackingProfileId: async (ownerUserId, campaignId) => (await pool.query<{ id: string | null }>(
+      "SELECT character_tracking_provider_profile_id AS id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [campaignId, ownerUserId])).rows[0]?.id ?? null,
+    resolveDirect: (request) => runtime.resolution.resolveDirect(request),
+    loadTextExecution: (ownerUserId, providerProfileId, model) => runtime.execution.text({ ownerUserId }, providerProfileId, "text", model)
+  });
+  const castDiscovery = options.castDiscoveryEnabled === true
+    ? { prepareCastDiscoveryExecution: prepareCampaignCastDiscoveryExecution, resolveCastTrackingExecution } : {};
+
   const worldGeneration = Object.freeze({ ...runtime, prompts: worldPrompts, costs: worldCosts, authoringTextPlans });
   const infiniteWorlds = Object.freeze({
     ...runtime,
@@ -422,12 +434,12 @@ function createInternals(
       return result;
     },
     generation: Object.freeze({ ...runtime, authoringTextPlans, castLexicalMentionsEnabled: options.castEditingEnabled === true, characterTracking: characterTrackingInstallation(options), prompts: generationPrompts, costs: generationCosts, reads: costs, responseFormatCapabilities, responseFormatInventory: base.runtime.inventory,
-      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: prepareCampaignCastDiscoveryExecution } : {}),
+      ...castDiscovery,
       loadQueuedTextProfile: (client: DatabaseClient, ownerUserId: string, providerProfileId: string, model?: string) =>
         bind(client).runtime.execution.text({ ownerUserId }, providerProfileId, "text", model) }),
     workerGeneration: Object.freeze({
       castLexicalMentionsEnabled: options.castEditingEnabled === true, characterTracking: characterTrackingInstallation(options),
-      ...(options.castDiscoveryEnabled === true ? { prepareCastDiscoveryExecution: prepareCampaignCastDiscoveryExecution } : {}),
+      ...castDiscovery,
       ...runtime,
       prompts: generationPrompts,
       costs: generationCosts,
