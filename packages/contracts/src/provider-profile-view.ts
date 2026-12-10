@@ -20,7 +20,9 @@ export const safeProviderConfigurationSchema = z.object({
   defaultSteps: z.number().finite().optional(), defaultGuidance: z.number().finite().optional(), defaultSeed: z.number().finite().optional(),
   defaultSampler: z.string().optional(), defaultScheduler: z.string().optional(), defaultPreviewCount: z.number().finite().optional(),
   pollIntervalMs: z.number().finite().optional(), maximumPollIntervalMs: z.number().finite().optional(), generationTimeoutMs: z.number().finite().optional(),
-  maximumAttempts: z.number().finite().optional(), retryLimit: z.number().int().nonnegative().optional(), allowPrivateArtifactHosts: z.boolean().optional(),
+  maximumAttempts: z.number().finite().optional(), retryLimit: z.number().int().nonnegative().optional(),
+  /** Text profiles: how many character tracking requests this profile runs at once. Absent: they share the installation limit. */
+  trackingConcurrency: z.number().int().min(1).max(1000).optional(), allowPrivateArtifactHosts: z.boolean().optional(),
   embeddingMaxInputTokens: z.number().int().optional(), embeddingMaxBatchItems: z.number().int().optional(), embeddingMaxBatchTokens: z.number().int().optional(),
   embeddingDimensions: z.number().int().optional(), embeddingMaxRetries: z.number().int().optional(),
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(), textExecutionOverrides: textExecutionOverridesSchema.optional(),

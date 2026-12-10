@@ -95,6 +95,10 @@ export function createCastDiscoveryExtractor(input: { executor: PreparedAuthorin
     const checkedOptions = { inputLimit: candidate.contextWindowTokens - candidate.maxOutputTokens,
       count: estimateStoryTokens, countMode: "estimated" as const, safetyAllowanceTokens: estimatedInputSafetyAllowanceTokens,
       contextWindowTokens: candidate.contextWindowTokens, output: { kind: "story_append" as const } };
+    // A profile with its own limit waits only for its own tracking requests, never for the story's.
+    const trackingLimit = (admission.configuration as { trackingConcurrency?: unknown }).trackingConcurrency;
+    const capacityPool = typeof trackingLimit === "number" && Number.isSafeInteger(trackingLimit) && trackingLimit >= 1 && trackingLimit <= 1000
+      ? { key: `tracking:${claim.execution.providerProfileId}`, limit: trackingLimit } : null;
     try {
       const preparedRequest = plan.selection.kind === "openrouter_preset"
         ? serializeCheckedBoundFrozenPresetProviderRequest(profile, request, binding, checkedOptions)
@@ -102,6 +106,7 @@ export function createCastDiscoveryExtractor(input: { executor: PreparedAuthorin
       const result = await input.executor.execute({ plan, routeBasis: admission.routeBasis, frozenResponseContracts: admission.frozenResponseContracts,
         ownerUserId: claim.scope.ownerUserId, providerProfileId: claim.execution.providerProfileId, operation: "cast_discovery",
         invocationKey: "cast_discovery:nonstream", trustedOperationPrompt: prompt, request, preparedRequest,
+        ...(capacityPool ? { capacityPool } : {}),
         logicalReservation: { kind: "cast_discovery", ownerUserId: claim.scope.ownerUserId, jobId: claim.id,
           chunkOrdinal: claim.chunkOrdinal, claimAttempt: claim.attempt, ...(claim.retryGeneration ? { retryGeneration: claim.retryGeneration } : {}), leaseToken: claim.leaseToken } });
       if (result.outputLimited) {

@@ -95,6 +95,21 @@ describe("cast discovery runtime execution", () => {
     expect(saved.admission?.frozenResponseContracts.contracts["cast_discovery:nonstream"]).toBeDefined();
     expect(f.execution.execute).not.toHaveBeenCalled(); expect(f.ports.resolvePreset).toHaveBeenCalledTimes(1);
   });
+  it("sends a tracking request through the profile's own pool when the profile sets a limit", async () => {
+    const c = await claim(), execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
+    await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
+    expect(execute.mock.calls[0]![0]).not.toHaveProperty("capacityPool");
+    for (const invalid of [0, 1001, 1.5, "2"]) {
+      execute.mockClear();
+      c.value.execution = { ...c.value.execution, admission: { ...c.value.execution.admission!, configuration: { trackingConcurrency: invalid } } };
+      await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
+      expect(execute.mock.calls[0]![0]).not.toHaveProperty("capacityPool");
+    }
+    execute.mockClear();
+    c.value.execution = { ...c.value.execution, admission: { ...c.value.execution.admission!, configuration: { trackingConcurrency: 1 } } };
+    await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
+    expect(execute.mock.calls[0]![0].capacityPool).toEqual({ key: `tracking:${c.value.execution.providerProfileId}`, limit: 1 });
+  });
   it("freezes a profile deadline longer than five minutes", async () => {
     const f = fixture();
     const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f, execution: { ...f.execution, requestTimeoutMs: 1_200_000 } });

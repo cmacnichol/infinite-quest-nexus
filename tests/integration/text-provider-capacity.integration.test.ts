@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabasePool, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createTextProviderCapacityRepository } from "../../packages/database/src/text-provider-capacity-repository.js";
+import { createSharedTextProviderCapacity } from "../../services/runtime/src/text-provider-capacity.js";
 
 describe("shared text provider capacity", () => {
   let first: DatabasePool, second: DatabasePool;
@@ -43,6 +44,18 @@ describe("shared text provider capacity", () => {
     const pooled = await repository.tryAcquire(1, 60_000, key);
     const shared = await repository.tryAcquire(1, 60_000); expect(shared).not.toBeNull();
     await repository.release(pooled!); await repository.release(shared!);
+  });
+  it("a story request does not wait for a tracking request that holds its profile's pool", async () => {
+    const tracking = createSharedTextProviderCapacity(createTextProviderCapacityRepository(first), 1, 5);
+    const story = createSharedTextProviderCapacity(createTextProviderCapacityRepository(second), 1, 5);
+    const pool = { key: `tracking:${randomUUID()}`, limit: 1 };
+    let finish!: () => void; const held = new Promise<void>((done) => { finish = done; });
+    let started!: () => void; const running = new Promise<void>((done) => { started = done; });
+    const slow = tracking.withPermit({ timeoutMs: 20_000, pool }, async () => { started(); await held; return "tracked"; });
+    await running;
+    expect(await story.withPermit({ timeoutMs: 2000 }, async () => "narrated")).toBe("narrated");
+    await expect(tracking.withPermit({ timeoutMs: 200, pool }, async () => "second")).rejects.toThrow();
+    finish(); expect(await slow).toBe("tracked");
   });
   it("refuses a pool key outside 1 to 200 characters", async () => {
     const repository = createTextProviderCapacityRepository(first);
