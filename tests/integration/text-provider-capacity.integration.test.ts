@@ -27,6 +27,28 @@ describe("shared text provider capacity", () => {
     const fresh = await b.tryAcquire(2, 30000); expect(fresh).not.toBeNull();
     await a.release(fresh!); await a.release(fresh!);
   });
+  it("counts each pool on its own", async () => {
+    const repository = createTextProviderCapacityRepository(first), a = `tracking:${randomUUID()}`, b = `tracking:${randomUUID()}`;
+    const shared = await repository.tryAcquire(1, 60_000); expect(shared).not.toBeNull();
+    expect(await repository.tryAcquire(1, 60_000)).toBeNull();
+    const pooled = await repository.tryAcquire(1, 60_000, a); expect(pooled).not.toBeNull();
+    expect(await repository.tryAcquire(1, 60_000, a)).toBeNull();
+    const other = await repository.tryAcquire(1, 60_000, b); expect(other).not.toBeNull();
+    await repository.release(pooled!);
+    const again = await repository.tryAcquire(1, 60_000, a); expect(again).not.toBeNull();
+    for (const lease of [shared, other, again]) await repository.release(lease!);
+  });
+  it("a full profile pool does not fill the shared pool", async () => {
+    const repository = createTextProviderCapacityRepository(first), key = `tracking:${randomUUID()}`;
+    const pooled = await repository.tryAcquire(1, 60_000, key);
+    const shared = await repository.tryAcquire(1, 60_000); expect(shared).not.toBeNull();
+    await repository.release(pooled!); await repository.release(shared!);
+  });
+  it("refuses a pool key outside 1 to 200 characters", async () => {
+    const repository = createTextProviderCapacityRepository(first);
+    await expect(repository.tryAcquire(1, 60_000, "")).rejects.toThrow(RangeError);
+    await expect(repository.tryAcquire(1, 60_000, "x".repeat(201))).rejects.toThrow(RangeError);
+  });
   it("recovers an abandoned lease after expiry without letting its old release remove a replacement", async () => {
     const a = createTextProviderCapacityRepository(first), b = createTextProviderCapacityRepository(second);
     const old = (await a.tryAcquire(1, 30000))!;

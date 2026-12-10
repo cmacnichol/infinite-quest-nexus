@@ -4,10 +4,11 @@ import { logger } from "../../../packages/logger/src/index.js";
 import { PreparedRouteTerminalError } from "../../../packages/story-engine/src/preset-route-execution.js";
 
 type CapacityRepository = Readonly<{
-  tryAcquire(limit: number, leaseMs: number): Promise<string | null>;
+  tryAcquire(limit: number, leaseMs: number, poolKey: string | null): Promise<string | null>;
   release(id: string): Promise<void>;
 }>;
-type PermitOptions = Readonly<{ timeoutMs: number; signal?: AbortSignal }>;
+/** `pool`: a named pool with its own limit, counted apart from the shared one. Absent: the shared pool. */
+type PermitOptions = Readonly<{ timeoutMs: number; signal?: AbortSignal; pool?: Readonly<{ key: string; limit: number }> }>;
 type Permit = { active: boolean; dispatching: boolean; signal: AbortSignal };
 
 export type TextProviderCapacity = ReturnType<typeof createSharedTextProviderCapacity>;
@@ -32,7 +33,7 @@ export function createSharedTextProviderCapacity(repository: CapacityRepository,
         signal.throwIfAborted();
         // The grace period allows an aborted transport to finish closing. Expiry
         // recovers capacity after process loss; it cannot cancel remote work.
-        lease = await repository.tryAcquire(limit, Math.max(1, deadline - Date.now()) + 5000);
+        lease = await repository.tryAcquire(options.pool?.limit ?? limit, Math.max(1, deadline - Date.now()) + 5000, options.pool?.key ?? null);
         if (!lease) {
           try { await delay(pollMs, undefined, { signal }); }
           catch (error) { signal.throwIfAborted(); throw error; }
