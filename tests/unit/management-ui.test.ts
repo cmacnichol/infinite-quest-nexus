@@ -110,7 +110,7 @@ describe("Nexus management UI contracts", () => {
   });
 
   it("caches a saved character setting, and refreshes the section when the Characters panel or an earlier section saved it", async () => {
-    type Section = { refresh: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; options: { campaignId: string; current: Record<string, unknown>; isCurrent(): boolean; save(patch: object): Promise<void> } };
+    type Section = { refresh: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; options: { campaignId: string; current: Record<string, unknown>; isCurrent(): boolean; save(patch: object): Promise<void>; providers(): unknown[] } };
     const sections: Section[] = [];
     const mountCharacterSettings = vi.fn((_host: unknown, options: Section["options"]) => {
       const section = { refresh: vi.fn(async () => undefined), dispose: vi.fn(), options };
@@ -118,14 +118,21 @@ describe("Nexus management UI contracts", () => {
       return section;
     });
     const api = vi.fn(async () => ({})), campaign = { id: "campaign-a", characterTracking: null, characterMatching: null };
+    const providers = [{ id: "profile-a", name: "Local model", providerRole: "text", providerType: "openai_compatible", enabled: true }];
     const { showCampaignCharacterSettings, campaignCharacterSettingsChanged } = managementFunctions<{
       showCampaignCharacterSettings: (campaign: unknown) => void; campaignCharacterSettingsChanged: (campaignId: string, patch: unknown) => void;
     }>(["showCampaignCharacterSettings", "campaignCharacterSettingsChanged"], {
-      mountCharacterSettings, api, campaignCastApi: {}, elements: {}, selectedCampaign: campaign, campaigns: [campaign], campaignCharacterSettings: null
+      mountCharacterSettings, api, campaignCastApi: {}, elements: {}, selectedCampaign: campaign, campaigns: [campaign], campaignCharacterSettings: null, providers
     });
     showCampaignCharacterSettings(campaign);
     const first = sections[0]!, { options } = first;
     expect(options.campaignId).toBe("campaign-a");
+    // The Tracking provider: the owner's profiles, and a campaign from an older server carries no value.
+    expect(options.providers()).toBe(providers);
+    expect(options.current.characterTrackingProviderProfileId).toBeUndefined();
+    await options.save({ characterTrackingProviderProfileId: "profile-a" });
+    expect(api).toHaveBeenLastCalledWith("/api/v1/campaigns/campaign-a", { method: "PATCH", body: JSON.stringify({ characterTrackingProviderProfileId: "profile-a" }) });
+    expect(options.current.characterTrackingProviderProfileId).toBe("profile-a");
     expect(options.isCurrent()).toBe(true);
     await options.save({ characterTracking: "off" });
     expect(api).toHaveBeenCalledWith("/api/v1/campaigns/campaign-a", { method: "PATCH", body: JSON.stringify({ characterTracking: "off" }) });

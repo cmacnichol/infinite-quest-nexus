@@ -194,6 +194,7 @@ export { createActivityController } from "./activity/controller.js";
 export * from "./characters/profile-fields.js";
 export * from "./characters/preset-editor.js";
 export * from "./characters/tracking-setting.js";
+export * from "./characters/tracking-provider.js";
 export * from "./characters/matching-setting.js";
 export * from "./characters/sheet.js";
 export * from "./characters/workspace.js";

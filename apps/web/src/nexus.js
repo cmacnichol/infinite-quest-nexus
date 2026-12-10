@@ -219,8 +219,11 @@ function showCampaignCharacterSettings(campaign) {
       get characterTracking() { return selectedCampaign?.characterTracking ?? null; },
       get characterMatching() { return selectedCampaign?.characterMatching ?? null; },
       get autoFleshOutNewCharacters() { return selectedCampaign?.autoFleshOutNewCharacters ?? null; },
-      get autoPhotoNewCharacters() { return selectedCampaign?.autoPhotoNewCharacters ?? null; }
+      get autoPhotoNewCharacters() { return selectedCampaign?.autoPhotoNewCharacters ?? null; },
+      // Undefined from an older server, which hides the Tracking provider.
+      get characterTrackingProviderProfileId() { return selectedCampaign?.characterTrackingProviderProfileId; }
     },
+    providers: () => providers,
     isCurrent: () => selectedCampaign?.id === campaignId,
     save: async (patch) => {
       await writeCampaignSettings(api, campaignId, "behavior", patch);
@@ -6357,6 +6360,8 @@ function populateEmbeddingProviderSelect() {
 
 async function loadProviders(preselectId = "", { preserveWorkflowFeedback = false } = {}) {
   ({ providers } = await api("/api/v1/providers"));
+  // The Tracking provider lists these profiles.
+  void campaignCharacterSettings?.refresh();
   clearDashboardWorkflowError("providers");
   clearWorkflowReadFailure(elements.providerStatus, "providers", "workflowRetryProviders");
   updateCharacterGeneratorAvailability();

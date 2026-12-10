@@ -231,12 +231,15 @@ export function mountCampaignSettings(host: HTMLElement, campaigns: CampaignSumm
     characters.id = "characters";
     characters.className = "campaign-form";
     panels.append(characters);
+    // The Tracking provider lists the owner's profiles once they are read.
+    let trackingProviders: Awaited<typeof providers> = [];
     characterSettings = mountCharacterSettings(characters, {
-      campaignId: id, current: campaign, api: cast, isCurrent: () => ctx.current(),
+      campaignId: id, current: campaign, api: cast, isCurrent: () => ctx.current(), providers: () => trackingProviders,
       // Not tied to the selection's signal: choosing another campaign does not cancel a choice already made.
       async save(patch) { await campaignApi.saveSettings(id,"behavior",patch); Object.assign(campaign,patch); }
     });
     void characterSettings.refresh().then(() => { if (ctx.current() && win.location.hash === "#characters") characters.scrollIntoView(); });
+    void providers.then(list => { trackingProviders = list; if (ctx.current()) void characterSettings?.refresh(); }, () => { /* Provider assignments reports a failed read. */ });
     section("Story Memory", async container => {
       let settings = await memory.get(id,signal);
       container.innerHTML = storyMemorySettingsMarkup(settings,false);

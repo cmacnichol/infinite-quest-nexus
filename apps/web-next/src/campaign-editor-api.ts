@@ -6,6 +6,8 @@ export interface CampaignSummary {
   textProviderProfileId: string | null; imageProviderProfileId: string | null;
   turnControlStyle: string; storyLengthProfile: string; storyContextBudgetTokens: number; costInformation?: unknown[];
   characterTracking?: "off" | "track" | "track_and_use" | null;
+  /** Null: the story provider tracks characters. Absent from an older server. */
+  characterTrackingProviderProfileId?: string | null;
 }
 
 export class CampaignEditorApiError extends Error {

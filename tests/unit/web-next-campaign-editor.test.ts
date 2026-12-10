@@ -917,13 +917,14 @@ describe("web-next campaign settings Play Mode", () => {
     });
   }
 
-  async function mountStory(campaign: typeof base, patch: (body: unknown) => Response = () => new Response("{}", { status: 200 }), reload: () => Promise<unknown[]> = async () => [campaign]) {
+  async function mountStory(campaign: typeof base, patch: (body: unknown) => Response = () => new Response("{}", { status: 200 }), reload: () => Promise<unknown[]> = async () => [campaign], providers?: unknown[]) {
     const { document } = parseHTML("<body><div id=app></div></body>");
     const host = document.querySelector<HTMLElement>("#app")!;
     const patches: unknown[] = [];
     const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
       if (url === `/api/v1/campaigns/${campaign.id}` && init.method === "PATCH") { patches.push(JSON.parse(String(init.body))); return patch(patches.at(-1)); }
       if (url === `/api/v1/campaigns/${campaign.id}/state`) return new Response(JSON.stringify({ revision: 4 }), { status: 200 });
+      if (url === "/api/v1/providers" && providers) return new Response(JSON.stringify({ providers }), { status: 200 });
       return new Response("{}", { status: 500 });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -1002,6 +1003,26 @@ describe("web-next campaign settings Play Mode", () => {
     form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1]).toEqual({ storyLengthProfile: "brief" });
+  });
+
+  it("offers the owner's text profiles as the Tracking provider and saves the choice at once", async () => {
+    const profile = (id: string, name: string, providerRole: string, providerType: string) => ({ id, name, providerRole, providerType, baseUrl: "http://fixture.invalid/v1", defaultModel: "fixture-model",
+      contextWindowTokens: 32768, maxOutputTokens: 4096, temperature: 0.8, requestTimeoutMs: 300000, configuration: {}, enabled: true, isDefault: false,
+      hasApiKey: true, healthStatus: "unknown", consecutiveFailures: 0, lastHealthCheckAt: null, lastHealthError: null,
+      createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" });
+    const providers = [profile("11111111-1111-4111-8111-111111111111", "Local model", "text", "openai_compatible"),
+      profile("22222222-2222-4222-8222-222222222222", "Pictures", "image", "sogni")];
+    const { host, win, patches } = await mountStory({ ...base, characterTracking: "track", characterMatching: null, characterTrackingProviderProfileId: null } as typeof base, undefined, undefined, providers);
+    const picker = () => host.querySelector<HTMLSelectElement>('section#characters select[data-setting="tracking-provider"]')!;
+    await vi.waitFor(() => expect([...picker().querySelectorAll("option")].map(option => option.textContent)).toEqual(["Story provider", "Local model"]));
+    picker().value = providers[0]!.id;
+    picker().dispatchEvent(new win.Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(patches).toEqual([{ characterTrackingProviderProfileId: providers[0]!.id }]));
+    await vi.waitFor(() => expect(host.querySelector('[data-result="tracking-provider"]')!.textContent).toBe("Tracking provider saved. It applies to turns from now on."));
+  });
+  it("does not offer a Tracking provider for a campaign from a server without the setting", async () => {
+    const { host } = await mountStory({ ...base, characterTracking: "track", characterMatching: null } as typeof base, undefined, undefined, []);
+    expect(host.querySelector('select[data-setting="tracking-provider"]')).toBeNull();
   });
 
   it("reads the character settings again when Back restores the page, and keeps unsaved Story behavior edits", async () => {
