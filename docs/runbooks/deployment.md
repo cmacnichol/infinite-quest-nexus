@@ -690,3 +690,15 @@ Release R1b (Starting Character tracking) is the first writer of the Starting Ch
   - **First `character_tracking` writer.** New campaigns store `track_and_use` unless the request names another value. Down migration `0139` refuses to run while any `character_tracking` value exists, so do not delete data to force a downgrade. New campaigns export as campaign payload v6.
 
 See [Character tracking R1b writers](campaign-cast.md#character-tracking-r1b-writers).
+
+## Complete Campaign Scan reader rollout
+
+Character tracking freezes a request deadline in every job and scan. Before this release the only accepted values were 30, 120 and 300 seconds. The reader now accepts any whole number of milliseconds from 300000 to 3600000, the range a provider profile can hold.
+
+**Deploy the reader on its own first.** The release that makes tracking freeze the provider profile's deadline must follow in a later deployment, after no older image remains.
+
+**Rollback boundary: the first job or scan frozen with a deadline above 300 seconds.** An older binary reads the frozen snapshot while it claims a job and while it schedules a scan, and it throws on the unknown deadline. The claim picks the same job on every tick, so character tracking stops for every campaign, not only the one with the slow profile.
+
+- Before the writer ships there is no boundary: no profile deadline reaches a snapshot.
+- After the writer ships, roll back only to a binary that has this reader.
+- To check for such snapshots: `SELECT count(*) FROM campaign_cast_discovery_jobs WHERE (execution_snapshot->'plan'->>'requestTimeoutMs')::bigint > 300000`, and the same for `campaign_cast_scans`.

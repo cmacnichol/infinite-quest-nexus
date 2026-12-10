@@ -29,9 +29,11 @@ export const castDiscoveryFrozenIdentitySchema = z.object({
   promptIdentifier: castDiscoveryPromptIdentifierSchema.default("cast-discovery-prompt-v1")
 }).strict().refine((value) => castDiscoveryPolicyPrompt[value.identityPolicy] === value.promptIdentifier, "Invalid discovery policy and prompt combination.");
 export const CAST_DISCOVERY_TIMEOUT_MS = 300000;
-// Existing durable jobs retain their original frozen execution policy.
+export const CAST_DISCOVERY_MAX_TIMEOUT_MS = 3600000;
+// Existing durable jobs retain their original frozen execution policy. A newer one freezes the provider profile's deadline.
 export function isCastDiscoveryTimeout(value: unknown): value is number {
-  return value === 30000 || value === 120000 || value === CAST_DISCOVERY_TIMEOUT_MS;
+  return value === 30000 || value === 120000
+    || (Number.isSafeInteger(value) && (value as number) >= CAST_DISCOVERY_TIMEOUT_MS && (value as number) <= CAST_DISCOVERY_MAX_TIMEOUT_MS);
 }
 export const castDiscoveryStatusSchema = z.object({
   enabled: z.boolean(), activeTurnNumber: z.number().int().nonnegative(),
