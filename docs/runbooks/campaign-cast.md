@@ -8,7 +8,7 @@ When discovery is enabled, API and worker text calls share PostgreSQL capacity l
 
 Leases expire after the request deadline plus five seconds to recover capacity after process loss. Cancellation propagates to the transport and normal release waits for provider work to settle. This bounds live local leases; it cannot prove that a remote provider stopped processing after an aborted connection or crashed process. Rollback disables discovery and retains this operational table until all participating processes have stopped; leases are excluded from portable archives and carry no story content or credentials.
 
-New discovery plans use the saved text-provider route and its exact qualified nonstream schema, a 300-second request deadline, and the provider's Maximum Output setting (smaller model or preset limits still apply). A reply cut off at that limit is logged as `cast_discovery_output_limited`. The same request is not sent again: that part of the turn is divided in two (logged as `cast_discovery_chunk_split`) and tracking continues. The turn fails with `output_limit` only when a part cannot be divided or is cut off twice; **Retry** allows another division. The discovery job lease includes another 60 seconds for checkpoint and publication work. Existing frozen 30-second and 120-second plans remain valid. Capacity deadline expiry is reported as `provider_timeout`, rather than caller cancellation. Physical calls are recorded under operation `cast_discovery`, attributed to the source campaign and turn. Checkpointed responses survive worker interruption and are reused for publication. Disabling discovery prevents new claims and publication without disabling manual editing; it retains jobs and evidence for recovery. No relationship inference is enabled by this gate.
+New discovery plans use the saved text-provider route and its exact qualified nonstream schema, a request deadline of 300 seconds or the provider profile's **Request timeout** when that is longer, and the provider's Maximum Output setting (smaller model or preset limits still apply). A reply cut off at that limit is logged as `cast_discovery_output_limited`. The same request is not sent again: that part of the turn is divided in two (logged as `cast_discovery_chunk_split`) and tracking continues. The turn fails with `output_limit` only when a part cannot be divided or is cut off twice; **Retry** allows another division. The discovery job lease includes another 60 seconds for checkpoint and publication work. Existing frozen 30-second and 120-second plans remain valid. Capacity deadline expiry is reported as `provider_timeout`, rather than caller cancellation. Physical calls are recorded under operation `cast_discovery`, attributed to the source campaign and turn. Checkpointed responses survive worker interruption and are reused for publication. Disabling discovery prevents new claims and publication without disabling manual editing; it retains jobs and evidence for recovery. No relationship inference is enabled by this gate.
 
 To recover an exhausted scan created under the old limits after deploying this fix, cancel it, preview the same range, and start a new scan. The new scan adopts cancelled jobs without saved output using its newly frozen settings. Completed work and paid checkpoints remain intact. Attempt counts are retained: an exhausted turn will still require **Retry** in the new scan's controls before another paid request is allowed. Retrying the original scan alone keeps its original frozen settings. No production scan is automatically restarted by deployment.
 
@@ -30,7 +30,7 @@ Phase 06 has passed its legacy-surface acceptance audit. `CAST_BACKFILL_ENABLED`
 
 Disabling this flag stops scan scheduling, claims, retries and publication while retaining saved checkpoints and applied cast authority. Forward discovery remains available when its separate gate is on. Expired scan leases release the campaign running slot when forward work needs it. Keep additive scan migrations 0110–0111 and their provenance; their down migrations reject removal while retained operational records exist. No deployment has enabled this capability.
 
-Scan endpoints are under `/api/v1/campaigns/:campaignId/cast/scans`: POST `/preview` validates the range and estimates remaining chunk requests; POST the collection explicitly starts a scan; GET the collection returns the latest scan and `capabilities.castBackfill`; GET `/:scanId` returns progress. POST `/:scanId/pause`, `/resume`, or `/cancel` with an empty object controls it. Preview/Start require `fromTurn`, `throughTurn`, `expectedBoundary`, and `idempotencyKey`; the server resolves ownership and text-provider selection. Requests reject additional fields. Repeated identical Start keys retain the original scan without repeating provider preparation. Failed preparation leaves no scan, and a changed boundary returns conflict after preparation. Read and cancel remain available when editing/backfill are disabled. Cancellation keeps already applied characters and evidence. Estimates exclude possible retries and do not promise exact cost.
+Scan endpoints are under `/api/v1/campaigns/:campaignId/cast/scans`: POST `/preview` validates the range and estimates remaining chunk requests; POST the collection explicitly starts a scan; GET the collection returns the latest scan and `capabilities.castBackfill`; GET `/:scanId` returns progress. POST `/:scanId/pause`, `/resume`, or `/cancel` with an empty object controls it. Preview/Start require `fromTurn`, `throughTurn`, `expectedBoundary`, and `idempotencyKey`; the server resolves ownership. An optional `providerProfileId` names the text provider profile for this scan; without it the scan uses the campaign's tracking provider, and the story text provider when that is not set (see [Character tracking provider](#character-tracking-provider)). The preview reports the frozen `requestTimeoutMs`. Requests reject additional fields. Repeated identical Start keys retain the original scan without repeating provider preparation. Failed preparation leaves no scan, and a changed boundary returns conflict after preparation. Read and cancel remain available when editing/backfill are disabled. Cancellation keeps already applied characters and evidence. Estimates exclude possible retries and do not promise exact cost.
 
 For an explicit failed-turn retry, POST `/cast/scans/:scanId/retry` with `turnNumber`, `expectedCastRevision`, `expectedBoundary`, and `idempotencyKey`. Progress supplies `firstFailedTurn` for the next failure. Retry reuses discovery retry generations and preserves completed chunks, parsed checkpoints, and prior physical accounting. Repeating the same key for that scan turn grants no additional allowance. A paused scan stays paused; a cancelled scan cannot retry. A retry authorized through a scan becomes scan-controlled work, including a reused forward failure. If the reused forward job lacked admission, retry uses the execution plan frozen at scan Start. No fresh provider metadata lookup occurs inside the retry transaction. An oversized source without a dispatchable job cannot be repaired by spending another provider attempt. If a scan stops at a turn that already exhausted forward discovery, use **Retry turn** inside the existing scan to continue the range. The initial scan can show a failure before making a new provider request. If the player instead retries the original job through character tracking, publishing its final chunk also clears that turn’s scan failure. A paused scan stays paused.
 
@@ -369,7 +369,7 @@ Phase 7b of the [character editor redesign](../superpowers/specs/2026-12-02-char
 
 | Action | Nexus | Story page and web-next |
 | --- | --- | --- |
-| Settings: **Character tracking** and **Character matching** (**Automatic when confident** or **Always ask**), the **Not characters** list with **Remove** | Campaign settings, **Story behavior** tab, section **Character tracking and matching** | web-next: a section **Character tracking and matching** of the campaign's settings, after Story behavior (`#characters` in the settings address scrolls to it). The Story page has no settings of its own and uses the Nexus ones |
+| Settings: **Character tracking**, **Tracking provider** and **Character matching** (**Automatic when confident** or **Always ask**), the **Not characters** list with **Remove** | Campaign settings, **Story behavior** tab, section **Character tracking and matching** | web-next: a section **Character tracking and matching** of the campaign's settings, after Story behavior (`#characters` in the settings address scrolls to it). The Story page has no settings of its own and uses the Nexus ones |
 | **Matched automatically** feed, with **Not this person** | **Characters** panel, roster action | the same panel |
 | **Needs attention**: groups, **Accept all suggestions**, **One at a time** | **Characters** panel, the attention count | the same panel |
 | **New character** from review | the form opens from the group; **Create character** then opens the new character's page | the same panel |
@@ -639,3 +639,42 @@ The Characters workspace in Nexus, Story and web-next shows a status line under 
 Only `editing_disabled` disables the setting. The other limits leave it editable and appear in the status line.
 
 **Rollback boundary.** R1d ships with R1b and R1c as R1 release 2; see [Tracking R1 release 2](deployment.md#tracking-r1-release-2). Down migration `0139` refuses while any campaign has a `character_tracking` value. Rolling deploys are not supported.
+
+## Character tracking provider
+
+A campaign can track characters with a different text provider profile than the one that writes its story. The setting is `campaigns.character_tracking_provider_profile_id` (migration `0157`), sent as `characterTrackingProviderProfileId` in the campaign PATCH and returned in the campaign list. Null means the story text provider. The **Tracking provider** select is in the campaign's character settings in Nexus and web-next.
+
+**Order of resolution.** For each tracking job the server uses the first of these that is set:
+
+1. the `providerProfileId` in a scan's Preview or Start request;
+2. the campaign's tracking provider;
+3. the campaign's story text provider, as before.
+
+A new turn, **Retry character tracking** and a scan without a named profile start at step 2. The chosen profile is frozen in the job or scan, so a later change applies to turns from then on.
+
+**Which profiles can track characters.** The profile has the text role, is enabled, belongs to the campaign's owner, and its type is OpenRouter or OpenAI-compatible. The PATCH refuses a profile that is not an enabled text profile of the owner. The picker lists only profiles of the two types.
+
+**A provider that is set but cannot be used is never replaced.** The user chose where story text is sent, so the server does not fall back to the story provider.
+
+| Where | What happens |
+| --- | --- |
+| New turn | The turn is accepted without tracking. The worker logs `cast_discovery_admission_unavailable` with reason `cast_tracking_provider_unavailable`, and the turn is listed as not tracked. |
+| **Retry character tracking**, scan Preview and Start | The request fails with `cast_discovery_unavailable`. No scan is created. |
+| Scan request that names a profile that is missing, disabled, not a text profile, or another owner's | `cast_invalid_request`. |
+
+To recover, enable the profile or choose another **Tracking provider** (or **Story provider**), then use **Retry character tracking** for the turns that were not tracked. The select shows such a provider as `<name> (unavailable)` with a warning. Deleting a profile sets the setting to null for the campaigns that used it.
+
+**Frozen deadline.** A job or scan freezes the larger of 300 seconds and the profile's **Request timeout**, up to 3600 seconds. The job lease is that deadline plus 60 seconds, and the capacity lease is the deadline plus five seconds. A profile with a 60-second timeout still gives tracking 300 seconds. Jobs frozen earlier keep their 30, 120 or 300 seconds. See [Complete Campaign Scan reader rollout](deployment.md#complete-campaign-scan-reader-rollout) before rolling back.
+
+**Profile pools.** A text profile's **Character tracking requests at once** (`configuration.trackingConcurrency`, 1 to 1000) limits how many tracking requests run on that profile at one time. The requests take capacity leases with pool key `tracking:<provider profile id>` (`text_provider_capacity_leases.pool_key`, migration `0156`) and are counted only against other leases with that key. Only tracking requests use a pool. Story, choices and other requests keep the installation's shared limit and are not counted in a pool, so a slow tracking request on a local server does not make a story turn wait for capacity. Without the setting, tracking uses the shared limit as before. The limit is read when the request runs, so a change applies to the next request.
+
+**Portability.**
+
+| Operation | The setting |
+| --- | --- |
+| Branch | Copied. |
+| Transfer to another world version | Copied, with the other provider assignments. |
+| System Archive | Exported as `characterSettings.characterTrackingProviderProfileId` only when set. Import keeps it when that text profile is in the restored installation and drops it otherwise. |
+| Campaign Archive | Not carried. An imported campaign uses the story provider. |
+
+**Not verified against a live provider.** The routing, pool and deadline rules are covered by unit and integration tests with fixture providers.

@@ -145,6 +145,10 @@ A lasting change the story reported for a character with an authored profile, he
 Recording Observations and mentions of Cast members from accepted narration so their profiles stay current. It is fiction-only and applies in both Play Modes.
 _Avoid_: Trackers, cast discovery (in user-facing prose)
 
+**Character tracking provider**:
+The provider profile a campaign uses to track characters. Empty means the story text provider.
+_Avoid_: Scan provider, discovery provider
+
 **Automatic match**:
 Character tracking attaching a passage to an existing Cast member without review. It can always be undone.
 _Avoid_: Auto-match, automatic attachment, auto-merge

@@ -10,6 +10,18 @@
 8. Enable the profile and optionally make it the role default.
 9. Select **Save provider**.
 
+## Character tracking on its own provider
+
+A campaign can track characters with a different text profile than the one that writes its story. This lets a slower or cheaper model, such as one on your own computer, read the story for characters while the story provider keeps writing.
+
+1. Create a text profile of type **OpenAI-compatible** or **OpenRouter**. For a local server, enter its OpenAI-compatible **Base URL**, for example `http://localhost:1234/v1`, and choose the model. LM Studio native and Manifest profiles cannot track characters.
+2. In the advanced settings, set the **Request timeout** to the longest time one request may take. Tracking allows at least 5 minutes and at most 60.
+3. Set **Character tracking requests at once** to the number of requests the server can run together. Use 1 for a local server that runs one request at a time. Leave it empty to use the installation's shared limit. The limit counts only character tracking on this profile; story requests are not counted and do not wait for it.
+4. Save and enable the profile.
+5. Open the campaign's settings, find **Character tracking and matching**, and choose the profile under **Tracking provider**. **Story provider** goes back to the provider that writes the story.
+
+The choice applies to turns from then on. If the profile is later disabled, the select shows it as unavailable and new turns are not tracked until you enable it or choose another provider. The story is never sent to a different provider in its place.
+
 The advertised loaded-model context length is used when available. A provider profile is user-owned and its key is encrypted before database persistence. The API never returns the stored key.
 
 ## OpenRouter saved presets

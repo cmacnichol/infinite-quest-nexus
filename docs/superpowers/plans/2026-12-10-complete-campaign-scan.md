@@ -50,7 +50,7 @@ The user accepted rulings 1 to 8 on 2026-12-10. Rulings 9 and 10 follow from the
 - **Operational data:** scans, jobs, capacity leases and the new columns on them are excluded from archives, branches and transfers, as today.
 - **The campaign tracking provider** is carried the way `campaigns.text_provider_profile_id` is carried on branch, transfer and import. Check that path and copy it; do not invent a second rule.
 - **Generation lock:** starting a scan, retrying and Clear are refused with `cast_generation_active` while a generation is queued, active or recoverable.
-- **Copy:** user-facing text says **Character tracking**, never "cast discovery" ([CONTEXT.md](../../../CONTEXT.md)). Actions are **Scan whole story** and **Clear tracking data**.
+- **Copy:** user-facing text says **Character tracking**, never "cast discovery" (`CONTEXT.md` in the repository root). Actions are **Scan whole story** and **Clear tracking data**.
 - **Migrations:** the next free number was `0156` on 2026-12-10. Other sessions add migrations; take the next free number when each release starts.
 - **Commands:**
   - Unit: `pnpm vitest run <files>`.
