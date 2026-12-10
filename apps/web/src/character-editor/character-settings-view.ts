@@ -51,6 +51,8 @@ export function mountCharacterSettings(host: HTMLElement, options: CharacterSett
     providerWarning = note("", "character-settings-provider-warning"), providerResult = resultLine("tracking-provider");
   providerSelect.dataset.setting = "tracking-provider"; providerSelect.setAttribute("aria-describedby", `${providerHelp.id} ${providerWarning.id}`);
   providerLabel.append(node("span", TRACKING_PROVIDER_FIELD_LABEL), providerSelect); providerField.append(providerLabel, providerHelp, providerWarning, providerResult);
+  // The field's lines are laid out with the section's other lines, at the same spacing.
+  providerField.style.display = "contents";
   const cachedProvider = () => options.current.characterTrackingProviderProfileId ?? "";
   let providerSaved = cachedProvider(), providerSeen = providerSaved, providerChosen: string | null = null, providerLatest = 0, drawnProviders = "";
   const matching = node("fieldset"), matchingHelp = note(CHARACTER_MATCHING_HELP, "character-settings-matching-help"), matchingLine = note("", "character-settings-matching-line"), radios = new Map<CharacterMatchingSetting, HTMLInputElement>();

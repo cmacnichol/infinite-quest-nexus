@@ -110,6 +110,26 @@ describe("cast discovery runtime execution", () => {
     await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
     expect(execute.mock.calls[0]![0].capacityPool).toEqual({ key: `tracking:${c.value.execution.providerProfileId}`, limit: 1 });
   });
+  it("uses the limit the profile has now, not the one frozen in the job", async () => {
+    const c = await claim(), execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
+    const key = `tracking:${c.value.execution.providerProfileId}`, read = vi.fn<(owner: string, profile: string) => Promise<unknown>>(async () => 2);
+    // Frozen before the profile had a limit.
+    await createCastDiscoveryExtractor({ executor: { execute }, readTrackingConcurrency: read }).extract(c.value);
+    expect(read).toHaveBeenCalledWith(c.value.scope.ownerUserId, c.value.execution.providerProfileId);
+    expect(execute.mock.calls[0]![0].capacityPool).toEqual({ key, limit: 2 });
+    // Frozen with a limit that was changed, then removed.
+    c.value.execution = { ...c.value.execution, admission: { ...c.value.execution.admission!, configuration: { trackingConcurrency: 1 } } };
+    execute.mockClear();
+    await createCastDiscoveryExtractor({ executor: { execute }, readTrackingConcurrency: read }).extract(c.value);
+    expect(execute.mock.calls[0]![0].capacityPool).toEqual({ key, limit: 2 });
+    execute.mockClear(); read.mockResolvedValueOnce(null);
+    await createCastDiscoveryExtractor({ executor: { execute }, readTrackingConcurrency: read }).extract(c.value);
+    expect(execute.mock.calls[0]![0]).not.toHaveProperty("capacityPool");
+    // A failed read keeps the frozen limit and still sends the request.
+    execute.mockClear(); read.mockRejectedValueOnce(new Error("database unavailable"));
+    await createCastDiscoveryExtractor({ executor: { execute }, readTrackingConcurrency: read }).extract(c.value);
+    expect(execute.mock.calls[0]![0].capacityPool).toEqual({ key, limit: 1 });
+  });
   it("freezes a profile deadline longer than five minutes", async () => {
     const f = fixture();
     const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f, execution: { ...f.execution, requestTimeoutMs: 1_200_000 } });

@@ -64,7 +64,14 @@ export async function prepareCastDiscoveryExecution(input: {
     configuration: structuredClone(execution.configuration), ...identity, castPresetsEnabled: input.castPresetsEnabled === true } };
 }
 
-export function createCastDiscoveryExtractor(input: { executor: PreparedAuthoringTextExecutor }): CastDiscoveryExtractorPort {
+export function createCastDiscoveryExtractor(input: {
+  executor: PreparedAuthoringTextExecutor;
+  /**
+   * The profile's `trackingConcurrency` as it is saved now, or null without one. The limit is an operational
+   * setting, so a change applies to jobs and scans that were frozen before it. Absent: the frozen value is used.
+   */
+  readTrackingConcurrency?(ownerUserId: string, providerProfileId: string): Promise<unknown>;
+}): CastDiscoveryExtractorPort {
   return { async extract(claim) {
     const { admission } = claim.execution;
     const plan = readTextExecutionPlan(claim.execution.plan);
@@ -96,7 +103,11 @@ export function createCastDiscoveryExtractor(input: { executor: PreparedAuthorin
       count: estimateStoryTokens, countMode: "estimated" as const, safetyAllowanceTokens: estimatedInputSafetyAllowanceTokens,
       contextWindowTokens: candidate.contextWindowTokens, output: { kind: "story_append" as const } };
     // A profile with its own limit waits only for its own tracking requests, never for the story's.
-    const trackingLimit = (admission.configuration as { trackingConcurrency?: unknown }).trackingConcurrency;
+    const frozenLimit = (admission.configuration as { trackingConcurrency?: unknown }).trackingConcurrency;
+    // A failed read keeps the limit the job was frozen with: the request is still sent.
+    const trackingLimit = input.readTrackingConcurrency
+      ? await input.readTrackingConcurrency(claim.scope.ownerUserId, claim.execution.providerProfileId).catch(() => frozenLimit)
+      : frozenLimit;
     const capacityPool = typeof trackingLimit === "number" && Number.isSafeInteger(trackingLimit) && trackingLimit >= 1 && trackingLimit <= 1000
       ? { key: `tracking:${claim.execution.providerProfileId}`, limit: trackingLimit } : null;
     try {

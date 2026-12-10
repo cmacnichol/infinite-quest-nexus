@@ -56,7 +56,9 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
 export function createWorkerCampaignCastApplication(pool: DatabasePool, config: Pick<RuntimeConfig, "castPresetsEnabled" | "castDiscoveryEnabled" | "castBackfillEnabled" | "castAutoMatchEnabled" | "castContextEnabled" | "storyMemoryCapability">,
   executor: PreparedAuthoringTextExecutor): CastDiscoveryWorkerApplication {
   const repository = createCastDiscoveryJobRepository(pool, () => config.castDiscoveryEnabled === true, () => config.castBackfillEnabled === true, () => config.castPresetsEnabled === true);
-  const extractor = createCastDiscoveryExtractor({ executor });
+  const extractor = createCastDiscoveryExtractor({ executor,
+    readTrackingConcurrency: async (ownerUserId, providerProfileId) => (await pool.query<{ limit: unknown }>(
+      "SELECT configuration->'trackingConcurrency' AS limit FROM provider_profiles WHERE id=$1 AND owner_user_id=$2", [providerProfileId, ownerUserId])).rows[0]?.limit ?? null });
   const scans = createCastBackfillRepository(pool, () => config.castDiscoveryEnabled === true && config.castBackfillEnabled === true);
   return { async runNext(workerId) {
     if (config.castDiscoveryEnabled !== true) return false;
