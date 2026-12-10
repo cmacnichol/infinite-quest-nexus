@@ -1180,6 +1180,7 @@ function createPostgresCampaignRepository(
                 w.id AS "worldId", w.title AS "worldTitle", c.world_version_id AS "worldVersionId",
                 c.text_provider_profile_id AS "textProviderProfileId",
                 c.image_provider_profile_id AS "imageProviderProfileId",
+                c.character_tracking_provider_profile_id AS "characterTrackingProviderProfileId",
                 wv.version_number AS "worldVersionNumber", latest.version_number AS "latestWorldVersionNumber",
                 (latest.version_number > wv.version_number) AS "worldUpdateAvailable",
                 COALESCE(costs.information, '[]'::jsonb) AS "costInformation"
@@ -1439,7 +1440,8 @@ function createPostgresCampaignRepository(
       }
       for (const [profileId, role] of [
         [request.textProviderProfileId, "text"],
-        [request.imageProviderProfileId, "image"]
+        [request.imageProviderProfileId, "image"],
+        [request.characterTrackingProviderProfileId, "text"]
       ] as const) {
         if (!profileId) continue;
         const provider = await client.query(
@@ -1459,7 +1461,8 @@ function createPostgresCampaignRepository(
              character_tracking = COALESCE($12, character_tracking),
              character_matching = COALESCE($13, character_matching),
              auto_flesh_out_new_characters = COALESCE($14, auto_flesh_out_new_characters),
-             auto_photo_new_characters = COALESCE($15, auto_photo_new_characters), updated_at = now()
+             auto_photo_new_characters = COALESCE($15, auto_photo_new_characters),
+             character_tracking_provider_profile_id = CASE WHEN $16 THEN $17 ELSE character_tracking_provider_profile_id END, updated_at = now()
           WHERE id = $1 AND owner_user_id = $2
           RETURNING id, title, status, active_turn_number AS "activeTurnNumber",
             text_provider_profile_id AS "textProviderProfileId",
@@ -1473,7 +1476,8 @@ function createPostgresCampaignRepository(
           request.imageProviderProfileId !== undefined, request.imageProviderProfileId ?? null,
           request.storyLengthProfile ?? null, request.storyContextBudgetTokens ?? null,
           request.turnControlStyle ?? null, request.characterTracking ?? null, request.characterMatching ?? null,
-          request.autoFleshOutNewCharacters ?? null, request.autoPhotoNewCharacters ?? null]
+          request.autoFleshOutNewCharacters ?? null, request.autoPhotoNewCharacters ?? null,
+          request.characterTrackingProviderProfileId !== undefined, request.characterTrackingProviderProfileId ?? null]
       );
       const row = updated.rows[0];
       if (!row) return failure("campaign_not_found", { campaignId: scope.campaignId });

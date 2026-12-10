@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createDatabasePool, initialOwnerId, withTransaction, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { loadCampaignArchiveExportSnapshot } from "../../packages/database/src/campaign-archive-export-repository.js";
@@ -11,6 +11,8 @@ import { createPostgresWorldRepositoryAdapters } from "../../packages/database/s
 import { createPostgresCampaignAuthorityAdapters } from "../../packages/database/src/campaign-state-repository.js";
 import { createPostgresSystemArchiveExportRepository } from "../../packages/database/src/system-archive-export-repository.js";
 import { createPostgresSystemArchiveImportRepository } from "../../packages/database/src/system-archive-import-repository.js";
+import { createPostgresProviderRepositories } from "../../packages/database/src/provider-repository.js";
+import { campaignUpdateSchema } from "../../packages/contracts/src/world-library.js";
 import { SYSTEM_ARCHIVE_DOMAINS, type SystemRecordEnvelope } from "../../packages/contracts/src/system-archives.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { campaignTransferPreviewRequestSchema, campaignTransferCommitRequestSchema } from "../../packages/contracts/src/campaign-transfer.js";
@@ -55,6 +57,52 @@ integration("campaign character settings", () => {
     return { scope, payload, restore };
   }
 
+  const trackingProvider = async (campaignId: string) => (await pool.query<{ id: string | null }>(
+    "SELECT character_tracking_provider_profile_id AS id FROM campaigns WHERE id=$1", [campaignId])).rows[0]!.id;
+  const profileIds: string[] = [];
+  const profile = async (role = "text", enabled = true) => {
+    const id = (await pool.query<{ id: string }>(
+      `INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url,default_model,enabled) VALUES ($1,$2,'openai_compatible',$3,'http://fixture.invalid','fixture-model',$4) RETURNING id`,
+      [ownerUserId, `Tracking ${randomUUID()}`, role, enabled])).rows[0]!.id;
+    profileIds.push(id); return id;
+  };
+  // Other tests in this file resolve the owner's text providers; leave none of these behind.
+  afterEach(async () => {
+    const ids = profileIds.splice(0); if (!ids.length) return;
+    await pool.query("UPDATE campaigns SET character_tracking_provider_profile_id=NULL WHERE character_tracking_provider_profile_id=ANY($1::uuid[])", [ids]);
+    await pool.query("DELETE FROM provider_profiles WHERE id=ANY($1::uuid[])", [ids]);
+  });
+  describe("tracking provider", () => {
+    it("stores and clears the tracking provider, and the campaign list reads it", async () => {
+      const { scope } = await fixture(), id = await profile();
+      expect(await trackingProvider(scope.campaignId)).toBeNull();
+      expect((await listCampaigns(pool)).find(candidate => candidate.id === scope.campaignId)).toMatchObject({ characterTrackingProviderProfileId: null });
+      await updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: id });
+      expect(await trackingProvider(scope.campaignId)).toBe(id);
+      expect((await listCampaigns(pool)).find(candidate => candidate.id === scope.campaignId)).toMatchObject({ characterTrackingProviderProfileId: id });
+      await updateCampaign(pool, scope.campaignId, { title: "Unrelated change" });
+      expect(await trackingProvider(scope.campaignId)).toBe(id);
+      await updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: null });
+      expect(await trackingProvider(scope.campaignId)).toBeNull();
+    });
+    it("refuses a profile that is not an enabled text profile of this owner", async () => {
+      const { scope } = await fixture();
+      for (const id of [await profile("image"), await profile("text", false), randomUUID()]) {
+        await expect(updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: id })).rejects.toThrow();
+        expect(await trackingProvider(scope.campaignId)).toBeNull();
+      }
+    });
+    it("counts as a change on its own", () => {
+      expect(campaignUpdateSchema.safeParse({ characterTrackingProviderProfileId: null }).success).toBe(true);
+      expect(campaignUpdateSchema.safeParse({ characterTrackingProviderProfileId: "not-a-uuid" }).success).toBe(false);
+    });
+    it("returns to the story provider when the profile is deleted", async () => {
+      const { scope } = await fixture(), id = await profile();
+      await updateCampaign(pool, scope.campaignId, { characterTrackingProviderProfileId: id });
+      await withTransaction(pool, client => createPostgresProviderRepositories(client).profiles.deleteProfile({ ownerUserId, providerProfileId: id }));
+      expect(await trackingProvider(scope.campaignId)).toBeNull();
+    });
+  });
   it("imported campaigns leave the settings at their defaults and new campaigns track and use characters", async () => {
     const { scope } = await fixture();
     expect(await columns(scope.campaignId)).toEqual(DEFAULT_COLUMNS);

@@ -320,6 +320,8 @@ export const campaignUpdateSchema = z.object({
   status: z.enum(["active", "archived"]).optional(),
   textProviderProfileId: z.uuid().nullable().optional(),
   imageProviderProfileId: z.uuid().nullable().optional(),
+  /** The provider profile that tracks this campaign's characters. Null: the story text provider does. */
+  characterTrackingProviderProfileId: z.uuid().nullable().optional(),
   storyLengthProfile: storyLengthProfileSchema.optional(),
   storyContextBudgetTokens: storyContextBudgetTokensSchema.optional(),
   turnControlStyle: campaignTurnControlStyleSchema.optional(),
@@ -335,6 +337,7 @@ export const campaignUpdateSchema = z.object({
   value.status !== undefined ||
   value.textProviderProfileId !== undefined ||
   value.imageProviderProfileId !== undefined ||
+  value.characterTrackingProviderProfileId !== undefined ||
   value.storyLengthProfile !== undefined ||
   value.storyContextBudgetTokens !== undefined ||
   value.turnControlStyle !== undefined ||

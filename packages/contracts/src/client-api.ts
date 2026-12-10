@@ -66,6 +66,8 @@ export const campaignSummarySchema = campaignCharacterSettingsSchema.extend({
   worldVersionId: z.uuid(),
   textProviderProfileId: z.uuid().nullable(),
   imageProviderProfileId: z.uuid().nullable(),
+  /** Null: the story text provider tracks characters. Absent from an older server reads the same. */
+  characterTrackingProviderProfileId: z.uuid().nullable().default(null),
   worldVersionNumber: z.number().int().positive(),
   latestWorldVersionNumber: z.number().int().positive(),
   worldUpdateAvailable: z.boolean(),

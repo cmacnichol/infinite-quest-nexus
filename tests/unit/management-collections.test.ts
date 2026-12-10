@@ -32,6 +32,7 @@ const campaign = (
   worldVersionId: "00000000-0000-4000-8000-000000000102",
   textProviderProfileId: null,
   imageProviderProfileId: null,
+  characterTrackingProviderProfileId: null,
   worldVersionNumber: 1,
   latestWorldVersionNumber: 1,
   worldUpdateAvailable: false,
