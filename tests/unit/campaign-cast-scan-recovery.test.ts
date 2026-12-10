@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { castScanErrorMessage, castScanRecovery, castTrackingOffMessage } from "../../apps/web/src/campaign-cast-scan-panel.js";
+import { castScanDeadlineText, castScanErrorMessage, castScanRecovery, castTrackingOffMessage } from "../../apps/web/src/campaign-cast-scan-panel.js";
 
 for (const recovery of [castScanRecovery]) describe("cast scan recovery", () => {
   const status = { enabled: true, activeTurnNumber: 12, coverageStartTurn: 5, trackedThroughTurn: 8, state: "failed" as const,
@@ -35,5 +35,14 @@ for (const trackingOff of [castTrackingOffMessage]) describe("per-turn retry cop
     expect(trackingOff(Object.assign(new Error("Conflict"), { statusCode: 409, domainCode: "campaign_tracking_off" }))).toBe("Character tracking is Off for this campaign.");
     expect(trackingOff(Object.assign(new Error("Changed"), { statusCode: 409, domainCode: "cast_revision_conflict" }))).toBeNull();
     expect(trackingOff(new Error("Boom"))).toBeNull();
+  });
+});
+
+describe("scan request deadline", () => {
+  it("is shown in minutes, and left out when an older server does not report it", () => {
+    expect(castScanDeadlineText(300_000)).toBe("Each request may run for up to 5 minutes.");
+    expect(castScanDeadlineText(60_000)).toBe("Each request may run for up to 1 minute.");
+    expect(castScanDeadlineText(1_230_000)).toBe("Each request may run for up to 20.5 minutes.");
+    expect(castScanDeadlineText(undefined)).toBeNull();
   });
 });

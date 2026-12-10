@@ -23,6 +23,12 @@ export function castScanRecovery(discovery: CastDiscoveryStatus | null, boundary
 }
 
 /** Copy for a request refused because the campaign's Character tracking is Off; null for any other failure. */
+/** How long the scan's provider may take for one request; null when an older server did not say. */
+export function castScanDeadlineText(requestTimeoutMs: number | undefined): string | null {
+  if (!requestTimeoutMs) return null;
+  const minutes = Math.round(requestTimeoutMs / 6000) / 10;
+  return `Each request may run for up to ${minutes} minute${minutes === 1 ? "" : "s"}.`;
+}
 export function castTrackingOffMessage(error: unknown): string | null {
   return (error as { domainCode?: string | null } | null)?.domainCode === "campaign_tracking_off" ? "Character tracking is Off for this campaign." : null;
 }
@@ -143,6 +149,8 @@ export function renderLegacyCastScan(container: HTMLElement, options: {
         preview.replaceChildren(node("h3", "Ready to scan"), node("p", `${result.turnCount} turn${result.turnCount === 1 ? "" : "s"}; ${result.estimatedChunkRequests} estimated request${result.estimatedChunkRequests === 1 ? "" : "s"}; ${result.completedTurns} turns already scanned.`),
           node("p", result.selection.kind === "model" ? `Text model: ${result.selection.modelId}.` : `Text preset: ${result.selection.slug}.`),
           node("p", "Provider usage may incur costs. This estimate excludes retries and is not a price quote."));
+        const deadline = castScanDeadlineText(result.requestTimeoutMs);
+        if (deadline) preview.append(node("p", deadline));
         if (result.manualScanTurns.length) preview.append(node("p", `Turns ${result.manualScanTurns.join(", ")} exceed the automatic scan limit. Review these characters manually.`));
         preview.append(button("Start scan", () => {
           if (!request || options.generationActive()) return;

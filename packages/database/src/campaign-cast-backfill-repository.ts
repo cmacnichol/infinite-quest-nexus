@@ -306,5 +306,5 @@ async function prepareScan(client: DatabaseClient, scope: CastScope, request: Ca
   // Deliberately project only public provider selection, never the frozen admission/configuration.
   return { sources, preview: castBackfillPreviewSchema.parse({ fromTurn: request.fromTurn, throughTurn: request.throughTurn, boundary, turnCount,
     estimatedChunkRequests, completedChunkReceipts, completedTurns, manualScanTurns,
-    providerProfileId: execution.providerProfileId, selection: execution.plan.selection }) };
+    providerProfileId: execution.providerProfileId, selection: execution.plan.selection, requestTimeoutMs: execution.plan.requestTimeoutMs }) };
 }

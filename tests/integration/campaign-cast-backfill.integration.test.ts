@@ -240,7 +240,7 @@ describe("accepted-history scan preview", () => {
     const result = await createCastBackfillRepository(pool).preview(f.scope, f.request, f.execution);
     expect(result).toEqual({ fromTurn: 1, throughTurn: 3, boundary: f.request.expectedBoundary, turnCount: 3,
       estimatedChunkRequests: 3, completedChunkReceipts: 0, completedTurns: 0, manualScanTurns: [],
-      providerProfileId: f.execution.providerProfileId, selection: { kind: "model", modelId: "scan-fixture" } });
+      providerProfileId: f.execution.providerProfileId, selection: { kind: "model", modelId: "scan-fixture" }, requestTimeoutMs: f.execution.plan.requestTimeoutMs });
     expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_state WHERE campaign_id=$1", [f.scope.campaignId])).rows[0].n).toBe(0);
     expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [f.scope.campaignId])).rows[0].n).toBe(0);
   });
@@ -585,6 +585,47 @@ describe("accepted-history scan preview", () => {
     expect(await scans.scheduleNext()).toBe(true);
     expect((await createCastDiscoveryJobRepository(pool, () => true, () => true).claim("other-campaign"))?.scope).toEqual(ready.scope);
     expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [busy.scope.campaignId])).rows[0].n).toBe(0);
+  });
+  it("previews and starts a scan with the provider profile the request names", async () => {
+    const f = await fixture();
+    const profile = async (role = "text", enabled = true) => (await pool.query<{ id: string }>(`INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url,default_model,enabled)
+      VALUES ($1,$2,'openai_compatible',$3,'http://fixture.invalid','fixture-model',$4) RETURNING id`, [ownerUserId, `Scan ${randomUUID()}`, role, enabled])).rows[0]!.id;
+    const named = await profile(), other = await profile(), image = await profile("image"), disabled = await profile("text", false);
+    const resolved: unknown[] = [];
+    let storyResolutions = 0;
+    const providers = { resolution: { async resolveDirect() { storyResolutions++; return { status: "resolved", providerProfileId: f.execution.providerProfileId }; } },
+      execution: { async text() { return { id: f.execution.providerProfileId }; } },
+      async resolveCastTrackingExecution(input: { providerProfileId?: string }) { resolved.push(input.providerProfileId ?? null); return input.providerProfileId ? { id: input.providerProfileId } : null; },
+      async prepareCastDiscoveryExecution({ execution }: { execution: { id: string } }) { return { ...f.execution, providerProfileId: execution.id }; } };
+    const app = Fastify();
+    await app.register(registerCampaignCastRoutes, { application: createApiCampaignCastApplication(pool,
+      { castEditingEnabled: true, castDiscoveryEnabled: true, castBackfillEnabled: true }, providers as never),
+      enabled: true, resolveOwner: async () => ({ ownerUserId }) });
+    try {
+      const base = `/api/v1/campaigns/${f.scope.campaignId}/cast/scans`;
+      // Missing, another role and disabled all give one answer, before any provider work.
+      for (const providerProfileId of [randomUUID(), image, disabled]) {
+        const refused = await app.inject({ method: "POST", url: `${base}/preview`, payload: { ...f.request, providerProfileId } });
+        expect(refused.statusCode).toBe(422); expect(refused.json()).toMatchObject({ code: "cast_invalid_request" });
+      }
+      expect(resolved).toEqual([]);
+      const preview = await app.inject({ method: "POST", url: `${base}/preview`, payload: { ...f.request, providerProfileId: named } });
+      expect(preview.statusCode).toBe(200);
+      expect(preview.json()).toMatchObject({ providerProfileId: named, requestTimeoutMs: f.execution.plan.requestTimeoutMs });
+      expect(resolved).toEqual([named]); expect(storyResolutions).toBe(0);
+      // Without a named profile the campaign's tracking provider is asked for, then the story provider.
+      expect((await app.inject({ method: "POST", url: `${base}/preview`, payload: f.request })).json()).toMatchObject({ providerProfileId: f.execution.providerProfileId });
+      expect(resolved).toEqual([named, null]); expect(storyResolutions).toBe(1);
+      const started = await app.inject({ method: "POST", url: base, payload: { ...f.request, providerProfileId: named } });
+      expect(started.statusCode).toBe(201);
+      expect((await pool.query("SELECT execution_snapshot->>'providerProfileId' AS id FROM campaign_cast_scans WHERE id=$1", [started.json().id])).rows[0].id).toBe(named);
+      expect((await app.inject({ method: "POST", url: base, payload: { ...f.request, providerProfileId: named } })).json()).toEqual(started.json());
+      const conflict = await app.inject({ method: "POST", url: base, payload: { ...f.request, providerProfileId: other } });
+      expect(conflict.json()).toMatchObject({ code: "cast_idempotency_conflict" });
+    } finally {
+      await app.close();
+      await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=ANY($1::uuid[])", [[named, other, image, disabled]]);
+    }
   });
   it("exposes owner-bound preview, idempotent Start and controls with provider preparation outside the transaction", async () => {
     const f = await fixture(), single = createDatabasePool(process.env.TEST_DATABASE_URL!, 1);

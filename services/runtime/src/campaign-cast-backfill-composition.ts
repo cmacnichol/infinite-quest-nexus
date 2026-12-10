@@ -42,14 +42,14 @@ export function createApiCastBackfillApplication(pool: DatabasePool,
     get enabled() { return enabled(); },
     async preview(scope, rawRequest) {
       const request = castBackfillRequestSchema.parse(rawRequest);
-      return repository.preview(scope, request, await prepare(scope));
+      return repository.preview(scope, request, await prepare(scope, request.providerProfileId));
     },
     async start(scope, rawRequest) {
       const request = castBackfillRequestSchema.parse(rawRequest);
       if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
       const replay = await repository.replayStart(scope, request);
       if (replay) return replay;
-      return repository.start(scope, request, await prepare(scope));
+      return repository.start(scope, request, await prepare(scope, request.providerProfileId));
     },
     latest: repository.latest, get: repository.get, control: repository.control, retry: repository.retry
   };
