@@ -7,6 +7,9 @@ const turn = z.number().int().positive();
 const count = z.number().int().nonnegative();
 export const castBackfillRetrySchema = z.object({ ...castWriteBase, turnNumber: turn }).strict();
 export type CastBackfillRetry = z.infer<typeof castBackfillRetrySchema>;
+/** Retries every failed turn of a scan. */
+export const castBackfillRetryAllSchema = z.object({ ...castWriteBase }).strict();
+export type CastBackfillRetryAll = z.infer<typeof castBackfillRetryAllSchema>;
 export const castBackfillPreviewSchema = z.object({
   fromTurn: turn, throughTurn: turn, boundary: castBoundarySchema, turnCount: turn,
   estimatedChunkRequests: count, completedChunkReceipts: count, completedTurns: count,

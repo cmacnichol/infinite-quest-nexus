@@ -24,14 +24,14 @@ describe("accepted-history scan preview", () => {
   }, 60000);
   afterEach(async () => { await pool.query("DELETE FROM campaigns WHERE id=ANY($1::uuid[])", [campaignIds.splice(0)]); });
   afterAll(async () => { await pool?.end(); });
-  async function fixture(timeoutMs = 30000) {
+  async function fixture(timeoutMs = 30000, turns = 3) {
     const worldId = randomUUID(), versionId = randomUUID(), campaignId = randomUUID(), providerProfileId = randomUUID();
     campaignIds.push(campaignId);
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Scan fixture')", [worldId, ownerUserId]);
     await pool.query("INSERT INTO world_versions(id,world_id,owner_user_id,version_number,content) VALUES($1,$2,$3,1,'{}')", [versionId, worldId, ownerUserId]);
-    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Scan fixture',3)", [campaignId, ownerUserId, versionId]);
+    await pool.query("INSERT INTO campaigns(id,owner_user_id,world_version_id,title,active_turn_number) VALUES($1,$2,$3,'Scan fixture',$4)", [campaignId, ownerUserId, versionId, turns]);
     const turnIds: string[] = [];
-    for (let n = 1; n <= 3; n++) {
+    for (let n = 1; n <= turns; n++) {
       const id = randomUUID(); turnIds.push(id);
       await pool.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,$4,'Mara has blue eyes.')", [id, ownerUserId, campaignId, n]);
     }
@@ -40,9 +40,72 @@ describe("accepted-history scan preview", () => {
       presetSystemPrompt: "", parameters: {}, endpointReference: "fixture-endpoint", credentialReference: providerProfileId,
       profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs: timeoutMs, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
     return { scope: { ownerUserId, campaignId }, turnIds,
-      request: { fromTurn: 1, throughTurn: 3, expectedBoundary: { turnNumber: 3, timelineRevision: 0 }, idempotencyKey: "scan" },
+      request: { fromTurn: 1, throughTurn: turns, expectedBoundary: { turnNumber: turns, timelineRevision: 0 }, idempotencyKey: "scan" },
       execution: { providerProfileId, plan: deriveTextExecutionPlan({ ...basis, routeBasisHash: textExecutionRouteBasisHash(basis) }, CAST_DISCOVERY_SYSTEM_PROMPT) } };
   }
+  /**
+   * Runs the scheduler and one worker until the scan stops. `outcome` says what the provider does with a turn:
+   * a diagnostic fails the claim, anything else publishes an empty result. Returns the turns in the order they were claimed.
+   */
+  async function drive(scope: { ownerUserId: string; campaignId: string }, scanId: string, outcome: (turn: number) => "ok" | "provider_failed" | "provider_timeout" | "invalid_output" = () => "ok", limit = 200) {
+    const scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true), claimed: number[] = [];
+    for (let step = 0; step < limit; step++) {
+      await scans.scheduleNext();
+      await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp() WHERE campaign_id=$1 AND status='retry_wait'", [scope.campaignId]);
+      const claim = await jobs.claim("drive");
+      if (!claim) { if (!["queued", "running"].includes((await scans.get(scope, scanId)).status)) return claimed; continue; }
+      if (claimed.at(-1) !== claim.source.turnNumber) claimed.push(claim.source.turnNumber);
+      const result = outcome(claim.source.turnNumber);
+      if (result === "ok") { await jobs.checkpoint(claim, { version: 1, characters: [] }); await jobs.publish(claim); } else await jobs.fail(claim, result);
+    }
+    throw new Error("The scan did not stop.");
+  }
+  const fence = async (scope: { ownerUserId: string; campaignId: string }, idempotencyKey: string) => {
+    const cast = await createPostgresCampaignCastRepository(pool).current(scope);
+    return { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey };
+  };
+  it("continues past a failed turn, ends failed, and finishes when the failed turns are retried together", async () => {
+    const f = await fixture(30000, 6), scans = createCastBackfillRepository(pool, () => true);
+    const scan = await scans.start(f.scope, f.request, f.execution);
+    let down = true;
+    expect(await drive(f.scope, scan.id, turn => turn === 2 && down ? "provider_failed" : "ok")).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", completeTurns: 5, failedTurns: 1, firstFailedTurn: 2,
+      failedTurnList: [{ turnNumber: 2, diagnosticCode: "provider_failed" }] });
+    down = false;
+    const request = await fence(f.scope, "retry-all");
+    expect(await scans.retryFailed(f.scope, scan.id, request)).toMatchObject({ status: "queued", failedTurns: 0, failedTurnList: [] });
+    const generation = async () => (await pool.query("SELECT retry_generation FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND turn_number=2", [f.scope.campaignId])).rows[0].retry_generation;
+    expect(await generation()).toBe(1);
+    // The same key grants nothing more.
+    await scans.retryFailed(f.scope, scan.id, request);
+    expect(await generation()).toBe(1);
+    expect(await drive(f.scope, scan.id)).toEqual([2]);
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 6, failedTurns: 0 });
+  });
+  it("retries the failed turns that can be sent and leaves one that is too large for a scan", async () => {
+    const f = await fixture(30000, 5), scans = createCastBackfillRepository(pool, () => true);
+    const scan = await scans.start(f.scope, f.request, f.execution);
+    // Turn 4 stands for a turn the scan could never send: it has no job.
+    await pool.query("UPDATE campaign_cast_scan_sources SET status='failed',diagnostic_code='source_requires_manual_scan' WHERE scan_id=$1 AND turn_number=4", [scan.id]);
+    await drive(f.scope, scan.id, turn => turn === 2 || turn === 3 ? "provider_timeout" : "ok");
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", completeTurns: 2, failedTurns: 3 });
+    expect(await scans.retryFailed(f.scope, scan.id, await fence(f.scope, "two-of-three"))).toMatchObject({ status: "queued", failedTurns: 1,
+      failedTurnList: [{ turnNumber: 4, diagnosticCode: "source_requires_manual_scan" }] });
+    expect(await drive(f.scope, scan.id)).toEqual([2, 3]);
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", completeTurns: 4, failedTurns: 1 });
+    // Nothing left to send: the scan stays failed and nothing is queued.
+    expect(await scans.retryFailed(f.scope, scan.id, await fence(f.scope, "nothing-left"))).toMatchObject({ status: "failed", failedTurns: 1 });
+  });
+  it("keeps a paused scan paused when its failed turns are retried, and refuses a cancelled scan", async () => {
+    const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+    const scan = await scans.start(f.scope, f.request, f.execution);
+    await drive(f.scope, scan.id, turn => turn === 1 ? "provider_failed" : "ok");
+    await scans.control(f.scope, scan.id, "pause");
+    expect(await scans.retryFailed(f.scope, scan.id, await fence(f.scope, "while-paused"))).toMatchObject({ status: "paused", pauseReason: "user", failedTurns: 0 });
+    await scans.control(f.scope, scan.id, "cancel");
+    await expect(scans.retryFailed(f.scope, scan.id, await fence(f.scope, "after-cancel"))).rejects.toMatchObject({ code: "cast_revision_conflict" });
+    await expect(createCastBackfillRepository(pool, () => false).retryFailed(f.scope, scan.id, await fence(f.scope, "gate-off"))).rejects.toMatchObject({ code: "cast_discovery_disabled" });
+  });
   it("reports the job's actual recovery owner even when a scan overlaps its turn", async () => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
     const jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
@@ -61,21 +124,22 @@ describe("accepted-history scan preview", () => {
     await pool.query("UPDATE campaign_cast_scans SET status='cancelled' WHERE id=$1", [scan.id]);
     expect((await repo.workspaceRead!(f.scope)).status.recovery).toMatchObject({ kind: "scan", scanStatus: "cancelled" });
   });
-  it("queues a turn that failed before the scan once more, and stops when the scan's own attempt fails", async () => {
+  it("queues a turn that failed before the scan once more, and moves on when the scan's own attempt fails", async () => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
     const jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
     await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[0]!, execution: f.execution, enabled: true }));
     await pool.query("UPDATE campaign_cast_discovery_jobs SET status='failed',attempt=2,diagnostic_code='provider_failed',dismissed_at=clock_timestamp() WHERE campaign_id=$1", [f.scope.campaignId]);
     const scan = await scans.start(f.scope, f.request, f.execution);
-    const job = async () => (await pool.query("SELECT status,attempt,retry_generation,diagnostic_code,dismissed_at,scan_id FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [f.scope.campaignId])).rows;
+    const job = async () => (await pool.query("SELECT status,attempt,retry_generation,diagnostic_code,dismissed_at,scan_id FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 ORDER BY turn_number", [f.scope.campaignId])).rows;
     await scans.scheduleNext();
     expect(await job()).toEqual([{ status: "queued", attempt: 0, retry_generation: 1, diagnostic_code: null, dismissed_at: null, scan_id: scan.id }]);
     await jobs.fail((await jobs.claim("stale-retry"))!, "provider_timeout");
     await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp() WHERE campaign_id=$1", [f.scope.campaignId]);
     await jobs.fail((await jobs.claim("stale-retry"))!, "provider_timeout");
     await scans.scheduleNext();
-    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", firstFailedTurn: 1 });
-    expect(await job()).toMatchObject([{ status: "failed", retry_generation: 1 }]);
+    // The failed turn is listed with its reason, and the next turn is queued.
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "running", firstFailedTurn: 1, failedTurnList: [{ turnNumber: 1, diagnosticCode: "provider_timeout" }] });
+    expect(await job()).toMatchObject([{ status: "failed", retry_generation: 1 }, { status: "queued", scan_id: scan.id }]);
   });
   it.each(["failed", "paused"] as const)("reconciles a %s scan when a separately retried forward job completes", async status => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
@@ -84,9 +148,9 @@ describe("accepted-history scan preview", () => {
       { scope: f.scope, turnId: f.turnIds[0]!, admissionUnavailable: true, enabled: true }));
     if (!jobId) throw new Error("Expected a forward discovery job.");
     const scan = await scans.start(f.scope, f.request, f.execution);
-    // A scan stopped before new scans re-queued old failures: the turn is already marked failed on the scan.
+    // A scan that an earlier build stopped at its first failed turn: the turn is marked failed and later turns are still pending.
     await pool.query("UPDATE campaign_cast_scan_sources SET status='failed' WHERE scan_id=$1 AND turn_number=1", [scan.id]);
-    await scans.scheduleNext();
+    await pool.query("UPDATE campaign_cast_scans SET status='failed' WHERE id=$1", [scan.id]);
     expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", firstFailedTurn: 1 });
     if (status === "paused") await scans.control(f.scope, scan.id, "pause");
     const cast = await createPostgresCampaignCastRepository(pool).current(f.scope);
@@ -126,12 +190,12 @@ describe("accepted-history scan preview", () => {
       await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp() WHERE campaign_id=$1", [f.scope.campaignId]);
       await jobs.fail((await jobs.claim("off-retry"))!, "provider_timeout");
       await scans.scheduleNext();
-      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", firstFailedTurn: 1 });
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "running", firstFailedTurn: 1 });
       await off(f.scope.campaignId);
       const cast = await createPostgresCampaignCastRepository(pool).current(f.scope);
       await expect(scans.retry(f.scope, scan.id, { turnNumber: 1, expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: "off-retry" }))
         .rejects.toMatchObject({ code: "campaign_tracking_off" });
-      expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [f.scope.campaignId])).rows).toEqual([{ status: "failed" }]);
+      expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND turn_number=1", [f.scope.campaignId])).rows).toEqual([{ status: "failed" }]);
     });
     it("pauses a running scan instead of enqueuing after the switch, while already-queued work may finish", async () => {
       const f = await fixture(), scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
@@ -750,7 +814,7 @@ describe("accepted-history scan preview", () => {
     await pool.query("UPDATE campaign_cast_discovery_jobs SET available_at=clock_timestamp() WHERE id=$1", [first.id]);
     await jobs.fail((await jobs.claim("exhausted-chunk"))!, "provider_timeout");
     await scans.scheduleNext();
-    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", failedTurns: 1, firstFailedTurn: 1 });
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "running", failedTurns: 1, firstFailedTurn: 1 });
     const cast = await createPostgresCampaignCastRepository(pool).current(f.scope);
     const single = createDatabasePool(process.env.TEST_DATABASE_URL!, 1), app = Fastify();
     await app.register(registerCampaignCastRoutes, { application: createApiCampaignCastApplication(single,
@@ -764,6 +828,12 @@ describe("accepted-history scan preview", () => {
       expect(result.statusCode).toBe(200);
       expect(result.json()).toMatchObject({ status: "queued", failedTurns: 0 });
       expect((await app.inject({ method: "POST", url, payload })).json()).toEqual(result.json());
+      // Retrying every failed turn is its own route. It takes no turn number, and here it has nothing left to queue.
+      const all = { expectedCastRevision: cast.revision, expectedBoundary: cast.boundary, idempotencyKey: "scan-retry-all" };
+      expect((await app.inject({ method: "POST", url: url + "-failed", payload })).statusCode).toBe(422);
+      const together = await app.inject({ method: "POST", url: url + "-failed", payload: all });
+      expect(together.statusCode).toBe(200);
+      expect(together.json()).toMatchObject({ status: "queued", failedTurns: 0 });
       const resumed = (await jobs.claim("retried-chunk"))!;
       expect(resumed).toMatchObject({ id: first.id, chunkOrdinal: 1, retryGeneration: 1, attempt: 1 });
       expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_discovery_receipts WHERE job_id=$1", [first.id])).rows[0].n).toBe(1);

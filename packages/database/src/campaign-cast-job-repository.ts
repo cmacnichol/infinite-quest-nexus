@@ -275,7 +275,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           LEFT JOIN LATERAL (
             SELECT s.id, head.source FROM campaign_cast_scans s
             LEFT JOIN LATERAL (SELECT p.source FROM campaign_cast_scan_sources p
-              WHERE p.scan_id=s.id AND p.status<>'complete' ORDER BY p.turn_number LIMIT 1) head ON true
+              WHERE p.scan_id=s.id AND p.status='pending' ORDER BY p.turn_number LIMIT 1) head ON true
             WHERE $1::boolean AND s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
               AND s.status IN ('queued','running')
           ) scan ON true
