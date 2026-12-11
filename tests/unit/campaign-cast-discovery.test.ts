@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { castDiscoveryOutputSchema, castDiscoverySourceSchema, castCandidateListSchema } from "../../packages/contracts/src/campaign-cast-discovery.js";
+import { castDiscoveryOutputSchema, castDiscoverySourceSchema, castCandidateListSchema, isCastDiscoveryTimeout } from "../../packages/contracts/src/campaign-cast-discovery.js";
 import { buildCastDiscoverySource, buildCastDiscoveryInput, chunkCastDiscoverySource, validateCastDiscovery, validateResolvedCastDiscovery, resolveCastDiscoveryEvidence, canAcceptReviewedCastObservation, splitCastDiscoveryChunk } from "../../packages/domain/src/campaign-cast-discovery.js";
 import { castSourceParagraphId } from "../../packages/domain/src/campaign-cast-attachments.js";
 import { estimateTokens } from "../../packages/domain/src/text.js";
@@ -816,4 +816,11 @@ describe("splitCastDiscoveryChunk", () => {
     expect(split(chunk(["p1", "Mara waits. Iven leaves."]))).toBeNull();
     expect(split(chunk(["p1", "Mara waits."], ["p2", "Iven leaves."]))).toBeNull();
   });
+});
+
+describe("frozen tracking deadline", () => {
+  it.each([30000, 120000, 300000, 300001, 1200000, 3600000])("accepts a %i ms deadline", value =>
+    expect(isCastDiscoveryTimeout(value)).toBe(true));
+  it.each([0, 29999, 60000, 299999, 3600001, 300000.5, "300000", null])("refuses %s", value =>
+    expect(isCastDiscoveryTimeout(value)).toBe(false));
 });

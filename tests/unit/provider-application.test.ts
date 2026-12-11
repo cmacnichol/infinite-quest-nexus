@@ -316,6 +316,8 @@ describe("provider application contracts", () => {
 
     expect(configuration).toEqual({ streaming: true, maximumAttempts: 3, retryLimit: 4 });
     expect(Object.isFrozen(configuration)).toBe(true);
+    for (const value of [1, 4, 1000]) expect(toSafeProviderConfiguration({ trackingConcurrency: value })).toEqual({ trackingConcurrency: value });
+    for (const value of [0, 1001, 1.5, "2", null]) expect(toSafeProviderConfiguration({ trackingConcurrency: value })).toEqual({});
     expect(toSafeProviderConfiguration({ retryLimit: -1 })).toEqual({});
     expect(toSafeProviderConfiguration({ retryLimit: 1.5 })).toEqual({});
   });

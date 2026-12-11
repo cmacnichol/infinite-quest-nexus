@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { CharacterMatchingSetting, CharacterTrackingSetting } from "../../packages/contracts/src/index.js";
 import { mountCharacterSettings } from "../../apps/web/src/character-editor/character-settings-view.js";
 
-type Current = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null; autoFleshOutNewCharacters?: boolean; autoPhotoNewCharacters?: boolean };
+type Current = { characterTracking: CharacterTrackingSetting | null; characterMatching: CharacterMatchingSetting | null; autoFleshOutNewCharacters?: boolean; autoPhotoNewCharacters?: boolean; characterTrackingProviderProfileId?: string | null };
+type Provider = { id: string; name: string; providerRole?: string; providerType: string; enabled?: boolean };
 const deferred = <T = void>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; };
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const statusOf = ({ characterTracking, characterMatching }: Current, extra: { tracking?: object; matching?: object; editing?: boolean } = {}) => ({
@@ -13,15 +14,19 @@ const statusOf = ({ characterTracking, characterMatching }: Current, extra: { tr
 });
 
 /** The section over a server that stores what `save` sends; `current` stands for the host's cached campaign. */
-async function mounted(options: { current?: Partial<Current>; rules?: string[]; status?: () => Promise<unknown>; save?: (patch: Partial<Current>) => Promise<void>; api?: object; live?: () => boolean; refresh?: boolean } = {}) {
+async function mounted(options: { current?: Partial<Current>; providers?: Provider[]; rules?: string[]; status?: () => Promise<unknown>; save?: (patch: Partial<Current>) => Promise<void>; api?: object; live?: () => boolean; refresh?: boolean } = {}) {
   const { document, window } = parseHTML("<html><body><section id='host'></section></body></html>");
   const focused: Element[] = []; window.HTMLElement.prototype.focus = function () { focused.push(this); };
   const host = document.querySelector<HTMLElement>("#host")!, current: Current = { characterTracking: null, characterMatching: null, ...options.current }, stored = { ...current }, rules = [...options.rules ?? []];
   const save = vi.fn(async (patch: Partial<Current>) => { await options.save?.(patch); Object.assign(stored, patch); Object.assign(current, patch); });
   const workspaceStatus = vi.fn(options.status ?? (async () => statusOf(stored)));
   const nonCharacterRules = { list: vi.fn(async () => ({ rules: [...rules] })), add: vi.fn(), remove: vi.fn(async (_campaign: string, phrase: string) => { rules.splice(rules.indexOf(phrase), 1); return { rules: [...rules] }; }), ...options.api };
-  const view = mountCharacterSettings(host, { campaignId: "campaign", current, api: { workspaceStatus, nonCharacterRules } as never, save, isCurrent: options.live ?? (() => true) });
+  const view = mountCharacterSettings(host, { campaignId: "campaign", current, api: { workspaceStatus, nonCharacterRules } as never, save, isCurrent: options.live ?? (() => true),
+    ...(options.providers ? { providers: () => options.providers! } : {}) });
   if (options.refresh !== false) { void view.refresh(); await settle(); }
+  const provider = () => host.querySelector<HTMLSelectElement>('select[data-setting="tracking-provider"]');
+  const pickProvider = (value: string) => { for (const option of provider()!.querySelectorAll("option")) option.selected = option.value === value; provider()!.dispatchEvent(new window.Event("change")); };
+  const providerShown = () => [...provider()!.querySelectorAll("option")].find(option => option.selected)?.textContent;
   const select = () => host.querySelector("select")!, radio = (value: string) => host.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
   const track = (value: string) => { [...select().querySelectorAll("option")].find(option => option.value === value)!.selected = true; select().dispatchEvent(new window.Event("change")); };
   const match = (value: string) => { for (const input of host.querySelectorAll<HTMLInputElement>("input[type=radio]")) input.checked = input.value === value; radio(value).dispatchEvent(new window.Event("change")); };
@@ -30,8 +35,77 @@ async function mounted(options: { current?: Partial<Current>; rules?: string[]; 
   const phrases = () => [...host.querySelectorAll("li > span")].map(item => item.textContent);
   const buttons = (text: string) => [...host.querySelectorAll("button")].filter(item => item.textContent === text);
   const result = (name: "tracking" | "matching" | "rules") => host.querySelector(`[data-result="${name}"][role="status"]`)!.textContent;
-  return { document, host, view, current, stored, rules, save, workspaceStatus, nonCharacterRules, focused, select, radio, track, match, tracking, matching, phrases, buttons, result };
+  return { provider, pickProvider, providerShown, document, host, view, current, stored, rules, save, workspaceStatus, nonCharacterRules, focused, select, radio, track, match, tracking, matching, phrases, buttons, result };
 }
+
+describe("Tracking provider", () => {
+  const providers: Provider[] = [
+    { id: "b", name: "Local model", providerRole: "text", providerType: "openai_compatible", enabled: true },
+    { id: "a", name: "Hosted", providerRole: "text", providerType: "openrouter", enabled: true },
+    { id: "e", name: "Off", providerRole: "text", providerType: "openrouter", enabled: false }];
+  const line = (host: HTMLElement) => host.querySelector('[data-result="tracking-provider"][role="status"]')!.textContent;
+
+  it("comes after the tracking level, lists the story provider first and shows the saved one", async () => {
+    const view = await mounted({ current: { characterTrackingProviderProfileId: "b" }, providers });
+    expect([...view.provider()!.querySelectorAll("option")].map(option => option.textContent)).toEqual(["Story provider", "Hosted", "Local model"]);
+    expect(view.providerShown()).toBe("Local model");
+    expect(view.provider()!.closest("label")!.textContent).toContain("Tracking provider");
+    expect(view.host.textContent).toContain("Tracks characters in new turns and in scans of earlier turns.");
+    const selects = [...view.host.querySelectorAll("select")], fieldset = view.host.querySelector("fieldset")!;
+    expect(selects.indexOf(view.provider()!)).toBe(1);
+    const order = [...view.host.children];
+    expect(order.findIndex(child => child.contains(view.provider()!))).toBe(order.indexOf(fieldset) - 1);
+    // The first select is still the tracking level.
+    expect(view.select()).not.toBe(view.provider());
+  });
+  it("saves the chosen provider at once", async () => {
+    const view = await mounted({ current: { characterTrackingProviderProfileId: null }, providers });
+    expect(view.providerShown()).toBe("Story provider");
+    view.pickProvider("b"); expect(line(view.host)).toBe("Saving…");
+    await settle(); await settle();
+    expect(view.save).toHaveBeenCalledWith({ characterTrackingProviderProfileId: "b" });
+    expect(view.providerShown()).toBe("Local model");
+    expect(line(view.host)).toBe("Tracking provider saved. It applies to turns from now on.");
+  });
+  it("clears it with Story provider", async () => {
+    const view = await mounted({ current: { characterTrackingProviderProfileId: "b" }, providers });
+    view.pickProvider(""); await settle(); await settle();
+    expect(view.save).toHaveBeenCalledWith({ characterTrackingProviderProfileId: null });
+    expect(view.providerShown()).toBe("Story provider");
+  });
+  it("is not drawn without a provider list, or for a campaign that does not carry the setting", async () => {
+    expect((await mounted({ current: { characterTrackingProviderProfileId: null } })).provider()).toBeNull();
+    const older = await mounted({ providers });
+    expect(older.provider()).toBeNull(); expect(older.host.textContent).not.toContain("Tracking provider");
+  });
+  it("stays enabled while editing is off", async () => {
+    const view = await mounted({ current: { characterTrackingProviderProfileId: null }, providers,
+      status: async () => statusOf({ characterTracking: null, characterMatching: null }, { editing: false, tracking: { limitedBy: "editing_disabled" } }) });
+    expect(view.select().disabled).toBe(true); expect(view.provider()!.disabled).toBe(false);
+  });
+  it("shows the saved provider again with the error when a save is refused", async () => {
+    const view = await mounted({ current: { characterTrackingProviderProfileId: "a" }, providers, save: async () => { throw new Error("That provider cannot be used."); } });
+    view.pickProvider("b"); await settle(); await settle();
+    expect(view.providerShown()).toBe("Hosted");
+    expect(line(view.host)).toBe("Tracking provider was not saved: That provider cannot be used.");
+  });
+  it("keeps a saved provider that cannot track now in the list, with a warning", async () => {
+    const view = await mounted({ current: { characterTrackingProviderProfileId: "e" }, providers });
+    expect(view.providerShown()).toBe("Off (unavailable)");
+    expect([...view.provider()!.querySelectorAll("option")].find(option => option.selected)!.disabled).toBe(true);
+    expect(view.host.textContent).toContain("This provider cannot track characters now.");
+    view.pickProvider("a"); await settle(); await settle();
+    expect(view.host.textContent).not.toContain("This provider cannot track characters now.");
+  });
+  it("refresh shows a provider that was changed elsewhere and a provider list that arrived later", async () => {
+    const list: Provider[] = [];
+    const view = await mounted({ current: { characterTrackingProviderProfileId: null }, providers: list });
+    expect([...view.provider()!.querySelectorAll("option")].map(option => option.textContent)).toEqual(["Story provider"]);
+    list.push(...providers); view.current.characterTrackingProviderProfileId = "a";
+    await view.view.refresh();
+    expect(view.providerShown()).toBe("Hosted");
+  });
+});
 
 describe("Character tracking and matching settings", () => {
   it("shows and saves Auto flesh out for new characters, with the calls made so far", async () => {

@@ -653,6 +653,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerTemperature.value = "0.8";
     elements.providerResponseFormatPolicy.value = "required";
     elements.providerRequestTimeoutMinutes.value = "5";
+    elements.providerTrackingConcurrency.value = "";
     applySogniConfiguration(SOGNI_DEFAULT_CONFIGURATION);
     elements.providerAdvancedSettings.open = false;
     elements.providerStreaming.checked = false;
@@ -757,6 +758,7 @@ export function mountProviderEditor(root, ports) {
           : "Story text providers generate narration.";
     elements.providerStreaming.disabled = sogni;
     if (sogni) elements.providerStreaming.checked = false;
+    elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");
     elements.providerRole.disabled = Boolean(editingProviderId) || sogni;
     for (const field of root.querySelectorAll(".text-model-setting")) {
       field.classList.toggle("hidden", illustration);
@@ -816,6 +818,11 @@ export function mountProviderEditor(root, ports) {
 
   function providerConfigurationFromForm(existingConfig = {}) {
     const configuration = { ...existingConfig, streaming: elements.providerStreaming.checked };
+    // Empty, or a profile that is not a text profile: character tracking shares the installation limit.
+    const trackingConcurrency = Number(elements.providerTrackingConcurrency.value);
+    if (elements.providerRole.value === "text" && elements.providerTrackingConcurrency.value.trim() !== ""
+      && Number.isSafeInteger(trackingConcurrency) && trackingConcurrency >= 1 && trackingConcurrency <= 1000) configuration.trackingConcurrency = trackingConcurrency;
+    else delete configuration.trackingConcurrency;
     if (nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter" && providerSelectionEditor) {
       const patch = serializeSelectionEditorPatch(providerSelectionEditor);
       const presetMode = providerSelectionEditor.mode === "preset";
@@ -889,6 +896,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerTemperature.value = String(provider.temperature);
     elements.providerResponseFormatPolicy.value = provider.configuration?.textResponseFormatPolicy || "required";
     elements.providerRequestTimeoutMinutes.value = String(Number(provider.requestTimeoutMs || 300000) / 60000);
+    elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";
     applySogniConfiguration(provider.configuration, provider.providerType);
     elements.providerStreaming.checked = Boolean(provider.configuration?.streaming || provider.configuration?.streamingSupport);
     elements.providerEnabled.checked = provider.enabled;

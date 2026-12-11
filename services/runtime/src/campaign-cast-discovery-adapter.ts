@@ -34,7 +34,8 @@ export async function prepareCastDiscoveryExecution(input: {
   if (input.execution.providerRole !== "text" || !["openrouter", "openai_compatible"].includes(input.execution.providerType)) {
     throw new Error("Cast discovery requires a schema-capable text provider.");
   }
-  const execution = { ...input.execution, requestTimeoutMs: CAST_DISCOVERY_TIMEOUT_MS };
+  // The profile's own deadline, so a slow provider can be given the time it needs. Never less than the older fixed five minutes.
+  const execution = { ...input.execution, requestTimeoutMs: Math.max(CAST_DISCOVERY_TIMEOUT_MS, input.execution.requestTimeoutMs) };
   const identityPolicy = input.identityPolicy ?? "strict";
   const promptIdentifier = castDiscoveryPolicyPrompt[identityPolicy];
   const promptFor = (factPolicy: CastFactPolicy) => castDiscoveryTrustedPrompt(promptIdentifier, factPolicy);
@@ -63,7 +64,14 @@ export async function prepareCastDiscoveryExecution(input: {
     configuration: structuredClone(execution.configuration), ...identity, castPresetsEnabled: input.castPresetsEnabled === true } };
 }
 
-export function createCastDiscoveryExtractor(input: { executor: PreparedAuthoringTextExecutor }): CastDiscoveryExtractorPort {
+export function createCastDiscoveryExtractor(input: {
+  executor: PreparedAuthoringTextExecutor;
+  /**
+   * The profile's `trackingConcurrency` as it is saved now, or null without one. The limit is an operational
+   * setting, so a change applies to jobs and scans that were frozen before it. Absent: the frozen value is used.
+   */
+  readTrackingConcurrency?(ownerUserId: string, providerProfileId: string): Promise<unknown>;
+}): CastDiscoveryExtractorPort {
   return { async extract(claim) {
     const { admission } = claim.execution;
     const plan = readTextExecutionPlan(claim.execution.plan);
@@ -94,6 +102,14 @@ export function createCastDiscoveryExtractor(input: { executor: PreparedAuthorin
     const checkedOptions = { inputLimit: candidate.contextWindowTokens - candidate.maxOutputTokens,
       count: estimateStoryTokens, countMode: "estimated" as const, safetyAllowanceTokens: estimatedInputSafetyAllowanceTokens,
       contextWindowTokens: candidate.contextWindowTokens, output: { kind: "story_append" as const } };
+    // A profile with its own limit waits only for its own tracking requests, never for the story's.
+    const frozenLimit = (admission.configuration as { trackingConcurrency?: unknown }).trackingConcurrency;
+    // A failed read keeps the limit the job was frozen with: the request is still sent.
+    const trackingLimit = input.readTrackingConcurrency
+      ? await input.readTrackingConcurrency(claim.scope.ownerUserId, claim.execution.providerProfileId).catch(() => frozenLimit)
+      : frozenLimit;
+    const capacityPool = typeof trackingLimit === "number" && Number.isSafeInteger(trackingLimit) && trackingLimit >= 1 && trackingLimit <= 1000
+      ? { key: `tracking:${claim.execution.providerProfileId}`, limit: trackingLimit } : null;
     try {
       const preparedRequest = plan.selection.kind === "openrouter_preset"
         ? serializeCheckedBoundFrozenPresetProviderRequest(profile, request, binding, checkedOptions)
@@ -101,6 +117,7 @@ export function createCastDiscoveryExtractor(input: { executor: PreparedAuthorin
       const result = await input.executor.execute({ plan, routeBasis: admission.routeBasis, frozenResponseContracts: admission.frozenResponseContracts,
         ownerUserId: claim.scope.ownerUserId, providerProfileId: claim.execution.providerProfileId, operation: "cast_discovery",
         invocationKey: "cast_discovery:nonstream", trustedOperationPrompt: prompt, request, preparedRequest,
+        ...(capacityPool ? { capacityPool } : {}),
         logicalReservation: { kind: "cast_discovery", ownerUserId: claim.scope.ownerUserId, jobId: claim.id,
           chunkOrdinal: claim.chunkOrdinal, claimAttempt: claim.attempt, ...(claim.retryGeneration ? { retryGeneration: claim.retryGeneration } : {}), leaseToken: claim.leaseToken } });
       if (result.outputLimited) {

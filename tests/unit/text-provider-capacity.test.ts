@@ -15,6 +15,16 @@ function fixture() {
 }
 
 describe("shared text provider capacity", () => {
+  it("acquires from the named pool with that pool's limit", async () => {
+    const { repository } = fixture(), capacity = createSharedTextProviderCapacity(repository, 2);
+    await capacity.withPermit({ timeoutMs: 1000, pool: { key: "tracking:a", limit: 1 } }, async () => undefined);
+    expect(repository.tryAcquire).toHaveBeenCalledWith(1, expect.any(Number), "tracking:a");
+  });
+  it("uses the shared limit and no key without a pool", async () => {
+    const { repository } = fixture(), capacity = createSharedTextProviderCapacity(repository, 2);
+    await capacity.withPermit({ timeoutMs: 1000 }, async () => undefined);
+    expect(repository.tryAcquire).toHaveBeenCalledWith(2, expect.any(Number), null);
+  });
   it("preserves successful output and original provider errors when release fails", async () => {
     const { capacity, repository } = fixture();
     repository.release.mockRejectedValue(new Error("release database failure"));

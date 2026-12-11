@@ -75,6 +75,8 @@ export type PreparedAuthoringTextExecutor = Readonly<{
     observeFinalizationFailure?(evidence: PhysicalAttemptFinalizationFailure, error: unknown): void;
     /** Header-only: sends X-OpenRouter-Cache: false; never alters the hashed body. */
     bypassResponseCache?: boolean;
+    /** Wait in this pool, with its own limit, in place of the shared text provider capacity. */
+    capacityPool?: Readonly<{ key: string; limit: number }>;
   }>): Promise<ProviderResult>;
 }>;
 

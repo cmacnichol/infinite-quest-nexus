@@ -23,6 +23,7 @@ import { generationRequestSchema } from "../../packages/contracts/src/generation
 import { createPostgresPreparedTextAttemptRepository } from "../../packages/database/src/prepared-text-attempt-repository.js";
 import { runCastDiscoveryOnce } from "../../packages/application/src/campaign-cast/discovery.js";
 import { prepareCastDiscoveryExecution } from "../../services/runtime/src/campaign-cast-discovery-adapter.js";
+import { createCastTrackingProviderResolver } from "../../services/runtime/src/cast-tracking-provider.js";
 import { createPreparedTextExecutor } from "../../services/runtime/src/prepared-text-executor.js";
 import type { RuntimeTextExecution } from "../../services/runtime/src/provider-credential-transport-adapter.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
@@ -53,7 +54,7 @@ describe("durable cast discovery", () => {
   }, 60000);
   afterAll(async () => { await pool?.end(); });
   afterEach(async () => { await pool.query("DELETE FROM campaigns WHERE id=ANY($1::uuid[])", [campaignIds.splice(0)]); });
-  async function fixture(count = 1, initialize = true) {
+  async function fixture(count = 1, initialize = true, requestTimeoutMs = 30000) {
     const worldId = randomUUID(), versionId = randomUUID(), campaignId = randomUUID(), providerProfileId = randomUUID();
     campaignIds.push(campaignId);
     await pool.query("INSERT INTO worlds(id,owner_user_id,title) VALUES($1,$2,'Discovery fixture')", [worldId, ownerUserId]);
@@ -69,12 +70,20 @@ describe("durable cast discovery", () => {
     const basis = { version: 2 as const, selection: { kind: "model" as const, modelId: "fixture" }, preset: null,
       candidates: [{ modelId: "fixture", providerPolicy: {}, contextWindowTokens: 8000, maxOutputTokens: 2000 }],
       presetSystemPrompt: "", parameters: {}, endpointReference: "fixture-endpoint", credentialReference: providerProfileId,
-      profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs: 30000, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
+      profileRevision: "fixture", authorityRevision: "fixture", requestTimeoutMs, protocolVersion: "cast-discovery-v1", routeBasisHash: "0".repeat(64) };
     const execution = { providerProfileId, plan: deriveTextExecutionPlan({ ...basis, routeBasisHash: textExecutionRouteBasisHash(basis) }, CAST_DISCOVERY_SYSTEM_PROMPT) };
     const enqueue = (n = 0, enabled = true) => withTransaction(pool, (client) => enqueueCastDiscoveryWithClient(client, { scope, turnId: turnIds[n]!, execution, enabled }));
     return { scope, turnIds, enqueue, execution, versionId };
   }
   const emptyOutput = { version: 1 as const, characters: [] };
+  it("leases a job for its frozen deadline plus a minute", async () => {
+    const f = await fixture(1, true, 1_200_000);
+    await f.enqueue();
+    const claim = (await createCastDiscoveryJobRepository(pool, () => true).claim("slow-provider"))!;
+    expect(claim.execution.plan.requestTimeoutMs).toBe(1_200_000);
+    const lease = (await pool.query<{ seconds: string }>("SELECT extract(epoch FROM lease_expires_at-clock_timestamp()) AS seconds FROM campaign_cast_discovery_jobs WHERE id=$1", [claim.id])).rows[0]!;
+    expect(Number(lease.seconds)).toBeGreaterThan(1250); expect(Number(lease.seconds)).toBeLessThanOrEqual(1260);
+  });
   it("reserves a matching protagonist when its source world is unknown but not when it is known to differ", async () => {
     const f = await fixture(1, false), foreignWorld = randomUUID();
     await pool.query("UPDATE world_versions SET content=$2 WHERE id=$1", [f.versionId, JSON.stringify({ world: { title: "Fixture" }, playableCharacters: [
@@ -226,6 +235,45 @@ describe("durable cast discovery", () => {
     expect((await pool.query("SELECT status,retry_generation FROM campaign_cast_discovery_jobs WHERE id=$1", [id])).rows[0])
       .toEqual({ status: "failed", retry_generation: 0 });
     expect((await pool.query("SELECT count(*)::integer n FROM campaign_cast_discovery_retries WHERE job_id=$1", [id])).rows[0].n).toBe(0);
+  });
+  it("retries character tracking with the campaign's tracking provider and never replaces one that cannot be used", async () => {
+    const f = await fixture(), story = f.execution.providerProfileId;
+    const tracking = (await pool.query<{ id: string }>(`INSERT INTO provider_profiles(owner_user_id,name,provider_type,provider_role,base_url,default_model)
+      VALUES ($1,$2,'openai_compatible','text','http://fixture.invalid','fixture-model') RETURNING id`, [ownerUserId, `Tracking ${randomUUID()}`])).rows[0]!.id;
+    const failed = () => withTransaction(pool, (client) => enqueueCastDiscoveryWithClient(client,
+      { scope: f.scope, turnId: f.turnIds[0]!, enabled: true, admissionUnavailable: true }));
+    const prepared: string[] = [];
+    // Like the real resolution: a disabled selected profile is answered with the owner's default one.
+    const resolveDirect = async (input: { selectedProviderProfileId?: string }) => {
+      const usable = input.selectedProviderProfileId && (await pool.query("SELECT 1 FROM provider_profiles WHERE id=$1 AND enabled", [input.selectedProviderProfileId])).rowCount;
+      return { status: "resolved", providerProfileId: usable ? input.selectedProviderProfileId! : story };
+    };
+    const text = async (_scope: unknown, id: string) => ({ id });
+    const application = createApiCampaignCastApplication(pool, { castEditingEnabled: true, castDiscoveryEnabled: true }, {
+      resolution: { resolveDirect }, execution: { text },
+      resolveCastTrackingExecution: createCastTrackingProviderResolver({
+        readCampaignTrackingProfileId: async (owner, campaign) => (await pool.query<{ id: string | null }>(
+          "SELECT character_tracking_provider_profile_id AS id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [campaign, owner])).rows[0]?.id ?? null,
+        resolveDirect, loadTextExecution: async (_owner, id) => ({ id }) as never }),
+      async prepareCastDiscoveryExecution({ execution }: { execution: { id: string } }) { prepared.push(execution.id); return f.execution; }
+    } as never);
+    const retry = (id: string, key: string) => application.retryDiscovery(f.scope, id, { expectedCastRevision: 0,
+      expectedBoundary: { turnNumber: 1, timelineRevision: 0 }, idempotencyKey: key });
+    const id = (await failed())!;
+    await pool.query("UPDATE campaigns SET character_tracking_provider_profile_id=$2 WHERE id=$1", [f.scope.campaignId, tracking]);
+    await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=$1", [tracking]);
+    await expect(retry(id, "tracking-disabled")).rejects.toMatchObject({ code: "cast_discovery_unavailable" });
+    expect(prepared).toEqual([]);
+    expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE id=$1", [id])).rows[0].status).toBe("failed");
+    await pool.query("UPDATE provider_profiles SET enabled=true WHERE id=$1", [tracking]);
+    await retry(id, "tracking-enabled");
+    expect(prepared).toEqual([tracking]);
+    expect((await pool.query("SELECT status FROM campaign_cast_discovery_jobs WHERE id=$1", [id])).rows[0].status).toBe("queued");
+    await pool.query("UPDATE campaigns SET character_tracking_provider_profile_id=NULL WHERE id=$1", [f.scope.campaignId]);
+    await pool.query("UPDATE campaign_cast_discovery_jobs SET status='failed',diagnostic_code='admission_unavailable',execution_snapshot='{\"unavailable\":true}' WHERE id=$1", [id]);
+    await retry(id, "story-provider");
+    expect(prepared).toEqual([tracking, story]);
+    await pool.query("UPDATE provider_profiles SET enabled=false WHERE id=$1", [tracking]);
   });
   it("reprepares failed admission outside the retry transaction through the owner-bound API", async () => {
     const f = await fixture();

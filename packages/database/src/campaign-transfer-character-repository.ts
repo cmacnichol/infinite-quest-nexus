@@ -73,6 +73,7 @@ const sourceRowSchema = z.object({
   character_matching: characterMatchingSettingSchema.nullable(), non_character_rules: nonCharacterRulesSchema,
   character_snapshot: playableCharacterSchema.nullable(), character_profile: campaignCharacterProfileSchema.nullable(),
   legacy_settings: z.record(z.string(), z.unknown()), text_provider_profile_id: z.uuid().nullable(), image_provider_profile_id: z.uuid().nullable(),
+  character_tracking_provider_profile_id: z.uuid().nullable(),
   world_version_id: z.uuid(), world_id: z.uuid(), world_title: z.string(), world_version_number: z.number().int().positive(),
   world_content: worldContentSchema, state_revision: z.number().int().nonnegative(), scratchpad_private: z.string(),
   scratchpad_safe_for_prompt: z.boolean(), trackers: z.array(z.unknown()), default_triggers: z.array(z.unknown()),
@@ -122,7 +123,7 @@ async function loadTransferSource(client: DatabaseClient, scope: CampaignScope, 
     `SELECT c.id, c.title, c.status, c.active_turn_number, c.story_length_profile, c.story_context_budget_tokens, c.turn_control_style,
             c.character_tracking, c.auto_flesh_out_new_characters, c.auto_photo_new_characters, c.character_matching, c.non_character_rules,
             c.selected_character_id, c.character_snapshot, c.legacy_settings, c.first_appearance_eligible, c.selected_character_world_id,
-            c.text_provider_profile_id, c.image_provider_profile_id, c.world_version_id,
+            c.text_provider_profile_id, c.image_provider_profile_id, c.character_tracking_provider_profile_id, c.world_version_id,
             w.id AS world_id, w.title AS world_title, wv.version_number AS world_version_number,
             wv.content AS world_content, cs.revision AS state_revision, cs.scratchpad_private,
             cs.scratchpad_safe_for_prompt, cs.trackers, cs.default_triggers, cs.event_triggers,
@@ -246,13 +247,14 @@ async function cloneTransferredCampaign(
     `INSERT INTO campaigns (
        owner_user_id, world_version_id, title, status, active_turn_number, story_length_profile, story_context_budget_tokens, turn_control_style,
        selected_character_id, character_snapshot, legacy_settings, text_provider_profile_id, image_provider_profile_id, first_appearance_eligible, selected_character_world_id,
-       character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters, character_matching, non_character_rules
-     ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb) RETURNING id`,
+       character_tracking, auto_flesh_out_new_characters, auto_photo_new_characters, character_matching, non_character_rules,
+       character_tracking_provider_profile_id
+     ) VALUES ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20) RETURNING id`,
     [scope.ownerUserId, target.id, title, source.active_turn_number, source.story_length_profile,
       source.story_context_budget_tokens, source.turn_control_style, source.selected_character_id, json(source.character_snapshot),
       json(transferableLegacySettings(source.legacy_settings)), source.text_provider_profile_id, source.image_provider_profile_id, source.first_appearance_eligible, source.selected_character_world_id,
       source.character_tracking, source.auto_flesh_out_new_characters, source.auto_photo_new_characters,
-      source.character_matching, json(source.non_character_rules)],
+      source.character_matching, json(source.non_character_rules), source.character_tracking_provider_profile_id],
   );
   const campaignId = created.rows[0]?.id;
   if (!campaignId) transferUnavailable(scope, target.id);

@@ -650,6 +650,32 @@ test("changing Character tracking in campaign settings saves and the Characters 
   await expect(dialog.locator("[data-character-tracking-status]")).toHaveText("Character tracking: Track characters.");
 });
 
+test("the Tracking provider in campaign settings saves, is kept when the campaign is opened again, and can be cleared", async ({ page }, info) => {
+  const api = await fixture(page);
+  api.campaign.characterTrackingProviderProfileId = null;
+  await openNexusCampaign(page);
+  await page.locator("#campaignTabStory").click();
+  const section = page.getByRole("region", { name: "Character tracking and matching", exact: true });
+  const picker = section.getByRole("combobox", { name: "Tracking provider", exact: true });
+  await expect(picker.locator("option")).toHaveText(["Story provider", "Fixture text"]);
+  await expect(picker.locator("option:checked")).toHaveText("Story provider");
+  expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await picker.selectOption({ label: "Fixture text" });
+  await expect(section.getByRole("status").filter({ hasText: "Tracking provider saved. It applies to turns from now on." })).toBeVisible();
+  expect(api.campaignWrites).toHaveLength(1);
+  expect(api.campaignWrites[0]).toEqual({ characterTrackingProviderProfileId: api.campaign.characterTrackingProviderProfileId });
+  expect(api.campaign.characterTrackingProviderProfileId).toMatch(/^[0-9a-f-]{36}$/u);
+  await captureEvidence(section, { path: info.outputPath("nexus-tracking-provider.png") });
+  await page.reload();
+  await openNexusCampaign(page);
+  await page.locator("#campaignTabStory").click();
+  await expect(picker.locator("option:checked")).toHaveText("Fixture text");
+  await picker.selectOption("");
+  await expect.poll(() => api.campaignWrites.length).toBe(2);
+  expect(api.campaignWrites[1]).toEqual({ characterTrackingProviderProfileId: null });
+  await expect(picker.locator("option:checked")).toHaveText("Story provider");
+});
+
 test("a failed Character tracking save shows the saved value and keeps the error", async ({ page }) => {
   const api = await fixture(page);
   api.failCampaignWrites();

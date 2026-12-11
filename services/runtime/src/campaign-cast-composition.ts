@@ -15,7 +15,7 @@ import { createCastFleshOut } from "./cast-flesh-out.js";
 import { createSceneSuggestions } from "./cast-scene-suggestions.js";
 
 export function createApiCampaignCastApplication(pool: DatabasePool, config: Pick<RuntimeConfig, "castLifecycleEnabled" | "castPresetsEnabled" | "castEditingEnabled" | "castDiscoveryEnabled" | "castBackfillEnabled" | "castAutoMatchEnabled" | "castContextEnabled" | "storyMemoryCapability">,
-  providers?: Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | "prepareCastDiscoveryExecution" | "authoringTextPlans">) {
+  providers?: Pick<ApiGenerationProviderCollaborators, "execution" | "resolution" | "prepareCastDiscoveryExecution" | "resolveCastTrackingExecution" | "authoringTextPlans">) {
   const jobs = createCastDiscoveryJobRepository(pool, () => config.castEditingEnabled === true && config.castDiscoveryEnabled === true);
   const repository = createPostgresCampaignCastRepository(pool, {
     lifecycleEnabled: config.castLifecycleEnabled === true, castPresetsEnabled: config.castPresetsEnabled === true, editingEnabled: config.castEditingEnabled === true, discoveryEnabled: config.castDiscoveryEnabled === true, backfillEnabled: config.castBackfillEnabled === true, castAutoMatchEnabled: config.castAutoMatchEnabled === true, castContextEnabled: config.castContextEnabled === true, storyMemoryCapability: config.storyMemoryCapability ?? null });
@@ -37,11 +37,14 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
       if (!providers?.prepareCastDiscoveryExecution) throw new CampaignCastError("cast_discovery_unavailable");
       let execution;
       try {
-        const campaign = (await pool.query("SELECT text_provider_profile_id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
-        const resolution = await providers.resolution.resolveDirect({ ownerUserId: scope.ownerUserId, providerRole: "text",
-          ...(campaign?.text_provider_profile_id ? { selectedProviderProfileId: campaign.text_provider_profile_id } : {}) });
-        if (resolution.status !== "resolved") throw new CampaignCastError("cast_discovery_unavailable");
-        const provider = await providers.execution.text({ ownerUserId: scope.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
+        let provider = await providers.resolveCastTrackingExecution?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId }) ?? null;
+        if (!provider) {
+          const campaign = (await pool.query("SELECT text_provider_profile_id FROM campaigns WHERE id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
+          const resolution = await providers.resolution.resolveDirect({ ownerUserId: scope.ownerUserId, providerRole: "text",
+            ...(campaign?.text_provider_profile_id ? { selectedProviderProfileId: campaign.text_provider_profile_id } : {}) });
+          if (resolution.status !== "resolved") throw new CampaignCastError("cast_discovery_unavailable");
+          provider = await providers.execution.text({ ownerUserId: scope.ownerUserId }, resolution.providerProfileId, "text", resolution.model);
+        }
         execution = await providers.prepareCastDiscoveryExecution({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId, execution: provider });
       } catch { throw new CampaignCastError("cast_discovery_unavailable"); }
       // Recheck all guards after metadata I/O, including races with corrections and other retries.
@@ -53,7 +56,9 @@ export function createApiCampaignCastApplication(pool: DatabasePool, config: Pic
 export function createWorkerCampaignCastApplication(pool: DatabasePool, config: Pick<RuntimeConfig, "castPresetsEnabled" | "castDiscoveryEnabled" | "castBackfillEnabled" | "castAutoMatchEnabled" | "castContextEnabled" | "storyMemoryCapability">,
   executor: PreparedAuthoringTextExecutor): CastDiscoveryWorkerApplication {
   const repository = createCastDiscoveryJobRepository(pool, () => config.castDiscoveryEnabled === true, () => config.castBackfillEnabled === true, () => config.castPresetsEnabled === true);
-  const extractor = createCastDiscoveryExtractor({ executor });
+  const extractor = createCastDiscoveryExtractor({ executor,
+    readTrackingConcurrency: async (ownerUserId, providerProfileId) => (await pool.query<{ limit: unknown }>(
+      "SELECT configuration->'trackingConcurrency' AS limit FROM provider_profiles WHERE id=$1 AND owner_user_id=$2", [providerProfileId, ownerUserId])).rows[0]?.limit ?? null });
   const scans = createCastBackfillRepository(pool, () => config.castDiscoveryEnabled === true && config.castBackfillEnabled === true);
   return { async runNext(workerId) {
     if (config.castDiscoveryEnabled !== true) return false;

@@ -729,6 +729,7 @@ const DOMAIN_SQL = {
              ) || CASE
                WHEN campaign.character_tracking IS NOT NULL OR campaign.auto_flesh_out_new_characters OR campaign.auto_photo_new_characters
                  OR campaign.character_matching IS NOT NULL OR campaign.non_character_rules <> '[]'::jsonb
+                 OR campaign.character_tracking_provider_profile_id IS NOT NULL
                THEN jsonb_build_object('characterSettings',jsonb_build_object(
                  'characterTracking',campaign.character_tracking,
                  'autoFleshOutNewCharacters',campaign.auto_flesh_out_new_characters,
@@ -737,6 +738,10 @@ const DOMAIN_SQL = {
                  -- The matching keys are written only when non-default, so other records keep their bytes.
                  WHEN campaign.character_matching IS NOT NULL OR campaign.non_character_rules <> '[]'::jsonb
                  THEN jsonb_build_object('characterMatching',campaign.character_matching,'nonCharacterRules',campaign.non_character_rules)
+                 ELSE '{}'::jsonb END || CASE
+                 -- Kept out of the strict authority object, and written only when set, for the same reason.
+                 WHEN campaign.character_tracking_provider_profile_id IS NOT NULL
+                 THEN jsonb_build_object('characterTrackingProviderProfileId',campaign.character_tracking_provider_profile_id)
                  ELSE '{}'::jsonb END)
                ELSE '{}'::jsonb END
            ) AS envelope

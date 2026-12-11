@@ -103,6 +103,49 @@ for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
   });
 }
 
+for (const [size,width] of [["desktop",1440],["mobile",390]] as const) {
+  test(`Settings › Campaign chooses, keeps and clears the Tracking provider at ${size}`, async ({page}) => {
+    await page.setViewportSize({width,height:900});
+    const {writes} = await setup(page);
+    const local = "33333333-3333-4333-8333-333333333333", retired = "44444444-4444-4444-8444-444444444444";
+    const row: Record<string, unknown> = {...rows[0]!, characterTrackingProviderProfileId:null};
+    await page.route("**/api/v1/campaigns", route => route.fulfill({json:{campaigns:[row,rows[1]]}}));
+    await page.route("**/api/v1/providers", route => route.fulfill({json:{providers:[
+      {...profileRow,id:local,name:"Local model",providerRole:"text",isDefault:false},
+      {...profileRow,id:retired,name:"Retired text",providerRole:"text",isDefault:false,enabled:false},
+      {...profileRow,id:"55555555-5555-4555-8555-555555555555",name:"House image",providerRole:"image"}]}}));
+    await page.route("**/campaigns/"+a+"/cast/workspace-status", route => route.fulfill({json:{revision:0,boundary:{turnNumber:0,timelineRevision:0},
+      capabilities:{editing:true,discovery:true,autoMatch:true,backfill:false,context:false},contextDisabledReason:null,
+      counts:{identities:0,details:0,conflicts:0},tracking:null,characterTracking:{setting:null,effective:"track_and_use",limitedBy:null},characterMatching:{setting:null,effective:"confident_v3",limitedBy:null}}}));
+    await page.route("**/campaigns/"+a+"/cast/non-character-rules", route => route.fulfill({json:{rules:[]}}));
+    await page.goto(url(a)+"#characters");
+    const section = page.locator("section#characters"), picker = section.getByRole("combobox",{name:"Tracking provider",exact:true});
+    await expect(picker.locator("option")).toHaveText(["Story provider","Local model"]);
+    await expect(picker.locator("option:checked")).toHaveText("Story provider");
+    await expect(section).toContainText("Tracks characters in new turns and in scans of earlier turns. Story provider uses the same provider as the story.");
+    expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await picker.selectOption(local);
+    await expect(section.getByRole("status").filter({hasText:"Tracking provider saved. It applies to turns from now on."})).toBeVisible();
+    expect(writes).toEqual([{path:"/campaigns/"+a,body:{characterTrackingProviderProfileId:local}}]);
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/${mode}-tracking-provider-${size}.png`});
+    // Opened again, the saved provider is still chosen.
+    row.characterTrackingProviderProfileId = local;
+    await page.reload();
+    await expect(picker.locator("option:checked")).toHaveText("Local model");
+    await picker.selectOption("");
+    await expect.poll(()=>writes.length).toBe(2);
+    expect(writes[1]).toEqual({path:"/campaigns/"+a,body:{characterTrackingProviderProfileId:null}});
+    await expect(picker.locator("option:checked")).toHaveText("Story provider");
+    // A saved provider that was turned off stays in the list, with a warning.
+    row.characterTrackingProviderProfileId = retired;
+    await page.reload();
+    await expect(picker.locator("option:checked")).toHaveText("Retired text (unavailable)");
+    await expect(section).toContainText("This provider cannot track characters now. New turns are not tracked until you choose another provider or enable it.");
+    await captureEvidence(section, {path:`test-results/review-assets/settings-panel/${mode}-tracking-provider-unavailable-${size}.png`});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
 test("switching during a load or save ignores delayed old responses and preserves the new campaign", async ({page}) => {
   const {writes} = await setup(page);
   let delayedLoad!: () => void;

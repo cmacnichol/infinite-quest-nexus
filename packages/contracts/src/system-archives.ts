@@ -575,7 +575,9 @@ const systemCampaignRecordSchema = z.object({
   // The matching keys are written only when non-default, so they stay optional here; absent reads as null and [].
   characterSettings: campaignCharacterSettingsSchema.extend({
     characterMatching: characterMatchingSettingSchema.nullable().optional(),
-    nonCharacterRules: nonCharacterRulesSchema.optional()
+    nonCharacterRules: nonCharacterRulesSchema.optional(),
+    // Written only when the campaign names a tracking provider.
+    characterTrackingProviderProfileId: z.string().uuid().optional()
   }).strict().optional(),
   sourceId: z.string().uuid(),
   worldVersionId: z.string().uuid(),

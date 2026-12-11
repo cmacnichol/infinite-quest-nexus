@@ -118,6 +118,8 @@ describe("cast discovery admission execution", () => {
       .toBe("invalid_execution_revision");
     expect(castAdmissionFailureReason(Object.assign(new Error("provider token canary"), { code: "provider_unavailable" })))
       .toBe("provider_unavailable");
+    expect(castAdmissionFailureReason(Object.assign(new Error("provider token canary"), { code: "cast_tracking_provider_unavailable" })))
+      .toBe("cast_tracking_provider_unavailable");
     expect(castAdmissionFailureReason(new Error("synthetic secret and story canaries"))).toBe("unexpected_error");
     expect(castAdmissionFailureReason({ code: "synthetic secret and story canary" })).toBe("unexpected_error");
   });
@@ -2841,7 +2843,9 @@ describe("generation executor adapter", () => {
     expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ illustrationTextExecutionSnapshot: frozenSnapshot }));
   });
 
-  it.each(["unavailable", "ready", "saved", "saved-unavailable", "disabled"] as const)("commits accepted story with illustration metadata outage and %s discovery admission", async (discovery) => {
+  it.each(["unavailable", "ready", "saved", "saved-unavailable", "disabled", "tracking", "tracking-unavailable"] as const)("commits accepted story with illustration metadata outage and %s discovery admission", async (discovery) => {
+    // "tracking": the campaign names its own tracking provider. "tracking-unavailable": that provider cannot be used.
+    const trackingExecution = { id: "99999999-9999-4999-8999-999999999999", providerRole: "text", providerType: "openai_compatible" };
     const job = completeGenerationExecutionPayload();
     const basis = { version: 2 as const, selection: { kind: "model" as const, modelId: "fixture" }, preset: null,
       candidates: [{ modelId: "fixture", providerPolicy: {}, contextWindowTokens: 8000, maxOutputTokens: 2000 }],
@@ -2872,10 +2876,13 @@ describe("generation executor adapter", () => {
       ...(discovery === "disabled" ? {} : { prepareCastDiscoveryExecution: vi.fn(async () => {
         if (discovery === "unavailable") throw Object.assign(new Error("CAST_PRIVATE_SECRET_STORY_CANARY"), { code: "provider_unavailable" });
         return frozen;
+      }), resolveCastTrackingExecution: vi.fn(async () => {
+        if (discovery === "tracking-unavailable") throw Object.assign(new Error("CAST_PRIVATE_SECRET_STORY_CANARY"), { code: "cast_tracking_provider_unavailable" });
+        return discovery === "tracking" ? trackingExecution : null;
       }) }),
       promptFromSnapshot: vi.fn(() => "Write fiction."), recordProfileCost: vi.fn(async () => undefined), attributeGenerationCostsToTurn: vi.fn(async () => undefined)
     } as unknown as GenerationExecutionCollaborators;
-    const warningLogs = discovery === "unavailable" ? vi.spyOn(logger, "warn") : undefined;
+    const warningLogs = discovery === "unavailable" || discovery === "tracking-unavailable" ? vi.spyOn(logger, "warn") : undefined;
 
     await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
       .execute({ workerId: "illustration-preflight-outage", leaseSeconds: 30, claim })).resolves.toBe(true);
@@ -2884,16 +2891,22 @@ describe("generation executor adapter", () => {
       illustrationTextExecutionSnapshot: { version: 3, state: "unavailable", errorCode: "illustration_text_route_unavailable" }
     }));
     expect(repository.markRecoverable).not.toHaveBeenCalled();
-    if (discovery === "unavailable" || discovery === "saved-unavailable") expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ castDiscoveryUnavailable: true }));
+    if (discovery === "unavailable" || discovery === "saved-unavailable" || discovery === "tracking-unavailable") expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ castDiscoveryUnavailable: true }));
     else if (discovery !== "disabled") expect(repository.commitAcceptedTurn).toHaveBeenCalledWith(expect.objectContaining({ castDiscoveryExecution: frozen }));
     else expect(vi.mocked(repository.commitAcceptedTurn).mock.calls[0]![0]).not.toHaveProperty("castDiscoveryExecution");
     if (discovery === "disabled") expect(collaborators.prepareCastDiscoveryExecution).toBeUndefined();
-    else expect(collaborators.prepareCastDiscoveryExecution).toHaveBeenCalledTimes(discovery === "saved" || discovery === "saved-unavailable" ? 0 : 1);
+    else expect(collaborators.prepareCastDiscoveryExecution).toHaveBeenCalledTimes(discovery === "saved" || discovery === "saved-unavailable" || discovery === "tracking-unavailable" ? 0 : 1);
+    // The campaign's tracking provider replaces the story provider for tracking only; one that cannot be used is never replaced by it.
+    if (discovery === "tracking") expect(collaborators.prepareCastDiscoveryExecution)
+      .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId, execution: trackingExecution });
+    if (discovery === "ready" || discovery === "tracking" || discovery === "tracking-unavailable") expect(collaborators.resolveCastTrackingExecution)
+      .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId });
+    if (discovery === "saved" || discovery === "saved-unavailable") expect(collaborators.resolveCastTrackingExecution).not.toHaveBeenCalled();
     if (discovery === "unavailable") expect(collaborators.prepareCastDiscoveryExecution)
       .toHaveBeenCalledWith({ ownerUserId: claim.ownerUserId, campaignId: claim.campaignId, execution: provider });
     if (warningLogs) {
       expect(JSON.stringify(warningLogs.mock.calls)).not.toContain("CAST_PRIVATE_SECRET_STORY_CANARY");
-      expect(JSON.stringify(warningLogs.mock.calls)).toContain("provider_unavailable");
+      expect(JSON.stringify(warningLogs.mock.calls)).toContain(discovery === "unavailable" ? '"provider_unavailable"' : '"cast_tracking_provider_unavailable"');
       warningLogs.mockRestore();
     }
     expect(provider.execute).toHaveBeenCalledOnce();

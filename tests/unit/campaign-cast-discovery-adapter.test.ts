@@ -95,6 +95,52 @@ describe("cast discovery runtime execution", () => {
     expect(saved.admission?.frozenResponseContracts.contracts["cast_discovery:nonstream"]).toBeDefined();
     expect(f.execution.execute).not.toHaveBeenCalled(); expect(f.ports.resolvePreset).toHaveBeenCalledTimes(1);
   });
+  it("sends a tracking request through the profile's own pool when the profile sets a limit", async () => {
+    const c = await claim(), execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
+    await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
+    expect(execute.mock.calls[0]![0]).not.toHaveProperty("capacityPool");
+    for (const invalid of [0, 1001, 1.5, "2"]) {
+      execute.mockClear();
+      c.value.execution = { ...c.value.execution, admission: { ...c.value.execution.admission!, configuration: { trackingConcurrency: invalid } } };
+      await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
+      expect(execute.mock.calls[0]![0]).not.toHaveProperty("capacityPool");
+    }
+    execute.mockClear();
+    c.value.execution = { ...c.value.execution, admission: { ...c.value.execution.admission!, configuration: { trackingConcurrency: 1 } } };
+    await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
+    expect(execute.mock.calls[0]![0].capacityPool).toEqual({ key: `tracking:${c.value.execution.providerProfileId}`, limit: 1 });
+  });
+  it("uses the limit the profile has now, not the one frozen in the job", async () => {
+    const c = await claim(), execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
+    const key = `tracking:${c.value.execution.providerProfileId}`, read = vi.fn<(owner: string, profile: string) => Promise<unknown>>(async () => 2);
+    // Frozen before the profile had a limit.
+    await createCastDiscoveryExtractor({ executor: { execute }, readTrackingConcurrency: read }).extract(c.value);
+    expect(read).toHaveBeenCalledWith(c.value.scope.ownerUserId, c.value.execution.providerProfileId);
+    expect(execute.mock.calls[0]![0].capacityPool).toEqual({ key, limit: 2 });
+    // Frozen with a limit that was changed, then removed.
+    c.value.execution = { ...c.value.execution, admission: { ...c.value.execution.admission!, configuration: { trackingConcurrency: 1 } } };
+    execute.mockClear();
+    await createCastDiscoveryExtractor({ executor: { execute }, readTrackingConcurrency: read }).extract(c.value);
+    expect(execute.mock.calls[0]![0].capacityPool).toEqual({ key, limit: 2 });
+    execute.mockClear(); read.mockResolvedValueOnce(null);
+    await createCastDiscoveryExtractor({ executor: { execute }, readTrackingConcurrency: read }).extract(c.value);
+    expect(execute.mock.calls[0]![0]).not.toHaveProperty("capacityPool");
+    // A failed read keeps the frozen limit and still sends the request.
+    execute.mockClear(); read.mockRejectedValueOnce(new Error("database unavailable"));
+    await createCastDiscoveryExtractor({ executor: { execute }, readTrackingConcurrency: read }).extract(c.value);
+    expect(execute.mock.calls[0]![0].capacityPool).toEqual({ key, limit: 1 });
+  });
+  it("freezes a profile deadline longer than five minutes", async () => {
+    const f = fixture();
+    const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f, execution: { ...f.execution, requestTimeoutMs: 1_200_000 } });
+    expect(saved.plan).toMatchObject({ requestTimeoutMs: 1_200_000 });
+    expect(readCastDiscoveryExecution(JSON.parse(JSON.stringify(saved))).plan.requestTimeoutMs).toBe(1_200_000);
+  });
+  it("never freezes less than five minutes", async () => {
+    const f = fixture();
+    const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f, execution: { ...f.execution, requestTimeoutMs: 60_000 } });
+    expect(saved.plan).toMatchObject({ requestTimeoutMs: 300_000 });
+  });
   it("defaults to strict/v1 and keeps admitted unique-name/v2 work valid after the preference changes", async () => {
     const f = fixture();
     const strict = await prepareCastDiscoveryExecution({ ownerUserId: id, ...f });

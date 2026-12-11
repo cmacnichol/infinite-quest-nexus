@@ -14,6 +14,18 @@ const managementHtml = mountedDocument.toString();
 const managementScript = readFileSync("apps/web/src/nexus.js", "utf8");
 const providerHtml = readFileSync("apps/web-next/src/settings/provider-editor.html", "utf8");
 const providerScript = readFileSync("apps/web-next/src/settings/provider-editor.js", "utf8");
+describe("provider profile character tracking limit", () => {
+  it("offers an optional whole number from 1 to 1000 after the request timeout", () => {
+    expect(providerHtml).toMatch(/id="providerRequestTimeoutMinutes"[\s\S]*Character tracking requests at once\s*<input id="providerTrackingConcurrency" type="number" min="1" max="1000" step="1"/u);
+    expect(providerHtml).not.toMatch(/id="providerTrackingConcurrency"[^>]*required/u);
+  });
+  it("saves it for a text profile, drops it when empty, and shows the saved value", () => {
+    expect(providerScript).toContain("configuration.trackingConcurrency = trackingConcurrency;");
+    expect(providerScript).toContain("else delete configuration.trackingConcurrency;");
+    expect(providerScript).toContain('elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";');
+    expect(providerScript).toContain('elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");');
+  });
+});
 const promptHtml = readFileSync("apps/web-next/src/settings/prompt-editor.html", "utf8");
 const promptScript = readFileSync("apps/web-next/src/settings/prompt-editor.js", "utf8");
 const splitEditorFunctions = [managementScript, providerScript, promptScript].map(source => source.replace(/^  /gm, "")).join("\n");
@@ -98,7 +110,7 @@ describe("Nexus management UI contracts", () => {
   });
 
   it("caches a saved character setting, and refreshes the section when the Characters panel or an earlier section saved it", async () => {
-    type Section = { refresh: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; options: { campaignId: string; current: Record<string, unknown>; isCurrent(): boolean; save(patch: object): Promise<void> } };
+    type Section = { refresh: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; options: { campaignId: string; current: Record<string, unknown>; isCurrent(): boolean; save(patch: object): Promise<void>; providers(): unknown[] } };
     const sections: Section[] = [];
     const mountCharacterSettings = vi.fn((_host: unknown, options: Section["options"]) => {
       const section = { refresh: vi.fn(async () => undefined), dispose: vi.fn(), options };
@@ -106,14 +118,21 @@ describe("Nexus management UI contracts", () => {
       return section;
     });
     const api = vi.fn(async () => ({})), campaign = { id: "campaign-a", characterTracking: null, characterMatching: null };
+    const providers = [{ id: "profile-a", name: "Local model", providerRole: "text", providerType: "openai_compatible", enabled: true }];
     const { showCampaignCharacterSettings, campaignCharacterSettingsChanged } = managementFunctions<{
       showCampaignCharacterSettings: (campaign: unknown) => void; campaignCharacterSettingsChanged: (campaignId: string, patch: unknown) => void;
     }>(["showCampaignCharacterSettings", "campaignCharacterSettingsChanged"], {
-      mountCharacterSettings, api, campaignCastApi: {}, elements: {}, selectedCampaign: campaign, campaigns: [campaign], campaignCharacterSettings: null
+      mountCharacterSettings, api, campaignCastApi: {}, elements: {}, selectedCampaign: campaign, campaigns: [campaign], campaignCharacterSettings: null, providers
     });
     showCampaignCharacterSettings(campaign);
     const first = sections[0]!, { options } = first;
     expect(options.campaignId).toBe("campaign-a");
+    // The Tracking provider: the owner's profiles, and a campaign from an older server carries no value.
+    expect(options.providers()).toBe(providers);
+    expect(options.current.characterTrackingProviderProfileId).toBeUndefined();
+    await options.save({ characterTrackingProviderProfileId: "profile-a" });
+    expect(api).toHaveBeenLastCalledWith("/api/v1/campaigns/campaign-a", { method: "PATCH", body: JSON.stringify({ characterTrackingProviderProfileId: "profile-a" }) });
+    expect(options.current.characterTrackingProviderProfileId).toBe("profile-a");
     expect(options.isCurrent()).toBe(true);
     await options.save({ characterTracking: "off" });
     expect(api).toHaveBeenCalledWith("/api/v1/campaigns/campaign-a", { method: "PATCH", body: JSON.stringify({ characterTracking: "off" }) });

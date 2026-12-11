@@ -333,7 +333,7 @@ The [activity history runbook](activity-history.md) documents additive rollout/r
 
 ## Cast fact correction reader rollout and rollback
 
-Cast journals containing fact retraction or restoration commands export as cast format 5. Deploy compatible API and worker readers across every replica before enabling any fact-correction writes; keep writes disabled during the coordinated rollout and verify all serving and worker images have the compatible reader. Formats 1–4 retain their existing meaning. Operational review dismissals are not included in Campaign or System Archives or branches.
+Cast journals containing fact retraction or restoration commands export as cast format 5. Deploy compatible API and worker readers across every replica before enabling any fact-correction writes; keep writes disabled during the coordinated rollout and verify all serving and worker images have the compatible reader. Formats 1ï¿½4 retain their existing meaning. Operational review dismissals are not included in Campaign or System Archives or branches.
 
 Once a format 5 command has been stored, disabling writes does not make older binaries safe: their cast journal readers and archive contracts may reject the retained authority. The rollback floor is a release that reads format 5 and understands correction replay, including merge and unmerge provenance. Stop intake and drain jobs before any rollback, check the proposed image against retained journals and archives, and retain a compatible image if it cannot read them. Do not remove or rewrite corrections to force a downgrade. A pre-correction recovery set can only restore its earlier point in time; account for all later writes before any recovery.
 
@@ -690,3 +690,20 @@ Release R1b (Starting Character tracking) is the first writer of the Starting Ch
   - **First `character_tracking` writer.** New campaigns store `track_and_use` unless the request names another value. Down migration `0139` refuses to run while any `character_tracking` value exists, so do not delete data to force a downgrade. New campaigns export as campaign payload v6.
 
 See [Character tracking R1b writers](campaign-cast.md#character-tracking-r1b-writers).
+
+## Complete Campaign Scan reader rollout
+
+Character tracking freezes a request deadline in every job and scan. Before this release the only accepted values were 30, 120 and 300 seconds. The reader now accepts any whole number of milliseconds from 300000 to 3600000, the range a provider profile can hold.
+
+**Deploy the reader on its own first.** The release that makes tracking freeze the provider profile's deadline must follow in a later deployment, after no older image remains.
+
+**Rollback boundary: the first job or scan frozen with a deadline above 300 seconds.** An older binary reads the frozen snapshot while it claims a job and while it schedules a scan, and it throws on the unknown deadline. The claim picks the same job on every tick, so character tracking stops for every campaign, not only the one with the slow profile.
+
+- Before the writer ships there is no boundary: no profile deadline reaches a snapshot.
+- After the writer ships, roll back only to a binary that has this reader.
+- To check for such snapshots: `SELECT count(*) FROM campaign_cast_discovery_jobs WHERE (execution_snapshot->'plan'->>'requestTimeoutMs')::bigint > 300000`, and the same for `campaign_cast_scans`.
+
+Two smaller boundaries come with the tracking provider (see [Character tracking provider](campaign-cast.md#character-tracking-provider)):
+
+- **System Archive.** An archive of a campaign that has a tracking provider carries the key `characterSettings.characterTrackingProviderProfileId`. An older binary refuses that archive. Archives of campaigns without the setting keep their bytes.
+- **Down migrations.** `0157` down refuses while any campaign has a tracking provider; set the column to null first. `0156` down deletes the capacity leases, which are operational records, so run it only after every API and worker process has stopped.

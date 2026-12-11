@@ -55,6 +55,9 @@ function isSafeConfigurationEntry(key: string, value: unknown): boolean {
     return typeof value === "number" && Number.isSafeInteger(value)
       && value >= embeddingRange[0] && value <= embeddingRange[1];
   }
+  if (key === "trackingConcurrency") {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 1000;
+  }
   if (key === "retryLimit") {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   }

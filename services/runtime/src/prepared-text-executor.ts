@@ -203,7 +203,8 @@ export function createPreparedTextExecutor(input: Readonly<{
     ...executor,
     execute: (execution) => capacity.withPermit({
       timeoutMs: readTextExecutionPlan(execution.plan).requestTimeoutMs ?? 300_000,
-      ...(execution.request.abortSignal ? { signal: execution.request.abortSignal } : {})
+      ...(execution.request.abortSignal ? { signal: execution.request.abortSignal } : {}),
+      ...(execution.capacityPool ? { pool: execution.capacityPool } : {})
     }, (signal) => executor.execute({ ...execution, request: { ...execution.request, abortSignal: signal } }))
   } : executor;
 }

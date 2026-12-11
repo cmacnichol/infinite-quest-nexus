@@ -91,6 +91,7 @@ describe("provider application composition capability cache transactions", () =>
       expect(graph.generation.characterTracking).toEqual({ castEditingEnabled: editing, castDiscoveryEnabled: discovery,
         castAutoMatchEnabled: autoMatch, castContextEnabled: false });
       expect(typeof graph.generation.prepareCastDiscoveryExecution).toBe(discovery ? "function" : "undefined");
+      expect(typeof graph.generation.resolveCastTrackingExecution).toBe(discovery ? "function" : "undefined");
       expect(pool.query).not.toHaveBeenCalled();
     }
   });
@@ -221,6 +222,8 @@ describe("provider application composition capability cache transactions", () =>
       credentialSecret: "test-secret", transport, castDiscoveryEnabled: true
     });
     expect(discoveryWorker.generation.prepareCastDiscoveryExecution).toBeTypeOf("function");
+    expect(discoveryWorker.generation.resolveCastTrackingExecution).toBeTypeOf("function");
+    expect(worker.generation.resolveCastTrackingExecution).toBeUndefined();
   });
 
   it("uses the canonical empty registry digest through API queue and worker frozen-contract parsing", async () => {

@@ -238,6 +238,17 @@ describe("prepared text executor stream durability", () => {
     expect(reserve).toHaveBeenCalledTimes(1); expect(dispatch).toHaveBeenCalledTimes(1);
     expect(leases.release).toHaveBeenCalledTimes(1);
   });
+  it("waits in the request's own pool and takes no shared capacity for its dispatch", async () => {
+    const leases = { tryAcquire: vi.fn(async () => "lease"), release: vi.fn(async () => {}) };
+    const capacity = createSharedTextProviderCapacity(leases, 4, 1);
+    const dispatch = vi.fn(async () => result());
+    const executor = createPreparedTextExecutor({ attempts: repository(vi.fn()), capacity,
+      loadAuthority: async () => authority((request) => capacity.execute({ timeoutMs: 2000,
+        ...(request.abortSignal ? { signal: request.abortSignal } : {}) }, dispatch)) });
+    await executor.execute({ ...executionInput(vi.fn()), capacityPool: { key: "tracking:profile-a", limit: 1 } });
+    expect(leases.tryAcquire.mock.calls).toEqual([[1, expect.any(Number), "tracking:profile-a"]]);
+    expect(dispatch).toHaveBeenCalledTimes(1); expect(leases.release).toHaveBeenCalledTimes(1);
+  });
   it.each([48_000, 8_000])("keeps the frozen review body and effective output limit with a %i route reserve", async (maxOutputTokens) => {
     const routeDraft = {
       version: 2 as const, selection: { kind: "openrouter_preset" as const, slug: "review" },

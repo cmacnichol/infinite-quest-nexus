@@ -143,10 +143,11 @@ import { prepareFrozenContinuityReviewRequest } from "./continuity-review-execut
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
 import { composePresetPrompt } from "../../../packages/story-engine/src/preset-prompt.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
+import type { ResolveCastTrackingExecution } from "./cast-tracking-provider.js";
 
 type GenerationTextProvider = RuntimeTextExecution;
 
-type CastAdmissionFailureReason = "invalid_execution_revision" | "provider_unavailable" | "unexpected_error";
+type CastAdmissionFailureReason = "invalid_execution_revision" | "provider_unavailable" | "cast_tracking_provider_unavailable" | "unexpected_error";
 
 /**
  * Cast discovery runs after the Story route has been frozen. A native route's
@@ -179,6 +180,7 @@ export function castAdmissionFailureReason(error: unknown): CastAdmissionFailure
     ? (error as { code?: unknown }).code : undefined;
   if (code === "invalid_execution_revision") return code;
   if (code === "provider_unavailable") return code;
+  if (code === "cast_tracking_provider_unavailable") return code;
   return "unexpected_error";
 }
 
@@ -291,6 +293,8 @@ type GenerationCostAttribution = Readonly<{
 
 export type GenerationExecutionCollaborators = Readonly<{
   prepareCastDiscoveryExecution?(input: { ownerUserId: string; campaignId: string; execution: RuntimeTextExecution }): Promise<CastDiscoveryExecution>;
+  /** The campaign's own tracking provider, or null when the story text provider tracks characters. Throws when it is set but cannot be used. */
+  resolveCastTrackingExecution?: ResolveCastTrackingExecution;
   /** Records provider-free lexical cast mentions with the accepted turn when the campaign's level grants them. Default off. */
   castLexicalMentionsEnabled?: boolean;
   /** Installation flags the commit resolves each campaign's Character tracking level against. */
@@ -5104,7 +5108,9 @@ async function executeLoadedGeneration(
     if (collaborators.prepareCastDiscoveryExecution && !orchestration.castDiscoveryAdmission) {
       let admission: NonNullable<GenerationOrchestrationState["castDiscoveryAdmission"]>;
       try {
-        const discoveryExecution = await castDiscoveryAdmissionExecution(job, provider, collaborators.loadTextExecution);
+        // A campaign's tracking provider that cannot be used is not replaced by the story provider: the turn commits and tracking is marked unavailable.
+        const discoveryExecution = await collaborators.resolveCastTrackingExecution?.({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id })
+          ?? await castDiscoveryAdmissionExecution(job, provider, collaborators.loadTextExecution);
         admission = { status: "ready", execution: await collaborators.prepareCastDiscoveryExecution({ ownerUserId: job.owner_user_id, campaignId: job.campaign_id, execution: discoveryExecution }) };
       } catch (error) {
         admission = { status: "unavailable" };

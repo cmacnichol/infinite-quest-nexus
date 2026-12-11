@@ -9,6 +9,13 @@ describe("campaign cast backfill contracts", () => {
       estimatedChunkRequests: 6, completedChunkReceipts: 0, completedTurns: 0, manualScanTurns: [],
       providerProfileId: "10000000-0000-4000-8000-000000000001", selection: { kind: "model", modelId: "fixture" } };
     expect(castBackfillPreviewSchema.parse(preview)).toEqual(preview);
+    // The frozen request deadline; absent from an older server.
+    expect(castBackfillPreviewSchema.parse({ ...preview, requestTimeoutMs: 1_200_000 }).requestTimeoutMs).toBe(1_200_000);
+    for (const requestTimeoutMs of [0, 1.5, "300000"]) expect(castBackfillPreviewSchema.safeParse({ ...preview, requestTimeoutMs }).success).toBe(false);
+    const named = { fromTurn: 1, throughTurn: 2, expectedBoundary: { turnNumber: 2, timelineRevision: 0 }, idempotencyKey: "scan" };
+    expect(castBackfillRequestSchema.safeParse({ ...named, providerProfileId: "10000000-0000-4000-8000-000000000001" }).success).toBe(true);
+    expect(castBackfillRequestSchema.safeParse({ ...named, providerProfileId: "not-a-profile" }).success).toBe(false);
+    expect(castBackfillRequestSchema.safeParse({ ...named, modelId: "fixture" }).success).toBe(false);
     for (const changes of [{ turnCount: 7 }, { completedTurns: 7 }, { manualScanTurns: [2] },
       { manualScanTurns: [3, 3] }, { completedTurns: 6, manualScanTurns: [3] }, { execution: { credentials: "private" } }]) {
       expect(castBackfillPreviewSchema.safeParse({ ...preview, ...changes }).success).toBe(false);

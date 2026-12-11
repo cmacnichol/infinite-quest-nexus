@@ -9,7 +9,9 @@ export type CastBackfillRetry = z.infer<typeof castBackfillRetrySchema>;
 export const castBackfillPreviewSchema = z.object({
   fromTurn: turn, throughTurn: turn, boundary: castBoundarySchema, turnCount: turn,
   estimatedChunkRequests: count, completedChunkReceipts: count, completedTurns: count,
-  manualScanTurns: z.array(turn), providerProfileId: z.uuid(), selection: textModelSelectionSchema
+  manualScanTurns: z.array(turn), providerProfileId: z.uuid(), selection: textModelSelectionSchema,
+  /** How long one request may run, as frozen for this scan. Absent from an older server. */
+  requestTimeoutMs: z.number().int().positive().optional()
 }).strict().refine(value => value.throughTurn <= value.boundary.turnNumber
   && value.turnCount === value.throughTurn - value.fromTurn + 1
   && value.completedTurns + value.manualScanTurns.length <= value.turnCount
@@ -19,7 +21,9 @@ export const castBackfillPreviewSchema = z.object({
 export type CastBackfillPreview = z.infer<typeof castBackfillPreviewSchema>;
 export const castBackfillRequestSchema = z.object({
   fromTurn: turn, throughTurn: turn, expectedBoundary: castBoundarySchema,
-  idempotencyKey: z.string().trim().min(1).max(200)
+  idempotencyKey: z.string().trim().min(1).max(200),
+  /** The provider profile that reads the story for this scan. Absent: the campaign's tracking provider, else its story text provider. */
+  providerProfileId: z.uuid().optional()
 }).strict().refine((value) => value.fromTurn <= value.throughTurn, "The scan range must be ordered.")
   .refine((value) => value.throughTurn <= value.expectedBoundary.turnNumber, "The scan range cannot exceed the expected campaign boundary.");
 
