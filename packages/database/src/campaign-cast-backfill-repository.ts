@@ -10,7 +10,7 @@ import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { readCastSnapshotWithClient } from "./campaign-cast-repository.js";
 import { readCastReviewItems } from "./campaign-cast-review-read.js";
 import { z } from "zod";
-import { castBackfillRetrySchema, castBackfillRetryAllSchema, type CastBackfillRetry, type CastBackfillRetryAll } from "../../contracts/src/campaign-cast-backfill.js";
+import { castBackfillRetrySchema, castBackfillRetryAllSchema, castBackfillResumeSchema, type CastBackfillRetry, type CastBackfillRetryAll, type CastBackfillResume } from "../../contracts/src/campaign-cast-backfill.js";
 import { createCastDiscoveryJobRepository } from "./campaign-cast-job-repository.js";
 
 /**
@@ -116,6 +116,17 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         const waited = (await client.query(`SELECT s.id FROM campaigns c JOIN campaign_cast_scans s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
           WHERE s.status='paused' AND s.pause_reason='provider_wait' AND s.resume_at<=clock_timestamp()
           ORDER BY s.resume_at,s.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`)).rows[0];
+        // A scan that spent its request budget while a turn was in flight stops here: that turn can send nothing more.
+        // A scan between turns stops below, after its finished turns are recorded.
+        const spent = (await client.query(`SELECT s.id FROM campaigns c JOIN campaign_cast_scans s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
+          CROSS JOIN LATERAL (${scanUsageSql}) usage
+          WHERE s.status IN ('queued','running') AND s.request_budget IS NOT NULL AND usage.requests_used>=s.request_budget
+            AND EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j WHERE j.scan_id=s.id AND j.status IN ('queued','running','retry_wait'))
+          ORDER BY s.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`)).rows[0];
+        if (spent) {
+          await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='budget',updated_at=clock_timestamp() WHERE id=$1 AND status IN ('queued','running')", [spent.id]);
+          return true;
+        }
         if (waited) {
           await requeueProviderFailures(client, waited.id, 1);
           await client.query("UPDATE campaign_cast_scans SET status='queued',pause_reason=NULL,resume_at=NULL,updated_at=clock_timestamp() WHERE id=$1 AND status='paused' AND pause_reason='provider_wait'", [waited.id]);
@@ -190,6 +201,12 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
             await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='tracking_off',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
             return true;
           }
+          // No turn starts once the request budget is spent. The scan keeps its progress until the user allows more.
+          if (scan.request_budget !== null && (await client.query(`SELECT usage.requests_used FROM campaign_cast_scans s
+            CROSS JOIN LATERAL (${scanUsageSql}) usage WHERE s.id=$1`, [scan.id])).rows[0].requests_used >= scan.request_budget) {
+            await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='budget',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+            return true;
+          }
           const jobId = await enqueueCastDiscoveryWithClient(client, { scope, turnId: source.turnId,
             execution: readCastDiscoveryExecution(scan.execution_snapshot), enabled: true });
           // A new user-requested scan may adopt cancelled work under its newly
@@ -222,8 +239,10 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
       const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId);
       return withTransaction(pool, client => readProgress(client, scope, id));
     },
-    async control(rawScope: CastScope, rawId: string, rawAction: "pause" | "resume" | "cancel") {
+    async control(rawScope: CastScope, rawId: string, rawAction: "pause" | "resume" | "cancel", rawOptions: CastBackfillResume = {}) {
       const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId), action = z.enum(["pause", "resume", "cancel"]).parse(rawAction);
+      const options = castBackfillResumeSchema.parse(rawOptions);
+      if (action !== "resume" && options.requestBudget !== undefined) throw new CampaignCastError("cast_invalid_request");
       return withTransaction(pool, async client => {
         if (!(await client.query("SELECT id FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId])).rows.length) {
           throw new CampaignCastError("cast_not_found");
@@ -235,6 +254,10 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           if (action !== "cancel") throw new CampaignCastError("cast_revision_conflict");
           return current;
         }
+        // A scan stopped by its budget resumes only with a larger one, or with none.
+        if (action === "resume" && (options.requestBudget === undefined ? current.pauseReason === "budget"
+          : options.requestBudget !== null && options.requestBudget <= (current.requestsUsed ?? 0))) throw new CampaignCastError("cast_invalid_request");
+        if (action === "resume" && options.requestBudget !== undefined) await client.query("UPDATE campaign_cast_scans SET request_budget=$2 WHERE id=$1", [id, options.requestBudget]);
         const status = action === "cancel" ? "cancelled" : action === "pause" ? "paused" : "queued";
         // The user says the provider is back: every turn the outage failed is sent again and the wait starts over.
         if (action === "resume" && current.pauseReason === "provider_wait") {
@@ -270,10 +293,10 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         const prepared = await prepareScan(client, scope, request, execution);
         if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
         const scan = (await client.query(`INSERT INTO campaign_cast_scans(campaign_id,owner_user_id,from_turn,through_turn,boundary,
-          execution_snapshot,idempotency_key,request_hash,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+          execution_snapshot,idempotency_key,request_hash,status,request_budget) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
         [scope.campaignId, scope.ownerUserId, request.fromTurn, request.throughTurn, JSON.stringify(prepared.preview.boundary),
           JSON.stringify(execution), request.idempotencyKey, requestHash,
-          prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued"])).rows[0];
+          prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued", request.requestBudget ?? null])).rows[0];
         for (const item of prepared.sources) {
           await client.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status,diagnostic_code)
             VALUES($1,$2,$3,$4,$5,$6,$7)`, [scan.id, scope.campaignId, scope.ownerUserId, item.source.turnNumber, JSON.stringify(item.source), item.status,

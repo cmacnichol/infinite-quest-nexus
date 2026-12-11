@@ -1,5 +1,5 @@
 import { castBackfillRequestSchema, type CastBackfillRequest, type CastBoundary } from "@infinite-quest/contracts";
-import type { CastScope, CastBackfillPreview, CastBackfillProgress, CastBackfillRetry, CastBackfillRetryAll } from "@infinite-quest/contracts";
+import type { CastScope, CastBackfillPreview, CastBackfillProgress, CastBackfillResume, CastBackfillRetry, CastBackfillRetryAll } from "@infinite-quest/contracts";
 
 export interface CastBackfillApplication {
   enabled: boolean;
@@ -7,7 +7,8 @@ export interface CastBackfillApplication {
   start(scope: CastScope, request: CastBackfillRequest): Promise<CastBackfillProgress>;
   latest(scope: CastScope): Promise<CastBackfillProgress | null>;
   get(scope: CastScope, id: string): Promise<CastBackfillProgress>;
-  control(scope: CastScope, id: string, action: "pause" | "resume" | "cancel"): Promise<CastBackfillProgress>;
+  /** `options` is for resume only. */
+  control(scope: CastScope, id: string, action: "pause" | "resume" | "cancel", options?: CastBackfillResume): Promise<CastBackfillProgress>;
   retry(scope: CastScope, id: string, request: CastBackfillRetry): Promise<CastBackfillProgress>;
   /** Retries every failed turn that can be sent again. */
   retryFailed(scope: CastScope, id: string, request: CastBackfillRetryAll): Promise<CastBackfillProgress>;

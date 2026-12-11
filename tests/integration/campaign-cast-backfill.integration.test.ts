@@ -630,6 +630,66 @@ describe("accepted-history scan preview", () => {
     expect(await drive(f.scope, scan.id)).toEqual([2, 3]);
     expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 3 });
   });
+  describe("a scan stops at its request budget", () => {
+    type Claim = NonNullable<Awaited<ReturnType<ReturnType<typeof createCastDiscoveryJobRepository>["claim"]>>>;
+    /** Sends one request for a claimed turn, as the worker does. False when the request may not be sent. */
+    async function send(f: Awaited<ReturnType<typeof fixture>>, claim: Claim, candidateOrdinal = 0) {
+      const accounting = createPostgresPreparedTextAttemptRepository(pool);
+      const reservation = { kind: "cast_discovery" as const, ownerUserId, jobId: claim.id, chunkOrdinal: claim.chunkOrdinal, claimAttempt: claim.attempt, leaseToken: claim.leaseToken };
+      const input = { logicalReservation: reservation, planProvenance: { planHash: f.execution.plan.planHash, preset: null },
+        candidateOrdinal, candidate: { modelId: "fixture", providerPolicy: {}, contextWindowTokens: 8000, maxOutputTokens: 2000 }, request: { body: "{}", payloadHash: "a".repeat(64) } };
+      const attempt = await accounting.reserve(input);
+      if (!attempt) return false;
+      await accounting.markDispatched(reservation, attempt.id, input.request.payloadHash);
+      return true;
+    }
+    /** Scans turns with one request each until the scan stops. Returns the turns that were sent. */
+    async function scan(f: Awaited<ReturnType<typeof fixture>>, scanId: string) {
+      const scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true), sent: number[] = [];
+      for (let step = 0; step < 50; step++) {
+        await scans.scheduleNext();
+        const claim = await jobs.claim("budget");
+        if (!claim) { if (!["queued", "running"].includes((await scans.get(f.scope, scanId)).status)) return sent; continue; }
+        if (!await send(f, claim)) throw new Error("A request was refused.");
+        sent.push(claim.source.turnNumber);
+        await jobs.checkpoint(claim, { version: 1, characters: [] }); await jobs.publish(claim);
+      }
+      throw new Error("The scan did not stop.");
+    }
+    it("pauses when the budget is spent and goes on with a larger budget or with none", async () => {
+      const f = await fixture(30000, 6), scans = createCastBackfillRepository(pool, () => true);
+      const started = await scans.start(f.scope, { ...f.request, requestBudget: 2 }, f.execution);
+      expect(started).toMatchObject({ requestBudget: 2, requestsUsed: 0 });
+      expect(await scan(f, started.id)).toEqual([1, 2]);
+      expect(await scans.get(f.scope, started.id)).toMatchObject({ status: "paused", pauseReason: "budget", requestBudget: 2, requestsUsed: 2, completeTurns: 2, failedTurns: 0 });
+      // Resuming needs a budget above what was sent.
+      await expect(scans.control(f.scope, started.id, "resume")).rejects.toMatchObject({ code: "cast_invalid_request" });
+      await expect(scans.control(f.scope, started.id, "resume", { requestBudget: 2 })).rejects.toMatchObject({ code: "cast_invalid_request" });
+      await expect(scans.control(f.scope, started.id, "pause", { requestBudget: 9 })).rejects.toMatchObject({ code: "cast_invalid_request" });
+      expect(await scans.control(f.scope, started.id, "resume", { requestBudget: 3 })).toMatchObject({ status: "queued", pauseReason: null, requestBudget: 3 });
+      expect(await scan(f, started.id)).toEqual([3]);
+      expect(await scans.get(f.scope, started.id)).toMatchObject({ status: "paused", pauseReason: "budget", requestsUsed: 3 });
+      expect(await scans.control(f.scope, started.id, "resume", { requestBudget: null })).toMatchObject({ status: "queued", requestBudget: null });
+      expect(await scan(f, started.id)).toEqual([4, 5, 6]);
+      expect(await scans.get(f.scope, started.id)).toMatchObject({ status: "complete", completeTurns: 6, requestsUsed: 6 });
+    });
+    it("refuses a request beyond the budget for a turn that is already running", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
+      const started = await scans.start(f.scope, { ...f.request, requestBudget: 1 }, f.execution);
+      await scans.scheduleNext();
+      const claim = (await jobs.claim("over-budget"))!;
+      expect(await send(f, claim)).toBe(true);
+      expect(await send(f, claim, 1)).toBe(false);
+      await pool.query("UPDATE campaign_cast_scans SET request_budget=2 WHERE id=$1", [started.id]);
+      expect(await send(f, claim, 1)).toBe(true);
+    });
+    it("does not limit a scan that has no budget, or other character tracking in the campaign", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+      const started = await scans.start(f.scope, f.request, f.execution);
+      expect(await scan(f, started.id)).toEqual([1, 2, 3]);
+      expect(await scans.get(f.scope, started.id)).toMatchObject({ status: "complete", requestBudget: null, requestsUsed: 3 });
+    });
+  });
   describe("a scan waits out a provider outage", () => {
     /** The wait the scan was given, in seconds. */
     const wait = async (id: string) => (await pool.query("SELECT round(extract(epoch FROM resume_at-updated_at))::int AS seconds FROM campaign_cast_scans WHERE id=$1", [id])).rows[0].seconds;
@@ -935,7 +995,12 @@ describe("accepted-history scan preview", () => {
       expect(preparations).toBe(2);
       expect((await app.inject({ method: "GET", url: base })).json()).toMatchObject({ scan, capabilities: { castBackfill: true } });
       expect((await app.inject({ method: "POST", url: `${base}/${scan.id}/pause`, payload: {} })).json()).toMatchObject({ status: "paused" });
-      expect((await app.inject({ method: "POST", url: `${base}/${scan.id}/resume`, payload: {} })).json()).toMatchObject({ status: "queued" });
+      // Only resume takes a request budget.
+      expect((await app.inject({ method: "POST", url: `${base}/${scan.id}/pause`, payload: { requestBudget: 5 } })).statusCode).toBe(422);
+      expect((await app.inject({ method: "POST", url: `${base}/${scan.id}/resume`, payload: { requestBudget: 0 } })).statusCode).toBe(422);
+      expect((await app.inject({ method: "POST", url: `${base}/${scan.id}/resume`, payload: { requestBudget: 5 } })).json()).toMatchObject({ status: "queued", requestBudget: 5 });
+      expect((await app.inject({ method: "POST", url: `${base}/${scan.id}/pause`, payload: {} })).json()).toMatchObject({ status: "paused" });
+      expect((await app.inject({ method: "POST", url: `${base}/${scan.id}/resume`, payload: {} })).json()).toMatchObject({ status: "queued", requestBudget: 5 });
       expect((await app.inject({ method: "POST", url: `${base}/${scan.id}/cancel`, payload: {} })).json()).toMatchObject({ status: "cancelled" });
       expect((await app.inject({ method: "GET", url: `${base}/${scan.id}` })).json()).toMatchObject({ status: "cancelled" });
     } finally { await app.close(); await single.end(); }

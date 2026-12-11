@@ -7,6 +7,9 @@ const turn = z.number().int().positive();
 const count = z.number().int().nonnegative();
 export const castBackfillRetrySchema = z.object({ ...castWriteBase, turnNumber: turn }).strict();
 export type CastBackfillRetry = z.infer<typeof castBackfillRetrySchema>;
+/** The body of a scan's resume. `requestBudget` replaces the scan's budget; null removes it. A scan stopped by its budget needs it. */
+export const castBackfillResumeSchema = z.object({ requestBudget: z.number().int().min(1).max(1_000_000).nullable().optional() }).strict();
+export type CastBackfillResume = z.infer<typeof castBackfillResumeSchema>;
 /** Retries every failed turn of a scan. */
 export const castBackfillRetryAllSchema = z.object({ ...castWriteBase }).strict();
 export type CastBackfillRetryAll = z.infer<typeof castBackfillRetryAllSchema>;
