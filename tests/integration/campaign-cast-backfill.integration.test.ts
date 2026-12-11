@@ -630,6 +630,29 @@ describe("accepted-history scan preview", () => {
     expect(await drive(f.scope, scan.id)).toEqual([2, 3]);
     expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 3 });
   });
+  it("schedules a scan of three thousand turns with a small, fixed number of statements", async () => {
+    const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+    const scan = await scans.start(f.scope, { ...f.request, follow: false }, f.execution);
+    await pool.query("UPDATE campaign_cast_scans SET through_turn=3000 WHERE id=$1", [scan.id]);
+    await pool.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status)
+      SELECT scan_id,campaign_id,owner_user_id,n,source,CASE WHEN n<2990 THEN 'complete' ELSE 'pending' END FROM campaign_cast_scan_sources, generate_series(4,3000) n
+      WHERE scan_id=$1 AND turn_number=1`, [scan.id]);
+    let statements = 0, rows = 0;
+    const counting = new Proxy(pool, { get: (target, key) => key !== "connect" ? Reflect.get(target, key) : async () => {
+      const client = await target.connect();
+      return new Proxy(client, { get: (inner, name) => {
+        if (name === "query") return async (...args: unknown[]) => { statements++; const result = await (inner.query as (...a: unknown[]) => Promise<{ rows?: unknown[] }>)(...args); rows += result.rows?.length ?? 0; return result; };
+        const value = Reflect.get(inner, name);
+        return typeof value === "function" ? value.bind(inner) : value;
+      } });
+    } });
+    expect(await createCastBackfillRepository(counting, () => true).scheduleNext()).toBe(true);
+    // The count does not depend on how many turns the scan has.
+    expect(statements).toBeLessThan(25);
+    expect(rows).toBeLessThan(40);
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "running" });
+    expect((await pool.query("SELECT turn_number FROM campaign_cast_discovery_jobs WHERE scan_id=$1", [scan.id])).rows).toEqual([{ turn_number: 1 }]);
+  });
   it("shares the worker between campaigns: scans do not hold back another campaign's new turns", async () => {
     const waiting = await fixture(30000, 2), scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
     // A campaign with no scan has two new turns waiting before either scan sends anything.

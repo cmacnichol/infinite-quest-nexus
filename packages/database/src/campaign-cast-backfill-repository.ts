@@ -146,7 +146,8 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         if (!campaign || !enabled()) return false;
         const scope = { campaignId: campaign.id as string, ownerUserId: campaign.owner_user_id as string };
         const scan = (await client.query("SELECT * FROM campaign_cast_scans WHERE campaign_id=$1 AND status IN ('queued','running') FOR UPDATE", [scope.campaignId])).rows[0];
-        const items = (await client.query("SELECT * FROM campaign_cast_scan_sources WHERE scan_id=$1 ORDER BY turn_number", [scan.id])).rows;
+        // Only the turns the scan is about to reach are read: a tick costs the same for a scan of ten turns or ten thousand.
+        const items = (await client.query("SELECT * FROM campaign_cast_scan_sources WHERE scan_id=$1 AND status='pending' ORDER BY turn_number LIMIT $2", [scan.id, SCHEDULER_TURNS_PER_TICK])).rows;
         const state = (await client.query("SELECT timeline_revision FROM campaign_cast_state WHERE campaign_id=$1", [scope.campaignId])).rows[0];
         let providerFailures: number = scan.provider_failures;
         // Publication and coverage changes wait for active Story generation to finish.
@@ -154,8 +155,6 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`,
         [scope.campaignId, scope.ownerUserId])).rows.length) return false;
         for (const item of items) {
-          // A failed turn is listed for a retry and never holds back the turns after it.
-          if (item.status === "complete" || item.status === "failed") continue;
           const source = castDiscoverySourceSchema.parse(item.source);
           // Rewinds and corrections re-plan the scan when they happen. This catches a story change that did not, before its turn is sent.
           const current = (await client.query(`SELECT effective_narration,correction_revision,turn_number FROM effective_turn_narrations
@@ -229,6 +228,8 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           await client.query("UPDATE campaign_cast_scans SET status='running',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
           return true;
         }
+        // Every turn read on this tick already had an outcome. The next tick reads the turns after them.
+        if (items.length === SCHEDULER_TURNS_PER_TICK) return true;
         // A following scan takes in the turns written while it ran, and ends only when it has caught up with the story.
         if (scan.follow && campaign.active_turn_number > scan.through_turn) {
           const timelineRevision: number = state?.timeline_revision ?? 0;
@@ -338,6 +339,8 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
   };
 }
 
+/** The scheduler settles at most this many turns that already have an outcome on one tick. */
+const SCHEDULER_TURNS_PER_TICK = 25;
 /** The diagnostics that mean the provider did not answer, as opposed to an answer that could not be used. */
 const PROVIDER_DIAGNOSTICS: readonly unknown[] = ["provider_timeout", "provider_failed"];
 /** This many turns failing one after another for a provider reason make the scan wait. */
