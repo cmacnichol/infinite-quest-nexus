@@ -269,6 +269,8 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         // budget or cancelling it when the user cancels the scan.
         // Automatic jobs run in turn order, but a job that has failed for good is a
         // reported gap awaiting explicit retry: it must not stop later turns.
+        // Inside a campaign a scan's current turn runs first. Across campaigns the job that has waited longest runs first,
+        // so a long scan takes its turn with every other campaign and cannot hold back their new turns.
         // Work frozen by a newer build is never picked: it keeps its place and its attempts, later automatic
         // jobs of its campaign wait behind it, and every other campaign runs.
         const candidate = (await client.query(`SELECT c.id, pick.job_id FROM campaigns c
@@ -280,7 +282,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
               AND s.status IN ('queued','running')
           ) scan ON true
           CROSS JOIN LATERAL (
-            SELECT j.id AS job_id, requested.priority FROM campaign_cast_discovery_jobs j
+            SELECT j.id AS job_id, j.available_at FROM campaign_cast_discovery_jobs j
             CROSS JOIN LATERAL (SELECT COALESCE(scan.id=j.scan_id OR (
               j.scan_id IS NULL AND scan.source->>'turnId'=j.turn_id::text
               AND (scan.source->>'timelineRevision')::int=j.timeline_revision
@@ -305,7 +307,7 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
           ) pick
           WHERE NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs live WHERE live.campaign_id=c.id
             AND live.status='running' AND live.lease_expires_at>clock_timestamp())
-          ORDER BY pick.priority DESC,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [scansEnabled(), CAST_DISCOVERY_PROTOCOL, factPolicies])).rows[0];
+          ORDER BY pick.available_at,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [scansEnabled(), CAST_DISCOVERY_PROTOCOL, factPolicies])).rows[0];
         if (!candidate || !enabled()) return null;
         // Recheck eligibility under the campaign lock: another worker may have
         // finished the selected job just before we obtained the lock.

@@ -630,6 +630,27 @@ describe("accepted-history scan preview", () => {
     expect(await drive(f.scope, scan.id)).toEqual([2, 3]);
     expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 3 });
   });
+  it("shares the worker between campaigns: scans do not hold back another campaign's new turns", async () => {
+    const waiting = await fixture(30000, 2), scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
+    // A campaign with no scan has two new turns waiting before either scan sends anything.
+    await withTransaction(pool, async client => {
+      for (const turnId of waiting.turnIds) await enqueueCastDiscoveryWithClient(client, { scope: waiting.scope, turnId, execution: waiting.execution, enabled: true });
+    });
+    const first = await fixture(30000, 8), second = await fixture(30000, 8);
+    await scans.start(first.scope, first.request, first.execution);
+    await scans.start(second.scope, second.request, second.execution);
+    const served: string[] = [];
+    for (let n = 0; n < 6; n++) {
+      await scans.scheduleNext(); await scans.scheduleNext();
+      const claim = (await jobs.claim("shared"))!;
+      served.push((await pool.query("SELECT campaign_id FROM campaign_cast_discovery_jobs WHERE id=$1", [claim.id])).rows[0].campaign_id);
+      await jobs.checkpoint(claim, { version: 1, characters: [] }); await jobs.publish(claim);
+    }
+    const count = (campaignId: string, among = served) => among.filter(id => id === campaignId).length;
+    expect(count(waiting.scope.campaignId, served.slice(0, 3))).toBe(2);
+    expect(count(first.scope.campaignId)).toBe(2);
+    expect(count(second.scope.campaignId)).toBe(2);
+  });
   describe("a scan follows turns written while it runs", () => {
     /** Accepts one more turn and queues its own tracking job, as new-turn tracking does. */
     async function accept(f: Awaited<ReturnType<typeof fixture>>, turnNumber: number) {
