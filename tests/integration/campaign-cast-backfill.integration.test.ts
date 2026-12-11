@@ -519,16 +519,20 @@ describe("accepted-history scan preview", () => {
     expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 3 });
     expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [f.scope.campaignId])).rows[0].n).toBe(3);
   });
-  it("does not schedule paused scans and cancels stale frozen sources", async () => {
+  it("does not schedule paused scans, and scans a turn again when its narration changed without notice", async () => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
     const scan = await scans.start(f.scope, f.request, f.execution);
     await scans.control(f.scope, scan.id, "pause");
     expect(await scans.scheduleNext()).toBe(false);
     await scans.control(f.scope, scan.id, "resume");
     await pool.query("UPDATE turns SET narration='Replaced narration.' WHERE id=$1", [f.turnIds[0]]);
+    // The first tick sees the changed turn and re-plans; nothing is sent for the old narration.
     await scans.scheduleNext();
-    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "cancelled", completeTurns: 0 });
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "queued", completeTurns: 0, throughTurn: 3 });
     expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_discovery_jobs WHERE campaign_id=$1", [f.scope.campaignId])).rows[0].n).toBe(0);
+    await scans.scheduleNext();
+    const claim = (await createCastDiscoveryJobRepository(pool, () => true, () => true).claim("changed-narration"))!;
+    expect(claim.source.paragraphs.map(paragraph => paragraph.text).join("")).toBe("Replaced narration.");
   });
   it("allows forward work while the scan is paused, skips paused scan jobs and fences cancelled publication", async () => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
@@ -609,7 +613,7 @@ describe("accepted-history scan preview", () => {
     expect(await jobs.publish(resumed)).toBe("complete");
     expect((await jobs.claim("new-forward"))?.source.turnNumber).toBe(3);
   });
-  it.each([false, true])("cancels scans at the lifecycle boundary without converting scan jobs to forward work (scheduled=%s)", async scheduled => {
+  it.each([false, true])("keeps a scan through a correction and scans the corrected turn as its own work (scheduled=%s)", async scheduled => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
     const scan = await scans.start(f.scope, f.request, f.execution);
     if (scheduled) await scans.scheduleNext();
@@ -617,8 +621,98 @@ describe("accepted-history scan preview", () => {
       await client.query("UPDATE turns SET narration='Corrected narration.' WHERE id=$1", [f.turnIds[0]]);
       await applyCastBoundaryChange(client, f.scope, { turnNumber: 3, changeKey: "scan-correction" });
     });
-    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "cancelled" });
-    expect(await createCastDiscoveryJobRepository(pool, () => true, () => true).claim("after-correction")).toBeNull();
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: scheduled ? "running" : "queued", throughTurn: 3, completeTurns: 0 });
+    await scans.scheduleNext();
+    const jobs = createCastDiscoveryJobRepository(pool, () => true, () => true), claim = (await jobs.claim("after-correction"))!;
+    expect(claim.source.paragraphs.map(paragraph => paragraph.text).join("")).toBe("Corrected narration.");
+    expect((await pool.query("SELECT scan_id FROM campaign_cast_discovery_jobs WHERE id=$1", [claim.id])).rows[0].scan_id).toBe(scan.id);
+    await jobs.checkpoint(claim, { version: 1, characters: [] }); await jobs.publish(claim);
+    expect(await drive(f.scope, scan.id)).toEqual([2, 3]);
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 3 });
+  });
+  describe("a scan re-plans when the story changes", () => {
+    /** Completes the scan's next `count` turns and lets the scheduler record the last of them. */
+    async function complete(count: number) {
+      const scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
+      for (let n = 0; n < count; n++) {
+        await scans.scheduleNext();
+        const claim = (await jobs.claim("complete"))!;
+        await jobs.checkpoint(claim, { version: 1, characters: [] }); await jobs.publish(claim);
+      }
+      await scans.scheduleNext();
+    }
+    const rewind = (f: Awaited<ReturnType<typeof fixture>>, to: number) => withTransaction(pool, async client => {
+      await client.query("DELETE FROM turns WHERE campaign_id=$1 AND turn_number>$2", [f.scope.campaignId, to]);
+      await client.query("UPDATE campaigns SET active_turn_number=$2 WHERE id=$1", [f.scope.campaignId, to]);
+      await applyCastBoundaryChange(client, f.scope, { turnNumber: to, changeKey: randomUUID() });
+    });
+    it("keeps finished turns and drops the turns beyond a rewind", async () => {
+      const f = await fixture(30000, 8), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await complete(3);
+      await rewind(f, 5);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "running", fromTurn: 1, throughTurn: 5, completeTurns: 3, failedTurns: 0 });
+      expect(await drive(f.scope, scan.id)).toEqual([4, 5]);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 5 });
+    });
+    it("revokes a request in flight for a turn that a rewind removed, and completes over what is left", async () => {
+      const f = await fixture(30000, 6), scans = createCastBackfillRepository(pool, () => true), jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await complete(3);
+      const leased = (await jobs.claim("in-flight"))!;
+      expect(leased.source.turnNumber).toBe(4);
+      await rewind(f, 2);
+      expect(await jobs.checkpoint(leased, { version: 1, characters: [] })).toBe(false);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ throughTurn: 2, completeTurns: 2 });
+      await scans.scheduleNext();
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", fromTurn: 1, throughTurn: 2, completeTurns: 2 });
+      expect(await jobs.claim("nothing-left")).toBeNull();
+    });
+    it("scans only the corrected turn again", async () => {
+      const f = await fixture(30000, 4), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await complete(3);
+      await withTransaction(pool, async client => {
+        await client.query("UPDATE turns SET narration='Mara has green eyes.' WHERE id=$1", [f.turnIds[1]]);
+        await applyCastBoundaryChange(client, f.scope, { turnNumber: 4, changeKey: "correct-turn-2" });
+      });
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "running", throughTurn: 4, completeTurns: 2 });
+      expect(await drive(f.scope, scan.id)).toEqual([2, 4]);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 4 });
+    });
+    it("keeps a paused scan paused when its latest turn is replaced", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await complete(1);
+      await scans.control(f.scope, scan.id, "pause");
+      const replacement = randomUUID();
+      await withTransaction(pool, async client => {
+        await client.query("DELETE FROM turns WHERE id=$1", [f.turnIds[2]]);
+        await client.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,3,'Mara leaves.')", [replacement, ownerUserId, f.scope.campaignId]);
+        await applyCastBoundaryChange(client, f.scope, { turnNumber: 3, changeKey: "replace-turn-3" });
+      });
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "paused", pauseReason: "user", throughTurn: 3, completeTurns: 1 });
+      expect((await pool.query("SELECT source->>'turnId' AS turn,status FROM campaign_cast_scan_sources WHERE scan_id=$1 AND turn_number=3", [scan.id])).rows[0]).toEqual({ turn: replacement, status: "pending" });
+      await scans.control(f.scope, scan.id, "resume");
+      expect(await drive(f.scope, scan.id)).toEqual([2, 3]);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 3 });
+    });
+    it("cancels a scan whose whole range a rewind removed", async () => {
+      const f = await fixture(30000, 5), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, { ...f.request, fromTurn: 3 }, f.execution);
+      await rewind(f, 2);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "cancelled" });
+    });
+    it("runs a failed scan to completion when a rewind removes its failed turns", async () => {
+      const f = await fixture(30000, 4), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await drive(f.scope, scan.id, turn => turn === 4 ? "provider_failed" : "ok");
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", failedTurns: 1 });
+      await rewind(f, 3);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "queued", throughTurn: 3, failedTurns: 0 });
+      await drive(f.scope, scan.id);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 3 });
+    });
   });
   it("retains newly published progress when cancellation precedes the next scheduler tick", async () => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
