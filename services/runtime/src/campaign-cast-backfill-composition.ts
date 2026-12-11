@@ -51,6 +51,6 @@ export function createApiCastBackfillApplication(pool: DatabasePool,
       if (replay) return replay;
       return repository.start(scope, request, await prepare(scope, request.providerProfileId));
     },
-    latest: repository.latest, get: repository.get, control: repository.control, retry: repository.retry
+    latest: repository.latest, get: repository.get, control: repository.control, retry: repository.retry, retryFailed: repository.retryFailed
   };
 }

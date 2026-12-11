@@ -187,7 +187,12 @@ async function hasLiveReservation(client: DatabaseClient, value: LogicalReservat
         AND job.timeline_revision=state.timeline_revision AND job.narration_revision=source.correction_revision
         AND job.turn_number<=$6 AND job.retry_generation=$7
         AND (NOT $8::boolean OR job.scan_id IS NULL OR EXISTS (
-          SELECT 1 FROM campaign_cast_scans scan WHERE scan.id=job.scan_id AND scan.status IN ('queued','running')))
+          SELECT 1 FROM campaign_cast_scans scan WHERE scan.id=job.scan_id AND scan.status IN ('queued','running')
+            -- A scan with a request budget sends nothing once its own jobs have sent that many requests.
+            AND (scan.request_budget IS NULL OR scan.request_budget>(SELECT count(*) FROM campaign_cast_discovery_jobs spent
+              JOIN prepared_text_physical_attempts sent ON sent.logical_kind='cast_discovery' AND sent.logical_reservation->>'jobId'=spent.id::text
+                AND sent.owner_user_id=spent.owner_user_id AND sent.dispatched_at IS NOT NULL
+              WHERE spent.scan_id=scan.id))))
         FOR UPDATE OF job`,
     [value.jobId, value.ownerUserId, value.chunkOrdinal, value.claimAttempt, value.leaseToken, campaign.active_turn_number, value.retryGeneration ?? 0, beforeDispatch]);
     return Boolean(result.rows[0]);

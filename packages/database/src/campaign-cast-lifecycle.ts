@@ -5,7 +5,7 @@ import type { DatabaseClient } from "./pool.js";
 import { rebuildCastWithClient } from "./campaign-cast-repository.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 import { reconcileCastDiscoveryBoundary } from "./campaign-cast-job-repository.js";
-import { cancelCastScansWithClient } from "./campaign-cast-backfill-repository.js";
+import { replanCastScansWithClient } from "./campaign-cast-backfill-repository.js";
 import { cancelFleshOutOfMissingCharacters } from "./campaign-cast-flesh-out-repository.js";
 import { copyScenePins } from "./campaign-cast-scene-pin-repository.js";
 import { copyCastPhotos } from "./campaign-cast-photo-repository.js";
@@ -15,8 +15,8 @@ export async function applyCastBoundaryChange(client: DatabaseClient, scope: Cas
   await client.query("SELECT id FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId]);
   const state = (await client.query("SELECT last_boundary_change_key FROM campaign_cast_state WHERE campaign_id=$1 AND owner_user_id=$2", [scope.campaignId, scope.ownerUserId])).rows[0];
   if (state?.last_boundary_change_key === boundary.changeKey) return;
-  await cancelCastScansWithClient(client, scope);
-  if (!state) return;
+  // A campaign that tracks nothing yet has no timeline to move; its scans still follow the story.
+  if (!state) { await replanCastScansWithClient(client, scope, boundary.turnNumber); return; }
   // Match the campaign history lifecycle: discarded future user edits cannot reappear
   // when a new timeline reaches the same turn number.
   const events = (await client.query("SELECT id,payload FROM campaign_cast_events WHERE campaign_id=$1 AND owner_user_id=$2 AND effective_turn_number>$3", [scope.campaignId, scope.ownerUserId, boundary.turnNumber])).rows;
@@ -48,6 +48,8 @@ export async function applyCastBoundaryChange(client: DatabaseClient, scope: Cas
   await rebuildCastWithClient(client, scope);
   await cancelFleshOutOfMissingCharacters(client, scope);
   await reconcileCastDiscoveryBoundary(client, scope, boundary.turnNumber);
+  // After the jobs: a scan keeps the turns the story still has and scans a changed turn again.
+  await replanCastScansWithClient(client, scope, boundary.turnNumber);
 }
 
 /** Copy only retained authority, using explicit mappings supplied by the caller. */

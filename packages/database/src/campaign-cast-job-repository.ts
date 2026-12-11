@@ -269,18 +269,20 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
         // budget or cancelling it when the user cancels the scan.
         // Automatic jobs run in turn order, but a job that has failed for good is a
         // reported gap awaiting explicit retry: it must not stop later turns.
+        // Inside a campaign a scan's current turn runs first. Across campaigns the job that has waited longest runs first,
+        // so a long scan takes its turn with every other campaign and cannot hold back their new turns.
         // Work frozen by a newer build is never picked: it keeps its place and its attempts, later automatic
         // jobs of its campaign wait behind it, and every other campaign runs.
         const candidate = (await client.query(`SELECT c.id, pick.job_id FROM campaigns c
           LEFT JOIN LATERAL (
             SELECT s.id, head.source FROM campaign_cast_scans s
             LEFT JOIN LATERAL (SELECT p.source FROM campaign_cast_scan_sources p
-              WHERE p.scan_id=s.id AND p.status<>'complete' ORDER BY p.turn_number LIMIT 1) head ON true
+              WHERE p.scan_id=s.id AND p.status='pending' ORDER BY p.turn_number LIMIT 1) head ON true
             WHERE $1::boolean AND s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
               AND s.status IN ('queued','running')
           ) scan ON true
           CROSS JOIN LATERAL (
-            SELECT j.id AS job_id, requested.priority FROM campaign_cast_discovery_jobs j
+            SELECT j.id AS job_id, j.available_at FROM campaign_cast_discovery_jobs j
             CROSS JOIN LATERAL (SELECT COALESCE(scan.id=j.scan_id OR (
               j.scan_id IS NULL AND scan.source->>'turnId'=j.turn_id::text
               AND (scan.source->>'timelineRevision')::int=j.timeline_revision
@@ -294,11 +296,18 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
                 SELECT 1 FROM campaign_cast_discovery_jobs earlier WHERE earlier.campaign_id=c.id
                   AND earlier.scan_id IS NULL AND earlier.status NOT IN ('complete','cancelled','failed')
                   AND (earlier.turn_number,earlier.created_at,earlier.id)<(j.turn_number,j.created_at,j.id))))
+              -- A scan that follows the story takes the turns written while it runs, in order. Their own jobs wait for it,
+              -- also while it is paused, so those turns are read after the ones before them.
+              AND (requested.priority OR j.scan_id IS NOT NULL OR NOT EXISTS (
+                SELECT 1 FROM campaign_cast_scans following WHERE $1::boolean AND following.campaign_id=c.id AND following.owner_user_id=c.owner_user_id
+                  AND following.follow AND following.status IN ('queued','running','paused')
+                  AND j.turn_number>COALESCE((SELECT min(p.turn_number) FROM campaign_cast_scan_sources p
+                    WHERE p.scan_id=following.id AND p.status='pending'), following.through_turn)))
             ORDER BY requested.priority DESC,j.turn_number,j.created_at,j.id LIMIT 1
           ) pick
           WHERE NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs live WHERE live.campaign_id=c.id
             AND live.status='running' AND live.lease_expires_at>clock_timestamp())
-          ORDER BY pick.priority DESC,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [scansEnabled(), CAST_DISCOVERY_PROTOCOL, factPolicies])).rows[0];
+          ORDER BY pick.available_at,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`, [scansEnabled(), CAST_DISCOVERY_PROTOCOL, factPolicies])).rows[0];
         if (!candidate || !enabled()) return null;
         // Recheck eligibility under the campaign lock: another worker may have
         // finished the selected job just before we obtained the lock.

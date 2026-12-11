@@ -22,7 +22,7 @@ import { createNexusHttpClient, type NexusHttpClientOptions } from "./http-clien
 import { validatedRequest } from "./api-client.js";
 import { campaignCharacterPhotos } from "./character-photo-api.js";
 import { readerTurnResponseSchema, readerTurnNumberSchema } from "@infinite-quest/contracts";
-import { castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, castBackfillRetrySchema,
+import { castBackfillRequestSchema, castBackfillPreviewSchema, castBackfillProgressSchema, castBackfillRetrySchema, castBackfillRetryAllSchema, castBackfillResumeSchema, type CastBackfillRetryAll, type CastBackfillResume,
   type CastBackfillRequest, type CastBackfillRetry } from "@infinite-quest/contracts";
 import { campaignUpdateSchema, castMatchPageSchema, castMatchQuerySchema, forgetCastAliasSchema, nonCharacterRuleListSchema, nonCharacterRuleRequestSchema,
   type CharacterMatchingSetting, type ForgetCastAlias } from "@infinite-quest/contracts";
@@ -118,13 +118,19 @@ export function createCampaignCastApi(options: NexusHttpClientOptions = {
         const path = `${pathFor(campaignId)}/scans`, value = validatedRequest(castBackfillRequestSchema, input, "POST", path);
         return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castBackfillProgressSchema });
       },
-      async control(campaignId: string, id: string, action: "pause" | "resume" | "cancel") {
+      /** `options` is for resume only: a scan stopped by its request budget needs a larger one, or null for none. */
+      async control(campaignId: string, id: string, action: "pause" | "resume" | "cancel", options: CastBackfillResume = {}) {
         const operation = z.enum(["pause", "resume", "cancel"]).parse(action);
         return http.request({ method: "POST", path: `${pathFor(campaignId)}/scans/${encodeURIComponent(id)}/${operation}`,
-          body: { kind: "json", value: {} }, responseSchema: castBackfillProgressSchema });
+          body: { kind: "json", value: operation === "resume" ? castBackfillResumeSchema.parse(options) : {} }, responseSchema: castBackfillProgressSchema });
       },
       async retry(campaignId: string, id: string, input: CastBackfillRetry) {
         const path = `${pathFor(campaignId)}/scans/${encodeURIComponent(id)}/retry`, value = validatedRequest(castBackfillRetrySchema, input, "POST", path);
+        return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castBackfillProgressSchema });
+      },
+      /** Retries every failed turn of the scan that can be sent again. */
+      async retryFailed(campaignId: string, id: string, input: CastBackfillRetryAll) {
+        const path = `${pathFor(campaignId)}/scans/${encodeURIComponent(id)}/retry-failed`, value = validatedRequest(castBackfillRetryAllSchema, input, "POST", path);
         return http.request({ method: "POST", path, body: { kind: "json", value }, responseSchema: castBackfillProgressSchema });
       }
     },

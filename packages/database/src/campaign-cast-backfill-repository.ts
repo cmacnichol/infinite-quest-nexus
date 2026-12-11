@@ -10,8 +10,20 @@ import { readCastDiscoveryStatus } from "./campaign-cast-status-repository.js";
 import { readCastSnapshotWithClient } from "./campaign-cast-repository.js";
 import { readCastReviewItems } from "./campaign-cast-review-read.js";
 import { z } from "zod";
-import { castBackfillRetrySchema, type CastBackfillRetry } from "../../contracts/src/campaign-cast-backfill.js";
+import { castBackfillRetrySchema, castBackfillRetryAllSchema, castBackfillResumeSchema, type CastBackfillRetry, type CastBackfillRetryAll, type CastBackfillResume } from "../../contracts/src/campaign-cast-backfill.js";
 import { createCastDiscoveryJobRepository } from "./campaign-cast-job-repository.js";
+
+/**
+ * What a scan's own jobs have spent, for the scan aliased `s`. A job the scan only reused from new-turn tracking
+ * has no `scan_id` and is not counted. Tokens and cost are null when no reply reported any; the cost is in US dollars.
+ */
+const scanUsageSql = `SELECT count(*) FILTER (WHERE a.dispatched_at IS NOT NULL)::int AS requests_used,
+    sum((a.usage->>'totalTokens')::bigint) FILTER (WHERE a.status='completed' AND a.usage->>'totalTokens' ~ '^[0-9]{1,15}$') AS tokens_used,
+    sum((a.reported_cost->>'amount')::numeric) FILTER (WHERE a.status='completed' AND a.reported_cost->>'currency'='USD'
+      AND a.reported_cost->>'amount' ~ '^[0-9]{1,12}([.][0-9]{1,12})?$') AS reported_cost
+  FROM campaign_cast_discovery_jobs j JOIN prepared_text_physical_attempts a
+    ON a.logical_kind='cast_discovery' AND a.logical_reservation->>'jobId'=j.id::text AND a.owner_user_id=j.owner_user_id
+  WHERE j.scan_id=s.id`;
 
 async function readProgress(client: DatabaseClient, scope: CastScope, id: string) {
   const row = (await client.query(`SELECT s.*,
@@ -23,8 +35,15 @@ async function readProgress(client: DatabaseClient, scope: CastScope, id: string
         AND j.turn_id::text=p.source->>'turnId' AND j.narration_revision=(p.source->>'narrationRevision')::int
         AND j.source_hash=p.source->>'sourceHash' AND j.status<>'cancelled'
       JOIN campaign_cast_discovery_candidates d ON d.job_id=j.id AND d.campaign_id=j.campaign_id AND d.owner_user_id=j.owner_user_id
-      WHERE p.scan_id=s.id AND d.status='pending') AS pending_candidate_ids
-    FROM campaign_cast_scans s WHERE s.id=$1 AND s.campaign_id=$2 AND s.owner_user_id=$3`, [id, scope.campaignId, scope.ownerUserId])).rows[0];
+      WHERE p.scan_id=s.id AND d.status='pending') AS pending_candidate_ids,
+    ARRAY(SELECT jsonb_build_object('turnNumber',p.turn_number,'diagnosticCode',p.diagnostic_code) FROM campaign_cast_scan_sources p
+      WHERE p.scan_id=s.id AND p.status='failed' ORDER BY p.turn_number LIMIT 50) AS failed_turn_list,
+    usage.requests_used,usage.tokens_used,usage.reported_cost,
+    CASE WHEN s.follow AND s.status IN ('queued','running','paused') THEN (SELECT count(*)::int FROM campaign_cast_discovery_jobs j
+      WHERE j.campaign_id=s.campaign_id AND j.owner_user_id=s.owner_user_id AND j.scan_id IS NULL AND j.turn_number>s.through_turn
+        AND j.status IN ('queued','running','retry_wait')) ELSE 0 END AS waiting_new_turns
+    FROM campaign_cast_scans s CROSS JOIN LATERAL (${scanUsageSql}) usage
+    WHERE s.id=$1 AND s.campaign_id=$2 AND s.owner_user_id=$3`, [id, scope.campaignId, scope.ownerUserId])).rows[0];
   if (!row) throw new CampaignCastError("cast_not_found");
   // Progress is polled, so the review read runs only when the scan has pending rows. It takes no campaign lock.
   const pending = new Set<string>(row.pending_candidate_ids);
@@ -32,7 +51,11 @@ async function readProgress(client: DatabaseClient, scope: CastScope, id: string
     : (await readCastReviewItems(client, scope, await readCastSnapshotWithClient(client, scope))).filter(item => pending.has(item.id)).length;
   return castBackfillProgressSchema.parse({ id: row.id, fromTurn: row.from_turn, throughTurn: row.through_turn,
     completeTurns: row.complete_turns, failedTurns: row.failed_turns, firstFailedTurn: row.first_failed_turn,
-    pendingReviewCount, status: row.status });
+    pendingReviewCount, status: row.status, follow: row.follow, pauseReason: row.pause_reason,
+    resumeAt: row.resume_at ? new Date(row.resume_at).toISOString() : null, requestBudget: row.request_budget,
+    requestsUsed: row.requests_used, tokensUsed: row.tokens_used === null ? null : Number(row.tokens_used),
+    reportedCost: row.reported_cost === null ? null : Number(row.reported_cost),
+    waitingNewTurns: row.waiting_new_turns, failedTurnList: row.failed_turn_list });
 }
 
 export function createCastBackfillRepository(pool: DatabasePool, enabled = () => false) {
@@ -45,32 +68,24 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         await assertCampaignTracksDiscovery(client, scope);
         const scan = await readProgress(client, scope, id);
         if (scan.status === "cancelled") throw new CampaignCastError("cast_revision_conflict");
-        const item = (await client.query("SELECT source FROM campaign_cast_scan_sources WHERE scan_id=$1 AND turn_number=$2", [id, request.turnNumber])).rows[0];
-        if (!item) throw new CampaignCastError("cast_not_found");
-        const source = castDiscoverySourceSchema.parse(item.source);
-        const job = (await client.query(`SELECT id,status,retry_generation,execution_snapshot FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND owner_user_id=$2
-          AND turn_id=$3 AND narration_revision=$4 AND timeline_revision=$5 AND source_hash=$6 AND protocol=$7`,
-        [scope.campaignId, scope.ownerUserId, source.turnId, source.narrationRevision, source.timelineRevision, source.sourceHash, CAST_DISCOVERY_PROTOCOL])).rows[0];
-        if (!job) throw new CampaignCastError("cast_invalid_request");
-        const scanSnapshot: unknown = job.execution_snapshot.unavailable
-          ? (await client.query("SELECT execution_snapshot FROM campaign_cast_scans WHERE id=$1", [id])).rows[0].execution_snapshot : undefined;
-        if (isHeldCastDiscoverySnapshot(scanSnapshot ?? job.execution_snapshot)) throw new CampaignCastError("cast_discovery_unavailable");
-        const replacement = scanSnapshot === undefined ? undefined : readCastDiscoveryExecution(scanSnapshot);
-        const retry = await createCastDiscoveryJobRepository(pool, enabled, enabled).retryFailed(scope, job.id, {
-          expectedCastRevision: request.expectedCastRevision, expectedBoundary: request.expectedBoundary,
-          idempotencyKey: `scan:${id}:${sha256(request.idempotencyKey)}`
-        }, replacement, client);
-        // Only a newly authorized retry becomes scan work. Receipt replay must not
-        // reassign a completed job or work subsequently authorized elsewhere.
-        if (job.status === "failed" && retry.retryGeneration > job.retry_generation) {
-          await client.query("UPDATE campaign_cast_discovery_jobs SET scan_id=$2 WHERE id=$1", [job.id, id]);
-        }
-        const retried = (await client.query("SELECT status FROM campaign_cast_discovery_jobs WHERE id=$1", [job.id])).rows[0];
-        await client.query("UPDATE campaign_cast_scan_sources SET status=$3 WHERE scan_id=$1 AND turn_number=$2",
-          [id, request.turnNumber, retried.status === "complete" ? "complete" : retried.status === "failed" ? "failed" : "pending"]);
-        await client.query(`UPDATE campaign_cast_scans SET status=CASE WHEN status IN ('paused','complete') THEN status
-          WHEN EXISTS (SELECT 1 FROM campaign_cast_scan_sources p WHERE p.scan_id=$1 AND p.status='failed') THEN 'failed' ELSE 'queued' END,
-          updated_at=clock_timestamp() WHERE id=$1`, [id]);
+        if (await retryScanTurn(pool, enabled, client, scope, id, request.turnNumber, request, `scan:${id}:${sha256(request.idempotencyKey)}`) === "absent") throw new CampaignCastError("cast_invalid_request");
+        await requeueScanAfterRetry(client, id);
+        return readProgress(client, scope, id);
+      });
+    },
+    /** Retries every failed turn that can be sent again, in turn order. A turn that is too large for a scan stays failed. */
+    async retryFailed(rawScope: CastScope, rawId: string, rawRequest: CastBackfillRetryAll) {
+      const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId), request = castBackfillRetryAllSchema.parse(rawRequest);
+      return withTransaction(pool, async client => {
+        if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
+        if (!(await client.query("SELECT id FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId])).rows.length) throw new CampaignCastError("cast_not_found");
+        await assertCampaignTracksDiscovery(client, scope);
+        const scan = await readProgress(client, scope, id);
+        if (scan.status === "cancelled") throw new CampaignCastError("cast_revision_conflict");
+        const failed = (await client.query("SELECT turn_number FROM campaign_cast_scan_sources WHERE scan_id=$1 AND status='failed' ORDER BY turn_number", [id])).rows;
+        const key = sha256(request.idempotencyKey);
+        for (const item of failed) await retryScanTurn(pool, enabled, client, scope, id, item.turn_number, request, `scan:${id}:all:${key}:${item.turn_number}`, true);
+        await requeueScanAfterRetry(client, id);
         return readProgress(client, scope, id);
       });
     },
@@ -97,6 +112,26 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
     async scheduleNext() {
       if (!enabled()) return false;
       return withTransaction(pool, async client => {
+        // A scan that waited out a provider outage tries one failed turn. If the provider answers, the rest follow.
+        const waited = (await client.query(`SELECT s.id FROM campaigns c JOIN campaign_cast_scans s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
+          WHERE s.status='paused' AND s.pause_reason='provider_wait' AND s.resume_at<=clock_timestamp()
+          ORDER BY s.resume_at,s.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`)).rows[0];
+        // A scan that spent its request budget while a turn was in flight stops here: that turn can send nothing more.
+        // A scan between turns stops below, after its finished turns are recorded.
+        const spent = (await client.query(`SELECT s.id FROM campaigns c JOIN campaign_cast_scans s ON s.campaign_id=c.id AND s.owner_user_id=c.owner_user_id
+          CROSS JOIN LATERAL (${scanUsageSql}) usage
+          WHERE s.status IN ('queued','running') AND s.request_budget IS NOT NULL AND usage.requests_used>=s.request_budget
+            AND EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j WHERE j.scan_id=s.id AND j.status IN ('queued','running','retry_wait'))
+          ORDER BY s.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`)).rows[0];
+        if (spent) {
+          await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='budget',updated_at=clock_timestamp() WHERE id=$1 AND status IN ('queued','running')", [spent.id]);
+          return true;
+        }
+        if (waited) {
+          await requeueProviderFailures(client, waited.id, 1);
+          await client.query("UPDATE campaign_cast_scans SET status='queued',pause_reason=NULL,resume_at=NULL,updated_at=clock_timestamp() WHERE id=$1 AND status='paused' AND pause_reason='provider_wait'", [waited.id]);
+          return true;
+        }
         // A campaign with a scan or an unfinished discovery job from a newer build waits whole. Picking it would stop every campaign after it.
         const campaign = (await client.query(`SELECT c.id,c.owner_user_id,c.active_turn_number,c.character_tracking FROM campaigns c
           WHERE EXISTS (SELECT 1 FROM campaign_cast_scans s WHERE s.campaign_id=c.id AND s.status IN ('queued','running')
@@ -111,50 +146,69 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         if (!campaign || !enabled()) return false;
         const scope = { campaignId: campaign.id as string, ownerUserId: campaign.owner_user_id as string };
         const scan = (await client.query("SELECT * FROM campaign_cast_scans WHERE campaign_id=$1 AND status IN ('queued','running') FOR UPDATE", [scope.campaignId])).rows[0];
-        const items = (await client.query("SELECT * FROM campaign_cast_scan_sources WHERE scan_id=$1 ORDER BY turn_number", [scan.id])).rows;
+        // Only the turns the scan is about to reach are read: a tick costs the same for a scan of ten turns or ten thousand.
+        const items = (await client.query("SELECT * FROM campaign_cast_scan_sources WHERE scan_id=$1 AND status='pending' ORDER BY turn_number LIMIT $2", [scan.id, SCHEDULER_TURNS_PER_TICK])).rows;
         const state = (await client.query("SELECT timeline_revision FROM campaign_cast_state WHERE campaign_id=$1", [scope.campaignId])).rows[0];
-        for (const item of items) {
-          const source = castDiscoverySourceSchema.parse(item.source);
-          const current = (await client.query(`SELECT effective_narration,correction_revision,turn_number FROM effective_turn_narrations
-            WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3`, [source.turnId, scope.campaignId, scope.ownerUserId])).rows[0];
-          if (source.scope.campaignId !== scope.campaignId || source.scope.ownerUserId !== scope.ownerUserId
-            || !current || current.turn_number !== source.turnNumber || source.turnNumber > campaign.active_turn_number
-            || current.correction_revision !== source.narrationRevision || sha256(current.effective_narration) !== source.sourceHash
-            || (state?.timeline_revision ?? 0) !== source.timelineRevision) {
-            await cancelScan(client, scan.id);
-            return true;
-          }
-        }
+        let providerFailures: number = scan.provider_failures;
         // Publication and coverage changes wait for active Story generation to finish.
         if ((await client.query(`SELECT id FROM generation_jobs WHERE campaign_id=$1 AND owner_user_id=$2
           AND status IN ('queued','replacement_queued','assessing','generating','validating','committing','recoverable') LIMIT 1`,
         [scope.campaignId, scope.ownerUserId])).rows.length) return false;
         for (const item of items) {
-          if (item.status === "complete") continue;
-          if (item.status === "failed") {
-            await client.query("UPDATE campaign_cast_scans SET status='failed',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+          const source = castDiscoverySourceSchema.parse(item.source);
+          // Rewinds and corrections re-plan the scan when they happen. This catches a story change that did not, before its turn is sent.
+          const current = (await client.query(`SELECT effective_narration,correction_revision,turn_number FROM effective_turn_narrations
+            WHERE turn_id=$1 AND campaign_id=$2 AND owner_user_id=$3`, [source.turnId, scope.campaignId, scope.ownerUserId])).rows[0];
+          if (!current || current.turn_number !== source.turnNumber || source.turnNumber > campaign.active_turn_number
+            || current.correction_revision !== source.narrationRevision || sha256(current.effective_narration) !== source.sourceHash
+            || (state?.timeline_revision ?? 0) !== source.timelineRevision) {
+            await replanCastScansWithClient(client, scope, campaign.active_turn_number);
             return true;
           }
-          const source = castDiscoverySourceSchema.parse(item.source);
-          const existing = (await client.query(`SELECT id,status,scan_id,chunk_ordinal<jsonb_array_length(chunks) AS runnable,execution_snapshot->'unavailable' IS NOT NULL AS unavailable FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+          const existing = (await client.query(`SELECT id,status,scan_id,diagnostic_code,chunk_ordinal<jsonb_array_length(chunks) AS runnable,execution_snapshot->'unavailable' IS NOT NULL AS unavailable FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND owner_user_id=$2
             AND turn_id=$3 AND narration_revision=$4 AND timeline_revision=$5 AND source_hash=$6 AND protocol=$7`,
           [scope.campaignId, scope.ownerUserId, source.turnId, source.narrationRevision, source.timelineRevision, source.sourceHash, CAST_DISCOVERY_PROTOCOL])).rows[0];
           if (existing?.status === "complete") {
-            await client.query("UPDATE campaign_cast_scan_sources SET status='complete' WHERE scan_id=$1 AND turn_number=$2", [scan.id, source.turnNumber]);
+            await client.query("UPDATE campaign_cast_scan_sources SET status='complete',diagnostic_code=NULL WHERE scan_id=$1 AND turn_number=$2", [scan.id, source.turnNumber]);
+            // The provider answered. After an outage, the turns it failed are sent again; a turn earlier in the story runs first.
+            const recovered = providerFailures >= PROVIDER_OUTAGE_FAILURES && await requeueProviderFailures(client, scan.id, null) > 0;
+            if (providerFailures) await client.query("UPDATE campaign_cast_scans SET provider_failures=0 WHERE id=$1", [scan.id]);
+            providerFailures = 0;
+            if (recovered) return true;
             continue;
           }
           // A failure left from before this scan is queued once more: starting the scan asked for that turn. A failure of
-          // the scan's own attempt stops it, as does a turn with nothing that can be sent.
+          // the scan's own attempt is recorded and the scan moves on, as with a turn that has nothing to send.
           const staleFailure = existing?.status === "failed" && existing.scan_id !== scan.id && existing.runnable;
           if (existing?.status === "failed" && !staleFailure) {
-            await client.query("UPDATE campaign_cast_scan_sources SET status='failed' WHERE scan_id=$1 AND turn_number=$2", [scan.id, source.turnNumber]);
-            await client.query("UPDATE campaign_cast_scans SET status='failed',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
-            return true;
+            await client.query("UPDATE campaign_cast_scan_sources SET status='failed',diagnostic_code=$3 WHERE scan_id=$1 AND turn_number=$2", [scan.id, source.turnNumber, existing.diagnostic_code]);
+            if (!PROVIDER_DIAGNOSTICS.includes(existing.diagnostic_code)) {
+              // The provider answered, though the answer could not be used: the failures before it were not an outage.
+              if (providerFailures) await client.query("UPDATE campaign_cast_scans SET provider_failures=0 WHERE id=$1", [scan.id]);
+              providerFailures = 0;
+              continue;
+            }
+            // Turns that fail one after another because the provider did not answer mean an outage. The scan waits, longer each time.
+            providerFailures++;
+            const waitSeconds = Math.min(3600, 60 * 2 ** Math.min(10, providerFailures - PROVIDER_OUTAGE_FAILURES));
+            if (providerFailures >= PROVIDER_OUTAGE_FAILURES) {
+              await client.query(`UPDATE campaign_cast_scans SET status='paused',pause_reason='provider_wait',provider_failures=$2,
+                resume_at=clock_timestamp()+($3::integer * interval '1 second'),updated_at=clock_timestamp() WHERE id=$1`, [scan.id, providerFailures, waitSeconds]);
+              return true;
+            }
+            await client.query("UPDATE campaign_cast_scans SET provider_failures=$2 WHERE id=$1", [scan.id, providerFailures]);
+            continue;
           }
           if (existing && existing.status !== "cancelled" && !staleFailure) return false;
           // A campaign switched to Off enqueues no new scan work. Pausing keeps progress so a later level can resume it.
           if (!campaignLevelGrantsDiscovery(campaign.character_tracking)) {
-            await client.query("UPDATE campaign_cast_scans SET status='paused',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+            await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='tracking_off',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+            return true;
+          }
+          // No turn starts once the request budget is spent. The scan keeps its progress until the user allows more.
+          if (scan.request_budget !== null && (await client.query(`SELECT usage.requests_used FROM campaign_cast_scans s
+            CROSS JOIN LATERAL (${scanUsageSql}) usage WHERE s.id=$1`, [scan.id])).rows[0].requests_used >= scan.request_budget) {
+            await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='budget',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
             return true;
           }
           const jobId = await enqueueCastDiscoveryWithClient(client, { scope, turnId: source.turnId,
@@ -179,7 +233,32 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           await client.query("UPDATE campaign_cast_scans SET status='running',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
           return true;
         }
-        await client.query("UPDATE campaign_cast_scans SET status='complete',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+        // Every turn read on this tick already had an outcome. The next tick reads the turns after them.
+        if (items.length === SCHEDULER_TURNS_PER_TICK) return true;
+        // A following scan takes in the turns written while it ran, and ends only when it has caught up with the story.
+        if (scan.follow && campaign.active_turn_number > scan.through_turn) {
+          const timelineRevision: number = state?.timeline_revision ?? 0;
+          const added = (await client.query(`SELECT turn_id,turn_number,correction_revision,effective_narration FROM effective_turn_narrations
+            WHERE campaign_id=$1 AND owner_user_id=$2 AND turn_number>$3 AND turn_number<=$4 ORDER BY turn_number`,
+          [scope.campaignId, scope.ownerUserId, scan.through_turn, campaign.active_turn_number])).rows;
+          for (const turn of added) {
+            const source = buildCastDiscoverySource({ scope, turnId: turn.turn_id, turnNumber: turn.turn_number,
+              narrationRevision: turn.correction_revision, timelineRevision, narration: turn.effective_narration });
+            const sendable = chunkCastDiscoverySource(source).status === "ready";
+            await client.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status,diagnostic_code)
+              VALUES($1,$2,$3,$4,$5,$6,$7)`, [scan.id, scope.campaignId, scope.ownerUserId, turn.turn_number, JSON.stringify(source),
+              sendable ? "pending" : "failed", sendable ? null : "source_requires_manual_scan"]);
+          }
+          if (added.length) {
+            const through = added.at(-1).turn_number;
+            await client.query("UPDATE campaign_cast_scans SET through_turn=$2,boundary=$3,updated_at=clock_timestamp() WHERE id=$1",
+              [scan.id, through, JSON.stringify({ turnNumber: through, timelineRevision })]);
+            return true;
+          }
+        }
+        // Every turn has an outcome. The scan is complete only when none of them failed.
+        await client.query(`UPDATE campaign_cast_scans SET status=CASE WHEN EXISTS (SELECT 1 FROM campaign_cast_scan_sources p
+          WHERE p.scan_id=$1 AND p.status='failed') THEN 'failed' ELSE 'complete' END,updated_at=clock_timestamp() WHERE id=$1`, [scan.id]);
         return true;
       });
     },
@@ -187,8 +266,10 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
       const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId);
       return withTransaction(pool, client => readProgress(client, scope, id));
     },
-    async control(rawScope: CastScope, rawId: string, rawAction: "pause" | "resume" | "cancel") {
+    async control(rawScope: CastScope, rawId: string, rawAction: "pause" | "resume" | "cancel", rawOptions: CastBackfillResume = {}) {
       const scope = castScopeSchema.parse(rawScope), id = z.uuid().parse(rawId), action = z.enum(["pause", "resume", "cancel"]).parse(rawAction);
+      const options = castBackfillResumeSchema.parse(rawOptions);
+      if (action !== "resume" && options.requestBudget !== undefined) throw new CampaignCastError("cast_invalid_request");
       return withTransaction(pool, async client => {
         if (!(await client.query("SELECT id FROM campaigns WHERE id=$1 AND owner_user_id=$2 FOR UPDATE", [scope.campaignId, scope.ownerUserId])).rows.length) {
           throw new CampaignCastError("cast_not_found");
@@ -200,8 +281,18 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           if (action !== "cancel") throw new CampaignCastError("cast_revision_conflict");
           return current;
         }
+        // A scan stopped by its budget resumes only with a larger one, or with none.
+        if (action === "resume" && (options.requestBudget === undefined ? current.pauseReason === "budget"
+          : options.requestBudget !== null && options.requestBudget <= (current.requestsUsed ?? 0))) throw new CampaignCastError("cast_invalid_request");
+        if (action === "resume" && options.requestBudget !== undefined) await client.query("UPDATE campaign_cast_scans SET request_budget=$2 WHERE id=$1", [id, options.requestBudget]);
         const status = action === "cancel" ? "cancelled" : action === "pause" ? "paused" : "queued";
-        await client.query("UPDATE campaign_cast_scans SET status=$2,updated_at=clock_timestamp() WHERE id=$1", [id, status]);
+        // The user says the provider is back: every turn the outage failed is sent again and the wait starts over.
+        if (action === "resume" && current.pauseReason === "provider_wait") {
+          await requeueProviderFailures(client, id, null);
+          await client.query("UPDATE campaign_cast_scans SET provider_failures=0 WHERE id=$1", [id]);
+        }
+        // Only a paused scan has a pause reason; the table's check holds every other status to none.
+        await client.query("UPDATE campaign_cast_scans SET status=$2,pause_reason=$3,resume_at=NULL,updated_at=clock_timestamp() WHERE id=$1", [id, status, action === "pause" ? "user" : null]);
         if (action === "cancel") await cancelScan(client, id);
         return readProgress(client, scope, id);
       });
@@ -228,14 +319,19 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         const execution = readCastDiscoveryExecution(rawExecution);
         const prepared = await prepareScan(client, scope, request, execution);
         if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
+        // A scan that ends at the current turn follows the story unless the request says otherwise. One that ends earlier cannot.
+        const reachesBoundary = request.throughTurn === prepared.preview.boundary.turnNumber;
+        if (request.follow && !reachesBoundary) throw new CampaignCastError("cast_invalid_request");
+        const follow = request.follow ?? reachesBoundary;
         const scan = (await client.query(`INSERT INTO campaign_cast_scans(campaign_id,owner_user_id,from_turn,through_turn,boundary,
-          execution_snapshot,idempotency_key,request_hash,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+          execution_snapshot,idempotency_key,request_hash,status,request_budget,follow) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
         [scope.campaignId, scope.ownerUserId, request.fromTurn, request.throughTurn, JSON.stringify(prepared.preview.boundary),
           JSON.stringify(execution), request.idempotencyKey, requestHash,
-          prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued"])).rows[0];
+          prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued", request.requestBudget ?? null, follow])).rows[0];
         for (const item of prepared.sources) {
-          await client.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status)
-            VALUES($1,$2,$3,$4,$5,$6)`, [scan.id, scope.campaignId, scope.ownerUserId, item.source.turnNumber, JSON.stringify(item.source), item.status]);
+          await client.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status,diagnostic_code)
+            VALUES($1,$2,$3,$4,$5,$6,$7)`, [scan.id, scope.campaignId, scope.ownerUserId, item.source.turnNumber, JSON.stringify(item.source), item.status,
+            item.status === "failed" ? "source_requires_manual_scan" : null]);
         }
         return readProgress(client, scope, scan.id);
       });
@@ -248,16 +344,137 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
   };
 }
 
+/** The scheduler settles at most this many turns that already have an outcome on one tick. */
+const SCHEDULER_TURNS_PER_TICK = 25;
+/** The diagnostics that mean the provider did not answer, as opposed to an answer that could not be used. */
+const PROVIDER_DIAGNOSTICS: readonly unknown[] = ["provider_timeout", "provider_failed"];
+/** This many turns failing one after another for a provider reason make the scan wait. */
+const PROVIDER_OUTAGE_FAILURES = 3;
+/** A turn is sent again by itself at most this many times in one scan. After that it waits for a retry by the user. */
+const AUTOMATIC_RETRY_LIMIT = 5;
+
+/**
+ * Sends failed turns again without the user, for a provider that did not answer. Each turn gets a new retry generation,
+ * so earlier requests stay counted, and uses one of its automatic retries. With `limit`, the turns tried least are taken first.
+ * Returns how many turns were queued.
+ */
+async function requeueProviderFailures(client: DatabaseClient, scanId: string, limit: number | null): Promise<number> {
+  const turns = (await client.query(`SELECT p.turn_number,j.id AS job_id FROM campaign_cast_scan_sources p JOIN campaign_cast_discovery_jobs j
+      ON j.campaign_id=p.campaign_id AND j.owner_user_id=p.owner_user_id AND j.turn_id::text=p.source->>'turnId'
+      AND j.narration_revision=(p.source->>'narrationRevision')::int AND j.timeline_revision=(p.source->>'timelineRevision')::int
+      AND j.source_hash=p.source->>'sourceHash' AND j.protocol=$4
+    WHERE p.scan_id=$1 AND p.status='failed' AND p.diagnostic_code=ANY($2::text[]) AND p.automatic_retries<$3
+      AND j.status='failed' AND j.chunk_ordinal<jsonb_array_length(j.chunks) AND j.execution_snapshot->'unavailable' IS NULL
+    ORDER BY p.automatic_retries,p.turn_number LIMIT $5`, [scanId, PROVIDER_DIAGNOSTICS, AUTOMATIC_RETRY_LIMIT, CAST_DISCOVERY_PROTOCOL, limit])).rows;
+  for (const turn of turns) {
+    await client.query(`UPDATE campaign_cast_discovery_jobs SET scan_id=$2,status='queued',attempt=0,retry_generation=retry_generation+1,
+      identity_snapshot=CASE WHEN checkpoint IS NULL THEN NULL ELSE identity_snapshot END,diagnostic_code=NULL,dismissed_at=NULL,
+      lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`, [turn.job_id, scanId]);
+    await client.query("UPDATE campaign_cast_scan_sources SET status='pending',diagnostic_code=NULL,automatic_retries=automatic_retries+1 WHERE scan_id=$1 AND turn_number=$2", [scanId, turn.turn_number]);
+  }
+  return turns.length;
+}
+
+/**
+ * Authorizes one more retry generation for a failed scan turn and takes its job into the scan. Returns "absent" when
+ * the turn has no job to retry. With `skipUnsendable`, a turn that cannot be sent again is left failed, not refused.
+ */
+async function retryScanTurn(pool: DatabasePool, enabled: () => boolean, client: DatabaseClient, scope: CastScope, id: string, turnNumber: number,
+  fence: Pick<CastBackfillRetry, "expectedCastRevision" | "expectedBoundary">, idempotencyKey: string, skipUnsendable = false): Promise<"retried" | "absent" | "skipped"> {
+  const item = (await client.query("SELECT source FROM campaign_cast_scan_sources WHERE scan_id=$1 AND turn_number=$2", [id, turnNumber])).rows[0];
+  if (!item) throw new CampaignCastError("cast_not_found");
+  const source = castDiscoverySourceSchema.parse(item.source);
+  const job = (await client.query(`SELECT id,status,retry_generation,execution_snapshot,chunk_ordinal<jsonb_array_length(chunks) AS runnable FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND owner_user_id=$2
+    AND turn_id=$3 AND narration_revision=$4 AND timeline_revision=$5 AND source_hash=$6 AND protocol=$7`,
+  [scope.campaignId, scope.ownerUserId, source.turnId, source.narrationRevision, source.timelineRevision, source.sourceHash, CAST_DISCOVERY_PROTOCOL])).rows[0];
+  if (!job) return "absent";
+  const replayed = Boolean((await client.query("SELECT 1 FROM campaign_cast_discovery_retries WHERE job_id=$1 AND idempotency_key=$2", [job.id, idempotencyKey])).rows.length);
+  // Retrying every failed turn passes over one that has nothing to send, or whose job is no longer failed.
+  if (skipUnsendable && !replayed && (job.status !== "failed" || !job.runnable)) {
+    if (job.status !== "failed") await client.query("UPDATE campaign_cast_scan_sources SET status=$3,diagnostic_code=NULL WHERE scan_id=$1 AND turn_number=$2",
+      [id, turnNumber, job.status === "complete" ? "complete" : "pending"]);
+    return "skipped";
+  }
+  const scanSnapshot: unknown = job.execution_snapshot.unavailable
+    ? (await client.query("SELECT execution_snapshot FROM campaign_cast_scans WHERE id=$1", [id])).rows[0].execution_snapshot : undefined;
+  if (isHeldCastDiscoverySnapshot(scanSnapshot ?? job.execution_snapshot)) throw new CampaignCastError("cast_discovery_unavailable");
+  const replacement = scanSnapshot === undefined ? undefined : readCastDiscoveryExecution(scanSnapshot);
+  const retry = await createCastDiscoveryJobRepository(pool, enabled, enabled).retryFailed(scope, job.id, {
+    expectedCastRevision: fence.expectedCastRevision, expectedBoundary: fence.expectedBoundary, idempotencyKey
+  }, replacement, client);
+  // Only a newly authorized retry becomes scan work. Receipt replay must not
+  // reassign a completed job or work subsequently authorized elsewhere.
+  if (job.status === "failed" && retry.retryGeneration > job.retry_generation) {
+    await client.query("UPDATE campaign_cast_discovery_jobs SET scan_id=$2 WHERE id=$1", [job.id, id]);
+  }
+  const retried = (await client.query("SELECT status,diagnostic_code FROM campaign_cast_discovery_jobs WHERE id=$1", [job.id])).rows[0];
+  await client.query("UPDATE campaign_cast_scan_sources SET status=$3,diagnostic_code=$4 WHERE scan_id=$1 AND turn_number=$2",
+    [id, turnNumber, retried.status === "complete" ? "complete" : retried.status === "failed" ? "failed" : "pending", retried.status === "failed" ? retried.diagnostic_code : null]);
+  return "retried";
+}
+
+/** A scan with a turn to send again runs again. A paused scan stays paused, and one with only failed turns left stays failed. */
+async function requeueScanAfterRetry(client: DatabaseClient, id: string) {
+  await client.query(`UPDATE campaign_cast_scans SET status=CASE WHEN status IN ('paused','complete') THEN status
+    WHEN EXISTS (SELECT 1 FROM campaign_cast_scan_sources p WHERE p.scan_id=$1 AND p.status='pending') THEN 'queued'
+    WHEN EXISTS (SELECT 1 FROM campaign_cast_scan_sources p WHERE p.scan_id=$1 AND p.status='failed') THEN 'failed' ELSE 'queued' END,
+    updated_at=clock_timestamp() WHERE id=$1`, [id]);
+}
+
 async function cancelScan(client: DatabaseClient, id: string) {
   // A publication can finish between scheduler ticks; preserve that receipt-backed progress.
   await client.query(`UPDATE campaign_cast_scan_sources p SET status='complete' WHERE scan_id=$1 AND status='pending'
     AND EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j WHERE j.campaign_id=p.campaign_id AND j.owner_user_id=p.owner_user_id
       AND j.turn_id::text=p.source->>'turnId' AND j.narration_revision=(p.source->>'narrationRevision')::int
       AND j.source_hash=p.source->>'sourceHash' AND j.status='complete')`, [id]);
-  await client.query("UPDATE campaign_cast_scans SET status='cancelled',updated_at=clock_timestamp() WHERE id=$1", [id]);
+  await client.query("UPDATE campaign_cast_scans SET status='cancelled',pause_reason=NULL,resume_at=NULL,updated_at=clock_timestamp() WHERE id=$1", [id]);
   await client.query("UPDATE campaign_cast_scan_sources SET status='cancelled' WHERE scan_id=$1 AND status='pending'", [id]);
   await client.query(`UPDATE campaign_cast_discovery_jobs SET status='cancelled',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,
     updated_at=clock_timestamp() WHERE scan_id=$1 AND status NOT IN ('complete','cancelled')`, [id]);
+}
+
+/**
+ * Fits the campaign's unfinished scans to the story as it is now, after a rewind, a replaced turn or a correction.
+ * Turns beyond `throughTurn` leave the scan, a turn whose narration changed is scanned again, and every other turn
+ * keeps its outcome. A scan whose whole range is gone is cancelled. The caller holds the campaign lock and has
+ * already reconciled the discovery jobs (`reconcileCastDiscoveryBoundary`).
+ */
+export async function replanCastScansWithClient(client: DatabaseClient, scope: CastScope, throughTurn: number): Promise<void> {
+  const scans = (await client.query(`SELECT id,from_turn FROM campaign_cast_scans WHERE campaign_id=$1 AND owner_user_id=$2
+    AND status IN ('queued','running','paused','failed') FOR UPDATE`, [scope.campaignId, scope.ownerUserId])).rows;
+  if (!scans.length) return;
+  const timelineRevision: number = (await client.query("SELECT timeline_revision FROM campaign_cast_state WHERE campaign_id=$1 AND owner_user_id=$2",
+    [scope.campaignId, scope.ownerUserId])).rows[0]?.timeline_revision ?? 0;
+  for (const scan of scans) {
+    if (scan.from_turn > throughTurn) { await cancelScan(client, scan.id); continue; }
+    await client.query("DELETE FROM campaign_cast_scan_sources WHERE scan_id=$1 AND turn_number>$2", [scan.id, throughTurn]);
+    const items = (await client.query(`SELECT p.turn_number,p.source,n.turn_id,n.correction_revision,n.effective_narration
+      FROM campaign_cast_scan_sources p LEFT JOIN effective_turn_narrations n
+        ON n.campaign_id=p.campaign_id AND n.owner_user_id=p.owner_user_id AND n.turn_number=p.turn_number
+      WHERE p.scan_id=$1 ORDER BY p.turn_number`, [scan.id])).rows;
+    // The turns that did not change only move to the new timeline.
+    await client.query("UPDATE campaign_cast_scan_sources SET source=jsonb_set(source,'{timelineRevision}',to_jsonb($2::integer)) WHERE scan_id=$1", [scan.id, timelineRevision]);
+    for (const item of items) {
+      if (item.turn_id === item.source.turnId && item.correction_revision === item.source.narrationRevision
+        && typeof item.effective_narration === "string" && sha256(item.effective_narration) === item.source.sourceHash) continue;
+      if (typeof item.effective_narration !== "string") { await client.query("DELETE FROM campaign_cast_scan_sources WHERE scan_id=$1 AND turn_number=$2", [scan.id, item.turn_number]); continue; }
+      const source = buildCastDiscoverySource({ scope, turnId: item.turn_id, turnNumber: item.turn_number,
+        narrationRevision: item.correction_revision, timelineRevision, narration: item.effective_narration });
+      const sendable = chunkCastDiscoverySource(source).status === "ready";
+      await client.query(`UPDATE campaign_cast_scan_sources SET source=$3,status=$4,diagnostic_code=$5,automatic_retries=0 WHERE scan_id=$1 AND turn_number=$2`,
+        [scan.id, item.turn_number, JSON.stringify(source), sendable ? "pending" : "failed", sendable ? null : "source_requires_manual_scan"]);
+      // The job that replaced the scan's own job for this turn stays the scan's work.
+      await client.query(`UPDATE campaign_cast_discovery_jobs j SET scan_id=$1 WHERE j.campaign_id=$2 AND j.owner_user_id=$3 AND j.turn_id=$4
+        AND j.narration_revision=$5 AND j.timeline_revision=$6 AND j.source_hash=$7 AND j.protocol=$8 AND j.scan_id IS NULL AND j.status<>'cancelled'
+        AND EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs prior WHERE prior.campaign_id=j.campaign_id AND prior.turn_number=j.turn_number AND prior.scan_id=$1)`,
+      [scan.id, scope.campaignId, scope.ownerUserId, source.turnId, source.narrationRevision, source.timelineRevision, source.sourceHash, CAST_DISCOVERY_PROTOCOL]);
+    }
+    // A scan that failed runs again when it has a turn to send, or when the turns that failed are gone. A paused scan stays paused.
+    await client.query(`UPDATE campaign_cast_scans s SET through_turn=LEAST(through_turn,$2),boundary=$3,
+      status=CASE WHEN status='failed' AND (EXISTS (SELECT 1 FROM campaign_cast_scan_sources p WHERE p.scan_id=s.id AND p.status='pending')
+        OR NOT EXISTS (SELECT 1 FROM campaign_cast_scan_sources p WHERE p.scan_id=s.id AND p.status='failed')) THEN 'queued' ELSE status END,
+      updated_at=clock_timestamp() WHERE id=$1`, [scan.id, throughTurn, JSON.stringify({ turnNumber: throughTurn, timelineRevision })]);
+  }
 }
 
 /** Caller holds the campaign lock; already applied evidence is handled by the cast lifecycle. */
