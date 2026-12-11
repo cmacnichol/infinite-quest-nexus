@@ -867,6 +867,11 @@ describe("accepted-history scan preview", () => {
       const g = await fixture(30000, 6), spread = await scans.start(g.scope, g.request, g.execution);
       await drive(g.scope, spread.id, turn => turn % 2 ? "provider_failed" : "ok");
       expect(await scans.get(g.scope, spread.id)).toMatchObject({ status: "failed", pauseReason: null, completeTurns: 3, failedTurns: 3 });
+      // An unusable answer between them also shows the provider is up.
+      const h = await fixture(30000, 5), mixed = await scans.start(h.scope, h.request, h.execution);
+      expect(await drive(h.scope, mixed.id, turn => turn % 2 ? "provider_failed" : "invalid_output")).toEqual([1, 2, 3, 4, 5]);
+      expect(await scans.get(h.scope, mixed.id)).toMatchObject({ status: "failed", pauseReason: null, failedTurns: 5 });
+      expect((await pool.query("SELECT provider_failures FROM campaign_cast_scans WHERE id=$1", [mixed.id])).rows[0].provider_failures).toBe(1);
     });
     it("lets the user end the wait at once, or take the pause over", async () => {
       const f = await fixture(30000, 4), scans = createCastBackfillRepository(pool, () => true);

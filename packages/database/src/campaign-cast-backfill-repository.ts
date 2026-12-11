@@ -182,7 +182,12 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           const staleFailure = existing?.status === "failed" && existing.scan_id !== scan.id && existing.runnable;
           if (existing?.status === "failed" && !staleFailure) {
             await client.query("UPDATE campaign_cast_scan_sources SET status='failed',diagnostic_code=$3 WHERE scan_id=$1 AND turn_number=$2", [scan.id, source.turnNumber, existing.diagnostic_code]);
-            if (!PROVIDER_DIAGNOSTICS.includes(existing.diagnostic_code)) continue;
+            if (!PROVIDER_DIAGNOSTICS.includes(existing.diagnostic_code)) {
+              // The provider answered, though the answer could not be used: the failures before it were not an outage.
+              if (providerFailures) await client.query("UPDATE campaign_cast_scans SET provider_failures=0 WHERE id=$1", [scan.id]);
+              providerFailures = 0;
+              continue;
+            }
             // Turns that fail one after another because the provider did not answer mean an outage. The scan waits, longer each time.
             providerFailures++;
             const waitSeconds = Math.min(3600, 60 * 2 ** Math.min(10, providerFailures - PROVIDER_OUTAGE_FAILURES));
