@@ -229,6 +229,27 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           await client.query("UPDATE campaign_cast_scans SET status='running',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
           return true;
         }
+        // A following scan takes in the turns written while it ran, and ends only when it has caught up with the story.
+        if (scan.follow && campaign.active_turn_number > scan.through_turn) {
+          const timelineRevision: number = state?.timeline_revision ?? 0;
+          const added = (await client.query(`SELECT turn_id,turn_number,correction_revision,effective_narration FROM effective_turn_narrations
+            WHERE campaign_id=$1 AND owner_user_id=$2 AND turn_number>$3 AND turn_number<=$4 ORDER BY turn_number`,
+          [scope.campaignId, scope.ownerUserId, scan.through_turn, campaign.active_turn_number])).rows;
+          for (const turn of added) {
+            const source = buildCastDiscoverySource({ scope, turnId: turn.turn_id, turnNumber: turn.turn_number,
+              narrationRevision: turn.correction_revision, timelineRevision, narration: turn.effective_narration });
+            const sendable = chunkCastDiscoverySource(source).status === "ready";
+            await client.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status,diagnostic_code)
+              VALUES($1,$2,$3,$4,$5,$6,$7)`, [scan.id, scope.campaignId, scope.ownerUserId, turn.turn_number, JSON.stringify(source),
+              sendable ? "pending" : "failed", sendable ? null : "source_requires_manual_scan"]);
+          }
+          if (added.length) {
+            const through = added.at(-1).turn_number;
+            await client.query("UPDATE campaign_cast_scans SET through_turn=$2,boundary=$3,updated_at=clock_timestamp() WHERE id=$1",
+              [scan.id, through, JSON.stringify({ turnNumber: through, timelineRevision })]);
+            return true;
+          }
+        }
         // Every turn has an outcome. The scan is complete only when none of them failed.
         await client.query(`UPDATE campaign_cast_scans SET status=CASE WHEN EXISTS (SELECT 1 FROM campaign_cast_scan_sources p
           WHERE p.scan_id=$1 AND p.status='failed') THEN 'failed' ELSE 'complete' END,updated_at=clock_timestamp() WHERE id=$1`, [scan.id]);
@@ -292,11 +313,15 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
         const execution = readCastDiscoveryExecution(rawExecution);
         const prepared = await prepareScan(client, scope, request, execution);
         if (!enabled()) throw new CampaignCastError("cast_discovery_disabled");
+        // A scan that ends at the current turn follows the story unless the request says otherwise. One that ends earlier cannot.
+        const reachesBoundary = request.throughTurn === prepared.preview.boundary.turnNumber;
+        if (request.follow && !reachesBoundary) throw new CampaignCastError("cast_invalid_request");
+        const follow = request.follow ?? reachesBoundary;
         const scan = (await client.query(`INSERT INTO campaign_cast_scans(campaign_id,owner_user_id,from_turn,through_turn,boundary,
-          execution_snapshot,idempotency_key,request_hash,status,request_budget) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+          execution_snapshot,idempotency_key,request_hash,status,request_budget,follow) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
         [scope.campaignId, scope.ownerUserId, request.fromTurn, request.throughTurn, JSON.stringify(prepared.preview.boundary),
           JSON.stringify(execution), request.idempotencyKey, requestHash,
-          prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued", request.requestBudget ?? null])).rows[0];
+          prepared.preview.completedTurns === prepared.preview.turnCount ? "complete" : "queued", request.requestBudget ?? null, follow])).rows[0];
         for (const item of prepared.sources) {
           await client.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status,diagnostic_code)
             VALUES($1,$2,$3,$4,$5,$6,$7)`, [scan.id, scope.campaignId, scope.ownerUserId, item.source.turnNumber, JSON.stringify(item.source), item.status,

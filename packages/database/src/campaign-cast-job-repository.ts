@@ -294,6 +294,13 @@ export function createCastDiscoveryJobRepository(pool: DatabasePool, enabled: ()
                 SELECT 1 FROM campaign_cast_discovery_jobs earlier WHERE earlier.campaign_id=c.id
                   AND earlier.scan_id IS NULL AND earlier.status NOT IN ('complete','cancelled','failed')
                   AND (earlier.turn_number,earlier.created_at,earlier.id)<(j.turn_number,j.created_at,j.id))))
+              -- A scan that follows the story takes the turns written while it runs, in order. Their own jobs wait for it,
+              -- also while it is paused, so those turns are read after the ones before them.
+              AND (requested.priority OR j.scan_id IS NOT NULL OR NOT EXISTS (
+                SELECT 1 FROM campaign_cast_scans following WHERE $1::boolean AND following.campaign_id=c.id AND following.owner_user_id=c.owner_user_id
+                  AND following.follow AND following.status IN ('queued','running','paused')
+                  AND j.turn_number>COALESCE((SELECT min(p.turn_number) FROM campaign_cast_scan_sources p
+                    WHERE p.scan_id=following.id AND p.status='pending'), following.through_turn)))
             ORDER BY requested.priority DESC,j.turn_number,j.created_at,j.id LIMIT 1
           ) pick
           WHERE NOT EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs live WHERE live.campaign_id=c.id

@@ -464,7 +464,7 @@ describe("accepted-history scan preview", () => {
     await pool.query("INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,base_url) VALUES($1,$2,$3,'openrouter','https://fixture.invalid')",
       [f.execution.providerProfileId, ownerUserId, randomUUID()]);
     const scan = await scans.start(f.scope, f.request, f.execution);
-    expect(scan).toMatchObject({ follow: false, pauseReason: null, resumeAt: null, requestBudget: null, requestsUsed: 0, tokensUsed: null, reportedCost: null,
+    expect(scan).toMatchObject({ follow: true, pauseReason: null, resumeAt: null, requestBudget: null, requestsUsed: 0, tokensUsed: null, reportedCost: null,
       waitingNewTurns: 0, failedTurnList: [] });
     expect((await scans.control(f.scope, scan.id, "pause")).pauseReason).toBe("user");
     expect((await scans.control(f.scope, scan.id, "resume")).pauseReason).toBeNull();
@@ -534,9 +534,9 @@ describe("accepted-history scan preview", () => {
     const claim = (await createCastDiscoveryJobRepository(pool, () => true, () => true).claim("changed-narration"))!;
     expect(claim.source.paragraphs.map(paragraph => paragraph.text).join("")).toBe("Replaced narration.");
   });
-  it("allows forward work while the scan is paused, skips paused scan jobs and fences cancelled publication", async () => {
+  it("allows forward work while a scan that does not follow is paused, skips paused scan jobs and fences cancelled publication", async () => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
-    const scan = await scans.start(f.scope, f.request, f.execution);
+    const scan = await scans.start(f.scope, { ...f.request, follow: false }, f.execution);
     await scans.scheduleNext();
     await withTransaction(pool, client => enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId: f.turnIds[2]!, execution: f.execution, enabled: true }));
     const jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
@@ -600,7 +600,7 @@ describe("accepted-history scan preview", () => {
   });
   it("recovers the expired scan lease ahead of newer automatic work", async () => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
-    await scans.start(f.scope, f.request, f.execution);
+    await scans.start(f.scope, { ...f.request, follow: false }, f.execution);
     await scans.scheduleNext();
     const jobs = createCastDiscoveryJobRepository(pool, () => true, () => true);
     const historical = (await jobs.claim("expired-history"))!;
@@ -629,6 +629,73 @@ describe("accepted-history scan preview", () => {
     await jobs.checkpoint(claim, { version: 1, characters: [] }); await jobs.publish(claim);
     expect(await drive(f.scope, scan.id)).toEqual([2, 3]);
     expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 3 });
+  });
+  describe("a scan follows turns written while it runs", () => {
+    /** Accepts one more turn and queues its own tracking job, as new-turn tracking does. */
+    async function accept(f: Awaited<ReturnType<typeof fixture>>, turnNumber: number) {
+      const turnId = randomUUID();
+      await withTransaction(pool, async client => {
+        await client.query("INSERT INTO turns(id,owner_user_id,campaign_id,turn_number,narration) VALUES($1,$2,$3,$4,$5)", [turnId, ownerUserId, f.scope.campaignId, turnNumber, `Mara walks on, part ${turnNumber}.`]);
+        await client.query("UPDATE campaigns SET active_turn_number=$2 WHERE id=$1", [f.scope.campaignId, turnNumber]);
+        await enqueueCastDiscoveryWithClient(client, { scope: f.scope, turnId, execution: f.execution, enabled: true });
+      });
+    }
+    const worker = () => createCastDiscoveryJobRepository(pool, () => true, () => true);
+    it("takes new turns in order after the turns before them, and completes when it has caught up", async () => {
+      const f = await fixture(30000, 5), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      expect(scan.follow).toBe(true);
+      for (const turnNumber of [1, 2]) {
+        await scans.scheduleNext();
+        const claim = (await worker().claim("before-new-turns"))!;
+        expect(claim.source.turnNumber).toBe(turnNumber);
+        await worker().checkpoint(claim, { version: 1, characters: [] }); await worker().publish(claim);
+      }
+      await accept(f, 6); await accept(f, 7);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "running", throughTurn: 5, waitingNewTurns: 2 });
+      expect(await drive(f.scope, scan.id)).toEqual([3, 4, 5, 6, 7]);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", fromTurn: 1, throughTurn: 7, completeTurns: 7, waitingNewTurns: 0 });
+      // The new turns kept the plan their own jobs were queued with.
+      expect((await pool.query("SELECT count(*)::int n FROM campaign_cast_discovery_jobs WHERE campaign_id=$1 AND turn_number>5 AND status='complete'", [f.scope.campaignId])).rows[0].n).toBe(2);
+    });
+    it("holds new turns while it is paused and releases them when it is cancelled", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await scans.control(f.scope, scan.id, "pause");
+      await accept(f, 4); await accept(f, 5);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "paused", waitingNewTurns: 2 });
+      expect(await worker().claim("held")).toBeNull();
+      // With history scans switched off, nothing is held.
+      const ungated = await createCastDiscoveryJobRepository(pool, () => true, () => false).claim("scans-off");
+      expect(ungated?.source.turnNumber).toBe(4);
+      await pool.query("UPDATE campaign_cast_discovery_jobs SET status='queued',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL WHERE id=$1", [ungated!.id]);
+      await scans.control(f.scope, scan.id, "cancel");
+      for (const turnNumber of [4, 5]) {
+        const claim = (await worker().claim("released"))!;
+        expect(claim.source.turnNumber).toBe(turnNumber);
+        await worker().checkpoint(claim, { version: 1, characters: [] }); await worker().publish(claim);
+      }
+    });
+    it("leaves new turns to their own tracking when the scan does not follow or has ended failed", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+      const apart = await scans.start(f.scope, { ...f.request, follow: false }, f.execution);
+      await scans.control(f.scope, apart.id, "pause");
+      await accept(f, 4);
+      expect(await scans.get(f.scope, apart.id)).toMatchObject({ follow: false, waitingNewTurns: 0 });
+      expect((await worker().claim("not-following"))?.source.turnNumber).toBe(4);
+      const g = await fixture(30000, 4), failing = await scans.start(g.scope, g.request, g.execution);
+      await drive(g.scope, failing.id, turn => turn === 4 ? "invalid_output" : "ok");
+      expect(await scans.get(g.scope, failing.id)).toMatchObject({ status: "failed", follow: true });
+      await accept(g, 5);
+      expect(await scans.get(g.scope, failing.id)).toMatchObject({ throughTurn: 4, waitingNewTurns: 0 });
+      await pool.query("UPDATE campaign_cast_discovery_jobs SET status='cancelled',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL WHERE campaign_id=$1", [f.scope.campaignId]);
+      expect((await worker().claim("after-failed"))?.source.turnNumber).toBe(5);
+    });
+    it("refuses to follow from a range that ends before the current turn, and does not follow such a range by default", async () => {
+      const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+      await expect(scans.start(f.scope, { ...f.request, throughTurn: 2, follow: true }, f.execution)).rejects.toMatchObject({ code: "cast_invalid_request" });
+      expect(await scans.start(f.scope, { ...f.request, throughTurn: 2 }, f.execution)).toMatchObject({ follow: false, throughTurn: 2 });
+    });
   });
   describe("a scan stops at its request budget", () => {
     type Claim = NonNullable<Awaited<ReturnType<ReturnType<typeof createCastDiscoveryJobRepository>["claim"]>>>;
