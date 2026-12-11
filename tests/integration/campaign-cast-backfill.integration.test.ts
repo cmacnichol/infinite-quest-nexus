@@ -630,6 +630,87 @@ describe("accepted-history scan preview", () => {
     expect(await drive(f.scope, scan.id)).toEqual([2, 3]);
     expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 3 });
   });
+  describe("a scan waits out a provider outage", () => {
+    /** The wait the scan was given, in seconds. */
+    const wait = async (id: string) => (await pool.query("SELECT round(extract(epoch FROM resume_at-updated_at))::int AS seconds FROM campaign_cast_scans WHERE id=$1", [id])).rows[0].seconds;
+    const elapse = (id: string) => pool.query("UPDATE campaign_cast_scans SET resume_at=clock_timestamp() WHERE id=$1 AND resume_at IS NOT NULL", [id]);
+    it("pauses after three turns in a row get no answer, and finishes alone once the provider is back", async () => {
+      const f = await fixture(30000, 6), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      let down = true;
+      const provider = () => down ? "provider_failed" as const : "ok" as const;
+      expect(await drive(f.scope, scan.id, provider)).toEqual([1, 2, 3]);
+      const paused = await scans.get(f.scope, scan.id);
+      expect(paused).toMatchObject({ status: "paused", pauseReason: "provider_wait", failedTurns: 3, completeTurns: 0 });
+      expect(new Date(paused.resumeAt as string).getTime()).toBeGreaterThan(Date.now() + 30_000);
+      expect(await wait(scan.id)).toBe(60);
+      // Nothing moves before the wait is over.
+      expect(await scans.scheduleNext()).toBe(false);
+      down = false; await elapse(scan.id);
+      // One turn is tried first; when it is answered the others follow, then the rest of the story.
+      expect(await drive(f.scope, scan.id, provider)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 6, failedTurns: 0, pauseReason: null, resumeAt: null });
+    });
+    it("waits longer each time up to an hour, tries one turn per wait, and loses no turn to a six-hour outage", async () => {
+      const f = await fixture(30000, 5), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      let down = true;
+      const provider = () => down ? "provider_timeout" as const : "ok" as const;
+      await drive(f.scope, scan.id, provider);
+      const waits = [await wait(scan.id)], probes: number[][] = [];
+      for (let n = 0; n < 10; n++) {
+        await elapse(scan.id);
+        probes.push(await drive(f.scope, scan.id, provider));
+        waits.push(await wait(scan.id));
+      }
+      expect(waits).toEqual([60, 120, 240, 480, 960, 1920, 3600, 3600, 3600, 3600, 3600]);
+      expect(waits.reduce((sum, seconds) => sum + seconds, 0)).toBeGreaterThan(6 * 3600);
+      // Each wait ends with a single turn, taken in rotation, so no turn runs out of automatic retries.
+      expect(probes).toEqual([[1], [2], [3], [1], [2], [3], [1], [2], [3], [1]]);
+      expect((await pool.query("SELECT max(automatic_retries)::int AS most FROM campaign_cast_scan_sources WHERE scan_id=$1", [scan.id])).rows[0].most).toBe(4);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "paused", pauseReason: "provider_wait", failedTurns: 3 });
+      down = false; await elapse(scan.id);
+      await drive(f.scope, scan.id, provider);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 5, failedTurns: 0 });
+    });
+    it("leaves a turn failed once it has used its automatic retries, and scans the turns after it", async () => {
+      const f = await fixture(30000, 6), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await drive(f.scope, scan.id, () => "provider_failed");
+      await pool.query("UPDATE campaign_cast_scan_sources SET automatic_retries=5 WHERE scan_id=$1 AND status='failed'", [scan.id]);
+      await elapse(scan.id);
+      expect(await drive(f.scope, scan.id)).toEqual([4, 5, 6]);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "failed", completeTurns: 3, failedTurns: 3,
+        failedTurnList: [1, 2, 3].map(turnNumber => ({ turnNumber, diagnosticCode: "provider_failed" })) });
+      // The user can still send them again.
+      await scans.retryFailed(f.scope, scan.id, await fence(f.scope, "after-automatic-retries"));
+      await drive(f.scope, scan.id);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 6 });
+    });
+    it("does not wait for answers that could not be used, or for failures with answered turns between them", async () => {
+      const f = await fixture(30000, 6), scans = createCastBackfillRepository(pool, () => true);
+      const unusable = await scans.start(f.scope, f.request, f.execution);
+      await drive(f.scope, unusable.id, turn => turn <= 3 ? "invalid_output" : "ok");
+      expect(await scans.get(f.scope, unusable.id)).toMatchObject({ status: "failed", pauseReason: null, completeTurns: 3, failedTurns: 3 });
+      await scans.control(f.scope, unusable.id, "cancel");
+      const g = await fixture(30000, 6), spread = await scans.start(g.scope, g.request, g.execution);
+      await drive(g.scope, spread.id, turn => turn % 2 ? "provider_failed" : "ok");
+      expect(await scans.get(g.scope, spread.id)).toMatchObject({ status: "failed", pauseReason: null, completeTurns: 3, failedTurns: 3 });
+    });
+    it("lets the user end the wait at once, or take the pause over", async () => {
+      const f = await fixture(30000, 4), scans = createCastBackfillRepository(pool, () => true);
+      const scan = await scans.start(f.scope, f.request, f.execution);
+      await drive(f.scope, scan.id, () => "provider_failed");
+      expect(await scans.control(f.scope, scan.id, "pause")).toMatchObject({ status: "paused", pauseReason: "user", resumeAt: null });
+      // The user's pause does not end by itself.
+      expect(await scans.scheduleNext()).toBe(false);
+      await pool.query("UPDATE campaign_cast_scans SET pause_reason='provider_wait',resume_at=clock_timestamp()+interval '1 hour' WHERE id=$1", [scan.id]);
+      expect(await scans.control(f.scope, scan.id, "resume")).toMatchObject({ status: "queued", pauseReason: null, resumeAt: null, failedTurns: 0 });
+      expect((await pool.query("SELECT provider_failures FROM campaign_cast_scans WHERE id=$1", [scan.id])).rows[0].provider_failures).toBe(0);
+      expect(await drive(f.scope, scan.id)).toEqual([1, 2, 3, 4]);
+      expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "complete", completeTurns: 4 });
+    });
+  });
   describe("a scan re-plans when the story changes", () => {
     /** Completes the scan's next `count` turns and lets the scheduler record the last of them. */
     async function complete(count: number) {
