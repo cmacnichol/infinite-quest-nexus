@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { castBoundarySchema, castWriteBase } from "./campaign-cast.js";
+import { apiTimestampSchema } from "./http.js";
 import { textModelSelectionSchema } from "./provider-selection.js";
 
 const turn = z.number().int().positive();
@@ -23,14 +24,34 @@ export const castBackfillRequestSchema = z.object({
   fromTurn: turn, throughTurn: turn, expectedBoundary: castBoundarySchema,
   idempotencyKey: z.string().trim().min(1).max(200),
   /** The provider profile that reads the story for this scan. Absent: the campaign's tracking provider, else its story text provider. */
-  providerProfileId: z.uuid().optional()
+  providerProfileId: z.uuid().optional(),
+  /** Keep scanning turns written while the scan runs. Absent: on when the range ends at the current turn. */
+  follow: z.boolean().optional(),
+  /** The scan pauses once it has sent this many requests. Absent: no limit. */
+  requestBudget: z.number().int().min(1).max(1_000_000).optional()
 }).strict().refine((value) => value.fromTurn <= value.throughTurn, "The scan range must be ordered.")
   .refine((value) => value.throughTurn <= value.expectedBoundary.turnNumber, "The scan range cannot exceed the expected campaign boundary.");
 
+export const castScanPauseReasonSchema = z.enum(["user", "provider_wait", "budget", "tracking_off"]);
+export type CastScanPauseReason = z.infer<typeof castScanPauseReasonSchema>;
 export const castBackfillProgressSchema = z.object({
   id: z.uuid(), fromTurn: turn, throughTurn: turn,
   completeTurns: count, failedTurns: count, pendingReviewCount: count,
   firstFailedTurn: turn.nullable().optional(),
+  // The fields from here to `status` are absent from an older server.
+  follow: z.boolean().optional(),
+  /** Why a paused scan is paused. `provider_wait` ends by itself at `resumeAt`. */
+  pauseReason: castScanPauseReasonSchema.nullable().optional(),
+  resumeAt: apiTimestampSchema.nullable().optional(),
+  requestBudget: count.nullable().optional(),
+  /** Requests the scan's own jobs have sent, retries and divided parts included. */
+  requestsUsed: count.optional(),
+  /** Null when no reply reported any. The cost is in US dollars. */
+  tokensUsed: count.nullable().optional(), reportedCost: z.number().nonnegative().nullable().optional(),
+  /** New turns that wait for a following scan before they are tracked. */
+  waitingNewTurns: count.optional(),
+  /** The first failed turns, lowest first. */
+  failedTurnList: z.array(z.object({ turnNumber: turn, diagnosticCode: z.string().max(100).nullable() }).strict()).max(50).optional(),
   status: z.enum(["queued", "running", "paused", "complete", "failed", "cancelled"])
 }).strict().superRefine((value, context) => {
   const total = value.throughTurn - value.fromTurn + 1;

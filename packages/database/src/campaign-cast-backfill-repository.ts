@@ -13,6 +13,18 @@ import { z } from "zod";
 import { castBackfillRetrySchema, type CastBackfillRetry } from "../../contracts/src/campaign-cast-backfill.js";
 import { createCastDiscoveryJobRepository } from "./campaign-cast-job-repository.js";
 
+/**
+ * What a scan's own jobs have spent, for the scan aliased `s`. A job the scan only reused from new-turn tracking
+ * has no `scan_id` and is not counted. Tokens and cost are null when no reply reported any; the cost is in US dollars.
+ */
+const scanUsageSql = `SELECT count(*) FILTER (WHERE a.dispatched_at IS NOT NULL)::int AS requests_used,
+    sum((a.usage->>'totalTokens')::bigint) FILTER (WHERE a.status='completed' AND a.usage->>'totalTokens' ~ '^[0-9]{1,15}$') AS tokens_used,
+    sum((a.reported_cost->>'amount')::numeric) FILTER (WHERE a.status='completed' AND a.reported_cost->>'currency'='USD'
+      AND a.reported_cost->>'amount' ~ '^[0-9]{1,12}([.][0-9]{1,12})?$') AS reported_cost
+  FROM campaign_cast_discovery_jobs j JOIN prepared_text_physical_attempts a
+    ON a.logical_kind='cast_discovery' AND a.logical_reservation->>'jobId'=j.id::text AND a.owner_user_id=j.owner_user_id
+  WHERE j.scan_id=s.id`;
+
 async function readProgress(client: DatabaseClient, scope: CastScope, id: string) {
   const row = (await client.query(`SELECT s.*,
     (SELECT count(*)::int FROM campaign_cast_scan_sources p WHERE p.scan_id=s.id AND p.status='complete') AS complete_turns,
@@ -23,8 +35,15 @@ async function readProgress(client: DatabaseClient, scope: CastScope, id: string
         AND j.turn_id::text=p.source->>'turnId' AND j.narration_revision=(p.source->>'narrationRevision')::int
         AND j.source_hash=p.source->>'sourceHash' AND j.status<>'cancelled'
       JOIN campaign_cast_discovery_candidates d ON d.job_id=j.id AND d.campaign_id=j.campaign_id AND d.owner_user_id=j.owner_user_id
-      WHERE p.scan_id=s.id AND d.status='pending') AS pending_candidate_ids
-    FROM campaign_cast_scans s WHERE s.id=$1 AND s.campaign_id=$2 AND s.owner_user_id=$3`, [id, scope.campaignId, scope.ownerUserId])).rows[0];
+      WHERE p.scan_id=s.id AND d.status='pending') AS pending_candidate_ids,
+    ARRAY(SELECT jsonb_build_object('turnNumber',p.turn_number,'diagnosticCode',p.diagnostic_code) FROM campaign_cast_scan_sources p
+      WHERE p.scan_id=s.id AND p.status='failed' ORDER BY p.turn_number LIMIT 50) AS failed_turn_list,
+    usage.requests_used,usage.tokens_used,usage.reported_cost,
+    CASE WHEN s.follow AND s.status IN ('queued','running','paused') THEN (SELECT count(*)::int FROM campaign_cast_discovery_jobs j
+      WHERE j.campaign_id=s.campaign_id AND j.owner_user_id=s.owner_user_id AND j.scan_id IS NULL AND j.turn_number>s.through_turn
+        AND j.status IN ('queued','running','retry_wait')) ELSE 0 END AS waiting_new_turns
+    FROM campaign_cast_scans s CROSS JOIN LATERAL (${scanUsageSql}) usage
+    WHERE s.id=$1 AND s.campaign_id=$2 AND s.owner_user_id=$3`, [id, scope.campaignId, scope.ownerUserId])).rows[0];
   if (!row) throw new CampaignCastError("cast_not_found");
   // Progress is polled, so the review read runs only when the scan has pending rows. It takes no campaign lock.
   const pending = new Set<string>(row.pending_candidate_ids);
@@ -32,7 +51,11 @@ async function readProgress(client: DatabaseClient, scope: CastScope, id: string
     : (await readCastReviewItems(client, scope, await readCastSnapshotWithClient(client, scope))).filter(item => pending.has(item.id)).length;
   return castBackfillProgressSchema.parse({ id: row.id, fromTurn: row.from_turn, throughTurn: row.through_turn,
     completeTurns: row.complete_turns, failedTurns: row.failed_turns, firstFailedTurn: row.first_failed_turn,
-    pendingReviewCount, status: row.status });
+    pendingReviewCount, status: row.status, follow: row.follow, pauseReason: row.pause_reason,
+    resumeAt: row.resume_at ? new Date(row.resume_at).toISOString() : null, requestBudget: row.request_budget,
+    requestsUsed: row.requests_used, tokensUsed: row.tokens_used === null ? null : Number(row.tokens_used),
+    reportedCost: row.reported_cost === null ? null : Number(row.reported_cost),
+    waitingNewTurns: row.waiting_new_turns, failedTurnList: row.failed_turn_list });
 }
 
 export function createCastBackfillRepository(pool: DatabasePool, enabled = () => false) {
@@ -154,7 +177,7 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           if (existing && existing.status !== "cancelled" && !staleFailure) return false;
           // A campaign switched to Off enqueues no new scan work. Pausing keeps progress so a later level can resume it.
           if (!campaignLevelGrantsDiscovery(campaign.character_tracking)) {
-            await client.query("UPDATE campaign_cast_scans SET status='paused',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
+            await client.query("UPDATE campaign_cast_scans SET status='paused',pause_reason='tracking_off',updated_at=clock_timestamp() WHERE id=$1", [scan.id]);
             return true;
           }
           const jobId = await enqueueCastDiscoveryWithClient(client, { scope, turnId: source.turnId,
@@ -201,7 +224,8 @@ export function createCastBackfillRepository(pool: DatabasePool, enabled = () =>
           return current;
         }
         const status = action === "cancel" ? "cancelled" : action === "pause" ? "paused" : "queued";
-        await client.query("UPDATE campaign_cast_scans SET status=$2,updated_at=clock_timestamp() WHERE id=$1", [id, status]);
+        // Only a paused scan has a pause reason; the table's check holds every other status to none.
+        await client.query("UPDATE campaign_cast_scans SET status=$2,pause_reason=$3,resume_at=NULL,updated_at=clock_timestamp() WHERE id=$1", [id, status, action === "pause" ? "user" : null]);
         if (action === "cancel") await cancelScan(client, id);
         return readProgress(client, scope, id);
       });
@@ -254,7 +278,7 @@ async function cancelScan(client: DatabaseClient, id: string) {
     AND EXISTS (SELECT 1 FROM campaign_cast_discovery_jobs j WHERE j.campaign_id=p.campaign_id AND j.owner_user_id=p.owner_user_id
       AND j.turn_id::text=p.source->>'turnId' AND j.narration_revision=(p.source->>'narrationRevision')::int
       AND j.source_hash=p.source->>'sourceHash' AND j.status='complete')`, [id]);
-  await client.query("UPDATE campaign_cast_scans SET status='cancelled',updated_at=clock_timestamp() WHERE id=$1", [id]);
+  await client.query("UPDATE campaign_cast_scans SET status='cancelled',pause_reason=NULL,resume_at=NULL,updated_at=clock_timestamp() WHERE id=$1", [id]);
   await client.query("UPDATE campaign_cast_scan_sources SET status='cancelled' WHERE scan_id=$1 AND status='pending'", [id]);
   await client.query(`UPDATE campaign_cast_discovery_jobs SET status='cancelled',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,
     updated_at=clock_timestamp() WHERE scan_id=$1 AND status NOT IN ('complete','cancelled')`, [id]);

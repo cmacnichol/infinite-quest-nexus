@@ -395,6 +395,50 @@ describe("accepted-history scan preview", () => {
       expect(statements.filter(text => !/^(?:BEGIN|COMMIT)/u.test(text))).toHaveLength(1);
     } finally { client.release(); }
   });
+  it("reports why a scan is paused, what it has spent and which turns failed", async () => {
+    const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+    await pool.query("INSERT INTO provider_profiles(id,owner_user_id,name,provider_type,base_url) VALUES($1,$2,$3,'openrouter','https://fixture.invalid')",
+      [f.execution.providerProfileId, ownerUserId, randomUUID()]);
+    const scan = await scans.start(f.scope, f.request, f.execution);
+    expect(scan).toMatchObject({ follow: false, pauseReason: null, resumeAt: null, requestBudget: null, requestsUsed: 0, tokensUsed: null, reportedCost: null,
+      waitingNewTurns: 0, failedTurnList: [] });
+    expect((await scans.control(f.scope, scan.id, "pause")).pauseReason).toBe("user");
+    expect((await scans.control(f.scope, scan.id, "resume")).pauseReason).toBeNull();
+    await scans.scheduleNext();
+    const jobs = createCastDiscoveryJobRepository(pool, () => true, () => true), claim = (await jobs.claim("scan-usage"))!;
+    const accounting = createPostgresPreparedTextAttemptRepository(pool);
+    const reservation = { kind: "cast_discovery" as const, ownerUserId, jobId: claim.id, chunkOrdinal: claim.chunkOrdinal, claimAttempt: claim.attempt, leaseToken: claim.leaseToken };
+    const input = { logicalReservation: reservation, planProvenance: { planHash: f.execution.plan.planHash, preset: null },
+      candidateOrdinal: 0, candidate: { modelId: "fixture", providerPolicy: {}, contextWindowTokens: 8000, maxOutputTokens: 2000 }, request: { body: "{}", payloadHash: "a".repeat(64) } };
+    // A reserved request that was never sent is not counted.
+    const first = (await accounting.reserve(input))!;
+    expect((await scans.get(f.scope, scan.id)).requestsUsed).toBe(0);
+    await accounting.markDispatched(reservation, first.id, input.request.payloadHash);
+    expect(await accounting.complete(reservation, first.id, { outcome: "succeeded", providerResponseId: "usage", returnedModel: "fixture", returnedProviderRoute: null, emittedOutput: true,
+      usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 }, reportedCost: { currency: "USD", amount: "0.0125" } })).toMatchObject({ status: "completed" });
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ requestsUsed: 1, tokensUsed: 120, reportedCost: 0.0125 });
+    // Failed turns are listed lowest first with what went wrong, at most fifty of them.
+    await pool.query("UPDATE campaign_cast_scan_sources SET status='failed',diagnostic_code=CASE turn_number WHEN 3 THEN 'provider_failed' ELSE 'invalid_output' END WHERE scan_id=$1 AND turn_number IN (2,3)", [scan.id]);
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ failedTurns: 2, firstFailedTurn: 2,
+      failedTurnList: [{ turnNumber: 2, diagnosticCode: "invalid_output" }, { turnNumber: 3, diagnosticCode: "provider_failed" }] });
+    // A campaign switched to Off pauses the scan and says why.
+    await pool.query("UPDATE campaign_cast_scan_sources SET status='pending',diagnostic_code=NULL WHERE scan_id=$1", [scan.id]);
+    await pool.query("UPDATE campaign_cast_discovery_jobs SET status='cancelled',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL WHERE campaign_id=$1", [f.scope.campaignId]);
+    await pool.query("UPDATE campaigns SET character_tracking='off' WHERE id=$1", [f.scope.campaignId]);
+    await scans.scheduleNext();
+    expect(await scans.get(f.scope, scan.id)).toMatchObject({ status: "paused", pauseReason: "tracking_off" });
+    expect((await scans.control(f.scope, scan.id, "cancel"))).toMatchObject({ status: "cancelled", pauseReason: null });
+  });
+  it("lists no more than fifty failed turns", async () => {
+    const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
+    const scan = await scans.start(f.scope, f.request, f.execution);
+    await pool.query("UPDATE campaign_cast_scans SET through_turn=60 WHERE id=$1", [scan.id]);
+    await pool.query(`INSERT INTO campaign_cast_scan_sources(scan_id,campaign_id,owner_user_id,turn_number,source,status,diagnostic_code)
+      SELECT scan_id,campaign_id,owner_user_id,n,source,'failed','provider_failed' FROM campaign_cast_scan_sources, generate_series(4,60) n WHERE scan_id=$1 AND turn_number=1`, [scan.id]);
+    const progress = await scans.get(f.scope, scan.id);
+    expect(progress.failedTurns).toBe(57); expect(progress.failedTurnList).toHaveLength(50);
+    expect(progress.failedTurnList![0]).toEqual({ turnNumber: 4, diagnosticCode: "provider_failed" });
+  });
   it("schedules frozen sources in order and resumes from durable discovery receipts", async () => {
     const f = await fixture(), scans = createCastBackfillRepository(pool, () => true);
     const scan = await scans.start(f.scope, f.request, f.execution);
