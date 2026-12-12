@@ -1,0 +1,913 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`text wire golden requests > canonical lmstudio: json_object contract 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":false,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "9e72633e7a89471796311d0d3b777de930a70c2548379d49350e54a89823e9e5",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > canonical lmstudio: json_object contract streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":true,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "89445cea903154131f78ed184877513cb81eff44703b2e7179db50bb621552e9",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > canonical lmstudio: json_schema contract 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_native_v1","strict":true,"schema":{"additionalProperties":false,"properties":{"canonical_fact_updates":{"items":{"additionalProperties":false,"properties":{"content":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"supersedes_fact_ids":{"items":{"maxLength":36,"minLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$","type":"string"},"maxItems":100,"type":"array"}},"required":["content","supersedes_fact_ids"],"type":"object"},"maxItems":100,"type":"array"},"canonical_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":100,"type":"array"},"choices":{"items":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":4,"minItems":4,"type":"array"},"continuity_summary":{"maxLength":20000,"type":"string"},"custom_action_suggestion":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"image_prompt":{"maxLength":20000,"type":"string"},"narration":{"maxLength":200000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"open_threads":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":500,"type":"array"},"scratchpad":{"maxLength":100000,"type":"string"},"superseded_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":0,"type":"array"},"tracker_updates":{"items":{"additionalProperties":true,"type":"object"},"maxItems":200,"type":"array"}},"required":["narration","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"type":"object"}}}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": true,
+  "payloadHash": "0249aa5371a881201fe82af4f8a2f2255b51b24b24b5b0f0eb4e258c66028685",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical lmstudio: json_schema contract streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_native_v1","strict":true,"schema":{"additionalProperties":false,"properties":{"canonical_fact_updates":{"items":{"additionalProperties":false,"properties":{"content":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"supersedes_fact_ids":{"items":{"maxLength":36,"minLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$","type":"string"},"maxItems":100,"type":"array"}},"required":["content","supersedes_fact_ids"],"type":"object"},"maxItems":100,"type":"array"},"canonical_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":100,"type":"array"},"choices":{"items":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":4,"minItems":4,"type":"array"},"continuity_summary":{"maxLength":20000,"type":"string"},"custom_action_suggestion":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"image_prompt":{"maxLength":20000,"type":"string"},"narration":{"maxLength":200000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"open_threads":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":500,"type":"array"},"scratchpad":{"maxLength":100000,"type":"string"},"superseded_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":0,"type":"array"},"tracker_updates":{"items":{"additionalProperties":true,"type":"object"},"maxItems":200,"type":"array"}},"required":["narration","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"type":"object"}}},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": true,
+  "payloadHash": "1b6d22d43b6d7dd4ed27fcbaccd4cf632e4188a27dc9087e8e3b0604cfb0762b",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical lmstudio: narrower output 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":false,"temperature":0.8,"max_output_tokens":512,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "fdfdb359f2cac2c9205746fb5b3930006fa75f40b620ff9f55a2a4659c213828",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > canonical lmstudio: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":false,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "9e72633e7a89471796311d0d3b777de930a70c2548379d49350e54a89823e9e5",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > canonical lmstudio: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":false,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "9e72633e7a89471796311d0d3b777de930a70c2548379d49350e54a89823e9e5",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > canonical lmstudio: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}\\n\\nRECOVERY REQUIREMENT:\\nReturn valid JSON.","store":true,"stream":false,"temperature":0.2,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "ea92f93759409fd8b8cf3298d9283bcb75f8e11a94660d69796ec4262dbc247d",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > canonical lmstudio: recovery with complete draft 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}\\n\\nREJECTED RESPONSE TO REWRITE:\\n{\\"narration\\":\\"Rejected.\\",\\"choices\\":[]}\\n\\nRECOVERY REQUIREMENT:\\nReturn valid JSON.","store":true,"stream":false,"temperature":0.2,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "bd64eda75599d1aa283238b9dc7ca6eaf071792f59d34417dcf980a3a03ead56",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > canonical lmstudio: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":true,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "89445cea903154131f78ed184877513cb81eff44703b2e7179db50bb621552e9",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: json_object contract 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: json_object contract streaming 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: json_schema contract 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: json_schema contract streaming 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: narrower output 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":512,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "d8f186f3f148812dd669dfd9ede4ca336420fa1b9c5e78caed27b531c84d4e4c",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "1f5aacd8fddaac845809974bd94068f672e719a1c993aab94fbecfd3e78f5e16",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "0976383f3cfd1bf6582c5d3254ea97d82d687d880422c4ad5a90ed8f026955b4",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: recovery with complete draft 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{\\"narration\\":\\"Rejected.\\",\\"choices\\":[]}"},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "03e0cfd4daad35e4530fb5e27bd8e15844e711184a50bdb3e3454559556f20be",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical manifest: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: json_object contract 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: json_object contract streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: json_schema contract 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_native_v1","strict":true,"schema":{"additionalProperties":false,"properties":{"canonical_fact_updates":{"items":{"additionalProperties":false,"properties":{"content":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"supersedes_fact_ids":{"items":{"maxLength":36,"minLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$","type":"string"},"maxItems":100,"type":"array"}},"required":["content","supersedes_fact_ids"],"type":"object"},"maxItems":100,"type":"array"},"canonical_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":100,"type":"array"},"choices":{"items":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":4,"minItems":4,"type":"array"},"continuity_summary":{"maxLength":20000,"type":"string"},"custom_action_suggestion":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"image_prompt":{"maxLength":20000,"type":"string"},"narration":{"maxLength":200000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"open_threads":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":500,"type":"array"},"scratchpad":{"maxLength":100000,"type":"string"},"superseded_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":0,"type":"array"},"tracker_updates":{"items":{"additionalProperties":true,"type":"object"},"maxItems":200,"type":"array"}},"required":["narration","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"type":"object"}}}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "0249aa5371a881201fe82af4f8a2f2255b51b24b24b5b0f0eb4e258c66028685",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: json_schema contract streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_native_v1","strict":true,"schema":{"additionalProperties":false,"properties":{"canonical_fact_updates":{"items":{"additionalProperties":false,"properties":{"content":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"supersedes_fact_ids":{"items":{"maxLength":36,"minLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$","type":"string"},"maxItems":100,"type":"array"}},"required":["content","supersedes_fact_ids"],"type":"object"},"maxItems":100,"type":"array"},"canonical_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":100,"type":"array"},"choices":{"items":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":4,"minItems":4,"type":"array"},"continuity_summary":{"maxLength":20000,"type":"string"},"custom_action_suggestion":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"image_prompt":{"maxLength":20000,"type":"string"},"narration":{"maxLength":200000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"open_threads":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":500,"type":"array"},"scratchpad":{"maxLength":100000,"type":"string"},"superseded_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":0,"type":"array"},"tracker_updates":{"items":{"additionalProperties":true,"type":"object"},"maxItems":200,"type":"array"}},"required":["narration","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"type":"object"}}},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "1b6d22d43b6d7dd4ed27fcbaccd4cf632e4188a27dc9087e8e3b0604cfb0762b",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: narrower output 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":512,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "d8f186f3f148812dd669dfd9ede4ca336420fa1b9c5e78caed27b531c84d4e4c",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "1f5aacd8fddaac845809974bd94068f672e719a1c993aab94fbecfd3e78f5e16",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "0976383f3cfd1bf6582c5d3254ea97d82d687d880422c4ad5a90ed8f026955b4",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: recovery with complete draft 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{\\"narration\\":\\"Rejected.\\",\\"choices\\":[]}"},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "03e0cfd4daad35e4530fb5e27bd8e15844e711184a50bdb3e3454559556f20be",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openai_compatible: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: json_object contract 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: json_object contract streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: json_schema contract 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_native_v1","strict":true,"schema":{"additionalProperties":false,"properties":{"canonical_fact_updates":{"items":{"additionalProperties":false,"properties":{"content":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"supersedes_fact_ids":{"items":{"maxLength":36,"minLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$","type":"string"},"maxItems":100,"type":"array"}},"required":["content","supersedes_fact_ids"],"type":"object"},"maxItems":100,"type":"array"},"canonical_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":100,"type":"array"},"choices":{"items":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":4,"minItems":4,"type":"array"},"continuity_summary":{"maxLength":20000,"type":"string"},"custom_action_suggestion":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"image_prompt":{"maxLength":20000,"type":"string"},"narration":{"maxLength":200000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"open_threads":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":500,"type":"array"},"scratchpad":{"maxLength":100000,"type":"string"},"superseded_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":0,"type":"array"},"tracker_updates":{"items":{"additionalProperties":true,"type":"object"},"maxItems":200,"type":"array"}},"required":["narration","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"type":"object"}}},"provider":{"require_parameters":true,"only":["provider/region"]}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "381f64df59944505eba57685170f0812badde76052e9f8b8c4ad439d9c477ee1",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: json_schema contract streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_native_v1","strict":true,"schema":{"additionalProperties":false,"properties":{"canonical_fact_updates":{"items":{"additionalProperties":false,"properties":{"content":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"supersedes_fact_ids":{"items":{"maxLength":36,"minLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$","type":"string"},"maxItems":100,"type":"array"}},"required":["content","supersedes_fact_ids"],"type":"object"},"maxItems":100,"type":"array"},"canonical_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":100,"type":"array"},"choices":{"items":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":4,"minItems":4,"type":"array"},"continuity_summary":{"maxLength":20000,"type":"string"},"custom_action_suggestion":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"image_prompt":{"maxLength":20000,"type":"string"},"narration":{"maxLength":200000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"open_threads":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":500,"type":"array"},"scratchpad":{"maxLength":100000,"type":"string"},"superseded_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":0,"type":"array"},"tracker_updates":{"items":{"additionalProperties":true,"type":"object"},"maxItems":200,"type":"array"}},"required":["narration","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"type":"object"}}},"provider":{"require_parameters":true,"only":["provider/region"]},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "bb953b1f2fb8202680ca58d8c96c32bc8bf78037746d4bec0db39bdc8c7c5fb9",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: narrower output 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":512,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "d8f186f3f148812dd669dfd9ede4ca336420fa1b9c5e78caed27b531c84d4e4c",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "1f5aacd8fddaac845809974bd94068f672e719a1c993aab94fbecfd3e78f5e16",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "0976383f3cfd1bf6582c5d3254ea97d82d687d880422c4ad5a90ed8f026955b4",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: recovery with complete draft 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{\\"narration\\":\\"Rejected.\\",\\"choices\\":[]}"},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "03e0cfd4daad35e4530fb5e27bd8e15844e711184a50bdb3e3454559556f20be",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > canonical openrouter: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy lmstudio: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":false,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "9e72633e7a89471796311d0d3b777de930a70c2548379d49350e54a89823e9e5",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > legacy lmstudio: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":false,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "9e72633e7a89471796311d0d3b777de930a70c2548379d49350e54a89823e9e5",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > legacy lmstudio: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}\\n\\nREJECTED RESPONSE TO REWRITE:\\n{broken\\n\\nRECOVERY REQUIREMENT:\\nReturn valid JSON.","store":true,"stream":false,"temperature":0.2,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "caa3483e9409679ceee5266d2f8fdd8ada50a6d2a3b95e0357f2be26590f7c2b",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > legacy lmstudio: recovery on a response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"Return valid JSON.","store":true,"stream":false,"temperature":0.2,"max_output_tokens":4096,"previous_response_id":"resp_1"}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "60b1bac362d7019bb236f1afb0f8ee3bd4be489ee0154d8243d77165aad7824f",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > legacy lmstudio: response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":false,"temperature":0.8,"max_output_tokens":4096,"previous_response_id":"resp_1"}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "249c6208317679e029774d152e14dace03c2ad70aba2c3c11e7d9e1deb5af5cb",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > legacy lmstudio: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":true,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "89445cea903154131f78ed184877513cb81eff44703b2e7179db50bb621552e9",
+  "sentPreparedBody": true,
+  "url": "http://lmstudio.test:1234/api/v1/chat",
+}
+`;
+
+exports[`text wire golden requests > legacy manifest: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "1f5aacd8fddaac845809974bd94068f672e719a1c993aab94fbecfd3e78f5e16",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy manifest: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy manifest: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{broken"},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "f83f40f4ad519430b1103b331f856ef7282b314e1fac1fbe8e89f6fd6bfc6f81",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy manifest: recovery on a response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"The previous response was incomplete or invalid."},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "52fa55da940689fbc9362152954f7cbd6c4b9eaafb2c99376a6816c66d33b57c",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy manifest: response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy manifest: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
+  "sentPreparedBody": true,
+  "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openai_compatible: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "1f5aacd8fddaac845809974bd94068f672e719a1c993aab94fbecfd3e78f5e16",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openai_compatible: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openai_compatible: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{broken"},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "f83f40f4ad519430b1103b331f856ef7282b314e1fac1fbe8e89f6fd6bfc6f81",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openai_compatible: recovery on a response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"The previous response was incomplete or invalid."},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "52fa55da940689fbc9362152954f7cbd6c4b9eaafb2c99376a6816c66d33b57c",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openai_compatible: response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openai_compatible: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
+  "sentPreparedBody": true,
+  "url": "http://compatible.test:8080/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openrouter: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "1f5aacd8fddaac845809974bd94068f672e719a1c993aab94fbecfd3e78f5e16",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openrouter: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openrouter: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{broken"},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "f83f40f4ad519430b1103b331f856ef7282b314e1fac1fbe8e89f6fd6bfc6f81",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openrouter: recovery on a response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"The previous response was incomplete or invalid."},{"role":"user","content":"Return valid JSON."}],"temperature":0.2,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "52fa55da940689fbc9362152954f7cbd6c4b9eaafb2c99376a6816c66d33b57c",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openrouter: response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "7475c94c6d58b99f2b8fa6fd1798ad97f77bda405d04b771d566d2e4890701ad",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openrouter: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;

@@ -1,0 +1,59 @@
+import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../../../contracts/src/text-response-format.js";
+import type { TextRouteCandidate } from "../../../../contracts/src/text-execution-plan.js";
+import type { LegacyProviderRequestProfile, PreparedProviderRequest } from "../../provider-request.js";
+import type { ProviderRequest, TextProviderProfile } from "../../providers.js";
+
+/**
+ * A text wire dialect: one HTTP API shape for story text. A provider type selects a dialect; the dialect owns the
+ * request body, the endpoint and the dispatch headers.
+ *
+ * A validated draft is bound to the hash of the request body that produced it. A change to the bytes a dialect
+ * writes therefore needs a marker frozen on the job, as `contextLayout` has.
+ */
+export type TextWireDialect = "openai_chat" | "lmstudio_native";
+
+/** Everything a dialect may write into a canonical request body. The serializer resolves it; the dialect only lays it out. */
+export type TextWirePayloadInput = Readonly<{
+  profile: Readonly<Pick<TextProviderProfile, "providerType" | "model" | "maxOutputTokens">>;
+  systemPrompt: string;
+  input: string;
+  /** Present when this request repairs an earlier response. */
+  recoveryInput?: string;
+  /** The complete rejected draft, already validated, or null. */
+  rejectedResponse: string | null;
+  /** `input` with the recovery text folded in, for a dialect that has one input field. */
+  foldedInput: string;
+  streaming: boolean;
+  /** Undefined omits the field, so that the provider default applies. */
+  temperature: number | undefined;
+  responseContract: PreparedResponseContract | PreparedResponseContractV2 | null;
+  /** Legacy option for requests without a contract: false sends no response format. */
+  responseFormat?: boolean;
+  /** Frozen generation parameters of a bound preset, without temperature and the output limits. */
+  frozenParameters: Readonly<Record<string, unknown>>;
+  boundPreset?: Readonly<{ candidate: TextRouteCandidate; remoteRouting: boolean }>;
+}>;
+
+/** The pre-canonical framing, kept only for callers that still send it. */
+export type TextWireLegacyPayloadInput = Readonly<{
+  profile: LegacyProviderRequestProfile;
+  request: ProviderRequest;
+  /** Trimmed and bounded rejected response; may be empty. */
+  rejectedResponse: string;
+  responseFormat?: boolean;
+}>;
+
+export type TextWire = Readonly<{
+  dialect: TextWireDialect;
+  buildPayload(input: TextWirePayloadInput): Record<string, unknown>;
+  buildLegacyPayload(input: TextWireLegacyPayloadInput): Record<string, unknown>;
+  /** The URL a prepared request is posted to. */
+  endpoint(profile: Readonly<Pick<TextProviderProfile, "providerType" | "baseUrl">>): string;
+  /** Headers for one dispatch. `sessionKey` links the turns of a campaign and never enters the hashed body. */
+  dispatchHeaders(
+    profile: TextProviderProfile,
+    prepared: PreparedProviderRequest,
+    url: string,
+    sessionKey?: string
+  ): Record<string, string>;
+}>;
