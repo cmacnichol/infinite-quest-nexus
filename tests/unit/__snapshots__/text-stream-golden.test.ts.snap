@@ -1,5 +1,400 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`text stream golden reads > anthropic_messages: an unknown event and an unknown delta 1`] = `
+{
+  "allData": [
+    {
+      "message": {
+        "content": [],
+        "id": "msg_01",
+        "model": "claude-test-model-20260101",
+        "role": "assistant",
+        "stop_reason": null,
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "input_tokens": 25,
+          "output_tokens": 1,
+        },
+      },
+      "type": "message_start",
+    },
+    {
+      "delta": {
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+      },
+      "type": "message_delta",
+      "usage": {
+        "output_tokens": 15,
+      },
+    },
+  ],
+  "chunks": [
+    "Open.",
+  ],
+  "content": "Open.",
+  "finalData": {
+    "delta": {
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+    },
+    "message": {
+      "content": [],
+      "id": "msg_01",
+      "model": "claude-test-model-20260101",
+      "role": "assistant",
+      "stop_reason": null,
+      "stop_sequence": null,
+      "type": "message",
+      "usage": {
+        "input_tokens": 25,
+        "output_tokens": 1,
+      },
+    },
+    "type": "message_delta",
+    "usage": {
+      "output_tokens": 15,
+    },
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > anthropic_messages: closed without the stop event 1`] = `
+{
+  "allData": [
+    {
+      "message": {
+        "content": [],
+        "id": "msg_01",
+        "model": "claude-test-model-20260101",
+        "role": "assistant",
+        "stop_reason": null,
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "input_tokens": 25,
+          "output_tokens": 1,
+        },
+      },
+      "type": "message_start",
+    },
+    {
+      "delta": {
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+      },
+      "type": "message_delta",
+      "usage": {
+        "output_tokens": 15,
+      },
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+  ],
+  "content": "The door opens",
+  "finalData": {
+    "delta": {
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+    },
+    "message": {
+      "content": [],
+      "id": "msg_01",
+      "model": "claude-test-model-20260101",
+      "role": "assistant",
+      "stop_reason": null,
+      "stop_sequence": null,
+      "type": "message",
+      "usage": {
+        "input_tokens": 25,
+        "output_tokens": 1,
+      },
+    },
+    "type": "message_delta",
+    "usage": {
+      "output_tokens": 15,
+    },
+  },
+  "structuredErrors": [],
+  "terminalSignal": false,
+}
+`;
+
+exports[`text stream golden reads > anthropic_messages: cumulative usage over two closing events 1`] = `
+{
+  "allData": [
+    {
+      "message": {
+        "content": [],
+        "id": "msg_01",
+        "model": "claude-test-model-20260101",
+        "role": "assistant",
+        "stop_reason": null,
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "input_tokens": 25,
+          "output_tokens": 1,
+        },
+      },
+      "type": "message_start",
+    },
+    {
+      "delta": {
+        "stop_reason": null,
+        "stop_sequence": null,
+      },
+      "type": "message_delta",
+      "usage": {
+        "output_tokens": 9,
+      },
+    },
+    {
+      "delta": {
+        "stop_reason": "max_tokens",
+        "stop_sequence": null,
+      },
+      "type": "message_delta",
+      "usage": {
+        "cache_creation_input_tokens": 90,
+        "cache_read_input_tokens": 900,
+        "input_tokens": 25,
+        "output_tokens": 15,
+      },
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+  ],
+  "content": "The door opens",
+  "finalData": {
+    "delta": {
+      "stop_reason": "max_tokens",
+      "stop_sequence": null,
+    },
+    "message": {
+      "content": [],
+      "id": "msg_01",
+      "model": "claude-test-model-20260101",
+      "role": "assistant",
+      "stop_reason": null,
+      "stop_sequence": null,
+      "type": "message",
+      "usage": {
+        "input_tokens": 25,
+        "output_tokens": 1,
+      },
+    },
+    "type": "message_delta",
+    "usage": {
+      "cache_creation_input_tokens": 90,
+      "cache_read_input_tokens": 900,
+      "input_tokens": 25,
+      "output_tokens": 15,
+    },
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > anthropic_messages: overload error event 1`] = `
+{
+  "allData": [
+    {
+      "message": {
+        "content": [],
+        "id": "msg_01",
+        "model": "claude-test-model-20260101",
+        "role": "assistant",
+        "stop_reason": null,
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "input_tokens": 25,
+          "output_tokens": 1,
+        },
+      },
+      "type": "message_start",
+    },
+    {
+      "error": {
+        "message": "Overloaded",
+        "type": "overloaded_error",
+      },
+      "type": "error",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+  ],
+  "content": "The door opens",
+  "finalData": {
+    "error": {
+      "message": "Overloaded",
+      "type": "overloaded_error",
+    },
+    "message": {
+      "content": [],
+      "id": "msg_01",
+      "model": "claude-test-model-20260101",
+      "role": "assistant",
+      "stop_reason": null,
+      "stop_sequence": null,
+      "type": "message",
+      "usage": {
+        "input_tokens": 25,
+        "output_tokens": 1,
+      },
+    },
+    "type": "error",
+  },
+  "structuredErrors": [
+    {
+      "error": {
+        "message": "Overloaded",
+        "type": "overloaded_error",
+      },
+      "type": "error",
+    },
+  ],
+  "terminalSignal": false,
+}
+`;
+
+exports[`text stream golden reads > anthropic_messages: start, ping, deltas, stop reason and stop 1`] = `
+{
+  "allData": [
+    {
+      "message": {
+        "content": [],
+        "id": "msg_01",
+        "model": "claude-test-model-20260101",
+        "role": "assistant",
+        "stop_reason": null,
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "input_tokens": 25,
+          "output_tokens": 1,
+        },
+      },
+      "type": "message_start",
+    },
+    {
+      "delta": {
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+      },
+      "type": "message_delta",
+      "usage": {
+        "output_tokens": 15,
+      },
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+    " — slowly.",
+  ],
+  "content": "The door opens — slowly.",
+  "finalData": {
+    "delta": {
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+    },
+    "message": {
+      "content": [],
+      "id": "msg_01",
+      "model": "claude-test-model-20260101",
+      "role": "assistant",
+      "stop_reason": null,
+      "stop_sequence": null,
+      "type": "message",
+      "usage": {
+        "input_tokens": 25,
+        "output_tokens": 1,
+      },
+    },
+    "type": "message_delta",
+    "usage": {
+      "output_tokens": 15,
+    },
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > anthropic_messages: thinking before the text 1`] = `
+{
+  "allData": [
+    {
+      "message": {
+        "content": [],
+        "id": "msg_01",
+        "model": "claude-test-model-20260101",
+        "role": "assistant",
+        "stop_reason": null,
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "input_tokens": 25,
+          "output_tokens": 1,
+        },
+      },
+      "type": "message_start",
+    },
+    {
+      "delta": {
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+      },
+      "type": "message_delta",
+      "usage": {
+        "output_tokens": 15,
+      },
+    },
+  ],
+  "chunks": [
+    "The door opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "delta": {
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+    },
+    "message": {
+      "content": [],
+      "id": "msg_01",
+      "model": "claude-test-model-20260101",
+      "role": "assistant",
+      "stop_reason": null,
+      "stop_sequence": null,
+      "type": "message",
+      "usage": {
+        "input_tokens": 25,
+        "output_tokens": 1,
+      },
+    },
+    "type": "message_delta",
+    "usage": {
+      "output_tokens": 15,
+    },
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
 exports[`text stream golden reads > lmstudio_native: deltas without end 1`] = `
 {
   "allData": [

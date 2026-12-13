@@ -1591,8 +1591,7 @@ describe("Anthropic Messages", () => {
 
   it("completes a turn that is not streamed and sends no sampling setting", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json(message(), { headers: { "request-id": "req_01" } }));
-    const onChunk = vi.fn();
-    const result = await callTextProvider(anthropic, { ...request, onChunk }, createTestProviderTransport(fetcher as typeof fetch));
+    const result = await callTextProvider(anthropic, request, createTestProviderTransport(fetcher as typeof fetch));
 
     const [url, init] = fetcher.mock.calls[0]!;
     expect(String(url)).toBe("https://api.anthropic.com/v1/messages");
@@ -1607,7 +1606,6 @@ describe("Anthropic Messages", () => {
       usage: { inputTokens: 12, outputTokens: 7, totalTokens: 19 }, usageReported: true
     });
     expect(result.usage).not.toHaveProperty("cachedInputTokens");
-    expect(onChunk).not.toHaveBeenCalled();
   });
 
   it("accepts a base URL that already names the API version path", async () => {

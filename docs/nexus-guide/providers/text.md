@@ -18,7 +18,7 @@ An **Anthropic** profile sends requests to Anthropic's own Messages API.
 - **API key.** Enter an Anthropic API key. Nexus stores it encrypted and sends it only to the profile's Base URL.
 - **Models.** Model discovery reads Anthropic's model list, with each model's context window. The list has no prices, so Nexus records token counts for an Anthropic request and no cost.
 - **No sampling settings.** Anthropic's current API version rejects temperature and the other sampling parameters, so the profile does not offer them and Nexus sends none.
-- **Not streamed yet.** Nexus waits for the whole response, also when streaming is turned on for the profile. The **Request timeout** is therefore a total limit.
+- **Streaming.** With streaming turned on, narration appears as Anthropic sends it. The model's thinking is not shown. If Anthropic reports an error after the response has begun, or the connection closes before the response is complete, the turn fails and the text shown so far is kept with the failure.
 - **JSON response format.** Nexus cannot yet ask Anthropic for a response that follows a schema. Where the installation requires one, choose **Legacy JSON** as the profile's response format. World authoring is then not available with this profile.
 - **Roles.** An Anthropic profile generates text. It cannot be an illustration or an embedding provider.
 

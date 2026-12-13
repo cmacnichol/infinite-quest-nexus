@@ -1,5 +1,6 @@
 import { rootUrl } from "../../provider-http.js";
 import type { TextProviderProfile } from "../../providers.js";
+import { interpretAnthropicMessagesStream } from "./anthropic-messages-stream.js";
 import type { TextWire } from "./wire.js";
 
 /**
@@ -29,26 +30,26 @@ export function anthropicHeaders(profile: Pick<TextProviderProfile, "apiKey" | "
 type Message = Readonly<{ role: "user" | "assistant"; content: string }>;
 
 /** The system prompt is a top-level field. A recovery ends with a user message, because current models refuse prefill. */
-function body(model: string, maxOutputTokens: number, systemPrompt: string, messages: readonly Message[]): Record<string, unknown> {
+function body(model: string, maxOutputTokens: number, systemPrompt: string, messages: readonly Message[], streaming: boolean): Record<string, unknown> {
   return {
     model,
     max_tokens: maxOutputTokens,
     ...(systemPrompt ? { system: systemPrompt } : {}),
-    messages
+    messages,
+    ...(streaming ? { stream: true } : {})
   };
 }
 
 export const anthropicMessagesWire: TextWire = Object.freeze({
   dialect: "anthropic_messages",
-  // This dialect sends no streamed request yet, so it has no stream events to read.
-  interpretStream: () => null,
+  interpretStream: interpretAnthropicMessagesStream,
 
-  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse }) {
+  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, streaming }) {
     return body(profile.model, profile.maxOutputTokens, systemPrompt, [
       { role: "user", content: input },
       ...(recoveryInput && rejectedResponse ? [{ role: "assistant" as const, content: rejectedResponse }] : []),
       ...(recoveryInput ? [{ role: "user" as const, content: recoveryInput }] : [])
-    ]);
+    ], streaming);
   },
 
   buildLegacyPayload({ profile, request, rejectedResponse }) {
@@ -58,7 +59,7 @@ export const anthropicMessagesWire: TextWire = Object.freeze({
         { role: "assistant" as const, content: rejectedResponse || "The previous response was incomplete or invalid." },
         { role: "user" as const, content: request.recoveryInput }
       ] : [])
-    ]);
+    ], Boolean(request.onChunk));
   },
 
   endpoint(profile) {

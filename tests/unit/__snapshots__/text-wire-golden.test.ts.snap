@@ -169,14 +169,14 @@ exports[`text wire golden requests > canonical anthropic: recovery with complete
 
 exports[`text wire golden requests > canonical anthropic: streaming 1`] = `
 {
-  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"stream":true}",
   "headers": {
     "anthropic-version": "2026-10-21",
     "content-type": "application/json",
     "x-api-key": "test-key",
   },
   "lmStudioChatCompletions": false,
-  "payloadHash": "4e40bbc26f8f0e0db996592d2d54641a6941264b71cb8c8257133adc4e735679",
+  "payloadHash": "78ee818a08d268a5c066c93dd80413b4d0a490178114879e366fe220afd86315",
   "sentPreparedBody": true,
   "url": "https://api.anthropic.com/v1/messages",
 }
@@ -817,14 +817,14 @@ exports[`text wire golden requests > legacy anthropic: response chain 1`] = `
 
 exports[`text wire golden requests > legacy anthropic: streaming 1`] = `
 {
-  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"stream":true}",
   "headers": {
     "anthropic-version": "2026-10-21",
     "content-type": "application/json",
     "x-api-key": "test-key",
   },
   "lmStudioChatCompletions": false,
-  "payloadHash": "4e40bbc26f8f0e0db996592d2d54641a6941264b71cb8c8257133adc4e735679",
+  "payloadHash": "78ee818a08d268a5c066c93dd80413b4d0a490178114879e366fe220afd86315",
   "sentPreparedBody": true,
   "url": "https://api.anthropic.com/v1/messages",
 }
