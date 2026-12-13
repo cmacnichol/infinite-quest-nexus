@@ -192,8 +192,50 @@ describe("the request timeout of a streamed request is an idle limit", () => {
     expect(value?.content).toBe("Plain.");
     expect(answered.signals[0]!.aborted).toBe(false);
 
+    // A plain body that keeps arriving is active, however long it takes: 3.5 seconds here.
+    const slices = Array.from({ length: 5 }, (_, index) => body.slice(index * 15, index === 4 ? undefined : index * 15 + 15));
+    const slow = scripted([...slices.map((text) => ({ afterMs: 700, text })), { afterMs: 0 }], { contentType: "application/json" });
+    const arrived = await settle(callTextProvider(openRouter, { ...request, onChunk: () => undefined }, slow.transport), 10_000);
+    expect(arrived.error).toBeUndefined();
+    expect(arrived.value?.content).toBe("Plain.");
+
     const stalled = scripted([{ afterMs: 100, text: body.slice(0, 20) }], { contentType: "application/json" });
     const { error } = await settle(callTextProvider(openRouter, { ...request, onChunk: () => undefined }, stalled.transport), 5_000);
+    expect(providerTransportErrorDetails(error)).toMatchObject({ transportCode: "STREAM_IDLE_TIMEOUT" });
+  });
+});
+
+describe("an error body answered to a streamed request", () => {
+  const refusal = JSON.stringify({ error: { message: "The model is overloaded. Try again shortly.", code: 503 } });
+  const refused = (steps: readonly Step[]) => {
+    const { transport } = scripted([]);
+    const encoder = new TextEncoder();
+    return { ...transport, fetch: async (_profile: unknown, _operation: string, _url: string, init: RequestInit) => {
+      const signal = init.signal as AbortSignal;
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+        let at = 0;
+        for (const step of steps) {
+          at += step.afterMs;
+          setTimeout(() => { try { if (step.text === undefined) controller.close(); else controller.enqueue(encoder.encode(step.text)); } catch { /* ended */ } }, at);
+        }
+        signal.addEventListener("abort", () => { try { controller.error(signal.reason); } catch { /* ended */ } }, { once: true });
+      } }), { status: 503, headers: { "content-type": "application/json" } });
+    } } as ProviderTransport;
+  };
+
+  it("is read to its end while it keeps arriving, and reported as the provider's error", async () => {
+    vi.useFakeTimers();
+    const parts = [refusal.slice(0, 20), refusal.slice(20, 40), refusal.slice(40)];
+    const { error } = await settle(callTextProvider(openRouter, { ...request, onChunk: () => undefined },
+      refused([...parts.map((text) => ({ afterMs: 700, text })), { afterMs: 0 }])), 10_000);
+    expect(error).toMatchObject({ statusCode: 503 });
+    expect((error as Error).message).toContain("The model is overloaded");
+  });
+
+  it("is abandoned as idle when it stops arriving", async () => {
+    vi.useFakeTimers();
+    const { error } = await settle(callTextProvider(openRouter, { ...request, onChunk: () => undefined },
+      refused([{ afterMs: 100, text: refusal.slice(0, 20) }])), 10_000);
     expect(providerTransportErrorDetails(error)).toMatchObject({ transportCode: "STREAM_IDLE_TIMEOUT" });
   });
 });

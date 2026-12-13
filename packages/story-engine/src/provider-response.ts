@@ -23,7 +23,8 @@ export class ProviderResponseTooLargeError extends Error {
   }
 }
 
-export async function readBoundedResponseText(response: Response, limitBytes: number): Promise<string> {
+/** `onChunk` is told of each chunk read, so a caller that limits silence can count the chunk as activity. */
+export async function readBoundedResponseText(response: Response, limitBytes: number, onChunk?: () => void): Promise<string> {
   const declaredLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > limitBytes) {
     await response.body?.cancel();
@@ -38,6 +39,7 @@ export async function readBoundedResponseText(response: Response, limitBytes: nu
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      onChunk?.();
       receivedBytes += value.byteLength;
       if (receivedBytes > limitBytes) {
         await reader.cancel();

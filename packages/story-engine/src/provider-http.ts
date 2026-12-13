@@ -333,7 +333,7 @@ export async function checkedJson(
   let text = "";
   const idle = responseIdleLimits.get(response);
   try {
-    text = await readBoundedResponseText(response, limitBytes);
+    text = await readBoundedResponseText(response, limitBytes, idle?.touch);
   } catch (error) {
     if (!profile
       || error instanceof ProviderDestinationNotAllowedError

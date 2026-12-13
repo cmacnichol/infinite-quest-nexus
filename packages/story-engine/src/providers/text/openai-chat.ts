@@ -65,7 +65,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const idle = responseIdleLimit(response);
     let text = "";
     try {
-      text = await readBoundedResponseText(clone, MAX_PROVIDER_JSON_RESPONSE_BYTES);
+      text = await readBoundedResponseText(clone, MAX_PROVIDER_JSON_RESPONSE_BYTES, idle?.touch);
     } catch (error) {
       providerFailure = capture("http_error", null, error instanceof ProviderResponseTooLargeError ? "oversized" : "malformed");
       const failure = transportFailure(profile, "story generation", url, idle?.signal.aborted ? idle.signal.reason : error,
