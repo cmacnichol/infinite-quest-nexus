@@ -11,7 +11,7 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenCacheMarkerModel, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
 import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
@@ -1844,6 +1844,7 @@ export async function callCampaignTextProvider(
         ...preparedRequest,
         ...firstOutput.request,
         ...(provider.dialectRevision === undefined ? {} : { dialectRevision: provider.dialectRevision }),
+        ...(provider.cacheMarkerModel === undefined ? {} : { cacheMarkerModel: provider.cacheMarkerModel }),
         sessionKey: campaignSessionKey(job),
         canonicalBudgeting: true,
         effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job)
@@ -1992,6 +1993,7 @@ export async function callCampaignTextProvider(
       ...preparedRequest,
       ...firstOutput.request,
       ...(provider.dialectRevision === undefined ? {} : { dialectRevision: provider.dialectRevision }),
+      ...(provider.cacheMarkerModel === undefined ? {} : { cacheMarkerModel: provider.cacheMarkerModel }),
       sessionKey: campaignSessionKey(job),
       // Every generation operation is serialized and checked before transport.
       // The transport adapter sends these prepared bytes without rebuilding them.
@@ -2201,6 +2203,7 @@ async function executeLoadedGeneration(
   let frozenPointOfView: { characterId: string | null } | null = null;
   let contextLayout: GenerationContextLayout | null = null;
   let dialectRevision: TextDialectRevision = FIRST_TEXT_DIALECT_REVISION;
+  let cacheMarkerModel: string | null = null;
   try {
     frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
     // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
@@ -2208,6 +2211,7 @@ async function executeLoadedGeneration(
     needsNewerBinary = generationJobNeedsNewerBinary(markers);
     if (!needsNewerBinary) contextLayout = readFrozenContextLayout(job.context_options);
     if (!needsNewerBinary) dialectRevision = readFrozenDialectRevision(job.context_options);
+    if (!needsNewerBinary) cacheMarkerModel = readFrozenCacheMarkerModel(job.context_options);
     if (!needsNewerBinary) assertGenerationPointOfViewMarkers(markers);
     if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
   } catch {
@@ -2512,8 +2516,9 @@ async function executeLoadedGeneration(
     });
     // Every request of this job is written in the dialect revision the job froze. The first revision is the absence
     // of a marker, so a job prepared before revisions were recorded runs on an unchanged provider.
+    // A job that froze a cache marker model writes the marker only for requests to that model.
     const provider: GenerationTextProvider = dialectRevision === FIRST_TEXT_DIALECT_REVISION
-      ? loadedProvider : { ...loadedProvider, dialectRevision };
+      ? loadedProvider : { ...loadedProvider, dialectRevision, ...(cacheMarkerModel === null ? {} : { cacheMarkerModel }) };
 
     // A route-basis snapshot alone does not make a historical job native v2.
     // Legacy jobs can now retain a basis for compatibility, but preserve their

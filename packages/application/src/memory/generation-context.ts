@@ -90,6 +90,17 @@ export function readFrozenDialectRevision(contextOptions: unknown): TextDialectR
   if (!isTextDialectRevision(revision)) throw new Error("The frozen dialect revision is not known to this build.");
   return revision;
 }
+/**
+ * Reads the frozen `context_options.cacheMarkerModel` job input: the model whose OpenRouter listing had a cache-write
+ * price when the job was queued. Absent means no marker; a job from an earlier build has none. Throws on a value that
+ * is not a model ID.
+ */
+export function readFrozenCacheMarkerModel(contextOptions: unknown): string | null {
+  if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "cacheMarkerModel")) return null;
+  const model = (contextOptions as Record<string, unknown>).cacheMarkerModel;
+  if (typeof model !== "string" || !model.trim() || model.length > 500) throw new Error("The frozen cache marker model is malformed.");
+  return model;
+}
 type FrozenPointOfViewMarkers = Readonly<{
   storyMemoryPolicy: StoryMemoryPolicySnapshot | null;
   baseIdentity: GenerationBaseIdentity;

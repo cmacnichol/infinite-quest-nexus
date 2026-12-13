@@ -168,6 +168,16 @@ export type PostgresGenerationCommandRepositoryDependencies = Readonly<{
     requestedTextExecutionOverrides?: TextExecutionOverrides | null;
     operationKind: OperationKind;
   }>) => Promise<PreparedQueuedTextExecution | undefined>;
+  /**
+   * Remote-capable preflight, called before the enqueue transaction when native preflight did not run: the model whose
+   * listing has a cache-write price, frozen as `context_options.cacheMarkerModel` so every request of the job to that
+   * model carries the same cache marker. Null when the model caches automatically, when the listing is unavailable,
+   * for a missing campaign, or for a preset.
+   */
+  resolveCacheMarkerModel?: (scope: Readonly<{
+    ownerUserId: string; campaignId: string; requestedProviderProfileId: string | null; requestedModel: string;
+    requestedTextSelection?: TextModelSelection;
+  }>) => Promise<string | null>;
   /** Transaction-local revision and authority fence for metadata already resolved by preflight. */
   verifyQueuedTextExecution?: (client: DatabaseClient, scope: Readonly<{
     ownerUserId: string; campaignId: string; providerProfileId: string; requestedModel: string;
@@ -201,6 +211,8 @@ export type PreparedQueuedTextExecution = Readonly<{
   advertisement: ModelParameterAdvertisement | null;
   routeBasis?: TextExecutionRouteBasis;
   continuityReviewExecution?: ContinuityReviewExecutionSnapshot;
+  /** The selected direct model, when its listing read above has a cache-write price. */
+  cacheMarkerModel?: string;
 }>;
 
 function json(value: unknown): string {
@@ -502,6 +514,10 @@ export function createPostgresGenerationCommandRepository(
           requestedProviderProfileId: request.providerProfileId || null, requestedModel,
           ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}), operationKind: "append" })
         : undefined;
+      // Native preflight already read the listing; otherwise the resolver reads it, still before the transaction.
+      const cacheMarkerModel = preparedTextExecution ? preparedTextExecution.cacheMarkerModel ?? null : await dependencies.resolveCacheMarkerModel?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
+        requestedProviderProfileId: request.providerProfileId || null, requestedModel,
+        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) }) ?? null;
       const legacyPreparedBasis = legacyPreparedValue === undefined
         ? undefined
         : readTextExecutionRouteBasis(legacyPreparedValue);
@@ -601,6 +617,7 @@ export function createPostgresGenerationCommandRepository(
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
           , ...frozenContextLayout(storyMemoryPolicy)
           , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
+          , ...(cacheMarkerModel ? { cacheMarkerModel } : {})
         };
         await client.query("SAVEPOINT enqueue_generation_insert");
         try {
@@ -653,6 +670,10 @@ export function createPostgresGenerationCommandRepository(
           requestedProviderProfileId: request.providerProfileId || null, requestedModel,
           ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}), operationKind: "replace_latest" })
         : undefined;
+      // Native preflight already read the listing; otherwise the resolver reads it, still before the transaction.
+      const cacheMarkerModel = preparedTextExecution ? preparedTextExecution.cacheMarkerModel ?? null : await dependencies.resolveCacheMarkerModel?.({ ownerUserId: scope.ownerUserId, campaignId: scope.campaignId,
+        requestedProviderProfileId: request.providerProfileId || null, requestedModel,
+        ...(request.textSelection ? { requestedTextSelection: request.textSelection } : {}) }) ?? null;
       const legacyPreparedBasis = legacyPreparedValue === undefined
         ? undefined
         : readTextExecutionRouteBasis(legacyPreparedValue);
@@ -810,6 +831,7 @@ export function createPostgresGenerationCommandRepository(
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
           , ...frozenContextLayout(storyMemoryPolicy)
           , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
+          , ...(cacheMarkerModel ? { cacheMarkerModel } : {})
         };
         await client.query("SAVEPOINT enqueue_replacement_insert");
         try {

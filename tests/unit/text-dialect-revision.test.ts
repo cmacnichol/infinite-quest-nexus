@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFrozenDialectRevision } from "../../packages/application/src/memory/generation-context.js";
+import { readFrozenCacheMarkerModel, readFrozenDialectRevision } from "../../packages/application/src/memory/generation-context.js";
 import {
   CURRENT_TEXT_DIALECT_REVISION, FIRST_TEXT_DIALECT_REVISION, TEXT_DIALECT_REVISIONS, isTextDialectRevision,
   type TextDialectRevision
@@ -16,6 +16,7 @@ import { getProviderOutputSchema } from "../../packages/story-engine/src/provide
  */
 const SECOND: TextDialectRevision = 2;
 const THIRD: TextDialectRevision = 3;
+const FOURTH: TextDialectRevision = 4;
 
 const profile: TextProviderProfile = {
   providerType: "openrouter", baseUrl: "https://openrouter.ai/api/v1", model: "vendor/model-a",
@@ -26,13 +27,13 @@ const onChunk = () => undefined;
 const body = (prepared: { body: string }) => JSON.parse(prepared.body) as Record<string, unknown>;
 
 describe("frozen dialect revision", () => {
-  it("names the third revision as current, and the first as the one a job without the marker has", () => {
-    expect(TEXT_DIALECT_REVISIONS).toEqual([1, 2, 3]);
+  it("names the fourth revision as current, and the first as the one a job without the marker has", () => {
+    expect(TEXT_DIALECT_REVISIONS).toEqual([1, 2, 3, 4]);
     expect(FIRST_TEXT_DIALECT_REVISION).toBe(1);
-    expect(CURRENT_TEXT_DIALECT_REVISION).toBe(3);
+    expect(CURRENT_TEXT_DIALECT_REVISION).toBe(4);
     expect(CURRENT_TEXT_DIALECT_REVISION).toBe(TEXT_DIALECT_REVISIONS.at(-1));
-    for (const value of [1, 2, 3]) expect(isTextDialectRevision(value)).toBe(true);
-    for (const value of [0, 4, "1", "3", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
+    for (const value of [1, 2, 3, 4]) expect(isTextDialectRevision(value)).toBe(true);
+    for (const value of [0, 5, "1", "4", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
   });
 
   it("reads a job from an earlier build as the first revision", () => {
@@ -44,7 +45,7 @@ describe("frozen dialect revision", () => {
   });
 
   it("refuses a revision this build does not know", () => {
-    for (const dialectRevision of [4, 0, "1", null, undefined, { version: 1 }]) {
+    for (const dialectRevision of [5, 0, "1", null, undefined, { version: 1 }]) {
       expect(() => readFrozenDialectRevision({ dialectRevision })).toThrow(/not known to this build/);
     }
   });
@@ -206,5 +207,78 @@ describe("what revision 3 changes", () => {
         expect(legacyAt(target, THIRD, extra), providerType).toEqual(legacyAt(target, SECOND, extra));
       }
     }
+  });
+});
+
+describe("what revision 4 changes", () => {
+  const at = (target: TextProviderProfile, revision: TextDialectRevision, extra: Record<string, unknown> = {}) =>
+    serializeProviderRequest({ ...target, dialectRevision: revision }, { ...request, ...extra } as never);
+  const legacyAt = (target: TextProviderProfile, revision: TextDialectRevision, extra: Record<string, unknown> = {}) =>
+    serializeLegacyProviderRequest({ ...target, dialectRevision: revision }, { ...request, ...extra } as ProviderRequest);
+  const storyInput = JSON.stringify({
+    authoritative_context: { authoritativeRules: ["Magic has a cost."], worldCanon: { name: "Vale" }, storyLedger: { entries: [] } },
+    current_turn_input: { mode: "action", text: "Open the door." }
+  });
+  const prefix = "{\"authoritative_context\":{\"authoritativeRules\":[\"Magic has a cost.\"],\"worldCanon\":{\"name\":\"Vale\"}";
+  const marked = { ...profile, cacheMarkerModel: profile.model };
+
+  it("reads the frozen cache marker model, and refuses a malformed one", () => {
+    expect(readFrozenCacheMarkerModel(undefined)).toBeNull();
+    expect(readFrozenCacheMarkerModel({ dialectRevision: 4 })).toBeNull();
+    expect(readFrozenCacheMarkerModel({ cacheMarkerModel: "vendor/model-a" })).toBe("vendor/model-a");
+    for (const cacheMarkerModel of ["", " ", 4, null, "x".repeat(501)]) {
+      expect(() => readFrozenCacheMarkerModel({ cacheMarkerModel })).toThrow(/malformed/);
+    }
+  });
+
+  it("marks the end of the world's rules and canon for a model the job froze, with no lifetime", () => {
+    const sent = body(at(marked, FOURTH, { input: storyInput }));
+    expect((sent.messages as unknown[])[1]).toEqual({ role: "user", content: [
+      { type: "text", text: prefix, cache_control: { type: "ephemeral" } },
+      { type: "text", text: storyInput.slice(prefix.length) }
+    ] });
+    expect(sent).toEqual({ ...body(at(profile, FOURTH, { input: storyInput })), messages: sent.messages });
+    // The same marker comes from the request at dispatch.
+    expect(at(profile, FOURTH, { input: storyInput, cacheMarkerModel: profile.model })).toEqual(at(marked, FOURTH, { input: storyInput }));
+  });
+
+  it("marks the end of the system prompt when the input has no world rules or canon to start it", () => {
+    for (const extra of [{}, { onChunk }, { recoveryInput: "Return valid JSON." }]) {
+      const sent = body(at(marked, FOURTH, extra));
+      expect((sent.messages as unknown[])[0]).toEqual({ role: "system", content: [
+        { type: "text", text: request.systemPrompt, cache_control: { type: "ephemeral" } }] });
+      expect(sent.messages as unknown[]).toHaveLength((body(at(profile, FOURTH, extra)).messages as unknown[]).length);
+    }
+  });
+
+  it("sends no marker for a model that caches automatically, or for another model than the one the job froze", () => {
+    for (const extra of [{}, { onChunk }, { input: storyInput }]) {
+      expect(at(profile, FOURTH, extra)).toEqual(at(profile, THIRD, extra));
+      expect(at({ ...profile, cacheMarkerModel: "vendor/model-b" }, FOURTH, extra)).toEqual(at(profile, THIRD, extra));
+      expect(at(profile, FOURTH, { ...extra, cacheMarkerModel: "vendor/model-b" })).toEqual(at(profile, THIRD, extra));
+    }
+  });
+
+  it("keeps the earlier revisions' bytes for a model the job froze", () => {
+    for (const revision of [1, 2, 3] as const) {
+      expect(at(marked, revision, { input: storyInput })).toEqual(at(profile, revision, { input: storyInput }));
+      expect(legacyAt(marked, revision, { input: storyInput })).toEqual(legacyAt(profile, revision, { input: storyInput }));
+    }
+    expect(body(legacyAt(marked, FOURTH, { input: storyInput })).messages).toEqual(body(at(marked, FOURTH, { input: storyInput })).messages);
+  });
+
+  it("leaves every other provider type as it was at revision 3", () => {
+    for (const providerType of ["lmstudio", "openai_compatible", "manifest", "anthropic"] as const) {
+      const target = { ...marked, providerType };
+      for (const extra of [{}, { onChunk }, { input: storyInput }]) {
+        expect(at(target, FOURTH, extra), providerType).toEqual(at(target, THIRD, extra));
+        expect(legacyAt(target, FOURTH, extra), providerType).toEqual(legacyAt(target, THIRD, extra));
+      }
+    }
+  });
+
+  it("keeps the cache marker model when a dispatched request is made canonical", () => {
+    expect(canonicalRequest({ ...request, cacheMarkerModel: "vendor/model-a" } as ProviderRequest).cacheMarkerModel).toBe("vendor/model-a");
+    expect(canonicalRequest(request as ProviderRequest)).not.toHaveProperty("cacheMarkerModel");
   });
 });

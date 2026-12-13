@@ -51,6 +51,21 @@ export function textPricing(model: any): ModelInventoryItem["pricing"] | undefin
   return entries.length ? { category: "text", entries } : undefined;
 }
 
+/**
+ * Whether an OpenRouter listing gives the model a price for cache writes (`pricing.input_cache_write`, or the one-hour
+ * `input_cache_write_1h`). OpenRouter reports cache writes only for models with explicit caching and a cache-write
+ * price; the others cache automatically (`docs/review/provider-api-sources/openrouter.md`, sections 6 and 9). A zero
+ * price is not a cache-write price.
+ */
+export function hasCacheWritePrice(model: any): boolean {
+  const pricing = model?.pricing && typeof model.pricing === "object" ? model.pricing : {};
+  return [pricing.input_cache_write, pricing.input_cache_write_1h].some((raw) => {
+    if (raw === null || raw === undefined || raw === "") return false;
+    const price = Number(raw);
+    return Number.isFinite(price) && price > 0;
+  });
+}
+
 export async function discoverModels(
   profile: TextProviderProfile,
   transport: ProviderTransport = defaultProviderTransport()
@@ -65,8 +80,9 @@ export async function discoverModels(
   if (profile.providerType !== "openrouter") return items;
   const byId = new Map(rows.map((row: any) => [String(row.id || row.key || ""), row]));
   return items.map((item) => {
-    const pricing = textPricing(byId.get(item.id));
-    return { ...item, ...(pricing ? { pricing } : {}) };
+    const row = byId.get(item.id);
+    const pricing = textPricing(row);
+    return { ...item, ...(pricing ? { pricing } : {}), ...(hasCacheWritePrice(row) ? { promptCacheWritePriced: true } : {}) };
   });
 }
 

@@ -473,3 +473,46 @@ describe("a repeat Anthropic turn at dialect revision 3", () => {
     expect(second.usage).toEqual({ inputTokens: 1_255, outputTokens: 15, totalTokens: 1_270, cachedInputTokens: 1_200, cacheWriteInputTokens: 0 });
   });
 });
+
+/**
+ * From dialect revision 4 an OpenRouter request to a model the job froze as one with a cache-write price marks the end
+ * of the world's rules and canon. Two turns of one campaign repeat that part exactly, so the first turn writes the
+ * cache and the second reads it, in the usage fields recorded in `docs/review/provider-api-sources/openrouter.md`.
+ * The session header is sent as before.
+ */
+describe("a repeat OpenRouter turn at dialect revision 4", () => {
+  const priced: TextProviderProfile = { ...openRouter, model: "vendor/model-a", dialectRevision: 4, cacheMarkerModel: "vendor/model-a" };
+  const turnInput = (turn: number, ledger: readonly string[]) => JSON.stringify({
+    authoritative_context: {
+      authoritativeRules: ["Magic has a cost."], worldCanon: { name: "Vale" },
+      protectedFacts: [], storyLedger: { entries: ledger }, currentScene: { turn }
+    },
+    current_turn_input: { mode: "action", text: "Open the door." }
+  });
+  const turn = (details: Record<string, unknown>) => text("The door opens.")
+    + chunk({ choices: [{ index: 0, delta: { content: "" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1_300, completion_tokens: 15, total_tokens: 1_315, prompt_tokens_details: details } })
+    + "data: [DONE]\n\n";
+
+  it("writes the cache on the first turn and reads it on the next, with the session header unchanged", async () => {
+    const sent: Array<{ body: { messages: Array<{ role: string; content: unknown }> }; headers: Record<string, string> }> = [];
+    const streams = [turn({ cached_tokens: 0, cache_write_tokens: 1_200 }), turn({ cached_tokens: 1_200, cache_write_tokens: 0 })];
+    const transport: ProviderTransport = { ...answering(""), fetch: async (target, operation, url, init) => {
+      sent.push({ body: JSON.parse(String(init.body)), headers: init.headers as Record<string, string> });
+      return answering(streams[sent.length - 1]!).fetch(target, operation, url, init);
+    } };
+    const call = (input: string) => callTextProvider(priced,
+      { systemPrompt: "You are the narrator.", input, onChunk: () => undefined, sessionKey: "campaign-session" } as never, transport);
+    const first = await call(turnInput(1, []));
+    const second = await call(turnInput(2, ["Open the door."]));
+
+    const parts = sent.map((request) => request.body.messages[1]!.content as Array<{ text: string; cache_control?: unknown }>);
+    expect(parts[0]![0]).toEqual(parts[1]![0]);
+    expect(parts[0]![0]!.cache_control).toEqual({ type: "ephemeral" });
+    expect(parts[0]![1]!.text).not.toBe(parts[1]![1]!.text);
+    for (const request of sent) expect(request.headers["x-session-id"]).toBe("campaign-session");
+
+    expect(first.usage).toMatchObject({ inputTokens: 1_300, cachedInputTokens: 0, cacheWriteInputTokens: 1_200 });
+    expect(second.usage).toMatchObject({ inputTokens: 1_300, cachedInputTokens: 1_200, cacheWriteInputTokens: 0 });
+  });
+});

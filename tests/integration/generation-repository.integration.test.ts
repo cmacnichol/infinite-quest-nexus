@@ -395,7 +395,7 @@ integration("PostgreSQL generation command repository", () => {
         listModels: async () => {
           modelCalls += 1;
           return { providerProfileId, providerRole: "text" as const, models: [{
-            id: "direct-model", name: "Direct", contextWindowTokens: 32_768, maxOutputTokens: 4_096,
+            id: "direct-model", name: "Direct", contextWindowTokens: 32_768, maxOutputTokens: 4_096, promptCacheWritePriced: true,
             responseFormatAdvertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: "2026-09-20T00:00:00.000Z" }
           }] };
         }
@@ -418,32 +418,40 @@ integration("PostgreSQL generation command repository", () => {
     const disabled = createApiGenerationApplication(pool, collaborators, undefined, { installedCapability: "r3", enforceEnabled: true }, false);
     await expect(disabled.enqueueAppend({ ownerUserId, campaignId: disabledCampaign.campaignId }, appendRequest("Keep admission disabled.")))
       .rejects.toMatchObject({ kind: "conflict", details: { reason: "native_text_execution_unavailable" } });
-    await expect(disabled.enqueueAppend({ ownerUserId, campaignId: disabledCampaign.campaignId }, generationRequestSchema.parse({
+    const historical = await disabled.enqueueAppend({ ownerUserId, campaignId: disabledCampaign.campaignId }, generationRequestSchema.parse({
       ...appendRequest("Use the historical direct model."), model: "direct-model"
-    }))).resolves.toMatchObject({ status: "queued" });
-    expect(profileCalls).toBe(0);
+    }));
+    expect(historical).toMatchObject({ status: "queued" });
+    // Only the cache marker preflight reads the profile and, for a direct OpenRouter model, its listing.
+    expect(profileCalls).toBe(2);
     expect(presetCalls).toBe(0);
-    expect(modelCalls).toBe(0);
+    expect(modelCalls).toBe(1);
+    // The listing gives the model a cache-write price, so the job freezes it for the cache marker.
+    await expect(pool.query("SELECT context_options->>'cacheMarkerModel' AS model FROM generation_jobs WHERE id=$1", [historical.id]))
+      .resolves.toMatchObject({ rows: [{ model: "direct-model" }] });
     const app = createApiGenerationApplication(pool, collaborators, undefined, { installedCapability: "r3", enforceEnabled: true }, true);
     const imported = await campaign();
-    await app.enqueueAppend({ ownerUserId, campaignId: imported.campaignId }, generationRequestSchema.parse({ ...appendRequest("Use the direct model."), model: "direct-model" }));
+    const native = await app.enqueueAppend({ ownerUserId, campaignId: imported.campaignId }, generationRequestSchema.parse({ ...appendRequest("Use the direct model."), model: "direct-model" }));
     expect(presetCalls).toBe(0);
-    expect(modelCalls).toBe(2);
+    expect(modelCalls).toBe(3);
+    // Native preflight freezes the same model from the listing it already read.
+    await expect(pool.query("SELECT context_options->>'cacheMarkerModel' AS model FROM generation_jobs WHERE id=$1", [native.id]))
+      .resolves.toMatchObject({ rows: [{ model: "direct-model" }] });
     const foreignCampaignId = crypto.randomUUID();
     await expect(app.enqueueAppend({ ownerUserId, campaignId: foreignCampaignId }, appendRequest("Do not discover a missing campaign.")))
       .rejects.toMatchObject({ kind: "not_found", details: { campaignId: foreignCampaignId } });
-    expect(profileCalls).toBe(2);
+    expect(profileCalls).toBe(4);
     expect(presetCalls).toBe(0);
-    expect(modelCalls).toBe(2);
+    expect(modelCalls).toBe(3);
     const foreignOwner = await pool.query<{ id: string }>("INSERT INTO users (display_name) VALUES ('Native preflight foreign owner') RETURNING id");
     const foreignWorld = await pool.query<{ id: string }>("INSERT INTO worlds (owner_user_id,title) VALUES ($1,'Native preflight foreign world') RETURNING id", [foreignOwner.rows[0]!.id]);
     const foreignVersion = await pool.query<{ id: string }>("INSERT INTO world_versions (world_id,owner_user_id,version_number,content) VALUES ($1,$2,1,'{}'::jsonb) RETURNING id", [foreignWorld.rows[0]!.id, foreignOwner.rows[0]!.id]);
     const foreignCampaign = await pool.query<{ id: string }>("INSERT INTO campaigns (owner_user_id,world_version_id,title) VALUES ($1,$2,'Native preflight foreign campaign') RETURNING id", [foreignOwner.rows[0]!.id, foreignVersion.rows[0]!.id]);
     await expect(app.enqueueAppend({ ownerUserId, campaignId: foreignCampaign.rows[0]!.id }, appendRequest("Do not discover a foreign campaign.")))
       .rejects.toMatchObject({ kind: "not_found", details: { campaignId: foreignCampaign.rows[0]!.id } });
-    expect(profileCalls).toBe(2);
+    expect(profileCalls).toBe(4);
     expect(presetCalls).toBe(0);
-    expect(modelCalls).toBe(2);
+    expect(modelCalls).toBe(3);
   });
 
   it("preflights an owner-default preset when the campaign has no provider binding", async () => {

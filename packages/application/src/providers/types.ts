@@ -208,6 +208,8 @@ export type ProviderModel = Readonly<{
   name: string;
   contextWindowTokens?: number;
   responseFormatAdvertisement?: ModelParameterAdvertisement;
+  /** OpenRouter: the listing gives the model a cache-write price, so it caches only when the request asks. */
+  promptCacheWritePriced?: boolean;
 }>;
 
 export type ProviderModelInventory = Readonly<{

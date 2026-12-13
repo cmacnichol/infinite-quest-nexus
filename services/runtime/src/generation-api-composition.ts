@@ -202,6 +202,40 @@ export function createQueuedResponsePolicyResolver(
 }
 
 /**
+ * The model of a new OpenRouter job whose listing has a cache-write price, read before the enqueue transaction. Such a
+ * model caches only when the request carries a marker; the job freezes the answer so every request to it carries the
+ * same bytes. A preset, another provider type, or a listing that cannot be read gives no marker, and the request is
+ * written as before.
+ */
+export function createCacheMarkerModelResolver(
+  pool: DatabasePool,
+  providers: Pick<ApiGenerationProviderCollaborators, "execution" | "responseFormatInventory">
+): NonNullable<PostgresGenerationCommandRepositoryDependencies["resolveCacheMarkerModel"]> {
+  return async (scope) => {
+    try {
+      const campaign = await pool.query<{ textProviderProfileId: string | null }>(
+        `SELECT text_provider_profile_id AS "textProviderProfileId" FROM campaigns WHERE id=$1 AND owner_user_id=$2`,
+        [scope.campaignId, scope.ownerUserId]
+      );
+      if (!campaign.rows[0]) return null;
+      const providerProfileId = await resolveTextProviderId(pool, scope.ownerUserId,
+        scope.requestedProviderProfileId ?? campaign.rows[0]?.textProviderProfileId);
+      if (!providerProfileId) return null;
+      const profile = await providers.execution.text({ ownerUserId: scope.ownerUserId }, providerProfileId, "text", undefined);
+      if (profile.providerType !== "openrouter") return null;
+      const selection = scope.requestedTextSelection ?? (scope.requestedModel.trim()
+        ? normalizeTextSelection({ providerType: profile.providerType, providerRole: "text", defaultModel: scope.requestedModel })
+        : profile.textSelection ?? normalizeTextSelection({ providerType: profile.providerType, providerRole: "text", defaultModel: profile.model }));
+      if (selection.kind !== "model") return null;
+      const inventory = await providers.responseFormatInventory.listModels({ ownerUserId: scope.ownerUserId, providerProfileId, providerRole: "text" });
+      return inventory.models.some((model) => model.id === selection.modelId && model.promptCacheWritePriced === true) ? selection.modelId : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
+/**
  * Resolves remote preset/model metadata before the command repository acquires
  * campaign locks. The matching verifier below only performs a local profile
  * read, so an unavailable remote endpoint can never extend a DB transaction.
@@ -391,6 +425,7 @@ function createQueuedTextExecutionPreparation(
           authorityRevision: profile.authorityRevision,
           endpointIdentity: profile.endpointIdentity ?? profile.id,
           advertisement: selected?.responseFormatAdvertisement ?? null,
+          ...(profile.providerType === "openrouter" && selected?.promptCacheWritePriced === true ? { cacheMarkerModel: selection.modelId } : {}),
           routeBasis
           , ...(continuityReviewExecution ? { continuityReviewExecution } : {})
         };
@@ -495,6 +530,7 @@ export function createApiGenerationApplication(
         }, campaign.character_tracking).pointOfView;
       },
       resolveQueuedResponsePolicy: createQueuedResponsePolicyResolver(providers, nativeTextExecutionPlanAdmission),
+      resolveCacheMarkerModel: createCacheMarkerModelResolver(pool, providers),
       ...(nativeTextExecutionPlanAdmission ? createQueuedTextExecutionPreparation(pool, providers) : {}),
       readTurnReportedCosts: (ownerUserId, campaignId, turnIds) => providers.reads.getTurnCosts({
         ownerUserId,

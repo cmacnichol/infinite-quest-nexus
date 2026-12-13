@@ -58,6 +58,7 @@ export function canonicalRequest(request: ProviderRequest): CanonicalProviderReq
     systemPrompt: request.systemPrompt,
     input: request.input,
     ...(request.dialectRevision === undefined ? {} : { dialectRevision: request.dialectRevision }),
+    ...(request.cacheMarkerModel === undefined ? {} : { cacheMarkerModel: request.cacheMarkerModel }),
     ...(request.budgetOutput ? { budgetOutput: request.budgetOutput } : {}),
     ...(request.recoveryInput ? { recoveryInput: request.recoveryInput } : {}),
     ...(completeRejectedDraft ? { completeRejectedDraft } : {}),

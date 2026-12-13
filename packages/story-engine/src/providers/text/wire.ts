@@ -17,6 +17,8 @@ export type { TextWireDialect } from "../../../../contracts/src/text-provider-ca
 export type TextWirePayloadInput = Readonly<{
   /** The dialect revision whose bytes to write. */
   revision: TextDialectRevision;
+  /** The job froze this model as one that caches only when the request carries a marker. */
+  cacheMarker: boolean;
   profile: Readonly<Pick<TextProviderProfile, "providerType" | "model" | "maxOutputTokens" | "configuration">>;
   systemPrompt: string;
   input: string;
@@ -41,6 +43,8 @@ export type TextWirePayloadInput = Readonly<{
 export type TextWireLegacyPayloadInput = Readonly<{
   /** The dialect revision whose bytes to write. */
   revision: TextDialectRevision;
+  /** The job froze this model as one that caches only when the request carries a marker. */
+  cacheMarker: boolean;
   profile: LegacyProviderRequestProfile;
   request: ProviderRequest;
   /** Trimmed and bounded rejected response; may be empty. */
