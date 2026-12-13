@@ -1,0 +1,937 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`text stream golden reads > lmstudio_native: deltas without end 1`] = `
+{
+  "allData": [
+    {
+      "type": "chat.start",
+    },
+    {
+      "content": "The door ",
+      "type": "message.delta",
+    },
+    {
+      "content": "opens.",
+      "type": "message.delta",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "content": "opens.",
+    "type": "message.delta",
+  },
+  "structuredErrors": [],
+  "terminalSignal": false,
+}
+`;
+
+exports[`text stream golden reads > lmstudio_native: end without deltas 1`] = `
+{
+  "allData": [
+    {
+      "type": "chat.start",
+    },
+    {
+      "model_instance_id": "vendor/model-a",
+      "output": [
+        {
+          "content": "Think.",
+          "type": "reasoning",
+        },
+        {
+          "content": "The door opens.",
+          "type": "message",
+        },
+      ],
+      "response_id": "resp_1",
+      "stats": {
+        "input_tokens": 12,
+        "time_to_first_token_seconds": 0.4,
+        "tokens_per_second": 20.5,
+        "total_output_tokens": 5,
+      },
+      "type": "chat.end",
+    },
+  ],
+  "chunks": [
+    "The door opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "model_instance_id": "vendor/model-a",
+    "output": [
+      {
+        "content": "Think.",
+        "type": "reasoning",
+      },
+      {
+        "content": "The door opens.",
+        "type": "message",
+      },
+    ],
+    "response_id": "resp_1",
+    "stats": {
+      "input_tokens": 12,
+      "time_to_first_token_seconds": 0.4,
+      "tokens_per_second": 20.5,
+      "total_output_tokens": 5,
+    },
+    "type": "chat.end",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > lmstudio_native: error event 1`] = `
+{
+  "allData": [
+    {
+      "type": "chat.start",
+    },
+    {
+      "content": "The door ",
+      "type": "message.delta",
+    },
+    {
+      "error": {
+        "message": "Model crashed",
+        "type": "unknown",
+      },
+      "type": "error",
+    },
+    {
+      "model_instance_id": "vendor/model-a",
+      "output": [
+        {
+          "content": "The door ",
+          "type": "message",
+        },
+      ],
+      "response_id": "resp_1",
+      "stats": {
+        "input_tokens": 12,
+        "time_to_first_token_seconds": 0.4,
+        "tokens_per_second": 20.5,
+        "total_output_tokens": 5,
+      },
+      "type": "chat.end",
+    },
+  ],
+  "chunks": [
+    "The door ",
+  ],
+  "content": "The door ",
+  "finalData": {
+    "content": "The door ",
+    "error": {
+      "message": "Model crashed",
+      "type": "unknown",
+    },
+    "model_instance_id": "vendor/model-a",
+    "output": [
+      {
+        "content": "The door ",
+        "type": "message",
+      },
+    ],
+    "response_id": "resp_1",
+    "stats": {
+      "input_tokens": 12,
+      "time_to_first_token_seconds": 0.4,
+      "tokens_per_second": 20.5,
+      "total_output_tokens": 5,
+    },
+    "type": "chat.end",
+  },
+  "structuredErrors": [
+    {
+      "error": {
+        "message": "Model crashed",
+        "type": "unknown",
+      },
+      "type": "error",
+    },
+  ],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > lmstudio_native: progress, reasoning, deltas and end 1`] = `
+{
+  "allData": [
+    {
+      "model_instance_id": "vendor/model-a",
+      "type": "chat.start",
+    },
+    {
+      "type": "model_load.start",
+    },
+    {
+      "progress": 0.5,
+      "type": "model_load.progress",
+    },
+    {
+      "load_time_seconds": 1.5,
+      "type": "model_load.end",
+    },
+    {
+      "type": "prompt_processing.start",
+    },
+    {
+      "type": "prompt_processing.end",
+    },
+    {
+      "type": "message.start",
+    },
+    {
+      "content": "The door ",
+      "type": "message.delta",
+    },
+    {
+      "content": "opens.",
+      "type": "message.delta",
+    },
+    {
+      "type": "message.end",
+    },
+    {
+      "model_instance_id": "vendor/model-a",
+      "output": [
+        {
+          "content": "Think.",
+          "type": "reasoning",
+        },
+        {
+          "content": "The door opens.",
+          "type": "message",
+        },
+      ],
+      "response_id": "resp_1",
+      "stats": {
+        "input_tokens": 12,
+        "time_to_first_token_seconds": 0.4,
+        "tokens_per_second": 20.5,
+        "total_output_tokens": 5,
+      },
+      "type": "chat.end",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "content": "opens.",
+    "load_time_seconds": 1.5,
+    "model_instance_id": "vendor/model-a",
+    "output": [
+      {
+        "content": "Think.",
+        "type": "reasoning",
+      },
+      {
+        "content": "The door opens.",
+        "type": "message",
+      },
+    ],
+    "progress": 0.5,
+    "response_id": "resp_1",
+    "stats": {
+      "input_tokens": 12,
+      "time_to_first_token_seconds": 0.4,
+      "tokens_per_second": 20.5,
+      "total_output_tokens": 5,
+    },
+    "type": "chat.end",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat under a response contract: malformed event 1`] = `
+{
+  "chunks": [
+    "The door ",
+  ],
+  "error": "OpenRouter story generation could not complete because the provider connection failed (TRANSPORT_FAILURE). Check the endpoint and Docker host logs for transport diagnostics.",
+  "partialContent": "The door ",
+  "structuredErrors": [],
+}
+`;
+
+exports[`text stream golden reads > openai_chat: carriage returns 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "The door ",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "opens.",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {},
+          "finish_reason": "stop",
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "choices": [
+      {
+        "delta": {},
+        "finish_reason": "stop",
+        "index": 0,
+      },
+    ],
+    "id": "gen-1",
+    "model": "vendor/model-a",
+    "provider": "Region",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: comment lines 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "The door ",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "opens.",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {},
+          "finish_reason": "stop",
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "choices": [
+      {
+        "delta": {},
+        "finish_reason": "stop",
+        "index": 0,
+      },
+    ],
+    "id": "gen-1",
+    "model": "vendor/model-a",
+    "provider": "Region",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: deltas, finish reason, usage and done 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "The door ",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "opens — ",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "slowly.",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {},
+          "finish_reason": "stop",
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+    },
+    {
+      "choices": [],
+      "id": "gen-1",
+      "usage": {
+        "completion_tokens": 3,
+        "prompt_tokens": 12,
+        "prompt_tokens_details": {
+          "cached_tokens": 8,
+        },
+        "total_tokens": 15,
+      },
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens — ",
+    "slowly.",
+  ],
+  "content": "The door opens — slowly.",
+  "finalData": {
+    "choices": [],
+    "id": "gen-1",
+    "model": "vendor/model-a",
+    "provider": "Region",
+    "usage": {
+      "completion_tokens": 3,
+      "prompt_tokens": 12,
+      "prompt_tokens_details": {
+        "cached_tokens": 8,
+      },
+      "total_tokens": 15,
+    },
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: done without a finish reason 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "The door opens.",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+  ],
+  "chunks": [
+    "The door opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "choices": [
+      {
+        "delta": {
+          "content": "The door opens.",
+        },
+        "finish_reason": null,
+        "index": 0,
+      },
+    ],
+    "id": "gen-1",
+    "model": "vendor/model-a",
+    "provider": "Region",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: empty and null deltas 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": null,
+          },
+        },
+      ],
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "Open.",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {},
+          "finish_reason": "stop",
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+    },
+  ],
+  "chunks": [
+    "Open.",
+  ],
+  "content": "Open.",
+  "finalData": {
+    "choices": [
+      {
+        "delta": {},
+        "finish_reason": "stop",
+        "index": 0,
+      },
+    ],
+    "id": "gen-1",
+    "model": "vendor/model-a",
+    "provider": "Region",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: error object in a chunk 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "The door ",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "",
+          },
+          "finish_reason": "error",
+          "index": 0,
+        },
+      ],
+      "error": {
+        "code": 502,
+        "message": "Upstream failed",
+      },
+      "id": "gen-1",
+    },
+  ],
+  "chunks": [
+    "The door ",
+  ],
+  "content": "The door ",
+  "finalData": {
+    "choices": [
+      {
+        "delta": {
+          "content": "",
+        },
+        "finish_reason": "error",
+        "index": 0,
+      },
+    ],
+    "error": {
+      "code": 502,
+      "message": "Upstream failed",
+    },
+    "id": "gen-1",
+    "model": "vendor/model-a",
+    "provider": "Region",
+  },
+  "structuredErrors": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "",
+          },
+          "finish_reason": "error",
+          "index": 0,
+        },
+      ],
+      "error": {
+        "code": 502,
+        "message": "Upstream failed",
+      },
+      "id": "gen-1",
+    },
+  ],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: finish reason without done 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "The door opens.",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {},
+          "finish_reason": "stop",
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+    },
+  ],
+  "chunks": [
+    "The door opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "choices": [
+      {
+        "delta": {},
+        "finish_reason": "stop",
+        "index": 0,
+      },
+    ],
+    "id": "gen-1",
+    "model": "vendor/model-a",
+    "provider": "Region",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: legacy text completions 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "text": "The door ",
+        },
+      ],
+      "id": "cmpl-1",
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "text": "opens.",
+        },
+      ],
+      "id": "cmpl-1",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "text": "opens.",
+      },
+    ],
+    "id": "cmpl-1",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: malformed event 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "The door ",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "opens.",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {},
+          "finish_reason": "stop",
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "choices": [
+      {
+        "delta": {},
+        "finish_reason": "stop",
+        "index": 0,
+      },
+    ],
+    "id": "gen-1",
+    "model": "vendor/model-a",
+    "provider": "Region",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: neither finish reason nor done 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "The door ",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "opens.",
+          },
+          "finish_reason": null,
+          "index": 0,
+        },
+      ],
+      "id": "gen-1",
+      "model": "vendor/model-a",
+      "provider": "Region",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "choices": [
+      {
+        "delta": {
+          "content": "opens.",
+        },
+        "finish_reason": null,
+        "index": 0,
+      },
+    ],
+    "id": "gen-1",
+    "model": "vendor/model-a",
+    "provider": "Region",
+  },
+  "structuredErrors": [],
+  "terminalSignal": false,
+}
+`;
+
+exports[`text stream golden reads > openai_chat: two data lines in one event 1`] = `
+{
+  "allData": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "The door ",
+          },
+        },
+      ],
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "opens.",
+          },
+          "finish_reason": "stop",
+        },
+      ],
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens.",
+  ],
+  "content": "The door opens.",
+  "finalData": {
+    "choices": [
+      {
+        "delta": {
+          "content": "opens.",
+        },
+        "finish_reason": "stop",
+      },
+    ],
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;

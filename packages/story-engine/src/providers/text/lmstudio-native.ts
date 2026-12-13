@@ -19,7 +19,7 @@ export async function callLmStudio(profile: TextProviderProfile, request: Provid
   const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal);
   await reportResponseHeaders(request, response);
   if (response.ok && request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
-    const { content, finalData, allData } = await readSseStream(response, request.onChunk, profile, "story generation", url);
+    const { content, finalData, allData } = await readSseStream(response, request.onChunk, lmStudioNativeWire.interpretStream, profile, "story generation", url);
     const stats = allData.findLast((item) => item.stats)?.stats || finalData.stats || {};
     const outputTokens = Number(stats.total_output_tokens || 0);
     const finishValues = [

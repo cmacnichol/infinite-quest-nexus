@@ -43,8 +43,23 @@ export type TextWireLegacyPayloadInput = Readonly<{
   responseFormat?: boolean;
 }>;
 
+/** What one stream event means: an event object to record, text to append, and whether it closes the stream. */
+export type TextStreamEvent = Readonly<{ record?: Record<string, any>; delta?: string; terminal?: boolean }>;
+
+/**
+ * Reads one event document of a dialect's stream. It returns null for an event the dialect ignores and throws on
+ * data it cannot parse. `eventName` is the event's `event:` field, when the dialect names its events.
+ */
+export type TextStreamInterpreter = (
+  data: string,
+  state: Readonly<{ accumulated: string }>,
+  eventName: string | null
+) => TextStreamEvent | null;
+
 export type TextWire = Readonly<{
   dialect: TextWireDialect;
+  /** Reads this dialect's streamed response events. */
+  interpretStream: TextStreamInterpreter;
   buildPayload(input: TextWirePayloadInput): Record<string, unknown>;
   buildLegacyPayload(input: TextWireLegacyPayloadInput): Record<string, unknown>;
   /** The URL a prepared request is posted to. */
