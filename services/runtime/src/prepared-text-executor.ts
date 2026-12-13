@@ -32,7 +32,9 @@ function canonicalRequest(request: ProviderRequest): CanonicalProviderRequest {
     ...(request.dialectRevision === undefined ? {} : { dialectRevision: request.dialectRevision }),
     ...(request.recoveryInput ? { recoveryInput: request.recoveryInput } : {}),
     ...(completeRejectedDraft ? { completeRejectedDraft } : {}),
-    ...(request.onChunk ? { onChunk: request.onChunk } : {})
+    ...(request.onChunk ? { onChunk: request.onChunk } : {}),
+    // A dialect that writes the campaign's prompt cache key into the body is checked with the same key.
+    ...(request.promptCacheKey ? { promptCacheKey: request.promptCacheKey } : {})
   };
 }
 

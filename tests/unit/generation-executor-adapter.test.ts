@@ -890,7 +890,9 @@ describe("generation executor adapter", () => {
           preparedRequest: serializeProviderRequest({ ...provider, baseUrl: "" }, request)
         }));
         await callCampaignTextProvider(dependencies, provider, job, "story_generation", { systemPrompt: "rules", input: "action" });
-        return { sessionKey: provider.execute.mock.calls[0]![0].sessionKey as string, job, logs: JSON.stringify(spies.map((spy) => spy.mock.calls)) };
+        const sent = provider.execute.mock.calls[0]![0];
+        return { sessionKey: sent.sessionKey as string, promptCacheKey: sent.promptCacheKey as string, job,
+          logs: JSON.stringify(spies.map((spy) => spy.mock.calls)) };
       } finally { for (const spy of spies) spy.mockRestore(); }
     }
 
@@ -898,18 +900,26 @@ describe("generation executor adapter", () => {
       const first = await dispatch();
       expect(first.sessionKey).toBe(createHash("sha256")
         .update(`openrouter-session-v1|${first.job.owner_user_id}|${first.job.campaign_id}`).digest("hex"));
+      expect(first.promptCacheKey).toBe(createHash("sha256")
+        .update(`openai-prompt-cache-v1|${first.job.owner_user_id}|${first.job.campaign_id}`).digest("hex"));
       const nextTurn = await dispatch({ id: "99999999-9999-4999-8999-999999999991" });
       const otherCampaign = await dispatch({ campaign_id: "99999999-9999-4999-8999-999999999992" });
       const otherOwner = await dispatch({ owner_user_id: "99999999-9999-4999-8999-999999999993" });
-      expect(nextTurn.sessionKey).toBe(first.sessionKey);
-      expect(new Set([first.sessionKey, otherCampaign.sessionKey, otherOwner.sessionKey]).size).toBe(3);
+      for (const key of ["sessionKey", "promptCacheKey"] as const) {
+        expect(nextTurn[key]).toBe(first[key]);
+        expect(new Set([first[key], otherCampaign[key], otherOwner[key]]).size).toBe(3);
+      }
+      // The two providers cannot match their records of one campaign.
+      expect(first.promptCacheKey).not.toBe(first.sessionKey);
     });
 
     it("does not log the value", async () => {
-      const { sessionKey, logs } = await dispatch();
-      expect(sessionKey).toMatch(/^[0-9a-f]{64}$/);
+      const { sessionKey, promptCacheKey, logs } = await dispatch();
+      for (const key of [sessionKey, promptCacheKey]) {
+        expect(key).toMatch(/^[0-9a-f]{64}$/);
+        expect(logs).not.toContain(key);
+      }
       expect(logs).toContain("turn_generation_provider_completed");
-      expect(logs).not.toContain(sessionKey);
     });
   });
 

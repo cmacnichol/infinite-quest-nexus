@@ -1771,6 +1771,29 @@ describe("OpenAI Responses", () => {
     expect(onChunk).not.toHaveBeenCalled();
   });
 
+  it("routes a campaign's turns to one prompt cache, and a repeat turn reads from it", async () => {
+    const sent: Array<{ body: Record<string, unknown>; headers: unknown }> = [];
+    const replies = [
+      reply({ usage: { input_tokens: 1200, input_tokens_details: { cached_tokens: 0 }, output_tokens: 70, total_tokens: 1270 } }),
+      reply({ usage: { input_tokens: 1250, input_tokens_details: { cached_tokens: 1152 }, output_tokens: 70, total_tokens: 1320 } }),
+      reply()
+    ];
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sent.push({ body: JSON.parse(String(init?.body)), headers: init?.headers });
+      return Response.json(replies[sent.length - 1]);
+    });
+    const transport = createTestProviderTransport(fetcher as typeof fetch);
+    const campaign = { promptCacheKey: "c".repeat(64), sessionKey: "a".repeat(64), canonicalBudgeting: true };
+    await callTextProvider(openAi, { ...request, ...campaign }, transport);
+    const repeat = await callTextProvider(openAi, { ...request, input: "input, next turn", ...campaign }, transport);
+    await callTextProvider(openAi, request, transport);
+
+    expect(sent.map(({ body }) => body.prompt_cache_key)).toEqual(["c".repeat(64), "c".repeat(64), undefined]);
+    expect(repeat.usage).toEqual({ inputTokens: 1250, outputTokens: 70, totalTokens: 1320, cachedInputTokens: 1152 });
+    // The OpenRouter session never reaches OpenAI.
+    for (const { headers } of sent) expect(JSON.stringify(headers)).not.toContain("a".repeat(64));
+  });
+
   it("sends the profile's temperature only to a model of a family that takes one", async () => {
     const bodies: Record<string, unknown>[] = [];
     const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {

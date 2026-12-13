@@ -61,7 +61,8 @@ export function canonicalRequest(request: ProviderRequest): CanonicalProviderReq
     ...(request.budgetOutput ? { budgetOutput: request.budgetOutput } : {}),
     ...(request.recoveryInput ? { recoveryInput: request.recoveryInput } : {}),
     ...(completeRejectedDraft ? { completeRejectedDraft } : {}),
-    ...(request.onChunk ? { onChunk: request.onChunk } : {})
+    ...(request.onChunk ? { onChunk: request.onChunk } : {}),
+    ...(request.promptCacheKey ? { promptCacheKey: request.promptCacheKey } : {})
   };
 }
 
