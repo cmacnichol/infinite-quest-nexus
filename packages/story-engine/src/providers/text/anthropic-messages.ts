@@ -86,17 +86,35 @@ export async function callAnthropicMessages(profile: TextProviderProfile, reques
   if (!response.ok) throw await failure(response);
   let data: Record<string, any>;
   if (request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
-    const { content, allData, terminalSignal } = await readSseStream(response, request.onChunk, anthropicMessagesWire.interpretStream, profile, "story generation", url);
-    data = streamedMessage(allData, content);
-    const reportedError = allData.find((record) => record.type === "error");
-    if (reportedError || !terminalSignal) {
-      const { reported, usage } = usageOf(data.usage);
-      const responseId = safeResponseIdentity(data.id);
-      throw Object.assign(reportedError ? streamFailure(reportedError) : incompleteStreamError(), {
+    // The events are also kept here, so a stream that breaks while it is read still reports its id and usage.
+    const records: Record<string, any>[] = [];
+    let content = "";
+    const evidence = () => {
+      const { reported, usage } = usageOf(streamedMessage(records, content).usage);
+      const responseId = safeResponseIdentity(records.find((record) => record.type === "message_start")?.message?.id);
+      return {
         partialContent: content,
         ...(responseId ? { responseId, providerResponseId: responseId } : {}),
         ...(reported ? { observedUsage: usage } : {})
-      });
+      };
+    };
+    let terminalSignal = false;
+    try {
+      ({ terminalSignal } = await readSseStream(response, async (delta, accumulated) => {
+        content = accumulated;
+        await request.onChunk!(delta, accumulated);
+      }, (document, state, eventName) => {
+        const event = anthropicMessagesWire.interpretStream(document, state, eventName);
+        if (event?.record) records.push(event.record);
+        return event;
+      }, profile, "story generation", url));
+    } catch (error) {
+      throw error && typeof error === "object" ? Object.assign(error, evidence()) : error;
+    }
+    data = streamedMessage(records, content);
+    const reportedError = records.find((record) => record.type === "error");
+    if (reportedError || !terminalSignal) {
+      throw Object.assign(reportedError ? streamFailure(reportedError) : incompleteStreamError(), evidence());
     }
   } else {
     data = await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);

@@ -367,6 +367,25 @@ describe("an Anthropic Messages stream", () => {
     });
   });
 
+  it("keeps the response id and usage when the connection breaks while the stream is read", async () => {
+    const opening = new TextEncoder().encode(MESSAGES_OPENING);
+    const transport: ProviderTransport = {
+      fetch: async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(opening); },
+        pull(controller) { controller.error(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })); }
+      }), { status: 200, headers: { "content-type": "text/event-stream" } }),
+      validateSdkEndpoint: async () => undefined, close: async () => undefined
+    };
+    const shown: string[] = [];
+    const error = await callTextProvider(anthropic, { systemPrompt: "s", input: "i", onChunk: (delta) => { shown.push(delta); } }, transport)
+      .catch((thrown: unknown) => thrown);
+    expect(error).toMatchObject({
+      partialContent: "The door opens", responseId: "msg_01", providerResponseId: "msg_01",
+      observedUsage: { inputTokens: 25, outputTokens: 1, totalTokens: 26 }
+    });
+    expect(shown.join("")).toBe("The door opens");
+  });
+
   it("fails a refusal that arrives in the closing event", async () => {
     const result = await run(anthropic, MESSAGES_OPENING + blockStop() + messageDelta("refusal") + messageStop);
     expect(result.error).toMatchObject({ routeFailureReason: "refusal", diagnosticCode: "provider_refusal", partialContent: "The door opens" });
