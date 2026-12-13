@@ -3,6 +3,7 @@ import { providerTypeSchema } from "../../packages/contracts/src/generation.js";
 import {
   TEXT_PROVIDER_TYPES,
   acceptsResponseContracts,
+  modelAcceptsSampling,
   textProviderCapabilities,
   type ResponseContractProviderType
 } from "../../packages/contracts/src/text-provider-capabilities.js";
@@ -27,7 +28,7 @@ const ADVERTISEMENTS: ReadonlyArray<readonly string[] | null | undefined> = [
 
 describe("text provider capability declarations", () => {
   it("declares every text provider type and no image provider type", () => {
-    expect([...TEXT_PROVIDER_TYPES].sort()).toEqual(["anthropic", "lmstudio", "manifest", "openai_compatible", "openrouter"]);
+    expect([...TEXT_PROVIDER_TYPES].sort()).toEqual(["anthropic", "lmstudio", "manifest", "openai", "openai_compatible", "openrouter"]);
     for (const providerType of providerTypeSchema.options) {
       expect(textProviderCapabilities(providerType) !== null).toBe(!providerType.startsWith("sogni"));
     }
@@ -44,6 +45,7 @@ describe("text provider capability declarations", () => {
     for (const providerType of providerTypeSchema.options) {
       for (const strictSchema of [false, true]) {
         expect(textWireDialect(providerType, strictSchema)).toBe(providerType === "anthropic" ? "anthropic_messages"
+          : providerType === "openai" ? "openai_responses"
           : providerType === "lmstudio" && !strictSchema ? "lmstudio_native" : "openai_chat");
       }
     }
@@ -81,6 +83,29 @@ describe("text provider capability declarations", () => {
     for (const providerType of providerTypeSchema.options) {
       expect(providerSamplingSettings(providerType).temperature).toBe(!providerType.startsWith("sogni") && providerType !== "anthropic");
     }
+  });
+
+  it("sends a temperature to OpenAI models of the families that take one, and to no other OpenAI model", () => {
+    for (const model of ["gpt-4o", "gpt-4o-mini-2024-07-18", "gpt-4.1", "gpt-4-turbo", "gpt-4", "gpt-3.5-turbo", "chatgpt-4o-latest", "ft:gpt-4o-mini:org::id", " GPT-4.1 "]) {
+      expect(modelAcceptsSampling("openai", model), model).toBe(true);
+      expect(providerSamplingSettings("openai", model).temperature, model).toBe(true);
+    }
+    for (const model of ["gpt-5", "gpt-5.5", "gpt-6.3-astra", "o1", "o3-mini", "o4-mini", "gpt-40", "vendor/gpt-4o", "", "unknown-model"]) {
+      expect(modelAcceptsSampling("openai", model), model).toBe(false);
+      expect(providerSamplingSettings("openai", model).temperature, model).toBe(false);
+    }
+    // Other provider types follow their declaration whatever the model.
+    expect(modelAcceptsSampling("openrouter", "o3-mini")).toBe(true);
+    expect(modelAcceptsSampling("anthropic", "gpt-4o")).toBe(false);
+    expect(modelAcceptsSampling("sogni", "gpt-4o")).toBe(false);
+  });
+
+  it("declares OpenAI as a Responses provider with no response contracts and input that includes the cache", () => {
+    expect(textProviderCapabilities("openai")).toMatchObject({
+      dialects: { standard: "openai_responses", strictSchema: "openai_responses" },
+      sampling: { temperature: true, models: "openai_sampling_families" }, responseContracts: null, promptCache: "automatic",
+      usage: { inputIncludesCachedTokens: true }, chatCompletions: null
+    });
   });
 
   it("declares the current Chat Completions fields for OpenRouter only, and none for Anthropic", () => {

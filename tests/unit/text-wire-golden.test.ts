@@ -30,14 +30,15 @@ import type { TextDialectRevision } from "../../packages/contracts/src/text-prov
  * records revision 2. A new revision adds a block and leaves the others as
  * they are.
  */
-const PROVIDER_TYPES = ["lmstudio", "openrouter", "openai_compatible", "manifest", "anthropic"] as const;
+const PROVIDER_TYPES = ["lmstudio", "openrouter", "openai_compatible", "manifest", "anthropic", "openai"] as const;
 
 const BASE_URLS: Record<(typeof PROVIDER_TYPES)[number], string> = {
   lmstudio: "http://lmstudio.test:1234/v1",
   openrouter: "https://openrouter.ai/api/v1",
   openai_compatible: "http://compatible.test:8080",
   manifest: "https://manifest.test/v1",
-  anthropic: "https://api.anthropic.com"
+  anthropic: "https://api.anthropic.com",
+  openai: "https://api.openai.com/v1"
 };
 
 function profile(providerType: (typeof PROVIDER_TYPES)[number]): TextProviderProfile {
@@ -188,7 +189,24 @@ function anthropicSchemaRequest(operation: "story" | "choices", version: string,
   } as never));
 }
 
+/** An OpenAI profile for a model in a family that takes a temperature (see `modelAcceptsSampling`). */
+function openAiSamplingRequest(legacy: boolean, recovery: boolean) {
+  const target = { ...profile("openai"), model: "gpt-4.1-mini" };
+  const request = { ...base, ...(recovery ? { recoveryInput: "Return valid JSON." } : {}) };
+  return dispatched(target, () => legacy
+    ? serializeLegacyProviderRequest(target, request as ProviderRequest)
+    : serializeProviderRequest(target, request as never));
+}
+
 describe("text wire golden requests", () => {
+  for (const legacy of [false, true]) {
+    for (const recovery of [false, true]) {
+      it(`${legacy ? "legacy" : "canonical"} openai: model that takes a temperature${recovery ? ", recovery" : ""}`, async () => {
+        expect(await openAiSamplingRequest(legacy, recovery)).toMatchSnapshot();
+      });
+    }
+  }
+
   it("schema-bound anthropic: story", async () => {
     expect(await anthropicSchemaRequest("story", "story-native-v3-anthropic-wire", false)).toMatchSnapshot();
   });

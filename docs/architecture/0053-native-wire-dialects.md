@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns, with structured output; its prompt caching is not built, and it is not tested against a live account. The OpenAI provider type is not built.
+Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns, with structured output; its prompt caching is not built, and it is not tested against a live account. The OpenAI provider type sends turns that are not streamed, through the Responses API with `store: false`; its streaming, structured output and prompt cache key are not built, and it is not tested against a live account.
 
 ## Context
 
@@ -43,6 +43,8 @@ Further rules:
 - Anthropic accepts a response contract in JSON Schema mode only, and only a version 2 contract. Its schema output rejects limits and open objects that the registered schemas use, so each schema has an Anthropic wire version (suffix `-anthropic-wire`) with its own hash: the rejected limits are left out and checked by Nexus after decoding, `oneOf` becomes `anyOf`, and an object with free keys becomes a list of key and value pairs with string values, which the adapter turns back into the object. Sending the registered schemas unchanged was rejected, because Anthropic answers them with an error. Encoding an open object as a JSON string was rejected, because a model escapes JSON inside a string less reliably.
 - Anthropic and OpenAI profiles hold per-model prices, because neither model list returns them.
 - Anthropic and OpenAI profiles accept a custom base URL. Only the first-party hosts are tested.
+- OpenAI does not document which models reject `temperature` and `top_p`. An OpenAI request carries the profile's temperature only for model names of the GPT-3.5 and GPT-4 families (`gpt-3.5`, `gpt-4`, `gpt-4o`, `gpt-4.1`, `gpt-4.5`, `chatgpt-4o`, and fine-tunes of them), which came before the reasoning models; every other model gets none, and the editor hides the setting for it. Leaving the optional parameter out cannot fail a request; sending it to a model that rejects it can. `top_p` is never sent. The rule is in `modelAcceptsSampling` and can widen when OpenAI documents support.
+- An OpenAI request puts the system prompt in `instructions` and the turn in `input` as messages, so a recovery replays the rejected draft as an assistant message, as on the other dialects.
 
 ## Alternatives considered
 

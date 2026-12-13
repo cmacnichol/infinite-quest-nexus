@@ -214,6 +214,7 @@ export function mountProviderEditor(root, ports) {
     return providerType === "sogni" ? "Sogni Creative Workflow (REST)"
       : providerType === "sogni_sdk" ? "Sogni Supernet SDK"
         : providerType === "anthropic" ? "Anthropic"
+          : providerType === "openai" ? "OpenAI"
           : providerType;
   }
   function enabledProviders(role) {
@@ -514,11 +515,14 @@ export function mountProviderEditor(root, ports) {
     elements.providerResponseFormatCapability.hidden = illustration || presetMode;
     if (!presetMode) {
       elements.providerDefaultModel.value = providerSelectionEditor.modelDraft.modelId;
+      syncTemperatureField();
       elements.providerResponseFormatPolicy.value = providerSelectionEditor.modelDraft.responseFormatPolicy;
       elements.providerResponseFormatPolicyNote.textContent = elements.providerType.value === "lmstudio"
         ? "Nexus sends verified schemas through LM Studio Chat Completions. Legacy JSON uses native LM Studio chat."
         : elements.providerType.value === "anthropic"
         ? "Nexus sends Anthropic a verified schema in the form Anthropic accepts and checks the remaining limits itself. Anthropic has no JSON-object mode, so a schema is either required or not used."
+        : elements.providerType.value === "openai"
+        ? "Nexus cannot yet ask OpenAI for a response that follows a schema. Where a schema is required, choose Legacy JSON, which asks for JSON in the prompt only."
         : providerSelectionEditor.modelDraft.responseFormatPolicy === "required"
         ? "Required is the default for new Model work and blocks before dispatch when exact current schema evidence is unavailable."
         : `${providerSelectionEditor.modelDraft.responseFormatPolicy === "legacy" ? "Legacy JSON" : "Automatic schema"} is an explicit historical compatibility override for this Model draft. New selections default to Required.`;
@@ -748,16 +752,28 @@ export function mountProviderEditor(root, ports) {
     return `${baseName} ${suffix}`;
   }
 
+  // A provider type or model that rejects a sampling setting does not offer it. An OpenAI profile sends a
+  // temperature only to the models known to take it, so the field follows the chosen model.
+  function syncTemperatureField() {
+    const temperatureField = elements.providerTemperature.closest(".text-model-setting");
+    const model = elements.providerType.value === "openai" ? elements.providerDefaultModel.value.trim() : undefined;
+    const temperatureHidden = elements.providerRole.value === "image" || !providerSamplingSettings(elements.providerType.value, model).temperature;
+    temperatureField.classList.toggle("hidden", temperatureHidden);
+    temperatureField.hidden = temperatureHidden;
+    temperatureField.setAttribute("aria-hidden", String(temperatureHidden));
+  }
+
   function syncProviderRoleSettings(options = {}) {
     const sogniRest = elements.providerType.value === "sogni";
     const sogniSdk = elements.providerType.value === "sogni_sdk";
     const sogni = sogniRest || sogniSdk;
     if (sogni) elements.providerRole.value = "image";
-    // An Anthropic profile generates text. It has no image or embedding models.
+    // An Anthropic or OpenAI profile generates text. It has no image or embedding models.
     const anthropic = elements.providerType.value === "anthropic";
-    if (anthropic && (elements.providerRole.value === "image" || elements.providerRole.value === "embedding")) elements.providerRole.value = "text";
+    const textOnly = anthropic || elements.providerType.value === "openai";
+    if (textOnly && (elements.providerRole.value === "image" || elements.providerRole.value === "embedding")) elements.providerRole.value = "text";
     for (const option of elements.providerRole.options) {
-      if (option.value === "image" || option.value === "embedding") option.disabled = anthropic;
+      if (option.value === "image" || option.value === "embedding") option.disabled = textOnly;
     }
     // Anthropic enforces a JSON Schema only. It has no JSON-object mode for an unverified schema to fall back to.
     for (const option of elements.providerResponseFormatPolicy.options) {
@@ -785,12 +801,7 @@ export function mountProviderEditor(root, ports) {
       field.hidden = illustration;
       field.setAttribute("aria-hidden", String(illustration));
     }
-    // A provider type that rejects a sampling setting does not offer it.
-    const temperatureField = elements.providerTemperature.closest(".text-model-setting");
-    const temperatureHidden = illustration || !providerSamplingSettings(elements.providerType.value).temperature;
-    temperatureField.classList.toggle("hidden", temperatureHidden);
-    temperatureField.hidden = temperatureHidden;
-    temperatureField.setAttribute("aria-hidden", String(temperatureHidden));
+    syncTemperatureField();
     if (illustration) clearResponseFormatCapability();
     elements.providerSogniSettings.classList.toggle("hidden", !sogni);
     elements.providerSogniSettings.setAttribute("aria-hidden", String(!sogni));
@@ -1267,6 +1278,7 @@ export function mountProviderEditor(root, ports) {
         : "Editable until a discovered model supplies a context length.";
       elements.providerContextSource.className = contextLength ? "field-note api-supplied" : "field-note manual-entry";
     }
+    syncTemperatureField();
   }
   function constrainProviderOutputReserve(contextLength) {
     const maximumOutputTokens = contextLength - 513;
@@ -1288,6 +1300,7 @@ export function mountProviderEditor(root, ports) {
       lmstudio: DEFAULT_LM_STUDIO_BASE_URL,
       openrouter: "https://openrouter.ai/api/v1",
       anthropic: "https://api.anthropic.com",
+      openai: "https://api.openai.com/v1",
       sogni: "https://api.sogni.ai",
       sogni_sdk: "https://api.sogni.ai"
     };

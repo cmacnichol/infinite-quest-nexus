@@ -134,8 +134,8 @@ describe("what revision 2 changes", () => {
     }
   });
 
-  it("leaves OpenAI-compatible, Manifest and Anthropic requests as they were", () => {
-    for (const providerType of ["openai_compatible", "manifest", "anthropic"] as const) {
+  it("leaves OpenAI-compatible, Manifest, Anthropic and OpenAI requests as they were", () => {
+    for (const providerType of ["openai_compatible", "manifest", "anthropic", "openai"] as const) {
       const target = { ...profile, providerType };
       for (const extra of [{}, { onChunk }, { recoveryInput: "Return valid JSON." }]) {
         expect(at(target, SECOND, extra), providerType).toEqual(at(target, 1, extra));

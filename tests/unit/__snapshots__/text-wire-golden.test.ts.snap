@@ -430,6 +430,142 @@ exports[`text wire golden requests > canonical manifest: streaming 1`] = `
 }
 `;
 
+exports[`text wire golden requests > canonical openai: json_object contract 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: json_object contract streaming 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: json_schema contract 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: json_schema contract streaming 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: model that takes a temperature 1`] = `
+{
+  "body": "{"model":"gpt-4.1-mini","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"temperature":0.8,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "9bda4f84422639c2bdfa46e2ec77af052cebeaac1be7b3254ed675158c32da34",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: model that takes a temperature, recovery 1`] = `
+{
+  "body": "{"model":"gpt-4.1-mini","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"temperature":0.2,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "e7f8128b18e3aab8d35d381618e5cdc1649478abb48656f5d83e5c03f87694fc",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: narrower output 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":512,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "c040a8634ef4d774b22bf910dbc15856fa9cffb31f3cd0ee81f1d279cfea4425",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "0f044594eb3a8e3b3135737109aebb5de01b23963b4f93da40f385623dcfeb7f",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: recovery with complete draft 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{\\"narration\\":\\"Rejected.\\",\\"choices\\":[]}"},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "fdd1a9d3e9eb8c3f88c290391ab6babc85d30a70064cecfb8d03519e31991655",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > canonical openai: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
 exports[`text wire golden requests > canonical openai_compatible: json_object contract 1`] = `
 {
   "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
@@ -995,6 +1131,118 @@ exports[`text wire golden requests > legacy manifest: streaming 1`] = `
   "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
   "sentPreparedBody": true,
   "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy openai: model that takes a temperature 1`] = `
+{
+  "body": "{"model":"gpt-4.1-mini","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"temperature":0.8,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "9bda4f84422639c2bdfa46e2ec77af052cebeaac1be7b3254ed675158c32da34",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > legacy openai: model that takes a temperature, recovery 1`] = `
+{
+  "body": "{"model":"gpt-4.1-mini","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"The previous response was incomplete or invalid."},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"temperature":0.2,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "b03a82d293198722daf6c66e18cabe135df80f8d41cb4729c4ea4b6b57ecd642",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > legacy openai: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > legacy openai: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > legacy openai: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{broken"},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "1f691e607889af6b4b42bf53f6ba9f37756fc8a1b69c83fb40c593aae0602d82",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > legacy openai: recovery on a response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"The previous response was incomplete or invalid."},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "630ce410a9ec50ec7d5dde382678580f668b4a80ab553723d6c4a93f59e707a6",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > legacy openai: response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > legacy openai: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
 }
 `;
 
@@ -1659,6 +1907,114 @@ exports[`text wire golden requests at dialect revision 2 > canonical manifest: s
 }
 `;
 
+exports[`text wire golden requests at dialect revision 2 > canonical openai: json_object contract 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > canonical openai: json_object contract streaming 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > canonical openai: json_schema contract 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > canonical openai: json_schema contract streaming 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > canonical openai: narrower output 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":512,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "c040a8634ef4d774b22bf910dbc15856fa9cffb31f3cd0ee81f1d279cfea4425",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > canonical openai: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > canonical openai: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > canonical openai: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "0f044594eb3a8e3b3135737109aebb5de01b23963b4f93da40f385623dcfeb7f",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > canonical openai: recovery with complete draft 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{\\"narration\\":\\"Rejected.\\",\\"choices\\":[]}"},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "fdd1a9d3e9eb8c3f88c290391ab6babc85d30a70064cecfb8d03519e31991655",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > canonical openai: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
 exports[`text wire golden requests at dialect revision 2 > canonical openai_compatible: json_object contract 1`] = `
 {
   "body": "{"model":"vendor/model-a","messages":[{"role":"system","content":"You are the narrator."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.8,"max_tokens":4096,"response_format":{"type":"json_object"}}",
@@ -2224,6 +2580,90 @@ exports[`text wire golden requests at dialect revision 2 > legacy manifest: stre
   "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
   "sentPreparedBody": true,
   "url": "https://manifest.test/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > legacy openai: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > legacy openai: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > legacy openai: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{broken"},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "1f691e607889af6b4b42bf53f6ba9f37756fc8a1b69c83fb40c593aae0602d82",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > legacy openai: recovery on a response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"The previous response was incomplete or invalid."},{"role":"user","content":"Return valid JSON."}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "630ce410a9ec50ec7d5dde382678580f668b4a80ab553723d6c4a93f59e707a6",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > legacy openai: response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests at dialect revision 2 > legacy openai: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
 }
 `;
 
