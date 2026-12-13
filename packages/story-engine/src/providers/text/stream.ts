@@ -1,87 +1,50 @@
 import type { classifyResponseFormatFailure } from "../../provider-response-format.js";
 import { responseStartTimes, transportFailure } from "../../provider-http.js";
-import { MAX_PROVIDER_SSE_RESPONSE_BYTES, ProviderResponseTooLargeError } from "../../provider-response.js";
 import { observedProviderUsage, reportedProviderCost } from "../../provider-usage.js";
 import type { TextProviderProfile } from "../../providers.js";
+import { readSseFrames, type SseFrame } from "./sse-framer.js";
+import type { TextStreamInterpreter } from "./wire.js";
 
 /** Server-sent event reading and the response evidence shared by the text dialects. */
 
+/**
+ * Reads a streamed text response. The framer splits it into events and the dialect's interpreter says what each
+ * event means; this function only keeps the running content, the recorded events and the terminal signal.
+ */
 export async function readSseStream(
   response: Response,
   onChunk: (delta: string, accumulated: string) => void | Promise<void>,
+  interpret: TextStreamInterpreter,
   profile: TextProviderProfile,
   operation: string,
   url: string,
   strictResponseContract = false,
   onStructuredError?: (frame: unknown) => void
 ): Promise<{ content: string; finalData: Record<string, any>; allData: Record<string, any>[]; terminalSignal: boolean }> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("Response body stream is not readable.");
-  const decoder = new TextDecoder();
-  let buffer = "";
   let accumulated = "";
   let finalData: Record<string, any> = {};
   const allData: Record<string, any>[] = [];
-  let receivedBytes = 0;
-  let sawDone = false;
-  const nativeLmStudio = profile.providerType === "lmstudio" && new URL(url).pathname.endsWith("/api/v1/chat");
+  let terminalSignal = false;
 
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      receivedBytes += value.byteLength;
-      if (receivedBytes > MAX_PROVIDER_SSE_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw new ProviderResponseTooLargeError(MAX_PROVIDER_SSE_RESPONSE_BYTES);
-      }
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n\r?\n/);
-      buffer = lines.pop() || "";
-      for (const block of lines) {
-        const dataLines = block
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5).trim());
-        for (const dataStr of dataLines) {
-          if (!dataStr) continue;
-          if (dataStr === "[DONE]") {
-            sawDone = true;
-            continue;
+    for await (const frame of readSseFrames(response)) {
+      for (const data of eventDocuments(frame)) {
+        try {
+          const event = interpret(data, { accumulated }, frame.event);
+          if (!event) continue;
+          if (event.terminal) terminalSignal = true;
+          if (event.record) {
+            allData.push(event.record);
+            finalData = { ...finalData, ...event.record };
+            if (onStructuredError && isStructuredSseError(event.record)) onStructuredError(event.record);
           }
-          try {
-            const event = JSON.parse(dataStr);
-            if (nativeLmStudio && typeof event.type === "string" && event.type.startsWith("reasoning.")) continue;
-            const parsed = nativeLmStudio && event.type === "chat.end" && event.result && typeof event.result === "object"
-              ? { ...event.result, type: event.type } : event;
-            allData.push(parsed);
-            finalData = { ...finalData, ...parsed };
-            if (onStructuredError && isStructuredSseError(parsed)) onStructuredError(parsed);
-            let delta = "";
-            if (typeof parsed.content === "string" && parsed.type?.includes("delta")) {
-              delta = parsed.content;
-            } else if (parsed.choices?.[0]?.delta?.content !== undefined) {
-              delta = String(parsed.choices[0].delta.content || "");
-            } else if (typeof parsed.choices?.[0]?.text === "string") {
-              delta = parsed.choices[0].text;
-            } else if (Array.isArray(parsed.output)) {
-              const lastMsg = parsed.output.findLast?.((item: any) => item?.type === "message" || item?.type === "message.delta");
-              if (lastMsg?.content && typeof lastMsg.content === "string") {
-                if (lastMsg.content.startsWith(accumulated)) {
-                  delta = lastMsg.content.slice(accumulated.length);
-                } else if (!accumulated.startsWith(lastMsg.content)) {
-                  delta = lastMsg.content;
-                }
-              }
-            }
-            if (delta) {
-              accumulated += delta;
-              await onChunk(delta, accumulated);
-            }
-          } catch {
-            if (strictResponseContract) throw new Error("Provider returned malformed SSE data for the prepared response contract.");
-            // Legacy streams tolerate malformed or non-json SSE event data.
+          if (event.delta) {
+            accumulated += event.delta;
+            await onChunk(event.delta, accumulated);
           }
+        } catch {
+          if (strictResponseContract) throw new Error("Provider returned malformed SSE data for the prepared response contract.");
+          // Legacy streams tolerate malformed or non-json SSE event data.
         }
       }
     }
@@ -94,10 +57,22 @@ export async function readSseStream(
       observedReportedCost: reportedProviderCost(allData.findLast((item) => item.usage)?.usage ?? finalData.usage)
     });
     throw failure;
-  } finally {
-    reader.releaseLock();
   }
-  return { content: accumulated, finalData, allData, terminalSignal: sawDone || streamHasTerminalFinishReason(allData, finalData) };
+  return { content: accumulated, finalData, allData, terminalSignal };
+}
+
+/**
+ * The documents one event carries. An event's data lines form one document, except where a server puts a separate
+ * JSON document on each line of a single event.
+ */
+function eventDocuments(frame: SseFrame): readonly string[] {
+  if (frame.dataLines.length === 1) return frame.dataLines;
+  try {
+    JSON.parse(frame.data);
+    return [frame.data];
+  } catch {
+    return frame.dataLines;
+  }
 }
 
 export type ResponseContractEvidence = {
@@ -159,9 +134,4 @@ export function responseRefusal(data: Record<string, any> | undefined, allData: 
 
 export function isStructuredSseError(item: Record<string, any>): boolean {
   return item?.type === "error" || (item?.error != null && typeof item.error === "object");
-}
-
-export function streamHasTerminalFinishReason(allData: Record<string, any>[], finalData: Record<string, any>): boolean {
-  return [finalData, ...allData].some((item) => item?.finish_reason !== null && item?.finish_reason !== undefined
-    || (Array.isArray(item?.choices) && item.choices.some((choice: any) => choice?.finish_reason !== null && choice?.finish_reason !== undefined)));
 }

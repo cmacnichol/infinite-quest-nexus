@@ -104,7 +104,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const streamed = await readSseStream(response, async (delta, accumulated) => {
       if (delta) emittedOutput = true;
       await request.onChunk!(delta, accumulated);
-    }, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError);
+    }, openAiChatWire.interpretStream, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError);
     const { content, finalData, allData } = streamed;
     evidence = responseContractStreamEvidence(response, allData, finalData, content);
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;

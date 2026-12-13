@@ -1,9 +1,11 @@
 import { headers, lmStudioRoot } from "../../provider-http.js";
+import { interpretLmStudioNativeStream } from "./lmstudio-native-stream.js";
 import type { TextWire } from "./wire.js";
 
 /** LM Studio's native chat request shape (`/api/v1/chat`): one input field and a separate system prompt. */
 export const lmStudioNativeWire: TextWire = Object.freeze({
   dialect: "lmstudio_native",
+  interpretStream: interpretLmStudioNativeStream,
 
   buildPayload({ profile, systemPrompt, foldedInput, streaming, temperature }) {
     return {

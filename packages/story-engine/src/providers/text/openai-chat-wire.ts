@@ -1,9 +1,11 @@
 import { headers, lmStudioRoot, openAiRoot } from "../../provider-http.js";
+import { interpretOpenAiChatStream } from "./openai-chat-stream.js";
 import type { TextWire } from "./wire.js";
 
 /** OpenAI Chat Completions request shape. OpenRouter's routing and cache fields are part of this dialect. */
 export const openAiChatWire: TextWire = Object.freeze({
   dialect: "openai_chat",
+  interpretStream: interpretOpenAiChatStream,
 
   buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, streaming, temperature, responseContract, responseFormat, frozenParameters, boundPreset }) {
     const isRecovery = Boolean(recoveryInput);
