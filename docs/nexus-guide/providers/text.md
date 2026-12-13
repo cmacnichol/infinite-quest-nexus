@@ -2,11 +2,11 @@
 
 1. Open **Setup → Provider Setup** and select **New provider profile**.
 2. Enter a **Profile name**.
-3. Choose LM Studio native, OpenRouter, Anthropic, Manifest, or OpenAI-compatible.
+3. Choose LM Studio native, OpenRouter, Anthropic, OpenAI, Manifest, or OpenAI-compatible.
 4. Select the **Story text** role.
 5. Enter the **Base URL** and role-specific API key where required.
 6. Discover and choose the **Default model**.
-7. Review **Context window**, **Maximum output**, **Temperature**, streaming, and advanced timeout settings. An Anthropic profile has no **Temperature** setting.
+7. Review **Context window**, **Maximum output**, **Temperature**, streaming, and advanced timeout settings. An Anthropic profile has no **Temperature** setting, and an OpenAI profile has one only for some models (see below).
 8. Enable the profile and optionally make it the role default.
 9. Select **Save provider**.
 
@@ -21,6 +21,19 @@ An **Anthropic** profile sends requests to Anthropic's own Messages API.
 - **Streaming.** With streaming turned on, narration appears as Anthropic sends it. The model's thinking is not shown. If Anthropic reports an error after the response has begun, or the connection closes before the response is complete, the turn fails and the text shown so far is kept with the failure.
 - **Structured output.** With **Require verified schema**, Nexus asks Anthropic for a response that follows the schema of the operation. This needs native text execution admission and a verification record for the model; see [Verified structured output for Anthropic](../../installation/provider-configuration.md#verified-structured-output-for-anthropic). **Use schema when verified** is not offered, because Anthropic has no JSON-object mode to fall back to. **Legacy JSON** asks for JSON in the prompt only.
 - **Roles.** An Anthropic profile generates text. It cannot be an illustration or an embedding provider.
+
+## OpenAI
+
+An **OpenAI** profile sends requests to OpenAI's own Responses API. Requests are stateless: each one carries the whole prompt and asks OpenAI not to store the response.
+
+- **Base URL.** The editor fills in `https://api.openai.com/v1`. Change it only to send requests through a gateway that accepts the same API; a Base URL without `/v1` gets it added. Only OpenAI's own host is tested.
+- **API key.** Enter an OpenAI API key. Nexus stores it encrypted and sends it only to the profile's Base URL.
+- **Models.** Model discovery reads OpenAI's model list. The list gives no context window and no prices, so enter the model's **Context window** yourself. Nexus records token counts for an OpenAI request and no cost. Input tokens include the tokens OpenAI read from or wrote to its prompt cache, and output tokens include the model's reasoning tokens, which OpenAI bills as output.
+- **Temperature only for some models.** OpenAI does not say which models reject a temperature. Nexus sends one only to models of the GPT-3.5 and GPT-4 families (names that start with `gpt-3.5`, `gpt-4`, such as `gpt-4o` and `gpt-4.1`, or `chatgpt-4o`, and fine-tunes of them). For every other model, including the o-series and GPT-5 and later, the **Temperature** setting is hidden and Nexus sends none, so the model's default applies.
+- **Not streamed yet.** Nexus waits for the whole response, also when streaming is turned on for the profile. The **Request timeout** is therefore a total limit.
+- **JSON response format.** Nexus cannot yet ask OpenAI for a response that follows a schema. Where the installation requires one, choose **Legacy JSON** as the profile's response format. World authoring is then not available with this profile.
+- **Refusals and cut-off responses.** A response that OpenAI refuses or stops with its content filter fails as a refusal. A response cut at the **Maximum output** is reported as cut off, as with other providers.
+- **Roles.** An OpenAI profile generates text. It cannot be an illustration or an embedding provider.
 
 ## Request timeout
 

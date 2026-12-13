@@ -2,6 +2,7 @@ import { checkedJson, headers, lmStudioRoot, openAiRoot, providerFetch } from ".
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
 import { discoverAnthropicModels } from "./providers/text/anthropic-messages-models.js";
+import { discoverOpenAiModels } from "./providers/text/openai-responses-models.js";
 import { textWireDialect } from "./providers/text/wires.js";
 
 /** Model inventory for text profiles, and the LM Studio load step that depends on it. */
@@ -55,7 +56,9 @@ export async function discoverModels(
   profile: TextProviderProfile,
   transport: ProviderTransport = defaultProviderTransport()
 ): Promise<ModelInventoryItem[]> {
-  if (textWireDialect(profile.providerType, false) === "anthropic_messages") return discoverAnthropicModels(profile, transport);
+  const dialect = textWireDialect(profile.providerType, false);
+  if (dialect === "anthropic_messages") return discoverAnthropicModels(profile, transport);
+  if (dialect === "openai_responses") return discoverOpenAiModels(profile, transport);
   const url = profile.providerType === "lmstudio"
     ? `${lmStudioRoot(profile.baseUrl)}/api/v1/models`
     : `${openAiRoot(profile.baseUrl)}/models`;

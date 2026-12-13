@@ -4,12 +4,14 @@ import type { PreparedProviderRequest } from "../../provider-request.js";
 import { anthropicMessagesWire } from "./anthropic-messages-wire.js";
 import { lmStudioNativeWire } from "./lmstudio-native-wire.js";
 import { openAiChatWire } from "./openai-chat-wire.js";
+import { openAiResponsesWire } from "./openai-responses-wire.js";
 import type { TextWire, TextWireDialect } from "./wire.js";
 
 export const textWires: Readonly<Record<TextWireDialect, TextWire>> = Object.freeze({
   openai_chat: openAiChatWire,
   lmstudio_native: lmStudioNativeWire,
-  anthropic_messages: anthropicMessagesWire
+  anthropic_messages: anthropicMessagesWire,
+  openai_responses: openAiResponsesWire
 });
 
 /**

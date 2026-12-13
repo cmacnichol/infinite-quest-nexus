@@ -26,7 +26,7 @@ import { generationPolicySnapshotSchema } from "./campaign-generation-policy.js"
 import { generationFailureDiagnosticProjectionSchema, generationReviewTechnicalDiagnosticSchema, generationReviewTransportSchema } from "./generation-review.js";
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 
-export const providerTypeSchema = z.enum(["lmstudio", "openrouter", "manifest", "openai_compatible", "sogni", "sogni_sdk", "anthropic"]);
+export const providerTypeSchema = z.enum(["lmstudio", "openrouter", "manifest", "openai_compatible", "sogni", "sogni_sdk", "anthropic", "openai"]);
 export const providerRoleSchema = z.enum(["text", "image", "embedding", "intent"]);
 
 export const turnInputModeSchema = z.enum(["action", "scene"]);
@@ -56,6 +56,9 @@ export const providerProfileInputSchema = z.object({
   }
   if (value.providerType === "anthropic" && value.providerRole !== "text" && value.providerRole !== "intent") {
     context.addIssue({ code: "custom", path: ["providerRole"], message: "An Anthropic profile generates text. It has no image or embedding models." });
+  }
+  if (value.providerType === "openai" && value.providerRole !== "text" && value.providerRole !== "intent") {
+    context.addIssue({ code: "custom", path: ["providerRole"], message: "An OpenAI profile generates text. It has no image or embedding models." });
   }
   if (value.providerType === "anthropic" && value.configuration.textResponseFormatPolicy === "auto") {
     context.addIssue({ code: "custom", path: ["configuration", "textResponseFormatPolicy"], message: "Anthropic has no JSON-object mode. Choose a required schema or Legacy JSON." });
