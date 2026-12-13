@@ -1,44 +1,37 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { readFrozenDialectRevision } from "../../packages/application/src/memory/generation-context.js";
 import {
   CURRENT_TEXT_DIALECT_REVISION, FIRST_TEXT_DIALECT_REVISION, TEXT_DIALECT_REVISIONS, isTextDialectRevision,
   type TextDialectRevision
 } from "../../packages/contracts/src/text-provider-capabilities.js";
+import { resolveDialectRevision, serializeLegacyProviderRequest, serializeProviderRequest } from "../../packages/story-engine/src/provider-request.js";
 import type { ProviderRequest, TextProviderProfile } from "../../packages/story-engine/src/providers.js";
-import type { TextWire } from "../../packages/story-engine/src/providers/text/wire.js";
+import { canonicalRequest } from "../../packages/story-engine/src/providers/text/prepared.js";
+import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
 
 /**
- * A second revision that exists only in this file: every wire writes one more field under it. It stands for any
- * later change to request bytes, so the tests can show that a job keeps the bytes of the revision it froze.
+ * Revision 2 changes three fields: an OpenRouter request sends `max_completion_tokens` in place of `max_tokens` and
+ * asks for no stream usage, and an LM Studio native story turn sends `store: false`. The exact bytes of both
+ * revisions are pinned in `text-wire-golden.test.ts`; this file shows which work writes which revision.
  */
-const SECOND = 2 as TextDialectRevision;
-vi.mock("../../packages/story-engine/src/providers/text/wires.js", async (original) => {
-  const actual = await original<typeof import("../../packages/story-engine/src/providers/text/wires.js")>();
-  const revised = (wire: TextWire): TextWire => ({
-    ...wire,
-    buildPayload: (input) => ({ ...wire.buildPayload(input), ...((input.revision as number) === 2 ? { second_revision: true } : {}) }),
-    buildLegacyPayload: (input) => ({ ...wire.buildLegacyPayload(input), ...((input.revision as number) === 2 ? { second_revision: true } : {}) })
-  });
-  return { ...actual, textWireFor: (...args: Parameters<typeof actual.textWireFor>) => revised(actual.textWireFor(...args)) };
-});
-
-const { resolveDialectRevision, serializeLegacyProviderRequest, serializeProviderRequest } =
-  await import("../../packages/story-engine/src/provider-request.js");
-const { canonicalRequest } = await import("../../packages/story-engine/src/providers/text/prepared.js");
+const SECOND: TextDialectRevision = 2;
 
 const profile: TextProviderProfile = {
   providerType: "openrouter", baseUrl: "https://openrouter.ai/api/v1", model: "vendor/model-a",
   contextWindowTokens: 131_072, maxOutputTokens: 4_096, temperature: 0.8, apiKey: "test-key", configuration: {}
 };
 const request = { systemPrompt: "You are the narrator.", input: "{\"current_turn_input\":\"Open the door.\"}" };
+const onChunk = () => undefined;
+const body = (prepared: { body: string }) => JSON.parse(prepared.body) as Record<string, unknown>;
 
 describe("frozen dialect revision", () => {
-  it("names the first revision as current until a wire changes its bytes", () => {
-    expect(TEXT_DIALECT_REVISIONS).toEqual([1]);
+  it("names the second revision as current, and the first as the one a job without the marker has", () => {
+    expect(TEXT_DIALECT_REVISIONS).toEqual([1, 2]);
     expect(FIRST_TEXT_DIALECT_REVISION).toBe(1);
+    expect(CURRENT_TEXT_DIALECT_REVISION).toBe(2);
     expect(CURRENT_TEXT_DIALECT_REVISION).toBe(TEXT_DIALECT_REVISIONS.at(-1));
-    expect(isTextDialectRevision(1)).toBe(true);
-    for (const value of [0, 2, "1", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
+    for (const value of [1, 2]) expect(isTextDialectRevision(value)).toBe(true);
+    for (const value of [0, 3, "1", "2", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
   });
 
   it("reads a job from an earlier build as the first revision", () => {
@@ -46,10 +39,11 @@ describe("frozen dialect revision", () => {
       expect(readFrozenDialectRevision(options)).toBe(FIRST_TEXT_DIALECT_REVISION);
     }
     expect(readFrozenDialectRevision({ dialectRevision: 1 })).toBe(1);
+    expect(readFrozenDialectRevision({ dialectRevision: 2 })).toBe(2);
   });
 
   it("refuses a revision this build does not know", () => {
-    for (const dialectRevision of [2, 0, "1", null, undefined, { version: 1 }]) {
+    for (const dialectRevision of [3, 0, "1", null, undefined, { version: 1 }]) {
       expect(() => readFrozenDialectRevision({ dialectRevision })).toThrow(/not known to this build/);
     }
   });
@@ -72,33 +66,81 @@ describe("the dialect revision a request is written in", () => {
 });
 
 describe("a job keeps the bytes of the revision it froze", () => {
-  const first = serializeProviderRequest(profile, request);
+  const first = serializeProviderRequest(profile, { ...request, onChunk });
 
   it("writes the same bytes with no revision and with the first revision", () => {
-    expect(first.body).not.toContain("second_revision");
-    expect(serializeProviderRequest({ ...profile, dialectRevision: 1 }, request)).toEqual(first);
-    expect(serializeProviderRequest(profile, { ...request, dialectRevision: 1 })).toEqual(first);
+    expect(body(first)).toMatchObject({ max_tokens: 4_096, stream: true, stream_options: { include_usage: true } });
+    expect(serializeProviderRequest({ ...profile, dialectRevision: 1 }, { ...request, onChunk })).toEqual(first);
+    expect(serializeProviderRequest(profile, { ...request, onChunk, dialectRevision: 1 })).toEqual(first);
   });
 
   it("writes the later bytes only for work that froze the later revision", () => {
-    const fromProfile = serializeProviderRequest({ ...profile, dialectRevision: SECOND }, request);
-    const fromRequest = serializeProviderRequest(profile, { ...request, dialectRevision: SECOND });
-    expect(JSON.parse(fromProfile.body)).toEqual({ ...JSON.parse(first.body), second_revision: true });
+    const fromProfile = serializeProviderRequest({ ...profile, dialectRevision: SECOND }, { ...request, onChunk });
+    const fromRequest = serializeProviderRequest(profile, { ...request, onChunk, dialectRevision: SECOND });
+    const { max_tokens: _maxTokens, stream_options: _streamOptions, ...unchanged } = body(first);
+    expect(body(fromProfile)).toEqual({ ...unchanged, max_completion_tokens: 4_096 });
+    expect(JSON.stringify(body(fromProfile))).toBe(fromProfile.body);
     expect(fromRequest).toEqual(fromProfile);
     expect(fromProfile.payloadHash).not.toBe(first.payloadHash);
     // The earlier job is unaffected by the later revision existing.
-    expect(serializeProviderRequest(profile, request)).toEqual(first);
+    expect(serializeProviderRequest(profile, { ...request, onChunk })).toEqual(first);
   });
 
   it("carries the revision through the legacy serializer", () => {
-    const legacy = serializeLegacyProviderRequest(profile, request as ProviderRequest);
-    expect(legacy.body).not.toContain("second_revision");
-    expect(JSON.parse(serializeLegacyProviderRequest({ ...profile, dialectRevision: SECOND }, request as ProviderRequest).body))
-      .toEqual({ ...JSON.parse(legacy.body), second_revision: true });
+    const legacy = serializeLegacyProviderRequest(profile, { ...request, onChunk } as ProviderRequest);
+    const { max_tokens: _maxTokens, stream_options: _streamOptions, ...unchanged } = body(legacy);
+    expect(body(legacy)).toMatchObject({ max_tokens: 4_096, stream_options: { include_usage: true } });
+    expect(body(serializeLegacyProviderRequest({ ...profile, dialectRevision: SECOND }, { ...request, onChunk } as ProviderRequest)))
+      .toEqual({ ...unchanged, max_completion_tokens: 4_096 });
   });
 
   it("keeps the revision when a dispatched request is made canonical", () => {
     expect(canonicalRequest({ ...request, dialectRevision: SECOND } as ProviderRequest).dialectRevision).toBe(SECOND);
     expect(canonicalRequest(request as ProviderRequest)).not.toHaveProperty("dialectRevision");
+  });
+});
+
+describe("what revision 2 changes", () => {
+  const at = (target: TextProviderProfile, revision: TextDialectRevision, extra: Record<string, unknown> = {}) =>
+    serializeProviderRequest({ ...target, dialectRevision: revision }, { ...request, ...extra } as never);
+  const legacyAt = (target: TextProviderProfile, revision: TextDialectRevision, extra: Record<string, unknown> = {}) =>
+    serializeLegacyProviderRequest({ ...target, dialectRevision: revision }, { ...request, ...extra } as ProviderRequest);
+  const lmStudio: TextProviderProfile = { ...profile, providerType: "lmstudio", baseUrl: "http://lmstudio.test:1234/v1" };
+  const schema = getProviderOutputSchema("story");
+  const schemaContract = (streaming: boolean) => ({
+    version: 1, mode: "json_schema", operation: "story", streaming, schemaVersion: schema.version, schemaHash: schema.schemaHash,
+    schemaName: schema.name, schema: schema.schema, providerRoutingSlugs: [], routeConfigHash: "b".repeat(64),
+    adapterProtocol: "text-schema-adapter-v1", forbidFormatFallback: true
+  });
+
+  it("asks LM Studio not to store a native story turn", () => {
+    for (const extra of [{}, { onChunk }, { recoveryInput: "Return valid JSON." }]) {
+      expect(body(at(lmStudio, 1, extra)).store).toBe(true);
+      expect(body(at(lmStudio, SECOND, extra))).toEqual({ ...body(at(lmStudio, 1, extra)), store: false });
+    }
+  });
+
+  it("keeps world authoring on LM Studio stateful, with the same bytes", () => {
+    for (const extra of [{}, { onChunk }, { previousResponseId: "resp_1" }, { previousResponseId: "resp_1", recoveryInput: "Return valid JSON." }]) {
+      expect(body(legacyAt(lmStudio, SECOND, extra)).store).toBe(true);
+      expect(legacyAt(lmStudio, SECOND, extra)).toEqual(legacyAt(lmStudio, 1, extra));
+    }
+  });
+
+  it("leaves an LM Studio schema-bound request on Chat Completions as it was", () => {
+    for (const streaming of [false, true]) {
+      const extra = { responseContract: schemaContract(streaming), ...(streaming ? { onChunk } : {}) };
+      expect(at(lmStudio, SECOND, extra)).toEqual(at(lmStudio, 1, extra));
+    }
+  });
+
+  it("leaves OpenAI-compatible, Manifest and Anthropic requests as they were", () => {
+    for (const providerType of ["openai_compatible", "manifest", "anthropic"] as const) {
+      const target = { ...profile, providerType };
+      for (const extra of [{}, { onChunk }, { recoveryInput: "Return valid JSON." }]) {
+        expect(at(target, SECOND, extra), providerType).toEqual(at(target, 1, extra));
+        expect(legacyAt(target, SECOND, extra), providerType).toEqual(legacyAt(target, 1, extra));
+      }
+    }
   });
 });

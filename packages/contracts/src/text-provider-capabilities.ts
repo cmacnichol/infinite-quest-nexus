@@ -34,9 +34,18 @@ export type TextProviderCapabilities = Readonly<{
   promptCache: "automatic" | "explicit" | "none";
   /** Whether reported input tokens already include the tokens read from cache. */
   usage: Readonly<{ inputIncludesCachedTokens: boolean }>;
+  /**
+   * How this type writes a Chat Completions request from dialect revision 2 on: the field that limits output tokens,
+   * and whether a streamed request asks for usage with `stream_options.include_usage`. Revision 1 writes `max_tokens`
+   * and asks for usage on every type. `null` when the type never writes Chat Completions.
+   */
+  chatCompletions: Readonly<{ tokenLimitField: "max_tokens" | "max_completion_tokens"; streamUsageOption: boolean }> | null;
 }>;
 
 const chatCompletions = { standard: "openai_chat", strictSchema: "openai_chat" } as const;
+
+/** The Chat Completions fields every type wrote before revision 2. */
+const chatCompletionsUnchanged = { tokenLimitField: "max_tokens", streamUsageOption: true } as const;
 
 const TEXT_PROVIDER_CAPABILITIES = {
   lmstudio: {
@@ -44,7 +53,8 @@ const TEXT_PROVIDER_CAPABILITIES = {
     sampling: { temperature: true },
     responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: ["response_format"], routedBySlug: false },
     promptCache: "automatic",
-    usage: { inputIncludesCachedTokens: true }
+    usage: { inputIncludesCachedTokens: true },
+    chatCompletions: chatCompletionsUnchanged
   },
   openrouter: {
     dialects: chatCompletions,
@@ -54,7 +64,10 @@ const TEXT_PROVIDER_CAPABILITIES = {
       requiredAdvertisedParameters: ["response_format", "structured_outputs"], routedBySlug: true
     },
     promptCache: "automatic",
-    usage: { inputIncludesCachedTokens: true }
+    usage: { inputIncludesCachedTokens: true },
+    // `max_tokens` is deprecated in favour of `max_completion_tokens`, and usage arrives in every response, so
+    // `stream_options.include_usage` has no effect (docs/review/provider-api-sources/openrouter.md).
+    chatCompletions: { tokenLimitField: "max_completion_tokens", streamUsageOption: false }
   },
   openai_compatible: {
     dialects: chatCompletions,
@@ -64,14 +77,17 @@ const TEXT_PROVIDER_CAPABILITIES = {
       requiredAdvertisedParameters: ["response_format"], routedBySlug: false
     },
     promptCache: "automatic",
-    usage: { inputIncludesCachedTokens: true }
+    usage: { inputIncludesCachedTokens: true },
+    // A compatible server may implement an older Chat Completions, which knows only `max_tokens`.
+    chatCompletions: chatCompletionsUnchanged
   },
   manifest: {
     dialects: chatCompletions,
     sampling: { temperature: true },
     responseContracts: null,
     promptCache: "automatic",
-    usage: { inputIncludesCachedTokens: true }
+    usage: { inputIncludesCachedTokens: true },
+    chatCompletions: chatCompletionsUnchanged
   },
   anthropic: {
     dialects: { standard: "anthropic_messages", strictSchema: "anthropic_messages" },
@@ -82,7 +98,8 @@ const TEXT_PROVIDER_CAPABILITIES = {
     responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
     promptCache: "explicit",
     // `input_tokens` counts only the tokens after the last cache breakpoint.
-    usage: { inputIncludesCachedTokens: false }
+    usage: { inputIncludesCachedTokens: false },
+    chatCompletions: null
   }
 } as const satisfies Record<string, TextProviderCapabilities>;
 
@@ -113,14 +130,17 @@ export function acceptsResponseContracts(providerType: string): providerType is 
  * request that produced it, so a change to those bytes is a new revision, and a job keeps the revision it was
  * prepared with (frozen job input `context_options.dialectRevision`, written by the server only).
  */
-export const TEXT_DIALECT_REVISIONS = [1] as const;
+export const TEXT_DIALECT_REVISIONS = [1, 2] as const;
 export type TextDialectRevision = (typeof TEXT_DIALECT_REVISIONS)[number];
 
 /** The bytes written before revisions were recorded. A job or caller that states no revision gets this one. */
 export const FIRST_TEXT_DIALECT_REVISION: TextDialectRevision = 1;
 
-/** The revision frozen on a new job. */
-export const CURRENT_TEXT_DIALECT_REVISION: TextDialectRevision = 1;
+/**
+ * The revision frozen on a new job. Revision 2 writes the Chat Completions fields each type declares in
+ * `chatCompletions`, and sends `store: false` on an LM Studio native request that is not on the legacy stateful path.
+ */
+export const CURRENT_TEXT_DIALECT_REVISION: TextDialectRevision = 2;
 
 export function isTextDialectRevision(value: unknown): value is TextDialectRevision {
   return (TEXT_DIALECT_REVISIONS as readonly unknown[]).includes(value);

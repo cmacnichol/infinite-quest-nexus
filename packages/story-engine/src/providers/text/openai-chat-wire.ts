@@ -1,14 +1,33 @@
+import {
+  FIRST_TEXT_DIALECT_REVISION, textProviderCapabilities, type TextDialectRevision, type TextProviderCapabilities
+} from "../../../../contracts/src/text-provider-capabilities.js";
 import { headers, lmStudioRoot, openAiRoot } from "../../provider-http.js";
 import { interpretOpenAiChatStream } from "./openai-chat-stream.js";
 import type { TextWire } from "./wire.js";
+
+type ChatCompletionsFields = NonNullable<TextProviderCapabilities["chatCompletions"]>;
+
+/** Revision 1 writes these fields on every type. */
+const FIRST_REVISION_FIELDS: ChatCompletionsFields = { tokenLimitField: "max_tokens", streamUsageOption: true };
+
+/** The token-limit field and the stream usage option a request of this type and revision writes. */
+function chatCompletionsFields(providerType: string, revision: TextDialectRevision): ChatCompletionsFields {
+  if (revision === FIRST_TEXT_DIALECT_REVISION) return FIRST_REVISION_FIELDS;
+  return textProviderCapabilities(providerType)?.chatCompletions ?? FIRST_REVISION_FIELDS;
+}
+
+function streamFields(fields: ChatCompletionsFields): Record<string, unknown> {
+  return fields.streamUsageOption ? { stream: true, stream_options: { include_usage: true } } : { stream: true };
+}
 
 /** OpenAI Chat Completions request shape. OpenRouter's routing and cache fields are part of this dialect. */
 export const openAiChatWire: TextWire = Object.freeze({
   dialect: "openai_chat",
   interpretStream: interpretOpenAiChatStream,
 
-  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, streaming, temperature, responseContract, responseFormat, frozenParameters, boundPreset }) {
+  buildPayload({ revision, profile, systemPrompt, input, recoveryInput, rejectedResponse, streaming, temperature, responseContract, responseFormat, frozenParameters, boundPreset }) {
     const isRecovery = Boolean(recoveryInput);
+    const fields = chatCompletionsFields(profile.providerType, revision);
     return {
       model: profile.model,
       messages: [
@@ -20,7 +39,7 @@ export const openAiChatWire: TextWire = Object.freeze({
         ...(isRecovery ? [{ role: "user", content: recoveryInput! }] : [])
       ],
       ...(temperature === undefined ? {} : { temperature }),
-      max_tokens: profile.maxOutputTokens,
+      [fields.tokenLimitField]: profile.maxOutputTokens,
       ...frozenParameters,
       ...(responseContract?.mode === "json_schema" ? {
         response_format: { type: "json_schema", json_schema: { name: responseContract.schemaName, strict: true, schema: responseContract.schema } },
@@ -31,11 +50,12 @@ export const openAiChatWire: TextWire = Object.freeze({
           && boundPreset && !boundPreset.remoteRouting
           ? { provider: { ...boundPreset.candidate.providerPolicy, require_parameters: true } } : {})
       } : responseContract?.mode === "json_object" ? { response_format: { type: "json_object" } } : responseFormat === false ? {} : { response_format: { type: "json_object" } }),
-      ...(streaming ? { stream: true, stream_options: { include_usage: true } } : {})
+      ...(streaming ? streamFields(fields) : {})
     };
   },
 
-  buildLegacyPayload({ profile, request, rejectedResponse, responseFormat }) {
+  buildLegacyPayload({ revision, profile, request, rejectedResponse, responseFormat }) {
+    const fields = chatCompletionsFields(profile.providerType, revision);
     return {
       model: profile.model,
       messages: [
@@ -47,9 +67,9 @@ export const openAiChatWire: TextWire = Object.freeze({
         ] : [])
       ],
       temperature: request.recoveryInput ? 0.2 : profile.temperature,
-      max_tokens: profile.maxOutputTokens,
+      [fields.tokenLimitField]: profile.maxOutputTokens,
       ...(responseFormat === false ? {} : { response_format: { type: "json_object" } }),
-      ...(request.onChunk ? { stream: true, stream_options: { include_usage: true } } : {})
+      ...(request.onChunk ? streamFields(fields) : {})
     };
   },
 

@@ -1,3 +1,4 @@
+import { FIRST_TEXT_DIALECT_REVISION } from "../../../../contracts/src/text-provider-capabilities.js";
 import { headers, lmStudioRoot } from "../../provider-http.js";
 import { interpretLmStudioNativeStream } from "./lmstudio-native-stream.js";
 import type { TextWire } from "./wire.js";
@@ -7,11 +8,12 @@ export const lmStudioNativeWire: TextWire = Object.freeze({
   dialect: "lmstudio_native",
   interpretStream: interpretLmStudioNativeStream,
 
-  buildPayload({ profile, systemPrompt, foldedInput, streaming, temperature }) {
+  buildPayload({ revision, profile, systemPrompt, foldedInput, streaming, temperature }) {
     return {
       model: profile.model,
       input: foldedInput,
-      store: true,
+      // A story turn is self-contained and never continues a stored chat. Revision 1 still asked LM Studio to store it.
+      store: revision === FIRST_TEXT_DIALECT_REVISION,
       stream: streaming,
       ...(temperature === undefined ? {} : { temperature }),
       max_output_tokens: profile.maxOutputTokens,
@@ -19,6 +21,7 @@ export const lmStudioNativeWire: TextWire = Object.freeze({
     };
   },
 
+  // World authoring continues stored chats with `previous_response_id`, so it stays stateful in every revision.
   buildLegacyPayload({ profile, request, rejectedResponse }) {
     const payload: Record<string, unknown> = {
       model: profile.model,

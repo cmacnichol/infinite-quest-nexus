@@ -296,6 +296,33 @@ describe("a Chat Completions stream that fails after it began", () => {
   });
 });
 
+/**
+ * From dialect revision 2 an OpenRouter request does not send `stream_options.include_usage`: OpenRouter documents
+ * it as having no effect, and returns usage in every stream. Its usage chunk comes before `[DONE]` and, unlike
+ * OpenAI's, has one choice with an empty delta that repeats the finish reason
+ * (`docs/review/provider-api-sources/openrouter.md`).
+ */
+describe("an OpenRouter stream at dialect revision 2", () => {
+  const usageChunk = chunk({ choices: [{ index: 0, delta: { content: "" }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15, cost: 0.0004, prompt_tokens_details: { cached_tokens: 8 } } });
+  const stream = text("The door ") + text("opens.") + chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) + usageChunk + "data: [DONE]\n\n";
+
+  it("asks for no usage and still records the usage the stream reports", async () => {
+    const bodies: string[] = [];
+    const transport: ProviderTransport = { ...answering(stream), fetch: async (target, operation, url, init) => {
+      if (typeof init.body === "string") bodies.push(init.body);
+      return answering(stream).fetch(target, operation, url, init);
+    } };
+    const value = await callTextProvider({ ...openRouter, dialectRevision: 2 }, { systemPrompt: "You are the narrator.", input: "Open the door.", onChunk: () => undefined }, transport);
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0]!)).toMatchObject({ stream: true, max_completion_tokens: 4_096 });
+    expect(JSON.parse(bodies[0]!)).not.toHaveProperty("stream_options");
+    expect(JSON.parse(bodies[0]!)).not.toHaveProperty("max_tokens");
+    expect(value).toMatchObject({ content: "The door opens.", finishReason: "stop", usageReported: true,
+      usage: { inputTokens: 12, outputTokens: 3, totalTokens: 15, cachedInputTokens: 8 }, reportedCost: { amount: "0.0004", currency: "USD" } });
+  });
+});
+
 describe("an LM Studio native stream that fails after it began", () => {
   it("fails on an error event, though chat.end still follows it", async () => {
     const { error, shown } = await run(lmStudio, LMSTUDIO_ERROR);
