@@ -93,3 +93,21 @@ export function textProviderCapabilities(providerType: string): TextProviderCapa
 export function acceptsResponseContracts(providerType: string): providerType is ResponseContractProviderType {
   return textProviderCapabilities(providerType)?.responseContracts != null;
 }
+
+/**
+ * A dialect revision names the exact bytes the wire dialects write. A validated draft is bound to the hash of the
+ * request that produced it, so a change to those bytes is a new revision, and a job keeps the revision it was
+ * prepared with (frozen job input `context_options.dialectRevision`, written by the server only).
+ */
+export const TEXT_DIALECT_REVISIONS = [1] as const;
+export type TextDialectRevision = (typeof TEXT_DIALECT_REVISIONS)[number];
+
+/** The bytes written before revisions were recorded. A job or caller that states no revision gets this one. */
+export const FIRST_TEXT_DIALECT_REVISION: TextDialectRevision = 1;
+
+/** The revision frozen on a new job. */
+export const CURRENT_TEXT_DIALECT_REVISION: TextDialectRevision = 1;
+
+export function isTextDialectRevision(value: unknown): value is TextDialectRevision {
+  return (TEXT_DIALECT_REVISIONS as readonly unknown[]).includes(value);
+}

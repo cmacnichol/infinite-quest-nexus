@@ -3,7 +3,7 @@ import type { ProviderRequest, TextProviderProfile } from "./providers.js";
 import { ContextBudgetError, assertOutputFeasible } from "./context-budget.js";
 import { formatNarrationParagraphs } from "./narration-formatting.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
-import { textProviderCapabilities } from "../../contracts/src/text-provider-capabilities.js";
+import { FIRST_TEXT_DIALECT_REVISION, textProviderCapabilities, type TextDialectRevision } from "../../contracts/src/text-provider-capabilities.js";
 import { prepareResponseContract } from "./provider-response-format.js";
 import { textWireFor } from "./providers/text/wires.js";
 import {
@@ -68,8 +68,23 @@ export type ProviderRequestSerializationOptions = Readonly<{
 /** The legacy body serializer deliberately needs no endpoint or credential data. */
 export type LegacyProviderRequestProfile = Readonly<Pick<
   TextProviderProfile,
-  "providerType" | "model" | "maxOutputTokens" | "temperature"
+  "providerType" | "model" | "maxOutputTokens" | "temperature" | "dialectRevision"
 >>;
+
+/**
+ * The dialect revision a request is written in. The job's provider profile carries it through planning and the
+ * dispatched request carries it through execution; a request that states none is written in the first revision, so
+ * bytes change only for work that froze a later one.
+ */
+export function resolveDialectRevision(
+  profile: Pick<TextProviderProfile, "dialectRevision">,
+  request: Pick<ProviderRequest, "dialectRevision">
+): TextDialectRevision {
+  if (profile.dialectRevision !== undefined && request.dialectRevision !== undefined && profile.dialectRevision !== request.dialectRevision) {
+    throw new Error("The request and its provider profile state different dialect revisions.");
+  }
+  return request.dialectRevision ?? profile.dialectRevision ?? FIRST_TEXT_DIALECT_REVISION;
+}
 
 export type ProviderOutputBudget =
   | Readonly<{
@@ -244,6 +259,7 @@ function serializeProviderRequestInternal(
   const rejectedResponse = completeRejectedDraftContent(request);
   const lmStudioChatCompletions = profile.providerType === "lmstudio" && responseContract?.mode === "json_schema";
   const payload = textWireFor(profile.providerType, responseContract?.mode === "json_schema").buildPayload({
+    revision: resolveDialectRevision(profile, request),
     profile,
     systemPrompt: request.systemPrompt,
     input: request.input,
@@ -496,6 +512,7 @@ export function serializeLegacyProviderRequest(
   const rejectedResponse = String(request.rejectedResponse || "").trim()
     .slice(0, Math.max(4_000, Math.min(80_000, profile.maxOutputTokens * 4)));
   return prepare(textWireFor(profile.providerType, false).buildLegacyPayload({
+    revision: resolveDialectRevision(profile, request),
     profile,
     request,
     rejectedResponse,

@@ -1,5 +1,5 @@
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../../../contracts/src/text-response-format.js";
-import type { TextWireDialect } from "../../../../contracts/src/text-provider-capabilities.js";
+import type { TextDialectRevision, TextWireDialect } from "../../../../contracts/src/text-provider-capabilities.js";
 import type { TextRouteCandidate } from "../../../../contracts/src/text-execution-plan.js";
 import type { LegacyProviderRequestProfile, PreparedProviderRequest } from "../../provider-request.js";
 import type { ProviderRequest, TextProviderProfile } from "../../providers.js";
@@ -15,6 +15,8 @@ export type { TextWireDialect } from "../../../../contracts/src/text-provider-ca
 
 /** Everything a dialect may write into a canonical request body. The serializer resolves it; the dialect only lays it out. */
 export type TextWirePayloadInput = Readonly<{
+  /** The dialect revision whose bytes to write. */
+  revision: TextDialectRevision;
   profile: Readonly<Pick<TextProviderProfile, "providerType" | "model" | "maxOutputTokens">>;
   systemPrompt: string;
   input: string;
@@ -37,6 +39,8 @@ export type TextWirePayloadInput = Readonly<{
 
 /** The pre-canonical framing, kept only for callers that still send it. */
 export type TextWireLegacyPayloadInput = Readonly<{
+  /** The dialect revision whose bytes to write. */
+  revision: TextDialectRevision;
   profile: LegacyProviderRequestProfile;
   request: ProviderRequest;
   /** Trimmed and bounded rejected response; may be empty. */

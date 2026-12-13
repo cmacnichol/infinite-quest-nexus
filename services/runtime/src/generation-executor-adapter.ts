@@ -1,3 +1,4 @@
+import { FIRST_TEXT_DIALECT_REVISION, type TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import { projectProviderFailureEvidence } from "../../../packages/contracts/src/provider-failure.js";
 import type { GenerationContextLayout } from "../../../packages/contracts/src/generation.js";
 import type { CharacterTrackingInstallation } from "../../../packages/contracts/src/campaign-character-settings.js";
@@ -10,7 +11,7 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenContextLayout, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
 import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
@@ -1842,6 +1843,7 @@ export async function callCampaignTextProvider(
       const transportRequest = {
         ...preparedRequest,
         ...firstOutput.request,
+        ...(provider.dialectRevision === undefined ? {} : { dialectRevision: provider.dialectRevision }),
         sessionKey: campaignSessionKey(job),
         canonicalBudgeting: true,
         effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job)
@@ -1988,6 +1990,7 @@ export async function callCampaignTextProvider(
     const transportRequest = {
       ...preparedRequest,
       ...firstOutput.request,
+      ...(provider.dialectRevision === undefined ? {} : { dialectRevision: provider.dialectRevision }),
       sessionKey: campaignSessionKey(job),
       // Every generation operation is serialized and checked before transport.
       // The transport adapter sends these prepared bytes without rebuilding them.
@@ -2195,12 +2198,14 @@ async function executeLoadedGeneration(
   let needsNewerBinary: boolean;
   let frozenPointOfView: { characterId: string | null } | null = null;
   let contextLayout: GenerationContextLayout | null = null;
+  let dialectRevision: TextDialectRevision = FIRST_TEXT_DIALECT_REVISION;
   try {
     frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
     // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
     const markers = { storyMemoryPolicy: frozenStoryMemoryPolicySnapshot, baseIdentity: job.generation_base_identity, pointOfView: frozenPointOfView };
     needsNewerBinary = generationJobNeedsNewerBinary(markers);
     if (!needsNewerBinary) contextLayout = readFrozenContextLayout(job.context_options);
+    if (!needsNewerBinary) dialectRevision = readFrozenDialectRevision(job.context_options);
     if (!needsNewerBinary) assertGenerationPointOfViewMarkers(markers);
     if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
   } catch {
@@ -2477,7 +2482,7 @@ async function executeLoadedGeneration(
         });
       }
     }
-    const provider = await phase("provider_loading", async () => {
+    const loadedProvider = await phase("provider_loading", async () => {
       if (!routeBasis) return collaborators.loadTextExecution(job.owner_user_id, job.provider_profile_id,
         storedRouteBasis?.candidates[0]?.modelId ?? job.requested_model);
       requirePreparedTextExecutor(collaborators);
@@ -2503,6 +2508,10 @@ async function executeLoadedGeneration(
         execute: async () => { throw new Error("Frozen Story routes must use the prepared text executor."); }
       } satisfies GenerationTextProvider;
     });
+    // Every request of this job is written in the dialect revision the job froze. The first revision is the absence
+    // of a marker, so a job prepared before revisions were recorded runs on an unchanged provider.
+    const provider: GenerationTextProvider = dialectRevision === FIRST_TEXT_DIALECT_REVISION
+      ? loadedProvider : { ...loadedProvider, dialectRevision };
 
     // A route-basis snapshot alone does not make a historical job native v2.
     // Legacy jobs can now retain a basis for compatibility, but preserve their
@@ -2923,8 +2932,8 @@ async function executeLoadedGeneration(
               direction: storyDirection(generationContext.authority, safeAction), candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
               ...(reviewerSerializationRoute ? {
-                bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).request,
-                serializeRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).preparedRequest
+                bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request, dialectRevision).request,
+                serializeRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request, dialectRevision).preparedRequest
               } : frozenContracts ? {
                 serializeRequest: (request, plan) => serializeFrozenCampaignRequest(provider, job, "story_continuity_review", request, plan)
               } : {})
@@ -2972,8 +2981,8 @@ async function executeLoadedGeneration(
             direction: storyDirection(generationContext.authority, safeAction), candidateOutputTokens: effectiveMaxOutputTokens(provider, job),
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerSerializationRoute ? {
-              bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).request,
-              serializeRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request).preparedRequest
+              bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request, dialectRevision).request,
+              serializeRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerSerializationRoute, request, dialectRevision).preparedRequest
             } : frozenContracts ? {
               serializeRequest: (request, plan) => serializeFrozenCampaignRequest(provider, job, "story_continuity_review", request, plan)
             } : {})
@@ -4783,15 +4792,16 @@ async function executeLoadedGeneration(
             providerType: reviewerRoute.providerType, model: reviewerRoute.routeBasis.candidates[0]!.modelId,
             contextWindowTokens: reviewerRoute.effectiveContextWindowTokens, maxOutputTokens: reviewerRoute.effectiveOutputTokens,
             temperature: reviewerRoute.routeBasis.parameters.temperature ?? 0,
-            requestTimeoutMs: reviewerRoute.routeBasis.requestTimeoutMs, configuration: {}
+            requestTimeoutMs: reviewerRoute.routeBasis.requestTimeoutMs, configuration: {},
+            ...(provider.dialectRevision === undefined ? {} : { dialectRevision: provider.dialectRevision })
           } as GenerationTextProvider : provider;
           const prepared = prepareContinuityReview({ provider: reviewerProvider, manifest: finalManifest, producingRequestHash: binding.producingRequestHash,
             promptSnapshot: frozenPromptEnvelope, reviewMode, direction: storyDirection(generationContext.authority, safeAction), draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy),
             effectiveContextWindowTokens: reviewerRoute?.effectiveContextWindowTokens ?? effectiveContextWindow,
             prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
             ...(reviewerRoute ? {
-              bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerRoute, request).request,
-              serializeRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerRoute, request).preparedRequest
+              bindRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerRoute, request, dialectRevision).request,
+              serializeRequest: (request) => prepareFrozenContinuityReviewRequest(reviewerRoute, request, dialectRevision).preparedRequest
             } : job.orchestration_private?.frozenResponseContracts ? {
               serializeRequest: (request, plan) => serializeFrozenCampaignRequest(provider, job, "story_continuity_review", request, plan)
             } : {}) });
@@ -4799,7 +4809,7 @@ async function executeLoadedGeneration(
             reviewsConsumed: 0, automaticRepairsConsumed: orchestration.automaticRepair ? 1 : 0,
             choiceRepairsConsumed: orchestration.choiceRepair ? 1 : 0, eventCoverageRepairsConsumed: orchestration.eventCoverageRepair ? 1 : 0 };
           if (!reviewCycleId && priorLedger.reviewsConsumed >= 2) throw Object.assign(new Error("Continuity review allowance consumed."), { code: "continuity_review_unavailable" });
-          const primaryFrozen = reviewerRoute ? prepareFrozenContinuityReviewRequest(reviewerRoute, prepared.request) : null;
+          const primaryFrozen = reviewerRoute ? prepareFrozenContinuityReviewRequest(reviewerRoute, prepared.request, dialectRevision) : null;
           checkpoint = { ...checkpoint, status: "dispatched", reviewRequestHash: prepared.requestHash,
             ...(primaryFrozen ? { attempts: [{ ordinal: 1 as const, route: "primary" as const, routePlanHash: primaryFrozen.plan.planHash,
               ...(reviewCycleId ? { cycleId: reviewCycleId } : {}),
@@ -4808,7 +4818,7 @@ async function executeLoadedGeneration(
             logicalAttempt: { ...priorLedger, reviewsConsumed: priorLedger.reviewsConsumed + 1 }, sourceEvidenceManifest: finalManifest });
           const reviewed = reviewerRoute
             ? await phase("story_continuity_review", async () => {
-              const frozen = prepareFrozenContinuityReviewRequest(reviewerRoute, prepared.request);
+              const frozen = prepareFrozenContinuityReviewRequest(reviewerRoute, prepared.request, dialectRevision);
               if (frozen.preparedRequest.payloadHash !== prepared.requestHash) {
                 throw Object.assign(new Error("Frozen reviewer request differs from its checked review body."), {
                   code: "response_contract_identity_mismatch"
@@ -4863,9 +4873,9 @@ async function executeLoadedGeneration(
               producingRequestHash: binding.producingRequestHash, promptSnapshot: frozenPromptEnvelope, reviewMode, direction: storyDirection(generationContext.authority, safeAction),
               draft: committedStory, trackersInactive: storytellerTrackersInactive(generationPolicy), effectiveContextWindowTokens: fallbackRoute.effectiveContextWindowTokens,
               prepareSystemPrompt: (operationPrompt) => prepareCampaignSystemPrompt(job, operationPrompt),
-              bindRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).request,
-              serializeRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request).preparedRequest });
-            const fallbackFrozen = prepareFrozenContinuityReviewRequest(fallbackRoute, fallbackPrepared.request);
+              bindRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request, dialectRevision).request,
+              serializeRequest: (request) => prepareFrozenContinuityReviewRequest(fallbackRoute, request, dialectRevision).preparedRequest });
+            const fallbackFrozen = prepareFrozenContinuityReviewRequest(fallbackRoute, fallbackPrepared.request, dialectRevision);
             if (fallbackFrozen.preparedRequest.payloadHash !== fallbackPrepared.requestHash) {
               throw Object.assign(new Error("Frozen fallback reviewer request differs from its checked review body."), {
                 code: "response_contract_identity_mismatch"

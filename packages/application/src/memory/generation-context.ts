@@ -1,3 +1,4 @@
+import { FIRST_TEXT_DIALECT_REVISION, isTextDialectRevision, type TextDialectRevision } from "@infinite-quest/contracts";
 import { campaignRuntimeStateContentSchema, characterProfileSchema, chronicleRetrievalAuditSchema, castGenerationSnapshotSchema, castGenerationSnapshotFingerprint, generationContextLayoutSchema, generationPointOfViewInputSchema, pointOfViewHistorySchema, pointOfViewSituationSchema, HISTORY_COVERAGE_POLICY, isHistoryCoverageContextProtocol, isPointOfViewStoryProtocol, sha256Hex, z, type GenerationContextLayout, type StoryMemoryPolicySnapshot } from "@infinite-quest/contracts";
 import { storyLedgerSchema } from "./story-history-ledger.js";
 import { protectedFactSchema, protectedFactSourceCoverageSchema } from "./story-history-facts.js";
@@ -78,6 +79,16 @@ export function readFrozenGenerationPointOfView(contextOptions: unknown): { char
 export function readFrozenContextLayout(contextOptions: unknown): GenerationContextLayout | null {
   if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "contextLayout")) return null;
   return generationContextLayoutSchema.parse((contextOptions as Record<string, unknown>).contextLayout);
+}
+/**
+ * Reads the frozen `context_options.dialectRevision` job input; absent means the first revision, which is what a job
+ * from an earlier build was prepared with. Throws on a revision this build does not know.
+ */
+export function readFrozenDialectRevision(contextOptions: unknown): TextDialectRevision {
+  if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "dialectRevision")) return FIRST_TEXT_DIALECT_REVISION;
+  const revision = (contextOptions as Record<string, unknown>).dialectRevision;
+  if (!isTextDialectRevision(revision)) throw new Error("The frozen dialect revision is not known to this build.");
+  return revision;
 }
 type FrozenPointOfViewMarkers = Readonly<{
   storyMemoryPolicy: StoryMemoryPolicySnapshot | null;

@@ -1,3 +1,4 @@
+import type { TextDialectRevision } from "../../contracts/src/text-provider-capabilities.js";
 import type { ProviderType } from "../../contracts/src/generation.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
 import { logger } from "../../logger/src/index.js";
@@ -67,9 +68,13 @@ export type TextProviderProfile = {
   requestTimeoutMs?: number;
   apiKey?: string;
   configuration?: Record<string, unknown>;
+  /** The dialect revision frozen on the job this profile serves. Absent means the first revision. */
+  dialectRevision?: TextDialectRevision;
 };
 
 export type ProviderRequest = {
+  /** The dialect revision frozen on the job this request belongs to. Absent means the profile's, then the first. */
+  dialectRevision?: TextDialectRevision;
   /** Corroborated invocation inventory, never inferred from failure metadata. */
   knownProviderNames?: readonly string[];
   systemPrompt: string;

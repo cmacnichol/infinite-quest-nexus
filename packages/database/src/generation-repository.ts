@@ -1,3 +1,4 @@
+import { CURRENT_TEXT_DIALECT_REVISION } from "../../contracts/src/text-provider-capabilities.js";
 import { captureCancelledIllustrationActivity, captureGenerationActivity } from "./generation-activity.js";
 import type {
   GenerationContextLayout,
@@ -599,6 +600,7 @@ export function createPostgresGenerationCommandRepository(
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
           , ...frozenContextLayout(storyMemoryPolicy)
+          , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
         };
         await client.query("SAVEPOINT enqueue_generation_insert");
         try {
@@ -807,6 +809,7 @@ export function createPostgresGenerationCommandRepository(
           , ...(storyMemoryPolicy ? { storyMemoryPolicy } : {})
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
           , ...frozenContextLayout(storyMemoryPolicy)
+          , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
         };
         await client.query("SAVEPOINT enqueue_replacement_insert");
         try {
