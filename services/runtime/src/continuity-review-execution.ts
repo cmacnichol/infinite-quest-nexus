@@ -1,3 +1,4 @@
+import type { TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import type { TextExecutionRouteBasis } from "../../../packages/contracts/src/text-execution-plan.js";
 import {
   continuityReviewExecutionPolicySchema,
@@ -34,7 +35,9 @@ function frozenRoute(routeBasis: TextExecutionRouteBasis, providerType: string, 
  */
 export function prepareFrozenContinuityReviewRequest(
   route: NonNullable<ContinuityReviewExecutionSnapshot["primary"]>,
-  request: ProviderRequest
+  request: ProviderRequest,
+  /** The dialect revision frozen on the job the review belongs to. Absent means the first revision. */
+  dialectRevision?: TextDialectRevision
 ) {
   const trustedOperationPrompt = route.routeBasis.selection.kind === "openrouter_preset"
     && route.routeBasis.presetSystemPrompt
@@ -64,7 +67,8 @@ export function prepareFrozenContinuityReviewRequest(
     maxOutputTokens: route.effectiveOutputTokens,
     temperature: route.routeBasis.parameters.temperature ?? 0,
     requestTimeoutMs: route.routeBasis.requestTimeoutMs,
-    configuration: {}
+    configuration: {},
+    ...(dialectRevision === undefined ? {} : { dialectRevision })
   };
   const checked = {
     inputLimit: route.effectiveContextWindowTokens - effectiveRequestOutputTokens(route.effectiveOutputTokens, boundRequest),

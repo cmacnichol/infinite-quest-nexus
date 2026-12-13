@@ -3193,6 +3193,16 @@ describe("generation executor adapter", () => {
     expect(collaborators.loadTextExecution).not.toHaveBeenCalled();
   });
 
+  it("refuses a job with an unknown dialect revision before any provider call", async () => {
+    const job = completeGenerationExecutionPayload();
+    job.context_options = { ...job.context_options, dialectRevision: 99 } as never;
+    const repository = { ...guardedRepository(), loadExecutionPayload: vi.fn(async () => job), markRecoverable: vi.fn(async () => true) };
+    const collaborators = rejectedCollaborators();
+    await expect(createGenerationExecutor({ pool: {} as DatabasePool, repository, collaborators })
+      .execute({ workerId: "unknown-dialect-revision", leaseSeconds: 30, claim })).rejects.toMatchObject({ code: "generation_checkpoint_incompatible" });
+    expect(collaborators.loadTextExecution).not.toHaveBeenCalled();
+  });
+
   it("raises generation_cancelled when malformed snapshot recovery loses its lease", async () => {
     const malformedJob = { ...completeGenerationExecutionPayload(), prompt_snapshot: {} as never };
     const repository = {

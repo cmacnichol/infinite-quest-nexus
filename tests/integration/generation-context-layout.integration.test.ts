@@ -1,3 +1,4 @@
+import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text-provider-capabilities.js";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -147,6 +148,33 @@ integration("the frozen context layout", () => {
     const request = generationRequestSchema.parse(body({ contextLayout: STABLE }, { contextLayout: STABLE }));
     expect(JSON.stringify(request)).not.toContain("contextLayout");
     expect(await options((await application(false).enqueueAppend(f.scope, request)).id)).not.toHaveProperty("contextLayout");
+  });
+
+  it("append and replace-latest freeze the current dialect revision, which a client cannot set", async () => {
+    const revision = async (jobId: string) => (await options(jobId)).dialectRevision;
+    expect(await revision(await append(await campaign()))).toBe(CURRENT_TEXT_DIALECT_REVISION);
+    expect(await revision(await append(await campaign(), application(false)))).toBe(CURRENT_TEXT_DIALECT_REVISION);
+    const replaced = await application().enqueueReplacement((await campaign()).scope, generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }));
+    expect(await revision(replaced.id)).toBe(CURRENT_TEXT_DIALECT_REVISION);
+    const request = generationRequestSchema.parse(body({ dialectRevision: 99 }, { dialectRevision: 99 }));
+    expect(await revision((await application().enqueueAppend((await campaign()).scope, request)).id)).toBe(CURRENT_TEXT_DIALECT_REVISION);
+  });
+
+  it("a worker that claims a job with an unknown dialect revision refuses it before any provider call", async () => {
+    const f = await campaign(), jobId = await append(f);
+    await pool.query(`UPDATE generation_jobs SET context_options=context_options||'{"dialectRevision":99}' WHERE id=$1`, [jobId]);
+    const { requests, job } = await run(jobId);
+    expect(requests).toEqual([]);
+    expect(job).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible" });
+  });
+
+  it("a job from before dialect revisions runs as the first revision", async () => {
+    const f = await campaign(), jobId = await append(f);
+    await pool.query("UPDATE generation_jobs SET context_options=context_options-'dialectRevision' WHERE id=$1", [jobId]);
+    const { requests, job } = await run(jobId);
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.every((sent) => sent.dialectRevision === undefined)).toBe(true);
+    expect(job.error_code).not.toBe("generation_checkpoint_incompatible");
   });
 
   it("a worker that claims a job with an unknown layout refuses it before any provider call", async () => {

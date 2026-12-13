@@ -1,3 +1,4 @@
+import type { TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   ProviderHealthDiagnosticCode,
@@ -55,6 +56,8 @@ export type RuntimeProviderDescriptor<R extends ProviderRole = ProviderRole> = R
   /** Opaque hash of the effective non-secret provider destination. */
   endpointIdentity?: string;
   configuration: Readonly<Record<string, unknown>>;
+  /** The dialect revision frozen on the job this provider serves; set by the job's executor, never stored on a profile. */
+  dialectRevision?: TextDialectRevision;
   /** Opaque execution revision; it changes when any route/credential input changes. */
   executionRevision?: string;
   /** Opaque authority revision for endpoint, owner-scoped role, enabled row, and credential material only. */
