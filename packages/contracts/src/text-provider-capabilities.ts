@@ -112,8 +112,9 @@ const TEXT_PROVIDER_CAPABILITIES = {
     // OpenAI does not say which models reject temperature and top_p, so only the families named in
     // `OPENAI_SAMPLING_MODEL` receive a temperature.
     sampling: { temperature: true, models: "openai_sampling_families" },
-    // Schema-bound output on the Responses API is not built yet.
-    responseContracts: null,
+    // A strict JSON Schema in `text.format`. The model list says nothing about structured output, so a verification
+    // record is the evidence. The JSON-object mode is not offered: a version 2 contract is a JSON Schema contract.
+    responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
     promptCache: "automatic",
     // `input_tokens` is the whole prompt; `cached_tokens` and `cache_write_tokens` are parts of it.
     usage: { inputIncludesCachedTokens: true },
@@ -129,7 +130,7 @@ export type ResponseContractProviderType = {
 }[TextProviderType];
 
 /** Provider types that accept a version 1 response contract. Later provider types accept only version 2. */
-export type ResponseContractV1ProviderType = Exclude<ResponseContractProviderType, "anthropic">;
+export type ResponseContractV1ProviderType = Exclude<ResponseContractProviderType, "anthropic" | "openai">;
 
 export const TEXT_PROVIDER_TYPES = Object.freeze(Object.keys(TEXT_PROVIDER_CAPABILITIES)) as readonly TextProviderType[];
 

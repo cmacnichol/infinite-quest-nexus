@@ -168,18 +168,21 @@ function boundPreset(remote: boolean, streaming: boolean, revision?: TextDialect
   }, { frozen, routeBasis, plan, invocationKey, operation: "story_generation", trustedOperationPrompt }));
 }
 
-/** A verified version 2 contract on an Anthropic profile, bound to the Anthropic wire version of a schema. */
-function anthropicSchemaRequest(operation: "story" | "choices", version: string, streaming: boolean, recovery = false) {
-  const target = profile("anthropic");
+/**
+ * A verified version 2 contract on an Anthropic profile, bound to the Anthropic wire version of a schema, or on an
+ * OpenAI profile, bound to a version OpenAI takes as it is or to its OpenAI wire version.
+ */
+function schemaRequest(providerType: "anthropic" | "openai", operation: "story" | "choices", version: string, streaming: boolean, recovery = false) {
+  const target = profile(providerType);
   const schema = getProviderOutputSchemaV2(operation, version);
   const responseContract = {
     version: 2, mode: "json_schema", operation, streaming, forbidFormatFallback: true,
     schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
     admission: { mode: "json_schema", basis: "model_verified", verification: {
-      version: 2, providerType: "anthropic", endpointIdentity: "golden-endpoint", model: target.model, routeConfigHash: hashA,
+      version: 2, providerType, endpointIdentity: "golden-endpoint", model: target.model, routeConfigHash: hashA,
       adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming,
       verifiedAt: "2026-12-01T00:00:00.000Z", expiresAt: "2026-12-20T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true } },
-    authority: { kind: "model_verified", providerProfileId: "10000000-0000-4000-8000-000000000012", providerType: "anthropic",
+    authority: { kind: "model_verified", providerProfileId: "10000000-0000-4000-8000-000000000012", providerType,
       endpointIdentity: "golden-endpoint", model: target.model, providerConfigurationHash: "b".repeat(64), routeConfigHash: hashA,
       verificationRegistryHash: "c".repeat(64) }
   };
@@ -207,14 +210,24 @@ describe("text wire golden requests", () => {
     }
   }
 
+  it("schema-bound openai: story", async () => {
+    expect(await schemaRequest("openai", "story", "story-native-v3-openai-wire", false)).toMatchSnapshot();
+  });
+  it("schema-bound openai: story streaming", async () => {
+    expect(await schemaRequest("openai", "story", "story-native-v3-openai-wire", true)).toMatchSnapshot();
+  });
+  it("schema-bound openai: choices recovery", async () => {
+    expect(await schemaRequest("openai", "choices", "choices-v2", false, true)).toMatchSnapshot();
+  });
+
   it("schema-bound anthropic: story", async () => {
-    expect(await anthropicSchemaRequest("story", "story-native-v3-anthropic-wire", false)).toMatchSnapshot();
+    expect(await schemaRequest("anthropic", "story", "story-native-v3-anthropic-wire", false)).toMatchSnapshot();
   });
   it("schema-bound anthropic: story streaming", async () => {
-    expect(await anthropicSchemaRequest("story", "story-native-v3-anthropic-wire", true)).toMatchSnapshot();
+    expect(await schemaRequest("anthropic", "story", "story-native-v3-anthropic-wire", true)).toMatchSnapshot();
   });
   it("schema-bound anthropic: choices recovery", async () => {
-    expect(await anthropicSchemaRequest("choices", "choices-v2-anthropic-wire", false, true)).toMatchSnapshot();
+    expect(await schemaRequest("anthropic", "choices", "choices-v2-anthropic-wire", false, true)).toMatchSnapshot();
   });
 
   for (const remote of [true, false]) {

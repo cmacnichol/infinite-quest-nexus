@@ -1477,6 +1477,48 @@ exports[`text wire golden requests > schema-bound anthropic: story streaming 1`]
 }
 `;
 
+exports[`text wire golden requests > schema-bound openai: choices recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{\\"narration\\":\\"Rejected.\\",\\"choices\\":[]}"},{"role":"user","content":"Return valid JSON."}],"text":{"format":{"type":"json_schema","name":"infinite_quest_choices_v2","schema":{"additionalProperties":false,"properties":{"choices":{"items":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":4,"minItems":4,"type":"array"},"custom_action_suggestion":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"}},"required":["choices","custom_action_suggestion"],"type":"object"},"strict":true}},"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "5f1b6829d2a116917d209fdf495c7a3946d4e5f0fe5eb5148cafc3dad40aa290",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > schema-bound openai: story 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"text":{"format":{"type":"json_schema","name":"infinite_quest_story_paragraphs_v3_openai","schema":{"additionalProperties":false,"properties":{"canonical_fact_updates":{"items":{"additionalProperties":false,"properties":{"content":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"supersedes_fact_ids":{"items":{"maxLength":36,"minLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$","type":"string"},"maxItems":100,"type":"array"}},"required":["content","supersedes_fact_ids"],"type":"object"},"maxItems":100,"type":"array"},"canonical_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":100,"type":"array"},"choices":{"items":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":4,"minItems":4,"type":"array"},"continuity_summary":{"maxLength":20000,"type":"string"},"custom_action_suggestion":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"image_prompt":{"maxLength":20000,"type":"string"},"narration_paragraphs":{"items":{"maxLength":20000,"minLength":1,"type":"string"},"maxItems":400,"minItems":1,"type":"array"},"open_threads":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":500,"type":"array"},"scratchpad":{"maxLength":100000,"type":"string"},"superseded_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":0,"type":"array"},"tracker_updates":{"items":{"description":"One object, written as a list of its key and value pairs.","items":{"additionalProperties":false,"properties":{"key":{"type":"string"},"value":{"type":"string"}},"required":["key","value"],"type":"object"},"type":"array"},"maxItems":200,"type":"array"}},"required":["narration_paragraphs","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"type":"object"},"strict":true}},"max_output_tokens":4096,"store":false}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "5528b206cac61b34f2a324902bdb1edbb79b8ef571b1e835b5245c963b9c7a76",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
+exports[`text wire golden requests > schema-bound openai: story streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"text":{"format":{"type":"json_schema","name":"infinite_quest_story_paragraphs_v3_openai","schema":{"additionalProperties":false,"properties":{"canonical_fact_updates":{"items":{"additionalProperties":false,"properties":{"content":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"supersedes_fact_ids":{"items":{"maxLength":36,"minLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$","type":"string"},"maxItems":100,"type":"array"}},"required":["content","supersedes_fact_ids"],"type":"object"},"maxItems":100,"type":"array"},"canonical_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":100,"type":"array"},"choices":{"items":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":4,"minItems":4,"type":"array"},"continuity_summary":{"maxLength":20000,"type":"string"},"custom_action_suggestion":{"maxLength":2000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"image_prompt":{"maxLength":20000,"type":"string"},"narration_paragraphs":{"items":{"maxLength":20000,"minLength":1,"type":"string"},"maxItems":400,"minItems":1,"type":"array"},"open_threads":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":500,"type":"array"},"scratchpad":{"maxLength":100000,"type":"string"},"superseded_facts":{"items":{"maxLength":4000,"minLength":1,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$","type":"string"},"maxItems":0,"type":"array"},"tracker_updates":{"items":{"description":"One object, written as a list of its key and value pairs.","items":{"additionalProperties":false,"properties":{"key":{"type":"string"},"value":{"type":"string"}},"required":["key","value"],"type":"object"},"type":"array"},"maxItems":200,"type":"array"}},"required":["narration_paragraphs","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"type":"object"},"strict":true}},"max_output_tokens":4096,"store":false,"stream":true}",
+  "headers": {
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "ff6292ece7f7167a588a5cfaeb0336a24ceb8151c4dda0e6e890d4fa110fb044",
+  "sentPreparedBody": true,
+  "url": "https://api.openai.com/v1/responses",
+}
+`;
+
 exports[`text wire golden requests at dialect revision 2 > bound preset openrouter: named model 1`] = `
 {
   "body": "{"model":"vendor/model-b","messages":[{"role":"system","content":"Golden frozen writer instructions."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.11,"max_completion_tokens":2048,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_paragraphs_v3","strict":true,"schema":{"type":"object","properties":{"narration_paragraphs":{"type":"array","minItems":1,"maxItems":400,"items":{"type":"string","minLength":1,"maxLength":20000}},"choices":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"custom_action_suggestion":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"scratchpad":{"type":"string","maxLength":100000},"tracker_updates":{"type":"array","maxItems":200,"items":{"type":"object","additionalProperties":true}},"image_prompt":{"type":"string","maxLength":20000},"continuity_summary":{"type":"string","maxLength":20000},"canonical_facts":{"type":"array","maxItems":100,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"superseded_facts":{"type":"array","maxItems":0,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"canonical_fact_updates":{"type":"array","maxItems":100,"items":{"type":"object","properties":{"content":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"supersedes_fact_ids":{"type":"array","maxItems":100,"items":{"type":"string","minLength":36,"maxLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"}}},"required":["content","supersedes_fact_ids"],"additionalProperties":false}},"open_threads":{"type":"array","maxItems":500,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}}},"required":["narration_paragraphs","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"additionalProperties":false}}},"provider":{"only":["provider/region"],"require_parameters":true}}",

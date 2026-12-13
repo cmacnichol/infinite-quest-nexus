@@ -3,14 +3,22 @@ import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it, vi } from "vitest";
-import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
+import {
+  decodeOpenAiWireOutput,
+  getProviderOutputSchemaV2,
+  openAiOutputSchemaVersions,
+  originalProviderSchemaVersion,
+  providerOutputSchemaOperationV2Schema
+} from "../../packages/contracts/src/provider-output-schema.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-schema-verification.js";
 import {
   DEFAULT_STRUCTURED_OUTPUT_PROBE,
   prepareStructuredOutputProbe,
   runStructuredOutputProbe,
+  syntheticRequestInput,
   validateExecutionPriceObservation,
+  validateResponse,
   type ProbeExecutor
 } from "../../scripts/lib/structured-output-probe.js";
 import { main as probeCli } from "../../scripts/probe-structured-output.js";
@@ -368,5 +376,20 @@ describe("Anthropic smoke test", () => {
     await transport.close();
     expect(result.steps[2]).toMatchObject({ ok: false, detail: expect.stringContaining("breaks a limit of the original schema") });
     expect(result.records).toEqual([]);
+  });
+});
+
+describe("synthetic responses for the version an OpenAI model is sent first", () => {
+  it("shows a response that the sent schema accepts and that passes the checks Nexus applies once decoded", () => {
+    for (const operation of providerOutputSchemaOperationV2Schema.options) {
+      for (const schema of openAiOutputSchemaVersions(operation).slice(0, 1)) {
+        const prompt = syntheticRequestInput(operation, schema.version);
+        const shown = JSON.parse(prompt.slice(prompt.indexOf(": ") + 2));
+        expect(new Ajv({ strict: false }).compile(schema.schema)(shown), schema.version).toBe(true);
+        const decoded = decodeOpenAiWireOutput(operation, schema.version, shown);
+        const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(schema.version)).schema;
+        expect(validateResponse(operation, decoded, original, { stringTrackerValues: schema.version.endsWith("-openai-wire") }), schema.version).toEqual({ ok: true });
+      }
+    }
   });
 });

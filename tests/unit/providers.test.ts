@@ -1863,10 +1863,10 @@ describe("OpenAI Responses", () => {
       .rejects.toMatchObject({ statusCode: 502, message: "Provider request failed (502): upstream gateway failure" });
   });
 
-  it("refuses a prepared response contract", async () => {
+  it("refuses a version 1 response contract", async () => {
     const fetcher = vi.fn();
     await expect(callTextProvider(openAi, { ...request, responseContract: { version: 1, mode: "json_object", operation: "story", streaming: false, forbidFormatFallback: true } } as never,
-      createTestProviderTransport(fetcher as unknown as typeof fetch))).rejects.toThrow("An OpenAI profile does not accept a prepared response contract.");
+      createTestProviderTransport(fetcher as unknown as typeof fetch))).rejects.toThrow("This provider adapter does not support prepared response contracts.");
     expect(fetcher).not.toHaveBeenCalled();
   });
 

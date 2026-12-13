@@ -63,6 +63,9 @@ export const providerProfileInputSchema = z.object({
   if (value.providerType === "anthropic" && value.configuration.textResponseFormatPolicy === "auto") {
     context.addIssue({ code: "custom", path: ["configuration", "textResponseFormatPolicy"], message: "Anthropic has no JSON-object mode. Choose a required schema or Legacy JSON." });
   }
+  if (value.providerType === "openai" && value.configuration.textResponseFormatPolicy === "auto") {
+    context.addIssue({ code: "custom", path: ["configuration", "textResponseFormatPolicy"], message: "An OpenAI profile uses a verified schema only. Choose a required schema or Legacy JSON." });
+  }
   if (value.providerType === "sogni") {
     const result = sogniIllustrationProviderConfigSchema.safeParse(value.configuration);
     if (!result.success) {

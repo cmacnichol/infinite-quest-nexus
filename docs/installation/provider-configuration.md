@@ -182,6 +182,20 @@ Pass operation names after the model to limit the run. Progress is written to th
 
 Nexus checks a schema before it sends the request. A schema that is not an Anthropic wire version, or that uses a feature Anthropic rejects, stops the request with a message that names the feature. If Anthropic itself rejects a schema, for example as too complex, the job reports an unsupported schema.
 
+### Verified structured output for OpenAI
+
+Use a text profile of type **OpenAI** and select a concrete model. **Require verified schema** needs native text execution admission (`NATIVE_TEXT_EXECUTION_PLAN_ADMISSION`) and a verification record for each operation and delivery mode. Without admission, an OpenAI profile uses **Legacy JSON**. Nexus sends the schema in the request's `text.format` field with `strict: true`.
+
+OpenAI's strict structured output keeps string lengths and patterns, number ranges and array sizes, but requires every object to list its keys and close them, and does not list `oneOf` or `uniqueItems` among the keywords it supports. Most schemas meet these rules and are sent as they are. Only the schemas for story turns, continuity review and the two event trigger checks do not, so Nexus registers an OpenAI wire version of those, named with the suffix `-openai-wire`:
+
+- An object with free keys, such as a tracker update or the map of trigger reasons, is sent as a list of `key` and `value` pairs with string values. Nexus turns the pairs back into the object before it uses the response. A value that is not a string cannot be returned this way.
+- `oneOf` is sent as `anyOf`.
+- `uniqueItems` is left out. Nexus checks it itself on the returned JSON and rejects a response that breaks it.
+
+A verification record for OpenAI has `"providerType": "openai"`, `"version": 2`, `"adapterProtocol": "text-schema-adapter-v2"`, an empty `providerRoutingSlugs` list and the schema hash of the version OpenAI is sent: the OpenAI wire version where there is one, otherwise the schema itself. The profile editor shows that hash for each operation. There is no version 1 record for OpenAI, and no smoke test for OpenAI yet: write the record after a request with that schema has succeeded against the model.
+
+Nexus checks a schema before it sends the request. A schema that OpenAI would reject, such as an Anthropic wire version, stops the request with a message that names the problem. If OpenAI itself rejects a schema (`invalid_json_schema`), the job reports an unsupported schema.
+
 Saving an API key requires a non-empty, stable `CREDENTIAL_ENCRYPTION_KEY`. Provider keys are encrypted in PostgreSQL and are not returned to the browser.
 
 For Sogni Creative Workflow or Sogni Supernet SDK, create an API key in the [Sogni account dashboard](https://dashboard.sogni.ai/api-key), then create an **Illustrations** profile. The Creative Workflow adapter appends `/v1/creative-agent/workflows` for generation and `/api/v1/models/list` for its catalog. The separate Supernet SDK adapter uses Projects and requires the `https://api.sogni.ai` origin. Its model/network controls, deadline, and submission-recovery limits differ. Leave the key field blank while editing to retain the encrypted credential; Nexus never repopulates it. See [Configure Sogni](../nexus-guide/providers/sogni.md) for image, retry, polling, and artifact-handling details.

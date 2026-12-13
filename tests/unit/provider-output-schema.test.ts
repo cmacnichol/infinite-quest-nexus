@@ -4,7 +4,12 @@ import {
   anthropicOutputSchemaVersions,
   anthropicSchemaIssues,
   decodeAnthropicWireOutput,
+  decodeOpenAiWireOutput,
   isAnthropicWireSchemaVersion,
+  isOpenAiWireSchemaVersion,
+  openAiOutputSchemaVersions,
+  openAiSchemaIssues,
+  validOpenAiOutputLimits,
   originalProviderSchemaVersion,
   providerOutputSchemaOperationV2Schema,
   validAnthropicOutputLimits,
@@ -329,7 +334,71 @@ describe("Anthropic wire versions", () => {
     expect(getProviderOutputSchemaV2("story", "story-native-v3").schemaHash).not.toBe(getProviderOutputSchemaV2("story", "story-native-v3-anthropic-wire").schemaHash);
     expect(providerOutputSchemaVersionsV2("story").map((schema) => schema.version)).toEqual([
       "story-native-v3", "story-native-v2", "story-native-v3-lmstudio-grammar", "story-native-v2-lmstudio-grammar",
-      "story-native-v3-anthropic-wire", "story-native-v2-anthropic-wire"
+      "story-native-v3-anthropic-wire", "story-native-v2-anthropic-wire",
+      "story-native-v3-openai-wire", "story-native-v2-openai-wire"
     ]);
+  });
+});
+
+describe("OpenAI wire versions", () => {
+  const WIRE_OPERATIONS = ["story", "continuity_review", "event_trigger_before", "event_trigger_after"];
+
+  it("sends every operation a schema that OpenAI's strict structured output accepts", () => {
+    for (const operation of providerOutputSchemaOperationV2Schema.options) {
+      const versions = openAiOutputSchemaVersions(operation);
+      expect(versions.length, operation).toBeGreaterThan(0);
+      for (const schema of versions) {
+        expect(openAiSchemaIssues(schema.schema), schema.version).toEqual([]);
+        expect(schema.name, schema.version).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      }
+    }
+  });
+
+  it("adds a wire version only where a registered version breaks a stated rule, and keeps every other version as it is", () => {
+    for (const operation of providerOutputSchemaOperationV2Schema.options) {
+      const wire = WIRE_OPERATIONS.includes(operation);
+      for (const schema of openAiOutputSchemaVersions(operation)) {
+        expect(isOpenAiWireSchemaVersion(schema.version), schema.version).toBe(wire);
+        if (!wire) expect(findProviderOutputSchemaV2(operation, schema.version)).toBe(schema);
+      }
+    }
+    expect(openAiOutputSchemaVersions("choices")[0]).toBe(getProviderOutputSchemaV2("choices", "choices-v2"));
+    expect(originalProviderSchemaVersion("story-native-v3-openai-wire")).toBe("story-native-v3");
+  });
+
+  it("names the rules a registered version breaks", () => {
+    expect(openAiSchemaIssues(getProviderOutputSchemaV2("story", "story-native-v3").schema)).toEqual(["an object that is not closed at /tracker_updates/items"]);
+    expect(openAiSchemaIssues(getProviderOutputSchemaV2("continuity_review").schema)).toEqual(expect.arrayContaining([
+      "oneOf at /findings/items", "uniqueItems at /findings/items/oneOf[1]/expectedEvidenceIds"]));
+    expect(openAiSchemaIssues({ type: "object", properties: { a: { type: "string" } }, required: [], additionalProperties: false }))
+      .toEqual(["a property that is not required at the root"]);
+    expect(openAiSchemaIssues({ anyOf: [{ type: "object", properties: {}, required: [], additionalProperties: false }] })).toContain("a root that is not an object");
+    expect(openAiSchemaIssues({ type: "object", properties: { a: { allOf: [] } }, required: ["a"], additionalProperties: false })).toEqual(["allOf at /a"]);
+  });
+
+  it("keeps the limits OpenAI enforces, and sends an open object as key and value pairs", () => {
+    const wire = getProviderOutputSchemaV2("story", "story-native-v3-openai-wire");
+    expect(wire.requiresOpenTrackerObjects).toBe(true);
+    const properties = (wire.schema as any).properties;
+    expect(properties.choices).toEqual({ type: "array", minItems: 4, maxItems: 4, items: { type: "string", minLength: 1, maxLength: 2_000, pattern: expect.any(String) } });
+    expect(properties.tracker_updates).toMatchObject({ type: "array", maxItems: 200, items: { type: "array",
+      items: { type: "object", properties: { key: { type: "string" }, value: { type: "string" } }, required: ["key", "value"], additionalProperties: false } } });
+    const review = getProviderOutputSchemaV2("continuity_review", "continuity-review-v2-openai-wire").schema as any;
+    expect(review.properties.findings.items).toHaveProperty("anyOf");
+    expect(JSON.stringify(review)).not.toContain("uniqueItems");
+  });
+
+  it("turns the pairs back into objects and checks unique items against the original schema", () => {
+    const sent = { narration_paragraphs: ["The door opens."], tracker_updates: [[{ key: "name", value: "Gold" }]] };
+    expect(decodeOpenAiWireOutput("story", "story-native-v3-openai-wire", sent)).toEqual({ narration_paragraphs: ["The door opens."], tracker_updates: [{ name: "Gold" }] });
+    expect(decodeOpenAiWireOutput("story", "story-native-v3", sent)).toBe(sent);
+    expect(decodeOpenAiWireOutput("event_trigger_after", "event-trigger-after-v1-openai-wire", { activated_trigger_ids: [], reasons: [{ key: "t1", value: "Rang." }] }))
+      .toEqual({ activated_trigger_ids: [], reasons: { t1: "Rang." } });
+    const hash = "a".repeat(64);
+    const omission = (ids: string[]) => ({ version: "story-continuity-review-v1", verdict: "uncertain", findings: [{ kind: "omission", category: "thread_loss",
+      severity: "warning", expectedEvidenceIds: ids, outputPath: "/narration", explanation: "Missing." }] });
+    expect(validOpenAiOutputLimits("continuity_review", "continuity-review-v2-openai-wire", omission([hash]))).toBe(true);
+    expect(validOpenAiOutputLimits("continuity_review", "continuity-review-v2-openai-wire", omission([hash, hash]))).toBe(false);
+    expect(validOpenAiOutputLimits("continuity_review", "continuity-review-v2", omission([hash, hash]))).toBe(true);
   });
 });

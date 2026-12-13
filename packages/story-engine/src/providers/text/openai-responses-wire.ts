@@ -1,7 +1,8 @@
+import { isOpenAiWireSchemaVersion, openAiSchemaIssues, originalProviderSchemaVersion } from "../../../../contracts/src/provider-output-schema.js";
 import { modelAcceptsSampling } from "../../../../contracts/src/text-provider-capabilities.js";
 import { headers, openAiRoot } from "../../provider-http.js";
 import { interpretOpenAiResponsesStream } from "./openai-responses-stream.js";
-import type { TextWire } from "./wire.js";
+import type { TextWire, TextWirePayloadInput } from "./wire.js";
 
 /**
  * OpenAI Responses request shape (`POST /v1/responses`). Source: `docs/review/provider-api-sources/openai.md`;
@@ -14,11 +15,12 @@ type InputMessage = Readonly<{ role: "user" | "assistant"; content: string }>;
 
 /** The system prompt is the top-level `instructions`; the turn is a list of input messages. */
 function body(model: string, maxOutputTokens: number, systemPrompt: string, input: readonly InputMessage[],
-  temperature: number | undefined, streaming: boolean): Record<string, unknown> {
+  temperature: number | undefined, streaming: boolean, format?: Readonly<Record<string, unknown>>): Record<string, unknown> {
   return {
     model,
     ...(systemPrompt ? { instructions: systemPrompt } : {}),
     input,
+    ...(format ? { text: { format } } : {}),
     max_output_tokens: maxOutputTokens,
     // Sent only to the models known to take it; any other model uses its default.
     ...(temperature !== undefined && modelAcceptsSampling("openai", model) ? { temperature } : {}),
@@ -27,16 +29,39 @@ function body(model: string, maxOutputTokens: number, systemPrompt: string, inpu
   };
 }
 
+/** A schema name OpenAI accepts: letters, digits, underscores and dashes, at most 64 characters. */
+const SCHEMA_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * The `text.format` a response contract sends: a strict JSON Schema. OpenAI rejects a strict request whose schema
+ * uses a feature it does not accept, so the contract must name a registered version that OpenAI takes as it is or
+ * an OpenAI wire version, and the schema is checked here, before anything is sent.
+ */
+function contractFormat(contract: TextWirePayloadInput["responseContract"]): Readonly<Record<string, unknown>> | undefined {
+  if (!contract) return undefined;
+  // A version 1 contract, or a JSON-object one, is refused as it was before this provider type accepted any.
+  if (contract.mode !== "json_schema" || contract.version !== 2) {
+    throw new Error("This provider adapter does not support prepared response contracts.");
+  }
+  if (!isOpenAiWireSchemaVersion(contract.schemaVersion) && originalProviderSchemaVersion(contract.schemaVersion) !== contract.schemaVersion) {
+    throw new Error(`Schema version '${contract.schemaVersion}' is not a version OpenAI is sent.`);
+  }
+  if (!SCHEMA_NAME.test(contract.schemaName)) throw new Error(`Schema name '${contract.schemaName}' is not one OpenAI accepts.`);
+  const issues = openAiSchemaIssues(contract.schema);
+  if (issues.length) throw new Error(`The response schema uses features OpenAI does not accept: ${issues.slice(0, 5).join("; ")}.`);
+  return { type: "json_schema", name: contract.schemaName, schema: contract.schema, strict: true };
+}
+
 export const openAiResponsesWire: TextWire = Object.freeze({
   dialect: "openai_responses",
   interpretStream: interpretOpenAiResponsesStream,
 
-  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, temperature, streaming }) {
+  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, temperature, streaming, responseContract }) {
     return body(profile.model, profile.maxOutputTokens, systemPrompt, [
       { role: "user", content: input },
       ...(recoveryInput && rejectedResponse ? [{ role: "assistant" as const, content: rejectedResponse }] : []),
       ...(recoveryInput ? [{ role: "user" as const, content: recoveryInput }] : [])
-    ], temperature, streaming);
+    ], temperature, streaming, contractFormat(responseContract));
   },
 
   buildLegacyPayload({ profile, request, rejectedResponse }) {

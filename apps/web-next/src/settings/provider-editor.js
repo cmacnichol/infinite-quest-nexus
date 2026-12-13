@@ -522,7 +522,7 @@ export function mountProviderEditor(root, ports) {
         : elements.providerType.value === "anthropic"
         ? "Nexus sends Anthropic a verified schema in the form Anthropic accepts and checks the remaining limits itself. Anthropic has no JSON-object mode, so a schema is either required or not used."
         : elements.providerType.value === "openai"
-        ? "Nexus cannot yet ask OpenAI for a response that follows a schema. Where a schema is required, choose Legacy JSON, which asks for JSON in the prompt only."
+        ? "Nexus sends OpenAI a verified schema as strict structured output, in the form OpenAI accepts, and checks the remaining limits itself. Nexus does not use OpenAI's JSON-object mode, so a schema is either required or not used."
         : providerSelectionEditor.modelDraft.responseFormatPolicy === "required"
         ? "Required is the default for new Model work and blocks before dispatch when exact current schema evidence is unavailable."
         : `${providerSelectionEditor.modelDraft.responseFormatPolicy === "legacy" ? "Legacy JSON" : "Automatic schema"} is an explicit historical compatibility override for this Model draft. New selections default to Required.`;
@@ -775,13 +775,15 @@ export function mountProviderEditor(root, ports) {
     for (const option of elements.providerRole.options) {
       if (option.value === "image" || option.value === "embedding") option.disabled = textOnly;
     }
-    // Anthropic enforces a JSON Schema only. It has no JSON-object mode for an unverified schema to fall back to.
+    // Anthropic and OpenAI profiles take a verified JSON Schema only. Anthropic has no JSON-object mode for an unverified
+    // schema to fall back to, and Nexus does not use OpenAI's.
+    const schemaOnly = textOnly;
     for (const option of elements.providerResponseFormatPolicy.options) {
-      if (option.value === "auto") option.disabled = anthropic;
+      if (option.value === "auto") option.disabled = schemaOnly;
     }
-    if (anthropic && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";
+    if (schemaOnly && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";
     // The Model draft holds the policy too, and a later render restores the control from it.
-    if (anthropic && providerSelectionEditor?.mode === "model" && providerSelectionEditor.modelDraft.responseFormatPolicy === "auto") {
+    if (schemaOnly && providerSelectionEditor?.mode === "model" && providerSelectionEditor.modelDraft.responseFormatPolicy === "auto") {
       providerSelectionEditor = reduceSelectionEditor(providerSelectionEditor, {
         type: "modelDraftChanged", modelId: providerSelectionEditor.modelDraft.modelId, responseFormatPolicy: "required"
       });
