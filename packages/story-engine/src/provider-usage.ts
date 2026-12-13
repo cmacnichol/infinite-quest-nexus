@@ -40,17 +40,49 @@ export function reportedProviderCost(usage: unknown): ReportedProviderCost | nul
   return { amount, currency };
 }
 
-export function reportedCachedInputTokens(usage: unknown): { cachedInputTokens?: number } {
-  const tokens = (usage as { prompt_tokens_details?: { cached_tokens?: unknown } | null } | null | undefined)?.prompt_tokens_details?.cached_tokens;
-  return Number.isSafeInteger(tokens) && Number(tokens) >= 0 ? { cachedInputTokens: Number(tokens) } : {};
+/**
+ * The cache counts every adapter records, in the same shape for every provider type. `inputTokens` beside them is
+ * always the whole prompt: tokens read from the cache, tokens written to it, and the rest. `cachedInputTokens` is
+ * the part read from the cache and `cacheWriteInputTokens` the part written to it. A count the provider did not
+ * report is absent; zero is a reported zero. Stored usage written before cache writes were recorded has no
+ * `cacheWriteInputTokens` and still reads correctly.
+ */
+export type CacheTokenCounts = { cachedInputTokens?: number; cacheWriteInputTokens?: number };
+
+/** A non-negative whole token count, or `null` when the value is not one. */
+export function reportedTokenCount(value: unknown): number | null {
+  return Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : null;
+}
+
+export function cacheTokenCounts(read: number | null, written: number | null): CacheTokenCounts {
+  return { ...(read === null ? {} : { cachedInputTokens: read }), ...(written === null ? {} : { cacheWriteInputTokens: written }) };
+}
+
+/**
+ * The input total in the shared shape. A provider whose capability declaration says its input count leaves out
+ * cached tokens reports only the tokens after the cache, so the reads and writes are added to it.
+ */
+export function totalInputTokens(reportedInput: number, cache: CacheTokenCounts, counting: Readonly<{ inputIncludesCachedTokens: boolean }>): number {
+  return counting.inputIncludesCachedTokens ? reportedInput
+    : reportedInput + (cache.cachedInputTokens ?? 0) + (cache.cacheWriteInputTokens ?? 0);
+}
+
+/**
+ * Cache counts in a Chat Completions usage object: `prompt_tokens_details.cached_tokens` (reads) and
+ * `prompt_tokens_details.cache_write_tokens` (writes, which OpenRouter and OpenAI report). Both are part of
+ * `prompt_tokens` already.
+ */
+export function reportedCacheTokens(usage: unknown): CacheTokenCounts {
+  const details = (usage as { prompt_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown } | null } | null | undefined)?.prompt_tokens_details;
+  return cacheTokenCounts(reportedTokenCount(details?.cached_tokens), reportedTokenCount(details?.cache_write_tokens));
 }
 
 export function observedProviderUsage(value: unknown): import("./preset-route-execution.js").PhysicalAttemptUsage {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const source = value as Record<string, unknown>;
   const fields = { ...Object.fromEntries(([ ["prompt_tokens", "inputTokens"], ["completion_tokens", "outputTokens"], ["total_tokens", "totalTokens"] ] as const).flatMap(([remote, local]) => {
-    const tokens = source[remote];
-    return Number.isSafeInteger(tokens) && Number(tokens) >= 0 ? [[local, tokens]] : [];
-  })), ...reportedCachedInputTokens(source) };
+    const tokens = reportedTokenCount(source[remote]);
+    return tokens === null ? [] : [[local, tokens]];
+  })), ...reportedCacheTokens(source) };
   return Object.keys(fields).length ? fields : null;
 }

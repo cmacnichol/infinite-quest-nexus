@@ -111,8 +111,12 @@ export type ProviderResult = {
   /** Provider-observed identity, never substituted from the requested model. */
   returnedModel?: string | null;
   returnedProviderRoute?: string | null;
-  /** `cachedInputTokens` is absent when the provider did not report it. Zero means a reported miss. */
-  usage: { inputTokens: number; outputTokens: number; totalTokens: number; cachedInputTokens?: number };
+  /**
+   * `inputTokens` is the whole prompt for every provider type, cached tokens included. `cachedInputTokens` (read from
+   * the cache) and `cacheWriteInputTokens` (written to it) are parts of it, absent when the provider did not report
+   * them. Zero means a reported zero.
+   */
+  usage: { inputTokens: number; outputTokens: number; totalTokens: number; cachedInputTokens?: number; cacheWriteInputTokens?: number };
   /** False when the upstream omitted accounting; zero values then remain compatibility placeholders only. */
   usageReported?: boolean;
   /** Only fields actually reported by the provider; used by the physical-attempt ledger. */

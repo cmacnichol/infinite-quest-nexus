@@ -1128,15 +1128,35 @@ describe("text provider adapters", () => {
     });
 
     it("keeps a reported zero", async () => {
-      const result = await call(usage({ cached_tokens: 0 }));
+      const result = await call(usage({ cached_tokens: 0, cache_write_tokens: 0 }));
       expect(result.usage.cachedInputTokens).toBe(0);
       expect(result.observedUsage?.cachedInputTokens).toBe(0);
+      expect(result.usage.cacheWriteInputTokens).toBe(0);
+      expect(result.observedUsage?.cacheWriteInputTokens).toBe(0);
     });
 
-    it.each([undefined, null, {}, [], { cached_tokens: null }, { cached_tokens: -1 }, { cached_tokens: 1.5 }, { cached_tokens: "80" }])(
+    // OpenRouter reports cache writes for models with explicit caching. Both counts are already part of prompt_tokens.
+    it("records OpenRouter cache writes without adding them to the input total", async () => {
+      const openRouterProfile: TextProviderProfile = { ...profile, providerType: "openrouter", baseUrl: "https://openrouter.ai/api/v1" };
+      const reported = usage({ cached_tokens: 0, cache_write_tokens: 90 });
+      const json = await callTextProvider(openRouterProfile, request, createTestProviderTransport(
+        (async () => Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }], usage: reported })) as typeof fetch));
+      expect(json.usage).toEqual({ inputTokens: 100, outputTokens: 5, totalTokens: 105, cachedInputTokens: 0, cacheWriteInputTokens: 90 });
+      expect(json.observedUsage).toEqual(json.usage);
+      const frames = [{ choices: [{ delta: { content: "{}" }, finish_reason: "stop" }] }, { choices: [], usage: reported }]
+        .map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join("");
+      const streamed = await callTextProvider(openRouterProfile, { ...request, onChunk: () => undefined }, createTestProviderTransport(
+        (async () => new Response(frames, { headers: { "content-type": "text/event-stream" } })) as typeof fetch));
+      expect(streamed.usage).toEqual(json.usage);
+      expect(streamed.observedUsage).toEqual(json.usage);
+    });
+
+    it.each([undefined, null, {}, [], { cached_tokens: null }, { cached_tokens: -1 }, { cached_tokens: 1.5 }, { cached_tokens: "80" },
+      { cache_write_tokens: null }, { cache_write_tokens: -1 }, { cache_write_tokens: 1.5 }, { cache_write_tokens: "80" }])(
       "omits the count when the provider reports %j", async (details) => {
         const result = await call(usage(details));
         expect(result.usage).not.toHaveProperty("cachedInputTokens");
+        expect(result.usage).not.toHaveProperty("cacheWriteInputTokens");
         expect(result.observedUsage).toEqual({ inputTokens: 100, outputTokens: 5, totalTokens: 105 });
       });
   });
@@ -1606,6 +1626,14 @@ describe("Anthropic Messages", () => {
       usage: { inputTokens: 12, outputTokens: 7, totalTokens: 19 }, usageReported: true
     });
     expect(result.usage).not.toHaveProperty("cachedInputTokens");
+    expect(result.usage).not.toHaveProperty("cacheWriteInputTokens");
+  });
+
+  it("records a reported zero for cache reads and writes", async () => {
+    const result = await callTextProvider(anthropic, request, answer(message({
+      usage: { input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 5 }
+    })));
+    expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5, totalTokens: 15, cachedInputTokens: 0, cacheWriteInputTokens: 0 });
   });
 
   it("accepts a base URL that already names the API version path", async () => {
@@ -1618,7 +1646,7 @@ describe("Anthropic Messages", () => {
     const result = await callTextProvider(anthropic, request, answer(message({
       usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 5 }
     })));
-    expect(result.usage).toEqual({ inputTokens: 1000, outputTokens: 5, totalTokens: 1005, cachedInputTokens: 900 });
+    expect(result.usage).toEqual({ inputTokens: 1000, outputTokens: 5, totalTokens: 1005, cachedInputTokens: 900, cacheWriteInputTokens: 90 });
     expect(result.observedUsage).toEqual(result.usage);
   });
 

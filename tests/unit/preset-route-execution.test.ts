@@ -326,17 +326,21 @@ describe("preset route execution", () => {
     }));
   });
 
-  it("stores cachedInputTokens with the physical attempt", async () => {
+  it.each([
+    [{ inputTokens: 100, cachedInputTokens: 80 }],
+    [{ inputTokens: 100, cachedInputTokens: 70, cacheWriteInputTokens: 20 }],
+    [{ inputTokens: 100, cacheWriteInputTokens: 0 }]
+  ])("stores the cache read and write counts with the physical attempt: %j", async (observedUsage) => {
     const repository = attempts();
     const complete = vi.spyOn(repository, "complete");
     await executePresetRoutes({
       candidates: candidates.slice(0, 1), planProvenance, logicalReservation: storyReservation, attempts: repository,
       prepareCandidate: () => ({ body: "{}", payloadHash: "hash-0" }),
-      invoke: async () => ({ content: "done", observedUsage: { inputTokens: 100, cachedInputTokens: 80 } }),
+      invoke: async () => ({ content: "done", observedUsage }),
       totalDeadlineMs: 1_000
     });
     expect(complete).toHaveBeenCalledWith(storyReservation, "attempt-0", expect.objectContaining({
-      outcome: "succeeded", usage: { inputTokens: 100, cachedInputTokens: 80 }
+      outcome: "succeeded", usage: observedUsage
     }));
   });
 

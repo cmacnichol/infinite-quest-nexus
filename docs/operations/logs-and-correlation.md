@@ -80,12 +80,18 @@ record can show `providerFailureHttpStatus: 200` and
 use the provider response ID and observed timestamp for escalation.
 See the [provider failure runbook](../runbooks/provider-failure-diagnostics.md).
 
-`turn_generation_provider_completed` has two optional fields that show the
-effect of a provider's prompt cache:
+`turn_generation_provider_completed` has optional fields that show the
+effect of a provider's prompt cache. `inputTokens` is the whole prompt for
+every provider type, cached tokens included; Anthropic reports cached tokens
+apart from its input count, so its adapter adds them.
 
 - `cachedInputTokens` is the part of `inputTokens` that the provider took from
   its cache. Zero means that the provider reported no cached tokens. A missing
   field means that it reported nothing. LM Studio native chat never reports it.
+- `cacheWriteInputTokens` is the part of `inputTokens` that the provider wrote
+  to its cache. Anthropic reports it; OpenRouter and OpenAI report it
+  only for models with explicit caching. The same counts are stored with the
+  physical attempt usage. Usage stored before this field existed has none.
 - `firstOutputMs` is the time from dispatch to the first streamed story text.
   It includes queueing, prompt processing and any hidden reasoning. Calls that
   do not stream do not have it.
