@@ -58,7 +58,8 @@ function record(value: unknown, now: number): SchemaVerificationRecord {
   const v1Operation = item.operation === "story" || item.operation === "choices" || item.operation === "continuity_review";
   const v2Operation = providerOutputSchemaOperationV2Schema.safeParse(item.operation).success;
   if ((item.version !== 1 && item.version !== 2) || typeof item.providerType !== "string" || !acceptsResponseContracts(item.providerType)
-    || (item.version === 1 && (item.adapterProtocol !== "text-schema-adapter-v1" || !v1Operation))
+    // Anthropic accepts only the version 2 schemas, so it has no version 1 record.
+    || (item.version === 1 && (item.adapterProtocol !== "text-schema-adapter-v1" || !v1Operation || item.providerType === "anthropic"))
     || (item.version === 2 && (item.adapterProtocol !== "text-schema-adapter-v2" || !v2Operation))
     || typeof item.streaming !== "boolean" || typeof item.nativeOpenTrackerObjects !== "boolean") return invalid();
   if (!isSha256Digest(item.endpointIdentity) || !isSha256Digest(item.routeConfigHash) || !isSha256Digest(item.schemaHash) || !isConcreteModel(item.model) || !isCanonicalTimestamp(item.verifiedAt) || !isCanonicalTimestamp(item.expiresAt)) return invalid();

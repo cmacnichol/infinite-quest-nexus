@@ -4,6 +4,7 @@ import { textModelSelectionSchema } from "./provider-selection.js";
 import { textExecutionRouteBasisSchema } from "./text-execution-plan.js";
 import { frozenResponseContractsV2Schema } from "./generation-response-contract.js";
 import { sha256Hex } from "./hash.js";
+import { responseContractProviderTypeSchema } from "./text-response-format.js";
 
 const reviewSelectionSchema = z.object({
   selection: textModelSelectionSchema,
@@ -23,7 +24,7 @@ export const continuityReviewExecutionPolicySchema = z.object({
 });
 
 export const frozenContinuityReviewerRouteSchema = z.object({
-  providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]),
+  providerType: responseContractProviderTypeSchema,
   routeBasis: textExecutionRouteBasisSchema,
   effectiveContextWindowTokens: z.number().int().positive(),
   effectiveOutputTokens: z.number().int().positive(),

@@ -39,6 +39,7 @@ import {
   type PreparedDirectAuthoringTextExecution
 } from "./authoring-text-execution-preparation.js";
 import type { PreparedProviderRequest } from "../../../packages/story-engine/src/provider-request.js";
+import type { ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 export type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 
 export const AUTHORING_EXECUTION_PROTOCOLS = Object.freeze({
@@ -139,7 +140,7 @@ type AuthoringExecutionSnapshotV2 = AuthoringExecutionSnapshot & Readonly<{
 
 type BoundAuthoringExecutionSnapshotV3 = AuthoringExecutionSnapshot & Readonly<{
   version: 3;
-  providerType: "openrouter" | "openai_compatible" | "lmstudio";
+  providerType: ResponseContractProviderType;
   requestConfiguration: Readonly<{ httpReferer?: string }>;
   routeBasis: TextExecutionRouteBasis;
   frozenResponseContracts: FrozenResponseContractsV2;

@@ -32,6 +32,12 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toContain('if (option.value === "image" || option.value === "embedding") option.disabled = anthropic;');
     expect(providerScript).toContain('providerType === "anthropic" ? "Anthropic"');
   });
+  it("does not offer the automatic schema policy for Anthropic, in the control or in the Model draft", () => {
+    expect(providerScript).toContain('if (option.value === "auto") option.disabled = anthropic;');
+    expect(providerScript).toContain('if (anthropic && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";');
+    // A render restores the control from the Model draft, so the draft is replaced as well.
+    expect(providerScript).toMatch(/providerSelectionEditor\.modelDraft\.responseFormatPolicy === "auto"\) \{\s+providerSelectionEditor = reduceSelectionEditor\(providerSelectionEditor, \{\s+type: "modelDraftChanged", modelId: providerSelectionEditor\.modelDraft\.modelId, responseFormatPolicy: "required"/u);
+  });
 });
 const promptHtml = readFileSync("apps/web-next/src/settings/prompt-editor.html", "utf8");
 const promptScript = readFileSync("apps/web-next/src/settings/prompt-editor.js", "utf8");

@@ -77,7 +77,9 @@ const TEXT_PROVIDER_CAPABILITIES = {
     dialects: { standard: "anthropic_messages", strictSchema: "anthropic_messages" },
     // The current API version rejects temperature, top_p and top_k on every model.
     sampling: { temperature: false },
-    responseContracts: null,
+    // Only a JSON Schema is enforced; there is no JSON-object mode. The model list does not say which models
+    // accept a schema, so a verification record is the evidence.
+    responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
     promptCache: "explicit",
     // `input_tokens` counts only the tokens after the last cache breakpoint.
     usage: { inputIncludesCachedTokens: false }
@@ -90,6 +92,9 @@ export type TextProviderType = keyof typeof TEXT_PROVIDER_CAPABILITIES;
 export type ResponseContractProviderType = {
   [Type in TextProviderType]: (typeof TEXT_PROVIDER_CAPABILITIES)[Type]["responseContracts"] extends null ? never : Type
 }[TextProviderType];
+
+/** Provider types that accept a version 1 response contract. Later provider types accept only version 2. */
+export type ResponseContractV1ProviderType = Exclude<ResponseContractProviderType, "anthropic">;
 
 export const TEXT_PROVIDER_TYPES = Object.freeze(Object.keys(TEXT_PROVIDER_CAPABILITIES)) as readonly TextProviderType[];
 

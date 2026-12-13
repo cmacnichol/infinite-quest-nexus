@@ -1,11 +1,12 @@
 import { z } from "zod";
+import type { ResponseContractProviderType, ResponseContractV1ProviderType } from "./text-provider-capabilities.js";
 import { findProviderOutputSchemaV2, getProviderOutputSchemaV2, providerOutputSchemaOperationV2Schema, stableJsonHash } from "./provider-output-schema.js";
 
 export type TextResponseFormatPolicy = "legacy" | "auto" | "required";
 export type ResponseSchemaOperation = "story" | "choices" | "continuity_review";
 export type ModelParameterAdvertisement = Readonly<{ supportedParameters: readonly string[] | null; discoveredAt: string }>;
 export type SchemaVerification = Readonly<{
-  version: 1; providerType: "openrouter" | "openai_compatible" | "lmstudio"; endpointIdentity: string; model: string;
+  version: 1; providerType: ResponseContractV1ProviderType; endpointIdentity: string; model: string;
   routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1"; operation: ResponseSchemaOperation;
   schemaHash: string; streaming: boolean; verifiedAt: string; expiresAt: string;
   providerRoutingSlugs: readonly string[]; nativeOpenTrackerObjects: boolean;
@@ -16,10 +17,13 @@ export type ResponseFormatEligibility = Readonly<{
   verification: SchemaVerification | null;
 }>;
 
+/** Provider types that accept a version 2 response contract. */
+export const responseContractProviderTypeSchema = z.enum(["openrouter", "openai_compatible", "lmstudio", "anthropic"]) satisfies z.ZodType<ResponseContractProviderType>;
+
 /** New-work admission is intentionally distinct from model verification evidence. */
 export const responseContractAdmissionSchema = z.discriminatedUnion("basis", [
   z.object({ mode: z.literal("json_schema"), basis: z.literal("model_verified"), verification: z.object({
-    version: z.literal(2), providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]), endpointIdentity: z.string().min(1),
+    version: z.literal(2), providerType: responseContractProviderTypeSchema, endpointIdentity: z.string().min(1),
     model: z.string().min(1), routeConfigHash: z.string().regex(/^[a-f0-9]{64}$/), adapterProtocol: z.literal("text-schema-adapter-v2"),
     operation: providerOutputSchemaOperationV2Schema, schemaHash: z.string().regex(/^[a-f0-9]{64}$/), streaming: z.boolean(),
     verifiedAt: z.iso.datetime(), expiresAt: z.iso.datetime(), providerRoutingSlugs: z.array(z.string().min(1)).max(64), nativeOpenTrackerObjects: z.boolean()
@@ -30,7 +34,7 @@ export type ResponseContractAdmission = Readonly<z.infer<typeof responseContract
 
 export type ResponseSchemaOperationV2 = z.infer<typeof providerOutputSchemaOperationV2Schema>;
 export type SchemaVerificationV2 = Readonly<{
-  version: 2; providerType: "openrouter" | "openai_compatible" | "lmstudio"; endpointIdentity: string; model: string;
+  version: 2; providerType: ResponseContractProviderType; endpointIdentity: string; model: string;
   routeConfigHash: string; adapterProtocol: "text-schema-adapter-v2"; operation: ResponseSchemaOperationV2;
   schemaHash: string; streaming: boolean; verifiedAt: string; expiresAt: string;
   providerRoutingSlugs: readonly string[]; nativeOpenTrackerObjects: boolean;
@@ -42,7 +46,7 @@ export type ResponseFormatEligibilityV2 = Readonly<{
 }>;
 
 export type ModelVerifiedResponseContractAuthority = Readonly<{
-  providerType: "openrouter" | "openai_compatible" | "lmstudio";
+  providerType: ResponseContractProviderType;
   endpointIdentity: string;
   model: string;
   routeConfigHash: string;
@@ -99,7 +103,7 @@ const preparedResponseContractV2SchemaShape = z.object({
   operation: providerOutputSchemaOperationV2Schema, streaming: z.boolean(), forbidFormatFallback: z.literal(true),
   schemaVersion: z.string().min(1).max(200), schemaHash: sha256Schema, schemaName: z.string().min(1).max(200), schema: z.record(z.string(), z.unknown()),
   authority: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("model_verified"), providerProfileId: z.uuid(), providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]), endpointIdentity: z.string().min(1), model: z.string().min(1), providerConfigurationHash: sha256Schema, routeConfigHash: sha256Schema, verificationRegistryHash: sha256Schema }).strict(),
+    z.object({ kind: z.literal("model_verified"), providerProfileId: z.uuid(), providerType: responseContractProviderTypeSchema, endpointIdentity: z.string().min(1), model: z.string().min(1), providerConfigurationHash: sha256Schema, routeConfigHash: sha256Schema, verificationRegistryHash: sha256Schema }).strict(),
     z.object({ kind: z.literal("preset_trusted"), routeBasisHash: sha256Schema, planHash: sha256Schema }).strict()
   ])
 }).strict();

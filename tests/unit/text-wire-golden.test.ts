@@ -13,6 +13,7 @@ import {
   type ProviderRequestSerializationOptions
 } from "../../packages/story-engine/src/provider-request.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
+import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { queuedResponsePolicyV2Schema } from "../../packages/contracts/src/generation-response-contract.js";
 import { STORY_PRESET_ROUTE_PROTOCOL_V2, deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
 import { resolveGenerationResponseContractsV2 } from "../../services/runtime/src/generation-response-contract.js";
@@ -159,7 +160,38 @@ function boundPreset(remote: boolean, streaming: boolean) {
   }, { frozen, routeBasis, plan, invocationKey, operation: "story_generation", trustedOperationPrompt }));
 }
 
+/** A verified version 2 contract on an Anthropic profile, bound to the Anthropic wire version of a schema. */
+function anthropicSchemaRequest(operation: "story" | "choices", version: string, streaming: boolean, recovery = false) {
+  const target = profile("anthropic");
+  const schema = getProviderOutputSchemaV2(operation, version);
+  const responseContract = {
+    version: 2, mode: "json_schema", operation, streaming, forbidFormatFallback: true,
+    schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
+    admission: { mode: "json_schema", basis: "model_verified", verification: {
+      version: 2, providerType: "anthropic", endpointIdentity: "golden-endpoint", model: target.model, routeConfigHash: hashA,
+      adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming,
+      verifiedAt: "2026-12-01T00:00:00.000Z", expiresAt: "2026-12-20T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true } },
+    authority: { kind: "model_verified", providerProfileId: "10000000-0000-4000-8000-000000000012", providerType: "anthropic",
+      endpointIdentity: "golden-endpoint", model: target.model, providerConfigurationHash: "b".repeat(64), routeConfigHash: hashA,
+      verificationRegistryHash: "c".repeat(64) }
+  };
+  return dispatched(target, () => serializeProviderRequest(target, {
+    ...base, responseContract, ...(streaming ? { onChunk } : {}),
+    ...(recovery ? { recoveryInput: "Return valid JSON.", completeRejectedDraft: { content: draft, complete: true } } : {})
+  } as never));
+}
+
 describe("text wire golden requests", () => {
+  it("schema-bound anthropic: story", async () => {
+    expect(await anthropicSchemaRequest("story", "story-native-v3-anthropic-wire", false)).toMatchSnapshot();
+  });
+  it("schema-bound anthropic: story streaming", async () => {
+    expect(await anthropicSchemaRequest("story", "story-native-v3-anthropic-wire", true)).toMatchSnapshot();
+  });
+  it("schema-bound anthropic: choices recovery", async () => {
+    expect(await anthropicSchemaRequest("choices", "choices-v2-anthropic-wire", false, true)).toMatchSnapshot();
+  });
+
   for (const remote of [true, false]) {
     for (const streaming of [false, true]) {
       it(`bound preset openrouter: ${remote ? "remote preset" : "named model"}${streaming ? " streaming" : ""}`, async () => {

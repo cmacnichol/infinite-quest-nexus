@@ -265,6 +265,49 @@ function replaceNonblankPattern(value: unknown): unknown {
     .map(([key, child]) => [key, replaceNonblankPattern(child)]));
 }
 
+const anthropicWireSuffix = "-anthropic-wire";
+
+/** Keywords Anthropic's schema output rejects. Nexus checks these limits itself after it decodes a response. */
+const ANTHROPIC_DROPPED_KEYWORDS: ReadonlySet<string> = new Set([
+  "minLength", "maxLength", "pattern", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "maxItems", "uniqueItems"
+]);
+
+/** An object whose keys are not listed. Anthropic can return only listed keys, so it cannot return one. */
+function isOpenObject(schema: JsonSchema): boolean {
+  return schema.type === "object" && schema.additionalProperties !== false && schema.properties === undefined;
+}
+
+/**
+ * The form of a schema that Anthropic's schema output accepts:
+ * - limits it rejects are dropped, and `minItems` above 1 becomes 1;
+ * - `oneOf` becomes `anyOf`;
+ * - an open object becomes an array of its key and value pairs, because only listed keys can come back.
+ *   `decodeAnthropicWireOutput` turns the pairs back into the object.
+ * A pattern is dropped too: Anthropic accepts only some regular expressions and rejects the request for the rest.
+ */
+function anthropicWireSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(anthropicWireSchema);
+  if (value === null || typeof value !== "object") return value;
+  const schema = value as JsonSchema;
+  if (isOpenObject(schema)) {
+    const valueSchema = schema.additionalProperties && typeof schema.additionalProperties === "object"
+      ? anthropicWireSchema(schema.additionalProperties) as JsonSchema : { type: "string" };
+    return {
+      type: "array",
+      description: "One object, written as a list of its key and value pairs.",
+      items: closed({ key: { type: "string" }, value: valueSchema })
+    };
+  }
+  return Object.fromEntries(Object.entries(schema).flatMap(([key, child]): Array<[string, unknown]> => {
+    if (ANTHROPIC_DROPPED_KEYWORDS.has(key)) return [];
+    if (key === "minItems") return [[key, Math.min(Number(child), 1)]];
+    if (key === "properties" && child && typeof child === "object") {
+      return [[key, Object.fromEntries(Object.entries(child).map(([name, property]) => [name, anthropicWireSchema(property)]))]];
+    }
+    return [[key === "oneOf" ? "anyOf" : key, anthropicWireSchema(child)]];
+  }));
+}
+
 function buildVersionedRegistry() {
   const registry = { ...baseVersionedRegistry };
   for (const operation of providerOutputSchemaOperationV2Schema.options) {
@@ -274,7 +317,10 @@ function buildVersionedRegistry() {
       if (stableJsonHash(grammar) === schema.schemaHash) return [];
       return [entry(schema.operation, schema.version + lmStudioGrammarSuffix, schema.name + "_lmstudio", grammar, schema.requiresOpenTrackerObjects)];
     });
-    registry[operation] = [...versions, ...compatible];
+    // The pairs are turned back into objects after decoding, so a version that needs tracker objects keeps them.
+    const anthropic = versions.map(schema => entry(schema.operation, schema.version + anthropicWireSuffix, schema.name + "_anthropic",
+      anthropicWireSchema(schema.schema) as JsonSchema, schema.requiresOpenTrackerObjects));
+    registry[operation] = [...versions, ...compatible, ...anthropic];
   }
   return deepFreeze(registry);
 }
@@ -289,7 +335,80 @@ export function lmStudioOutputSchemaVersions(operation: ProviderOutputSchemaOper
 }
 
 export function originalProviderSchemaVersion(version: string): string {
-  return version.endsWith(lmStudioGrammarSuffix) ? version.slice(0, -lmStudioGrammarSuffix.length) : version;
+  for (const suffix of [lmStudioGrammarSuffix, anthropicWireSuffix]) {
+    if (version.endsWith(suffix)) return version.slice(0, -suffix.length);
+  }
+  return version;
+}
+
+/** Whether the version is the form of a registered schema that Anthropic's schema output accepts. */
+export function isAnthropicWireSchemaVersion(version: string): boolean {
+  return version.endsWith(anthropicWireSuffix);
+}
+
+/** The versions an Anthropic model can be sent for an operation, preferred first. */
+export function anthropicOutputSchemaVersions(operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
+  return baseVersionedRegistry[operation].map(schema => getProviderOutputSchemaV2(operation, schema.version + anthropicWireSuffix));
+}
+
+/**
+ * What Anthropic's schema output does not accept in a schema, as short descriptions. An empty list means the schema
+ * can be sent. Source: `docs/review/provider-api-sources/anthropic.md`, section 3.
+ */
+export function anthropicSchemaIssues(schema: unknown): readonly string[] {
+  const issues = new Set<string>();
+  let optional = 0, unions = 0;
+  const walk = (node: unknown, path: string): void => {
+    if (Array.isArray(node)) { node.forEach((child, index) => walk(child, `${path}[${index}]`)); return; }
+    if (node === null || typeof node !== "object") return;
+    const item = node as JsonSchema;
+    for (const keyword of ["oneOf", "not", ...ANTHROPIC_DROPPED_KEYWORDS]) {
+      if (keyword in item) issues.add(`${keyword} at ${path || "the root"}`);
+    }
+    if (typeof item.minItems === "number" && item.minItems > 1) issues.add(`minItems above 1 at ${path || "the root"}`);
+    if (item.type === "object" && item.additionalProperties !== false) issues.add(`an object that is not closed at ${path || "the root"}`);
+    if (Array.isArray(item.anyOf) && ("type" in item || "properties" in item)) issues.add(`anyOf beside type or properties at ${path || "the root"}`);
+    if (typeof item.$ref === "string" && !item.$ref.startsWith("#")) issues.add(`an external $ref at ${path || "the root"}`);
+    if (Array.isArray(item.enum) && item.enum.some((option) => option !== null && typeof option === "object")) issues.add(`an enum of objects at ${path || "the root"}`);
+    if (Array.isArray(item.anyOf) || Array.isArray(item.type)) unions += 1;
+    const properties = item.properties && typeof item.properties === "object" ? item.properties as Record<string, unknown> : null;
+    if (properties) {
+      const required = Array.isArray(item.required) ? item.required : [];
+      optional += Object.keys(properties).filter((name) => !required.includes(name)).length;
+      for (const [name, property] of Object.entries(properties)) walk(property, `${path}/${name}`);
+    }
+    for (const [key, child] of Object.entries(item)) {
+      if (key !== "properties" && key !== "enum" && key !== "const" && key !== "default" && key !== "required") walk(child, `${path}/${key}`);
+    }
+  };
+  walk(schema, "");
+  // Anthropic's stated limits across the schemas of one request.
+  if (optional > 24) issues.add(`${optional} optional properties, above the limit of 24`);
+  if (unions > 16) issues.add(`${unions} properties with a choice of types, above the limit of 16`);
+  return [...issues];
+}
+
+/**
+ * Turns the key and value pairs of an Anthropic wire version back into the objects of the original schema. A value
+ * that is not in the wire form is left as it is, so the contract check reports it.
+ */
+export function decodeAnthropicWireOutput(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): unknown {
+  if (!isAnthropicWireSchemaVersion(version)) return value;
+  const decode = (schema: JsonSchema, candidate: unknown): unknown => {
+    if (isOpenObject(schema)) {
+      const pairs = Array.isArray(candidate) && candidate.every((pair) => pair && typeof pair === "object" && typeof (pair as { key?: unknown }).key === "string");
+      return pairs ? Object.fromEntries((candidate as Array<{ key: string; value: unknown }>).map((pair) => [pair.key, pair.value])) : candidate;
+    }
+    if (Array.isArray(candidate) && schema.items && typeof schema.items === "object") {
+      return candidate.map(item => decode(schema.items as JsonSchema, item));
+    }
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate) && schema.properties && typeof schema.properties === "object") {
+      const properties = schema.properties as Record<string, JsonSchema>;
+      return Object.fromEntries(Object.entries(candidate).map(([key, child]) => [key, properties[key] ? decode(properties[key], child) : child]));
+    }
+    return candidate;
+  };
+  return decode(getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(version)).schema, value);
 }
 
 /** Apply exactly the nonblank constraint omitted from LM Studio's generated grammar. */
@@ -340,4 +459,46 @@ export function getProviderOutputSchemaV2(operation: ProviderOutputSchemaOperati
   const found = findProviderOutputSchemaV2(operation, version);
   if (!found) throw new Error(`Unknown ${operation} schema version ${version}.`);
   return found;
+}
+
+/**
+ * Whether decoded output keeps the limits that an Anthropic wire version leaves out of the schema it sends: string
+ * lengths and patterns, number ranges, and array sizes and uniqueness. The value is in the shape of the original
+ * schema, after `decodeAnthropicWireOutput`. Any other version is not checked here.
+ */
+export function validAnthropicOutputLimits(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): boolean {
+  if (!isAnthropicWireSchemaVersion(version)) return true;
+  const number = (limit: unknown): limit is number => typeof limit === "number";
+  const valid = (schema: JsonSchema, candidate: unknown): boolean => {
+    for (const union of [schema.anyOf, schema.oneOf]) {
+      if (Array.isArray(union) && !union.some(branch => valid(branch as JsonSchema, candidate))) return false;
+    }
+    if (typeof candidate === "string") {
+      // JSON Schema counts the characters of a string, not its UTF-16 units.
+      const length = [...candidate].length;
+      if (number(schema.minLength) && length < schema.minLength) return false;
+      if (number(schema.maxLength) && length > schema.maxLength) return false;
+      if (typeof schema.pattern === "string" && !new RegExp(schema.pattern, "u").test(candidate)) return false;
+    }
+    if (typeof candidate === "number") {
+      if (number(schema.minimum) && candidate < schema.minimum) return false;
+      if (number(schema.maximum) && candidate > schema.maximum) return false;
+      if (number(schema.exclusiveMinimum) && candidate <= schema.exclusiveMinimum) return false;
+      if (number(schema.exclusiveMaximum) && candidate >= schema.exclusiveMaximum) return false;
+      if (number(schema.multipleOf) && !Number.isInteger(candidate / schema.multipleOf)) return false;
+    }
+    if (Array.isArray(candidate)) {
+      if (number(schema.minItems) && candidate.length < schema.minItems) return false;
+      if (number(schema.maxItems) && candidate.length > schema.maxItems) return false;
+      if (schema.uniqueItems === true && new Set(candidate.map(item => canonicalJson(item))).size !== candidate.length) return false;
+      if (schema.items && typeof schema.items === "object") return candidate.every(item => valid(schema.items as JsonSchema, item));
+    }
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      const properties = schema.properties && typeof schema.properties === "object" ? schema.properties as Record<string, JsonSchema> : {};
+      const additional = schema.additionalProperties && typeof schema.additionalProperties === "object" ? schema.additionalProperties as JsonSchema : null;
+      return Object.entries(candidate).every(([key, child]) => properties[key] ? valid(properties[key], child) : additional ? valid(additional, child) : true);
+    }
+    return true;
+  };
+  return valid(getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(version)).schema, value);
 }

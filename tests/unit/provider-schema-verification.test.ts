@@ -81,6 +81,19 @@ describe("schema verification file", () => {
     }) });
     expect(admission).toMatchObject({ basis: "model_verified", verification: { version: 2, schemaHash: story.schemaHash, operation: "story" } });
   });
+  it("loads a version 2 Anthropic record and admits its wire schema, and rejects a version 1 Anthropic record", () => {
+    const schema = getProviderOutputSchemaV2("choices", "choices-v2-anthropic-wire");
+    const record = { ...valid, version: 2, providerType: "anthropic", model: "claude-test-model", adapterProtocol: "text-schema-adapter-v2",
+      operation: "choices", schemaHash: schema.schemaHash, providerRoutingSlugs: [], nativeOpenTrackerObjects: false };
+    const registry = load(file([record]));
+    expect(registry.records).toEqual([record]);
+    const capabilities = createProviderResponseFormatCapabilities(registry);
+    const eligible = (schemaHash: string) => capabilities.eligibilityV2({ advertisement: null, providerType: "anthropic", endpointIdentity: digest,
+      model: "claude-test-model", routeConfigHash: "b".repeat(64), adapterProtocol: "text-schema-adapter-v2", operation: "choices", schemaHash, streaming: false, now });
+    expect(eligible(schema.schemaHash)).toMatchObject({ status: "verified", reason: "verified" });
+    expect(eligible(getProviderOutputSchemaV2("choices").schemaHash)).toMatchObject({ status: "unknown", reason: "missing_verification" });
+    expect(() => load(file([{ ...valid, providerType: "anthropic", providerRoutingSlugs: [] }]))).toThrow("TEXT_SCHEMA_VERIFICATION_FILE is invalid.");
+  });
   it("returns an empty immutable registry when no path is configured", () => expect(load(undefined)).toEqual({ records: [], digest: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }));
   it("loads expired records so the resolver can report expiry", () => expect(load(file([{ ...valid, expiresAt: "2026-09-18T11:59:59.999Z" }])).records[0]?.expiresAt).toBe("2026-09-18T11:59:59.999Z"));
   it("allows empty routing only for OpenAI-compatible records", () => expect(load(file([{ ...valid, providerType: "openai_compatible", providerRoutingSlugs: [] }])).records[0]?.providerRoutingSlugs).toEqual([]));

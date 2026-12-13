@@ -8,6 +8,7 @@ import type {
   WorldCoverRequest
 } from "@infinite-quest/contracts";
 import type { FrozenResponseContractsV2, TextExecutionPlan, TextExecutionRouteBasis } from "@infinite-quest/contracts";
+import type { ResponseContractProviderType } from "@infinite-quest/contracts";
 
 export type IllustrationOwnerScope = Readonly<{
   ownerUserId: string;
@@ -402,7 +403,7 @@ export type IllustrationPromptRefinementRequest = IllustrationSegmentExecutionSc
   textExecutionPlan?: TextExecutionPlan;
   /** Full private contract binding for new durable prompt jobs. */
   textExecutionContract?: Readonly<{
-    providerType: "openrouter" | "openai_compatible" | "lmstudio";
+    providerType: ResponseContractProviderType;
     requestConfiguration: Readonly<{ httpReferer?: string }>;
     routeBasis: TextExecutionRouteBasis;
     frozenResponseContracts: FrozenResponseContractsV2;

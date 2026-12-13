@@ -19,6 +19,7 @@ import {
   type ResponseContractOperationV2
 } from "./provider-output-schema.js";
 import { deriveTextExecutionPlan, readTextExecutionPlan, readTextExecutionRouteBasis, type TextExecutionPlan, type TextExecutionRouteBasis } from "./text-execution-plan.js";
+import { responseContractProviderTypeSchema } from "./text-response-format.js";
 export type { ResponseInvocationKey } from "./text-response-format.js";
 
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -171,7 +172,7 @@ const invocationKeysV2Schema = z.array(responseInvocationKeyV2Schema).min(1).max
   if (new Set(keys).size !== keys.length) context.addIssue({ code: "custom", message: "Invocation keys must be unique." });
 });
 const directResponseContractAuthorityV2Schema = z.object({
-  kind: z.literal("model_verified"), providerProfileId: z.uuid(), providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]), endpointIdentity: z.string().trim().min(1).max(512), model: z.string().trim().min(1).max(512),
+  kind: z.literal("model_verified"), providerProfileId: z.uuid(), providerType: responseContractProviderTypeSchema, endpointIdentity: z.string().trim().min(1).max(512), model: z.string().trim().min(1).max(512),
   providerConfigurationHash: hashSchema, routeConfigHash: hashSchema, verificationRegistryHash: hashSchema,
   authorityRevision: z.string().trim().min(1).max(500), routeBasisHash: hashSchema.optional()
 }).strict();
@@ -256,7 +257,7 @@ export function queuedResponsePolicyVersionedHash(value: QueuedResponsePolicyVer
 // endpoint fencing. Frozen contracts retain any route-basis replay binding;
 // invocation binding projects queue-only fields from the transport contract.
 const frozenDirectResponseContractAuthorityV2Schema = z.object({
-  kind: z.literal("model_verified"), providerProfileId: z.uuid(), providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]), endpointIdentity: z.string().trim().min(1).max(512), model: z.string().trim().min(1).max(512),
+  kind: z.literal("model_verified"), providerProfileId: z.uuid(), providerType: responseContractProviderTypeSchema, endpointIdentity: z.string().trim().min(1).max(512), model: z.string().trim().min(1).max(512),
   providerConfigurationHash: hashSchema, routeConfigHash: hashSchema, verificationRegistryHash: hashSchema, routeBasisHash: hashSchema.optional()
 }).strict();
 const frozenResponseContractAuthorityV2Schema = z.discriminatedUnion("kind", [

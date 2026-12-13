@@ -16,6 +16,7 @@ import {
   sourceFactReviewSchema,
   sourceFactSchema
 } from "./source-authoring.js";
+import { responseContractProviderTypeSchema } from "./text-response-format.js";
 
 export const authoringStageSchema = z.enum(["world", "character", "organizer", "source"]);
 export const authoringIssueSchema = z.object({
@@ -205,7 +206,7 @@ const authoringExecutionSnapshotV2LegacySchema = authoringExecutionSnapshotV1Sch
 
 const authoringExecutionSnapshotV3Schema = authoringExecutionSnapshotV1Schema.extend({
   version: z.literal(3),
-  providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]),
+  providerType: responseContractProviderTypeSchema,
   requestConfiguration: z.object({ httpReferer: z.string().trim().min(1).max(2_000).optional() }).strict(),
   routeBasis: textExecutionRouteBasisSchema,
   frozenResponseContracts: frozenResponseContractsV2Schema,

@@ -11,6 +11,7 @@ import { prepareAuthoringTextExecution, prepareTextResponseContractAdmission, ty
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import type { TextExecutionPlanDiscoveryPorts } from "./provider-preset-resolution.js";
+import type { ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 /** Closed, safe fields only: provider messages and response bodies can echo story text, so they are never logged. */
 function providerFailureLogFields(error: unknown) {
@@ -60,7 +61,7 @@ export async function prepareCastDiscoveryExecution(input: {
   // A strict admission has no key, so an older build can still read it.
   const identity = castDiscoveryFrozenIdentitySchema.parse({ identityPolicy, promptIdentifier, ...(factPolicy === "strict" ? {} : { factPolicy }) });
   return { providerProfileId: execution.id, plan, admission: {
-    routeBasis: prepared.routeBasis, frozenResponseContracts, providerType: execution.providerType as "openrouter" | "openai_compatible" | "lmstudio",
+    routeBasis: prepared.routeBasis, frozenResponseContracts, providerType: execution.providerType as ResponseContractProviderType,
     configuration: structuredClone(execution.configuration), ...identity, castPresetsEnabled: input.castPresetsEnabled === true } };
 }
 
