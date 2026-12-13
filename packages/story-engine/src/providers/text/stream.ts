@@ -1,5 +1,5 @@
 import type { classifyResponseFormatFailure } from "../../provider-response-format.js";
-import { responseStartTimes, transportFailure } from "../../provider-http.js";
+import { responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { observedProviderUsage, reportedProviderCost } from "../../provider-usage.js";
 import type { TextProviderProfile } from "../../providers.js";
 import { readSseFrames, type SseFrame } from "./sse-framer.js";
@@ -25,9 +25,11 @@ export async function readSseStream(
   let finalData: Record<string, any> = {};
   const allData: Record<string, any>[] = [];
   let terminalSignal = false;
+  // A streamed request is abandoned only when nothing arrives for the request timeout; each chunk restarts it.
+  const idle = responseIdleLimit(response);
 
   try {
-    for await (const frame of readSseFrames(response)) {
+    for await (const frame of readSseFrames(response, undefined, idle)) {
       for (const data of eventDocuments(frame)) {
         try {
           const event = interpret(data, { accumulated }, frame.event);
@@ -49,7 +51,8 @@ export async function readSseStream(
       }
     }
   } catch (error) {
-    const failure = transportFailure(profile, operation, url, error, responseStartTimes.get(response) ?? Date.now());
+    const failure = transportFailure(profile, operation, url, idle?.signal.aborted ? idle.signal.reason : error,
+      responseStartTimes.get(response) ?? Date.now());
     Object.assign(failure, {
       ...responseContractStreamEvidence(response, allData, finalData, accumulated),
       partialContent: accumulated,
@@ -57,6 +60,8 @@ export async function readSseStream(
       observedReportedCost: reportedProviderCost(allData.findLast((item) => item.usage)?.usage ?? finalData.usage)
     });
     throw failure;
+  } finally {
+    idle?.stop();
   }
   return { content: accumulated, finalData, allData, terminalSignal };
 }

@@ -7,7 +7,7 @@
 - Confirm the base URL is reachable from the application or worker container, not merely from the host browser.
 - Confirm the selected model is available at that endpoint.
 - Confirm the role-specific API key has not been revoked.
-- Review **Request timeout (minutes)** for slow local models.
+- Review **Request timeout (minutes)** for slow local models. For a streamed story request it limits how long nothing may arrive; for other requests it limits the whole request. See [Request timeout](text.md#request-timeout).
 
 For Sogni, the request timeout applies separately to workflow submission and polling calls, while the generation deadline bounds the complete asynchronous workflow. A successful inventory request, submission, or poll marks the profile healthy. Repeated failures move it through degraded to unavailable; that health summary does not replace the durable status and error recorded on each image job.
 

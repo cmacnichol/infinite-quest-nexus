@@ -274,7 +274,8 @@ function routeAbortError(signal: AbortSignal | undefined, attemptId: string | nu
     reason, reason === "deadline" ? "The prepared route deadline elapsed." : "The prepared route was cancelled.", attemptId, { cause: signal?.reason });
 }
 
-function routeAbortSignal(signal: AbortSignal | undefined, remainingMs: number): Readonly<{
+/** `remainingMs` null: no deadline is applied, and only the caller's signal aborts. */
+function routeAbortSignal(signal: AbortSignal | undefined, remainingMs: number | null): Readonly<{
   signal: AbortSignal;
   timedOut(): boolean;
   dispose(): void;
@@ -284,7 +285,7 @@ function routeAbortSignal(signal: AbortSignal | undefined, remainingMs: number):
   const cancel = () => controller.abort(routeAbortError(signal));
   if (signal?.aborted) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
-  const timer = setTimeout(() => {
+  const timer = remainingMs === null ? undefined : setTimeout(() => {
     timedOut = true;
     controller.abort(new PreparedRouteTerminalError(
       "prepared_route_deadline_exceeded", "deadline", "The prepared route deadline elapsed."
@@ -336,6 +337,11 @@ export async function executePresetRoutes<T extends Readonly<{
     onOutput(delta: string): Promise<void>;
   }>): Promise<T>;
   totalDeadlineMs: number;
+  /**
+   * The invocation is a streamed request, which ends itself when nothing arrives for its request timeout. The
+   * deadline then decides whether a candidate may still be dispatched, and no longer ends a response in flight.
+   */
+  streamed?: boolean;
   signal?: AbortSignal;
   now?: () => number;
   sleep?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
@@ -391,7 +397,7 @@ export async function executePresetRoutes<T extends Readonly<{
       providerResponseId: null, returnedModel: null, returnedProviderRoute: null
     };
     const wireRemaining = input.totalDeadlineMs - (now() - startedAt);
-    const routeAbort = routeAbortSignal(input.signal, wireRemaining);
+    const routeAbort = routeAbortSignal(input.signal, input.streamed ? null : wireRemaining);
     let receivedValue: T | null = null;
     let finalizationPhase: PhysicalAttemptFinalizationFailure["phase"] = "provider_returned_identity";
     try {

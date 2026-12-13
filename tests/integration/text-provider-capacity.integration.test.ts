@@ -71,4 +71,24 @@ describe("shared text provider capacity", () => {
     expect(await a.tryAcquire(1, 30000)).toBeNull();
     await b.release(replacement!);
   });
+  it("keeps a renewed lease past its first expiry, and reports a lease that is gone", async () => {
+    const a = createTextProviderCapacityRepository(first), b = createTextProviderCapacityRepository(second);
+    const held = (await a.tryAcquire(1, 30000))!;
+    // The lease is about to lapse; renewing it from another connection moves its expiry forward from now.
+    await first.query("UPDATE text_provider_capacity_leases SET expires_at=clock_timestamp()+interval '50 milliseconds' WHERE id=$1", [held]);
+    expect(await b.renew(held, 30000)).toBe(true);
+    const remaining = await first.query<{ ms: number }>(
+      "SELECT (extract(epoch FROM expires_at - clock_timestamp()) * 1000)::integer AS ms FROM text_provider_capacity_leases WHERE id=$1", [held]);
+    expect(remaining.rows[0]!.ms).toBeGreaterThan(25000);
+    expect(await b.tryAcquire(1, 30000)).toBeNull();
+    // A lease that lapsed and was replaced cannot be brought back, and does not disturb its replacement.
+    await first.query("UPDATE text_provider_capacity_leases SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [held]);
+    const replacement = (await b.tryAcquire(1, 30000))!;
+    expect(replacement).not.toBeNull();
+    expect(await a.renew(held, 30000)).toBe(false);
+    expect(await a.renew(randomUUID(), 30000)).toBe(false);
+    expect(await a.tryAcquire(1, 30000)).toBeNull();
+    await expect(a.renew(replacement, 0)).rejects.toThrow(RangeError);
+    await b.release(replacement);
+  });
 });

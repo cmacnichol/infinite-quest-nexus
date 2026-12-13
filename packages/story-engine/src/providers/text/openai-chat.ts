@@ -1,7 +1,7 @@
 import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
 import { originalProviderSchemaVersion, validLmStudioOutputStrings } from "../../../../contracts/src/provider-output-schema.js";
 import { captureOpenRouterErrorType, captureProviderFailure } from "../../provider-failure-diagnostics.js";
-import { checkedJson, providerHttpError, responseStartTimes, transportFailure } from "../../provider-http.js";
+import { checkedJson, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
 import { PreparedResponseContractError, classifyResponseFormatFailure } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, ProviderResponseTooLargeError, readBoundedResponseText } from "../../provider-response.js";
@@ -51,7 +51,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     isOpenRouter: new URL(url).hostname === "openrouter.ai"
   });
   const send = async (preparedRequest: PreparedProviderRequest) => {
-    const response = await sendPreparedProviderRequest(profile, preparedRequest, transport, request.abortSignal, request.sessionKey);
+    const response = await sendPreparedProviderRequest(profile, preparedRequest, transport, request.abortSignal, request.sessionKey, Boolean(request.onChunk));
     await reportResponseHeaders(request, response);
     evidence = responseContractEvidence(response);
     return response;
@@ -61,15 +61,19 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   if (!response.ok) {
     const clone = response.clone();
     const originalCancellation = response.body?.cancel();
+    // A streamed request refused with an error body: the body is read under the same idle limit, which then ends.
+    const idle = responseIdleLimit(response);
     let text = "";
     try {
       text = await readBoundedResponseText(clone, MAX_PROVIDER_JSON_RESPONSE_BYTES);
     } catch (error) {
       providerFailure = capture("http_error", null, error instanceof ProviderResponseTooLargeError ? "oversized" : "malformed");
-      const failure = transportFailure(profile, "story generation", url, error, responseStartTimes.get(response) ?? Date.now());
+      const failure = transportFailure(profile, "story generation", url, idle?.signal.aborted ? idle.signal.reason : error,
+        responseStartTimes.get(response) ?? Date.now());
       Object.assign(failure, { providerFailure, ...evidence });
       throw failure;
     } finally {
+      idle?.stop();
       await originalCancellation?.catch(() => undefined);
     }
     if (!request.responseContract && request.responseFormatFallback !== "forbid" && /response_format|json.?mode|structured.?output|grammar/i.test(text)) {

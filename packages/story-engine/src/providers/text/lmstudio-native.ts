@@ -16,7 +16,7 @@ export async function callLmStudio(profile: TextProviderProfile, request: Provid
   if (prepared.lmStudioChatCompletions) throw new Error("The prepared request does not select native LM Studio chat.");
   await ensureLmStudioModelLoaded(profile, "story generation model loading", transport);
   const url = lmStudioNativeWire.endpoint(profile);
-  const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal);
+  const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
   await reportResponseHeaders(request, response);
   if (response.ok && request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
     const { content, finalData, allData } = await readSseStream(response, request.onChunk, lmStudioNativeWire.interpretStream, profile, "story generation", url);

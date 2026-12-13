@@ -58,6 +58,57 @@ export class ProviderHttpError extends Error {
 export const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;
 export const responseStartTimes = new WeakMap<Response, number>();
 
+/** How a profile's request timeout is applied: to the whole request, or to the longest silence within it. */
+export type ProviderTimeoutMode = "total" | "idle";
+
+/** Raised when a streamed request received nothing for the length of the request timeout. */
+export class ProviderStreamIdleError extends Error {
+  readonly code = "STREAM_IDLE_TIMEOUT";
+
+  constructor() {
+    super("The provider stream went idle.");
+    this.name = "TimeoutError";
+  }
+}
+
+/**
+ * The idle limit of one streamed request. `touch` records that something arrived; `signal` aborts, with a
+ * `ProviderStreamIdleError`, once nothing has arrived for the limit; `stop` ends the watch.
+ */
+export type ProviderIdleLimit = Readonly<{ signal: AbortSignal; touch(): void; stop(): void }>;
+
+function startIdleLimit(timeoutMs: number): ProviderIdleLimit {
+  const controller = new AbortController();
+  let lastActivityAt = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const check = () => {
+    if (stopped) return;
+    const remainingMs = lastActivityAt + timeoutMs - Date.now();
+    if (remainingMs <= 0) {
+      stopped = true;
+      controller.abort(new ProviderStreamIdleError());
+      return;
+    }
+    timer = setTimeout(check, remainingMs);
+    // A request that was abandoned without being read must not hold the process open.
+    (timer as { unref?: () => void }).unref?.();
+  };
+  check();
+  return {
+    signal: controller.signal,
+    touch: () => { lastActivityAt = Date.now(); },
+    stop: () => { stopped = true; clearTimeout(timer); }
+  };
+}
+
+const responseIdleLimits = new WeakMap<Response, ProviderIdleLimit>();
+
+/** The idle limit a streamed request's response is read under, or undefined when its timeout is a total limit. */
+export function responseIdleLimit(response: Response): ProviderIdleLimit | undefined {
+  return responseIdleLimits.get(response);
+}
+
 export function retryAfterMilliseconds(value: string | null): number | null {
   if (!value) return null;
   const seconds = Number(value);
@@ -107,6 +158,7 @@ export const recognizedTransportCodes = new Set([
   "ENOTFOUND",
   "EPIPE",
   "ETIMEDOUT",
+  "STREAM_IDLE_TIMEOUT",
   "UND_ERR_ABORTED",
   "UND_ERR_BODY_TIMEOUT",
   "UND_ERR_CONNECT_TIMEOUT",
@@ -146,6 +198,7 @@ export function transportFailure(
   const timedOut = codes.some((code) => /TIMEOUT/i.test(code))
     || names.some((name) => /^(?:TimeoutError|AbortError)$/i.test(name))
     || messages.some((message) => /timed?\s*out|headers timeout|body timeout/i.test(message));
+  const idle = chain.some((item) => item instanceof ProviderStreamIdleError);
   const timeoutMs = requestTimeoutMs(profile);
   const providerName = profile.providerType === "lmstudio" ? "LM Studio"
     : profile.providerType === "openrouter" ? "OpenRouter"
@@ -155,7 +208,9 @@ export function transportFailure(
   const causeCategory = timedOut
     ? "timeout"
     : transportCode === "TRANSPORT_FAILURE" ? "transport" : "network";
-  const causeMessage = timedOut
+  const causeMessage = idle
+    ? "The provider stream went idle."
+    : timedOut
     ? "The provider request timed out."
     : causeCategory === "network"
       ? "The provider connection failed."
@@ -173,8 +228,11 @@ export function transportFailure(
     causeCategory,
     causeMessage
   };
-  const message = timedOut
-    ? `${providerName} ${operation} timed out after ${Math.round(timeoutMs / 60_000 * 10) / 10} minutes before a complete response was received. Nexus closed the provider request; increase Request timeout in the provider's Advanced settings or reduce the request workload.`
+  const minutes = Math.round(timeoutMs / 60_000 * 10) / 10;
+  const message = idle
+    ? `${providerName} ${operation} went idle: nothing arrived from the provider for ${minutes} minutes. Nexus closed the provider request; increase Request timeout in the provider's Advanced settings if the model needs longer between events.`
+    : timedOut
+    ? `${providerName} ${operation} timed out after ${minutes} minutes before a complete response was received. Nexus closed the provider request; increase Request timeout in the provider's Advanced settings or reduce the request workload.`
     : `${providerName} ${operation} could not complete because the provider connection failed (${transportCode}). Check the endpoint and Docker host logs for transport diagnostics.`;
   const error = new ProviderTransportError(message, details);
   logger.error({ event: "provider_transport_error", ...safeTransportDiagnostic(details) });
@@ -196,25 +254,38 @@ export function logProviderTransportError(error: unknown, context: Record<string
   });
 }
 
+/**
+ * Sends a provider request under the profile's request timeout. With the `total` mode the timeout bounds the whole
+ * request, body included. With the `idle` mode, used for streamed requests, it bounds only the time in which nothing
+ * arrives: the response headers and every chunk read from the body restart it.
+ */
 export async function providerFetch(
   profile: TextProviderProfile,
   operation: string,
   url: string,
   init: RequestInit,
   transport: ProviderTransport,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMode: ProviderTimeoutMode = "total"
 ): Promise<Response> {
   const timeoutMs = requestTimeoutMs(profile);
   const startedAt = Date.now();
+  const idle = timeoutMode === "idle" ? startIdleLimit(timeoutMs) : undefined;
+  const limit = idle?.signal ?? AbortSignal.timeout(timeoutMs);
   try {
     const response = await transport.fetch(profile, operation, url, {
       ...init,
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
+      signal: signal ? AbortSignal.any([signal, limit]) : limit
     });
     responseStartTimes.set(response, startedAt);
+    if (idle) {
+      idle.touch();
+      responseIdleLimits.set(response, idle);
+    }
     return response;
   } catch (error) {
-    throw transportFailure(profile, operation, url, error, startedAt);
+    idle?.stop();
+    throw transportFailure(profile, operation, url, idle?.signal.aborted ? idle.signal.reason : error, startedAt);
   }
 }
 
@@ -260,13 +331,17 @@ export async function checkedJson(
   requireJson = false
 ): Promise<Record<string, any>> {
   let text = "";
+  const idle = responseIdleLimits.get(response);
   try {
     text = await readBoundedResponseText(response, limitBytes);
   } catch (error) {
     if (!profile
       || error instanceof ProviderDestinationNotAllowedError
       || error instanceof ProviderResponseTooLargeError) throw error;
-    throw transportFailure(profile, operation, url, error, responseStartTimes.get(response) ?? Date.now());
+    throw transportFailure(profile, operation, url, idle?.signal.aborted ? idle.signal.reason : error,
+      responseStartTimes.get(response) ?? Date.now());
+  } finally {
+    idle?.stop();
   }
   let data: Record<string, any> = {};
   let malformed = false;

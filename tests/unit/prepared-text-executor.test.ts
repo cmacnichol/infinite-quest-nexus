@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { deriveTextExecutionPlan, textExecutionPlanHash, textExecutionRouteBasisHash, type TextExecutionPlan } from "../../packages/contracts/src/text-execution-plan.js";
 import { frozenResponseContractsV2SelectionHash } from "../../packages/contracts/src/generation-response-contract.js";
@@ -224,7 +224,7 @@ describe("prepared text executor stream durability", () => {
     const attempts = repository(vi.fn());
     const reserve = vi.spyOn(attempts, "reserve");
     let available = false;
-    const leases = { tryAcquire: vi.fn(async () => available ? "lease" : null), release: vi.fn(async () => {}) };
+    const leases = { tryAcquire: vi.fn(async () => available ? "lease" : null), renew: vi.fn(async () => true), release: vi.fn(async () => {}) };
     const capacity = createSharedTextProviderCapacity(leases, 1, 1);
     const dispatch = vi.fn(async () => result());
     const executor = createPreparedTextExecutor({ attempts, capacity,
@@ -238,8 +238,48 @@ describe("prepared text executor stream durability", () => {
     expect(reserve).toHaveBeenCalledTimes(1); expect(dispatch).toHaveBeenCalledTimes(1);
     expect(leases.release).toHaveBeenCalledTimes(1);
   });
+  describe("a request that runs longer than the request timeout", () => {
+    afterEach(() => { vi.useRealTimers(); });
+    /** A provider that answers after five seconds, under a plan whose request timeout is two, unless it is aborted. */
+    function slowProvider() {
+      const leases = { tryAcquire: vi.fn(async () => "lease"), renew: vi.fn(async () => true), release: vi.fn(async () => {}) };
+      const capacity = createSharedTextProviderCapacity(leases, 1, 1);
+      const dispatch = vi.fn((request: ProviderRequest) => new Promise<ProviderResult>((resolve, reject) => {
+        setTimeout(() => resolve(result()), 5_000);
+        request.abortSignal?.addEventListener("abort", () => reject(request.abortSignal!.reason), { once: true });
+      }));
+      const executor = createPreparedTextExecutor({ attempts: repository(vi.fn()), capacity,
+        loadAuthority: async () => authority((request) => capacity.execute({ timeoutMs: 2_000, streamed: Boolean(request.onChunk),
+          ...(request.abortSignal ? { signal: request.abortSignal } : {}) }, () => dispatch(request))) });
+      return { executor, leases, dispatch };
+    }
+
+    it("completes when it is streamed, holding its capacity lease throughout", async () => {
+      vi.useFakeTimers();
+      const { executor, leases, dispatch } = slowProvider();
+      const pending = executor.execute(executionInput(vi.fn())).then((value) => ({ value }), (error: unknown) => ({ error }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await pending).toMatchObject({ value: { content: result().content } });
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(leases.tryAcquire).toHaveBeenCalledExactlyOnceWith(1, 7_000, null);
+      expect(leases.renew.mock.calls.length).toBeGreaterThanOrEqual(4);
+      expect(leases.release).toHaveBeenCalledTimes(1);
+    });
+
+    it("is ended at the timeout when it is not streamed", async () => {
+      vi.useFakeTimers();
+      const { executor, leases } = slowProvider();
+      const { request, ...rest } = executionInput(vi.fn());
+      const pending = executor.execute({ ...rest, request: { systemPrompt: request.systemPrompt, input: request.input } })
+        .then((value) => ({ value }), (error: unknown) => ({ error }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await pending).toMatchObject({ error: { reason: "deadline" } });
+      expect(leases.renew).not.toHaveBeenCalled();
+      expect(leases.release).toHaveBeenCalledTimes(1);
+    });
+  });
   it("waits in the request's own pool and takes no shared capacity for its dispatch", async () => {
-    const leases = { tryAcquire: vi.fn(async () => "lease"), release: vi.fn(async () => {}) };
+    const leases = { tryAcquire: vi.fn(async () => "lease"), renew: vi.fn(async () => true), release: vi.fn(async () => {}) };
     const capacity = createSharedTextProviderCapacity(leases, 4, 1);
     const dispatch = vi.fn(async () => result());
     const executor = createPreparedTextExecutor({ attempts: repository(vi.fn()), capacity,
