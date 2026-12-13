@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSharedTextProviderCapacity } from "../../services/runtime/src/text-provider-capacity.js";
 
 function fixture() {
@@ -9,6 +9,7 @@ function fixture() {
       if (live.size >= limit) return null;
       const id = String(++sequence); live.add(id); return id;
     }),
+    renew: vi.fn(async (id: string) => live.has(id)),
     release: vi.fn(async (id: string) => { live.delete(id); })
   };
   return { live, repository, capacity: createSharedTextProviderCapacity(repository, 1, 1) };
@@ -84,5 +85,70 @@ describe("shared text provider capacity", () => {
       signal.throwIfAborted();
     })).rejects.toThrow();
     expect(live.size).toBe(0);
+  });
+
+  describe("streamed work", () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("is not aborted at the deadline, and keeps its lease renewed while it runs", async () => {
+      vi.useFakeTimers();
+      const { capacity, repository, live } = fixture();
+      let aborted = false;
+      const work = capacity.execute({ timeoutMs: 2_000, streamed: true }, (signal) => new Promise<string>((resolve) => {
+        signal.addEventListener("abort", () => { aborted = true; }, { once: true });
+        setTimeout(() => resolve("a long story"), 9_500);
+      }));
+      await vi.advanceTimersByTimeAsync(9_500);
+      expect(await work).toBe("a long story");
+      expect(aborted).toBe(false);
+      // The lease starts whole, with its grace period, and is renewed every half timeout to the same length.
+      expect(repository.tryAcquire).toHaveBeenCalledExactlyOnceWith(1, 7_000, null);
+      expect(repository.renew.mock.calls).toEqual(Array.from({ length: 9 }, () => ["1", 7_000]));
+      expect(live.size).toBe(0);
+      // Nothing renews a released lease.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(repository.renew).toHaveBeenCalledTimes(9);
+    });
+
+    it("still gives up waiting for a permit at the deadline", async () => {
+      const { capacity, live, repository } = fixture(); live.add("busy");
+      const work = vi.fn();
+      await expect(capacity.withPermit({ timeoutMs: 10, streamed: true }, work)).rejects.toMatchObject({ reason: "deadline" });
+      expect(work).not.toHaveBeenCalled();
+      expect(repository.renew).not.toHaveBeenCalled();
+    });
+
+    it("is still stopped by the caller", async () => {
+      const { capacity, live } = fixture();
+      const controller = new AbortController();
+      const work = capacity.execute({ timeoutMs: 1_000, streamed: true, signal: controller.signal }, (signal) =>
+        new Promise<never>((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }); }));
+      await vi.waitFor(() => expect(live.size).toBe(1));
+      controller.abort(new Error("stopped by the caller"));
+      await expect(work).rejects.toThrow("stopped by the caller");
+      expect(live.size).toBe(0);
+    });
+
+    it("keeps the work when its lease is lost or cannot be renewed, and stops renewing a lost lease", async () => {
+      vi.useFakeTimers();
+      const { capacity, repository } = fixture();
+      repository.renew.mockRejectedValueOnce(new Error("database unavailable")).mockResolvedValueOnce(false);
+      const work = capacity.execute({ timeoutMs: 2_000, streamed: true }, () => new Promise<string>((resolve) => {
+        setTimeout(() => resolve("paid output"), 6_500);
+      }));
+      await vi.advanceTimersByTimeAsync(6_500);
+      expect(await work).toBe("paid output");
+      // A failed renewal is tried again; a lease that no longer exists is not.
+      expect(repository.renew).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not renew the lease of work that is not streamed", async () => {
+      vi.useFakeTimers();
+      const { capacity, repository } = fixture();
+      const work = capacity.execute({ timeoutMs: 4_000 }, () => new Promise<string>((resolve) => { setTimeout(() => resolve("done"), 3_500); }));
+      await vi.advanceTimersByTimeAsync(3_500);
+      expect(await work).toBe("done");
+      expect(repository.renew).not.toHaveBeenCalled();
+    });
   });
 });

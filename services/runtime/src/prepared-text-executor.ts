@@ -93,6 +93,8 @@ export function createPreparedTextExecutor(input: Readonly<{
         ...(execution.observeResult ? { observeResult: execution.observeResult } : {}),
         ...(execution.observeFinalizationFailure ? { observeFinalizationFailure: execution.observeFinalizationFailure } : {}),
         totalDeadlineMs: requestTimeoutMs,
+        // A streamed request is ended by its own idle limit, not by the route deadline.
+        streamed: Boolean(execution.request.onChunk),
         ...(execution.request.abortSignal ? { signal: execution.request.abortSignal } : {}),
         prepareCandidate(candidate, candidateOrdinal) {
           if (plan.selection.kind === "model") {
@@ -203,6 +205,7 @@ export function createPreparedTextExecutor(input: Readonly<{
     ...executor,
     execute: (execution) => capacity.withPermit({
       timeoutMs: readTextExecutionPlan(execution.plan).requestTimeoutMs ?? 300_000,
+      streamed: Boolean(execution.request.onChunk),
       ...(execution.request.abortSignal ? { signal: execution.request.abortSignal } : {}),
       ...(execution.capacityPool ? { pool: execution.capacityPool } : {})
     }, (signal) => executor.execute({ ...execution, request: { ...execution.request, abortSignal: signal } }))

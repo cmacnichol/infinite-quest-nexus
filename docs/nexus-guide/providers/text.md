@@ -10,12 +10,23 @@
 8. Enable the profile and optionally make it the role default.
 9. Select **Save provider**.
 
+## Request timeout
+
+The **Request timeout** in the advanced settings limits how long Nexus waits on one request to the provider. How it is counted depends on whether the request is streamed.
+
+- **Streamed story requests.** The timeout is an idle limit. Nexus closes the request only when nothing arrives from the provider for that long. Each part of the response that arrives restarts the count, so a long story that keeps arriving is never cut off, however long it takes in total. With LM Studio, the model-load and prompt-processing progress that it reports before the story begins also counts, so a slow model load does not end the request while LM Studio is still reporting progress.
+- **All other requests.** The timeout is a total limit. Nexus closes the request when it has taken that long from start to finish, whether or not a response was arriving. This applies to story requests sent without streaming, character tracking, model discovery, embeddings and images.
+
+For a streamed request, the timeout also limits two waits before the response begins: the wait for a free request slot when the installation limits how many text requests run at once, and the time left to try another model after one has failed. Neither ends a response that is already arriving.
+
+When a streamed request is closed for silence, the error says the request went idle and gives the limit. When another request is closed, the error says it timed out. In both cases, raise the timeout if the model needs longer.
+
 ## Character tracking on its own provider
 
 A campaign can track characters with a different text profile than the one that writes its story. This lets a slower or cheaper model, such as one on your own computer, read the story for characters while the story provider keeps writing.
 
 1. Create a text profile of type **OpenAI-compatible** or **OpenRouter**. For a local server, enter its OpenAI-compatible **Base URL**, for example `http://localhost:1234/v1`, and choose the model. LM Studio native and Manifest profiles cannot track characters.
-2. In the advanced settings, set the **Request timeout** to the longest time one request may take. Tracking allows at least 5 minutes and at most 60.
+2. In the advanced settings, set the **Request timeout** to the longest time one request may take. Tracking requests are not streamed, so this is a limit on the whole request. Tracking allows at least 5 minutes and at most 60.
 3. Set **Character tracking requests at once** to the number of requests the server can run together. Use 1 for a local server that runs one request at a time. Leave it empty to use the installation's shared limit. The limit counts only character tracking on this profile; story requests are not counted and do not wait for it.
 4. Save and enable the profile.
 5. Open the campaign's settings, find **Character tracking and matching**, and choose the profile under **Tracking provider**. **Story provider** goes back to the provider that writes the story.

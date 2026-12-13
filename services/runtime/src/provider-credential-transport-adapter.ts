@@ -383,6 +383,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           const profile = { ...transportProfile(row, selectedModel), ...policy };
           return options.capacity ? options.capacity.execute({
             timeoutMs: profile.requestTimeoutMs ?? 300_000,
+            streamed: Boolean(request.onChunk),
             ...(request.abortSignal ? { signal: request.abortSignal } : {})
           }, (signal) => callTextProvider(profile, { ...request, abortSignal: signal }, options.transport))
             : callTextProvider(profile, request, options.transport);

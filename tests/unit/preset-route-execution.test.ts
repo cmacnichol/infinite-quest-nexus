@@ -214,7 +214,7 @@ describe("preset route execution", () => {
   });
 
   it.each([false, true])("preserves capacity deadline versus caller cancellation (cancel=%s)", async (cancel) => {
-    const capacity = createSharedTextProviderCapacity({ tryAcquire: async () => "lease", release: async () => {} }, 1);
+    const capacity = createSharedTextProviderCapacity({ tryAcquire: async () => "lease", renew: async () => true, release: async () => {} }, 1);
     const repository = attempts();
     const complete = vi.spyOn(repository, "complete");
     const controller = new AbortController();
@@ -399,6 +399,52 @@ describe("preset route execution", () => {
     }).catch((value: unknown) => value);
     expect(error).toBeInstanceOf(PreparedRouteTerminalError);
     expect(error).toMatchObject({ code: "prepared_route_deadline_exceeded", reason: "deadline", attemptId: "attempt-0" });
+  });
+
+  it("does not end a streamed invocation at the total deadline", async () => {
+    let aborted = false;
+    const repository = attempts();
+    const complete = vi.spyOn(repository, "complete");
+    const result = await executePresetRoutes({
+      candidates: candidates.slice(0, 1), planProvenance, logicalReservation: storyReservation, attempts: repository,
+      prepareCandidate: () => ({ body: "{}", payloadHash: "hash-0" }),
+      invoke: async ({ signal }) => {
+        signal.addEventListener("abort", () => { aborted = true; }, { once: true });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return { returnedModel: "model-a", returnedProviderRoute: "a" };
+      },
+      totalDeadlineMs: 5, streamed: true
+    });
+    expect(result).toMatchObject({ attemptId: "attempt-0", candidateOrdinal: 0 });
+    expect(aborted).toBe(false);
+    expect(complete.mock.calls[0]?.[2]).toMatchObject({ outcome: "succeeded" });
+  });
+
+  it("still stops a streamed invocation when the caller cancels", async () => {
+    const controller = new AbortController();
+    const pending = executePresetRoutes({
+      candidates: candidates.slice(0, 1), planProvenance, logicalReservation: storyReservation, attempts: attempts(),
+      prepareCandidate: () => ({ body: "{}", payloadHash: "hash-0" }),
+      invoke: async ({ signal }) => new Promise<never>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        setTimeout(() => controller.abort(), 20);
+      }),
+      totalDeadlineMs: 5, streamed: true, signal: controller.signal
+    });
+    await expect(pending).rejects.toMatchObject({ reason: "cancelled" });
+  });
+
+  it("does not dispatch a further streamed candidate once the deadline has passed", async () => {
+    const invoke = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      throw Object.assign(new Error("rate limited"), { providerFailure: rejectedEvidence, routeFailureReason: "rate_limit", retryAfterMs: 0 });
+    });
+    await expect(executePresetRoutes({
+      candidates, planProvenance, logicalReservation: storyReservation, attempts: attempts(),
+      prepareCandidate: (_candidate, ordinal) => ({ body: "{}", payloadHash: `hash-${ordinal}` }),
+      invoke, totalDeadlineMs: 5, streamed: true
+    })).rejects.toMatchObject({ code: "prepared_route_deadline_exceeded" });
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 
   it("normalizes cancellation during Retry-After as a terminal cancellation error", async () => {

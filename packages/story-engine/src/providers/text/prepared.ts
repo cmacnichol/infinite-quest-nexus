@@ -16,13 +16,17 @@ import { textWireForPrepared } from "./wires.js";
 
 /** Dispatch of an already prepared request, and the checks every dialect applies before sending. */
 
-/** Sends an already measured payload exactly as prepared, without rebuilding it. */
+/**
+ * Sends an already measured payload exactly as prepared, without rebuilding it. A request whose response is read as a
+ * stream states `streamed`, so the profile's request timeout limits its silence and not its length.
+ */
 export async function sendPreparedProviderRequest(
   profile: TextProviderProfile,
   prepared: PreparedProviderRequest,
   transport: ProviderTransport = defaultProviderTransport(),
   signal?: AbortSignal,
-  sessionKey?: string
+  sessionKey?: string,
+  streamed = false
 ): Promise<Response> {
   const wire = textWireForPrepared(profile.providerType, prepared);
   const url = wire.endpoint(profile);
@@ -32,7 +36,8 @@ export async function sendPreparedProviderRequest(
     url,
     { method: "POST", headers: wire.dispatchHeaders(profile, prepared, url, sessionKey), body: prepared.body },
     transport,
-    signal
+    signal,
+    streamed ? "idle" : "total"
   );
 }
 

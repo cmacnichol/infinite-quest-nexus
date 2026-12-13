@@ -39,7 +39,7 @@ Further rules:
 - Each adapter declares its capabilities: sampling, the token-limit field, structured-output modes, cache mode and how usage is counted.
 - Each job records one dialect revision beside its context layout. Any change to the bytes of a dialect is a new revision. A job keeps the revision it was prepared with. The name avoids "wire version", which `0050-lm-studio-structured-output.md` uses for schema registries.
 - Anthropic requests carry one cache breakpoint at the stable-prefix boundary, with a lifetime set on the profile and defaulting to one hour. OpenRouter requests carry a marker for models whose listing has a cache-write price. OpenAI requests carry a prompt cache key.
-- The request timeout is an idle limit for streamed requests and a total limit for the others.
+- The request timeout is an idle limit for streamed requests and a total limit for the others. For a streamed request, anything that arrives counts as activity, including keep-alive comments and LM Studio load progress. The route deadline and the capacity permit follow the same rule: for a streamed request they limit the wait before dispatch, not the response in flight, and the capacity lease is renewed while the response runs.
 - Anthropic and OpenAI profiles hold per-model prices, because neither model list returns them.
 - Anthropic and OpenAI profiles accept a custom base URL. Only the first-party hosts are tested.
 

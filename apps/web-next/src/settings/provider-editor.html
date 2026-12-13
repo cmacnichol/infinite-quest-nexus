@@ -184,10 +184,10 @@
             <p id="providerSogniRestNote" class="fieldset-note">This Creative Workflow provider does not support NSFW content or disabling Sogni’s content filtering.</p>
             <p id="providerSogniSdkNote" class="fieldset-note hidden">The SDK provider defaults content filtering to enabled. Disabling it maps explicitly to Sogni’s <code>disableNSFWFilter</code> project option.</p>
           </fieldset>
-          <label title="Maximum wall-clock time Nexus waits for one provider HTTP request, including response headers and body. Increase this for slower local generation.">
+          <label title="For a streamed story request, the longest Nexus waits with nothing arriving from the provider. For every other request, the longest the whole request may take, including response headers and body. Increase this for slower local generation.">
             Request timeout (minutes)
             <input id="providerRequestTimeoutMinutes" type="number" min="0.1" max="60" step="0.1" value="5" required>
-            <span class="field-note">Defaults to 5 minutes, or 30 seconds for a new Sogni profile. When reached, Nexus closes the request and records an explicit timeout diagnostic.</span>
+            <span class="field-note">Defaults to 5 minutes, or 30 seconds for a new Sogni profile. A streamed story request is closed only when nothing arrives for this long; other requests are closed when they take this long in total. Nexus then records an explicit timeout diagnostic.</span>
           </label>
           <label id="providerTrackingConcurrencyField" title="How many character tracking requests this profile runs at the same time.">
             Character tracking requests at once

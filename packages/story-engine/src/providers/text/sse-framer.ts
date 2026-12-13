@@ -21,20 +21,36 @@ function frameOf(block: string): SseFrame | null {
   return dataLines.length === 0 ? null : { event, data: dataLines.join("\n"), dataLines };
 }
 
+/** What the framer reports to, and is stopped by, while it reads: the idle limit of a streamed request. */
+export type SseReadWatch = Readonly<{ signal: AbortSignal; touch(): void }>;
+
 /**
  * Frames a server-sent event response. It knows nothing about any wire dialect: it yields each event that has data,
  * including one the server left unterminated when it closed the stream.
+ *
+ * With a watch, every chunk read counts as activity, whatever it holds: an event, part of one, or a keep-alive
+ * comment. When the watch's signal aborts, the read ends and the signal's reason is thrown.
  */
-export async function* readSseFrames(response: Response, maxBytes = MAX_PROVIDER_SSE_RESPONSE_BYTES): AsyncGenerator<SseFrame> {
+export async function* readSseFrames(
+  response: Response,
+  maxBytes = MAX_PROVIDER_SSE_RESPONSE_BYTES,
+  watch?: SseReadWatch
+): AsyncGenerator<SseFrame> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Response body stream is not readable.");
   const decoder = new TextDecoder();
   let buffer = "";
   let receivedBytes = 0;
+  // A body that does not follow the request's abort signal is cancelled here, so a silent stream always ends.
+  const stop = () => { void reader.cancel().catch(() => undefined); };
+  watch?.signal.addEventListener("abort", stop, { once: true });
   try {
     while (true) {
+      if (watch?.signal.aborted) throw watch.signal.reason;
       const { done, value } = await reader.read();
+      if (watch?.signal.aborted) throw watch.signal.reason;
       if (done) break;
+      watch?.touch();
       receivedBytes += value.byteLength;
       if (receivedBytes > maxBytes) {
         await reader.cancel();
@@ -51,6 +67,7 @@ export async function* readSseFrames(response: Response, maxBytes = MAX_PROVIDER
     const last = frameOf(buffer + decoder.decode());
     if (last) yield last;
   } finally {
+    watch?.signal.removeEventListener("abort", stop);
     reader.releaseLock();
   }
 }

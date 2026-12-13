@@ -142,7 +142,7 @@ describe("provider application composition capability cache transactions", () =>
   });
 
   it("allows image and embedding execution while text capacity is exhausted", async () => {
-    const leases = { tryAcquire: vi.fn(async () => null), release: vi.fn(async () => {}) };
+    const leases = { tryAcquire: vi.fn(async () => null), renew: vi.fn(async () => true), release: vi.fn(async () => {}) };
     const capacity = createSharedTextProviderCapacity(leases, 1);
     const fetch = vi.fn(async (_profile: unknown, operation: string) => new Response(JSON.stringify({ data:
       operation === "embedding generation" ? [{ index: 0, embedding: [0.1, 0.2] }] : [{ b64_json: "aW1hZ2U=" }]

@@ -25,6 +25,20 @@ export function createTextProviderCapacityRepository(pool: DatabasePool) {
         return id;
       });
     },
+    /**
+     * Extends a held lease from now, for work that runs longer than the lease it began with. Resolves false when
+     * the lease is gone: it expired and another acquisition removed it.
+     */
+    async renew(id: string, leaseMs: number): Promise<boolean> {
+      if (!Number.isSafeInteger(leaseMs) || leaseMs < 1 || leaseMs > 86_400_000) {
+        throw new RangeError("Invalid text provider lease duration");
+      }
+      const renewed = await pool.query(
+        "UPDATE text_provider_capacity_leases SET expires_at = clock_timestamp() + $2 * interval '1 millisecond' WHERE id = $1",
+        [id, leaseMs]
+      );
+      return renewed.rowCount === 1;
+    },
     async release(id: string): Promise<void> {
       await pool.query("DELETE FROM text_provider_capacity_leases WHERE id = $1", [id]);
     }
