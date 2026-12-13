@@ -1,6 +1,7 @@
 import type {
   ModelParameterAdvertisement,
   ResponseContractAdmission,
+  ResponseContractProviderType,
   ResponseFormatEligibility,
   ResponseFormatEligibilityV2,
   ResponseSchemaOperation,
@@ -10,10 +11,24 @@ import type {
   TextModelSelection,
   TextResponseFormatPolicy
 } from "@infinite-quest/contracts";
+import { textProviderCapabilities } from "@infinite-quest/contracts";
+
+/**
+ * What a model's advertised parameters rule out before any verification record is consulted. The provider type's
+ * capability declaration says whether a model list is the evidence and which parameters a model must advertise.
+ */
+function advertisementBlocks(providerType: ResponseContractProviderType, advertisement: ModelParameterAdvertisement | null):
+  { status: "unknown"; reason: "missing_metadata"; verification: null } | { status: "unsupported"; reason: "not_advertised"; verification: null } | null {
+  const contracts = textProviderCapabilities(providerType)?.responseContracts;
+  if (!contracts) return { status: "unsupported", reason: "not_advertised", verification: null };
+  const advertised = advertisement?.supportedParameters;
+  if (!advertised) return contracts.modelEvidence === "advertised_parameters" ? { status: "unknown", reason: "missing_metadata", verification: null } : null;
+  return contracts.requiredAdvertisedParameters.every((parameter) => advertised.includes(parameter)) ? null : { status: "unsupported", reason: "not_advertised", verification: null };
+}
 
 export type ResponseFormatSelection = "legacy" | "json_object" | "json_schema" | "unavailable";
 export type ResponseFormatEligibilityInput = Readonly<{
-  advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible" | "lmstudio";
+  advertisement: ModelParameterAdvertisement | null; providerType: ResponseContractProviderType;
   endpointIdentity: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v1";
   operation: ResponseSchemaOperation; schemaHash: string; streaming: boolean; now: string; verifications: readonly SchemaVerification[];
   nativeOpenTrackerObjects?: boolean;
@@ -21,9 +36,8 @@ export type ResponseFormatEligibilityInput = Readonly<{
 
 export function resolveResponseFormatEligibility(input: ResponseFormatEligibilityInput): ResponseFormatEligibility {
   if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
-  if (input.providerType !== "lmstudio" && !input.advertisement?.supportedParameters) return { status: "unknown", reason: "missing_metadata", verification: null };
-  if (input.advertisement?.supportedParameters && !input.advertisement.supportedParameters.includes("response_format")) return { status: "unsupported", reason: "not_advertised", verification: null };
-  if (input.providerType === "openrouter" && !input.advertisement?.supportedParameters?.includes("structured_outputs")) return { status: "unsupported", reason: "not_advertised", verification: null };
+  const blocked = advertisementBlocks(input.providerType, input.advertisement);
+  if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verification.providerType === input.providerType
     && verification.endpointIdentity === input.endpointIdentity && verification.model === input.model
@@ -57,7 +71,7 @@ export function presetResponseAdmission(selection: TextModelSelection): Response
 }
 
 export type ResponseFormatEligibilityV2Input = Readonly<{
-  advertisement: ModelParameterAdvertisement | null; providerType: "openrouter" | "openai_compatible" | "lmstudio";
+  advertisement: ModelParameterAdvertisement | null; providerType: ResponseContractProviderType;
   endpointIdentity: string; model: string; routeConfigHash: string; adapterProtocol: "text-schema-adapter-v2";
   operation: ResponseSchemaOperationV2; schemaHash: string; streaming: boolean; now: string; verifications: readonly SchemaVerificationV2[];
   nativeOpenTrackerObjects?: boolean;
@@ -66,9 +80,8 @@ export type ResponseFormatEligibilityV2Input = Readonly<{
 /** Same exact tuple gate as v1, widened only through an explicit v2 record. */
 export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibilityV2Input): ResponseFormatEligibilityV2 {
   if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
-  if (input.providerType !== "lmstudio" && !input.advertisement?.supportedParameters) return { status: "unknown", reason: "missing_metadata", verification: null };
-  if (input.advertisement?.supportedParameters && !input.advertisement.supportedParameters.includes("response_format")) return { status: "unsupported", reason: "not_advertised", verification: null };
-  if (input.providerType === "openrouter" && !input.advertisement?.supportedParameters?.includes("structured_outputs")) return { status: "unsupported", reason: "not_advertised", verification: null };
+  const blocked = advertisementBlocks(input.providerType, input.advertisement);
+  if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verification.providerType === input.providerType
     && verification.endpointIdentity === input.endpointIdentity && verification.model === input.model

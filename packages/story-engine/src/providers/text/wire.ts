@@ -1,4 +1,5 @@
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../../../contracts/src/text-response-format.js";
+import type { TextWireDialect } from "../../../../contracts/src/text-provider-capabilities.js";
 import type { TextRouteCandidate } from "../../../../contracts/src/text-execution-plan.js";
 import type { LegacyProviderRequestProfile, PreparedProviderRequest } from "../../provider-request.js";
 import type { ProviderRequest, TextProviderProfile } from "../../providers.js";
@@ -10,7 +11,7 @@ import type { ProviderRequest, TextProviderProfile } from "../../providers.js";
  * A validated draft is bound to the hash of the request body that produced it. A change to the bytes a dialect
  * writes therefore needs a marker frozen on the job, as `contextLayout` has.
  */
-export type TextWireDialect = "openai_chat" | "lmstudio_native";
+export type { TextWireDialect } from "../../../../contracts/src/text-provider-capabilities.js";
 
 /** Everything a dialect may write into a canonical request body. The serializer resolves it; the dialect only lays it out. */
 export type TextWirePayloadInput = Readonly<{
