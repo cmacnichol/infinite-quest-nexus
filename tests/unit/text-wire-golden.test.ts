@@ -6,11 +6,16 @@ import {
   type TextProviderProfile
 } from "../../packages/story-engine/src/providers.js";
 import {
+  serializeBoundFrozenPresetProviderRequest,
   serializeLegacyProviderRequest,
   serializeProviderRequest,
+  type PreparedProviderRequest,
   type ProviderRequestSerializationOptions
 } from "../../packages/story-engine/src/provider-request.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
+import { queuedResponsePolicyV2Schema } from "../../packages/contracts/src/generation-response-contract.js";
+import { STORY_PRESET_ROUTE_PROTOCOL_V2, deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
+import { resolveGenerationResponseContractsV2 } from "../../services/runtime/src/generation-response-contract.js";
 
 /**
  * Pins the exact request bytes, endpoint and headers of every text wire dialect.
@@ -96,17 +101,22 @@ function capturingTransport(seen: Array<{ url: string; headers: unknown; body: u
 
 async function record(providerType: (typeof PROVIDER_TYPES)[number], variant: Variant, legacy: boolean) {
   const target = profile(providerType);
+  const request = { ...base, ...variant.request(providerType) };
+  return dispatched(target, () => legacy
+    ? serializeLegacyProviderRequest(target, request as ProviderRequest, variant.options)
+    : serializeProviderRequest(target, request as never, variant.options));
+}
+
+async function dispatched(target: TextProviderProfile, serialize: () => PreparedProviderRequest) {
   try {
-    const request = { ...base, ...variant.request(providerType) };
-    const prepared = legacy
-      ? serializeLegacyProviderRequest(target, request as ProviderRequest, variant.options)
-      : serializeProviderRequest(target, request as never, variant.options);
+    const prepared = serialize();
     const seen: Array<{ url: string; headers: unknown; body: unknown }> = [];
     await sendPreparedProviderRequest(target, prepared, capturingTransport(seen), undefined, "campaign-session");
     return {
       body: prepared.body,
       payloadHash: prepared.payloadHash,
       lmStudioChatCompletions: prepared.lmStudioChatCompletions ?? false,
+      ...(prepared.responseCache === undefined ? {} : { responseCache: prepared.responseCache }),
       url: seen[0]?.url,
       headers: seen[0]?.headers,
       sentPreparedBody: seen[0]?.body === prepared.body
@@ -116,7 +126,47 @@ async function record(providerType: (typeof PROVIDER_TYPES)[number], variant: Va
   }
 }
 
+const hashA = "a".repeat(64);
+
+/** A frozen OpenRouter preset route: remote `@preset/` routing, or one named model with a provider policy. */
+function boundPreset(remote: boolean, streaming: boolean) {
+  const modelId = remote ? "@preset/golden-writer" : "vendor/model-b";
+  const invocationKey = streaming ? "story:stream" : "story:nonstream";
+  const routeBasisDraft = {
+    version: 2 as const, selection: { kind: "openrouter_preset" as const, slug: "golden-writer" },
+    preset: { slug: "golden-writer", versionId: "golden-v1", configHash: hashA },
+    candidates: [{ modelId, providerPolicy: { only: ["provider/region"], require_parameters: true }, contextWindowTokens: 48_000, maxOutputTokens: 2_048 }],
+    presetSystemPrompt: "", parameters: { temperature: 0.11 }, endpointReference: "golden-endpoint",
+    credentialReference: "golden-credential", profileRevision: "golden-profile", authorityRevision: "golden-authority",
+    requestTimeoutMs: 30_000, protocolVersion: STORY_PRESET_ROUTE_PROTOCOL_V2
+  };
+  const routeBasis = { ...routeBasisDraft, routeBasisHash: textExecutionRouteBasisHash({ ...routeBasisDraft, routeBasisHash: hashA }) };
+  const queuedPolicy = queuedResponsePolicyV2Schema.parse({
+    version: 2, policy: "required", providerProfileId: "10000000-0000-4000-8000-000000000012",
+    admission: { mode: "json_schema", basis: "preset_trusted" },
+    authority: { kind: "preset_trusted", routeBasisHash: routeBasis.routeBasisHash, selection: routeBasis.selection,
+      endpointReference: routeBasis.endpointReference, credentialReference: routeBasis.credentialReference,
+      authorityRevision: routeBasis.authorityRevision, profileRevision: routeBasis.profileRevision },
+    operationClosureVersion: 2, invocationKeys: [invocationKey]
+  });
+  const frozen = resolveGenerationResponseContractsV2({ queuedPolicy, routeProtocolVersion: STORY_PRESET_ROUTE_PROTOCOL_V2, capabilityEvidenceHash: "b".repeat(64) });
+  const trustedOperationPrompt = "Golden frozen writer instructions.";
+  const plan = deriveTextExecutionPlan(routeBasis, trustedOperationPrompt);
+  const target = { ...profile("openrouter"), model: modelId };
+  return dispatched(target, () => serializeBoundFrozenPresetProviderRequest(target, {
+    systemPrompt: plan.prompt, input: base.input, ...(streaming ? { onChunk } : {})
+  }, { frozen, routeBasis, plan, invocationKey, operation: "story_generation", trustedOperationPrompt }));
+}
+
 describe("text wire golden requests", () => {
+  for (const remote of [true, false]) {
+    for (const streaming of [false, true]) {
+      it(`bound preset openrouter: ${remote ? "remote preset" : "named model"}${streaming ? " streaming" : ""}`, async () => {
+        expect(await boundPreset(remote, streaming)).toMatchSnapshot();
+      });
+    }
+  }
+
   for (const providerType of PROVIDER_TYPES) {
     for (const variant of CANONICAL_VARIANTS) {
       it(`canonical ${providerType}: ${variant.name}`, async () => {

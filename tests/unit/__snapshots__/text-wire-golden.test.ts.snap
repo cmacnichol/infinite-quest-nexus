@@ -1,5 +1,73 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`text wire golden requests > bound preset openrouter: named model 1`] = `
+{
+  "body": "{"model":"vendor/model-b","messages":[{"role":"system","content":"Golden frozen writer instructions."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.11,"max_tokens":2048,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_paragraphs_v3","strict":true,"schema":{"type":"object","properties":{"narration_paragraphs":{"type":"array","minItems":1,"maxItems":400,"items":{"type":"string","minLength":1,"maxLength":20000}},"choices":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"custom_action_suggestion":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"scratchpad":{"type":"string","maxLength":100000},"tracker_updates":{"type":"array","maxItems":200,"items":{"type":"object","additionalProperties":true}},"image_prompt":{"type":"string","maxLength":20000},"continuity_summary":{"type":"string","maxLength":20000},"canonical_facts":{"type":"array","maxItems":100,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"superseded_facts":{"type":"array","maxItems":0,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"canonical_fact_updates":{"type":"array","maxItems":100,"items":{"type":"object","properties":{"content":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"supersedes_fact_ids":{"type":"array","maxItems":100,"items":{"type":"string","minLength":36,"maxLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"}}},"required":["content","supersedes_fact_ids"],"additionalProperties":false}},"open_threads":{"type":"array","maxItems":500,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}}},"required":["narration_paragraphs","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"additionalProperties":false}}},"provider":{"only":["provider/region"],"require_parameters":true}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "8b3fad887723408da16901c4d40ab884c82e86dcdec7c8c233014bb27bf6d0bf",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > bound preset openrouter: named model streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-b","messages":[{"role":"system","content":"Golden frozen writer instructions."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.11,"max_tokens":2048,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_paragraphs_v3","strict":true,"schema":{"type":"object","properties":{"narration_paragraphs":{"type":"array","minItems":1,"maxItems":400,"items":{"type":"string","minLength":1,"maxLength":20000}},"choices":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"custom_action_suggestion":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"scratchpad":{"type":"string","maxLength":100000},"tracker_updates":{"type":"array","maxItems":200,"items":{"type":"object","additionalProperties":true}},"image_prompt":{"type":"string","maxLength":20000},"continuity_summary":{"type":"string","maxLength":20000},"canonical_facts":{"type":"array","maxItems":100,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"superseded_facts":{"type":"array","maxItems":0,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"canonical_fact_updates":{"type":"array","maxItems":100,"items":{"type":"object","properties":{"content":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"supersedes_fact_ids":{"type":"array","maxItems":100,"items":{"type":"string","minLength":36,"maxLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"}}},"required":["content","supersedes_fact_ids"],"additionalProperties":false}},"open_threads":{"type":"array","maxItems":500,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}}},"required":["narration_paragraphs","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"additionalProperties":false}}},"provider":{"only":["provider/region"],"require_parameters":true},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "83721af62ee22d4370f5ae0805dd4c28dab5343b289d82736bac6d8938631a21",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > bound preset openrouter: remote preset 1`] = `
+{
+  "body": "{"model":"@preset/golden-writer","messages":[{"role":"system","content":"Golden frozen writer instructions."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.11,"max_tokens":2048,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_paragraphs_v3","strict":true,"schema":{"type":"object","properties":{"narration_paragraphs":{"type":"array","minItems":1,"maxItems":400,"items":{"type":"string","minLength":1,"maxLength":20000}},"choices":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"custom_action_suggestion":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"scratchpad":{"type":"string","maxLength":100000},"tracker_updates":{"type":"array","maxItems":200,"items":{"type":"object","additionalProperties":true}},"image_prompt":{"type":"string","maxLength":20000},"continuity_summary":{"type":"string","maxLength":20000},"canonical_facts":{"type":"array","maxItems":100,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"superseded_facts":{"type":"array","maxItems":0,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"canonical_fact_updates":{"type":"array","maxItems":100,"items":{"type":"object","properties":{"content":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"supersedes_fact_ids":{"type":"array","maxItems":100,"items":{"type":"string","minLength":36,"maxLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"}}},"required":["content","supersedes_fact_ids"],"additionalProperties":false}},"open_threads":{"type":"array","maxItems":500,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}}},"required":["narration_paragraphs","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"additionalProperties":false}}}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "a0dacd49659d567ef17509ab47af62ff86fae3a9e5be6b624fd0aecc76753be3",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > bound preset openrouter: remote preset streaming 1`] = `
+{
+  "body": "{"model":"@preset/golden-writer","messages":[{"role":"system","content":"Golden frozen writer instructions."},{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"temperature":0.11,"max_tokens":2048,"response_format":{"type":"json_schema","json_schema":{"name":"infinite_quest_story_paragraphs_v3","strict":true,"schema":{"type":"object","properties":{"narration_paragraphs":{"type":"array","minItems":1,"maxItems":400,"items":{"type":"string","minLength":1,"maxLength":20000}},"choices":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"custom_action_suggestion":{"type":"string","minLength":1,"maxLength":2000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"scratchpad":{"type":"string","maxLength":100000},"tracker_updates":{"type":"array","maxItems":200,"items":{"type":"object","additionalProperties":true}},"image_prompt":{"type":"string","maxLength":20000},"continuity_summary":{"type":"string","maxLength":20000},"canonical_facts":{"type":"array","maxItems":100,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"superseded_facts":{"type":"array","maxItems":0,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}},"canonical_fact_updates":{"type":"array","maxItems":100,"items":{"type":"object","properties":{"content":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"},"supersedes_fact_ids":{"type":"array","maxItems":100,"items":{"type":"string","minLength":36,"maxLength":36,"pattern":"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"}}},"required":["content","supersedes_fact_ids"],"additionalProperties":false}},"open_threads":{"type":"array","maxItems":500,"items":{"type":"string","minLength":1,"maxLength":4000,"pattern":"^\\\\S(?:[\\\\s\\\\S]*\\\\S)?$"}}},"required":["narration_paragraphs","choices","custom_action_suggestion","scratchpad","tracker_updates","image_prompt","continuity_summary","canonical_facts","superseded_facts","canonical_fact_updates","open_threads"],"additionalProperties":false}}},"stream":true,"stream_options":{"include_usage":true}}",
+  "headers": {
+    "HTTP-Referer": "https://github.com/cmacnichol/infinite-quest-nexus",
+    "X-Title": "Infinite Quest Nexus",
+    "authorization": "Bearer test-key",
+    "content-type": "application/json",
+    "x-session-id": "campaign-session",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "0bef1cc6ae301c9e716e9bf20ad7f4c2e87382cb69505cf11656c9f873be3024",
+  "sentPreparedBody": true,
+  "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
 exports[`text wire golden requests > canonical lmstudio: json_object contract 1`] = `
 {
   "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":false,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",

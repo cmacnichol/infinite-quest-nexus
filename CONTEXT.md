@@ -186,3 +186,13 @@ _Avoid_: Move, command
 **Story Direction**:
 A turn input describing what should happen in the story, without game resolution. The only input in Storyteller mode.
 _Avoid_: Scene mode, Storyteller (reserved for the Play Mode)
+
+## Providers
+
+**Provider type**:
+The kind of model service a provider profile connects to, chosen when the profile is created. It decides which settings the profile offers and which Wire dialects its requests use.
+_Avoid_: Adapter, backend, vendor
+
+**Wire dialect**:
+The published API standard a request to a provider is written in, such as Chat Completions, Responses, Messages, or LM Studio native. One Provider type may use more than one.
+_Avoid_: Protocol, format, API style
