@@ -6,7 +6,7 @@ import { limitReason } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { lmStudioNativeWire } from "./lmstudio-native-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
-import { readSseStream, safeObservedIdentity } from "./stream.js";
+import { incompleteStreamError, isStreamFailure, readSseStream, safeObservedIdentity, streamFailureError } from "./stream.js";
 
 /** LM Studio's native chat API (`/api/v1/chat`). */
 
@@ -19,7 +19,12 @@ export async function callLmStudio(profile: TextProviderProfile, request: Provid
   const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
   await reportResponseHeaders(request, response);
   if (response.ok && request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
-    const { content, finalData, allData } = await readSseStream(response, request.onChunk, lmStudioNativeWire.interpretStream, profile, "story generation", url);
+    const { content, finalData, allData, terminalSignal } = await readSseStream(response, request.onChunk, lmStudioNativeWire.interpretStream, profile, "story generation", url);
+    // LM Studio reports a failure after the response began as an `error` event, and closes every stream with `chat.end`.
+    const streamFailure = allData.find(isStreamFailure);
+    if (streamFailure || !terminalSignal) {
+      throw Object.assign(streamFailure ? streamFailureError(streamFailure) : incompleteStreamError(), { partialContent: content });
+    }
     const stats = allData.findLast((item) => item.stats)?.stats || finalData.stats || {};
     const outputTokens = Number(stats.total_output_tokens || 0);
     const finishValues = [

@@ -11,7 +11,9 @@ import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../..
 import { openAiChatWire } from "./openai-chat-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
 import {
-  isStructuredSseError,
+  incompleteStreamError,
+  isStreamFailure,
+  streamFailureError,
   readSseStream,
   responseContractEvidence,
   responseContractStreamEvidence,
@@ -112,13 +114,16 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const { content, finalData, allData } = streamed;
     evidence = responseContractStreamEvidence(response, allData, finalData, content);
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
-    const sseError = request.responseContract ? allData.find(isStructuredSseError) : null;
+    // A response can fail after it began: the error arrives inside the stream, under HTTP 200.
+    const sseError = allData.find(isStreamFailure);
     if (sseError) {
       providerFailure = capture("sse_error", sseError, "parsed");
-      const error = new Error("Provider returned an SSE error event for the prepared response contract.");
+      const error = request.responseContract
+        ? new Error("Provider returned an SSE error event for the prepared response contract.")
+        : streamFailureError(sseError);
       Object.assign(error, {
         ...evidence, providerFailure,
-        responseFormatDiagnosticCode: classifyResponseFormatFailure(200, sseError),
+        ...(request.responseContract ? { responseFormatDiagnosticCode: classifyResponseFormatFailure(200, sseError) } : {}),
         observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage)
       });
       throw error;
@@ -129,8 +134,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
         observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
       throw error;
     }
-    if (request.responseContract && !streamed.terminalSignal) {
-      const error = new Error("Provider stream ended before the prepared response contract completed.");
+    if (!streamed.terminalSignal) {
+      const error = request.responseContract
+        ? new Error("Provider stream ended before the prepared response contract completed.")
+        : incompleteStreamError();
       Object.assign(error, { ...evidence, observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
       throw error;
     }

@@ -1,5 +1,5 @@
 import type { classifyResponseFormatFailure } from "../../provider-response-format.js";
-import { responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
+import { ProviderHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { observedProviderUsage, reportedProviderCost } from "../../provider-usage.js";
 import type { TextProviderProfile } from "../../providers.js";
 import { readSseFrames, type SseFrame } from "./sse-framer.js";
@@ -139,4 +139,34 @@ export function responseRefusal(data: Record<string, any> | undefined, allData: 
 
 export function isStructuredSseError(item: Record<string, any>): boolean {
   return item?.type === "error" || (item?.error != null && typeof item.error === "object");
+}
+
+/**
+ * Whether a recorded stream event reports that the response failed after it began: an error object, a named error
+ * event, or a choice finished with the reason "error".
+ */
+export function isStreamFailure(item: Record<string, any>): boolean {
+  return isStructuredSseError(item)
+    || (Array.isArray(item?.choices) && item.choices.some((choice: any) => choice?.finish_reason === "error"));
+}
+
+/**
+ * The failure a stream reported in an event, with the provider's message and code. Its status is the provider's
+ * code when that is an HTTP error status, so a rate limit or an outage inside a stream is handled as one sent
+ * before it; otherwise it is 502.
+ */
+export function streamFailureError(item: Record<string, any>): ProviderHttpError {
+  const source = item?.error && typeof item.error === "object" ? item.error : {};
+  const text = typeof source.message === "string" && source.message.trim() ? source.message.trim()
+    : typeof item?.error === "string" && item.error.trim() ? item.error.trim() : "The provider reported an error.";
+  const code = typeof source.code === "string" || typeof source.code === "number" ? String(source.code).trim()
+    : typeof source.type === "string" ? source.type.trim() : "";
+  const status = Number(source.code);
+  return new ProviderHttpError(Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502, null,
+    `Provider stream failed: ${text.slice(0, 2000)}${code ? ` (${code.slice(0, 100)})` : ""}`);
+}
+
+/** The failure of a stream that closed without its dialect's terminal signal. */
+export function incompleteStreamError(): ProviderHttpError {
+  return new ProviderHttpError(502, null, "Provider stream ended before the response completed.");
 }
