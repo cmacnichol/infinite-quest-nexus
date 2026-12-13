@@ -28,6 +28,8 @@ function canonicalRequest(request: ProviderRequest): CanonicalProviderRequest {
     systemPrompt: request.systemPrompt,
     input: request.input,
     ...(request.budgetOutput ? { budgetOutput: request.budgetOutput } : {}),
+    // The body is checked against the caller's, which was written in the revision frozen on its job.
+    ...(request.dialectRevision === undefined ? {} : { dialectRevision: request.dialectRevision }),
     ...(request.recoveryInput ? { recoveryInput: request.recoveryInput } : {}),
     ...(completeRejectedDraft ? { completeRejectedDraft } : {}),
     ...(request.onChunk ? { onChunk: request.onChunk } : {})

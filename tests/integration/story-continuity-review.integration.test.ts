@@ -2288,7 +2288,8 @@ integration("durable continuity review", () => {
       orchestrationPrivate: { primaryReservation: { requestBody: string }; primaryResult: { contextDiagnostics: { requestTokens: number } }; responseContractInvocations: Array<{ requestPayloadHash: string }> };
     }>("SELECT orchestration_private AS \"orchestrationPrivate\" FROM generation_jobs WHERE id=$1", [job.id])).rows[0]!.orchestrationPrivate;
     const preparedBodies = preparedTextExecutor.mock.calls.map(([input]) => input.preparedRequest!.body);
-    expect(preparedBodies.map((body) => JSON.parse(body).max_tokens)).toEqual([48_000, 48_000]);
+    // A new job writes the current dialect revision, in which OpenRouter's token limit is `max_completion_tokens`.
+    expect(preparedBodies.map((body) => JSON.parse(body).max_completion_tokens)).toEqual([48_000, 48_000]);
     expect(preparedBodies[0]).toBe(durableNativeRequests.primaryReservation.requestBody);
     expect(durableNativeRequests.primaryResult.contextDiagnostics.requestTokens).toBe(estimateStoryTokens(preparedBodies[0]!));
     expect(preparedBodies.slice(0, 1).map(sha256Hex)).toEqual(durableNativeRequests.responseContractInvocations.map((entry) => entry.requestPayloadHash));

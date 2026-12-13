@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text-provider-capabilities.js";
 import { generationRequestSchema, generationRetryLatestRequestSchema } from "../../packages/contracts/src/generation.js";
 import { playableCharacterSchema } from "../../packages/contracts/src/world-library.js";
 import { projectSafeGenerationDiagnostic } from "../../packages/contracts/src/story-prompt.js";
@@ -139,7 +140,7 @@ integration("submitting a turn with a point of view", () => {
       before.context_options.pointOfView = { characterId: f.alden };
       before.context_options.contextLayout = "stable-prefix-v1";
       // Every new job records the dialect revision its requests are written in.
-      before.context_options.dialectRevision = 1;
+      before.context_options.dialectRevision = CURRENT_TEXT_DIALECT_REVISION;
       Object.assign(before.context_options.storyMemoryPolicy, { promptProtocol: "story-v21-character-status", contextProtocol: "current-continuity-v13" });
       // A stored profile starts at revision 1. The recorded release kept it on the campaign, at 0.
       before.generation_base_identity.characterProfileRevision = 1;

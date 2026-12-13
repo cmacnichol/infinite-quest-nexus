@@ -339,6 +339,25 @@ describe("prepared text executor stream durability", () => {
     expect(execute).toHaveBeenCalledOnce();
     expect(routeBasis.candidates[0]!.maxOutputTokens).toBe(maxOutputTokens);
 
+    // A job frozen at a later dialect revision: the executor checks the caller's body in that same revision.
+    const revised = { ...request, dialectRevision: 2 as const };
+    const revisedPrepared = serializeCheckedBoundFrozenPresetProviderRequest({
+      providerType: "openrouter", baseUrl: "", model: "model-a", contextWindowTokens: 65_536, maxOutputTokens, temperature: 0.2
+    }, revised, { frozen, routeBasis, plan: reviewPlan, invocationKey, operation, trustedOperationPrompt }, {
+      inputLimit: 65_536 - expectedOutputTokens, count: (value) => Math.ceil(value.length / 3), output: request.budgetOutput
+    });
+    expect(revisedPrepared.body).not.toBe(preparedRequest.body);
+    const executeRevised = vi.fn(async (sent: ProviderRequest) => {
+      expect(sent.preparedRequest?.body).toBe(revisedPrepared.body);
+      expect(JSON.parse(sent.preparedRequest!.body)).toMatchObject({ max_completion_tokens: maxOutputTokens });
+      return result();
+    });
+    const revisedExecutor = createPreparedTextExecutor({ attempts: repository(vi.fn()), loadAuthority: async () => authority(executeRevised) });
+    await expect(revisedExecutor.execute({ ...executionInput(vi.fn()), plan: reviewPlan, operation, request: revised, preparedRequest: revisedPrepared,
+      routeBasis, frozenResponseContracts: frozen, invocationKey, trustedOperationPrompt
+    })).resolves.toMatchObject({ content: "accepted" });
+    expect(executeRevised).toHaveBeenCalledOnce();
+
     const oversizedRequest = { ...request, input: "Complete evidence. ".repeat(20_000) };
     await expect(executor.execute({ ...executionInput(vi.fn()), plan: reviewPlan, operation, request: oversizedRequest,
       preparedRequest, routeBasis, frozenResponseContracts: frozen, invocationKey, trustedOperationPrompt

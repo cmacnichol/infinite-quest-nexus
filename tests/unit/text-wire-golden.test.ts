@@ -17,11 +17,18 @@ import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider
 import { queuedResponsePolicyV2Schema } from "../../packages/contracts/src/generation-response-contract.js";
 import { STORY_PRESET_ROUTE_PROTOCOL_V2, deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
 import { resolveGenerationResponseContractsV2 } from "../../services/runtime/src/generation-response-contract.js";
+import type { TextDialectRevision } from "../../packages/contracts/src/text-provider-capabilities.js";
 
 /**
  * Pins the exact request bytes, endpoint and headers of every text wire dialect.
  * A validated draft is bound to the hash of the request that produced it, so a
  * refactor of the provider layer must not change any value recorded here.
+ *
+ * A job keeps the dialect revision it was prepared with, so every revision is
+ * pinned: the first block states no revision and records revision 1, the bytes
+ * of every job prepared before revisions were recorded; the second block
+ * records revision 2. A new revision adds a block and leaves the others as
+ * they are.
  */
 const PROVIDER_TYPES = ["lmstudio", "openrouter", "openai_compatible", "manifest", "anthropic"] as const;
 
@@ -101,8 +108,8 @@ function capturingTransport(seen: Array<{ url: string; headers: unknown; body: u
   };
 }
 
-async function record(providerType: (typeof PROVIDER_TYPES)[number], variant: Variant, legacy: boolean) {
-  const target = profile(providerType);
+async function record(providerType: (typeof PROVIDER_TYPES)[number], variant: Variant, legacy: boolean, revision?: TextDialectRevision) {
+  const target = { ...profile(providerType), ...(revision === undefined ? {} : { dialectRevision: revision }) };
   const request = { ...base, ...variant.request(providerType) };
   return dispatched(target, () => legacy
     ? serializeLegacyProviderRequest(target, request as ProviderRequest, variant.options)
@@ -131,7 +138,7 @@ async function dispatched(target: TextProviderProfile, serialize: () => Prepared
 const hashA = "a".repeat(64);
 
 /** A frozen OpenRouter preset route: remote `@preset/` routing, or one named model with a provider policy. */
-function boundPreset(remote: boolean, streaming: boolean) {
+function boundPreset(remote: boolean, streaming: boolean, revision?: TextDialectRevision) {
   const modelId = remote ? "@preset/golden-writer" : "vendor/model-b";
   const invocationKey = streaming ? "story:stream" : "story:nonstream";
   const routeBasisDraft = {
@@ -154,7 +161,7 @@ function boundPreset(remote: boolean, streaming: boolean) {
   const frozen = resolveGenerationResponseContractsV2({ queuedPolicy, routeProtocolVersion: STORY_PRESET_ROUTE_PROTOCOL_V2, capabilityEvidenceHash: "b".repeat(64) });
   const trustedOperationPrompt = "Golden frozen writer instructions.";
   const plan = deriveTextExecutionPlan(routeBasis, trustedOperationPrompt);
-  const target = { ...profile("openrouter"), model: modelId };
+  const target = { ...profile("openrouter"), model: modelId, ...(revision === undefined ? {} : { dialectRevision: revision }) };
   return dispatched(target, () => serializeBoundFrozenPresetProviderRequest(target, {
     systemPrompt: plan.prompt, input: base.input, ...(streaming ? { onChunk } : {})
   }, { frozen, routeBasis, plan, invocationKey, operation: "story_generation", trustedOperationPrompt }));
@@ -209,6 +216,29 @@ describe("text wire golden requests", () => {
     for (const variant of LEGACY_VARIANTS) {
       it(`legacy ${providerType}: ${variant.name}`, async () => {
         expect(await record(providerType, variant, true)).toMatchSnapshot();
+      });
+    }
+  }
+});
+
+describe("text wire golden requests at dialect revision 2", () => {
+  for (const remote of [true, false]) {
+    for (const streaming of [false, true]) {
+      it(`bound preset openrouter: ${remote ? "remote preset" : "named model"}${streaming ? " streaming" : ""}`, async () => {
+        expect(await boundPreset(remote, streaming, 2)).toMatchSnapshot();
+      });
+    }
+  }
+
+  for (const providerType of PROVIDER_TYPES) {
+    for (const variant of CANONICAL_VARIANTS) {
+      it(`canonical ${providerType}: ${variant.name}`, async () => {
+        expect(await record(providerType, variant, false, 2)).toMatchSnapshot();
+      });
+    }
+    for (const variant of LEGACY_VARIANTS) {
+      it(`legacy ${providerType}: ${variant.name}`, async () => {
+        expect(await record(providerType, variant, true, 2)).toMatchSnapshot();
       });
     }
   }

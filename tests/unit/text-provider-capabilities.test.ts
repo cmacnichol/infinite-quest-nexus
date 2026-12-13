@@ -83,6 +83,14 @@ describe("text provider capability declarations", () => {
     }
   });
 
+  it("declares the current Chat Completions fields for OpenRouter only, and none for Anthropic", () => {
+    expect(textProviderCapabilities("openrouter")?.chatCompletions).toEqual({ tokenLimitField: "max_completion_tokens", streamUsageOption: false });
+    for (const providerType of ["lmstudio", "openai_compatible", "manifest"]) {
+      expect(textProviderCapabilities(providerType)?.chatCompletions, providerType).toEqual({ tokenLimitField: "max_tokens", streamUsageOption: true });
+    }
+    expect(textProviderCapabilities("anthropic")?.chatCompletions).toBeNull();
+  });
+
   it("declares Anthropic as a Messages provider with no sampling settings and input counted apart from cache", () => {
     expect(textProviderCapabilities("anthropic")).toMatchObject({
       dialects: { standard: "anthropic_messages", strictSchema: "anthropic_messages" },
