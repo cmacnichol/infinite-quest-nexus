@@ -37,8 +37,7 @@ import {
   preparePrimaryReservation,
   semanticRepairScope,
   sentCanonicalFactIds,
-  type GenerationExecutionCollaborators
-} from "../../services/runtime/src/generation-executor-adapter.js";
+  type GenerationExecutionCollaborators, serializeFrozenCampaignRequest } from "../../services/runtime/src/generation-executor-adapter.js";
 import { resolveContinuityReviewExecution } from "../../services/runtime/src/continuity-review-execution.js";
 import { resolveGenerationResponseContractsV2 } from "../../services/runtime/src/generation-response-contract.js";
 import { validatePreparedContinuityReviewResult } from "../../services/runtime/src/story-continuity-review-adapter.js";
@@ -911,6 +910,19 @@ describe("generation executor adapter", () => {
       }
       // The two providers cannot match their records of one campaign.
       expect(first.promptCacheKey).not.toBe(first.sessionKey);
+    });
+
+    it("rebuilds a body for comparison with the key that dispatch sent", async () => {
+      const { job, promptCacheKey } = await dispatch();
+      delete (job.orchestration_private as { frozenResponseContracts?: unknown }).frozenResponseContracts;
+      const { provider } = contractDispatchFixture();
+      Object.assign(provider, { providerType: "openai", model: "gpt-4o" });
+      const rebuilt = serializeFrozenCampaignRequest(provider, job, "story_generation", { systemPrompt: "rules", input: "action" });
+      expect(JSON.parse(rebuilt.body).prompt_cache_key).toBe(promptCacheKey);
+      // A preview has no campaign job, so it has no key.
+      const preview = serializeFrozenCampaignRequest(provider, { orchestration_private: job.orchestration_private }, "story_generation",
+        { systemPrompt: "rules", input: "action" });
+      expect(JSON.parse(preview.body)).not.toHaveProperty("prompt_cache_key");
     });
 
     it("does not log the value", async () => {

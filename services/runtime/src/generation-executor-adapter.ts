@@ -1233,14 +1233,17 @@ function boundFrozenPresetRequestBinding(
  * and must therefore produce identical body bytes. */
 export function serializeFrozenCampaignRequest(
   provider: GenerationTextProvider,
-  job: Pick<GenerationExecutionPayload, "orchestration_private">,
+  job: Pick<GenerationExecutionPayload, "orchestration_private"> & Partial<Pick<GenerationExecutionPayload, "owner_user_id" | "campaign_id">>,
   operation: StoryCostOperation,
   request: ProviderRequest,
   preboundPlan?: TextExecutionPlan
 ) {
   const executionPlan = preboundPlan ?? deriveCampaignTextExecutionPlan(job, request.systemPrompt);
+  // Dispatch writes the campaign's prompt cache key into the body, so a body rebuilt here for comparison carries it too.
+  const keyed = job.owner_user_id && job.campaign_id
+    ? { ...request, promptCacheKey: campaignPromptCacheKey({ owner_user_id: job.owner_user_id, campaign_id: job.campaign_id }) } : request;
   const preparedRequest = bindCampaignTextExecutionPlan(job,
-    bindCampaignResponseContract(job, operation, request, executionPlan), executionPlan);
+    bindCampaignResponseContract(job, operation, keyed, executionPlan), executionPlan);
   const presetBinding = boundFrozenPresetRequestBinding(job, operation, typeof request.onChunk === "function", request.systemPrompt, executionPlan);
   return presetBinding
     ? serializeBoundFrozenPresetProviderRequest({ ...provider, baseUrl: "" }, preparedRequest, presetBinding)
@@ -1685,7 +1688,7 @@ function campaignSessionKey(job: GenerationExecutionPayload): string {
  * after a restart. Its own label makes it a different value from the session key, so two providers cannot match
  * their records of one campaign.
  */
-function campaignPromptCacheKey(job: GenerationExecutionPayload): string {
+function campaignPromptCacheKey(job: Pick<GenerationExecutionPayload, "owner_user_id" | "campaign_id">): string {
   return sha256(`openai-prompt-cache-v1|${job.owner_user_id}|${job.campaign_id}`);
 }
 
