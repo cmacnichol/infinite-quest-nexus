@@ -111,7 +111,7 @@ export async function runAnthropicSmoke(input: AnthropicSmokeInput): Promise<Ant
           }
         }, input.transport);
         let validation: ReturnType<typeof validateResponse>;
-        try { validation = validateResponse(operation, JSON.parse(result.content), original); } catch { validation = { ok: false, reason: "not_json" }; }
+        try { validation = validateResponse(operation, JSON.parse(result.content), original, { stringTrackerValues: true }); } catch { validation = { ok: false, reason: "not_json" }; }
         const ok = validation.ok && !result.outputLimited && sameModel(result.returnedModel);
         if (ok) records.push(evidence);
         record({ name: schema.version, streaming, ok, detail: `${validation.ok ? "" : `${validation.reason}, `}${usageDetail(result)}` });

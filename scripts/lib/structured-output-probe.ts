@@ -1,6 +1,7 @@
 import { Ajv } from "ajv";
 import {
   getProviderOutputSchemaV2,
+  isAnthropicWireSchemaVersion,
   originalProviderSchemaVersion,
   providerOutputSchemaOperationV2Schema,
   type ProviderOutputSchemaOperationV2
@@ -93,8 +94,14 @@ function characterProfile() {
 
 const SYNTHETIC_STORY_NARRATION = "A synthetic traveler studies a quiet marker.";
 
-function story() {
-  const tracker_updates = [{ name: "Synthetic trust", value: "watchful", metadata: { history: [null, true, 2, { note: "nested" }], active: false, empty: {} } }];
+/**
+ * The synthetic story. An Anthropic wire version sends a tracker update as key and value pairs with string values,
+ * so its tracker has string values only; the others carry a nested value to show that it survives.
+ */
+function story(stringTrackerValues = false) {
+  const tracker_updates = stringTrackerValues
+    ? [{ name: "Synthetic trust", value: "watchful", status: "active" }]
+    : [{ name: "Synthetic trust", value: "watchful", metadata: { history: [null, true, 2, { note: "nested" }], active: false, empty: {} } }];
   return {
     narration: SYNTHETIC_STORY_NARRATION,
     choices: ["Inspect the marker.", "Wait nearby.", "Follow the trail.", "Return to camp."],
@@ -107,7 +114,11 @@ function story() {
 
 /** Wire-shaped synthetic story response for whichever schema version is being probed. */
 function storyWireResponse(schemaVersion: string = getProviderOutputSchemaV2("story").version): unknown {
-  const { narration, ...rest } = story();
+  const anthropic = isAnthropicWireSchemaVersion(schemaVersion);
+  const { narration, tracker_updates, ...fields } = story(anthropic);
+  // The Anthropic wire form of a tracker update is a list of its key and value pairs.
+  const rest = { ...fields, tracker_updates: anthropic
+    ? tracker_updates.map(update => Object.entries(update).map(([key, value]) => ({ key, value }))) : tracker_updates };
   return originalProviderSchemaVersion(schemaVersion) === "story-native-v3" ? { narration_paragraphs: [narration], ...rest } : { narration, ...rest };
 }
 
@@ -137,17 +148,28 @@ function responseFor(operation: ProbeOperation): unknown {
   }
 }
 export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?: string) {
-  const response = operation === "story" ? storyWireResponse(schemaVersion) : responseFor(operation);
+  const anthropic = schemaVersion !== undefined && isAnthropicWireSchemaVersion(schemaVersion);
+  const response = operation === "story" ? storyWireResponse(schemaVersion)
+    // The Anthropic wire form of the reasons map is a list of key and value pairs.
+    : anthropic && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
+    : responseFor(operation);
   return `Synthetic compatibility case. Produce this complete JSON shape for ${operation}: ${JSON.stringify(response)}`;
 }
 
-export function validateResponse(operation: ProbeOperation, value: unknown, schema = getProviderOutputSchemaV2(operation).schema): { ok: true } | { ok: false; reason: string } {
+/**
+ * Checks a response against a schema and the parser of its operation. `stringTrackerValues` is set for a response to
+ * an Anthropic wire version, whose synthetic tracker has string values only.
+ */
+export function validateResponse(
+  operation: ProbeOperation, value: unknown, schema = getProviderOutputSchemaV2(operation).schema,
+  options: Readonly<{ stringTrackerValues?: boolean }> = {}
+): { ok: true } | { ok: false; reason: string } {
   const wire = new Ajv({ strict: false, allErrors: true }).compile(schema);
   if (!wire(value)) return { ok: false, reason: "wire_schema" };
   try {
     if (operation === "story") {
       const parsed = parseStoryOutput(JSON.stringify(value));
-      if (!parsed.ok || stableStringify(parsed.story.tracker_updates) !== stableStringify(story().tracker_updates)) return { ok: false, reason: "story_parser" };
+      if (!parsed.ok || stableStringify(parsed.story.tracker_updates) !== stableStringify(story(options.stringTrackerValues).tracker_updates)) return { ok: false, reason: "story_parser" };
     } else if (operation === "choices") parseChoiceRepair(JSON.stringify(value));
     else if (operation === "continuity_review") {
       const draft = story();

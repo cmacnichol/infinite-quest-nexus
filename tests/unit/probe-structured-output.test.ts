@@ -312,6 +312,33 @@ describe("Anthropic smoke test", () => {
     } finally { await unlink(path); }
   });
 
+  it("passes story in both delivery modes and an event trigger when the provider returns the wire form it was shown", async () => {
+    // The fake provider returns the JSON the synthetic prompt shows, which is in the Anthropic wire form.
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const prompt = String(body.messages[0].content);
+      const text = body.output_config ? prompt.slice(prompt.indexOf(": ") + 2) : "Reached.";
+      return body.stream ? stream(text) : Response.json(message(text));
+    });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runAnthropicSmoke({ ...base, operations: ["story", "event_trigger_before"], transport });
+    await transport.close();
+
+    expect(result.steps.slice(2).map(step => [step.name, step.streaming, step.ok, step.detail.split(",")[0]])).toEqual([
+      ["story-native-v3-anthropic-wire", false, true, "stop reason end_turn"],
+      ["story-native-v3-anthropic-wire", true, true, "stop reason end_turn"],
+      ["event-trigger-before-v1-anthropic-wire", false, true, "stop reason end_turn"]
+    ]);
+    expect(result.records.map(record => [record.operation, record.streaming, record.nativeOpenTrackerObjects])).toEqual([
+      ["story", false, true], ["story", true, true], ["event_trigger_before", false, false]
+    ]);
+    // The story request shows a tracker update as pairs with string values, the form the wire schema accepts.
+    const storyPrompt = String(JSON.parse(String(fetcher.mock.calls[2]![1]!.body)).messages[0].content);
+    expect(JSON.parse(storyPrompt.slice(storyPrompt.indexOf(": ") + 2)).tracker_updates).toEqual([
+      [{ key: "name", value: "Synthetic trust" }, { key: "value", value: "watchful" }, { key: "status", value: "active" }]
+    ]);
+  });
+
   it("reports a failed step with what the provider said, and gives no record for it", async () => {
     const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
