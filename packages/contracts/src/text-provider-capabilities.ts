@@ -4,15 +4,18 @@
  */
 
 /** The published API standard a request is written in. */
-export type TextWireDialect = "openai_chat" | "lmstudio_native" | "anthropic_messages";
+export type TextWireDialect = "openai_chat" | "lmstudio_native" | "anthropic_messages" | "openai_responses";
 
 export type TextResponseContractMode = "json_object" | "json_schema";
 
 export type TextProviderCapabilities = Readonly<{
   /** The dialect for ordinary requests, and the one for a request bound to a strict JSON Schema. */
   dialects: Readonly<{ standard: TextWireDialect; strictSchema: TextWireDialect }>;
-  /** Sampling settings a profile of this type may set. */
-  sampling: Readonly<{ temperature: boolean }>;
+  /**
+   * Sampling settings a profile of this type may set. `models` narrows them to the models a rule names; a request
+   * for any other model carries none (see `modelAcceptsSampling`).
+   */
+  sampling: Readonly<{ temperature: boolean; models?: "openai_sampling_families" }>;
   /** Prepared response contracts. `null` means the provider type accepts none. */
   responseContracts: Readonly<{
     /** Modes the provider enforces while it decodes. Any other mode is a request in the prompt only. */
@@ -115,6 +118,20 @@ const TEXT_PROVIDER_CAPABILITIES = {
     // The model list has no prices.
     prices: "entered",
     chatCompletions: null
+  },
+  openai: {
+    dialects: { standard: "openai_responses", strictSchema: "openai_responses" },
+    // OpenAI does not say which models reject temperature and top_p, so only the families named in
+    // `OPENAI_SAMPLING_MODEL` receive a temperature.
+    sampling: { temperature: true, models: "openai_sampling_families" },
+    // Schema-bound output on the Responses API is not built yet.
+    responseContracts: null,
+    promptCache: "automatic",
+    // `input_tokens` is the whole prompt; `cached_tokens` and `cache_write_tokens` are parts of it.
+    usage: { inputIncludesCachedTokens: true },
+    chatCompletions: null,
+    // The model list has no prices.
+    prices: "entered"
   }
 } as const satisfies Record<string, TextProviderCapabilities>;
 
@@ -133,6 +150,22 @@ export const TEXT_PROVIDER_TYPES = Object.freeze(Object.keys(TEXT_PROVIDER_CAPAB
 /** The declaration for a provider type, or `null` when the type does not generate text (an image provider). */
 export function textProviderCapabilities(providerType: string): TextProviderCapabilities | null {
   return Object.hasOwn(TEXT_PROVIDER_CAPABILITIES, providerType) ? TEXT_PROVIDER_CAPABILITIES[providerType as TextProviderType] : null;
+}
+
+/**
+ * The OpenAI model families that take a temperature: GPT-3.5 and GPT-4 (`gpt-4`, `gpt-4o`, `gpt-4.1`, `gpt-4.5`),
+ * `chatgpt-4o`, and fine-tunes of them. OpenAI does not document which models reject sampling parameters, so this is
+ * a conservative rule of Nexus: the families above came before the reasoning models, and every other model (the
+ * o-series, GPT-5 and later, and any name not recognised) receives none. Leaving the parameter out cannot fail a
+ * request, because it is optional and has a default; sending it to a model that rejects it can.
+ */
+const OPENAI_SAMPLING_MODEL = /^(?:ft:)?(?:gpt-3\.5|gpt-4|chatgpt-4o)(?![0-9])/i;
+
+/** Whether a request for this model may carry the profile's temperature. */
+export function modelAcceptsSampling(providerType: string, model: string): boolean {
+  const sampling = textProviderCapabilities(providerType)?.sampling;
+  if (!sampling?.temperature) return false;
+  return sampling.models === undefined || OPENAI_SAMPLING_MODEL.test(model.trim());
 }
 
 /** Whether the provider type accepts prepared response contracts. */
