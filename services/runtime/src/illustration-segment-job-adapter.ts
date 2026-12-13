@@ -43,6 +43,7 @@ import {
 import { deriveTextExecutionPlan } from "./provider-preset-resolution.js";
 import { bindFrozenResponseContractInvocationV2, readFrozenResponseContractsV2 } from "../../../packages/contracts/src/generation-response-contract.js";
 import { normalizeTextSelection } from "../../../packages/contracts/src/provider-selection.js";
+import { acceptsResponseContracts, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 function promptContent(snapshot: Record<string, any> | undefined, key: string): string {
   const entry = snapshot?.[key];
@@ -116,7 +117,7 @@ export type IllustrationTextExecutionSnapshot = Readonly<{
   state: "prepared";
   ownerUserId: string;
   operationPrompt: string;
-  providerType: "openrouter" | "openai_compatible" | "lmstudio";
+  providerType: ResponseContractProviderType;
   requestConfiguration: Readonly<{ httpReferer?: string }>;
   routeBasis: TextExecutionRouteBasis;
   plan: TextExecutionPlan;
@@ -179,7 +180,7 @@ function readIllustrationTextExecutionSnapshot(
   }
   const frozenResponseContracts = readFrozenResponseContractsV2(snapshot.frozenResponseContracts);
   if (snapshot.trustedOperationPrompt !== operationPrompt) throw new Error("The saved illustration text execution snapshot is invalid.");
-  if ((snapshot.providerType !== "openrouter" && snapshot.providerType !== "openai_compatible" && snapshot.providerType !== "lmstudio")
+  if ((typeof snapshot.providerType !== "string" || !acceptsResponseContracts(snapshot.providerType))
     || !snapshot.requestConfiguration || typeof snapshot.requestConfiguration !== "object"
     || Array.isArray(snapshot.requestConfiguration)) {
     throw new Error("The saved illustration text execution snapshot is invalid.");

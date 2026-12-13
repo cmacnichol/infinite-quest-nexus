@@ -517,6 +517,8 @@ export function mountProviderEditor(root, ports) {
       elements.providerResponseFormatPolicy.value = providerSelectionEditor.modelDraft.responseFormatPolicy;
       elements.providerResponseFormatPolicyNote.textContent = elements.providerType.value === "lmstudio"
         ? "Nexus sends verified schemas through LM Studio Chat Completions. Legacy JSON uses native LM Studio chat."
+        : elements.providerType.value === "anthropic"
+        ? "Nexus sends Anthropic a verified schema in the form Anthropic accepts and checks the remaining limits itself. Anthropic has no JSON-object mode, so a schema is either required or not used."
         : providerSelectionEditor.modelDraft.responseFormatPolicy === "required"
         ? "Required is the default for new Model work and blocks before dispatch when exact current schema evidence is unavailable."
         : `${providerSelectionEditor.modelDraft.responseFormatPolicy === "legacy" ? "Legacy JSON" : "Automatic schema"} is an explicit historical compatibility override for this Model draft. New selections default to Required.`;
@@ -757,6 +759,11 @@ export function mountProviderEditor(root, ports) {
     for (const option of elements.providerRole.options) {
       if (option.value === "image" || option.value === "embedding") option.disabled = anthropic;
     }
+    // Anthropic enforces a JSON Schema only. It has no JSON-object mode for an unverified schema to fall back to.
+    for (const option of elements.providerResponseFormatPolicy.options) {
+      if (option.value === "auto") option.disabled = anthropic;
+    }
+    if (anthropic && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";
     const illustration = elements.providerRole.value === "image";
     elements.providerRoleNote.textContent = elements.providerRole.value === "image"
         ? "Illustration providers are independent from story text and use separate credentials."

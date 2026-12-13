@@ -19,7 +19,7 @@ An **Anthropic** profile sends requests to Anthropic's own Messages API.
 - **Models.** Model discovery reads Anthropic's model list, with each model's context window. The list has no prices, so Nexus records token counts for an Anthropic request and no cost.
 - **No sampling settings.** Anthropic's current API version rejects temperature and the other sampling parameters, so the profile does not offer them and Nexus sends none.
 - **Streaming.** With streaming turned on, narration appears as Anthropic sends it. The model's thinking is not shown. If Anthropic reports an error after the response has begun, or the connection closes before the response is complete, the turn fails and the text shown so far is kept with the failure.
-- **JSON response format.** Nexus cannot yet ask Anthropic for a response that follows a schema. Where the installation requires one, choose **Legacy JSON** as the profile's response format. World authoring is then not available with this profile.
+- **Structured output.** With **Require verified schema**, Nexus asks Anthropic for a response that follows the schema of the operation. This needs native text execution admission and a verification record for the model; see [Verified structured output for Anthropic](../../installation/provider-configuration.md#verified-structured-output-for-anthropic). **Use schema when verified** is not offered, because Anthropic has no JSON-object mode to fall back to. **Legacy JSON** asks for JSON in the prompt only.
 - **Roles.** An Anthropic profile generates text. It cannot be an illustration or an embedding provider.
 
 ## Request timeout

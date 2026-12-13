@@ -31,6 +31,7 @@ import {
   type GenerationExecutorDependencies
 } from "./generation-executor-adapter.js";
 import { loadConfig, prepareIllustrationTextExecution } from "./illustration-segment-job-adapter.js";
+import type { ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 type WorkerGenerationRepository = GenerationClaimRepository & GenerationExecutionRepository;
 
@@ -144,7 +145,7 @@ export function createGenerationExecutionCollaborators(
           eligible: (operation, streaming, schema) => {
             const result = providers.responseFormatCapabilities.eligibilityV2({
               advertisement: advertised as never,
-              providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
+              providerType: profile.providerType as ResponseContractProviderType,
               endpointIdentity: profile.endpointIdentity ?? "",
               model: profile.model,
               routeConfigHash: authority.routeConfigHash,

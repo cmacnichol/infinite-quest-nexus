@@ -27,6 +27,12 @@ import { disabledContinuityReviewExecution, resolveContinuityReviewExecution } f
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
 import { queuedResponsePolicyV2Schema } from "../../../packages/contracts/src/generation-response-contract.js";
 import { continuityReviewExecutionPolicySchema } from "../../../packages/contracts/src/continuity-review-execution.js";
+import { textProviderCapabilities, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
+
+/** Whether only a verification record can show that a model of this provider type accepts a schema. */
+function verifiedByProbe(providerType: string): boolean {
+  return textProviderCapabilities(providerType)?.responseContracts?.modelEvidence === "probe";
+}
 
 export type ApiGenerationCompositionFactories = Readonly<{
   createCommandRepository(pool: DatabasePool): GenerationCommandRepository;
@@ -109,7 +115,7 @@ export function createQueuedResponsePolicyResolver(
       const routeConfigHash = capabilityRouteConfigHash(profile.configuration);
       const eligibility = (operation: Parameters<typeof getProviderOutputSchemaV2>[0], streaming: boolean, schema: ProviderOutputSchemaV2) => providers.responseFormatCapabilities.eligibilityV2({
         advertisement: preparedTextExecution.advertisement,
-        providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
+        providerType: profile.providerType as ResponseContractProviderType,
         endpointIdentity: profile.endpointIdentity ?? "",
         model: selection.modelId,
         routeConfigHash,
@@ -134,7 +140,7 @@ export function createQueuedResponsePolicyResolver(
           const current = eligibility(operation, streaming, schema);
           return current.status === "verified" && Boolean(current.verification);
         }));
-        if (!selected) throw new GenerationApplicationError("conflict", { reason: profile.providerType === "lmstudio"
+        if (!selected) throw new GenerationApplicationError("conflict", { reason: verifiedByProbe(profile.providerType)
           ? "required_response_schema_unverified" : "provider_profile_changed_refresh_required" });
         chosenSchemas.set(operation, selected);
       }
@@ -154,7 +160,7 @@ export function createQueuedResponsePolicyResolver(
         authority: {
           kind: "model_verified" as const,
           providerProfileId: profile.id,
-          providerType: profile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
+          providerType: profile.providerType as ResponseContractProviderType,
           endpointIdentity: profile.endpointIdentity ?? "",
           model: selection.modelId,
           providerConfigurationHash: effectiveProviderConfigurationFingerprint({
@@ -288,7 +294,7 @@ function createQueuedTextExecutionPreparation(
                 const advertisement = reviewerAdvertisements.get(reviewerSelection.modelId) ?? null;
                 const eligible = (schema: ProviderOutputSchemaV2) => providers.responseFormatCapabilities.eligibilityV2({
                   advertisement,
-                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
+                  providerType: defaultProfile.providerType as ResponseContractProviderType,
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
                   model: reviewerSelection.modelId,
                   routeConfigHash,
@@ -300,7 +306,7 @@ function createQueuedTextExecutionPreparation(
                   const result = eligible(candidate);
                   return result.status === "verified" && Boolean(result.verification);
                 });
-                if (!schema) throw new GenerationApplicationError("conflict", { reason: defaultProfile.providerType === "lmstudio"
+                if (!schema) throw new GenerationApplicationError("conflict", { reason: verifiedByProbe(defaultProfile.providerType)
                   ? "required_response_schema_unverified" : "provider_profile_changed_refresh_required" });
                 return resolveResponseContractAdmission({ selection: reviewerSelection, directEligibility: () => eligible(schema) });
               })();
@@ -333,7 +339,7 @@ function createQueuedTextExecutionPreparation(
               eligible: (_operation, _streaming, schema) => {
                 const advertisement = reviewerAdvertisements.get(reviewerSelection.kind === "model" ? reviewerSelection.modelId : "") ?? null;
                 return providers.responseFormatCapabilities.eligibilityV2({ advertisement,
-                  providerType: defaultProfile.providerType as "openrouter" | "openai_compatible" | "lmstudio",
+                  providerType: defaultProfile.providerType as ResponseContractProviderType,
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
                   model: reviewerSelection.kind === "model" ? reviewerSelection.modelId : `@preset/${reviewerSelection.slug}`,
                   routeConfigHash, adapterProtocol: "text-schema-adapter-v2", operation: "continuity_review",

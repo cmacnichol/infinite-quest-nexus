@@ -160,6 +160,20 @@ services:
       - ./lmstudio-schema-verification.json:/run/nexus/lmstudio-schema-verification.json:ro
 ```
 
+### Verified structured output for Anthropic
+
+Use a text profile of type **Anthropic** and select a concrete model. **Require verified schema** needs native text execution admission (`NATIVE_TEXT_EXECUTION_PLAN_ADMISSION`) and a verification record for each operation and delivery mode. Without admission, an Anthropic profile uses **Legacy JSON**.
+
+Anthropic's schema output rejects a request whose schema has a string length limit, a pattern, a number range, an array size limit other than a minimum of 0 or 1, `oneOf`, or an object whose keys are not listed. Nexus therefore registers an Anthropic wire version of each schema, named with the suffix `-anthropic-wire`:
+
+- The limits Anthropic rejects are left out. Nexus checks them itself on the returned JSON and rejects a response that breaks one.
+- `oneOf` is sent as `anyOf`.
+- An object with free keys, such as a tracker update, is sent as a list of `key` and `value` pairs with string values. Nexus turns the pairs back into the object before it uses the response. A value that is not a string cannot be returned this way.
+
+A verification record for Anthropic has `"providerType": "anthropic"`, `"version": 2`, `"adapterProtocol": "text-schema-adapter-v2"`, an empty `providerRoutingSlugs` list and the schema hash of the Anthropic wire version. The profile editor shows that hash for each operation. There is no version 1 record for Anthropic, and no probe script yet: write the record after a request with that schema has succeeded against the model.
+
+Nexus checks a schema before it sends the request. A schema that is not an Anthropic wire version, or that uses a feature Anthropic rejects, stops the request with a message that names the feature. If Anthropic itself rejects a schema, for example as too complex, the job reports an unsupported schema.
+
 Saving an API key requires a non-empty, stable `CREDENTIAL_ENCRYPTION_KEY`. Provider keys are encrypted in PostgreSQL and are not returned to the browser.
 
 For Sogni Creative Workflow or Sogni Supernet SDK, create an API key in the [Sogni account dashboard](https://dashboard.sogni.ai/api-key), then create an **Illustrations** profile. The Creative Workflow adapter appends `/v1/creative-agent/workflows` for generation and `/api/v1/models/list` for its catalog. The separate Supernet SDK adapter uses Projects and requires the `https://api.sogni.ai` origin. Its model/network controls, deadline, and submission-recovery limits differ. Leave the key field blank while editing to retain the encrypted credential; Nexus never repopulates it. See [Configure Sogni](../nexus-guide/providers/sogni.md) for image, retry, polling, and artifact-handling details.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns; its structured output and prompt caching are not built, and it is not tested against a live account. The OpenAI provider type is not built.
+Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns, with structured output; its prompt caching is not built, and it is not tested against a live account. The OpenAI provider type is not built.
 
 ## Context
 
@@ -40,6 +40,7 @@ Further rules:
 - Each job records one dialect revision beside its context layout. Any change to the bytes of a dialect is a new revision. A job keeps the revision it was prepared with. The name avoids "wire version", which `0050-lm-studio-structured-output.md` uses for schema registries.
 - Anthropic requests carry one cache breakpoint at the stable-prefix boundary, with a lifetime set on the profile and defaulting to one hour. OpenRouter requests carry a marker for models whose listing has a cache-write price. OpenAI requests carry a prompt cache key.
 - The request timeout is an idle limit for streamed requests and a total limit for the others. For a streamed request, anything that arrives counts as activity, including keep-alive comments and LM Studio load progress. The route deadline and the capacity permit follow the same rule: for a streamed request they limit the wait before dispatch, not the response in flight, and the capacity lease is renewed while the response runs.
+- Anthropic accepts a response contract in JSON Schema mode only, and only a version 2 contract. Its schema output rejects limits and open objects that the registered schemas use, so each schema has an Anthropic wire version (suffix `-anthropic-wire`) with its own hash: the rejected limits are left out and checked by Nexus after decoding, `oneOf` becomes `anyOf`, and an object with free keys becomes a list of key and value pairs with string values, which the adapter turns back into the object. Sending the registered schemas unchanged was rejected, because Anthropic answers them with an error. Encoding an open object as a JSON string was rejected, because a model escapes JSON inside a string less reliably.
 - Anthropic and OpenAI profiles hold per-model prices, because neither model list returns them.
 - Anthropic and OpenAI profiles accept a custom base URL. Only the first-party hosts are tested.
 

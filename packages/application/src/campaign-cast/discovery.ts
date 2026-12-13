@@ -1,10 +1,11 @@
 import { castDiscoveryOutputSchemaFor, type CastDiscoveryIdentitySnapshot, type CastDiscoveryOutput, type CastDiscoverySource,
   type CastScope, type TextExecutionPlan, type TextExecutionRouteBasis, type FrozenResponseContractsV2, type CastFactPolicy, type CastIdentityPolicy, type CastDiscoveryPromptIdentifier } from "@infinite-quest/contracts";
+import type { ResponseContractProviderType } from "@infinite-quest/contracts";
 
 export type CastDiscoveryExecution = { providerProfileId: string; plan: TextExecutionPlan;
   /** Older development jobs may lack admission; runtime fails closed. */
   admission?: { routeBasis: TextExecutionRouteBasis; frozenResponseContracts: FrozenResponseContractsV2;
-    providerType: "openrouter" | "openai_compatible" | "lmstudio"; configuration: Readonly<Record<string, unknown>>;
+    providerType: ResponseContractProviderType; configuration: Readonly<Record<string, unknown>>;
     identityPolicy?: CastIdentityPolicy; factPolicy?: CastFactPolicy | undefined; promptIdentifier?: CastDiscoveryPromptIdentifier; castPresetsEnabled?: boolean | undefined };
 };
 export type CastDiscoveryClaim = {

@@ -15,13 +15,14 @@ import { estimatedInputSafetyAllowanceTokens, serializeCheckedBoundFrozenPresetP
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import type { ProviderRequest } from "../../../packages/story-engine/src/providers.js";
 import { effectiveRequestOutputTokens } from "../../../packages/story-engine/src/provider-request.js";
+import { acceptsResponseContracts } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 function frozenRoute(routeBasis: TextExecutionRouteBasis, providerType: string, contextWindowTokens?: number) {
-  if (providerType !== "openrouter" && providerType !== "openai_compatible" && providerType !== "lmstudio") throw new Error("Continuity reviewer execution requires a provider with verified structured output support.");
+  if (!acceptsResponseContracts(providerType)) throw new Error("Continuity reviewer execution requires a provider with verified structured output support.");
   const candidate = routeBasis.candidates[0];
   if (!candidate) throw new Error("A reviewer route must capture at least one candidate.");
   return {
-    providerType: providerType as "openrouter" | "openai_compatible" | "lmstudio",
+    providerType,
     routeBasis,
     effectiveContextWindowTokens: Math.min(candidate.contextWindowTokens, contextWindowTokens ?? candidate.contextWindowTokens),
     effectiveOutputTokens: candidate.maxOutputTokens

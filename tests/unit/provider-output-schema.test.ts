@@ -1,6 +1,13 @@
 import { Ajv } from "ajv";
 import { describe, expect, it } from "vitest";
 import {
+  anthropicOutputSchemaVersions,
+  anthropicSchemaIssues,
+  decodeAnthropicWireOutput,
+  isAnthropicWireSchemaVersion,
+  originalProviderSchemaVersion,
+  providerOutputSchemaOperationV2Schema,
+  validAnthropicOutputLimits,
   findProviderOutputSchemaV2,
   findProviderOutputSchemaV2ByHash,
   getProviderOutputSchemaV2,
@@ -240,5 +247,89 @@ describe("story-native-v3 paragraph wire schema", () => {
     expect(selectProviderOutputSchemaV2("story", () => true)?.version).toBe("story-native-v3");
     expect(selectProviderOutputSchemaV2("story", (schema) => schema.version === "story-native-v2")?.version).toBe("story-native-v2");
     expect(selectProviderOutputSchemaV2("story", () => false)).toBeNull();
+  });
+});
+
+describe("Anthropic wire versions", () => {
+  const versions = providerOutputSchemaOperationV2Schema.options.flatMap((operation) => anthropicOutputSchemaVersions(operation));
+
+  it("registers one for every version of every operation, with nothing Anthropic rejects", () => {
+    expect(versions.length).toBeGreaterThanOrEqual(providerOutputSchemaOperationV2Schema.options.length);
+    for (const schema of versions) {
+      expect(isAnthropicWireSchemaVersion(schema.version), schema.version).toBe(true);
+      expect(anthropicSchemaIssues(schema.schema), schema.version).toEqual([]);
+      expect(findProviderOutputSchemaV2(schema.operation, originalProviderSchemaVersion(schema.version)), schema.version).toBeDefined();
+    }
+  });
+
+  it("reports what Anthropic rejects in the registered schemas", () => {
+    expect(anthropicSchemaIssues(getProviderOutputSchemaV2("story").schema)).toEqual(expect.arrayContaining([
+      "an object that is not closed at /tracker_updates/items", "minItems above 1 at /choices", "maxLength at /custom_action_suggestion"
+    ]));
+    expect(anthropicSchemaIssues(getProviderOutputSchemaV2("continuity_review").schema).some((issue) => issue.startsWith("oneOf at "))).toBe(true);
+    expect(anthropicSchemaIssues({ type: "object", additionalProperties: false, properties: { a: { anyOf: [{ type: "string" }], type: "string" }, b: { not: {} } }, required: ["a", "b"] }))
+      .toEqual(["anyOf beside type or properties at /a", "not at /b"]);
+  });
+
+  it("counts optional properties and choices of types against Anthropic's limits", () => {
+    const properties = Object.fromEntries(Array.from({ length: 25 }, (_, index) => [`p${index}`, { anyOf: [{ type: "string" }, { type: "null" }] }]));
+    expect(anthropicSchemaIssues({ type: "object", additionalProperties: false, properties, required: [] })).toEqual([
+      "25 optional properties, above the limit of 24", "25 properties with a choice of types, above the limit of 16"
+    ]);
+  });
+
+  it("keeps the shape of a schema and drops only the limits", () => {
+    const wire = getProviderOutputSchemaV2("choices", "choices-v2-anthropic-wire").schema as any;
+    const original = getProviderOutputSchemaV2("choices").schema as any;
+    expect(Object.keys(wire.properties)).toEqual(Object.keys(original.properties));
+    expect(wire.required).toEqual(original.required);
+    expect(wire.additionalProperties).toBe(false);
+    expect(original.properties.choices.minItems).toBe(4);
+    expect(wire.properties.choices).toEqual({ type: "array", minItems: 1, items: { type: "string" } });
+  });
+
+  it("sends an open object as key and value pairs and turns the pairs back into the object", () => {
+    const version = "story-native-v3-anthropic-wire";
+    const wire = getProviderOutputSchemaV2("story", version);
+    expect(wire.requiresOpenTrackerObjects).toBe(true);
+    expect((wire.schema as any).properties.tracker_updates.items).toEqual({
+      type: "array", description: "One object, written as a list of its key and value pairs.",
+      items: { type: "object", properties: { key: { type: "string" }, value: { type: "string" } }, required: ["key", "value"], additionalProperties: false }
+    });
+    const sent = { narration_paragraphs: ["The door opens."], tracker_updates: [[{ key: "name", value: "Gold" }, { key: "value", value: "12" }], []] };
+    expect(decodeAnthropicWireOutput("story", version, sent)).toEqual({
+      narration_paragraphs: ["The door opens."], tracker_updates: [{ name: "Gold", value: "12" }, {}]
+    });
+    expect(decodeAnthropicWireOutput("event_trigger_before", "event-trigger-before-v1-anthropic-wire",
+      { activated_trigger_ids: ["t1"], reasons: [{ key: "t1", value: "The bell rang." }] }))
+      .toEqual({ activated_trigger_ids: ["t1"], reasons: { t1: "The bell rang." } });
+  });
+
+  it("leaves a value alone when it is not in the wire form or the version is not a wire version", () => {
+    const value = { tracker_updates: [{ name: "Gold" }, "text"] };
+    expect(decodeAnthropicWireOutput("story", "story-native-v3-anthropic-wire", value)).toEqual(value);
+    const pairs = { tracker_updates: [[{ key: "name", value: "Gold" }]] };
+    expect(decodeAnthropicWireOutput("story", "story-native-v3", pairs)).toBe(pairs);
+  });
+
+  it("checks the limits the wire version leaves out against the original schema", () => {
+    const version = "choices-v2-anthropic-wire";
+    const four = { choices: ["Go north.", "Go south.", "Wait.", "Speak."], custom_action_suggestion: "Open the door." };
+    expect(validAnthropicOutputLimits("choices", version, four)).toBe(true);
+    expect(validAnthropicOutputLimits("choices", version, { ...four, choices: four.choices.slice(0, 3) })).toBe(false);
+    expect(validAnthropicOutputLimits("choices", version, { ...four, custom_action_suggestion: "x".repeat(2_001) })).toBe(false);
+    expect(validAnthropicOutputLimits("choices", version, { ...four, choices: ["  ", ...four.choices.slice(1)] })).toBe(false);
+    expect(validAnthropicOutputLimits("choices", "choices-v2", { choices: [] })).toBe(true);
+    const story = { tracker_updates: Array.from({ length: 201 }, () => ({ name: "Gold" })) };
+    expect(validAnthropicOutputLimits("story", "story-native-v3-anthropic-wire", story)).toBe(false);
+    expect(validAnthropicOutputLimits("story", "story-native-v3-anthropic-wire", { tracker_updates: [{ name: "Gold", value: "12" }] })).toBe(true);
+  });
+
+  it("leaves the hash of every earlier version unchanged", () => {
+    expect(getProviderOutputSchemaV2("story", "story-native-v3").schemaHash).not.toBe(getProviderOutputSchemaV2("story", "story-native-v3-anthropic-wire").schemaHash);
+    expect(providerOutputSchemaVersionsV2("story").map((schema) => schema.version)).toEqual([
+      "story-native-v3", "story-native-v2", "story-native-v3-lmstudio-grammar", "story-native-v2-lmstudio-grammar",
+      "story-native-v3-anthropic-wire", "story-native-v2-anthropic-wire"
+    ]);
   });
 });

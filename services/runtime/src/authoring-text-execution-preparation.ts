@@ -50,6 +50,7 @@ import { resolveGenerationResponseContractsV2 } from "./generation-response-cont
 import { resolveTextExecutionPlans, type TextExecutionPlanDiscoveryPorts } from "./provider-preset-resolution.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import { resolveEffectiveTextExecutionOverrides } from "./text-execution-overrides.js";
+import { acceptsResponseContracts } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 export type PreparedTextExecutionOperation = ResponseContractOperationV2 | AuthoringTextOperation
   | "organizer" | "organizerRepair" | "illustrationPromptRefinement";
@@ -194,7 +195,7 @@ export function prepareTextResponseContractAdmission(input: Readonly<{
   const capabilities = input.capabilities;
   if (!capabilities) throw new Error("Direct-model authoring requires response-contract capability verification.");
   const providerType = execution.providerType;
-  if (providerType !== "openrouter" && providerType !== "openai_compatible" && providerType !== "lmstudio") {
+  if (!acceptsResponseContracts(providerType)) {
     throw new Error("Direct-model authoring requires a response-contract capable provider.");
   }
   const routeConfigHash = capabilityRouteConfigHash(execution.configuration);

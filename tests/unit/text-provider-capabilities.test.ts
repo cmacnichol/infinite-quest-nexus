@@ -34,9 +34,9 @@ describe("text provider capability declarations", () => {
     expect(textProviderCapabilities("constructor")).toBeNull();
   });
 
-  it("accepts response contracts exactly where the serializer did", () => {
+  it("accepts response contracts where the serializer did, and on Anthropic", () => {
     for (const providerType of providerTypeSchema.options) {
-      expect(acceptsResponseContracts(providerType)).toBe((CONTRACT_TYPES as readonly string[]).includes(providerType));
+      expect(acceptsResponseContracts(providerType)).toBe((CONTRACT_TYPES as readonly string[]).includes(providerType) || providerType === "anthropic");
     }
   });
 
@@ -86,7 +86,9 @@ describe("text provider capability declarations", () => {
   it("declares Anthropic as a Messages provider with no sampling settings and input counted apart from cache", () => {
     expect(textProviderCapabilities("anthropic")).toMatchObject({
       dialects: { standard: "anthropic_messages", strictSchema: "anthropic_messages" },
-      sampling: { temperature: false }, responseContracts: null, promptCache: "explicit",
+      sampling: { temperature: false }, promptCache: "explicit",
+      // A JSON Schema is the only enforced mode, and only a verification record shows that a model accepts one.
+      responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
       usage: { inputIncludesCachedTokens: false }
     });
   });

@@ -300,3 +300,95 @@ describe("prepared response-contract transport", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("Anthropic response contracts", () => {
+  const anthropic: TextProviderProfile = { ...profile, providerType: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-test-model", apiKey: "test-key" };
+  function schemaContract(operation: "story" | "choices", version: string, streaming = false): any {
+    const schema = getProviderOutputSchemaV2(operation, version);
+    return {
+      version: 2, mode: "json_schema", operation, streaming, forbidFormatFallback: true,
+      schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
+      admission: { mode: "json_schema", basis: "model_verified", verification: {
+        version: 2, providerType: "anthropic", endpointIdentity: "endpoint", model: anthropic.model, routeConfigHash: "a".repeat(64),
+        adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming,
+        verifiedAt: "2026-12-01T00:00:00.000Z", expiresAt: "2026-12-20T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true } },
+      authority: { kind: "model_verified", providerProfileId: "00000000-0000-4000-8000-000000000001", providerType: "anthropic", endpointIdentity: "endpoint",
+        model: anthropic.model, providerConfigurationHash: "b".repeat(64), routeConfigHash: "a".repeat(64), verificationRegistryHash: "c".repeat(64) }
+    };
+  }
+  const message = (text: string, fields: Record<string, unknown> = {}) => ({ id: "msg_01", type: "message", role: "assistant", model: "claude-test-model",
+    content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 20, output_tokens: 9 }, ...fields });
+  const answering = (body: unknown, init?: ResponseInit) => vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(body, init));
+  const sent = (fetcher: ReturnType<typeof answering>) => JSON.parse(String(fetcher.mock.calls[0]![1]!.body));
+
+  it("sends the wire schema in the provider's schema output format and returns output in the original shape", async () => {
+    const contract = schemaContract("story", "story-native-v3-anthropic-wire");
+    const wireOutput = { narration_paragraphs: ["The door opens."], tracker_updates: [[{ key: "name", value: "Gold" }, { key: "value", value: "12" }]] };
+    const fetcher = answering(message(JSON.stringify(wireOutput)));
+    const result = await callTextProvider(anthropic, { systemPrompt: "system", input: "input", responseContract: contract }, transport(fetcher as typeof fetch));
+
+    expect(sent(fetcher)).toEqual({
+      model: "claude-test-model", max_tokens: 4096, system: "system", messages: [{ role: "user", content: "input" }],
+      output_config: { format: { type: "json_schema", schema: contract.schema } }
+    });
+    expect(JSON.parse(result.content)).toEqual({ narration_paragraphs: ["The door opens."], tracker_updates: [{ name: "Gold", value: "12" }] });
+    expect(result.preparedRequest?.body).toBe(String(fetcher.mock.calls[0]![1]!.body));
+  });
+
+  it("recovers from a rejected response with a user message last, so no assistant prefill is sent", async () => {
+    const fetcher = answering(message(JSON.stringify({ choices: ["Go north.", "Go south.", "Wait.", "Speak."], custom_action_suggestion: "Open the door." })));
+    await callTextProvider(anthropic, {
+      systemPrompt: "system", input: "input", recoveryInput: "Return JSON that matches the schema.",
+      rejectedResponse: "{\"choices\":[]}", responseContract: schemaContract("choices", "choices-v2-anthropic-wire")
+    } as never, transport(fetcher as typeof fetch));
+    const roles = sent(fetcher).messages.map((item: { role: string }) => item.role);
+    expect(roles.at(-1)).toBe("user");
+    expect(sent(fetcher).messages.at(-1).content).toBe("Return JSON that matches the schema.");
+    expect(sent(fetcher)).toHaveProperty("output_config.format.type", "json_schema");
+  });
+
+  it("rejects a complete response that breaks a limit the wire schema leaves out", async () => {
+    const fetcher = answering(message(JSON.stringify({ choices: ["Only one."], custom_action_suggestion: "Open the door." })));
+    const error: any = await callTextProvider(anthropic, { systemPrompt: "s", input: "i", responseContract: schemaContract("choices", "choices-v2-anthropic-wire") }, transport(fetcher as typeof fetch))
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ name: "PreparedResponseContractError", responseId: "msg_01", partialContent: expect.stringContaining("Only one.") });
+    expect(error.cause?.message).toBe("A completed Anthropic response breaks a limit of the original schema.");
+  });
+
+  it("does not decode a response cut at the token limit", async () => {
+    const fetcher = answering(message("{\"choices\":[\"a\"", { stop_reason: "max_tokens" }));
+    const result = await callTextProvider(anthropic, { systemPrompt: "s", input: "i", responseContract: schemaContract("choices", "choices-v2-anthropic-wire") }, transport(fetcher as typeof fetch));
+    expect(result).toMatchObject({ content: "{\"choices\":[\"a\"", outputLimited: true });
+  });
+
+  it.each([
+    ["a schema version that is not an Anthropic wire version", () => schemaContract("choices", "choices-v2"), "is not an Anthropic wire version"],
+    ["a version 1 contract", () => ({ ...contract("json_schema"), providerRoutingSlugs: [] }), "accepts only a version 2 JSON Schema response contract"],
+    ["a JSON-object contract", () => contract("json_object"), "accepts only a version 2 JSON Schema response contract"]
+  ])("refuses %s before anything is sent", async (_label, build, message) => {
+    const fetcher = answering({});
+    await expect(callTextProvider(anthropic, { systemPrompt: "s", input: "i", responseContract: build() } as never, transport(fetcher as typeof fetch)))
+      .rejects.toThrow(message);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("reports a schema the provider rejects as an unsupported schema, without the provider's text", async () => {
+    const fetcher = answering({ type: "error", error: { type: "invalid_request_error", message: "output_config.format.schema: Schema is too complex for compilation." }, request_id: "req_01" }, { status: 400 });
+    const error: any = await callTextProvider(anthropic, { systemPrompt: "s", input: "i", responseContract: schemaContract("choices", "choices-v2-anthropic-wire") }, transport(fetcher as typeof fetch))
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({
+      name: "PreparedResponseContractError", diagnosticCode: "provider_schema_unsupported", statusCode: 400, responseId: "req_01",
+      preparedRequest: { body: expect.any(String), payloadHash: expect.any(String) }
+    });
+    expect(error.message).not.toContain("too complex");
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("reports a refusal of a schema-bound request as a refusal", async () => {
+    const fetcher = answering(message("I can't help with that.", { stop_reason: "refusal" }));
+    const error: any = await callTextProvider(anthropic, { systemPrompt: "s", input: "i", responseContract: schemaContract("choices", "choices-v2-anthropic-wire") }, transport(fetcher as typeof fetch))
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ name: "PreparedResponseContractError", diagnosticCode: "provider_refusal", responseId: "msg_01",
+      observedUsage: { inputTokens: 20, outputTokens: 9, totalTokens: 29 } });
+  });
+});

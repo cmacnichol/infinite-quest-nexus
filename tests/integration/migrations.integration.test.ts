@@ -56,6 +56,11 @@ integration("standard database migration runner", () => {
       valid_frozen_contract_authority_v2($3::jsonb) AS unsupported`,
     [{ ...authority, providerType: "lmstudio" }, { mode: "json_schema", basis: "model_verified", verification }, { ...authority, providerType: "manifest" }]);
     expect(result.rows).toEqual([{ authority: true, admission: true, unsupported: false }]);
+    const anthropic = await pool.query(`SELECT
+      valid_frozen_contract_authority_v2($1::jsonb) AS authority,
+      valid_response_contract_admission_v2($2::jsonb) AS admission`,
+    [{ ...authority, providerType: "anthropic" }, { mode: "json_schema", basis: "model_verified", verification: { ...verification, providerType: "anthropic" } }]);
+    expect(anthropic.rows).toEqual([{ authority: true, admission: true }]);
   });
 
   it("adds nullable OpenRouter attempt evidence and accepts the previous migration inventory", async () => {

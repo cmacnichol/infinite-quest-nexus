@@ -17,6 +17,7 @@ import { CampaignCastError } from "../../application/src/campaign-cast/ports.js"
 import { castDiscoveryDismissResultSchema, retryCastDiscoverySchema, castDiscoveryRetryResultSchema, type RetryCastDiscovery } from "../../contracts/src/campaign-cast-discovery.js";
 
 import type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
+import { responseContractProviderTypeSchema } from "../../contracts/src/text-response-format.js";
 export type { CastDiscoveryClaim, CastDiscoveryExecution } from "../../application/src/campaign-cast/discovery.js";
 type AppliedDiscovery = { characterIds: string[]; observationIds: string[]; validationSummary?: { accepted: number; unresolved: number; rejected: { localKey: string; code: string }[] } };
 const diagnostics = z.enum(["provider_timeout", "provider_failed", "invalid_output", "output_limit", "source_requires_manual_scan", "publication_failed", "dispatch_deferred"]);
@@ -48,7 +49,7 @@ export function isHeldCastDiscoverySnapshot(snapshot: unknown, factPolicies: rea
 
 export function readCastDiscoveryExecution(value: unknown): CastDiscoveryExecution {
   const parsed = z.object({ providerProfileId: z.uuid(), plan: z.unknown(), admission: z.object({
-    routeBasis: z.unknown(), frozenResponseContracts: z.unknown(), providerType: z.enum(["openrouter", "openai_compatible", "lmstudio"]),
+    routeBasis: z.unknown(), frozenResponseContracts: z.unknown(), providerType: responseContractProviderTypeSchema,
     configuration: z.record(z.string(), z.unknown()),
     identityPolicy: z.unknown().optional(), factPolicy: z.unknown().optional(), promptIdentifier: z.unknown().optional(), castPresetsEnabled: z.boolean().optional() }).strict().optional() }).strict().parse(value);
   const providerProfileId = parsed.providerProfileId;

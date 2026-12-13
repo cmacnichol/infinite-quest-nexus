@@ -1,10 +1,12 @@
+import { decodeAnthropicWireOutput, validAnthropicOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { ProviderHttpError, checkedJson, providerHttpError, responseIdleLimit } from "../../provider-http.js";
-import { serializeLegacyProviderRequest } from "../../provider-request.js";
+import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
+import { PreparedResponseContractError } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { anthropicMessagesWire } from "./anthropic-messages-wire.js";
-import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest } from "./prepared.js";
+import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
 import { incompleteStreamError, readSseStream, safeObservedIdentity, safeResponseIdentity } from "./stream.js";
 
 /** Anthropic's Messages API (`POST /v1/messages`), streamed or whole. */
@@ -39,6 +41,8 @@ async function failure(response: Response): Promise<Error> {
   const requestId = safeResponseIdentity(data.request_id) ?? safeResponseIdentity(response.headers.get("request-id"));
   return Object.assign(error, {
     ...(requestId ? { providerResponseId: requestId } : {}),
+    // Anthropic rejects a schema it cannot use with an invalid-request error that names the schema.
+    ...(response.status === 400 && /schema|output_config|grammar|compil/i.test(message) ? { responseFormatDiagnosticCode: "provider_schema_unsupported" } : {}),
     ...(response.status === 529 || response.status === 500 || response.status === 504 || type === "overloaded_error"
       ? { routeFailureReason: "provider_unavailable" } : {})
   });
@@ -76,9 +80,46 @@ function streamedMessage(records: readonly Record<string, any>[], content: strin
   };
 }
 
+/**
+ * The content of a schema-bound response in the shape of the original schema: the key and value pairs of the
+ * Anthropic wire version become objects again. Content that is not JSON is returned as it is, for the contract
+ * check to reject.
+ */
+function contractContent(request: ProviderRequest, content: string): string {
+  const contract = request.responseContract;
+  if (contract?.version !== 2) return content;
+  let value: unknown;
+  try { value = JSON.parse(content); } catch { return content; }
+  const decoded = decodeAnthropicWireOutput(contract.operation, contract.schemaVersion, value);
+  // The schema Anthropic enforced leaves out limits it does not accept, so they are checked here.
+  if (!validAnthropicOutputLimits(contract.operation, contract.schemaVersion, decoded)) {
+    throw new Error("A completed Anthropic response breaks a limit of the original schema.");
+  }
+  return JSON.stringify(decoded);
+}
+
 export async function callAnthropicMessages(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
-  if (request.responseContract) throw new Error("An Anthropic profile does not accept a prepared response contract.");
-  const prepared = request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request);
+  const prepared = suppliedPreparedRequest(request) ?? (request.responseContract || request.canonicalBudgeting
+    ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
+  try {
+    return await sendAnthropicMessages(profile, request, transport, prepared);
+  } catch (error) {
+    if (!request.responseContract) throw error;
+    // A contract failure carries the prepared request and what the provider reported, for durable recovery.
+    const source = error && typeof error === "object" ? error as Record<string, any> : {};
+    throw new PreparedResponseContractError(error, prepared, {
+      responseId: safeResponseIdentity(source.responseId) ?? safeResponseIdentity(source.providerResponseId),
+      returnedModel: safeObservedIdentity(source.returnedModel),
+      partialContent: typeof source.partialContent === "string" ? source.partialContent : "",
+      diagnosticCode: source.responseFormatDiagnosticCode ?? source.diagnosticCode ?? null,
+      observedUsage: source.observedUsage ?? null
+    });
+  }
+}
+
+async function sendAnthropicMessages(
+  profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport, prepared: PreparedProviderRequest
+): Promise<ProviderResult> {
   const url = anthropicMessagesWire.endpoint(profile);
   // For a streamed request the profile's request timeout is an idle limit; otherwise it limits the whole request.
   const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
@@ -135,11 +176,17 @@ export async function callAnthropicMessages(profile: TextProviderProfile, reques
       `Provider stopped before the response completed${stopReason ? ` (${stopReason.slice(0, 100)})` : ""}.`), evidence);
   }
   const returned = safeObservedIdentity(data.model);
+  const outputLimited = stopReason === "max_tokens" || stopReason === "model_context_window_exceeded";
+  let finalContent = content.trim();
+  // A response cut at the token limit is not complete JSON, so it is not decoded.
+  if (!outputLimited) {
+    try { finalContent = contractContent(request, finalContent); } catch (error) { throw Object.assign(error as Error, evidence); }
+  }
   return {
-    content: content.trim(),
+    content: finalContent,
     responseId,
     finishReason: stopReason,
-    outputLimited: stopReason === "max_tokens" || stopReason === "model_context_window_exceeded",
+    outputLimited,
     modelInstanceId: returned ?? profile.model,
     // An alias answers with the dated model it points at. That is the requested model, not another one.
     returnedModel: returned && returned.startsWith(`${profile.model}-`) ? profile.model : returned,
