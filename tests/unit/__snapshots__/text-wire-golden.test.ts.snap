@@ -554,13 +554,13 @@ exports[`text wire golden requests > canonical openai: recovery with complete dr
 
 exports[`text wire golden requests > canonical openai: streaming 1`] = `
 {
-  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false,"stream":true}",
   "headers": {
     "authorization": "Bearer test-key",
     "content-type": "application/json",
   },
   "lmStudioChatCompletions": false,
-  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "payloadHash": "462081cb7c8740b380b93122803c7a58d3b5b974e367905a991544ea5a9d3874",
   "sentPreparedBody": true,
   "url": "https://api.openai.com/v1/responses",
 }
@@ -1234,13 +1234,13 @@ exports[`text wire golden requests > legacy openai: response chain 1`] = `
 
 exports[`text wire golden requests > legacy openai: streaming 1`] = `
 {
-  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false,"stream":true}",
   "headers": {
     "authorization": "Bearer test-key",
     "content-type": "application/json",
   },
   "lmStudioChatCompletions": false,
-  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "payloadHash": "462081cb7c8740b380b93122803c7a58d3b5b974e367905a991544ea5a9d3874",
   "sentPreparedBody": true,
   "url": "https://api.openai.com/v1/responses",
 }
@@ -2003,13 +2003,13 @@ exports[`text wire golden requests at dialect revision 2 > canonical openai: rec
 
 exports[`text wire golden requests at dialect revision 2 > canonical openai: streaming 1`] = `
 {
-  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false,"stream":true}",
   "headers": {
     "authorization": "Bearer test-key",
     "content-type": "application/json",
   },
   "lmStudioChatCompletions": false,
-  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "payloadHash": "462081cb7c8740b380b93122803c7a58d3b5b974e367905a991544ea5a9d3874",
   "sentPreparedBody": true,
   "url": "https://api.openai.com/v1/responses",
 }
@@ -2655,13 +2655,13 @@ exports[`text wire golden requests at dialect revision 2 > legacy openai: respon
 
 exports[`text wire golden requests at dialect revision 2 > legacy openai: streaming 1`] = `
 {
-  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false}",
+  "body": "{"model":"vendor/model-a","instructions":"You are the narrator.","input":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}],"max_output_tokens":4096,"store":false,"stream":true}",
   "headers": {
     "authorization": "Bearer test-key",
     "content-type": "application/json",
   },
   "lmStudioChatCompletions": false,
-  "payloadHash": "4c35544f91ee1df747d056fd39dbf7108ded2b98b4481f6b3e1d9dfe36889203",
+  "payloadHash": "462081cb7c8740b380b93122803c7a58d3b5b974e367905a991544ea5a9d3874",
   "sentPreparedBody": true,
   "url": "https://api.openai.com/v1/responses",
 }
