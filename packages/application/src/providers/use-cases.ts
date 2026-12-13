@@ -9,7 +9,7 @@ import type {
   SafeProviderConfiguration,
   SafeProviderConfigurationFields
 } from "./types.js";
-import { continuityReviewExecutionPolicySchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
+import { continuityReviewExecutionPolicySchema, modelPricesSchema, textExecutionOverridesSchema } from "@infinite-quest/contracts";
 
 function freezeConfiguration(configuration: SafeProviderConfiguration): SafeProviderConfiguration {
   return Object.freeze({ ...configuration }) as SafeProviderConfiguration;
@@ -70,6 +70,7 @@ function isSafeConfigurationEntry(key: string, value: unknown): boolean {
   if (key === "textResponseFormatPolicy") return value === "legacy" || value === "auto" || value === "required";
   if (key === "textExecutionOverrides") return textExecutionOverridesSchema.safeParse(value).success;
   if (key === "continuityReviewExecutionPolicy") return value === null || continuityReviewExecutionPolicySchema.safeParse(value).success;
+  if (key === "modelPrices") return modelPricesSchema.safeParse(value).success;
   if (key === "defaultOutputFormat") return value === "png" || value === "jpeg" || value === "webp";
   if (key === "defaultQuality") {
     return value === "auto" || value === "low" || value === "medium" || value === "high";
@@ -123,8 +124,22 @@ export function assertContinuityReviewExecutionPolicy(configuration: unknown, pr
   }
 }
 
+/** Reject explicitly supplied prices that are malformed, or that are set on a profile that generates no text. */
+export function assertModelPrices(configuration: unknown, providerRole?: string): void {
+  if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return;
+  const source = configuration as Record<string, unknown>;
+  if (source.modelPrices === undefined) return;
+  if (providerRole !== undefined && providerRole !== "text" && providerRole !== "intent") {
+    throw Object.assign(new Error("Model prices are available only for text or intent provider profiles."), { statusCode: 400 });
+  }
+  if (!modelPricesSchema.safeParse(source.modelPrices).success) {
+    throw Object.assign(new Error("modelPrices must give an input and an output price per model, in US dollars per token."), { statusCode: 400 });
+  }
+}
+
 export function assertProviderConfiguration(configuration: unknown, providerRole?: string): void {
   assertResponseFormatPolicy(configuration);
+  assertModelPrices(configuration, providerRole);
   assertTextExecutionOverrides(configuration, providerRole);
   assertContinuityReviewExecutionPolicy(configuration, providerRole);
 }

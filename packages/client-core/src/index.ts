@@ -123,7 +123,7 @@ export { DEFAULT_READER_PREFERENCES, normalizeReaderPreferences } from "./reader
 export type { ReaderPreferences } from "./reader-preferences.js";
 export { filterSortCampaigns, filterSortWorlds } from "./management-collections.js";
 export type { CampaignCollectionOptions, WorldCollectionOptions } from "./management-collections.js";
-export { providerSamplingSettings } from "./provider-capabilities.js";
+export { pricePerMillionTokens, pricePerToken, providerSamplingSettings, takesEnteredPrices } from "./provider-capabilities.js";
 export { providerReadinessForRole } from "./provider-readiness.js";
 export type {
   ProviderInventoryObservation,

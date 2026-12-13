@@ -448,6 +448,26 @@ describe("System Archive contracts", () => {
     }
   });
 
+  it("carries entered model prices with a text profile and accepts a profile from before them", () => {
+    const createdAt = "2026-08-25T12:00:00.123Z";
+    const modelPrices = { "model-a": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" } };
+    const provider = (configuration: Record<string, unknown>, providerRole = "text") => ({
+      domain: "providers", formatVersion: 3, sourceId: providerId,
+      record: {
+        ...validProviderRecord, kind: providerRole,
+        authority: {
+          providerType: "anthropic", providerRole, defaultModel: "model-a", contextWindowTokens: 200_000, maxOutputTokens: 8_192,
+          temperature: 0.8, configuration, requestTimeoutMs: 300_000, enabled: true, isDefault: false, createdAt, updatedAt: createdAt
+        }
+      }
+    });
+    const parsed = systemRecordEnvelopeSchema.parse(provider({ modelPrices }));
+    expect((parsed.record as { authority: { configuration: unknown } }).authority.configuration).toEqual({ modelPrices });
+    expect(() => systemRecordEnvelopeSchema.parse(provider({}))).not.toThrow();
+    expect(() => systemRecordEnvelopeSchema.parse(provider({ modelPrices: { "model-a": { input: "3" } } }))).toThrow();
+    expect(() => systemRecordEnvelopeSchema.parse(provider({ modelPrices }, "embedding"))).toThrow();
+  });
+
   it("rejects nested secret and capability aliases from version-two portable authority", () => {
     const turnId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa70";
     const base = {

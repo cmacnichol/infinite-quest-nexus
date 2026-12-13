@@ -42,6 +42,34 @@ describe("provider PostgreSQL adapter boundaries", () => {
 
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+  test("costs a call at entered prices without making prices part of the execution identity", async () => {
+    // Test prices in US dollars per token.
+    const modelPrices = { "story-model": { input: "0.000003", output: "0.000015" } };
+    const row = (configuration: Record<string, unknown>) => ({
+      id: "00000000-0000-4000-8000-000000000011", name: "Priced text", provider_type: "anthropic", provider_role: "text",
+      base_url: "https://anthropic.example", default_model: "story-model", text_selection: null, context_window_tokens: 16_384,
+      max_output_tokens: 2_048, temperature: 0.5, request_timeout_ms: 60_000, configuration,
+      encrypted_api_key: null, credential_nonce: null, credential_auth_tag: null, credential_key_version: null,
+      enabled: true, is_default: true, health_status: "unknown", consecutive_failures: 0, last_health_check_at: null,
+      created_at: new Date("2026-01-01T00:00:00Z"), updated_at: new Date("2026-01-01T00:00:00Z")
+    });
+    const fetch = vi.fn(async () => Response.json({
+      id: "msg_01", type: "message", model: "story-model", content: [{ type: "text", text: "{}" }], stop_reason: "end_turn",
+      usage: { input_tokens: 12, output_tokens: 7 }
+    }));
+    const execution = async (configuration: Record<string, unknown>) => createRuntimeProviderAdapter({
+      database: { query: vi.fn().mockResolvedValue({ rows: [row(configuration)], rowCount: 1 }) } as never,
+      credentialSecret: "credential-encryption-secret", transport: { fetch, validateSdkEndpoint: vi.fn(), close: vi.fn() },
+      health: { recordHealth: vi.fn() }
+    }).execution.text({ ownerUserId: "owner" }, row({}).id, "text", "story-model");
+
+    const priced = await execution({ streaming: false, modelPrices });
+    const unpriced = await execution({ streaming: false });
+    expect(priced.configuration).toEqual(unpriced.configuration);
+    expect(priced.executionRevision).toBe(unpriced.executionRevision);
+    await expect(priced.execute({ systemPrompt: "system", input: "input" })).resolves.toMatchObject({ reportedCost: { amount: "0.000141", currency: "USD" } });
+    await expect(unpriced.execute({ systemPrompt: "system", input: "input" })).resolves.toMatchObject({ reportedCost: null });
+  });
   test("validates provider-specific configuration before projecting its safe fields", () => {
     expect(() => validateProviderConfiguration("sogni", {
       pollIntervalMs: 4_000,
