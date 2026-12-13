@@ -170,7 +170,15 @@ Anthropic's schema output rejects a request whose schema has a string length lim
 - `oneOf` is sent as `anyOf`.
 - An object with free keys, such as a tracker update, is sent as a list of `key` and `value` pairs with string values. Nexus turns the pairs back into the object before it uses the response. A value that is not a string cannot be returned this way.
 
-A verification record for Anthropic has `"providerType": "anthropic"`, `"version": 2`, `"adapterProtocol": "text-schema-adapter-v2"`, an empty `providerRoutingSlugs` list and the schema hash of the Anthropic wire version. The profile editor shows that hash for each operation. There is no version 1 record for Anthropic, and no probe script yet: write the record after a request with that schema has succeeded against the model.
+A verification record for Anthropic has `"providerType": "anthropic"`, `"version": 2`, `"adapterProtocol": "text-schema-adapter-v2"`, an empty `providerRoutingSlugs` list and the schema hash of the Anthropic wire version. The profile editor shows that hash for each operation. There is no version 1 record for Anthropic.
+
+The smoke test sends real requests to an Anthropic account and writes the records. It sends a plain turn, streamed and not streamed, and then one schema-bound request for each operation. Each request is billed to the account. Set the API key in the environment so that it is not stored in the shell history, and run:
+
+```sh
+pnpm exec tsx scripts/smoke-anthropic.ts MODEL_ID > anthropic-schema-verification.json
+```
+
+Pass operation names after the model to limit the run. Progress is written to the error stream, one line for each request with the stop reason and token counts, or with the status and message Anthropic returned. The command exits with a failure if any request fails. The output file holds a record for each schema-bound request that completed and passed the checks Nexus applies. Set `ANTHROPIC_STREAMING=false` when the profile has streaming turned off, because a record binds that setting, and `ANTHROPIC_BASE_URL` for a custom base URL. Review the file before mounting it as `TEXT_SCHEMA_VERIFICATION_FILE`.
 
 Nexus checks a schema before it sends the request. A schema that is not an Anthropic wire version, or that uses a feature Anthropic rejects, stops the request with a message that names the feature. If Anthropic itself rejects a schema, for example as too complex, the job reports an unsupported schema.
 

@@ -1,8 +1,8 @@
 import { Ajv } from "ajv";
-import { unlink } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-schema-verification.js";
@@ -14,6 +14,8 @@ import {
   type ProbeExecutor
 } from "../../scripts/lib/structured-output-probe.js";
 import { main as probeCli } from "../../scripts/probe-structured-output.js";
+import { runAnthropicSmoke } from "../../scripts/lib/anthropic-smoke.js";
+import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
 
 const options = {
   ...DEFAULT_STRUCTURED_OUTPUT_PROBE,
@@ -256,4 +258,115 @@ it("sets the standalone runtime role for documented execute arguments and attemp
     if (previousRole === undefined) delete process.env.APP_ROLE; else process.env.APP_ROLE = previousRole;
     await unlink(report).catch(() => undefined);
   }
+});
+
+describe("Anthropic smoke test", () => {
+  const smokeTransport = (fetcher: typeof fetch) => createProviderTransport({
+    fetcher,
+    policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 443, servername: url.hostname }; } }
+  });
+  const message = (text: string) => ({ id: "msg_01", type: "message", role: "assistant", model: "claude-test-model",
+    content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 12, output_tokens: 5 } });
+  const stream = (text: string) => new Response([
+    `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { ...message(""), content: [], stop_reason: null } })}\n\n`,
+    `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } })}\n\n`,
+    `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } })}\n\n`,
+    `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`
+  ].join(""), { headers: { "content-type": "text/event-stream" } });
+  const choices = { choices: ["Inspect the marker.", "Wait nearby.", "Follow the trail.", "Return to camp."], custom_action_suggestion: "Describe a careful next step." };
+  const base = { baseUrl: "https://api.anthropic.com", model: "claude-test-model", apiKey: "test-key", profileStreaming: true,
+    now: () => new Date("2026-12-13T00:00:00.000Z") };
+
+  it("sends a plain turn in each delivery mode and one schema-bound request, and returns a record that the registry admits", async () => {
+    const bodies: Record<string, any>[] = [];
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      const text = body.output_config ? JSON.stringify(choices) : "The smoke test reached me.";
+      return body.stream ? stream(text) : Response.json(message(text));
+    });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runAnthropicSmoke({ ...base, operations: ["choices"], transport });
+    await transport.close();
+
+    expect(result.steps.map(step => [step.name, step.streaming, step.ok])).toEqual([
+      ["turn", false, true], ["turn", true, true], ["choices-v2-anthropic-wire", false, true]
+    ]);
+    expect(result.steps[0]?.detail).toBe("stop reason end_turn, 12 input, 5 output tokens");
+    expect(bodies.map(body => [Boolean(body.stream), body.output_config?.format?.type])).toEqual([[false, undefined], [true, undefined], [false, "json_schema"]]);
+    const schema = getProviderOutputSchemaV2("choices", "choices-v2-anthropic-wire");
+    expect(result.records).toEqual([expect.objectContaining({
+      version: 2, providerType: "anthropic", model: "claude-test-model", operation: "choices", schemaHash: schema.schemaHash,
+      streaming: false, verifiedAt: "2026-12-13T00:00:00.000Z", expiresAt: "2027-01-12T00:00:00.000Z", providerRoutingSlugs: []
+    })]);
+
+    const path = join(tmpdir(), `anthropic-smoke-${crypto.randomUUID()}.json`);
+    await writeFile(path, JSON.stringify(result.records));
+    try {
+      const registry = loadSchemaVerificationFile(path, { now: () => Date.parse("2026-12-14T00:00:00.000Z") });
+      const record = result.records[0]!;
+      expect(createProviderResponseFormatCapabilities(registry).eligibilityV2({
+        advertisement: null, providerType: "anthropic", endpointIdentity: record.endpointIdentity, model: record.model, routeConfigHash: record.routeConfigHash,
+        adapterProtocol: "text-schema-adapter-v2", operation: "choices", schemaHash: schema.schemaHash, streaming: false, now: "2026-12-14T00:00:00.000Z"
+      })).toMatchObject({ status: "verified" });
+    } finally { await unlink(path); }
+  });
+
+  it("passes story in both delivery modes and an event trigger when the provider returns the wire form it was shown", async () => {
+    // The fake provider returns the JSON the synthetic prompt shows, which is in the Anthropic wire form.
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const prompt = String(body.messages[0].content);
+      const text = body.output_config ? prompt.slice(prompt.indexOf(": ") + 2) : "Reached.";
+      return body.stream ? stream(text) : Response.json(message(text));
+    });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runAnthropicSmoke({ ...base, operations: ["story", "event_trigger_before"], transport });
+    await transport.close();
+
+    expect(result.steps.slice(2).map(step => [step.name, step.streaming, step.ok, step.detail.split(",")[0]])).toEqual([
+      ["story-native-v3-anthropic-wire", false, true, "stop reason end_turn"],
+      ["story-native-v3-anthropic-wire", true, true, "stop reason end_turn"],
+      ["event-trigger-before-v1-anthropic-wire", false, true, "stop reason end_turn"]
+    ]);
+    expect(result.records.map(record => [record.operation, record.streaming, record.nativeOpenTrackerObjects])).toEqual([
+      ["story", false, true], ["story", true, true], ["event_trigger_before", false, false]
+    ]);
+    // The story request shows a tracker update as pairs with string values, the form the wire schema accepts.
+    const storyPrompt = String(JSON.parse(String(fetcher.mock.calls[2]![1]!.body)).messages[0].content);
+    expect(JSON.parse(storyPrompt.slice(storyPrompt.indexOf(": ") + 2)).tracker_updates).toEqual([
+      [{ key: "name", value: "Synthetic trust" }, { key: "value", value: "watchful" }, { key: "status", value: "active" }]
+    ]);
+  });
+
+  it("reports a failed step with what the provider said, and gives no record for it", async () => {
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.output_config) {
+        return Response.json({ type: "error", error: { type: "invalid_request_error", message: "output_config.format.schema: unsupported keyword" } }, { status: 400 });
+      }
+      return body.stream ? stream("Reached.") : Response.json(message("Reached."));
+    });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const reported: string[] = [];
+    const result = await runAnthropicSmoke({ ...base, operations: ["choices"], transport, report: step => reported.push(`${step.name}:${step.ok}`) });
+    await transport.close();
+
+    expect(reported).toEqual(["turn:true", "turn:true", "choices-v2-anthropic-wire:false"]);
+    expect(result.steps[2]?.detail).toContain("HTTP 400");
+    expect(result.steps[2]?.detail).toContain("provider_schema_unsupported");
+    expect(result.records).toEqual([]);
+  });
+
+  it("fails a schema-bound step whose output breaks the checks Nexus applies", async () => {
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      return body.stream ? stream("Reached.") : Response.json(message(body.output_config ? JSON.stringify({ ...choices, choices: ["Only one."] }) : "Reached."));
+    });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runAnthropicSmoke({ ...base, operations: ["choices"], transport });
+    await transport.close();
+    expect(result.steps[2]).toMatchObject({ ok: false, detail: expect.stringContaining("breaks a limit of the original schema") });
+    expect(result.records).toEqual([]);
+  });
 });
