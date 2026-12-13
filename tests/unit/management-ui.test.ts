@@ -25,6 +25,13 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toContain('elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";');
     expect(providerScript).toContain('elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");');
   });
+
+  it("offers Anthropic as a text provider type with its own base URL", () => {
+    expect(providerHtml).toContain('<option value="anthropic">Anthropic</option>');
+    expect(providerScript).toContain('anthropic: "https://api.anthropic.com",');
+    expect(providerScript).toContain('if (option.value === "image" || option.value === "embedding") option.disabled = anthropic;');
+    expect(providerScript).toContain('providerType === "anthropic" ? "Anthropic"');
+  });
 });
 const promptHtml = readFileSync("apps/web-next/src/settings/prompt-editor.html", "utf8");
 const promptScript = readFileSync("apps/web-next/src/settings/prompt-editor.js", "utf8");

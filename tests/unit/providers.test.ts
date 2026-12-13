@@ -1577,6 +1577,134 @@ describe("text provider adapters", () => {
 });
 
 
+describe("Anthropic Messages", () => {
+  const anthropic: TextProviderProfile = {
+    ...profile, providerType: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-test-model", apiKey: "test-key"
+  };
+  const request = { systemPrompt: "system", input: "input" };
+  const message = (fields: Record<string, unknown> = {}) => ({
+    id: "msg_01", type: "message", role: "assistant", model: "claude-test-model-20260101",
+    content: [{ type: "text", text: "{\"narration\":\"Done.\"}" }], stop_reason: "end_turn",
+    usage: { input_tokens: 12, output_tokens: 7 }, ...fields
+  });
+  const answer = (body: unknown, init?: ResponseInit) => createTestProviderTransport((async () => Response.json(body, init)) as typeof fetch);
+
+  it("completes a turn that is not streamed and sends no sampling setting", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json(message(), { headers: { "request-id": "req_01" } }));
+    const onChunk = vi.fn();
+    const result = await callTextProvider(anthropic, { ...request, onChunk }, createTestProviderTransport(fetcher as typeof fetch));
+
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.anthropic.com/v1/messages");
+    expect(init?.headers).toMatchObject({ "x-api-key": "test-key", "anthropic-version": "2026-10-21" });
+    expect(init?.headers).not.toHaveProperty("authorization");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model: "claude-test-model", max_tokens: 4096, system: "system", messages: [{ role: "user", content: "input" }]
+    });
+    expect(result).toMatchObject({
+      content: "{\"narration\":\"Done.\"}", responseId: "msg_01", finishReason: "end_turn", outputLimited: false,
+      returnedModel: "claude-test-model", modelInstanceId: "claude-test-model-20260101", reportedCost: null,
+      usage: { inputTokens: 12, outputTokens: 7, totalTokens: 19 }, usageReported: true
+    });
+    expect(result.usage).not.toHaveProperty("cachedInputTokens");
+    expect(onChunk).not.toHaveBeenCalled();
+  });
+
+  it("accepts a base URL that already names the API version path", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json(message()));
+    await callTextProvider({ ...anthropic, baseUrl: "https://gateway.test/proxy/v1/" }, request, createTestProviderTransport(fetcher as typeof fetch));
+    expect(String(fetcher.mock.calls[0]![0])).toBe("https://gateway.test/proxy/v1/messages");
+  });
+
+  it("counts tokens read from and written to the cache as input", async () => {
+    const result = await callTextProvider(anthropic, request, answer(message({
+      usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 5 }
+    })));
+    expect(result.usage).toEqual({ inputTokens: 1000, outputTokens: 5, totalTokens: 1005, cachedInputTokens: 900 });
+    expect(result.observedUsage).toEqual(result.usage);
+  });
+
+  it("joins the text blocks and ignores the other blocks", async () => {
+    const result = await callTextProvider(anthropic, request, answer(message({
+      content: [{ type: "thinking", thinking: "private" }, { type: "text", text: "{\"a\":" }, { type: "text", text: "1}" }]
+    })));
+    expect(result.content).toBe("{\"a\":1}");
+  });
+
+  it.each(["max_tokens", "model_context_window_exceeded"])("reports %s as a response cut at the token limit", async (stop_reason) => {
+    const result = await callTextProvider(anthropic, request, answer(message({ stop_reason })));
+    expect(result).toMatchObject({ outputLimited: true, finishReason: stop_reason });
+  });
+
+  it("fails a refusal and keeps its usage", async () => {
+    await expect(callTextProvider(anthropic, request, answer(message({ stop_reason: "refusal", content: [] }))))
+      .rejects.toMatchObject({
+        message: "The provider refused the request.", routeFailureReason: "refusal", diagnosticCode: "provider_refusal",
+        providerResponseId: "msg_01", observedUsage: { inputTokens: 12, outputTokens: 7, totalTokens: 19 }
+      });
+  });
+
+  it.each(["pause_turn", "tool_use", ""])("fails a response that stopped with '%s' before it completed", async (stop_reason) => {
+    await expect(callTextProvider(anthropic, request, answer(message({ stop_reason }))))
+      .rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining("stopped before the response completed") });
+  });
+
+  it("reports a rate limit with the delay the provider asked for", async () => {
+    const thrown = await callTextProvider(anthropic, request, answer(
+      { type: "error", error: { type: "rate_limit_error", message: "Too many requests." }, request_id: "req_02" },
+      { status: 429, headers: { "retry-after": "7" } })).catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(ProviderHttpError);
+    expect(thrown).toMatchObject({
+      statusCode: 429, retryAfterMs: 7_000, providerResponseId: "req_02",
+      message: "Provider request failed (429): Too many requests. (rate_limit_error)"
+    });
+    expect(thrown).not.toHaveProperty("routeFailureReason");
+  });
+
+  it.each([[529, "overloaded_error"], [500, "api_error"], [504, "timeout_error"]])(
+    "reports status %i as a provider that is unavailable", async (status, type) => {
+      await expect(callTextProvider(anthropic, request, answer(
+        { type: "error", error: { type, message: "Try again." } }, { status, headers: { "retry-after": "3", "request-id": "req_03" } })))
+        .rejects.toMatchObject({ statusCode: status, retryAfterMs: 3_000, routeFailureReason: "provider_unavailable", providerResponseId: "req_03" });
+    });
+
+  it.each([[401, "authentication_error"], [404, "not_found_error"], [400, "invalid_request_error"]])(
+    "reports status %i with the provider's message", async (status, type) => {
+      await expect(callTextProvider(anthropic, request, answer({ type: "error", error: { type, message: "Rejected." } }, { status })))
+        .rejects.toMatchObject({ statusCode: status, retryAfterMs: null, message: `Provider request failed (${status}): Rejected. (${type})` });
+    });
+
+  it("reports an error body that is not JSON", async () => {
+    const transport = createTestProviderTransport((async () => new Response("upstream gateway failure", { status: 502 })) as typeof fetch);
+    await expect(callTextProvider(anthropic, request, transport))
+      .rejects.toMatchObject({ statusCode: 502, message: "Provider request failed (502): upstream gateway failure" });
+  });
+
+  it("lists every page of the provider's models with their context windows", async () => {
+    const fetcher = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => String(url).includes("after_id=")
+      ? Response.json({ data: [{ id: "claude-b", display_name: "Claude B", max_input_tokens: 200_000, max_tokens: 64_000 }], has_more: false, last_id: "claude-b" })
+      : Response.json({ data: [{ id: "claude-a", display_name: "Claude A", max_input_tokens: 1_000_000, max_tokens: 128_000 }, { display_name: "No id" }], has_more: true, last_id: "claude-a" }));
+    const models = await discoverModels(anthropic, createTestProviderTransport(fetcher as typeof fetch));
+
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+      "https://api.anthropic.com/v1/models?limit=1000", "https://api.anthropic.com/v1/models?limit=1000&after_id=claude-a"
+    ]);
+    expect(fetcher.mock.calls[0]![1]?.headers).toMatchObject({ "x-api-key": "test-key", "anthropic-version": "2026-10-21" });
+    expect(models).toEqual([
+      { id: "claude-a", displayName: "Claude A", loaded: false, instanceId: "claude-a", contextLength: 1_000_000 },
+      { id: "claude-b", displayName: "Claude B", loaded: false, instanceId: "claude-b", contextLength: 200_000 }
+    ]);
+  });
+
+  it("is a text provider type only", () => {
+    const input = { name: "Anthropic", providerType: "anthropic", baseUrl: "https://api.anthropic.com" };
+    expect(providerProfileInputSchema.safeParse(input).success).toBe(true);
+    for (const providerRole of ["image", "embedding"]) {
+      expect(providerProfileInputSchema.safeParse({ ...input, providerRole }).success).toBe(false);
+    }
+  });
+});
+
 it("captures bounded failure evidence for compatible calls without a prepared contract", async () => {
   const fetcher = vi.fn(async () => new Response('{"error":{"code":429}}', { status: 429, headers: { "retry-after": "2" } }));
   await expect(callTextProvider({ ...profile, providerType: "openai_compatible" }, { systemPrompt: "private", input: "private", responseFormatFallback: "forbid" }, createTestProviderTransport(fetcher as typeof fetch))).rejects.toMatchObject({ providerFailure: { source: "http_error", httpStatus: 429, upstreamStatus: 429, successfulResponseStarted: false, retryAfterMs: 2000 } });

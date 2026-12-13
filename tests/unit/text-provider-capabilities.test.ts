@@ -27,7 +27,7 @@ const ADVERTISEMENTS: ReadonlyArray<readonly string[] | null | undefined> = [
 
 describe("text provider capability declarations", () => {
   it("declares every text provider type and no image provider type", () => {
-    expect([...TEXT_PROVIDER_TYPES].sort()).toEqual(["lmstudio", "manifest", "openai_compatible", "openrouter"]);
+    expect([...TEXT_PROVIDER_TYPES].sort()).toEqual(["anthropic", "lmstudio", "manifest", "openai_compatible", "openrouter"]);
     for (const providerType of providerTypeSchema.options) {
       expect(textProviderCapabilities(providerType) !== null).toBe(!providerType.startsWith("sogni"));
     }
@@ -43,7 +43,8 @@ describe("text provider capability declarations", () => {
   it("selects the same wire dialect as the provider type comparison did", () => {
     for (const providerType of providerTypeSchema.options) {
       for (const strictSchema of [false, true]) {
-        expect(textWireDialect(providerType, strictSchema)).toBe(providerType === "lmstudio" && !strictSchema ? "lmstudio_native" : "openai_chat");
+        expect(textWireDialect(providerType, strictSchema)).toBe(providerType === "anthropic" ? "anthropic_messages"
+          : providerType === "lmstudio" && !strictSchema ? "lmstudio_native" : "openai_chat");
       }
     }
   });
@@ -76,9 +77,17 @@ describe("text provider capability declarations", () => {
     expect(textProviderCapabilities("lmstudio")?.responseContracts?.modelEvidence).toBe("probe");
   });
 
-  it("offers a temperature setting on every current text provider type and on no other", () => {
+  it("offers a temperature setting on every text provider type that accepts one, and on no other", () => {
     for (const providerType of providerTypeSchema.options) {
-      expect(providerSamplingSettings(providerType).temperature).toBe(!providerType.startsWith("sogni"));
+      expect(providerSamplingSettings(providerType).temperature).toBe(!providerType.startsWith("sogni") && providerType !== "anthropic");
     }
+  });
+
+  it("declares Anthropic as a Messages provider with no sampling settings and input counted apart from cache", () => {
+    expect(textProviderCapabilities("anthropic")).toMatchObject({
+      dialects: { standard: "anthropic_messages", strictSchema: "anthropic_messages" },
+      sampling: { temperature: false }, responseContracts: null, promptCache: "explicit",
+      usage: { inputIncludesCachedTokens: false }
+    });
   });
 });

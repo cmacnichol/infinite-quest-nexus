@@ -213,7 +213,8 @@ export function mountProviderEditor(root, ports) {
   function providerTypeLabel(providerType) {
     return providerType === "sogni" ? "Sogni Creative Workflow (REST)"
       : providerType === "sogni_sdk" ? "Sogni Supernet SDK"
-        : providerType;
+        : providerType === "anthropic" ? "Anthropic"
+          : providerType;
   }
   function enabledProviders(role) {
     return providers.filter((provider) => provider.providerRole === role && provider.enabled);
@@ -750,6 +751,12 @@ export function mountProviderEditor(root, ports) {
     const sogniSdk = elements.providerType.value === "sogni_sdk";
     const sogni = sogniRest || sogniSdk;
     if (sogni) elements.providerRole.value = "image";
+    // An Anthropic profile generates text. It has no image or embedding models.
+    const anthropic = elements.providerType.value === "anthropic";
+    if (anthropic && (elements.providerRole.value === "image" || elements.providerRole.value === "embedding")) elements.providerRole.value = "text";
+    for (const option of elements.providerRole.options) {
+      if (option.value === "image" || option.value === "embedding") option.disabled = anthropic;
+    }
     const illustration = elements.providerRole.value === "image";
     elements.providerRoleNote.textContent = elements.providerRole.value === "image"
         ? "Illustration providers are independent from story text and use separate credentials."
@@ -1267,6 +1274,7 @@ export function mountProviderEditor(root, ports) {
     const defaults = {
       lmstudio: DEFAULT_LM_STUDIO_BASE_URL,
       openrouter: "https://openrouter.ai/api/v1",
+      anthropic: "https://api.anthropic.com",
       sogni: "https://api.sogni.ai",
       sogni_sdk: "https://api.sogni.ai"
     };

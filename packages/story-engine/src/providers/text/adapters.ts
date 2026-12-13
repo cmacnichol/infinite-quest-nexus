@@ -1,6 +1,7 @@
 import { effectiveRequestOutputTokens } from "../../provider-request.js";
 import { defaultProviderTransport, type ProviderTransport } from "../../provider-transport.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
+import { callAnthropicMessages } from "./anthropic-messages.js";
 import { callLmStudio } from "./lmstudio-native.js";
 import { callOpenAiCompatible } from "./openai-chat.js";
 import type { TextWire, TextWireDialect } from "./wire.js";
@@ -18,7 +19,8 @@ export type TextProviderAdapter = Readonly<{
 
 export const textProviderAdapters: Readonly<Record<TextWireDialect, TextProviderAdapter>> = Object.freeze({
   openai_chat: Object.freeze({ wire: textWires.openai_chat, execute: callOpenAiCompatible }),
-  lmstudio_native: Object.freeze({ wire: textWires.lmstudio_native, execute: callLmStudio })
+  lmstudio_native: Object.freeze({ wire: textWires.lmstudio_native, execute: callLmStudio }),
+  anthropic_messages: Object.freeze({ wire: textWires.anthropic_messages, execute: callAnthropicMessages })
 });
 
 export function textProviderAdapterFor(profile: Pick<TextProviderProfile, "providerType">, request: Pick<ProviderRequest, "responseContract">): TextProviderAdapter {

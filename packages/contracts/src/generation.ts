@@ -26,7 +26,7 @@ import { generationPolicySnapshotSchema } from "./campaign-generation-policy.js"
 import { generationFailureDiagnosticProjectionSchema, generationReviewTechnicalDiagnosticSchema, generationReviewTransportSchema } from "./generation-review.js";
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 
-export const providerTypeSchema = z.enum(["lmstudio", "openrouter", "manifest", "openai_compatible", "sogni", "sogni_sdk"]);
+export const providerTypeSchema = z.enum(["lmstudio", "openrouter", "manifest", "openai_compatible", "sogni", "sogni_sdk", "anthropic"]);
 export const providerRoleSchema = z.enum(["text", "image", "embedding", "intent"]);
 
 export const turnInputModeSchema = z.enum(["action", "scene"]);
@@ -53,6 +53,9 @@ export const providerProfileInputSchema = z.object({
 }).superRefine((value, context) => {
   if (value.providerRole === "text" && value.maxOutputTokens + 512 >= value.contextWindowTokens) {
     context.addIssue({ code: "custom", path: ["maxOutputTokens"], message: "Text output reserve must leave at least 512 tokens for input context." });
+  }
+  if (value.providerType === "anthropic" && value.providerRole !== "text" && value.providerRole !== "intent") {
+    context.addIssue({ code: "custom", path: ["providerRole"], message: "An Anthropic profile generates text. It has no image or embedding models." });
   }
   if (value.providerType === "sogni") {
     const result = sogniIllustrationProviderConfigSchema.safeParse(value.configuration);
