@@ -15,6 +15,7 @@ import { getProviderOutputSchema } from "../../packages/story-engine/src/provide
  * revisions are pinned in `text-wire-golden.test.ts`; this file shows which work writes which revision.
  */
 const SECOND: TextDialectRevision = 2;
+const THIRD: TextDialectRevision = 3;
 
 const profile: TextProviderProfile = {
   providerType: "openrouter", baseUrl: "https://openrouter.ai/api/v1", model: "vendor/model-a",
@@ -25,13 +26,13 @@ const onChunk = () => undefined;
 const body = (prepared: { body: string }) => JSON.parse(prepared.body) as Record<string, unknown>;
 
 describe("frozen dialect revision", () => {
-  it("names the second revision as current, and the first as the one a job without the marker has", () => {
-    expect(TEXT_DIALECT_REVISIONS).toEqual([1, 2]);
+  it("names the third revision as current, and the first as the one a job without the marker has", () => {
+    expect(TEXT_DIALECT_REVISIONS).toEqual([1, 2, 3]);
     expect(FIRST_TEXT_DIALECT_REVISION).toBe(1);
-    expect(CURRENT_TEXT_DIALECT_REVISION).toBe(2);
+    expect(CURRENT_TEXT_DIALECT_REVISION).toBe(3);
     expect(CURRENT_TEXT_DIALECT_REVISION).toBe(TEXT_DIALECT_REVISIONS.at(-1));
-    for (const value of [1, 2]) expect(isTextDialectRevision(value)).toBe(true);
-    for (const value of [0, 3, "1", "2", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
+    for (const value of [1, 2, 3]) expect(isTextDialectRevision(value)).toBe(true);
+    for (const value of [0, 4, "1", "3", null, undefined, 1.5]) expect(isTextDialectRevision(value)).toBe(false);
   });
 
   it("reads a job from an earlier build as the first revision", () => {
@@ -43,7 +44,7 @@ describe("frozen dialect revision", () => {
   });
 
   it("refuses a revision this build does not know", () => {
-    for (const dialectRevision of [3, 0, "1", null, undefined, { version: 1 }]) {
+    for (const dialectRevision of [4, 0, "1", null, undefined, { version: 1 }]) {
       expect(() => readFrozenDialectRevision({ dialectRevision })).toThrow(/not known to this build/);
     }
   });
@@ -140,6 +141,69 @@ describe("what revision 2 changes", () => {
       for (const extra of [{}, { onChunk }, { recoveryInput: "Return valid JSON." }]) {
         expect(at(target, SECOND, extra), providerType).toEqual(at(target, 1, extra));
         expect(legacyAt(target, SECOND, extra), providerType).toEqual(legacyAt(target, 1, extra));
+      }
+    }
+  });
+});
+
+describe("what revision 3 changes", () => {
+  const anthropic: TextProviderProfile = { ...profile, providerType: "anthropic", baseUrl: "https://api.anthropic.com" };
+  const at = (target: TextProviderProfile, revision: TextDialectRevision, extra: Record<string, unknown> = {}) =>
+    serializeProviderRequest({ ...target, dialectRevision: revision }, { ...request, ...extra } as never);
+  const legacyAt = (target: TextProviderProfile, revision: TextDialectRevision, extra: Record<string, unknown> = {}) =>
+    serializeLegacyProviderRequest({ ...target, dialectRevision: revision }, { ...request, ...extra } as ProviderRequest);
+  // A story input in the stable-prefix layout: the world's rules and canon come first, then the facts and the ledger.
+  const storyInput = JSON.stringify({
+    authoritative_context: {
+      authoritativeRules: ["Magic has a cost."], worldCanon: { name: "Vale" },
+      protectedFacts: [{ id: "f1", content: "The gate is shut." }], storyLedger: { entries: [] }, currentScene: { turn: 4 }
+    },
+    current_turn_input: { mode: "action", text: "Open the door." }
+  });
+  const prefix = "{\"authoritative_context\":{\"authoritativeRules\":[\"Magic has a cost.\"],\"worldCanon\":{\"name\":\"Vale\"}";
+
+  it("marks the end of the world's rules and canon in a story input, with a one-hour lifetime by default", () => {
+    const sent = body(at(anthropic, THIRD, { input: storyInput }));
+    expect(sent.system).toBe(request.systemPrompt);
+    expect((sent.messages as unknown[])[0]).toEqual({ role: "user", content: [
+      { type: "text", text: prefix, cache_control: { type: "ephemeral", ttl: "1h" } },
+      { type: "text", text: storyInput.slice(prefix.length) }
+    ] });
+    // The two blocks carry the input unchanged.
+    const blocks = (sent.messages as Array<{ content: Array<{ text: string }> }>)[0]!.content;
+    expect(blocks.map((block) => block.text).join("")).toBe(storyInput);
+  });
+
+  it("writes the five-minute lifetime as the provider default, without ttl", () => {
+    const sent = body(at({ ...anthropic, configuration: { promptCacheLifetime: "5m" } }, THIRD, { input: storyInput }));
+    expect((sent.messages as Array<{ content: Array<Record<string, unknown>> }>)[0]!.content[0]!.cache_control).toEqual({ type: "ephemeral" });
+  });
+
+  it("marks the end of the system prompt when the input has no world rules or canon to start it", () => {
+    for (const extra of [{}, { onChunk }, { recoveryInput: "Return valid JSON." }]) {
+      const sent = body(at(anthropic, THIRD, extra));
+      expect(sent.system).toEqual([{ type: "text", text: request.systemPrompt, cache_control: { type: "ephemeral", ttl: "1h" } }]);
+      expect(sent).toEqual({ ...body(at(anthropic, SECOND, extra)), system: sent.system });
+    }
+    expect(body(at(anthropic, THIRD, { systemPrompt: "" }))).toEqual(body(at(anthropic, SECOND, { systemPrompt: "" })));
+  });
+
+  it("keeps exactly one breakpoint on a recovery, in the first user message", () => {
+    const sent = at(anthropic, THIRD, { input: storyInput, recoveryInput: "Return valid JSON." }).body;
+    expect(sent.split("cache_control").length - 1).toBe(1);
+  });
+
+  it("carries the breakpoint through the legacy serializer only at the revision that asks for it", () => {
+    expect(legacyAt(anthropic, SECOND, { input: storyInput })).toEqual(legacyAt(anthropic, 1, { input: storyInput }));
+    expect(body(legacyAt(anthropic, THIRD, { input: storyInput })).messages).toEqual(body(at(anthropic, THIRD, { input: storyInput })).messages);
+  });
+
+  it("leaves every other provider type as it was at revision 2", () => {
+    for (const providerType of ["lmstudio", "openrouter", "openai_compatible", "manifest"] as const) {
+      const target = { ...profile, providerType };
+      for (const extra of [{}, { onChunk }, { input: storyInput }]) {
+        expect(at(target, THIRD, extra), providerType).toEqual(at(target, SECOND, extra));
+        expect(legacyAt(target, THIRD, extra), providerType).toEqual(legacyAt(target, SECOND, extra));
       }
     }
   });

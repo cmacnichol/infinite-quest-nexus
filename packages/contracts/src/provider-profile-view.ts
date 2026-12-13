@@ -26,7 +26,9 @@ export const safeProviderConfigurationSchema = z.object({
   embeddingMaxInputTokens: z.number().int().optional(), embeddingMaxBatchItems: z.number().int().optional(), embeddingMaxBatchTokens: z.number().int().optional(),
   embeddingDimensions: z.number().int().optional(), embeddingMaxRetries: z.number().int().optional(),
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(), textExecutionOverrides: textExecutionOverridesSchema.optional(),
-  continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional()
+  continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
+  /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
+  promptCacheLifetime: z.enum(["5m", "1h"]).optional()
 }).strict();
 
 const responseFormatCapabilitySchema = z.object({

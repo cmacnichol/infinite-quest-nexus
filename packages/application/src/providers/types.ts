@@ -55,6 +55,8 @@ export type SafeProviderConfigurationFields = Readonly<{
   textResponseFormatPolicy?: TextResponseFormatPolicy;
   textExecutionOverrides?: TextExecutionOverrides;
   continuityReviewExecutionPolicy?: ContinuityReviewExecutionPolicy | null;
+  /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
+  promptCacheLifetime?: "5m" | "1h";
 }>;
 
 declare const safeProviderConfigurationBrand: unique symbol;

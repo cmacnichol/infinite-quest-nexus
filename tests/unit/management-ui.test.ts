@@ -32,6 +32,14 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toContain('if (option.value === "image" || option.value === "embedding") option.disabled = anthropic;');
     expect(providerScript).toContain('providerType === "anthropic" ? "Anthropic"');
   });
+  it("offers the Anthropic prompt cache lifetime, one hour unless five minutes is chosen", () => {
+    expect(providerHtml).toMatch(/id="providerPromptCacheLifetimeField" class="hidden"[\s\S]*<select id="providerPromptCacheLifetime"><option value="1h">One hour<\/option><option value="5m">Five minutes<\/option><\/select>/u);
+    expect(providerScript).toContain('elements.providerPromptCacheLifetimeField.classList.toggle("hidden", !anthropic);');
+    expect(providerScript).toContain('if (elements.providerType.value === "anthropic" && elements.providerPromptCacheLifetime.value === "5m") configuration.promptCacheLifetime = "5m";');
+    expect(providerScript).toContain("else delete configuration.promptCacheLifetime;");
+    expect(providerScript).toContain('elements.providerPromptCacheLifetime.value = provider.configuration?.promptCacheLifetime === "5m" ? "5m" : "1h";');
+    expect(providerScript).toContain('elements.providerPromptCacheLifetime.value = "1h";');
+  });
   it("does not offer the automatic schema policy for Anthropic, in the control or in the Model draft", () => {
     expect(providerScript).toContain('if (option.value === "auto") option.disabled = anthropic;');
     expect(providerScript).toContain('if (anthropic && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";');

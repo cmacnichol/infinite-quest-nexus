@@ -17,7 +17,7 @@ export type { TextWireDialect } from "../../../../contracts/src/text-provider-ca
 export type TextWirePayloadInput = Readonly<{
   /** The dialect revision whose bytes to write. */
   revision: TextDialectRevision;
-  profile: Readonly<Pick<TextProviderProfile, "providerType" | "model" | "maxOutputTokens">>;
+  profile: Readonly<Pick<TextProviderProfile, "providerType" | "model" | "maxOutputTokens" | "configuration">>;
   systemPrompt: string;
   input: string;
   /** Present when this request repairs an earlier response. */

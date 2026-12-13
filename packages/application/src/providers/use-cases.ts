@@ -68,6 +68,7 @@ function isSafeConfigurationEntry(key: string, value: unknown): boolean {
   if (key === "tokenType") return value === "auto" || value === "sogni" || value === "spark";
   if (key === "contentFilter") return value === "enabled" || value === "disabled";
   if (key === "textResponseFormatPolicy") return value === "legacy" || value === "auto" || value === "required";
+  if (key === "promptCacheLifetime") return value === "5m" || value === "1h";
   if (key === "textExecutionOverrides") return textExecutionOverridesSchema.safeParse(value).success;
   if (key === "continuityReviewExecutionPolicy") return value === null || continuityReviewExecutionPolicySchema.safeParse(value).success;
   if (key === "defaultOutputFormat") return value === "png" || value === "jpeg" || value === "webp";
@@ -123,8 +124,18 @@ export function assertContinuityReviewExecutionPolicy(configuration: unknown, pr
   }
 }
 
+/** Reject an explicitly supplied cache lifetime the safe allowlist would otherwise drop. */
+export function assertPromptCacheLifetime(configuration: unknown): void {
+  if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return;
+  const value = (configuration as Record<string, unknown>).promptCacheLifetime;
+  if (value !== undefined && value !== "5m" && value !== "1h") {
+    throw Object.assign(new Error("promptCacheLifetime must be 5m or 1h."), { statusCode: 400 });
+  }
+}
+
 export function assertProviderConfiguration(configuration: unknown, providerRole?: string): void {
   assertResponseFormatPolicy(configuration);
+  assertPromptCacheLifetime(configuration);
   assertTextExecutionOverrides(configuration, providerRole);
   assertContinuityReviewExecutionPolicy(configuration, providerRole);
 }

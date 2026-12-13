@@ -238,7 +238,8 @@ const safeProviderConfigurationSchema = z.object({
   embeddingMaxRetries: z.number().int().optional(),
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(),
   textExecutionOverrides: textExecutionOverridesSchema.optional(),
-  continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional()
+  continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
+  promptCacheLifetime: z.enum(["5m", "1h"]).optional()
 }).strict();
 
 const systemChronicleRecordBase = {

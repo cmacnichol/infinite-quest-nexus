@@ -1,4 +1,6 @@
 import { anthropicSchemaIssues, isAnthropicWireSchemaVersion } from "../../../../contracts/src/provider-output-schema.js";
+import type { TextDialectRevision } from "../../../../contracts/src/text-provider-capabilities.js";
+import { crossTurnInputPrefix } from "../../prompt.js";
 import { rootUrl } from "../../provider-http.js";
 import type { TextProviderProfile } from "../../providers.js";
 import { interpretAnthropicMessagesStream } from "./anthropic-messages-stream.js";
@@ -28,16 +30,54 @@ export function anthropicHeaders(profile: Pick<TextProviderProfile, "apiKey" | "
   };
 }
 
-type Message = Readonly<{ role: "user" | "assistant"; content: string }>;
+type TextBlock = Readonly<{ type: "text"; text: string; cache_control?: CacheControl }>;
+type Message = Readonly<{ role: "user" | "assistant"; content: string | readonly TextBlock[] }>;
+type CacheControl = Readonly<{ type: "ephemeral"; ttl?: "1h" }>;
+
+/** The dialect revision from which a request carries a cache breakpoint. */
+const CACHE_BREAKPOINT_REVISION = 3;
+
+/**
+ * The profile's cache lifetime. One hour unless the profile chose five minutes; five minutes is the provider default
+ * and is written without `ttl`, as the documentation shows it.
+ */
+function cacheControl(configuration: Readonly<Record<string, unknown>> | undefined): CacheControl {
+  return configuration?.promptCacheLifetime === "5m" ? { type: "ephemeral" } : { type: "ephemeral", ttl: "1h" };
+}
+
+/**
+ * Places the one cache breakpoint at the end of the part of the prompt that repeats on every turn (ADR 0053). Anthropic
+ * writes a cache entry only at a marked block and reads one only when the prompt up to that block is identical, so
+ * the marker ends the world's rules and canon, the start of ADR 0052's stable prefix that does not change between
+ * turns. The first user message is split there into two text blocks. A request without that start marks the end of
+ * the system prompt instead.
+ */
+function withCacheBreakpoint(systemPrompt: string, messages: readonly Message[], control: CacheControl): {
+  system: string | readonly TextBlock[]; messages: readonly Message[];
+} {
+  const [first, ...rest] = messages;
+  const prefix = first && typeof first.content === "string" ? crossTurnInputPrefix(first.content) : null;
+  if (first && typeof first.content === "string" && prefix) {
+    return { system: systemPrompt, messages: [{ role: first.role, content: [
+      { type: "text", text: prefix, cache_control: control },
+      { type: "text", text: first.content.slice(prefix.length) }
+    ] }, ...rest] };
+  }
+  return { system: systemPrompt ? [{ type: "text", text: systemPrompt, cache_control: control }] : systemPrompt, messages };
+}
 
 /** The system prompt is a top-level field. A recovery ends with a user message, because current models refuse prefill. */
-function body(model: string, maxOutputTokens: number, systemPrompt: string, messages: readonly Message[], streaming: boolean,
+function body(revision: TextDialectRevision, configuration: Readonly<Record<string, unknown>> | undefined, model: string,
+  maxOutputTokens: number, systemPrompt: string, messages: readonly Message[], streaming: boolean,
   schema?: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const prompt = revision >= CACHE_BREAKPOINT_REVISION
+    ? withCacheBreakpoint(systemPrompt, messages, cacheControl(configuration))
+    : { system: systemPrompt, messages };
   return {
     model,
     max_tokens: maxOutputTokens,
-    ...(systemPrompt ? { system: systemPrompt } : {}),
-    messages,
+    ...(prompt.system.length ? { system: prompt.system } : {}),
+    messages: prompt.messages,
     ...(schema ? { output_config: { format: { type: "json_schema", schema } } } : {}),
     ...(streaming ? { stream: true } : {})
   };
@@ -65,16 +105,16 @@ export const anthropicMessagesWire: TextWire = Object.freeze({
   dialect: "anthropic_messages",
   interpretStream: interpretAnthropicMessagesStream,
 
-  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, streaming, responseContract }) {
-    return body(profile.model, profile.maxOutputTokens, systemPrompt, [
+  buildPayload({ revision, profile, systemPrompt, input, recoveryInput, rejectedResponse, streaming, responseContract }) {
+    return body(revision, profile.configuration, profile.model, profile.maxOutputTokens, systemPrompt, [
       { role: "user", content: input },
       ...(recoveryInput && rejectedResponse ? [{ role: "assistant" as const, content: rejectedResponse }] : []),
       ...(recoveryInput ? [{ role: "user" as const, content: recoveryInput }] : [])
     ], streaming, contractSchema(responseContract));
   },
 
-  buildLegacyPayload({ profile, request, rejectedResponse }) {
-    return body(profile.model, profile.maxOutputTokens, request.systemPrompt, [
+  buildLegacyPayload({ revision, profile, request, rejectedResponse }) {
+    return body(revision, profile.configuration, profile.model, profile.maxOutputTokens, request.systemPrompt, [
       { role: "user", content: request.input },
       ...(request.recoveryInput ? [
         { role: "assistant" as const, content: rejectedResponse || "The previous response was incomplete or invalid." },

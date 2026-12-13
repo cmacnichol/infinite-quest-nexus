@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns, with structured output; its prompt caching is not built, and it is not tested against a live account. The OpenAI provider type is not built.
+Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns, with structured output and a cache breakpoint (dialect revision 3); it is not tested against a live account. The OpenAI provider type is not built.
 
 ## Context
 
@@ -39,10 +39,19 @@ Further rules:
 - Each adapter declares its capabilities: sampling, the token-limit field, structured-output modes, cache mode and how usage is counted.
 - Each job records one dialect revision beside its context layout. Any change to the bytes of a dialect is a new revision. A job keeps the revision it was prepared with. The name avoids "wire version", which `0050-lm-studio-structured-output.md` uses for schema registries.
 - Anthropic requests carry one cache breakpoint at the stable-prefix boundary, with a lifetime set on the profile and defaulting to one hour. OpenRouter requests carry a marker for models whose listing has a cache-write price. OpenAI requests carry a prompt cache key.
+- Anthropic writes a cache entry only at the marked block and reads one only when the prompt up to that block is identical (`docs/review/provider-api-sources/anthropic.md`, section 5). The facts and the ledger of `0052-stable-prefix-story-context.md` grow on most turns, so a marker after them would write on every turn and read on none. The boundary is therefore the end of the part of that prefix which repeats on every turn: `authoritativeRules` and `worldCanon`, the first keys of `authoritative_context` in both layouts. The first user message is split there into two text blocks, the first carrying `cache_control`. A request whose input does not start with those keys marks the end of the system prompt. The lifetime is the profile setting `promptCacheLifetime`, `1h` or `5m`; absent means one hour. One hour is written as `"ttl": "1h"`, five minutes as no `ttl`, the provider default. A frozen continuity reviewer route carries no profile configuration, so its requests use one hour.
 - The request timeout is an idle limit for streamed requests and a total limit for the others. For a streamed request, anything that arrives counts as activity, including keep-alive comments and LM Studio load progress. The route deadline and the capacity permit follow the same rule: for a streamed request they limit the wait before dispatch, not the response in flight, and the capacity lease is renewed while the response runs.
 - Anthropic accepts a response contract in JSON Schema mode only, and only a version 2 contract. Its schema output rejects limits and open objects that the registered schemas use, so each schema has an Anthropic wire version (suffix `-anthropic-wire`) with its own hash: the rejected limits are left out and checked by Nexus after decoding, `oneOf` becomes `anyOf`, and an object with free keys becomes a list of key and value pairs with string values, which the adapter turns back into the object. Sending the registered schemas unchanged was rejected, because Anthropic answers them with an error. Encoding an open object as a JSON string was rejected, because a model escapes JSON inside a string less reliably.
 - Anthropic and OpenAI profiles hold per-model prices, because neither model list returns them.
 - Anthropic and OpenAI profiles accept a custom base URL. Only the first-party hosts are tested.
+
+### Dialect revisions
+
+| Revision | Change |
+| --- | --- |
+| 1 | The bytes written before revisions were recorded. Work that freezes no revision, such as world authoring and cast discovery, is written in it. |
+| 2 | OpenRouter writes `max_completion_tokens` and no `stream_options.include_usage`; LM Studio native story turns send `store: false`. |
+| 3 | An Anthropic Messages request carries one cache breakpoint at the end of the world's rules and canon, with the profile's lifetime. |
 
 ## Alternatives considered
 
@@ -50,6 +59,7 @@ Further rules:
 - **Anthropic on an older API version to retain temperature.** The documentation does not state that the older version still accepts it.
 - **A separate flag per byte-level feature.** Flags multiply the combinations that the golden request test must pin.
 - **A second, moving Anthropic breakpoint.** The context is rebuilt with retrieval on each turn, so the tail may not repeat. It can be added after measurement.
+- **The Anthropic breakpoint after the ledger.** It is the end of the prefix `0052-stable-prefix-story-context.md` reorders, but the ledger grows on most turns, so each turn would pay for a cache write and read nothing.
 - **A shipped price table.** It is wrong after each price change.
 
 ## Consequences
