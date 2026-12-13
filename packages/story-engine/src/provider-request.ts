@@ -3,6 +3,7 @@ import type { ProviderRequest, TextProviderProfile } from "./providers.js";
 import { ContextBudgetError, assertOutputFeasible } from "./context-budget.js";
 import { formatNarrationParagraphs } from "./narration-formatting.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
+import { textProviderCapabilities } from "../../contracts/src/text-provider-capabilities.js";
 import { prepareResponseContract } from "./provider-response-format.js";
 import { textWireFor } from "./providers/text/wires.js";
 import {
@@ -216,13 +217,14 @@ function serializeProviderRequestInternal(
     }
   }
   if (responseContract && responseContract.streaming !== Boolean(request.onChunk)) throw new Error("Prepared response contract streaming does not match the request.");
-  if (responseContract && profile.providerType !== "openrouter" && profile.providerType !== "openai_compatible" && profile.providerType !== "lmstudio") {
+  const contractCapabilities = textProviderCapabilities(profile.providerType)?.responseContracts ?? null;
+  if (responseContract && !contractCapabilities) {
     throw new Error("This provider adapter does not support prepared response contracts.");
   }
-  if (responseContract?.version === 1 && responseContract.mode === "json_schema" && profile.providerType === "openrouter" && !responseContract.providerRoutingSlugs.length) {
+  if (responseContract?.version === 1 && responseContract.mode === "json_schema" && contractCapabilities?.routedBySlug && !responseContract.providerRoutingSlugs.length) {
     throw new Error("OpenRouter prepared response contracts require explicit provider routing.");
   }
-  if (responseContract?.version === 1 && responseContract.mode === "json_schema" && profile.providerType !== "openrouter" && responseContract.providerRoutingSlugs.length) {
+  if (responseContract?.version === 1 && responseContract.mode === "json_schema" && !contractCapabilities?.routedBySlug && responseContract.providerRoutingSlugs.length) {
     throw new Error("Non-OpenRouter prepared response contracts cannot carry provider routing.");
   }
   if (responseContract?.version === 2 && responseContract.admission.basis === "preset_trusted" && !boundPresetContract) {

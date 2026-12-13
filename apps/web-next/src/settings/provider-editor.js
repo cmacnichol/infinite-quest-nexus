@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { createSelectionEditorState, providerReadinessForRole, reduceSelectionEditor, serializeSelectionEditorPatch } from "@infinite-quest/client-core";
+import { createSelectionEditorState, providerReadinessForRole, providerSamplingSettings, reduceSelectionEditor, serializeSelectionEditorPatch } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import markup from "./provider-editor.html?raw";
 
@@ -765,6 +765,12 @@ export function mountProviderEditor(root, ports) {
       field.hidden = illustration;
       field.setAttribute("aria-hidden", String(illustration));
     }
+    // A provider type that rejects a sampling setting does not offer it.
+    const temperatureField = elements.providerTemperature.closest(".text-model-setting");
+    const temperatureHidden = illustration || !providerSamplingSettings(elements.providerType.value).temperature;
+    temperatureField.classList.toggle("hidden", temperatureHidden);
+    temperatureField.hidden = temperatureHidden;
+    temperatureField.setAttribute("aria-hidden", String(temperatureHidden));
     if (illustration) clearResponseFormatCapability();
     elements.providerSogniSettings.classList.toggle("hidden", !sogni);
     elements.providerSogniSettings.setAttribute("aria-hidden", String(!sogni));

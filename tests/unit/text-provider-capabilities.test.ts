@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { providerTypeSchema } from "../../packages/contracts/src/generation.js";
+import {
+  TEXT_PROVIDER_TYPES,
+  acceptsResponseContracts,
+  textProviderCapabilities,
+  type ResponseContractProviderType
+} from "../../packages/contracts/src/text-provider-capabilities.js";
+import { resolveResponseFormatEligibility, resolveResponseFormatEligibilityV2 } from "../../packages/application/src/providers/response-format.js";
+import { providerSamplingSettings } from "../../packages/client-core/src/provider-capabilities.js";
+import { textWireDialect } from "../../packages/story-engine/src/providers/text/wires.js";
+
+const CONTRACT_TYPES = ["openrouter", "openai_compatible", "lmstudio"] as const satisfies readonly ResponseContractProviderType[];
+
+/** The rule as it was written against provider type names, before the declaration existed. */
+function eligibilityBeforeDeclaration(providerType: string, supportedParameters: readonly string[] | null | undefined) {
+  if (providerType !== "lmstudio" && !supportedParameters) return "unknown:missing_metadata";
+  if (supportedParameters && !supportedParameters.includes("response_format")) return "unsupported:not_advertised";
+  if (providerType === "openrouter" && !supportedParameters?.includes("structured_outputs")) return "unsupported:not_advertised";
+  return supportedParameters ? "advertised:missing_verification" : "unknown:missing_verification";
+}
+
+const ADVERTISEMENTS: ReadonlyArray<readonly string[] | null | undefined> = [
+  undefined, null, [], ["temperature"], ["response_format"], ["structured_outputs"], ["response_format", "structured_outputs"],
+  ["response_format", "structured_outputs", "temperature"]
+];
+
+describe("text provider capability declarations", () => {
+  it("declares every text provider type and no image provider type", () => {
+    expect([...TEXT_PROVIDER_TYPES].sort()).toEqual(["lmstudio", "manifest", "openai_compatible", "openrouter"]);
+    for (const providerType of providerTypeSchema.options) {
+      expect(textProviderCapabilities(providerType) !== null).toBe(!providerType.startsWith("sogni"));
+    }
+    expect(textProviderCapabilities("constructor")).toBeNull();
+  });
+
+  it("accepts response contracts exactly where the serializer did", () => {
+    for (const providerType of providerTypeSchema.options) {
+      expect(acceptsResponseContracts(providerType)).toBe((CONTRACT_TYPES as readonly string[]).includes(providerType));
+    }
+  });
+
+  it("selects the same wire dialect as the provider type comparison did", () => {
+    for (const providerType of providerTypeSchema.options) {
+      for (const strictSchema of [false, true]) {
+        expect(textWireDialect(providerType, strictSchema)).toBe(providerType === "lmstudio" && !strictSchema ? "lmstudio_native" : "openai_chat");
+      }
+    }
+  });
+
+  it("gives every eligibility answer the provider type comparison gave", () => {
+    for (const providerType of CONTRACT_TYPES) {
+      for (const supportedParameters of ADVERTISEMENTS) {
+        const advertisement = supportedParameters === undefined ? null : { supportedParameters, discoveredAt: "2026-12-01T00:00:00.000Z" };
+        const shared = {
+          advertisement, providerType, endpointIdentity: "endpoint", model: "vendor/model-a", routeConfigHash: "b".repeat(64),
+          schemaHash: "c".repeat(64), streaming: false, now: "2026-12-12T00:00:00.000Z", verifications: []
+        };
+        const expected = eligibilityBeforeDeclaration(providerType, supportedParameters);
+        const v1 = resolveResponseFormatEligibility({ ...shared, adapterProtocol: "text-schema-adapter-v1", operation: "story" });
+        const v2 = resolveResponseFormatEligibilityV2({ ...shared, adapterProtocol: "text-schema-adapter-v2", operation: "story" });
+        expect(`${v1.status}:${v1.reason}`, `${providerType} ${JSON.stringify(supportedParameters)}`).toBe(expected);
+        expect(`${v2.status}:${v2.reason}`, `${providerType} ${JSON.stringify(supportedParameters)}`).toBe(expected);
+      }
+    }
+  });
+
+  it("binds verifications to routes only for OpenRouter", () => {
+    for (const providerType of CONTRACT_TYPES) {
+      expect(textProviderCapabilities(providerType)?.responseContracts?.routedBySlug).toBe(providerType === "openrouter");
+    }
+  });
+
+  it("declares JSON Schema as the only mode LM Studio enforces", () => {
+    expect(textProviderCapabilities("lmstudio")?.responseContracts?.enforcedModes).toEqual(["json_schema"]);
+    expect(textProviderCapabilities("lmstudio")?.responseContracts?.modelEvidence).toBe("probe");
+  });
+
+  it("offers a temperature setting on every current text provider type and on no other", () => {
+    for (const providerType of providerTypeSchema.options) {
+      expect(providerSamplingSettings(providerType).temperature).toBe(!providerType.startsWith("sogni"));
+    }
+  });
+});
