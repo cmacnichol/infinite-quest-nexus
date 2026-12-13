@@ -203,7 +203,8 @@ export function transportFailure(
   const providerName = profile.providerType === "lmstudio" ? "LM Studio"
     : profile.providerType === "openrouter" ? "OpenRouter"
       : profile.providerType === "openai_compatible" ? "OpenAI-compatible provider"
-        : profile.providerType === "sogni" ? "Sogni" : "Manifest provider";
+        : profile.providerType === "sogni" ? "Sogni"
+          : profile.providerType === "anthropic" ? "Anthropic" : "Manifest provider";
   const transportCode = controlledTransportCode(codes, timedOut);
   const causeCategory = timedOut
     ? "timeout"

@@ -4,7 +4,7 @@
  */
 
 /** The published API standard a request is written in. */
-export type TextWireDialect = "openai_chat" | "lmstudio_native";
+export type TextWireDialect = "openai_chat" | "lmstudio_native" | "anthropic_messages";
 
 export type TextResponseContractMode = "json_object" | "json_schema";
 
@@ -72,6 +72,15 @@ const TEXT_PROVIDER_CAPABILITIES = {
     responseContracts: null,
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true }
+  },
+  anthropic: {
+    dialects: { standard: "anthropic_messages", strictSchema: "anthropic_messages" },
+    // The current API version rejects temperature, top_p and top_k on every model.
+    sampling: { temperature: false },
+    responseContracts: null,
+    promptCache: "explicit",
+    // `input_tokens` counts only the tokens after the last cache breakpoint.
+    usage: { inputIncludesCachedTokens: false }
   }
 } as const satisfies Record<string, TextProviderCapabilities>;
 

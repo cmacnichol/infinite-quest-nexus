@@ -68,6 +68,120 @@ exports[`text wire golden requests > bound preset openrouter: remote preset stre
 }
 `;
 
+exports[`text wire golden requests > canonical anthropic: json_object contract 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical anthropic: json_object contract streaming 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical anthropic: json_schema contract 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical anthropic: json_schema contract streaming 1`] = `
+{
+  "error": "This provider adapter does not support prepared response contracts.",
+}
+`;
+
+exports[`text wire golden requests > canonical anthropic: narrower output 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":512,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "efab5cec160488413de3bf1b552c57898eda64accc7fb755cf901a61dc4dca8e",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > canonical anthropic: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4e40bbc26f8f0e0db996592d2d54641a6941264b71cb8c8257133adc4e735679",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > canonical anthropic: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4e40bbc26f8f0e0db996592d2d54641a6941264b71cb8c8257133adc4e735679",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > canonical anthropic: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"user","content":"Return valid JSON."}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "3fb4235bf0e0b0fb31cbd71cfe30ddc79f1e88614afca4b3e2bbdc7b9b7b99c7",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > canonical anthropic: recovery with complete draft 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{\\"narration\\":\\"Rejected.\\",\\"choices\\":[]}"},{"role":"user","content":"Return valid JSON."}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "03c5ae8efb3e13b3ce4d40c9e550e4090cfbd17e55d1d0185c38798602d9d71e",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > canonical anthropic: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4e40bbc26f8f0e0db996592d2d54641a6941264b71cb8c8257133adc4e735679",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
 exports[`text wire golden requests > canonical lmstudio: json_object contract 1`] = `
 {
   "body": "{"model":"vendor/model-a","input":"{\\"current_turn_input\\":\\"Open the door.\\"}","store":true,"stream":false,"temperature":0.8,"max_output_tokens":4096,"system_prompt":"You are the narrator."}",
@@ -623,6 +737,96 @@ exports[`text wire golden requests > canonical openrouter: streaming 1`] = `
   "payloadHash": "6183dafaeabe7a42b56347d15748796b5771b68e1d9daf2de11c338ad9eeeb67",
   "sentPreparedBody": true,
   "url": "https://openrouter.ai/api/v1/chat/completions",
+}
+`;
+
+exports[`text wire golden requests > legacy anthropic: no response format 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4e40bbc26f8f0e0db996592d2d54641a6941264b71cb8c8257133adc4e735679",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > legacy anthropic: plain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4e40bbc26f8f0e0db996592d2d54641a6941264b71cb8c8257133adc4e735679",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > legacy anthropic: recovery 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"{broken"},{"role":"user","content":"Return valid JSON."}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "62c49f8db8ef67dae2d81226453db4cab28d2317aba8df3ae667aea6550f6453",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > legacy anthropic: recovery on a response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"},{"role":"assistant","content":"The previous response was incomplete or invalid."},{"role":"user","content":"Return valid JSON."}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "ca2189d3c52ffd35599fb9edc220fa160ed589988211bece74a69adaa18257c6",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > legacy anthropic: response chain 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4e40bbc26f8f0e0db996592d2d54641a6941264b71cb8c8257133adc4e735679",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
+}
+`;
+
+exports[`text wire golden requests > legacy anthropic: streaming 1`] = `
+{
+  "body": "{"model":"vendor/model-a","max_tokens":4096,"system":"You are the narrator.","messages":[{"role":"user","content":"{\\"current_turn_input\\":\\"Open the door.\\"}"}]}",
+  "headers": {
+    "anthropic-version": "2026-10-21",
+    "content-type": "application/json",
+    "x-api-key": "test-key",
+  },
+  "lmStudioChatCompletions": false,
+  "payloadHash": "4e40bbc26f8f0e0db996592d2d54641a6941264b71cb8c8257133adc4e735679",
+  "sentPreparedBody": true,
+  "url": "https://api.anthropic.com/v1/messages",
 }
 `;
 

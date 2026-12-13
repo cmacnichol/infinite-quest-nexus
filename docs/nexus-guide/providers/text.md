@@ -2,13 +2,25 @@
 
 1. Open **Setup → Provider Setup** and select **New provider profile**.
 2. Enter a **Profile name**.
-3. Choose LM Studio native, OpenRouter, Manifest, or OpenAI-compatible.
+3. Choose LM Studio native, OpenRouter, Anthropic, Manifest, or OpenAI-compatible.
 4. Select the **Story text** role.
 5. Enter the **Base URL** and role-specific API key where required.
 6. Discover and choose the **Default model**.
-7. Review **Context window**, **Maximum output**, **Temperature**, streaming, and advanced timeout settings.
+7. Review **Context window**, **Maximum output**, **Temperature**, streaming, and advanced timeout settings. An Anthropic profile has no **Temperature** setting.
 8. Enable the profile and optionally make it the role default.
 9. Select **Save provider**.
+
+## Anthropic
+
+An **Anthropic** profile sends requests to Anthropic's own Messages API.
+
+- **Base URL.** The editor fills in `https://api.anthropic.com`. Change it only to send requests through a gateway that accepts the same API. Only Anthropic's own host is tested.
+- **API key.** Enter an Anthropic API key. Nexus stores it encrypted and sends it only to the profile's Base URL.
+- **Models.** Model discovery reads Anthropic's model list, with each model's context window. The list has no prices, so Nexus records token counts for an Anthropic request and no cost.
+- **No sampling settings.** Anthropic's current API version rejects temperature and the other sampling parameters, so the profile does not offer them and Nexus sends none.
+- **Not streamed yet.** Nexus waits for the whole response, also when streaming is turned on for the profile. The **Request timeout** is therefore a total limit.
+- **JSON response format.** Nexus cannot yet ask Anthropic for a response that follows a schema. Where the installation requires one, choose **Legacy JSON** as the profile's response format. World authoring is then not available with this profile.
+- **Roles.** An Anthropic profile generates text. It cannot be an illustration or an embedding provider.
 
 ## Request timeout
 

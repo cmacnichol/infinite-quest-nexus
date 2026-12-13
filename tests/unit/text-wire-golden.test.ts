@@ -22,13 +22,14 @@ import { resolveGenerationResponseContractsV2 } from "../../services/runtime/src
  * A validated draft is bound to the hash of the request that produced it, so a
  * refactor of the provider layer must not change any value recorded here.
  */
-const PROVIDER_TYPES = ["lmstudio", "openrouter", "openai_compatible", "manifest"] as const;
+const PROVIDER_TYPES = ["lmstudio", "openrouter", "openai_compatible", "manifest", "anthropic"] as const;
 
 const BASE_URLS: Record<(typeof PROVIDER_TYPES)[number], string> = {
   lmstudio: "http://lmstudio.test:1234/v1",
   openrouter: "https://openrouter.ai/api/v1",
   openai_compatible: "http://compatible.test:8080",
-  manifest: "https://manifest.test/v1"
+  manifest: "https://manifest.test/v1",
+  anthropic: "https://api.anthropic.com"
 };
 
 function profile(providerType: (typeof PROVIDER_TYPES)[number]): TextProviderProfile {
