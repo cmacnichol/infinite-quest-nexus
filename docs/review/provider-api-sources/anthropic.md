@@ -474,3 +474,13 @@ A second read of the versioning, Messages and structured-outputs pages confirmed
 - Streams end with `message_stop`; there is no `[DONE]`.
 
 Still open: the per-model sampling section of the Messages page and the prompt-caching page were not re-read in this pass.
+
+## Smoke test on a real account
+
+No test in the repository reaches Anthropic. `scripts/smoke-anthropic.ts` sends real requests to an account: a plain turn in each delivery mode, then one schema-bound request for each operation. `docs/installation/provider-configuration.md` describes how to run it.
+
+Record each run here: the date, the model, which requests completed, and any difference from this page.
+
+| Date | Model | Plain turn | Streamed turn | Schema-bound | Cache reads | Differences from this page |
+|---|---|---|---|---|---|---|
+| not run yet | | | | | not built (issue 288) | |
