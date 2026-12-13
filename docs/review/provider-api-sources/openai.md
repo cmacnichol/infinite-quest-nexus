@@ -22,6 +22,24 @@ All pages are official OpenAI developer documentation. Source URLs are given per
 - https://developers.openai.com/api/docs/guides/rate-limits.md
 - https://developers.openai.com/api/docs/guides/prompt-caching/diagnostics.md (listed in the index; not read)
 
+### Pages read on 2026-12-13 (open details, issue 281)
+
+Facts marked "(2026-12-13)" below come from these pages. The streaming-events reference was read in full this time, as its Markdown form, and searched by section.
+
+- https://developers.openai.com/api/reference/resources/responses/streaming-events.md (full page, about 1.9M characters)
+- https://developers.openai.com/api/reference/resources/responses/methods/create.md (`temperature` and `top_p` entries)
+- https://developers.openai.com/api/reference/resources/models/methods/list
+- https://developers.openai.com/api/docs/guides/streaming-responses.md
+- https://developers.openai.com/api/docs/guides/reasoning.md
+- https://developers.openai.com/api/docs/guides/error-codes.md
+- https://developers.openai.com/api/docs/guides/rate-limits.md
+- https://developers.openai.com/api/docs/guides/latest-model.md
+- https://developers.openai.com/api/docs/models/gpt-6.3-astra.md, https://developers.openai.com/api/docs/models/gpt-6-sol.md, https://developers.openai.com/api/docs/models/gpt-5.5.md
+- https://developers.openai.com/api/reference/overview.md
+- https://developers.openai.com/llms.txt (docs index)
+- https://github.com/openai/openai-openapi/blob/main/openapi.yaml (official OpenAPI spec, branch `main`, last pushed 2026-12-12). Cited below as "spec" with the schema or path name.
+- Secondary evidence, official SDK source: https://github.com/openai/openai-python/blob/main/src/openai/_streaming.py and the `types/responses/` event classes (`response_text_delta_event.py`, `response_completed_event.py`, `response_error_event.py`).
+
 ## 1. Base URL, auth, headers
 
 | Item | Value | Source |
@@ -106,8 +124,8 @@ Sources: Responses create reference; migrate-to-responses.md.
 | `max_output_tokens` | integer or null, min 16 | Caps visible output and reasoning tokens. |
 | `store` | boolean or null, default `true` | Chat Completions default is `false`; Responses default is `true`. |
 | `previous_response_id` | string or null | Chains responses. "All previous input tokens for responses in the chain are billed as input tokens." |
-| `temperature` | number or null, default `1`, range 0 to 2 | |
-| `top_p` | number or null, default `1`, range 0 to 1 | |
+| `temperature` | number or null, default `1`, range 0 to 2 | Reference: change this or `top_p`, not both. No model is named as rejecting it (2026-12-13). See section 9. |
+| `top_p` | number or null, default `1`, range 0 to 1 | Same as `temperature`. |
 | `reasoning` | object or null | `effort` (default `medium`; `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), `summary` (e.g. `auto`), `context` (`auto`, `current_turn`, `all_turns`), `mode`, `experimental`; `generate_summary` deprecated. |
 | `prompt_cache_key` | string or null | |
 | `prompt_cache_retention` | `in_memory`, `24h`, or null | **Deprecated**; use `prompt_cache_options.ttl`. |
@@ -136,18 +154,57 @@ Sources: Responses create reference; migrate-to-responses.md.
 - `delta` fields: `role` (`developer`, `system`, `user`, `assistant`, `tool`), `content` (string or null), `refusal` (string or null), `tool_calls` (array with `index`, `id`, `function` {`name`, `arguments`}, `type: "function"`).
 - `finish_reason` is null while streaming. Values: `stop`, `length`, `tool_calls`, `content_filter`, `function_call` (deprecated).
 - Usage: with `stream_options: {"include_usage": true}`, the last chunk has an empty `choices` array and carries `usage` for the whole request. It is null on other chunks. The final usage chunk may not arrive if the stream is interrupted or cancelled.
-- Wire framing: the streaming guide says "server-sent events"; the chunk example shows bare JSON. The `data: ` prefix and the `[DONE]` terminator were **not found in the docs as read**. A search result also did not confirm `[DONE]`.
-- Mid-stream errors: not found in the docs for Chat streaming.
+- Wire framing: chunks are data-only SSE frames. On normal completion the last frame is `data: [DONE]`. `[DONE]` is literal text, not JSON, and has no `event:` line (spec, `POST /chat/completions` 200 description; read 2026-12-13). The `stream` field description says the same: the stream is "terminated by a `data: [DONE]` message".
+- Mid-stream errors: if a failure occurs after streaming starts, a data frame may hold a JSON object with an `error` field instead of a chunk. An interrupted stream may end without `[DONE]` (spec, same description; read 2026-12-13).
 
-**Responses API.** Sources: streaming-responses.md; Responses streaming-events reference (partially read).
+**Responses API.** Sources: streaming-responses.md; Responses streaming-events reference (read in full on 2026-12-13); spec.
 - Enable with `stream: true`. Transport is SSE. WebSocket mode is a separate transport.
 - Event names named in the guide: `response.created`, `response.output_text.delta`, `response.output_text.done`, `response.completed`, `response.incomplete`, `response.failed`, `error`.
-- Events carry a `type` property.
+- Events carry a `type` property and a `sequence_number` (integer).
 - `response.output_text.done` finalizes one text part, not the whole response.
 - Treat streamed text as provisional until `response.completed` arrives.
 - The guide warns the iterator "can return without an exception even when the response is unfinished." Check for a completed, failed, or incomplete event.
-- Raw SSE framing (`event:` / `data:` lines), `[DONE]` presence, and the payload schemas for `response.output_text.delta` and `error` were **not found in the docs as read**. The streaming-events reference is about 1.9M characters and was read only to 200,000.
 - Background + streaming: resume from the last saved event cursor (cursor format not stated).
+
+**Responses wire framing (2026-12-13).** The spec's streaming example for `POST /responses` (path `/responses`, example "Streaming") shows each event as an `event: <type>` line followed by a `data: <json>` line and a blank line. The JSON `type` matches the `event:` name. The example also shows an SSE comment line (`: Intermediate response events omitted.`). The 200 response lists `text/event-stream` with schema `ResponseStreamEvent`.
+
+**`[DONE]` on Responses (2026-12-13).** Not stated. No Responses page or spec entry mentions `[DONE]`. The spec example stream ends at `event: response.completed` with no `[DONE]` line after it. The streaming-events reference documents no `[DONE]` or `done` event. The official Python SDK stops reading on a `[DONE]` data line in its shared stream loop for all endpoints (`_streaming.py`), so that does not show that Responses sends one. Adapter rule that follows from this: treat `response.completed`, `response.incomplete` or `response.failed` as the end; ignore a `[DONE]` line if one arrives; treat a stream that closes without one of those three events as broken.
+
+**Where usage arrives (2026-12-13).** Usage is inside the `response` object of the terminal event, at `response.usage` (`ResponseUsage`). The streaming-events reference shows it in the `response.completed` example. Shape: `input_tokens`, `input_tokens_details` {`cached_tokens`, `cache_write_tokens`, optional `cache_write_tokens_details` {`ttl_30m_tokens`, `ttl_12h_tokens`}}, `output_tokens`, `output_tokens_details` {`reasoning_tokens`}, `total_tokens`. On `response.failed` and `response.incomplete` the field is typed `optional ResponseUsage or null`, and both examples show `"usage": null`. The docs do not say whether usage is filled in on those two events in practice. The delta events carry no usage.
+
+**Event payloads (2026-12-13).** Source: streaming-events reference, one section per event; the spec schemas match. Examples below are shortened (`...` marks removed fields).
+
+`response.output_text.delta` (`ResponseTextDeltaEvent`). Fields: `type`, `item_id` (string), `output_index` (integer), `content_index` (integer), `delta` (string), `logprobs` (array of `{ token, logprob, top_logprobs? }`), `sequence_number`. Example from the page:
+
+```json
+{"type":"response.output_text.delta","item_id":"msg_123","output_index":0,"content_index":0,"delta":"In","sequence_number":1,"logprobs":[]}
+```
+
+`response.completed` (`ResponseCompletedEvent`). Fields: `type`, `response` (the full Response object), `sequence_number`. Example (shortened):
+
+```json
+{"type":"response.completed","sequence_number":1,"response":{"id":"resp_123","object":"response","status":"completed","completed_at":1740855870,"error":null,"incomplete_details":null,"model":"gpt-6.3-astra","store":false,"output":[{"id":"msg_123","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"In a shimmering forest ...","annotations":[],"logprobs":[]}]}],"usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":0}, "...": "..."}}
+```
+
+`response.incomplete` (`ResponseIncompleteEvent`). Same three fields. In the example `response.status` is `"incomplete"`, `incomplete_details` is `{"reason":"max_output_tokens"}`, `error` is null, `output` is `[]`, `usage` is null.
+
+```json
+{"type":"response.incomplete","sequence_number":1,"response":{"id":"resp_123","status":"incomplete","completed_at":null,"error":null,"incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":null, "...": "..."}}
+```
+
+`response.failed` (`ResponseFailedEvent`). Same three fields. `response.status` is `"failed"` and `response.error` is a `ResponseError`: `code` (enum), `message` (string), optional `misalignment` object. Listed `code` values include `server_error`, `rate_limit_exceeded`, `invalid_prompt`, `data_residency_mismatch`, `bio_policy`, `misalignment_policy_violation`, `vector_store_timeout`, and image errors (`invalid_image`, `image_too_large`, and others; 21 in all).
+
+```json
+{"type":"response.failed","sequence_number":1,"response":{"id":"resp_123","status":"failed","completed_at":null,"error":{"code":"server_error","message":"The model failed to generate a response."},"incomplete_details":null,"output":[],"usage":null, "...": "..."}}
+```
+
+`error` (`ResponseErrorEvent`). Fields, all required: `type` (always `"error"`), `code` (string or null), `message` (string), `param` (string or null), `sequence_number`. The fields sit at the top level; there is no nested `error` object and no error `type` such as `server_error`. Example from the page:
+
+```json
+{"type":"error","code":"ERR_SOMETHING","message":"Something went wrong","param":null,"sequence_number":1}
+```
+
+Whether a `response.failed` event follows an `error` event, or the stream simply ends: not stated.
 
 ## 5. Prompt caching
 
@@ -165,7 +222,7 @@ Source: prompt-caching.md.
 
 ## 6. Usage objects
 
-**Responses** (`usage`, source: Responses create reference): `input_tokens`, `input_tokens_details` {`cached_tokens`, `cache_write_tokens`, `cache_write_tokens_details`}, `output_tokens`, `output_tokens_details` {`reasoning_tokens`}, `total_tokens`.
+**Responses** (`usage`, source: Responses create reference): `input_tokens`, `input_tokens_details` {`cached_tokens`, `cache_write_tokens`, `cache_write_tokens_details`}, `output_tokens`, `output_tokens_details` {`reasoning_tokens`}, `total_tokens`. In a stream the same object arrives as `response.usage` inside the terminal event; see section 4 (2026-12-13).
 
 **Chat Completions** (`usage`, source: Chat create reference): `prompt_tokens`, `completion_tokens`, `total_tokens` (each default 0); `prompt_tokens_details` {`cached_tokens`, `cache_write_tokens`, `audio_tokens`, `image_tokens`, `text_tokens`}; `completion_tokens_details` {`reasoning_tokens`, `audio_tokens`, `accepted_prediction_tokens`, `rejected_prediction_tokens`, `text_tokens`}.
 
@@ -189,30 +246,44 @@ Source: structured-outputs.md (first 100,000 characters only).
 
 Source: reasoning.md; Chat and Responses references.
 - Rejected parameters: the guide does not say which parameters reasoning models reject. The only documented rejection: effort `none` is refused by GPT-6 Astra, GPT-6.2 Astra and GPT-6.2 Sol. GPT-6 Astra returns HTTP 400 for `none`. GPT-6.1 Sol rejects `none` and `minimal`.
+- Sampling parameters (`temperature`, `top_p`), checked again on 2026-12-13: **not stated.** The Responses create reference gives only the range and default and says to change one or the other, not both. The reasoning guide does not mention `temperature` or `top_p`. The model pages read (GPT-6.3 Astra, GPT-6 Sol, GPT-5.5) list modalities, limits and prices but no supported-parameter list. The spec's Chat Completions create description says parameter support "can differ" for reasoning models and points to the reasoning guide for "the current state of unsupported parameters", but that guide has no such list. Whether these parameters are rejected (and with what error) or ignored is not documented. Forum posts report HTTP 400 "Unsupported parameter" errors, but forum posts are not official and are not used here.
+- The documented 400 body shape for an invalid request is the general error body in section 11. A specific error `code` for an unsupported parameter is not documented on the pages read.
 - Defaults: GPT-6 Sol, GPT-6 Luna, GPT-5.5, GPT-5.6 default to `medium`. Per-model defaults for others: not stated.
 - Recommendation: Responses for reasoning models; Chat Completions "still supported" but Responses is preferred. Chat uses `reasoning_effort`; Responses uses `reasoning.effort`. Function calling with GPT-6 Astra and GPT-6.1 Sol requires Responses (as stated in the guide).
 - Reasoning summaries appear in `reasoning` output items only when requested. Raw reasoning text is not returned. In stateless mode (`store: false` or ZDR), reasoning items include `encrypted_content` by default.
 
 ## 10. Models list
 
-Source: models.md.
-- `GET /v1/models` is shown in the examples. Response fields `id`, `object`, `created`, `owned_by`: not found in the docs as read.
-- Context window, max output tokens, pricing, capability flags, supported parameters: **not found in the docs** on the models page. The page links to all-models and pricing pages (not read).
+Sources: models.md; models list reference and spec `ListModelsResponse` / `Model` (read 2026-12-13).
+- `GET /v1/models` returns `{ "object": "list", "data": [Model, ...] }`. Both fields are required.
+- Each `Model`: `id` (string), `object` (always `"model"`), `created` (Unix seconds), `owned_by` (string), and `shutdown_date` (`YYYY-MM-DD` date, or null if no shutdown is announced). `id`, `object`, `created`, `owned_by` are required; `shutdown_date` is optional.
+- Spec example of one model: `{"id":"gpt-4o-2024-05-13","object":"model","created":1686935002,"owned_by":"openai","shutdown_date":"2026-10-23"}`.
+- Paging: none. No `after`, `limit` or `has_more` parameter or field is documented; the request takes no query parameters. A 403 is documented when the credential may not list models.
+- Context window, max output tokens and prices are **not in the list response**. They appear only on the per-model doc pages, for example the GPT-6.3 Astra page lists a 1,050,000 context window, 922,000 maximum input tokens, 128,000 max output tokens and per-1M-token prices. An adapter must keep these limits in its own configuration.
 - The page says the latest models support "text and image input, text output, multilingual capabilities, and vision."
 
 ## 11. Errors
 
 Sources: error-codes.md; rate-limits.md.
-- **Body:** `error.code`, `error.type`, `error.param` are named. `error.message` appears only in SDK examples; the full body shape is not documented on this page.
+- **Body (2026-12-13, spec `ErrorResponse` and `Error`):** `{ "error": { "message", "type", "param", "code" } }`. All four are required. `message` and `type` are strings. `param` and `code` are string or null. An optional `misalignment` object may also appear. The `/responses` path uses this body for 400, 404, 429 and 503. Spec example for 429:
+
+  ```json
+  {"error":{"message":"Your request rate increased too quickly. Please reduce the request rate and gradually increase it again.","type":"rate_limit_error","param":null,"code":"slow_down"}}
+  ```
+
+  The error-codes guide gives one more worked case: a 400 `invalid_request_error` with `error.param` set to `service_tier` for a disallowed service tier.
+- **Responses 400:** described in the spec as "Invalid response request or incompatible request parameters."
 - **Status codes (error-codes.md):** 400 (invalid `service_tier`, etc.), 401 (invalid or missing auth; wrong org; IP not authorized), 403 (region not supported), 404 (not found; `model_not_found`), 409 (not in the page's HTTP list; SDK ConflictError), 413 and 422 (not in the HTTP list; SDK UnprocessableEntityError), 429 (rate limit, `slow_down`, or spend/quota), 500 (server error), 503 (`server_is_overloaded`).
 - **Codes seen:** `model_not_found`, `slow_down`, `server_is_overloaded`, `rate_limit_exceeded`, `credit_balance_exhausted`, `project_spend_limit_exceeded`, `organization_spend_limit_exceeded`, `previous_response_not_found`, `websocket_connection_limit_reached`.
-- **Types seen:** `rate_limit_error`, `service_unavailable_error`, `invalid_request_error`, `insufficient_quota`.
+- **Types seen:** `rate_limit_error`, `service_unavailable_error`, `invalid_request_error`, `insufficient_quota`. The spec examples also use `server_error`. No complete list of `type` values is published on the pages read.
 - **Retry guidance:** honor `Retry-After` when present (wait at least that long). Without it: exponential backoff with jitter. Bound attempts and total time. Billing/spend/quota errors are not fixed by retrying. Avoid stacking SDK retries with your own. Official SDKs default to 2 retries (.NET 3).
 - **Other:** ramp traffic no more than 50% every 15 minutes once above 1M input TPM.
 
 ## 12. Rate limits
 
 Source: rate-limits.md.
+
+`Retry-After` (2026-12-13): an integer number of seconds, minimum 1, the minimum wait before retrying (spec `InferenceRateLimited` and `InferenceServiceUnavailable`; rate-limits.md example value `56`). It may be present on a 429 from a temporary rate limit and on a 503 from model overload, and may be omitted. It does not mean quota or billing errors can be fixed by retrying. The `x-ratelimit-reset-*` headers are durations such as `1s`, `3s` or `6m0s` (rate-limits.md header table). The Java and Ruby SDKs can cap the retry delay at 8 seconds even when `Retry-After` is larger.
 
 Headers: `Retry-After`, `x-ratelimit-limit-requests`, `x-ratelimit-limit-tokens`, `x-ratelimit-remaining-requests`, `x-ratelimit-remaining-tokens`, `x-ratelimit-reset-requests`, `x-ratelimit-reset-tokens`, plus project-scoped `x-ratelimit-limit-project-tokens`, `x-ratelimit-remaining-project-tokens`, `x-ratelimit-reset-project-tokens` (only when a project token limit applies).
 
@@ -232,26 +303,27 @@ Tiers: Free ($100 monthly), Build ($500, after $5 credit purchases), Launch ($5,
 - Chat `function_call` finish reason: deprecated.
 - Assistants API: sunset August 26, 2026.
 
-## Not confirmed / not found in the docs
-
-- Chat streaming `data:` framing and `[DONE]` terminator.
-- Responses SSE framing, `event:` names as exact wire lines, and payload schemas for `response.output_text.delta` and `error` (streaming-events reference not read past 200,000 of about 1.9M characters).
-- Mid-stream error shape for either API.
-- Which models require `max_completion_tokens` and which reject `temperature` / `top_p` / `n`.
-- Chat Completions cache fields confirmed only by the Chat reference, not the caching guide.
-- Models list response fields and any capability or pricing data.
-- Error body `error.message` as a documented field; full error envelope.
-- `OpenAI-Beta` and `Idempotency-Key`.
-- Developer vs system role preference (only the migrate guide's mapping).
-- Full structured-output schema keyword list and JSON-mode message requirement.
-
 ## Verification pass (2026-12-12)
 
 A second read confirmed or corrected these points:
 
 - Chat Completions streaming ends with `data: [DONE]`; the usage chunk is sent before it (streaming-events reference).
-- Responses streaming: handle `response.incomplete`, `response.failed` and `error` separately from `response.completed`. Whether a `[DONE]` line exists, and where usage arrives, is still not stated in the pages read.
+- Responses streaming: handle `response.incomplete`, `response.failed` and `error` separately from `response.completed`. Usage and `[DONE]` were resolved on 2026-12-13; see section 4.
 - `prompt_cache_retention` is deprecated on Chat Completions in favour of `prompt_cache_options.ttl` (from a summarized read, not verbatim).
 - "While Chat Completions remains supported, Responses is recommended for all new projects." `store: false` disables storage in either API.
 
-Still open: which models reject `temperature` or `top_p`, which require `max_completion_tokens`, and the HTTP error body shape. None of these is stated in the pages read.
+The HTTP error body shape was resolved on 2026-12-13 (section 11).
+
+## Still unstated (as of 2026-12-13)
+
+Pages searched for these are listed under "Pages read on 2026-12-13" above.
+
+- Which models reject or ignore `temperature` and `top_p` on the Responses API, and the exact error if rejected. Searched: Responses create reference, reasoning guide, three model pages, latest-model guide, error-codes guide, spec.
+- Whether Responses streams ever send `[DONE]`. No page says so, and the spec example ends without one.
+- Whether usage is filled in on `response.failed` and `response.incomplete` (typed optional or null; examples show null).
+- What follows an `error` stream event (a `response.failed` event, or the end of the stream).
+- A specific error `code` for an unsupported parameter, and a full list of error `type` values.
+- Which models require `max_completion_tokens` (Chat Completions only; not needed for the Responses adapter).
+- `OpenAI-Beta` and `Idempotency-Key` headers.
+- Developer vs system role preference (only the migrate guide's mapping).
+- Full structured-output schema keyword list and the JSON-mode message requirement.
