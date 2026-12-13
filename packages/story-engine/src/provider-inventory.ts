@@ -1,0 +1,94 @@
+import { checkedJson, headers, lmStudioRoot, openAiRoot, providerFetch } from "./provider-http.js";
+import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
+import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
+
+/** Model inventory for text profiles, and the LM Studio load step that depends on it. */
+
+export function inventoryRows(data: Record<string, any> | any[]): any[] {
+  return Array.isArray(data) ? data : Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
+}
+
+export function inventoryItems(models: any[], advertiseResponseFormat = false): ModelInventoryItem[] {
+  return models.flatMap((model: any) => {
+    const instances = Array.isArray(model.loaded_instances) ? model.loaded_instances : [];
+    const parameterValues = model?.supported_parameters;
+    const supportedParameters = Array.isArray(parameterValues)
+      && parameterValues.length <= 128
+      && parameterValues.every((value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 128)
+      ? [...new Set(parameterValues)]
+      : null;
+    // A successful text inventory always records what was observed. Null is
+    // unknown (absent/malformed); [] is the provider's explicit negative.
+    const responseFormatAdvertisement = { supportedParameters, discoveredAt: new Date().toISOString() };
+    if (instances.length) return instances.map((instance: any) => ({
+      id: String(model.key || model.id || instance.id || ""),
+      displayName: String(model.display_name || model.name || model.key || model.id || ""),
+      loaded: true,
+      instanceId: String(instance.id || model.key || model.id || ""),
+      contextLength: Number(instance.config?.context_length || instance.context_length || model.max_context_length || 0), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+    }));
+    return [{
+      id: String(model.id || model.key || ""),
+      displayName: String(model.name || model.display_name || model.id || model.key || ""),
+      loaded: Boolean(model.loaded),
+      instanceId: String(model.instance_id || model.id || model.key || ""),
+      contextLength: Number(model.context_length || model.max_context_length || model.loaded_context_length || 0), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+    }];
+  }).filter((model: ModelInventoryItem) => model.id);
+}
+
+export function textPricing(model: any): ModelInventoryItem["pricing"] | undefined {
+  const pricing = model?.pricing && typeof model.pricing === "object" ? model.pricing : {};
+  const entries = [
+    ["input_token", "token", pricing.prompt],
+    ["output_token", "token", pricing.completion]
+  ].flatMap(([billable, unit, raw]) => {
+    const costUsd = Number(raw);
+    return Number.isFinite(costUsd) && costUsd >= 0 ? [{ billable: String(billable), unit: String(unit), costUsd }] : [];
+  });
+  return entries.length ? { category: "text", entries } : undefined;
+}
+
+export async function discoverModels(
+  profile: TextProviderProfile,
+  transport: ProviderTransport = defaultProviderTransport()
+): Promise<ModelInventoryItem[]> {
+  const url = profile.providerType === "lmstudio"
+    ? `${lmStudioRoot(profile.baseUrl)}/api/v1/models`
+    : `${openAiRoot(profile.baseUrl)}/models`;
+  const data = await checkedJson(await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport), profile, "model discovery", url);
+  const rows = inventoryRows(data);
+  const items = inventoryItems(rows, true);
+  if (profile.providerType !== "openrouter") return items;
+  const byId = new Map(rows.map((row: any) => [String(row.id || row.key || ""), row]));
+  return items.map((item) => {
+    const pricing = textPricing(byId.get(item.id));
+    return { ...item, ...(pricing ? { pricing } : {}) };
+  });
+}
+
+export async function ensureLmStudioModelLoaded(
+  profile: TextProviderProfile,
+  operation: string,
+  transport: ProviderTransport = defaultProviderTransport()
+): Promise<void> {
+  if (profile.providerType !== "lmstudio" || !profile.model.trim()) return;
+  try {
+    const models = await discoverModels(profile, transport);
+    const requested = profile.model.trim().toLowerCase();
+    const matches = models.filter((item) => item.id.trim().toLowerCase() === requested || item.instanceId.trim().toLowerCase() === requested);
+    if (!matches.length) return;
+    if (matches.some((item) => item.loaded)) return;
+    const targetModelId = matches[0]?.id || profile.model.trim();
+    const url = `${lmStudioRoot(profile.baseUrl)}/api/v1/models/load`;
+    const response = await providerFetch(profile, operation, url, {
+      method: "POST",
+      headers: headers(profile, url),
+      body: JSON.stringify({ model: targetModelId })
+    }, transport);
+    if (!response.ok) return;
+    await checkedJson(response, profile, operation, url);
+  } catch {
+    // If discovery or loading fails, allow the actual request to execute or report its own error.
+  }
+}

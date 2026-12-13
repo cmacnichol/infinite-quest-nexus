@@ -4,6 +4,7 @@ import { ContextBudgetError, assertOutputFeasible } from "./context-budget.js";
 import { formatNarrationParagraphs } from "./narration-formatting.js";
 import type { PreparedResponseContract, PreparedResponseContractV2 } from "../../contracts/src/text-response-format.js";
 import { prepareResponseContract } from "./provider-response-format.js";
+import { textWireFor } from "./providers/text/wires.js";
 import {
   bindFrozenResponseContractInvocationV2,
   type FrozenResponseContractsV2,
@@ -240,40 +241,20 @@ function serializeProviderRequestInternal(
   const temperature = isRecovery ? 0.2 : frozenParameters ? frozenTemperature : profile.temperature;
   const rejectedResponse = completeRejectedDraftContent(request);
   const lmStudioChatCompletions = profile.providerType === "lmstudio" && responseContract?.mode === "json_schema";
-  const payload = profile.providerType === "lmstudio" && !lmStudioChatCompletions
-    ? {
-        model: profile.model,
-        input: recoveryInput(request),
-        store: true,
-        stream: Boolean(request.onChunk),
-        ...(temperature === undefined ? {} : { temperature }),
-        max_output_tokens: profile.maxOutputTokens,
-        system_prompt: request.systemPrompt
-      }
-    : {
-        model: profile.model,
-        messages: [
-          { role: "system", content: request.systemPrompt },
-          { role: "user", content: request.input },
-          ...(isRecovery && rejectedResponse
-            ? [{ role: "assistant", content: rejectedResponse }]
-            : []),
-          ...(isRecovery ? [{ role: "user", content: request.recoveryInput! }] : [])
-        ],
-        ...(temperature === undefined ? {} : { temperature }),
-        max_tokens: profile.maxOutputTokens,
-        ...frozenOpenAiParameters,
-        ...(responseContract?.mode === "json_schema" ? {
-          response_format: { type: "json_schema", json_schema: { name: responseContract.schemaName, strict: true, schema: responseContract.schema } },
-          ...(profile.providerType === "openrouter" && responseContract.version === 1 ? { provider: { require_parameters: true, only: responseContract.providerRoutingSlugs } }
-            : profile.providerType === "openrouter" && responseContract.version === 2 && responseContract.admission.basis === "model_verified"
-              ? { provider: { require_parameters: true, only: responseContract.admission.verification.providerRoutingSlugs } } : {}),
-          ...(profile.providerType === "openrouter" && responseContract.version === 2 && responseContract.admission.basis === "preset_trusted"
-            && boundPreset && !boundPreset.remoteRouting
-            ? { provider: { ...boundPreset.candidate.providerPolicy, require_parameters: true } } : {})
-        } : responseContract?.mode === "json_object" ? { response_format: { type: "json_object" } } : options.responseFormat === false ? {} : { response_format: { type: "json_object" } }),
-        ...(request.onChunk ? { stream: true, stream_options: { include_usage: true } } : {})
-      };
+  const payload = textWireFor(profile.providerType, responseContract?.mode === "json_schema").buildPayload({
+    profile,
+    systemPrompt: request.systemPrompt,
+    input: request.input,
+    ...(request.recoveryInput ? { recoveryInput: request.recoveryInput } : {}),
+    rejectedResponse,
+    foldedInput: recoveryInput(request),
+    streaming: Boolean(request.onChunk),
+    temperature,
+    responseContract,
+    ...(options.responseFormat === undefined ? {} : { responseFormat: options.responseFormat }),
+    frozenParameters: frozenOpenAiParameters,
+    ...(boundPreset ? { boundPreset: { candidate: boundPreset.candidate, remoteRouting: boundPreset.remoteRouting } } : {})
+  });
   const prepared = prepare(payload, options);
   if (lmStudioChatCompletions) return Object.freeze({ ...prepared, lmStudioChatCompletions: true });
   return boundPreset?.responseCache === undefined ? prepared : Object.freeze({ ...prepared, responseCache: boundPreset.responseCache });
@@ -512,36 +493,10 @@ export function serializeLegacyProviderRequest(
   profile = { ...profile, maxOutputTokens: effectiveRequestOutputTokens(profile.maxOutputTokens, request) };
   const rejectedResponse = String(request.rejectedResponse || "").trim()
     .slice(0, Math.max(4_000, Math.min(80_000, profile.maxOutputTokens * 4)));
-  if (profile.providerType === "lmstudio") {
-    const payload: Record<string, unknown> = {
-      model: profile.model,
-      input: request.previousResponseId && request.recoveryInput
-        ? request.recoveryInput
-        : request.recoveryInput
-          ? `${request.input}${rejectedResponse ? `\n\nREJECTED RESPONSE TO REWRITE:\n${rejectedResponse}` : ""}\n\nRECOVERY REQUIREMENT:\n${request.recoveryInput}`
-          : request.input,
-      store: true,
-      stream: Boolean(request.onChunk),
-      temperature: request.recoveryInput ? 0.2 : profile.temperature,
-      max_output_tokens: profile.maxOutputTokens
-    };
-    if (request.previousResponseId) payload.previous_response_id = request.previousResponseId;
-    else payload.system_prompt = request.systemPrompt;
-    return prepare(payload, options);
-  }
-  return prepare({
-    model: profile.model,
-    messages: [
-      { role: "system", content: request.systemPrompt },
-      { role: "user", content: request.input },
-      ...(request.recoveryInput ? [
-        { role: "assistant", content: rejectedResponse || "The previous response was incomplete or invalid." },
-        { role: "user", content: request.recoveryInput }
-      ] : [])
-    ],
-    temperature: request.recoveryInput ? 0.2 : profile.temperature,
-    max_tokens: profile.maxOutputTokens,
-    ...(options.responseFormat === false ? {} : { response_format: { type: "json_object" } }),
-    ...(request.onChunk ? { stream: true, stream_options: { include_usage: true } } : {})
-  }, options);
+  return prepare(textWireFor(profile.providerType, false).buildLegacyPayload({
+    profile,
+    request,
+    rejectedResponse,
+    ...(options.responseFormat === undefined ? {} : { responseFormat: options.responseFormat })
+  }), options);
 }

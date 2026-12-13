@@ -1,0 +1,61 @@
+# ADR 0053: Native wire dialects per provider type
+
+## Status
+
+Accepted 2026-12-12. Only the adapter seam is built. The Anthropic and OpenAI provider types are not built or tested against live accounts.
+
+## Context
+
+Text requests used two wire dialects: Chat Completions and LM Studio native. OpenAI and Anthropic were reachable only through OpenRouter or an OpenAI-compatible endpoint.
+
+The published API documentation was read on 2026-12-12 and recorded in `docs/review/provider-api-sources/`. It shows that the compatible routes lose features:
+
+- Anthropic's OpenAI-compatible layer does not support prompt caching, and Anthropic does not recommend it for production.
+- OpenAI recommends the Responses API for new projects. The 12-hour cache retention exists only there.
+- Anthropic's API version `2026-10-21` rejects `temperature`, `top_p` and `top_k` on every model, and current models reject assistant prefill.
+- LM Studio offers schema-bound output only on Chat Completions, as `0050-lm-studio-structured-output.md` already assumes.
+
+Each dialect also has its own stream grammar and terminal event, and counts cached tokens differently.
+
+A request body is hashed and bound to validated drafts and checkpoints. `0052-stable-prefix-story-context.md` froze the context layout on each job so a change of bytes does not stop jobs already prepared.
+
+## Decision
+
+A provider type owns its wire dialects, and each new first-party type uses the vendor's native dialect:
+
+| Provider type | Wire dialect |
+| --- | --- |
+| Anthropic | Messages |
+| OpenAI | Responses, with `store: false` |
+| OpenRouter, OpenAI-compatible, Manifest | Chat Completions |
+| LM Studio | LM Studio native, and Chat Completions for schema-bound requests |
+
+Further rules:
+
+- An Anthropic profile has no sampling settings. Requests use the current API version and send no sampling parameters.
+- Anthropic and OpenAI have one request shape for story turns and world authoring. They have no stateful variant.
+- LM Studio story turns send `store: false`. World authoring stays stateful until it leaves the legacy path.
+- Manifest remains a provider type and shares the Chat Completions adapter.
+- Each adapter declares its capabilities: sampling, the token-limit field, structured-output modes, cache mode and how usage is counted.
+- Each job records one dialect revision beside its context layout. Any change to the bytes of a dialect is a new revision. A job keeps the revision it was prepared with. The name avoids "wire version", which `0050-lm-studio-structured-output.md` uses for schema registries.
+- Anthropic requests carry one cache breakpoint at the stable-prefix boundary, with a lifetime set on the profile and defaulting to one hour. OpenRouter requests carry a marker for models whose listing has a cache-write price. OpenAI requests carry a prompt cache key.
+- The request timeout is an idle limit for streamed requests and a total limit for the others.
+- Anthropic and OpenAI profiles hold per-model prices, because neither model list returns them.
+- Anthropic and OpenAI profiles accept a custom base URL. Only the first-party hosts are tested.
+
+## Alternatives considered
+
+- **OpenAI on Chat Completions.** It reuses the existing wire, but `max_tokens` is deprecated there and the long cache retention is not offered.
+- **Anthropic on an older API version to retain temperature.** The documentation does not state that the older version still accepts it.
+- **A separate flag per byte-level feature.** Flags multiply the combinations that the golden request test must pin.
+- **A second, moving Anthropic breakpoint.** The context is rebuilt with retrieval on each turn, so the tail may not repeat. It can be added after measurement.
+- **A shipped price table.** It is wrong after each price change.
+
+## Consequences
+
+- A user who sets a temperature gets no effect on an Anthropic profile, so the setting is absent there.
+- The stream reader needs a framer for named events and an interpreter per dialect before either new type can stream.
+- Each new provider type needs a database migration for the provider type constraint.
+- No test in the repository can prove that a live account accepts a request. Each new type ends with a manual check on a real account.
+- Several OpenAI details are not stated in the documentation as read: which models reject sampling parameters, where usage arrives in a Responses stream, and the HTTP error body. They must be confirmed before that adapter is written.
+- Retiring the legacy serializer is outside this decision. World authoring still depends on it.
