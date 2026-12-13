@@ -5,9 +5,9 @@ import type { ProviderTransport } from "../../provider-transport.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { anthropicMessagesWire } from "./anthropic-messages-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest } from "./prepared.js";
-import { safeObservedIdentity, safeResponseIdentity } from "./stream.js";
+import { incompleteStreamError, readSseStream, safeObservedIdentity, safeResponseIdentity } from "./stream.js";
 
-/** Anthropic's Messages API (`POST /v1/messages`), without streaming. */
+/** Anthropic's Messages API (`POST /v1/messages`), streamed or whole. */
 
 const tokens = (value: unknown): number | null => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : null;
 
@@ -44,15 +44,81 @@ async function failure(response: Response): Promise<Error> {
   });
 }
 
+/** The status an error reported inside a stream would have had as a response of its own. */
+const STREAM_ERROR_STATUS: Readonly<Record<string, number>> = {
+  overloaded_error: 529, rate_limit_error: 429, api_error: 500, timeout_error: 504,
+  authentication_error: 401, permission_error: 403, not_found_error: 404, invalid_request_error: 400
+};
+
+/** The failure an `error` event reports after the response began. */
+function streamFailure(event: Record<string, any>): Error {
+  const type = typeof event.error?.type === "string" ? event.error.type.slice(0, 100) : "";
+  const message = typeof event.error?.message === "string" && event.error.message.trim()
+    ? event.error.message.trim().slice(0, 2000) : "The provider reported an error.";
+  const status = STREAM_ERROR_STATUS[type] ?? 502;
+  return Object.assign(new ProviderHttpError(status, null, `Provider stream failed: ${message}${type ? ` (${type})` : ""}`),
+    status === 529 || status === 500 || status === 504 ? { routeFailureReason: "provider_unavailable" } : {});
+}
+
+/**
+ * The message a stream describes. `message_start` gives the id, the model and the input usage. Each
+ * `message_delta` gives cumulative usage, so the last value of each count is the total.
+ */
+function streamedMessage(records: readonly Record<string, any>[], content: string): Record<string, any> {
+  const start = records.find((record) => record.type === "message_start")?.message ?? {};
+  const deltas = records.filter((record) => record.type === "message_delta");
+  return {
+    id: start.id,
+    model: start.model,
+    stop_reason: deltas.findLast((record) => typeof record.delta?.stop_reason === "string")?.delta.stop_reason,
+    usage: Object.assign({}, start.usage, ...deltas.map((record) => record.usage)),
+    content: [{ type: "text", text: content }]
+  };
+}
+
 export async function callAnthropicMessages(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
   if (request.responseContract) throw new Error("An Anthropic profile does not accept a prepared response contract.");
   const prepared = request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request);
   const url = anthropicMessagesWire.endpoint(profile);
-  // The request is not streamed, so the profile's request timeout limits the whole of it.
-  const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal);
+  // For a streamed request the profile's request timeout is an idle limit; otherwise it limits the whole request.
+  const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
   await reportResponseHeaders(request, response);
   if (!response.ok) throw await failure(response);
-  const data = await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
+  let data: Record<string, any>;
+  if (request.onChunk && response.headers.get("content-type")?.includes("event-stream")) {
+    // The events are also kept here, so a stream that breaks while it is read still reports its id and usage.
+    const records: Record<string, any>[] = [];
+    let content = "";
+    const evidence = () => {
+      const { reported, usage } = usageOf(streamedMessage(records, content).usage);
+      const responseId = safeResponseIdentity(records.find((record) => record.type === "message_start")?.message?.id);
+      return {
+        partialContent: content,
+        ...(responseId ? { responseId, providerResponseId: responseId } : {}),
+        ...(reported ? { observedUsage: usage } : {})
+      };
+    };
+    let terminalSignal = false;
+    try {
+      ({ terminalSignal } = await readSseStream(response, async (delta, accumulated) => {
+        content = accumulated;
+        await request.onChunk!(delta, accumulated);
+      }, (document, state, eventName) => {
+        const event = anthropicMessagesWire.interpretStream(document, state, eventName);
+        if (event?.record) records.push(event.record);
+        return event;
+      }, profile, "story generation", url));
+    } catch (error) {
+      throw error && typeof error === "object" ? Object.assign(error, evidence()) : error;
+    }
+    data = streamedMessage(records, content);
+    const reportedError = records.find((record) => record.type === "error");
+    if (reportedError || !terminalSignal) {
+      throw Object.assign(reportedError ? streamFailure(reportedError) : incompleteStreamError(), evidence());
+    }
+  } else {
+    data = await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
+  }
   const responseId = safeResponseIdentity(data.id) ?? "";
   const { reported, usage } = usageOf(data.usage);
   // The stop reason says whether the content can be used, so it is read first.

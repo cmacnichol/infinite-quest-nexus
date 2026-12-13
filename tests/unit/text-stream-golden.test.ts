@@ -10,17 +10,19 @@ import { textWires } from "../../packages/story-engine/src/providers/text/wires.
  * events and the terminal signal. The snapshots were recorded before the reader was split into a framer and
  * per-dialect interpreters.
  */
-type Dialect = "openai_chat" | "lmstudio_native";
+type Dialect = "openai_chat" | "lmstudio_native" | "anthropic_messages";
 
 const URLS: Record<Dialect, string> = {
   openai_chat: "https://openrouter.ai/api/v1/chat/completions",
-  lmstudio_native: "http://lmstudio.test:1234/api/v1/chat"
+  lmstudio_native: "http://lmstudio.test:1234/api/v1/chat",
+  anthropic_messages: "https://api.anthropic.com/v1/messages"
 };
 
 function profile(dialect: Dialect): TextProviderProfile {
   return {
-    providerType: dialect === "lmstudio_native" ? "lmstudio" : "openrouter",
-    baseUrl: dialect === "lmstudio_native" ? "http://lmstudio.test:1234/v1" : "https://openrouter.ai/api/v1",
+    providerType: dialect === "lmstudio_native" ? "lmstudio" : dialect === "anthropic_messages" ? "anthropic" : "openrouter",
+    baseUrl: dialect === "lmstudio_native" ? "http://lmstudio.test:1234/v1"
+      : dialect === "anthropic_messages" ? "https://api.anthropic.com" : "https://openrouter.ai/api/v1",
     model: "vendor/model-a", contextWindowTokens: 131_072, maxOutputTokens: 4_096, temperature: 0.8, apiKey: "test-key", configuration: {}
   };
 }
@@ -89,7 +91,47 @@ const NATIVE_STREAMS: Record<string, string> = {
   "deltas without end": native("chat.start") + native("message.delta", { content: "The door " }) + native("message.delta", { content: "opens." })
 };
 
+/**
+ * Anthropic Messages streams, in the event shapes recorded in `docs/review/provider-api-sources/anthropic.md`:
+ * every event is named, a ping can come anywhere, a thinking block comes before the text, usage is cumulative and
+ * `message_stop` closes the stream.
+ */
+const messages = (type: string, body: Record<string, unknown> = {}) => `event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`;
+const messageStart = (usage: Record<string, unknown> = { input_tokens: 25, output_tokens: 1 }) => messages("message_start", { message: {
+  id: "msg_01", type: "message", role: "assistant", content: [], model: "claude-test-model-20260101", stop_reason: null, stop_sequence: null, usage } });
+const textBlockStart = (index = 0) => messages("content_block_start", { index, content_block: { type: "text", text: "" } });
+const textDelta = (text: string, index = 0) => messages("content_block_delta", { index, delta: { type: "text_delta", text } });
+const blockStop = (index = 0) => messages("content_block_stop", { index });
+const messageDelta = (stop_reason: string | null, usage: Record<string, unknown> = { output_tokens: 15 }) =>
+  messages("message_delta", { delta: { stop_reason, stop_sequence: null }, usage });
+const messageStop = messages("message_stop");
+const thinkingBlock = messages("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "", signature: "" } })
+  + messages("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: "Consider the door." } })
+  + messages("content_block_delta", { index: 0, delta: { type: "signature_delta", signature: "c2lnbmF0dXJl" } }) + blockStop(0);
+const MESSAGES_OPENING = messageStart() + textBlockStart() + messages("ping") + textDelta("The door ") + textDelta("opens");
+
+const MESSAGES_STREAMS: Record<string, string> = {
+  "start, ping, deltas, stop reason and stop": MESSAGES_OPENING + textDelta(" — slowly.") + blockStop() + messageDelta("end_turn") + messageStop,
+  "thinking before the text": messageStart() + thinkingBlock + textBlockStart(1) + textDelta("The door opens.", 1) + blockStop(1)
+    + messageDelta("end_turn") + messageStop,
+  "an unknown event and an unknown delta": messageStart() + messages("future_event", { detail: "new" }) + textBlockStart()
+    + messages("content_block_delta", { index: 0, delta: { type: "future_delta", value: "ignored" } }) + textDelta("Open.") + blockStop()
+    + messageDelta("end_turn") + messageStop,
+  "cumulative usage over two closing events": MESSAGES_OPENING + blockStop() + messageDelta(null, { output_tokens: 9 })
+    + messageDelta("max_tokens", { input_tokens: 25, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 15 }) + messageStop,
+  "overload error event": MESSAGES_OPENING + messages("error", { error: { type: "overloaded_error", message: "Overloaded" } }),
+  "closed without the stop event": MESSAGES_OPENING + blockStop() + messageDelta("end_turn")
+};
+
 describe("text stream golden reads", () => {
+  for (const [name, text] of Object.entries(MESSAGES_STREAMS)) {
+    it(`anthropic_messages: ${name}`, async () => {
+      expect(await read("anthropic_messages", text)).toMatchSnapshot();
+    });
+    it(`anthropic_messages in 7-byte reads: ${name}`, async () => {
+      expect(await read("anthropic_messages", text, { chunkBytes: 7 })).toEqual(await read("anthropic_messages", text));
+    });
+  }
   for (const [name, text] of Object.entries(CHAT_STREAMS)) {
     it(`openai_chat: ${name}`, async () => {
       expect(await read("openai_chat", text)).toMatchSnapshot();
@@ -271,5 +313,93 @@ describe("an LM Studio native stream that fails after it began", () => {
     const { value, error } = await run(lmStudio, LMSTUDIO_COMPLETE);
     expect(error).toBeUndefined();
     expect(value).toMatchObject({ content: "The door opens", responseId: "resp_1" });
+  });
+});
+
+describe("an Anthropic Messages stream", () => {
+  const anthropic: TextProviderProfile = { ...openRouter, providerType: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-test-model" };
+
+  it("shows each text delta as it arrives and records the stop reason and usage", async () => {
+    const result = await run(anthropic, MESSAGES_STREAMS["start, ping, deltas, stop reason and stop"]!);
+    expect(result.error).toBeUndefined();
+    expect(result.shown).toBe("The door opens — slowly.");
+    expect(result.value).toMatchObject({
+      content: "The door opens — slowly.", responseId: "msg_01", finishReason: "end_turn", outputLimited: false,
+      returnedModel: "claude-test-model", usage: { inputTokens: 25, outputTokens: 15, totalTokens: 40 }, usageReported: true
+    });
+    expect(JSON.parse(result.value!.preparedRequest!.body)).toMatchObject({ stream: true });
+  });
+
+  it("shows no thinking content", async () => {
+    const result = await run(anthropic, MESSAGES_STREAMS["thinking before the text"]!);
+    expect(result).toMatchObject({ shown: "The door opens.", value: { content: "The door opens." } });
+  });
+
+  it("takes the totals from the last closing event and reports the token limit", async () => {
+    const result = await run(anthropic, MESSAGES_STREAMS["cumulative usage over two closing events"]!);
+    expect(result.value).toMatchObject({
+      finishReason: "max_tokens", outputLimited: true,
+      usage: { inputTokens: 1015, outputTokens: 15, totalTokens: 1030, cachedInputTokens: 900 }
+    });
+  });
+
+  it("fails on an overload error event and keeps the text shown so far", async () => {
+    const result = await run(anthropic, MESSAGES_STREAMS["overload error event"]!);
+    expect(result.value).toBeUndefined();
+    expect(result.error).toMatchObject({
+      statusCode: 529, routeFailureReason: "provider_unavailable", message: "Provider stream failed: Overloaded (overloaded_error)",
+      partialContent: "The door opens", providerResponseId: "msg_01", observedUsage: { inputTokens: 25, outputTokens: 1, totalTokens: 26 }
+    });
+    expect(result.shown).toBe("The door opens");
+  });
+
+  it("reports a rate limit inside a stream as a rate limit", async () => {
+    const result = await run(anthropic, MESSAGES_OPENING + messages("error", { error: { type: "rate_limit_error", message: "Too many requests." } }));
+    expect(result.error).toMatchObject({ statusCode: 429, message: "Provider stream failed: Too many requests. (rate_limit_error)" });
+    expect(result.error).not.toHaveProperty("routeFailureReason");
+  });
+
+  it("fails as incomplete when the stream closes without the stop event", async () => {
+    const result = await run(anthropic, MESSAGES_STREAMS["closed without the stop event"]!);
+    expect(result.value).toBeUndefined();
+    expect(result.error).toMatchObject({
+      statusCode: 502, message: "Provider stream ended before the response completed.", partialContent: "The door opens"
+    });
+  });
+
+  it("keeps the response id and usage when the connection breaks while the stream is read", async () => {
+    const opening = new TextEncoder().encode(MESSAGES_OPENING);
+    const transport: ProviderTransport = {
+      fetch: async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(opening); },
+        pull(controller) { controller.error(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })); }
+      }), { status: 200, headers: { "content-type": "text/event-stream" } }),
+      validateSdkEndpoint: async () => undefined, close: async () => undefined
+    };
+    const shown: string[] = [];
+    const error = await callTextProvider(anthropic, { systemPrompt: "s", input: "i", onChunk: (delta) => { shown.push(delta); } }, transport)
+      .catch((thrown: unknown) => thrown);
+    expect(error).toMatchObject({
+      partialContent: "The door opens", responseId: "msg_01", providerResponseId: "msg_01",
+      observedUsage: { inputTokens: 25, outputTokens: 1, totalTokens: 26 }
+    });
+    expect(shown.join("")).toBe("The door opens");
+  });
+
+  it("fails a refusal that arrives in the closing event", async () => {
+    const result = await run(anthropic, MESSAGES_OPENING + blockStop() + messageDelta("refusal") + messageStop);
+    expect(result.error).toMatchObject({ routeFailureReason: "refusal", diagnosticCode: "provider_refusal", partialContent: "The door opens" });
+  });
+
+  it("reads a whole JSON response answered to a streamed request", async () => {
+    const transport: ProviderTransport = {
+      fetch: async () => Response.json({ id: "msg_02", model: "claude-test-model", content: [{ type: "text", text: "Whole." }],
+        stop_reason: "end_turn", usage: { input_tokens: 3, output_tokens: 2 } }),
+      validateSdkEndpoint: async () => undefined, close: async () => undefined
+    };
+    const shown: string[] = [];
+    const result = await callTextProvider(anthropic, { systemPrompt: "s", input: "i", onChunk: (delta) => { shown.push(delta); } }, transport);
+    expect(result).toMatchObject({ content: "Whole.", responseId: "msg_02" });
+    expect(shown).toEqual([]);
   });
 });

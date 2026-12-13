@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends turns that are not streamed; its streaming, structured output and prompt caching are not built, and it is not tested against a live account. The OpenAI provider type is not built.
+Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns; its structured output and prompt caching are not built, and it is not tested against a live account. The OpenAI provider type is not built.
 
 ## Context
 
