@@ -393,7 +393,10 @@ export type ProviderUsage = Readonly<{
   inputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
+  /** Part of `inputTokens`, which is the whole prompt for every provider type: tokens read from the prompt cache. */
   cachedInputTokens?: number;
+  /** Part of `inputTokens`: tokens written to the prompt cache. */
+  cacheWriteInputTokens?: number;
   images?: number;
 }>;
 

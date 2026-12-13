@@ -1968,6 +1968,7 @@ export async function callCampaignTextProvider(
       modelInstanceId: result.modelInstanceId || null, inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens, totalTokens: result.usage.totalTokens,
       ...(result.usage.cachedInputTokens === undefined ? {} : { cachedInputTokens: result.usage.cachedInputTokens }),
+      ...(result.usage.cacheWriteInputTokens === undefined ? {} : { cacheWriteInputTokens: result.usage.cacheWriteInputTokens }),
       ...firstOutput.logFields(),
       durationMs: Date.now() - startedAt
     });
@@ -2044,6 +2045,7 @@ export async function callCampaignTextProvider(
       outputTokens: result.usage.outputTokens,
       totalTokens: result.usage.totalTokens,
       ...(result.usage.cachedInputTokens === undefined ? {} : { cachedInputTokens: result.usage.cachedInputTokens }),
+      ...(result.usage.cacheWriteInputTokens === undefined ? {} : { cacheWriteInputTokens: result.usage.cacheWriteInputTokens }),
       ...firstOutput.logFields(),
       durationMs: Date.now() - startedAt
     });

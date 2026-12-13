@@ -339,7 +339,7 @@ describe("an Anthropic Messages stream", () => {
     const result = await run(anthropic, MESSAGES_STREAMS["cumulative usage over two closing events"]!);
     expect(result.value).toMatchObject({
       finishReason: "max_tokens", outputLimited: true,
-      usage: { inputTokens: 1015, outputTokens: 15, totalTokens: 1030, cachedInputTokens: 900 }
+      usage: { inputTokens: 1015, outputTokens: 15, totalTokens: 1030, cachedInputTokens: 900, cacheWriteInputTokens: 90 }
     });
   });
 

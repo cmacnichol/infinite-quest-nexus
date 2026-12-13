@@ -6,7 +6,7 @@ import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "..
 import { PreparedResponseContractError, classifyResponseFormatFailure } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, ProviderResponseTooLargeError, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
-import { limitReason, observedProviderUsage, reportedCachedInputTokens, reportedProviderCost } from "../../provider-usage.js";
+import { limitReason, observedProviderUsage, reportedCacheTokens, reportedProviderCost } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { openAiChatWire } from "./openai-chat-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
@@ -158,7 +158,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
         inputTokens: Number(usageObj.prompt_tokens || 0),
         outputTokens: Number(usageObj.completion_tokens || 0),
         totalTokens: Number(usageObj.total_tokens || 0),
-        ...reportedCachedInputTokens(usageObj)
+        ...reportedCacheTokens(usageObj)
       },
       usageReported: allData.some((item) => item.usage && typeof item.usage === "object") || Boolean(finalData.usage && typeof finalData.usage === "object"),
       observedUsage: observedProviderUsage(usageObj),
@@ -193,7 +193,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       inputTokens: Number(data.usage?.prompt_tokens || 0),
       outputTokens: Number(data.usage?.completion_tokens || 0),
       totalTokens: Number(data.usage?.total_tokens || 0),
-      ...reportedCachedInputTokens(data.usage)
+      ...reportedCacheTokens(data.usage)
     },
     usageReported: Boolean(data.usage && typeof data.usage === "object"),
     observedUsage: observedProviderUsage(data.usage),

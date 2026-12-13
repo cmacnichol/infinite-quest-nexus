@@ -1,9 +1,11 @@
 import { decodeAnthropicWireOutput, validAnthropicOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
+import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { ProviderHttpError, checkedJson, providerHttpError, responseIdleLimit } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
 import { PreparedResponseContractError } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
+import { cacheTokenCounts, reportedTokenCount, totalInputTokens } from "../../provider-usage.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { anthropicMessagesWire } from "./anthropic-messages-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
@@ -11,20 +13,20 @@ import { incompleteStreamError, readSseStream, safeObservedIdentity, safeRespons
 
 /** Anthropic's Messages API (`POST /v1/messages`), streamed or whole. */
 
-const tokens = (value: unknown): number | null => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : null;
+const counting = textProviderCapabilities("anthropic")!.usage;
 
 /**
- * Anthropic counts input in three parts: tokens read from cache, tokens written to it, and the tokens after the
- * last cache breakpoint. `input_tokens` is only the last part, so the input total is their sum.
+ * Anthropic counts input in three parts: tokens read from cache (`cache_read_input_tokens`), tokens written to it
+ * (`cache_creation_input_tokens`), and the tokens after the last cache breakpoint. `input_tokens` is only the last
+ * part, as the capability declaration says, so the input total is their sum.
  */
 function usageOf(usage: unknown) {
   const source = usage && typeof usage === "object" ? usage as Record<string, unknown> : {};
-  const fresh = tokens(source.input_tokens), read = tokens(source.cache_read_input_tokens), written = tokens(source.cache_creation_input_tokens);
-  const output = tokens(source.output_tokens);
+  const fresh = reportedTokenCount(source.input_tokens), output = reportedTokenCount(source.output_tokens);
+  const cache = cacheTokenCounts(reportedTokenCount(source.cache_read_input_tokens), reportedTokenCount(source.cache_creation_input_tokens));
   const reported = fresh !== null || output !== null;
-  const inputTokens = (fresh ?? 0) + (read ?? 0) + (written ?? 0), outputTokens = output ?? 0;
-  const usageFields = { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, ...(read === null ? {} : { cachedInputTokens: read }) };
-  return { reported, usage: usageFields };
+  const inputTokens = totalInputTokens(fresh ?? 0, cache, counting), outputTokens = output ?? 0;
+  return { reported, usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, ...cache } };
 }
 
 /** An error response. Overload and server errors are a provider that is unavailable; `retry-after` is kept. */

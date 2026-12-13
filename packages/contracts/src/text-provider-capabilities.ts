@@ -32,7 +32,10 @@ export type TextProviderCapabilities = Readonly<{
    * markers, `none` has no reuse.
    */
   promptCache: "automatic" | "explicit" | "none";
-  /** Whether reported input tokens already include the tokens read from cache. */
+  /**
+   * Whether reported input tokens already include the tokens read from and written to the cache. The adapter adds
+   * them when they do not, so recorded input tokens are the whole prompt for every provider type.
+   */
   usage: Readonly<{ inputIncludesCachedTokens: boolean }>;
 }>;
 

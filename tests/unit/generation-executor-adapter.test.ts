@@ -850,11 +850,16 @@ describe("generation executor adapter", () => {
       } finally { info.mockRestore(); }
     }
 
-    it("logs cachedInputTokens when reported, also zero", async () => {
+    it("logs cachedInputTokens and cacheWriteInputTokens when reported, also zero", async () => {
       const usage = { inputTokens: 100, outputTokens: 5, totalTokens: 105 };
       expect(await completedLog({ ...usage, cachedInputTokens: 80 })).toMatchObject({ inputTokens: 100, cachedInputTokens: 80 });
       expect(await completedLog({ ...usage, cachedInputTokens: 0 })).toMatchObject({ cachedInputTokens: 0 });
-      expect(await completedLog(usage)).not.toHaveProperty("cachedInputTokens");
+      expect(await completedLog({ ...usage, cachedInputTokens: 70, cacheWriteInputTokens: 20 }))
+        .toMatchObject({ inputTokens: 100, cachedInputTokens: 70, cacheWriteInputTokens: 20 });
+      expect(await completedLog({ ...usage, cacheWriteInputTokens: 0 })).toMatchObject({ cacheWriteInputTokens: 0 });
+      const unreported = await completedLog(usage);
+      expect(unreported).not.toHaveProperty("cachedInputTokens");
+      expect(unreported).not.toHaveProperty("cacheWriteInputTokens");
     });
 
     it("logs firstOutputMs at the first delta with text, and still forwards every delta", async () => {
