@@ -16,11 +16,24 @@ An **Anthropic** profile sends requests to Anthropic's own Messages API.
 
 - **Base URL.** The editor fills in `https://api.anthropic.com`. Change it only to send requests through a gateway that accepts the same API. Only Anthropic's own host is tested.
 - **API key.** Enter an Anthropic API key. Nexus stores it encrypted and sends it only to the profile's Base URL.
-- **Models.** Model discovery reads Anthropic's model list, with each model's context window. The list has no prices, so Nexus records token counts for an Anthropic request and no cost.
+- **Models.** Model discovery reads Anthropic's model list, with each model's context window. The list has no prices; enter them under **Model prices** to see turn cost (see below).
 - **No sampling settings.** Anthropic's current API version rejects temperature and the other sampling parameters, so the profile does not offer them and Nexus sends none.
 - **Streaming.** With streaming turned on, narration appears as Anthropic sends it. The model's thinking is not shown. If Anthropic reports an error after the response has begun, or the connection closes before the response is complete, the turn fails and the text shown so far is kept with the failure.
 - **Structured output.** With **Require verified schema**, Nexus asks Anthropic for a response that follows the schema of the operation. This needs native text execution admission and a verification record for the model; see [Verified structured output for Anthropic](../../installation/provider-configuration.md#verified-structured-output-for-anthropic). **Use schema when verified** is not offered, because Anthropic has no JSON-object mode to fall back to. **Legacy JSON** asks for JSON in the prompt only.
 - **Roles.** An Anthropic profile generates text. It cannot be an illustration or an embedding provider.
+
+## Model prices
+
+Anthropic does not send a cost with a response and does not list prices with its models. An Anthropic profile therefore has a **Model prices** section, where you enter the prices of each model you use. With a price entered, the turn cost appears where it appears for a provider that reports cost, such as OpenRouter. Without one, Nexus records token counts and no cost.
+
+- Choose **Add model price**. The row starts with the profile's default model, if it has no price yet. A model chosen for a single campaign or task needs its own row, under the same model id.
+- Enter **Input**, **Output**, **Cache read** and **Cache write** in US dollars per million tokens, as your provider publishes them. Input and output are required.
+- Leave a cache price empty only for a model that does not use the prompt cache. A call that reads from or writes to the cache, and has no price for it, shows no cost rather than a guessed one.
+- To change a price, edit the row and save the profile. To clear it, choose **Remove** and save. A price applies to calls made after the save; recorded costs keep the price they were computed with. Changing a price does not interrupt a turn that is queued.
+
+Nexus computes the cost of each call from the token counts the provider reports: input that was not read from or written to the cache at the input price, cache reads and cache writes at their own prices, and output at the output price. No token is charged twice. A call that fails after the provider reported its usage is costed the same way, as a reported cost is kept for a failed call.
+
+Prices are a Portable Setting: they are kept with the profile in a System Archive and restored by System Import. They are not shown on a profile whose provider reports its own cost.
 
 ## Request timeout
 

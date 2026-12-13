@@ -320,6 +320,26 @@ describe("provider application contracts", () => {
     for (const value of [0, 1001, 1.5, "2", null]) expect(toSafeProviderConfiguration({ trackingConcurrency: value })).toEqual({});
     expect(toSafeProviderConfiguration({ retryLimit: -1 })).toEqual({});
     expect(toSafeProviderConfiguration({ retryLimit: 1.5 })).toEqual({});
+    const modelPrices = { "model-a": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003" } };
+    expect(toSafeProviderConfiguration({ modelPrices })).toEqual({ modelPrices });
+    for (const invalid of [{ "model-a": { input: "0.000003" } }, { "model-a": { input: 3, output: 15 } }, { "model-a": { ...modelPrices["model-a"], currency: "EUR" } }, []]) {
+      expect(toSafeProviderConfiguration({ modelPrices: invalid })).toEqual({});
+    }
+  });
+
+  it("rejects malformed model prices, and prices on a profile that generates no text", async () => {
+    const ports = dependencies();
+    const application = createProviderApplication(ports);
+    const create: CreateProviderProfileCommand = {
+      ...owner, name: "Anthropic", providerType: "anthropic", providerRole: "text", baseUrl: "https://api.anthropic.com",
+      defaultModel: "model-a", contextWindowTokens: 32_768, maxOutputTokens: 4_096, temperature: 0.8, requestTimeoutMs: 300_000,
+      configuration: toSafeProviderConfiguration({}), enabled: true, isDefault: false
+    };
+    await expect(application.createProfile({ ...create, configuration: { modelPrices: { m: { input: "x", output: "1" } } } as never }))
+      .rejects.toMatchObject({ statusCode: 400 });
+    await expect(application.createProfile({ ...create, providerRole: "image", configuration: { modelPrices: {} } as never }))
+      .rejects.toMatchObject({ statusCode: 400, message: "Model prices are available only for text or intent provider profiles." });
+    expect(ports.profiles.createProfile).not.toHaveBeenCalled();
   });
 
   it("keeps only in-range Chronicle embedding capability overrides", () => {

@@ -6,6 +6,7 @@ import {
   textProviderCapabilities,
   type ResponseContractProviderType
 } from "../../packages/contracts/src/text-provider-capabilities.js";
+import { enteredModelPrice, enteredPriceCost, pricePerMillionTokens, pricePerToken, takesEnteredPrices, withoutModelPrices } from "../../packages/contracts/src/model-prices.js";
 import { resolveResponseFormatEligibility, resolveResponseFormatEligibilityV2 } from "../../packages/application/src/providers/response-format.js";
 import { providerSamplingSettings } from "../../packages/client-core/src/provider-capabilities.js";
 import { textWireDialect } from "../../packages/story-engine/src/providers/text/wires.js";
@@ -89,6 +90,38 @@ describe("text provider capability declarations", () => {
       expect(textProviderCapabilities(providerType)?.chatCompletions, providerType).toEqual({ tokenLimitField: "max_tokens", streamUsageOption: true });
     }
     expect(textProviderCapabilities("anthropic")?.chatCompletions).toBeNull();
+  });
+
+  it("takes entered prices on Anthropic only, and keeps the prices a provider reports elsewhere", () => {
+    for (const providerType of providerTypeSchema.options) {
+      expect(takesEnteredPrices(providerType), providerType).toBe(providerType === "anthropic");
+    }
+    expect(textProviderCapabilities("openrouter")?.prices).toBe("reported");
+    expect(textProviderCapabilities("lmstudio")?.prices).toBe("none");
+  });
+
+  it("keeps entered prices exact between the editor's unit and the stored unit", () => {
+    expect(pricePerToken("3")).toBe("0.000003");
+    expect(pricePerToken("0.30")).toBe("0.0000003");
+    expect(pricePerToken("3.75")).toBe("0.00000375");
+    expect(pricePerToken("0")).toBe("0");
+    for (const invalid of ["", "-1", "1e-7", "abc", "1.", "1234567890123"]) expect(pricePerToken(invalid), invalid).toBeNull();
+    expect(pricePerMillionTokens("0.00000375")).toBe("3.75");
+    expect(pricePerMillionTokens("0.0000003")).toBe("0.3");
+    expect(pricePerMillionTokens("0")).toBe("0");
+  });
+
+  it("costs entered prices without charging cached input twice", () => {
+    const price = { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" };
+    expect(enteredPriceCost(price, { inputTokens: 1000, outputTokens: 5, cachedInputTokens: 900, cacheWriteInputTokens: 90 }))
+      .toEqual({ amount: "0.0007125", currency: "USD" });
+    expect(enteredPriceCost(price, { inputTokens: 0, outputTokens: 0 })).toEqual({ amount: "0", currency: "USD" });
+    // Cache counts larger than the prompt are not a usage a cost can be read from.
+    expect(enteredPriceCost(price, { inputTokens: 10, outputTokens: 5, cachedInputTokens: 11 })).toBeNull();
+    expect(enteredModelPrice("anthropic", { modelPrices: { m: price } }, "m")).toEqual(price);
+    expect(enteredModelPrice("openrouter", { modelPrices: { m: price } }, "m")).toBeNull();
+    expect(enteredModelPrice("anthropic", { modelPrices: { m: { input: "free" } } }, "m")).toBeNull();
+    expect(withoutModelPrices({ streaming: true, modelPrices: { m: price } })).toEqual({ streaming: true });
   });
 
   it("declares Anthropic as a Messages provider with no sampling settings and input counted apart from cache", () => {

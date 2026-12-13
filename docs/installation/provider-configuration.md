@@ -10,6 +10,8 @@ Open **Settings → Providers** to manage the current user's provider profiles. 
 | Manifest | Story text | Adapter-specific discovery and request behavior |
 | OpenAI-compatible | Text, embeddings, or images | Capability depends on the selected endpoint |
 
+Turn cost comes from the provider. OpenRouter, and an OpenAI-compatible or Manifest endpoint that does the same, reports the cost of each response, and Nexus records it. Anthropic reports none and lists no prices, so an Anthropic profile takes prices you enter for each model; see [Model prices](../nexus-guide/providers/text.md#model-prices). LM Studio has no cost.
+
 Create separate profiles for **Story text**, **Chronicle embeddings**, and
 **Illustrations**. The Turn intent classification role is retired; new Story
 Direction jobs do not use a classifier. Never reuse an endpoint or key across
@@ -188,7 +190,7 @@ For Sogni Creative Workflow or Sogni Supernet SDK, create an API key in the [Sog
 
 ## Reconfigure providers after System Import
 
-System Archive preserves only allowlisted, non-secret provider configuration and assignments. Imported text, image, and embedding profiles remain separate, disabled, credentialless, and at unknown health. Nexus does not copy encrypted credentials, reuse one role's key for another, or automatically match a destination profile by name.
+System Archive preserves only allowlisted, non-secret provider configuration and assignments, including the model prices entered on a profile whose provider lists none (see [Model prices](../nexus-guide/providers/text.md#model-prices)). Imported text, image, and embedding profiles remain separate, disabled, credentialless, and at unknown health. Nexus does not copy encrypted credentials, reuse one role's key for another, or automatically match a destination profile by name.
 
 After System Import:
 

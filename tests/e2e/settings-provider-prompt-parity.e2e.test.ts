@@ -33,6 +33,14 @@ async function api(page: Page) {
       for (const row of rows.filter(row => row.providerRole === selected.providerRole)) row.isDefault = row === selected;
       return route.fulfill({status:204});
     }
+    if (resource && request.method() === "PATCH" && !resource[2]) {
+      const data = request.postDataJSON();
+      writes.push(data);
+      const {apiKey, ...safe} = data;
+      const row = rows.find(row => row.id === resource[1])!;
+      Object.assign(row, safe, {hasApiKey: Boolean(apiKey) || row.hasApiKey});
+      return route.fulfill({json:row});
+    }
     if (resource && request.method() === "DELETE") {
       rows.splice(rows.findIndex(row => row.id === resource[1]),1);
       return route.fulfill({status:204});
@@ -154,6 +162,54 @@ test(`${mode} keeps User Profile usable with blocked device storage and cancels 
   release();
   await expect(page.getByText("Stale owner")).toHaveCount(0);
   expect(started).toBe(1);
+});
+
+test(`${mode} enters, edits and clears model prices on an Anthropic profile`, async ({page}) => {
+  const {writes} = await api(page);
+  await page.goto(base + "/app/settings?section=providers");
+  await page.getByRole("button",{name:"New provider profile"}).click();
+  const prices = page.locator("#providerModelPrices");
+  await expect(prices).toBeHidden();
+  await page.locator("#providerType").selectOption("anthropic");
+  await expect(prices).toBeVisible();
+  await page.locator("#providerName").fill("Anthropic fixture");
+  await page.locator("#providerApiKey").fill("local-fixture-key");
+  await page.locator("#providerDefaultModel").click();
+  await page.locator("#providerCustomModel").fill("fixture-model");
+  await page.locator("#applyCustomProviderModel").click();
+  await expect(page.locator("#providerModelDialog")).toBeHidden();
+  // A new row starts with the default model.
+  await page.getByRole("button",{name:"Add model price"}).click();
+  await expect(prices.getByLabel("Model",{exact:true})).toHaveValue("fixture-model");
+  // Test prices only, in US dollars per million tokens.
+  await prices.getByLabel("Input per 1M tokens").fill("3");
+  await prices.getByLabel("Output per 1M tokens").fill("15");
+  await prices.getByLabel("Cache read per 1M tokens").fill("0.30");
+  await prices.getByLabel("Cache write per 1M tokens").fill("3.75");
+  await captureEvidence(prices, {path:`${folder}/${mode}-provider-model-prices.png`});
+  await page.locator("#saveProvider").click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect((writes[0]!.configuration as Record<string, unknown>).modelPrices).toEqual({
+    "fixture-model": {input:"0.000003",output:"0.000015",cacheRead:"0.0000003",cacheWrite:"0.00000375"}
+  });
+  await expect(page.locator("#providerDialog")).toBeHidden();
+
+  await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
+  await expect(prices.getByLabel("Cache read per 1M tokens")).toHaveValue("0.3");
+  await prices.getByLabel("Output per 1M tokens").fill("16");
+  await prices.getByLabel("Cache write per 1M tokens").fill("");
+  await page.locator("#saveProvider").click();
+  await expect.poll(()=>writes.length).toBe(2);
+  expect((writes[1]!.configuration as Record<string, unknown>).modelPrices).toEqual({
+    "fixture-model": {input:"0.000003",output:"0.000016",cacheRead:"0.0000003"}
+  });
+  await expect(page.locator("#providerDialog")).toBeHidden();
+
+  await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
+  await prices.getByRole("button",{name:"Remove"}).click();
+  await page.locator("#saveProvider").click();
+  await expect.poll(()=>writes.length).toBe(3);
+  expect(writes[2]!.configuration).not.toHaveProperty("modelPrices");
 });
 
 test(`${mode} changes the embedding default and deletes only the selected profile`, async ({page}) => {

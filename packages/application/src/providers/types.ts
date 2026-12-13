@@ -4,7 +4,7 @@ import type {
   ProviderType
 } from "@infinite-quest/contracts";
 import type { TextExecutionOverrides, TextModelSelection } from "@infinite-quest/contracts";
-import type { ContinuityReviewExecutionPolicy } from "@infinite-quest/contracts";
+import type { ContinuityReviewExecutionPolicy, ModelPrices } from "@infinite-quest/contracts";
 import type { OwnerScope } from "../generation/types.js";
 import type { ModelParameterAdvertisement, TextResponseFormatPolicy } from "@infinite-quest/contracts";
 import type { PresetPage, ResolvedPreset } from "@infinite-quest/contracts";
@@ -55,6 +55,8 @@ export type SafeProviderConfigurationFields = Readonly<{
   textResponseFormatPolicy?: TextResponseFormatPolicy;
   textExecutionOverrides?: TextExecutionOverrides;
   continuityReviewExecutionPolicy?: ContinuityReviewExecutionPolicy | null;
+  /** Entered prices by model id, in US dollars per token, for a provider type that publishes none. */
+  modelPrices?: ModelPrices;
 }>;
 
 declare const safeProviderConfigurationBrand: unique symbol;

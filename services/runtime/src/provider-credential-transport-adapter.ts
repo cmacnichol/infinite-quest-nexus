@@ -11,7 +11,7 @@ import type {
   ProviderRole,
   ProviderRuntimeLeasePort
 } from "../../../packages/application/src/providers/index.js";
-import { normalizeTextSelection, type TextModelSelection } from "@infinite-quest/contracts";
+import { normalizeTextSelection, withoutModelPrices, type TextModelSelection } from "@infinite-quest/contracts";
 import type { DatabaseClient } from "../../../packages/database/src/pool.js";
 import {
   loadPrivateProviderCredentialRow,
@@ -195,7 +195,8 @@ export function createRuntimeProviderAdapter(options: Readonly<{
       temperature: row.temperature,
       requestTimeoutMs: row.requestTimeoutMs,
       endpointIdentity: providerEndpointIdentity(row.baseUrl),
-      configuration: Object.freeze({ ...row.configuration })
+      // Prices are read from the profile when a call is made (`transportProfile`); they are no part of a job's identity.
+      configuration: Object.freeze({ ...withoutModelPrices(row.configuration) })
       , executionRevision: row.executionRevision
       , authorityRevision
       , ...(row.textSelection === undefined ? {} : { textSelection: row.textSelection })
