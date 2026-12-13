@@ -764,6 +764,12 @@ export function mountProviderEditor(root, ports) {
       if (option.value === "auto") option.disabled = anthropic;
     }
     if (anthropic && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";
+    // The Model draft holds the policy too, and a later render restores the control from it.
+    if (anthropic && providerSelectionEditor?.mode === "model" && providerSelectionEditor.modelDraft.responseFormatPolicy === "auto") {
+      providerSelectionEditor = reduceSelectionEditor(providerSelectionEditor, {
+        type: "modelDraftChanged", modelId: providerSelectionEditor.modelDraft.modelId, responseFormatPolicy: "required"
+      });
+    }
     const illustration = elements.providerRole.value === "image";
     elements.providerRoleNote.textContent = elements.providerRole.value === "image"
         ? "Illustration providers are independent from story text and use separate credentials."
