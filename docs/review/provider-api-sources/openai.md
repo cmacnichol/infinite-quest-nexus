@@ -39,6 +39,7 @@ Facts marked "(2026-12-13)" below come from these pages. The streaming-events re
 - https://developers.openai.com/llms.txt (docs index)
 - https://github.com/openai/openai-openapi/blob/main/openapi.yaml (official OpenAPI spec, branch `main`, last pushed 2026-12-12). Cited below as "spec" with the schema or path name.
 - Secondary evidence, official SDK source: https://github.com/openai/openai-python/blob/main/src/openai/_streaming.py and the `types/responses/` event classes (`response_text_delta_event.py`, `response_completed_event.py`, `response_error_event.py`).
+- For the `prompt_cache_key` entry (issue 290): https://developers.openai.com/api/reference/resources/responses/methods/create.md (body parameters) and https://github.com/openai/openai-python/blob/main/src/openai/types/responses/response_create_params.py. Nexus sends a 64-character hexadecimal key; a live account has not confirmed whether the API enforces a shorter limit.
 
 ## 1. Base URL, auth, headers
 
@@ -127,7 +128,7 @@ Sources: Responses create reference; migrate-to-responses.md.
 | `temperature` | number or null, default `1`, range 0 to 2 | Reference: change this or `top_p`, not both. No model is named as rejecting it (2026-12-13). See section 9. |
 | `top_p` | number or null, default `1`, range 0 to 1 | Same as `temperature`. |
 | `reasoning` | object or null | `effort` (default `medium`; `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), `summary` (e.g. `auto`), `context` (`auto`, `current_turn`, `all_turns`), `mode`, `experimental`; `generate_summary` deprecated. |
-| `prompt_cache_key` | string or null | |
+| `prompt_cache_key` | string or null, optional | Top-level body field, between `prompt` and `prompt_cache_options` in the reference. "Used by OpenAI to cache responses for similar requests to optimize your cache hit rates. Replaces the `user` field." No length limit is stated in the reference or in the official Python SDK's `response_create_params.py`, which do state limits for `metadata` and `safety_identifier` (2026-12-13; sources below). |
 | `prompt_cache_retention` | `in_memory`, `24h`, or null | **Deprecated**; use `prompt_cache_options.ttl`. |
 | `prompt_cache_options` | object: `mode` (`implicit`/`explicit`), `ttl` (`"30m"` or `"12h"`), `prewarm` (boolean), `comparison_response_id` | `12h` is Responses only. |
 | `service_tier` | `auto` (default), `default`, `flex`, `scale`, `priority`, `fast`, `ultrafast` | |

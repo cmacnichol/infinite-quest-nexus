@@ -13,7 +13,7 @@ type InputMessage = Readonly<{ role: "user" | "assistant"; content: string }>;
 
 /** The system prompt is the top-level `instructions`; the turn is a list of input messages. */
 function body(model: string, maxOutputTokens: number, systemPrompt: string, input: readonly InputMessage[],
-  temperature: number | undefined): Record<string, unknown> {
+  temperature: number | undefined, promptCacheKey: string | undefined): Record<string, unknown> {
   return {
     model,
     ...(systemPrompt ? { instructions: systemPrompt } : {}),
@@ -21,7 +21,9 @@ function body(model: string, maxOutputTokens: number, systemPrompt: string, inpu
     max_output_tokens: maxOutputTokens,
     // Sent only to the models known to take it; any other model uses its default.
     ...(temperature !== undefined && modelAcceptsSampling("openai", model) ? { temperature } : {}),
-    store: false
+    store: false,
+    // One opaque key per campaign routes its turns to the same prompt cache; a request without a campaign sends none.
+    ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {})
   };
 }
 
@@ -30,12 +32,12 @@ export const openAiResponsesWire: TextWire = Object.freeze({
   // This dialect sends no streamed request yet, so it has no stream events to read.
   interpretStream: () => null,
 
-  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, temperature }) {
+  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, temperature, promptCacheKey }) {
     return body(profile.model, profile.maxOutputTokens, systemPrompt, [
       { role: "user", content: input },
       ...(recoveryInput && rejectedResponse ? [{ role: "assistant" as const, content: rejectedResponse }] : []),
       ...(recoveryInput ? [{ role: "user" as const, content: recoveryInput }] : [])
-    ], temperature);
+    ], temperature, promptCacheKey);
   },
 
   buildLegacyPayload({ profile, request, rejectedResponse }) {
@@ -45,7 +47,7 @@ export const openAiResponsesWire: TextWire = Object.freeze({
         { role: "assistant" as const, content: rejectedResponse || "The previous response was incomplete or invalid." },
         { role: "user" as const, content: request.recoveryInput }
       ] : [])
-    ], request.recoveryInput ? 0.2 : profile.temperature);
+    ], request.recoveryInput ? 0.2 : profile.temperature, request.promptCacheKey);
   },
 
   endpoint(profile) {
