@@ -10,19 +10,22 @@ import { textWires } from "../../packages/story-engine/src/providers/text/wires.
  * events and the terminal signal. The snapshots were recorded before the reader was split into a framer and
  * per-dialect interpreters.
  */
-type Dialect = "openai_chat" | "lmstudio_native" | "anthropic_messages";
+type Dialect = "openai_chat" | "lmstudio_native" | "anthropic_messages" | "openai_responses";
 
 const URLS: Record<Dialect, string> = {
   openai_chat: "https://openrouter.ai/api/v1/chat/completions",
   lmstudio_native: "http://lmstudio.test:1234/api/v1/chat",
-  anthropic_messages: "https://api.anthropic.com/v1/messages"
+  anthropic_messages: "https://api.anthropic.com/v1/messages",
+  openai_responses: "https://api.openai.com/v1/responses"
 };
 
 function profile(dialect: Dialect): TextProviderProfile {
   return {
-    providerType: dialect === "lmstudio_native" ? "lmstudio" : dialect === "anthropic_messages" ? "anthropic" : "openrouter",
+    providerType: dialect === "lmstudio_native" ? "lmstudio" : dialect === "anthropic_messages" ? "anthropic"
+      : dialect === "openai_responses" ? "openai" : "openrouter",
     baseUrl: dialect === "lmstudio_native" ? "http://lmstudio.test:1234/v1"
-      : dialect === "anthropic_messages" ? "https://api.anthropic.com" : "https://openrouter.ai/api/v1",
+      : dialect === "anthropic_messages" ? "https://api.anthropic.com"
+        : dialect === "openai_responses" ? "https://api.openai.com/v1" : "https://openrouter.ai/api/v1",
     model: "vendor/model-a", contextWindowTokens: 131_072, maxOutputTokens: 4_096, temperature: 0.8, apiKey: "test-key", configuration: {}
   };
 }
@@ -123,7 +126,54 @@ const MESSAGES_STREAMS: Record<string, string> = {
   "closed without the stop event": MESSAGES_OPENING + blockStop() + messageDelta("end_turn")
 };
 
+/**
+ * OpenAI Responses streams, in the event shapes recorded in `docs/review/provider-api-sources/openai.md`: every event
+ * is named and its `type` matches the name, a reasoning item can come before the message, the terminal event
+ * carries the whole response with its usage, and the docs do not say that `[DONE]` follows.
+ */
+const responses = (type: string, body: Record<string, unknown> = {}) => `event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`;
+const responseObject = (fields: Record<string, unknown>) => ({ id: "resp_123", object: "response", model: "gpt-test-model-2026-01-01",
+  store: false, error: null, incomplete_details: null, output: [], usage: null, ...fields });
+const responseCreated = responses("response.created", { sequence_number: 0, response: responseObject({ status: "in_progress" }) });
+const outputText = (delta: string) => responses("response.output_text.delta", { item_id: "msg_123", output_index: 1, content_index: 0, delta, logprobs: [] });
+const RESPONSES_USAGE = { input_tokens: 40, input_tokens_details: { cached_tokens: 32, cache_write_tokens: 0 },
+  output_tokens: 20, output_tokens_details: { reasoning_tokens: 12 }, total_tokens: 60 };
+const message = (text: string) => ({ id: "msg_123", type: "message", role: "assistant", status: "completed",
+  content: [{ type: "output_text", text, annotations: [], logprobs: [] }] });
+const responseCompleted = (text: string, fields: Record<string, unknown> = {}) => responses("response.completed",
+  { response: responseObject({ status: "completed", output: [{ id: "rs_1", type: "reasoning", summary: [] }, message(text)], usage: RESPONSES_USAGE, ...fields }) });
+const reasoningItem = responses("response.output_item.added", { output_index: 0, item: { id: "rs_1", type: "reasoning", summary: [] } })
+  + responses("response.reasoning_summary_text.delta", { item_id: "rs_1", output_index: 0, summary_index: 0, delta: "Consider the door." })
+  + responses("response.output_item.done", { output_index: 0, item: { id: "rs_1", type: "reasoning", summary: [] } });
+const RESPONSES_OPENING = responseCreated + responses("response.in_progress", { response: responseObject({ status: "in_progress" }) })
+  + reasoningItem + responses("response.output_item.added", { output_index: 1, item: { id: "msg_123", type: "message", role: "assistant", content: [] } })
+  + outputText("The door ") + outputText("opens");
+
+const RESPONSES_STREAMS: Record<string, string> = {
+  "created, reasoning, deltas and completed": RESPONSES_OPENING + outputText(" — slowly.")
+    + responses("response.output_text.done", { item_id: "msg_123", output_index: 1, content_index: 0, text: "The door opens — slowly." })
+    + responseCompleted("The door opens — slowly."),
+  "completed followed by [DONE]": RESPONSES_OPENING + responseCompleted("The door opens") + "data: [DONE]\n\n",
+  "comment line and an unknown event": ": Intermediate response events omitted.\n\n" + responseCreated + responses("response.future_event", { detail: "new" })
+    + outputText("Open.") + responseCompleted("Open."),
+  "incomplete at the output limit": RESPONSES_OPENING + responses("response.incomplete", { response: responseObject({ status: "incomplete",
+    incomplete_details: { reason: "max_output_tokens" }, output: [message("The door opens")], usage: RESPONSES_USAGE }) }),
+  "failed": RESPONSES_OPENING + responses("response.failed", { response: responseObject({ status: "failed",
+    error: { code: "server_error", message: "The model failed to generate a response." } }) }),
+  "error event and the stream ends": RESPONSES_OPENING + responses("error", { code: "ERR_SOMETHING", message: "Something went wrong", param: null }),
+  "closed without a terminal event": RESPONSES_OPENING,
+  "[DONE] without a terminal event": RESPONSES_OPENING + "data: [DONE]\n\n"
+};
+
 describe("text stream golden reads", () => {
+  for (const [name, text] of Object.entries(RESPONSES_STREAMS)) {
+    it(`openai_responses: ${name}`, async () => {
+      expect(await read("openai_responses", text)).toMatchSnapshot();
+    });
+    it(`openai_responses in 7-byte reads: ${name}`, async () => {
+      expect(await read("openai_responses", text, { chunkBytes: 7 })).toEqual(await read("openai_responses", text));
+    });
+  }
   for (const [name, text] of Object.entries(MESSAGES_STREAMS)) {
     it(`anthropic_messages: ${name}`, async () => {
       expect(await read("anthropic_messages", text)).toMatchSnapshot();
@@ -471,5 +521,116 @@ describe("a repeat Anthropic turn at dialect revision 3", () => {
 
     expect(first.usage).toEqual({ inputTokens: 1_240, outputTokens: 15, totalTokens: 1_255, cachedInputTokens: 0, cacheWriteInputTokens: 1_200 });
     expect(second.usage).toEqual({ inputTokens: 1_255, outputTokens: 15, totalTokens: 1_270, cachedInputTokens: 1_200, cacheWriteInputTokens: 0 });
+  });
+});
+
+describe("an OpenAI Responses stream", () => {
+  const openAi: TextProviderProfile = { ...openRouter, providerType: "openai", baseUrl: "https://api.openai.com/v1", model: "gpt-test-model" };
+
+  it("shows each text delta as it arrives, shows no reasoning, and records the usage from the completed event", async () => {
+    const result = await run(openAi, RESPONSES_STREAMS["created, reasoning, deltas and completed"]!);
+    expect(result.error).toBeUndefined();
+    expect(result.shown).toBe("The door opens — slowly.");
+    expect(result.value).toMatchObject({
+      content: "The door opens — slowly.", responseId: "resp_123", finishReason: "completed", outputLimited: false,
+      returnedModel: "gpt-test-model", usageReported: true,
+      usage: { inputTokens: 40, outputTokens: 20, totalTokens: 60, cachedInputTokens: 32 },
+      rawMetadata: { reasoningTokens: 12 }
+    });
+    expect(JSON.parse(result.value!.preparedRequest!.body)).toMatchObject({ stream: true, store: false });
+  });
+
+  it("ignores a [DONE] line after the completed event", async () => {
+    const result = await run(openAi, RESPONSES_STREAMS["completed followed by [DONE]"]!);
+    expect(result).toMatchObject({ shown: "The door opens", value: { content: "The door opens", finishReason: "completed" } });
+  });
+
+  it("reports a response cut at the output limit as cut off, with its usage", async () => {
+    const result = await run(openAi, RESPONSES_STREAMS["incomplete at the output limit"]!);
+    expect(result.error).toBeUndefined();
+    expect(result.value).toMatchObject({ content: "The door opens", finishReason: "max_output_tokens", outputLimited: true,
+      usage: { inputTokens: 40, outputTokens: 20 } });
+  });
+
+  it("fails an incomplete response stopped by the content filter as a refusal", async () => {
+    const result = await run(openAi, RESPONSES_OPENING + responses("response.incomplete", { response: responseObject({ status: "incomplete",
+      incomplete_details: { reason: "content_filter" } }) }));
+    expect(result.error).toMatchObject({ routeFailureReason: "refusal", diagnosticCode: "provider_refusal", partialContent: "The door opens" });
+  });
+
+  it("fails an incomplete response stopped for another reason", async () => {
+    const result = await run(openAi, RESPONSES_OPENING + responses("response.incomplete", { response: responseObject({ status: "incomplete",
+      incomplete_details: { reason: "reasoning_deadline_exceeded" } }) }));
+    expect(result.error).toMatchObject({ statusCode: 502, partialContent: "The door opens",
+      message: "Provider stopped before the response completed (incomplete: reasoning_deadline_exceeded)." });
+  });
+
+  it("fails a failed response with the status its code would have had, and keeps the text shown so far", async () => {
+    const result = await run(openAi, RESPONSES_STREAMS["failed"]!);
+    expect(result.value).toBeUndefined();
+    expect(result.error).toMatchObject({ statusCode: 500, routeFailureReason: "provider_unavailable", partialContent: "The door opens",
+      providerResponseId: "resp_123", message: "Provider response failed: The model failed to generate a response. (server_error)" });
+    expect(result.shown).toBe("The door opens");
+  });
+
+  it("fails on an error event, whether the stream then ends or a failed event follows", async () => {
+    const failed = responses("response.failed", { response: responseObject({ status: "failed", error: { code: "server_error", message: "Failed." } }) });
+    for (const stream of [RESPONSES_STREAMS["error event and the stream ends"]!, RESPONSES_STREAMS["error event and the stream ends"]! + failed]) {
+      const result = await run(openAi, stream);
+      expect(result.error).toMatchObject({ name: "ProviderHttpError", statusCode: 502, partialContent: "The door opens",
+        responseId: "resp_123", message: "Provider stream failed: Something went wrong (ERR_SOMETHING)" });
+      expect(result.shown).toBe("The door opens");
+    }
+  });
+
+  it("reports a rate limit inside a stream as a rate limit", async () => {
+    const result = await run(openAi, RESPONSES_OPENING + responses("error", { code: "rate_limit_exceeded", message: "Too many requests.", param: null }));
+    expect(result.error).toMatchObject({ statusCode: 429, message: "Provider stream failed: Too many requests. (rate_limit_exceeded)" });
+    expect(result.error).not.toHaveProperty("routeFailureReason");
+  });
+
+  it("fails as incomplete when the stream closes without a terminal event, also after [DONE]", async () => {
+    for (const name of ["closed without a terminal event", "[DONE] without a terminal event"]) {
+      const result = await run(openAi, RESPONSES_STREAMS[name]!);
+      expect(result.value, name).toBeUndefined();
+      expect(result.error, name).toMatchObject({ statusCode: 502, message: "Provider stream ended before the response completed.",
+        partialContent: "The door opens", responseId: "resp_123" });
+    }
+  });
+
+  it("keeps the response id when the connection breaks while the stream is read", async () => {
+    const opening = new TextEncoder().encode(RESPONSES_OPENING);
+    const transport: ProviderTransport = {
+      fetch: async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(opening); },
+        pull(controller) { controller.error(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })); }
+      }), { status: 200, headers: { "content-type": "text/event-stream" } }),
+      validateSdkEndpoint: async () => undefined, close: async () => undefined
+    };
+    const shown: string[] = [];
+    const error = await callTextProvider(openAi, { systemPrompt: "s", input: "i", onChunk: (delta) => { shown.push(delta); } }, transport)
+      .catch((thrown: unknown) => thrown);
+    expect(error).toMatchObject({ partialContent: "The door opens", responseId: "resp_123", providerResponseId: "resp_123" });
+    expect(shown.join("")).toBe("The door opens");
+  });
+
+  it("fails a refusal in the completed response", async () => {
+    const refused = responses("response.completed", { response: responseObject({ status: "completed",
+      output: [{ id: "msg_123", type: "message", role: "assistant", status: "completed", content: [{ type: "refusal", refusal: "I can't help with that." }] }],
+      usage: RESPONSES_USAGE }) });
+    const result = await run(openAi, responseCreated + refused);
+    expect(result.error).toMatchObject({ routeFailureReason: "refusal", diagnosticCode: "provider_refusal", observedUsage: { inputTokens: 40 } });
+  });
+
+  it("reads a whole JSON response answered to a streamed request", async () => {
+    const transport: ProviderTransport = {
+      fetch: async () => Response.json(responseObject({ id: "resp_456", status: "completed", output: [message("Whole.")],
+        usage: { input_tokens: 3, output_tokens: 2 } })),
+      validateSdkEndpoint: async () => undefined, close: async () => undefined
+    };
+    const shown: string[] = [];
+    const result = await callTextProvider(openAi, { systemPrompt: "s", input: "i", onChunk: (delta) => { shown.push(delta); } }, transport);
+    expect(result).toMatchObject({ content: "Whole.", responseId: "resp_456" });
+    expect(shown).toEqual([]);
   });
 });

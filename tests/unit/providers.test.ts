@@ -1795,8 +1795,7 @@ describe("OpenAI Responses", () => {
 
   it("completes a turn that is not streamed, statelessly, with usage that includes cached and reasoning tokens", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json(reply()));
-    const onChunk = vi.fn();
-    const result = await callTextProvider(openAi, { ...request, onChunk }, createTestProviderTransport(fetcher as typeof fetch));
+    const result = await callTextProvider(openAi, request, createTestProviderTransport(fetcher as typeof fetch));
 
     const [url, init] = fetcher.mock.calls[0]!;
     expect(String(url)).toBe("https://api.openai.com/v1/responses");
@@ -1811,7 +1810,6 @@ describe("OpenAI Responses", () => {
     });
     expect(result.usage).toEqual({ inputTokens: 1000, outputTokens: 70, totalTokens: 1070, cachedInputTokens: 900, cacheWriteInputTokens: 50 });
     expect(result.observedUsage).toEqual(result.usage);
-    expect(onChunk).not.toHaveBeenCalled();
   });
 
   it("routes a campaign's turns to one prompt cache, and a repeat turn reads from it", async () => {
