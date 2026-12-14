@@ -68,7 +68,7 @@ export type ProviderRequestSerializationOptions = Readonly<{
 /** The legacy body serializer deliberately needs no endpoint or credential data. */
 export type LegacyProviderRequestProfile = Readonly<Pick<
   TextProviderProfile,
-  "providerType" | "model" | "maxOutputTokens" | "temperature" | "dialectRevision"
+  "providerType" | "model" | "maxOutputTokens" | "temperature" | "dialectRevision" | "configuration"
 >>;
 
 /**

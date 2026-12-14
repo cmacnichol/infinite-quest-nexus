@@ -160,6 +160,35 @@ integration("the frozen context layout", () => {
     expect(await revision((await application().enqueueAppend((await campaign()).scope, request)).id)).toBe(CURRENT_TEXT_DIALECT_REVISION);
   });
 
+  it("append and replace-latest freeze a five-minute cache lifetime from an Anthropic profile, which a client cannot set", async () => {
+    const lifetime = async (jobId: string) => (await options(jobId)).promptCacheLifetime;
+    const profile = (providerType: string, configuration: object) => pool.query("UPDATE provider_profiles SET provider_type=$2, configuration=$3 WHERE id=$1", [providerProfileId, providerType, JSON.stringify(configuration)]);
+    const replace = async () => (await application().enqueueReplacement((await campaign()).scope, generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }))).id;
+    try {
+      await profile("anthropic", { promptCacheLifetime: "5m" });
+      expect(await lifetime(await append(await campaign()))).toBe("5m");
+      expect(await lifetime(await replace())).toBe("5m");
+      // One hour is the default and is frozen as no value.
+      await profile("anthropic", { promptCacheLifetime: "1h" });
+      expect(await options(await append(await campaign()))).not.toHaveProperty("promptCacheLifetime");
+      const request = generationRequestSchema.parse(body({ promptCacheLifetime: "5m" }, { promptCacheLifetime: "5m" }));
+      expect(await options((await application().enqueueAppend((await campaign()).scope, request)).id)).not.toHaveProperty("promptCacheLifetime");
+      // Only an Anthropic request carries a marker with a lifetime.
+      await profile("openai_compatible", { promptCacheLifetime: "5m" });
+      expect(await options(await append(await campaign()))).not.toHaveProperty("promptCacheLifetime");
+    } finally {
+      await profile("openai_compatible", {});
+    }
+  });
+
+  it("a worker that claims a job with an unknown cache lifetime refuses it before any provider call", async () => {
+    const f = await campaign(), jobId = await append(f);
+    await pool.query(`UPDATE generation_jobs SET context_options=context_options||'{"promptCacheLifetime":"30m"}' WHERE id=$1`, [jobId]);
+    const { requests, job } = await run(jobId);
+    expect(requests).toEqual([]);
+    expect(job).toMatchObject({ status: "recoverable", error_code: "generation_checkpoint_incompatible" });
+  });
+
   it("a worker that claims a job with an unknown dialect revision refuses it before any provider call", async () => {
     const f = await campaign(), jobId = await append(f);
     await pool.query(`UPDATE generation_jobs SET context_options=context_options||'{"dialectRevision":99}' WHERE id=$1`, [jobId]);

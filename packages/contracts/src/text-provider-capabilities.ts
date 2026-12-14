@@ -179,7 +179,7 @@ export function acceptsResponseContracts(providerType: string): providerType is 
  * request that produced it, so a change to those bytes is a new revision, and a job keeps the revision it was
  * prepared with (frozen job input `context_options.dialectRevision`, written by the server only).
  */
-export const TEXT_DIALECT_REVISIONS = [1, 2] as const;
+export const TEXT_DIALECT_REVISIONS = [1, 2, 3] as const;
 export type TextDialectRevision = (typeof TEXT_DIALECT_REVISIONS)[number];
 
 /** The bytes written before revisions were recorded. A job or caller that states no revision gets this one. */
@@ -188,8 +188,9 @@ export const FIRST_TEXT_DIALECT_REVISION: TextDialectRevision = 1;
 /**
  * The revision frozen on a new job. Revision 2 writes the Chat Completions fields each type declares in
  * `chatCompletions`, and sends `store: false` on an LM Studio native request that is not on the legacy stateful path.
+ * Revision 3 adds one cache breakpoint to an Anthropic Messages request, with the profile's cache lifetime.
  */
-export const CURRENT_TEXT_DIALECT_REVISION: TextDialectRevision = 2;
+export const CURRENT_TEXT_DIALECT_REVISION: TextDialectRevision = 3;
 
 export function isTextDialectRevision(value: unknown): value is TextDialectRevision {
   return (TEXT_DIALECT_REVISIONS as readonly unknown[]).includes(value);

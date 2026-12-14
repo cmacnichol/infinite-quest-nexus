@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
+  assertProviderConfiguration,
   createProviderApplication,
   toSafeProviderConfiguration,
   type CharacterOrganizationCostPort,
@@ -320,6 +321,11 @@ describe("provider application contracts", () => {
     for (const value of [0, 1001, 1.5, "2", null]) expect(toSafeProviderConfiguration({ trackingConcurrency: value })).toEqual({});
     expect(toSafeProviderConfiguration({ retryLimit: -1 })).toEqual({});
     expect(toSafeProviderConfiguration({ retryLimit: 1.5 })).toEqual({});
+    for (const value of ["5m", "1h"] as const) expect(toSafeProviderConfiguration({ promptCacheLifetime: value })).toEqual({ promptCacheLifetime: value });
+    for (const value of ["30m", "1H", 300, null]) {
+      expect(toSafeProviderConfiguration({ promptCacheLifetime: value })).toEqual({});
+      expect(() => assertProviderConfiguration({ promptCacheLifetime: value })).toThrow(/promptCacheLifetime must be 5m or 1h/);
+    }
     const modelPrices = { "model-a": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003" } };
     expect(toSafeProviderConfiguration({ modelPrices })).toEqual({ modelPrices });
     for (const invalid of [{ "model-a": { input: "0.000003" } }, { "model-a": { input: 3, output: 15 } }, { "model-a": { ...modelPrices["model-a"], currency: "EUR" } }, []]) {

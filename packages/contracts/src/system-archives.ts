@@ -240,6 +240,7 @@ const safeProviderConfigurationSchema = z.object({
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(),
   textExecutionOverrides: textExecutionOverridesSchema.optional(),
   continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
+  promptCacheLifetime: z.enum(["5m", "1h"]).optional(),
   // Absent from archives written before prices could be entered, which import unchanged.
   modelPrices: modelPricesSchema.optional()
 }).strict();

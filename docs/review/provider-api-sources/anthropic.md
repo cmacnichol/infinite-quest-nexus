@@ -216,6 +216,17 @@ Source: prompt-caching (4) unless noted.
 - Edge cases: automatic caching with an explicit breakpoint on the last block using the same TTL is a no-op. A different TTL returns 400. Four explicit breakpoints already present returns 400 (no slot left for automatic caching).
 - Maximum breakpoints: **4 per request**. Automatic caching uses one slot when combined with explicit ones.
 
+### Where entries are written and read (read 2026-12-13, page 4)
+
+Added for issue 288, from a second read of the prompt-caching page:
+
+- "Cache writes occur only at your breakpoint." Marking a block "writes exactly one cache entry: a hash of the prefix ending at that block". No entry is written for an earlier position.
+- A read computes the prefix hash at the breakpoint; if no entry matches, it walks backward one block at a time, at most 20 positions, looking for an entry an earlier request wrote.
+- "Cache hits require 100 percent identical prompt segments, including all text and images up to and including the block marked with cache control."
+- Consequence for Nexus: a marker reads an earlier turn's entry only when the marked block, and everything before it, repeats exactly. A marker placed after text that grows on each turn writes a new entry on each turn and reads none.
+- The page shows only `"ttl": "1h"` as an explicit value on a block; five minutes is the default without `ttl`. Whether `"ttl": "5m"` is accepted on a block is not stated on this page (the Messages page lists `"5m"` for the top-level field), so Nexus writes five minutes as no `ttl`.
+- The page does not say how the model reads two text blocks in one message.
+
 ### Minimum cacheable length (Claude API)
 
 | Minimum tokens | Models (as listed) |
@@ -483,4 +494,4 @@ Record each run here: the date, the model, which requests completed, and any dif
 
 | Date | Model | Plain turn | Streamed turn | Schema-bound | Cache reads | Differences from this page |
 |---|---|---|---|---|---|---|
-| not run yet | | | | | not built (issue 288) | |
+| not run yet | | | | | built in dialect revision 3 (issue 288); not run on an account | |

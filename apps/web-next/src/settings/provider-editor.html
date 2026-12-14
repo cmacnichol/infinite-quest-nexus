@@ -196,6 +196,11 @@
             <input id="providerTrackingConcurrency" type="number" min="1" max="1000" step="1" inputmode="numeric">
             <span class="field-note">Leave empty to share the installation limit. Set 1 for a local model that handles one request at a time. Character tracking then waits for itself and never for the story.</span>
           </label>
+          <label id="providerPromptCacheLifetimeField" class="hidden" title="How long Anthropic keeps the cached start of a story request.">
+            Prompt cache lifetime
+            <select id="providerPromptCacheLifetime"><option value="1h">One hour</option><option value="5m">Five minutes</option></select>
+            <span class="field-note">Each story request marks the world's rules and canon for Anthropic to cache, so the next turn reads them from the cache. A one-hour cache costs more to write and survives longer pauses between turns.</span>
+          </label>
         </div>
       </details>
       <fieldset id="providerModelPrices" class="hidden" aria-hidden="true">

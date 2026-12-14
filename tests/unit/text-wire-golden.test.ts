@@ -27,8 +27,8 @@ import type { TextDialectRevision } from "../../packages/contracts/src/text-prov
  * A job keeps the dialect revision it was prepared with, so every revision is
  * pinned: the first block states no revision and records revision 1, the bytes
  * of every job prepared before revisions were recorded; the second block
- * records revision 2. A new revision adds a block and leaves the others as
- * they are.
+ * records revision 2, the third revision 3. A new revision adds a block and
+ * leaves the others as they are.
  */
 const PROVIDER_TYPES = ["lmstudio", "openrouter", "openai_compatible", "manifest", "anthropic", "openai"] as const;
 
@@ -284,6 +284,55 @@ describe("text wire golden requests at dialect revision 2", () => {
     for (const variant of LEGACY_VARIANTS) {
       it(`legacy ${providerType}: ${variant.name}`, async () => {
         expect(await record(providerType, variant, true, 2)).toMatchSnapshot();
+      });
+    }
+  }
+});
+
+/** A story input in the stable-prefix layout, which starts with the world's rules and canon. */
+const storyInput = JSON.stringify({
+  authoritative_context: {
+    authoritativeRules: ["Magic has a cost."], worldCanon: { name: "Vale", era: "After the flood" },
+    protectedFacts: [{ id: "f1", content: "The gate is shut." }], protectedFactsOmitted: 0,
+    storyLedger: { version: "story-ledger-v1", entries: [] }, selectedCharacterId: "c1", currentScene: { turn: 4 }
+  },
+  instructions: ["Continue the story."],
+  current_turn_input: { mode: "action", text: "Open the door." }
+});
+
+describe("text wire golden requests at dialect revision 3", () => {
+  for (const remote of [true, false]) {
+    for (const streaming of [false, true]) {
+      it(`bound preset openrouter: ${remote ? "remote preset" : "named model"}${streaming ? " streaming" : ""}`, async () => {
+        expect(await boundPreset(remote, streaming, 3)).toMatchSnapshot();
+      });
+    }
+  }
+
+  for (const providerType of PROVIDER_TYPES) {
+    for (const variant of CANONICAL_VARIANTS) {
+      it(`canonical ${providerType}: ${variant.name}`, async () => {
+        expect(await record(providerType, variant, false, 3)).toMatchSnapshot();
+      });
+    }
+    for (const variant of LEGACY_VARIANTS) {
+      it(`legacy ${providerType}: ${variant.name}`, async () => {
+        expect(await record(providerType, variant, true, 3)).toMatchSnapshot();
+      });
+    }
+  }
+
+  const storyVariants: readonly Variant[] = [
+    { name: "story input", request: () => ({ input: storyInput }) },
+    { name: "story input streaming", request: () => ({ input: storyInput, onChunk }) },
+    { name: "story input recovery", request: () => ({ input: storyInput, recoveryInput: "Return valid JSON.", completeRejectedDraft: { content: draft, complete: true } }) }
+  ];
+  for (const lifetime of [undefined, "5m", "1h"] as const) {
+    for (const variant of storyVariants) {
+      it(`canonical anthropic: ${variant.name}, cache lifetime ${lifetime ?? "unset"}`, async () => {
+        const target = { ...profile("anthropic"), dialectRevision: 3 as const, configuration: lifetime ? { promptCacheLifetime: lifetime } : {} };
+        expect(await dispatched(target, () => serializeProviderRequest(target, { ...base, ...variant.request("anthropic") } as never, variant.options)))
+          .toMatchSnapshot();
       });
     }
   }

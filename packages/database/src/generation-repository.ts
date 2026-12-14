@@ -424,6 +424,19 @@ export async function resolveTextProviderId(
   return null;
 }
 
+/**
+ * The cache lifetime to freeze on a job as `context_options.promptCacheLifetime`: five minutes when the job's Anthropic
+ * profile chose it, otherwise nothing, which means one hour. A frozen Story route carries no profile configuration,
+ * so the job itself must hold the choice.
+ */
+async function frozenPromptCacheLifetime(client: DatabaseClient, ownerUserId: string, providerProfileId: string): Promise<{ promptCacheLifetime?: "5m" }> {
+  const result = await client.query<{ lifetime: string | null }>(
+    "SELECT configuration->>'promptCacheLifetime' AS lifetime FROM provider_profiles WHERE id = $1 AND owner_user_id = $2 AND provider_type = 'anthropic'",
+    [providerProfileId, ownerUserId]
+  );
+  return result.rows[0]?.lifetime === "5m" ? { promptCacheLifetime: "5m" } : {};
+}
+
 async function activeGenerationConflict(client: DatabaseClient | DatabasePool, ownerUserId: string, campaignId: string): Promise<never> {
   const active = await client.query<{
     id: string;
@@ -601,6 +614,7 @@ export function createPostgresGenerationCommandRepository(
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
           , ...frozenContextLayout(storyMemoryPolicy)
           , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
+          , ...await frozenPromptCacheLifetime(client, scope.ownerUserId, providerProfileId)
         };
         await client.query("SAVEPOINT enqueue_generation_insert");
         try {
@@ -810,6 +824,7 @@ export function createPostgresGenerationCommandRepository(
           , ...(pointOfViewCharacterId !== null || await usesPointOfViewContext(client, scope) ? { pointOfView: { characterId: pointOfViewCharacterId } } : {})
           , ...frozenContextLayout(storyMemoryPolicy)
           , dialectRevision: CURRENT_TEXT_DIALECT_REVISION
+          , ...await frozenPromptCacheLifetime(client, scope.ownerUserId, providerProfileId)
         };
         await client.query("SAVEPOINT enqueue_replacement_insert");
         try {

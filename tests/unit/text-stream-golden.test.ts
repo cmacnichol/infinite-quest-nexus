@@ -481,6 +481,49 @@ describe("an Anthropic Messages stream", () => {
   });
 });
 
+/**
+ * From dialect revision 3 an Anthropic request marks the end of the world's rules and canon. Two turns of one campaign
+ * repeat that block exactly while the facts and the ledger after it grow, so the first turn writes the cache and the
+ * second reads it. The counts are in the shapes recorded in `docs/review/provider-api-sources/anthropic.md`.
+ */
+describe("a repeat Anthropic turn at dialect revision 3", () => {
+  const anthropic: TextProviderProfile = {
+    ...openRouter, providerType: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-test-model", dialectRevision: 3
+  };
+  const turnInput = (turn: number, ledger: readonly string[]) => JSON.stringify({
+    authoritative_context: {
+      authoritativeRules: ["Magic has a cost."], worldCanon: { name: "Vale", era: "After the flood" },
+      protectedFacts: [{ id: "f1", content: "The gate is shut." }], storyLedger: { entries: ledger }, currentScene: { turn }
+    },
+    current_turn_input: { mode: "action", text: "Open the door." }
+  });
+  const turn = (usage: Record<string, unknown>) => messageStart({ ...usage, output_tokens: 1 }) + textBlockStart() + textDelta("The door opens.")
+    + blockStop() + messageDelta("end_turn", { output_tokens: 15 }) + messageStop;
+
+  it("writes the cache on the first turn and reads it on the next", async () => {
+    const bodies: Array<{ system: unknown; messages: Array<{ content: Array<{ text: string; cache_control?: unknown }> }> }> = [];
+    const streams = [
+      turn({ input_tokens: 40, cache_creation_input_tokens: 1_200, cache_read_input_tokens: 0 }),
+      turn({ input_tokens: 55, cache_creation_input_tokens: 0, cache_read_input_tokens: 1_200 })
+    ];
+    const transport: ProviderTransport = { ...answering(""), fetch: async (target, operation, url, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return answering(streams[bodies.length - 1]!).fetch(target, operation, url, init);
+    } };
+    const first = await callTextProvider(anthropic, { systemPrompt: "You are the narrator.", input: turnInput(1, []), onChunk: () => undefined }, transport);
+    const second = await callTextProvider(anthropic, { systemPrompt: "You are the narrator.", input: turnInput(2, ["Open the door."]), onChunk: () => undefined }, transport);
+
+    const [marked, rest] = [0, 1].map((index) => bodies.map((body) => body.messages[0]!.content[index]!));
+    expect(marked![0]).toEqual(marked![1]);
+    expect(marked![0]!.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+    expect(rest![0]!.text).not.toBe(rest![1]!.text);
+    expect(bodies.map((body) => body.system)).toEqual(["You are the narrator.", "You are the narrator."]);
+
+    expect(first.usage).toEqual({ inputTokens: 1_240, outputTokens: 15, totalTokens: 1_255, cachedInputTokens: 0, cacheWriteInputTokens: 1_200 });
+    expect(second.usage).toEqual({ inputTokens: 1_255, outputTokens: 15, totalTokens: 1_270, cachedInputTokens: 1_200, cacheWriteInputTokens: 0 });
+  });
+});
+
 describe("an OpenAI Responses stream", () => {
   const openAi: TextProviderProfile = { ...openRouter, providerType: "openai", baseUrl: "https://api.openai.com/v1", model: "gpt-test-model" };
 
