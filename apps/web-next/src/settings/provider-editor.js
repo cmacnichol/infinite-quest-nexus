@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { createSelectionEditorState, providerReadinessForRole, providerSamplingSettings, reduceSelectionEditor, serializeSelectionEditorPatch } from "@infinite-quest/client-core";
+import { createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import markup from "./provider-editor.html?raw";
 
@@ -214,6 +214,7 @@ export function mountProviderEditor(root, ports) {
     return providerType === "sogni" ? "Sogni Creative Workflow (REST)"
       : providerType === "sogni_sdk" ? "Sogni Supernet SDK"
         : providerType === "anthropic" ? "Anthropic"
+          : providerType === "openai" ? "OpenAI"
           : providerType;
   }
   function enabledProviders(role) {
@@ -514,11 +515,14 @@ export function mountProviderEditor(root, ports) {
     elements.providerResponseFormatCapability.hidden = illustration || presetMode;
     if (!presetMode) {
       elements.providerDefaultModel.value = providerSelectionEditor.modelDraft.modelId;
+      syncTemperatureField();
       elements.providerResponseFormatPolicy.value = providerSelectionEditor.modelDraft.responseFormatPolicy;
       elements.providerResponseFormatPolicyNote.textContent = elements.providerType.value === "lmstudio"
         ? "Nexus sends verified schemas through LM Studio Chat Completions. Legacy JSON uses native LM Studio chat."
         : elements.providerType.value === "anthropic"
         ? "Nexus sends Anthropic a verified schema in the form Anthropic accepts and checks the remaining limits itself. Anthropic has no JSON-object mode, so a schema is either required or not used."
+        : elements.providerType.value === "openai"
+        ? "Nexus cannot yet ask OpenAI for a response that follows a schema. Where a schema is required, choose Legacy JSON, which asks for JSON in the prompt only."
         : providerSelectionEditor.modelDraft.responseFormatPolicy === "required"
         ? "Required is the default for new Model work and blocks before dispatch when exact current schema evidence is unavailable."
         : `${providerSelectionEditor.modelDraft.responseFormatPolicy === "legacy" ? "Legacy JSON" : "Automatic schema"} is an explicit historical compatibility override for this Model draft. New selections default to Required.`;
@@ -658,6 +662,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerRequestTimeoutMinutes.value = "5";
     elements.providerTrackingConcurrency.value = "";
     elements.providerPromptCacheLifetime.value = "1h";
+    renderModelPrices({});
     applySogniConfiguration(SOGNI_DEFAULT_CONFIGURATION);
     elements.providerAdvancedSettings.open = false;
     elements.providerStreaming.checked = false;
@@ -749,16 +754,28 @@ export function mountProviderEditor(root, ports) {
     return `${baseName} ${suffix}`;
   }
 
+  // A provider type or model that rejects a sampling setting does not offer it. An OpenAI profile sends a
+  // temperature only to the models known to take it, so the field follows the chosen model.
+  function syncTemperatureField() {
+    const temperatureField = elements.providerTemperature.closest(".text-model-setting");
+    const model = elements.providerType.value === "openai" ? elements.providerDefaultModel.value.trim() : undefined;
+    const temperatureHidden = elements.providerRole.value === "image" || !providerSamplingSettings(elements.providerType.value, model).temperature;
+    temperatureField.classList.toggle("hidden", temperatureHidden);
+    temperatureField.hidden = temperatureHidden;
+    temperatureField.setAttribute("aria-hidden", String(temperatureHidden));
+  }
+
   function syncProviderRoleSettings(options = {}) {
     const sogniRest = elements.providerType.value === "sogni";
     const sogniSdk = elements.providerType.value === "sogni_sdk";
     const sogni = sogniRest || sogniSdk;
     if (sogni) elements.providerRole.value = "image";
-    // An Anthropic profile generates text. It has no image or embedding models.
+    // An Anthropic or OpenAI profile generates text. It has no image or embedding models.
     const anthropic = elements.providerType.value === "anthropic";
-    if (anthropic && (elements.providerRole.value === "image" || elements.providerRole.value === "embedding")) elements.providerRole.value = "text";
+    const textOnly = anthropic || elements.providerType.value === "openai";
+    if (textOnly && (elements.providerRole.value === "image" || elements.providerRole.value === "embedding")) elements.providerRole.value = "text";
     for (const option of elements.providerRole.options) {
-      if (option.value === "image" || option.value === "embedding") option.disabled = anthropic;
+      if (option.value === "image" || option.value === "embedding") option.disabled = textOnly;
     }
     // Anthropic enforces a JSON Schema only. It has no JSON-object mode for an unverified schema to fall back to.
     for (const option of elements.providerResponseFormatPolicy.options) {
@@ -782,18 +799,14 @@ export function mountProviderEditor(root, ports) {
     elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");
     // Only an Anthropic request carries a cache marker with a lifetime.
     elements.providerPromptCacheLifetimeField.classList.toggle("hidden", !anthropic);
+    syncModelPrices();
     elements.providerRole.disabled = Boolean(editingProviderId) || sogni;
     for (const field of root.querySelectorAll(".text-model-setting")) {
       field.classList.toggle("hidden", illustration);
       field.hidden = illustration;
       field.setAttribute("aria-hidden", String(illustration));
     }
-    // A provider type that rejects a sampling setting does not offer it.
-    const temperatureField = elements.providerTemperature.closest(".text-model-setting");
-    const temperatureHidden = illustration || !providerSamplingSettings(elements.providerType.value).temperature;
-    temperatureField.classList.toggle("hidden", temperatureHidden);
-    temperatureField.hidden = temperatureHidden;
-    temperatureField.setAttribute("aria-hidden", String(temperatureHidden));
+    syncTemperatureField();
     if (illustration) clearResponseFormatCapability();
     elements.providerSogniSettings.classList.toggle("hidden", !sogni);
     elements.providerSogniSettings.setAttribute("aria-hidden", String(!sogni));
@@ -855,6 +868,9 @@ export function mountProviderEditor(root, ports) {
     // One hour is the default and is stored as no value, so a profile saved without a change keeps its configuration.
     if (elements.providerType.value === "anthropic" && elements.providerPromptCacheLifetime.value === "5m") configuration.promptCacheLifetime = "5m";
     else delete configuration.promptCacheLifetime;
+    const modelPrices = modelPricesFromForm();
+    if (modelPrices) configuration.modelPrices = modelPrices;
+    else delete configuration.modelPrices;
     if (nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter" && providerSelectionEditor) {
       const patch = serializeSelectionEditorPatch(providerSelectionEditor);
       const presetMode = providerSelectionEditor.mode === "preset";
@@ -912,6 +928,92 @@ export function mountProviderEditor(root, ports) {
     return sdkConfiguration;
   }
 
+  // Prices per model, for a provider type that lists none (`prices: "entered"` in its capability declaration).
+  // The form shows US dollars per million tokens; the profile stores US dollars per token, as a model list does.
+  function modelPricesApply() {
+    return takesEnteredPrices(elements.providerType.value) && (elements.providerRole.value === "text" || elements.providerRole.value === "intent");
+  }
+
+  function syncModelPrices() {
+    const shown = modelPricesApply();
+    elements.providerModelPrices.classList.toggle("hidden", !shown);
+    elements.providerModelPrices.setAttribute("aria-hidden", String(!shown));
+    for (const control of elements.providerModelPrices.querySelectorAll("input, button")) control.disabled = !shown;
+  }
+
+  function addModelPriceRow(model = "", price = {}) {
+    const row = document.createElement("div");
+    row.className = "fieldset-content provider-model-price";
+    const field = (label, key, value, required) => {
+      const wrapper = document.createElement("label");
+      const input = document.createElement("input");
+      input.dataset.modelPrice = key;
+      input.required = required;
+      input.value = value;
+      if (key === "model") {
+        input.maxLength = 500;
+        input.autocomplete = "off";
+      } else {
+        input.inputMode = "decimal";
+        input.pattern = "\\d{1,12}(\\.\\d{1,12})?";
+        input.title = "US dollars per million tokens";
+        if (!required) input.placeholder = "No price";
+      }
+      wrapper.append(label, input);
+      return wrapper;
+    };
+    const perMillion = value => typeof value === "string" ? pricePerMillionTokens(value) : "";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "button secondary";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => { row.remove(); checkModelPriceRows(); }, { signal });
+    row.append(
+      field("Model", "model", model, true),
+      field("Input per 1M tokens", "input", perMillion(price.input), true),
+      field("Output per 1M tokens", "output", perMillion(price.output), true),
+      field("Cache read per 1M tokens", "cacheRead", perMillion(price.cacheRead), false),
+      field("Cache write per 1M tokens", "cacheWrite", perMillion(price.cacheWrite), false),
+      remove
+    );
+    elements.providerModelPriceRows.append(row);
+    return row;
+  }
+
+  function renderModelPrices(configuration) {
+    elements.providerModelPriceRows.replaceChildren();
+    const prices = configuration?.modelPrices && typeof configuration.modelPrices === "object" ? configuration.modelPrices : {};
+    for (const [model, price] of Object.entries(prices)) addModelPriceRow(model, price);
+  }
+
+  /** A model has one price. A second row for it is invalid, so the form cannot be saved with both. */
+  function checkModelPriceRows() {
+    const seen = new Set();
+    for (const input of elements.providerModelPriceRows.querySelectorAll('[data-model-price="model"]')) {
+      const model = input.value.trim();
+      input.setCustomValidity(model && seen.has(model) ? "This model already has a price." : "");
+      seen.add(model);
+    }
+  }
+
+  function modelPricesFromForm() {
+    if (!modelPricesApply()) return null;
+    const prices = {};
+    for (const row of elements.providerModelPriceRows.querySelectorAll(".provider-model-price")) {
+      const value = key => row.querySelector(`[data-model-price="${key}"]`).value.trim();
+      const model = value("model");
+      const input = pricePerToken(value("input")), output = pricePerToken(value("output"));
+      if (!model || !input || !output) continue;
+      const price = { input, output };
+      for (const key of ["cacheRead", "cacheWrite"]) {
+        const entered = value(key) ? pricePerToken(value(key)) : null;
+        if (entered) price[key] = entered;
+      }
+      prices[model] = price;
+    }
+    return Object.keys(prices).length ? prices : null;
+  }
+
   function beginProviderEdit(provider) {
     invalidateInventory(true);
     const returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -930,6 +1032,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerRequestTimeoutMinutes.value = String(Number(provider.requestTimeoutMs || 300000) / 60000);
     elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";
     elements.providerPromptCacheLifetime.value = provider.configuration?.promptCacheLifetime === "5m" ? "5m" : "1h";
+    renderModelPrices(provider.configuration);
     applySogniConfiguration(provider.configuration, provider.providerType);
     elements.providerStreaming.checked = Boolean(provider.configuration?.streaming || provider.configuration?.streamingSupport);
     elements.providerEnabled.checked = provider.enabled;
@@ -1274,6 +1377,7 @@ export function mountProviderEditor(root, ports) {
         : "Editable until a discovered model supplies a context length.";
       elements.providerContextSource.className = contextLength ? "field-note api-supplied" : "field-note manual-entry";
     }
+    syncTemperatureField();
   }
   function constrainProviderOutputReserve(contextLength) {
     const maximumOutputTokens = contextLength - 513;
@@ -1295,6 +1399,7 @@ export function mountProviderEditor(root, ports) {
       lmstudio: DEFAULT_LM_STUDIO_BASE_URL,
       openrouter: "https://openrouter.ai/api/v1",
       anthropic: "https://api.anthropic.com",
+      openai: "https://api.openai.com/v1",
       sogni: "https://api.sogni.ai",
       sogni_sdk: "https://api.sogni.ai"
     };
@@ -1319,6 +1424,14 @@ export function mountProviderEditor(root, ports) {
   });
 
   elements.providerSogniNetwork.addEventListener("change", applySogniWorkerAvailability);
+  elements.providerModelPriceRows.addEventListener("input", checkModelPriceRows, { signal });
+  elements.addProviderModelPrice.addEventListener("click", () => {
+    const current = elements.providerDefaultModel.value.trim();
+    const priced = [...elements.providerModelPriceRows.querySelectorAll('[data-model-price="model"]')].some(input => input.value.trim() === current);
+    const row = addModelPriceRow(priced ? "" : current);
+    checkModelPriceRows();
+    row.querySelector(priced || !current ? '[data-model-price="model"]' : '[data-model-price="input"]').focus();
+  }, { signal });
 
   elements.providerOutputTokens.addEventListener("input", () => { clampedOutput = null; });
   elements.providerContextTokens.addEventListener("input", () => { editableContext = null; });

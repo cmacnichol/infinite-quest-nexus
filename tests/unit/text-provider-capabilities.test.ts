@@ -3,9 +3,11 @@ import { providerTypeSchema } from "../../packages/contracts/src/generation.js";
 import {
   TEXT_PROVIDER_TYPES,
   acceptsResponseContracts,
+  modelAcceptsSampling,
   textProviderCapabilities,
   type ResponseContractProviderType
 } from "../../packages/contracts/src/text-provider-capabilities.js";
+import { enteredModelPrice, enteredPriceCost, pricePerMillionTokens, pricePerToken, takesEnteredPrices, withoutModelPrices } from "../../packages/contracts/src/model-prices.js";
 import { resolveResponseFormatEligibility, resolveResponseFormatEligibilityV2 } from "../../packages/application/src/providers/response-format.js";
 import { providerSamplingSettings } from "../../packages/client-core/src/provider-capabilities.js";
 import { textWireDialect } from "../../packages/story-engine/src/providers/text/wires.js";
@@ -27,7 +29,7 @@ const ADVERTISEMENTS: ReadonlyArray<readonly string[] | null | undefined> = [
 
 describe("text provider capability declarations", () => {
   it("declares every text provider type and no image provider type", () => {
-    expect([...TEXT_PROVIDER_TYPES].sort()).toEqual(["anthropic", "lmstudio", "manifest", "openai_compatible", "openrouter"]);
+    expect([...TEXT_PROVIDER_TYPES].sort()).toEqual(["anthropic", "lmstudio", "manifest", "openai", "openai_compatible", "openrouter"]);
     for (const providerType of providerTypeSchema.options) {
       expect(textProviderCapabilities(providerType) !== null).toBe(!providerType.startsWith("sogni"));
     }
@@ -44,6 +46,7 @@ describe("text provider capability declarations", () => {
     for (const providerType of providerTypeSchema.options) {
       for (const strictSchema of [false, true]) {
         expect(textWireDialect(providerType, strictSchema)).toBe(providerType === "anthropic" ? "anthropic_messages"
+          : providerType === "openai" ? "openai_responses"
           : providerType === "lmstudio" && !strictSchema ? "lmstudio_native" : "openai_chat");
       }
     }
@@ -83,12 +86,67 @@ describe("text provider capability declarations", () => {
     }
   });
 
+  it("sends a temperature to OpenAI models of the families that take one, and to no other OpenAI model", () => {
+    for (const model of ["gpt-4o", "gpt-4o-mini-2024-07-18", "gpt-4.1", "gpt-4-turbo", "gpt-4", "gpt-3.5-turbo", "chatgpt-4o-latest", "ft:gpt-4o-mini:org::id", " GPT-4.1 "]) {
+      expect(modelAcceptsSampling("openai", model), model).toBe(true);
+      expect(providerSamplingSettings("openai", model).temperature, model).toBe(true);
+    }
+    for (const model of ["gpt-5", "gpt-5.5", "gpt-6.3-astra", "o1", "o3-mini", "o4-mini", "gpt-40", "vendor/gpt-4o", "", "unknown-model"]) {
+      expect(modelAcceptsSampling("openai", model), model).toBe(false);
+      expect(providerSamplingSettings("openai", model).temperature, model).toBe(false);
+    }
+    // Other provider types follow their declaration whatever the model.
+    expect(modelAcceptsSampling("openrouter", "o3-mini")).toBe(true);
+    expect(modelAcceptsSampling("anthropic", "gpt-4o")).toBe(false);
+    expect(modelAcceptsSampling("sogni", "gpt-4o")).toBe(false);
+  });
+
+  it("declares OpenAI as a Responses provider with no response contracts and input that includes the cache", () => {
+    expect(textProviderCapabilities("openai")).toMatchObject({
+      dialects: { standard: "openai_responses", strictSchema: "openai_responses" },
+      sampling: { temperature: true, models: "openai_sampling_families" }, responseContracts: null, promptCache: "automatic",
+      usage: { inputIncludesCachedTokens: true }, chatCompletions: null
+    });
+  });
+
   it("declares the current Chat Completions fields for OpenRouter only, and none for Anthropic", () => {
     expect(textProviderCapabilities("openrouter")?.chatCompletions).toEqual({ tokenLimitField: "max_completion_tokens", streamUsageOption: false });
     for (const providerType of ["lmstudio", "openai_compatible", "manifest"]) {
       expect(textProviderCapabilities(providerType)?.chatCompletions, providerType).toEqual({ tokenLimitField: "max_tokens", streamUsageOption: true });
     }
     expect(textProviderCapabilities("anthropic")?.chatCompletions).toBeNull();
+  });
+
+  it("takes entered prices on Anthropic and OpenAI only, and keeps the prices a provider reports elsewhere", () => {
+    for (const providerType of providerTypeSchema.options) {
+      expect(takesEnteredPrices(providerType), providerType).toBe(providerType === "anthropic" || providerType === "openai");
+    }
+    expect(textProviderCapabilities("openrouter")?.prices).toBe("reported");
+    expect(textProviderCapabilities("lmstudio")?.prices).toBe("none");
+  });
+
+  it("keeps entered prices exact between the editor's unit and the stored unit", () => {
+    expect(pricePerToken("3")).toBe("0.000003");
+    expect(pricePerToken("0.30")).toBe("0.0000003");
+    expect(pricePerToken("3.75")).toBe("0.00000375");
+    expect(pricePerToken("0")).toBe("0");
+    for (const invalid of ["", "-1", "1e-7", "abc", "1.", "1234567890123"]) expect(pricePerToken(invalid), invalid).toBeNull();
+    expect(pricePerMillionTokens("0.00000375")).toBe("3.75");
+    expect(pricePerMillionTokens("0.0000003")).toBe("0.3");
+    expect(pricePerMillionTokens("0")).toBe("0");
+  });
+
+  it("costs entered prices without charging cached input twice", () => {
+    const price = { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" };
+    expect(enteredPriceCost(price, { inputTokens: 1000, outputTokens: 5, cachedInputTokens: 900, cacheWriteInputTokens: 90 }))
+      .toEqual({ amount: "0.0007125", currency: "USD" });
+    expect(enteredPriceCost(price, { inputTokens: 0, outputTokens: 0 })).toEqual({ amount: "0", currency: "USD" });
+    // Cache counts larger than the prompt are not a usage a cost can be read from.
+    expect(enteredPriceCost(price, { inputTokens: 10, outputTokens: 5, cachedInputTokens: 11 })).toBeNull();
+    expect(enteredModelPrice("anthropic", { modelPrices: { m: price } }, "m")).toEqual(price);
+    expect(enteredModelPrice("openrouter", { modelPrices: { m: price } }, "m")).toBeNull();
+    expect(enteredModelPrice("anthropic", { modelPrices: { m: { input: "free" } } }, "m")).toBeNull();
+    expect(withoutModelPrices({ streaming: true, modelPrices: { m: price } })).toEqual({ streaming: true });
   });
 
   it("declares Anthropic as a Messages provider with no sampling settings and input counted apart from cache", () => {

@@ -4,15 +4,18 @@
  */
 
 /** The published API standard a request is written in. */
-export type TextWireDialect = "openai_chat" | "lmstudio_native" | "anthropic_messages";
+export type TextWireDialect = "openai_chat" | "lmstudio_native" | "anthropic_messages" | "openai_responses";
 
 export type TextResponseContractMode = "json_object" | "json_schema";
 
 export type TextProviderCapabilities = Readonly<{
   /** The dialect for ordinary requests, and the one for a request bound to a strict JSON Schema. */
   dialects: Readonly<{ standard: TextWireDialect; strictSchema: TextWireDialect }>;
-  /** Sampling settings a profile of this type may set. */
-  sampling: Readonly<{ temperature: boolean }>;
+  /**
+   * Sampling settings a profile of this type may set. `models` narrows them to the models a rule names; a request
+   * for any other model carries none (see `modelAcceptsSampling`).
+   */
+  sampling: Readonly<{ temperature: boolean; models?: "openai_sampling_families" }>;
   /** Prepared response contracts. `null` means the provider type accepts none. */
   responseContracts: Readonly<{
     /** Modes the provider enforces while it decodes. Any other mode is a request in the prompt only. */
@@ -38,6 +41,12 @@ export type TextProviderCapabilities = Readonly<{
    */
   usage: Readonly<{ inputIncludesCachedTokens: boolean }>;
   /**
+   * Where the cost of a call comes from. `reported`: the cost the provider sends with a response, recorded only when
+   * it sends one. `entered`: the provider publishes no prices, so the user enters prices per model on the profile
+   * (`configuration.modelPrices`) and the cost is computed from them and the reported usage. `none`: no cost.
+   */
+  prices: "reported" | "entered" | "none";
+  /**
    * How this type writes a Chat Completions request from dialect revision 2 on: the field that limits output tokens,
    * and whether a streamed request asks for usage with `stream_options.include_usage`. Revision 1 writes `max_tokens`
    * and asks for usage on every type. `null` when the type never writes Chat Completions.
@@ -57,6 +66,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
     responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: ["response_format"], routedBySlug: false },
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true },
+    prices: "none",
     chatCompletions: chatCompletionsUnchanged
   },
   openrouter: {
@@ -68,6 +78,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
     },
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true },
+    prices: "reported",
     // `max_tokens` is deprecated in favour of `max_completion_tokens`, and usage arrives in every response, so
     // `stream_options.include_usage` has no effect (docs/review/provider-api-sources/openrouter.md).
     chatCompletions: { tokenLimitField: "max_completion_tokens", streamUsageOption: false }
@@ -81,6 +92,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
     },
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true },
+    prices: "reported",
     // A compatible server may implement an older Chat Completions, which knows only `max_tokens`.
     chatCompletions: chatCompletionsUnchanged
   },
@@ -90,6 +102,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
     responseContracts: null,
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true },
+    prices: "reported",
     chatCompletions: chatCompletionsUnchanged
   },
   anthropic: {
@@ -102,7 +115,23 @@ const TEXT_PROVIDER_CAPABILITIES = {
     promptCache: "explicit",
     // `input_tokens` counts only the tokens after the last cache breakpoint.
     usage: { inputIncludesCachedTokens: false },
+    // The model list has no prices.
+    prices: "entered",
     chatCompletions: null
+  },
+  openai: {
+    dialects: { standard: "openai_responses", strictSchema: "openai_responses" },
+    // OpenAI does not say which models reject temperature and top_p, so only the families named in
+    // `OPENAI_SAMPLING_MODEL` receive a temperature.
+    sampling: { temperature: true, models: "openai_sampling_families" },
+    // Schema-bound output on the Responses API is not built yet.
+    responseContracts: null,
+    promptCache: "automatic",
+    // `input_tokens` is the whole prompt; `cached_tokens` and `cache_write_tokens` are parts of it.
+    usage: { inputIncludesCachedTokens: true },
+    chatCompletions: null,
+    // The model list has no prices.
+    prices: "entered"
   }
 } as const satisfies Record<string, TextProviderCapabilities>;
 
@@ -121,6 +150,22 @@ export const TEXT_PROVIDER_TYPES = Object.freeze(Object.keys(TEXT_PROVIDER_CAPAB
 /** The declaration for a provider type, or `null` when the type does not generate text (an image provider). */
 export function textProviderCapabilities(providerType: string): TextProviderCapabilities | null {
   return Object.hasOwn(TEXT_PROVIDER_CAPABILITIES, providerType) ? TEXT_PROVIDER_CAPABILITIES[providerType as TextProviderType] : null;
+}
+
+/**
+ * The OpenAI model families that take a temperature: GPT-3.5 and GPT-4 (`gpt-4`, `gpt-4o`, `gpt-4.1`, `gpt-4.5`),
+ * `chatgpt-4o`, and fine-tunes of them. OpenAI does not document which models reject sampling parameters, so this is
+ * a conservative rule of Nexus: the families above came before the reasoning models, and every other model (the
+ * o-series, GPT-5 and later, and any name not recognised) receives none. Leaving the parameter out cannot fail a
+ * request, because it is optional and has a default; sending it to a model that rejects it can.
+ */
+const OPENAI_SAMPLING_MODEL = /^(?:ft:)?(?:gpt-3\.5|gpt-4|chatgpt-4o)(?![0-9])/i;
+
+/** Whether a request for this model may carry the profile's temperature. */
+export function modelAcceptsSampling(providerType: string, model: string): boolean {
+  const sampling = textProviderCapabilities(providerType)?.sampling;
+  if (!sampling?.temperature) return false;
+  return sampling.models === undefined || OPENAI_SAMPLING_MODEL.test(model.trim());
 }
 
 /** Whether the provider type accepts prepared response contracts. */

@@ -37,6 +37,8 @@ export type TextWirePayloadInput = Readonly<{
   /** Frozen generation parameters of a bound preset, without temperature and the output limits. */
   frozenParameters: Readonly<Record<string, unknown>>;
   boundPreset?: Readonly<{ candidate: TextRouteCandidate; remoteRouting: boolean }>;
+  /** The campaign's opaque prompt cache key, absent without a campaign. Only a dialect with a body field for it writes it. */
+  promptCacheKey?: string;
 }>;
 
 /** The pre-canonical framing, kept only for callers that still send it. */

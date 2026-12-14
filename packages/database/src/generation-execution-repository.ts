@@ -106,6 +106,7 @@ import {
   readFrozenContextLayout,
   readFrozenDialectRevision,
   readFrozenCacheMarkerModel,
+  readFrozenPromptCacheLifetime,
   readFrozenGenerationPointOfView,
   readGenerationBaseIdentity
 } from "../../application/src/memory/generation-context.js";
@@ -2114,6 +2115,7 @@ export function createPostgresGenerationExecutionRepository(
           readFrozenContextLayout(frozenContextOptions);
           readFrozenDialectRevision(frozenContextOptions);
           readFrozenCacheMarkerModel(frozenContextOptions);
+          readFrozenPromptCacheLifetime(frozenContextOptions);
           assertGenerationPointOfViewMarkers(markers);
           assertGenerationBaseIdentityRecentWindowCompatibility(storedBaseIdentity, frozenStoryMemoryPolicy);
         }

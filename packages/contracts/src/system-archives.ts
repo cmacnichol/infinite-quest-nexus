@@ -11,6 +11,7 @@ import {
 import { providerRoleSchema, providerTypeSchema } from "./generation.js";
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 import { continuityReviewExecutionPolicySchema } from "./continuity-review-execution.js";
+import { modelPricesSchema } from "./model-prices.js";
 import { portableAcceptedGenerationPolicyProvenanceSchema } from "./campaign-generation-policy.js";
 import { worldSourceMaterialSchema } from "./world-library.js";
 
@@ -239,7 +240,9 @@ const safeProviderConfigurationSchema = z.object({
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(),
   textExecutionOverrides: textExecutionOverridesSchema.optional(),
   continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
-  promptCacheLifetime: z.enum(["5m", "1h"]).optional()
+  promptCacheLifetime: z.enum(["5m", "1h"]).optional(),
+  // Absent from archives written before prices could be entered, which import unchanged.
+  modelPrices: modelPricesSchema.optional()
 }).strict();
 
 const systemChronicleRecordBase = {
@@ -918,6 +921,9 @@ const systemPortableProviderV2Schema = systemPortableProviderSchema.safeExtend({
   }).strict().superRefine((authority, context) => {
     if (authority.configuration.continuityReviewExecutionPolicy != null && authority.providerRole !== "text") {
       context.addIssue({ code: "custom", path: ["configuration", "continuityReviewExecutionPolicy"], message: "Continuity reviewer execution policy requires a text provider profile." });
+    }
+    if (authority.configuration.modelPrices !== undefined && authority.providerRole !== "text" && authority.providerRole !== "intent") {
+      context.addIssue({ code: "custom", path: ["configuration", "modelPrices"], message: "Model prices require a text or intent provider role." });
     }
     if (authority.configuration.textExecutionOverrides !== undefined
       && authority.providerRole !== "text" && authority.providerRole !== "intent") {

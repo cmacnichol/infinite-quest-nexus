@@ -54,6 +54,7 @@
               <option value="lmstudio">LM Studio native</option>
               <option value="openrouter">OpenRouter</option>
               <option value="anthropic">Anthropic</option>
+              <option value="openai">OpenAI</option>
               <option value="sogni">Sogni Creative Workflow (REST)</option>
               <option value="sogni_sdk">Sogni Supernet SDK</option>
               <option value="manifest">Manifest</option>
@@ -202,6 +203,14 @@
           </label>
         </div>
       </details>
+      <fieldset id="providerModelPrices" class="hidden" aria-hidden="true">
+        <legend>Model prices</legend>
+        <p class="fieldset-note">This provider does not list prices, so turn cost is shown only for a model with a price entered here. Enter US dollars per million tokens. Leave a cache price empty if the model does not use the prompt cache: a call that reads or writes the cache then shows no cost.</p>
+        <div id="providerModelPriceRows"></div>
+        <div class="button-row">
+          <button id="addProviderModelPrice" class="button secondary" type="button">Add model price</button>
+        </div>
+      </fieldset>
       <fieldset>
         <legend>Profile behavior</legend>
         <div class="fieldset-content">

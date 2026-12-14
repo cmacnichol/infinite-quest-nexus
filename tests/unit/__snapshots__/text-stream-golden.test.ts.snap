@@ -1330,3 +1330,689 @@ exports[`text stream golden reads > openai_chat: two data lines in one event 1`]
   "terminalSignal": true,
 }
 `;
+
+exports[`text stream golden reads > openai_responses: [DONE] without a terminal event 1`] = `
+{
+  "allData": [
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [],
+        "status": "in_progress",
+        "store": false,
+        "usage": null,
+      },
+      "sequence_number": 0,
+      "type": "response.created",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+  ],
+  "content": "The door opens",
+  "finalData": {
+    "response": {
+      "error": null,
+      "id": "resp_123",
+      "incomplete_details": null,
+      "model": "gpt-test-model-2026-01-01",
+      "object": "response",
+      "output": [],
+      "status": "in_progress",
+      "store": false,
+      "usage": null,
+    },
+    "sequence_number": 0,
+    "type": "response.created",
+  },
+  "structuredErrors": [],
+  "terminalSignal": false,
+}
+`;
+
+exports[`text stream golden reads > openai_responses: closed without a terminal event 1`] = `
+{
+  "allData": [
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [],
+        "status": "in_progress",
+        "store": false,
+        "usage": null,
+      },
+      "sequence_number": 0,
+      "type": "response.created",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+  ],
+  "content": "The door opens",
+  "finalData": {
+    "response": {
+      "error": null,
+      "id": "resp_123",
+      "incomplete_details": null,
+      "model": "gpt-test-model-2026-01-01",
+      "object": "response",
+      "output": [],
+      "status": "in_progress",
+      "store": false,
+      "usage": null,
+    },
+    "sequence_number": 0,
+    "type": "response.created",
+  },
+  "structuredErrors": [],
+  "terminalSignal": false,
+}
+`;
+
+exports[`text stream golden reads > openai_responses: comment line and an unknown event 1`] = `
+{
+  "allData": [
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [],
+        "status": "in_progress",
+        "store": false,
+        "usage": null,
+      },
+      "sequence_number": 0,
+      "type": "response.created",
+    },
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [
+          {
+            "id": "rs_1",
+            "summary": [],
+            "type": "reasoning",
+          },
+          {
+            "content": [
+              {
+                "annotations": [],
+                "logprobs": [],
+                "text": "Open.",
+                "type": "output_text",
+              },
+            ],
+            "id": "msg_123",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message",
+          },
+        ],
+        "status": "completed",
+        "store": false,
+        "usage": {
+          "input_tokens": 40,
+          "input_tokens_details": {
+            "cache_write_tokens": 0,
+            "cached_tokens": 32,
+          },
+          "output_tokens": 20,
+          "output_tokens_details": {
+            "reasoning_tokens": 12,
+          },
+          "total_tokens": 60,
+        },
+      },
+      "type": "response.completed",
+    },
+  ],
+  "chunks": [
+    "Open.",
+  ],
+  "content": "Open.",
+  "finalData": {
+    "response": {
+      "error": null,
+      "id": "resp_123",
+      "incomplete_details": null,
+      "model": "gpt-test-model-2026-01-01",
+      "object": "response",
+      "output": [
+        {
+          "id": "rs_1",
+          "summary": [],
+          "type": "reasoning",
+        },
+        {
+          "content": [
+            {
+              "annotations": [],
+              "logprobs": [],
+              "text": "Open.",
+              "type": "output_text",
+            },
+          ],
+          "id": "msg_123",
+          "role": "assistant",
+          "status": "completed",
+          "type": "message",
+        },
+      ],
+      "status": "completed",
+      "store": false,
+      "usage": {
+        "input_tokens": 40,
+        "input_tokens_details": {
+          "cache_write_tokens": 0,
+          "cached_tokens": 32,
+        },
+        "output_tokens": 20,
+        "output_tokens_details": {
+          "reasoning_tokens": 12,
+        },
+        "total_tokens": 60,
+      },
+    },
+    "sequence_number": 0,
+    "type": "response.completed",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_responses: completed followed by [DONE] 1`] = `
+{
+  "allData": [
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [],
+        "status": "in_progress",
+        "store": false,
+        "usage": null,
+      },
+      "sequence_number": 0,
+      "type": "response.created",
+    },
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [
+          {
+            "id": "rs_1",
+            "summary": [],
+            "type": "reasoning",
+          },
+          {
+            "content": [
+              {
+                "annotations": [],
+                "logprobs": [],
+                "text": "The door opens",
+                "type": "output_text",
+              },
+            ],
+            "id": "msg_123",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message",
+          },
+        ],
+        "status": "completed",
+        "store": false,
+        "usage": {
+          "input_tokens": 40,
+          "input_tokens_details": {
+            "cache_write_tokens": 0,
+            "cached_tokens": 32,
+          },
+          "output_tokens": 20,
+          "output_tokens_details": {
+            "reasoning_tokens": 12,
+          },
+          "total_tokens": 60,
+        },
+      },
+      "type": "response.completed",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+  ],
+  "content": "The door opens",
+  "finalData": {
+    "response": {
+      "error": null,
+      "id": "resp_123",
+      "incomplete_details": null,
+      "model": "gpt-test-model-2026-01-01",
+      "object": "response",
+      "output": [
+        {
+          "id": "rs_1",
+          "summary": [],
+          "type": "reasoning",
+        },
+        {
+          "content": [
+            {
+              "annotations": [],
+              "logprobs": [],
+              "text": "The door opens",
+              "type": "output_text",
+            },
+          ],
+          "id": "msg_123",
+          "role": "assistant",
+          "status": "completed",
+          "type": "message",
+        },
+      ],
+      "status": "completed",
+      "store": false,
+      "usage": {
+        "input_tokens": 40,
+        "input_tokens_details": {
+          "cache_write_tokens": 0,
+          "cached_tokens": 32,
+        },
+        "output_tokens": 20,
+        "output_tokens_details": {
+          "reasoning_tokens": 12,
+        },
+        "total_tokens": 60,
+      },
+    },
+    "sequence_number": 0,
+    "type": "response.completed",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_responses: created, reasoning, deltas and completed 1`] = `
+{
+  "allData": [
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [],
+        "status": "in_progress",
+        "store": false,
+        "usage": null,
+      },
+      "sequence_number": 0,
+      "type": "response.created",
+    },
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [
+          {
+            "id": "rs_1",
+            "summary": [],
+            "type": "reasoning",
+          },
+          {
+            "content": [
+              {
+                "annotations": [],
+                "logprobs": [],
+                "text": "The door opens — slowly.",
+                "type": "output_text",
+              },
+            ],
+            "id": "msg_123",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message",
+          },
+        ],
+        "status": "completed",
+        "store": false,
+        "usage": {
+          "input_tokens": 40,
+          "input_tokens_details": {
+            "cache_write_tokens": 0,
+            "cached_tokens": 32,
+          },
+          "output_tokens": 20,
+          "output_tokens_details": {
+            "reasoning_tokens": 12,
+          },
+          "total_tokens": 60,
+        },
+      },
+      "type": "response.completed",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+    " — slowly.",
+  ],
+  "content": "The door opens — slowly.",
+  "finalData": {
+    "response": {
+      "error": null,
+      "id": "resp_123",
+      "incomplete_details": null,
+      "model": "gpt-test-model-2026-01-01",
+      "object": "response",
+      "output": [
+        {
+          "id": "rs_1",
+          "summary": [],
+          "type": "reasoning",
+        },
+        {
+          "content": [
+            {
+              "annotations": [],
+              "logprobs": [],
+              "text": "The door opens — slowly.",
+              "type": "output_text",
+            },
+          ],
+          "id": "msg_123",
+          "role": "assistant",
+          "status": "completed",
+          "type": "message",
+        },
+      ],
+      "status": "completed",
+      "store": false,
+      "usage": {
+        "input_tokens": 40,
+        "input_tokens_details": {
+          "cache_write_tokens": 0,
+          "cached_tokens": 32,
+        },
+        "output_tokens": 20,
+        "output_tokens_details": {
+          "reasoning_tokens": 12,
+        },
+        "total_tokens": 60,
+      },
+    },
+    "sequence_number": 0,
+    "type": "response.completed",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_responses: error event and the stream ends 1`] = `
+{
+  "allData": [
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [],
+        "status": "in_progress",
+        "store": false,
+        "usage": null,
+      },
+      "sequence_number": 0,
+      "type": "response.created",
+    },
+    {
+      "code": "ERR_SOMETHING",
+      "message": "Something went wrong",
+      "param": null,
+      "type": "error",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+  ],
+  "content": "The door opens",
+  "finalData": {
+    "code": "ERR_SOMETHING",
+    "message": "Something went wrong",
+    "param": null,
+    "response": {
+      "error": null,
+      "id": "resp_123",
+      "incomplete_details": null,
+      "model": "gpt-test-model-2026-01-01",
+      "object": "response",
+      "output": [],
+      "status": "in_progress",
+      "store": false,
+      "usage": null,
+    },
+    "sequence_number": 0,
+    "type": "error",
+  },
+  "structuredErrors": [
+    {
+      "code": "ERR_SOMETHING",
+      "message": "Something went wrong",
+      "param": null,
+      "type": "error",
+    },
+  ],
+  "terminalSignal": false,
+}
+`;
+
+exports[`text stream golden reads > openai_responses: failed 1`] = `
+{
+  "allData": [
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [],
+        "status": "in_progress",
+        "store": false,
+        "usage": null,
+      },
+      "sequence_number": 0,
+      "type": "response.created",
+    },
+    {
+      "response": {
+        "error": {
+          "code": "server_error",
+          "message": "The model failed to generate a response.",
+        },
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [],
+        "status": "failed",
+        "store": false,
+        "usage": null,
+      },
+      "type": "response.failed",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+  ],
+  "content": "The door opens",
+  "finalData": {
+    "response": {
+      "error": {
+        "code": "server_error",
+        "message": "The model failed to generate a response.",
+      },
+      "id": "resp_123",
+      "incomplete_details": null,
+      "model": "gpt-test-model-2026-01-01",
+      "object": "response",
+      "output": [],
+      "status": "failed",
+      "store": false,
+      "usage": null,
+    },
+    "sequence_number": 0,
+    "type": "response.failed",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;
+
+exports[`text stream golden reads > openai_responses: incomplete at the output limit 1`] = `
+{
+  "allData": [
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": null,
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [],
+        "status": "in_progress",
+        "store": false,
+        "usage": null,
+      },
+      "sequence_number": 0,
+      "type": "response.created",
+    },
+    {
+      "response": {
+        "error": null,
+        "id": "resp_123",
+        "incomplete_details": {
+          "reason": "max_output_tokens",
+        },
+        "model": "gpt-test-model-2026-01-01",
+        "object": "response",
+        "output": [
+          {
+            "content": [
+              {
+                "annotations": [],
+                "logprobs": [],
+                "text": "The door opens",
+                "type": "output_text",
+              },
+            ],
+            "id": "msg_123",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message",
+          },
+        ],
+        "status": "incomplete",
+        "store": false,
+        "usage": {
+          "input_tokens": 40,
+          "input_tokens_details": {
+            "cache_write_tokens": 0,
+            "cached_tokens": 32,
+          },
+          "output_tokens": 20,
+          "output_tokens_details": {
+            "reasoning_tokens": 12,
+          },
+          "total_tokens": 60,
+        },
+      },
+      "type": "response.incomplete",
+    },
+  ],
+  "chunks": [
+    "The door ",
+    "opens",
+  ],
+  "content": "The door opens",
+  "finalData": {
+    "response": {
+      "error": null,
+      "id": "resp_123",
+      "incomplete_details": {
+        "reason": "max_output_tokens",
+      },
+      "model": "gpt-test-model-2026-01-01",
+      "object": "response",
+      "output": [
+        {
+          "content": [
+            {
+              "annotations": [],
+              "logprobs": [],
+              "text": "The door opens",
+              "type": "output_text",
+            },
+          ],
+          "id": "msg_123",
+          "role": "assistant",
+          "status": "completed",
+          "type": "message",
+        },
+      ],
+      "status": "incomplete",
+      "store": false,
+      "usage": {
+        "input_tokens": 40,
+        "input_tokens_details": {
+          "cache_write_tokens": 0,
+          "cached_tokens": 32,
+        },
+        "output_tokens": 20,
+        "output_tokens_details": {
+          "reasoning_tokens": 12,
+        },
+        "total_tokens": 60,
+      },
+    },
+    "sequence_number": 0,
+    "type": "response.incomplete",
+  },
+  "structuredErrors": [],
+  "terminalSignal": true,
+}
+`;

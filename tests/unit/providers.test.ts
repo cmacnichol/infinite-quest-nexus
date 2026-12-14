@@ -1668,6 +1668,49 @@ describe("Anthropic Messages", () => {
     expect(result.observedUsage).toEqual(result.usage);
   });
 
+  describe("entered model prices", () => {
+    // Test prices in US dollars per token: 3, 15, 0.30 and 3.75 per million tokens.
+    const price = { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" };
+    const priced = (prices: Record<string, unknown>): TextProviderProfile => ({ ...anthropic, configuration: { modelPrices: prices } });
+    const cached = message({ usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 5 } });
+
+    it("costs a call at the prices entered for its model, charging cache reads and writes apart from uncached input", async () => {
+      const result = await callTextProvider(priced({ "claude-test-model": price }), request, answer(cached));
+      // 10 uncached input, 900 read, 90 written, 5 output: no input token is charged twice.
+      expect(result.reportedCost).toEqual({ amount: "0.0007125", currency: "USD" });
+    });
+
+    it("sends the same request with and without prices", async () => {
+      const bodies: string[] = [];
+      const fetcher = (async (_url: string | URL | Request, init?: RequestInit) => { bodies.push(String(init?.body)); return Response.json(message()); }) as typeof fetch;
+      await callTextProvider(anthropic, request, createTestProviderTransport(fetcher));
+      await callTextProvider(priced({ "claude-test-model": price }), request, createTestProviderTransport(fetcher));
+      expect(bodies[1]).toBe(bodies[0]);
+    });
+
+    it("shows no cost without a price for the model, or for a cache use the model has no price for", async () => {
+      expect((await callTextProvider(priced({ "claude-other-model": price }), request, answer(cached))).reportedCost).toBeNull();
+      expect((await callTextProvider(priced({ "claude-test-model": { input: price.input, output: price.output } }), request, answer(cached))).reportedCost).toBeNull();
+      expect((await callTextProvider(priced({ "claude-test-model": { input: price.input, output: price.output } }), request, answer(message()))).reportedCost)
+        .toEqual({ amount: "0.000141", currency: "USD" });
+      expect((await callTextProvider(priced({ "claude-test-model": price }), request, answer(message({ usage: {} })))).reportedCost).toBeNull();
+    });
+
+    it("costs a failed call by the usage it reported", async () => {
+      await expect(callTextProvider(priced({ "claude-test-model": price }), request, answer(message({ stop_reason: "refusal", content: [] }))))
+        .rejects.toMatchObject({ routeFailureReason: "refusal", observedReportedCost: { amount: "0.000141", currency: "USD" } });
+    });
+
+    it("leaves a provider that reports its own cost unaffected", async () => {
+      const openrouter: TextProviderProfile = { ...profile, providerType: "openrouter", model: "vendor/model", configuration: { modelPrices: { "vendor/model": price } } };
+      const reply = (usage: Record<string, unknown>) => createTestProviderTransport((async () => Response.json({
+        id: "gen-1", choices: [{ message: { content: "{}" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, ...usage }
+      })) as typeof fetch);
+      expect((await callTextProvider(openrouter, request, reply({ cost: 0.0042 }))).reportedCost).toEqual({ amount: "0.0042", currency: "USD" });
+      expect((await callTextProvider(openrouter, request, reply({}))).reportedCost).toBeNull();
+    });
+  });
+
   it("joins the text blocks and ignores the other blocks", async () => {
     const result = await callTextProvider(anthropic, request, answer(message({
       content: [{ type: "thinking", thinking: "private" }, { type: "text", text: "{\"a\":" }, { type: "text", text: "1}" }]
@@ -1742,6 +1785,193 @@ describe("Anthropic Messages", () => {
 
   it("is a text provider type only", () => {
     const input = { name: "Anthropic", providerType: "anthropic", baseUrl: "https://api.anthropic.com" };
+    expect(providerProfileInputSchema.safeParse(input).success).toBe(true);
+    for (const providerRole of ["image", "embedding"]) {
+      expect(providerProfileInputSchema.safeParse({ ...input, providerRole }).success).toBe(false);
+    }
+  });
+});
+
+describe("OpenAI Responses", () => {
+  const openAi: TextProviderProfile = {
+    ...profile, providerType: "openai", baseUrl: "https://api.openai.com/v1", model: "gpt-test-model", apiKey: "test-key"
+  };
+  const request = { systemPrompt: "system", input: "input" };
+  const reply = (fields: Record<string, unknown> = {}) => ({
+    id: "resp_01", object: "response", status: "completed", model: "gpt-test-model-2026-01-01", error: null, incomplete_details: null,
+    output: [
+      { id: "rs_01", type: "reasoning", summary: [], encrypted_content: "opaque" },
+      { id: "msg_01", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "{\"narration\":\"Done.\"}", annotations: [] }] }
+    ],
+    usage: {
+      input_tokens: 1000, input_tokens_details: { cached_tokens: 900, cache_write_tokens: 50 },
+      output_tokens: 70, output_tokens_details: { reasoning_tokens: 60 }, total_tokens: 1070
+    },
+    ...fields
+  });
+  const answer = (body: unknown, init?: ResponseInit) => createTestProviderTransport((async () => Response.json(body, init)) as typeof fetch);
+
+  it("completes a turn that is not streamed, statelessly, with usage that includes cached and reasoning tokens", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json(reply()));
+    const result = await callTextProvider(openAi, request, createTestProviderTransport(fetcher as typeof fetch));
+
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.openai.com/v1/responses");
+    expect(init?.headers).toMatchObject({ authorization: "Bearer test-key", "content-type": "application/json" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model: "gpt-test-model", instructions: "system", input: [{ role: "user", content: "input" }], max_output_tokens: 4096, store: false
+    });
+    expect(result).toMatchObject({
+      content: "{\"narration\":\"Done.\"}", responseId: "resp_01", finishReason: "completed", outputLimited: false,
+      returnedModel: "gpt-test-model", modelInstanceId: "gpt-test-model-2026-01-01", reportedCost: null, usageReported: true,
+      rawMetadata: { model: "gpt-test-model-2026-01-01", status: "completed", reasoningTokens: 60 }
+    });
+    expect(result.usage).toEqual({ inputTokens: 1000, outputTokens: 70, totalTokens: 1070, cachedInputTokens: 900, cacheWriteInputTokens: 50 });
+    expect(result.observedUsage).toEqual(result.usage);
+  });
+
+  it("routes a campaign's turns to one prompt cache, and a repeat turn reads from it", async () => {
+    const sent: Array<{ body: Record<string, unknown>; headers: unknown }> = [];
+    const replies = [
+      reply({ usage: { input_tokens: 1200, input_tokens_details: { cached_tokens: 0 }, output_tokens: 70, total_tokens: 1270 } }),
+      reply({ usage: { input_tokens: 1250, input_tokens_details: { cached_tokens: 1152 }, output_tokens: 70, total_tokens: 1320 } }),
+      reply()
+    ];
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sent.push({ body: JSON.parse(String(init?.body)), headers: init?.headers });
+      return Response.json(replies[sent.length - 1]);
+    });
+    const transport = createTestProviderTransport(fetcher as typeof fetch);
+    const campaign = { promptCacheKey: "c".repeat(64), sessionKey: "a".repeat(64), canonicalBudgeting: true };
+    await callTextProvider(openAi, { ...request, ...campaign }, transport);
+    const repeat = await callTextProvider(openAi, { ...request, input: "input, next turn", ...campaign }, transport);
+    await callTextProvider(openAi, request, transport);
+
+    expect(sent.map(({ body }) => body.prompt_cache_key)).toEqual(["c".repeat(64), "c".repeat(64), undefined]);
+    expect(repeat.usage).toEqual({ inputTokens: 1250, outputTokens: 70, totalTokens: 1320, cachedInputTokens: 1152 });
+    // The OpenRouter session never reaches OpenAI.
+    for (const { headers } of sent) expect(JSON.stringify(headers)).not.toContain("a".repeat(64));
+  });
+
+  it("sends the profile's temperature only to a model of a family that takes one", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json(reply());
+    });
+    const transport = createTestProviderTransport(fetcher as typeof fetch);
+    await callTextProvider({ ...openAi, model: "gpt-4o" }, request, transport);
+    await callTextProvider({ ...openAi, model: "gpt-4o" }, { ...request, recoveryInput: "Return valid JSON.", rejectedResponse: "{broken" }, transport);
+    await callTextProvider({ ...openAi, model: "o3-mini" }, request, transport);
+    await callTextProvider({ ...openAi, model: "gpt-5.5" }, { ...request, recoveryInput: "Return valid JSON." }, transport);
+    expect(bodies.map((body) => body.temperature)).toEqual([0.8, 0.2, undefined, undefined]);
+    expect(bodies[1]!.input).toEqual([
+      { role: "user", content: "input" }, { role: "assistant", content: "{broken" }, { role: "user", content: "Return valid JSON." }
+    ]);
+  });
+
+  it("accepts a custom base URL with or without the version path", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json(reply()));
+    const transport = createTestProviderTransport(fetcher as typeof fetch);
+    await callTextProvider({ ...openAi, baseUrl: "https://gateway.test/proxy/v1/" }, request, transport);
+    await callTextProvider({ ...openAi, baseUrl: "https://gateway.test/proxy" }, request, transport);
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual(["https://gateway.test/proxy/v1/responses", "https://gateway.test/proxy/v1/responses"]);
+  });
+
+  it("reports a response cut at the output limit", async () => {
+    const result = await callTextProvider(openAi, request, answer(reply({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" } })));
+    expect(result).toMatchObject({ outputLimited: true, finishReason: "max_output_tokens", content: "{\"narration\":\"Done.\"}" });
+  });
+
+  it("fails a refusal, and a response stopped by the content filter, and keeps their usage", async () => {
+    const refused = reply({ output: [{ id: "msg_01", type: "message", role: "assistant", content: [{ type: "refusal", refusal: "I can't help with that." }] }] });
+    for (const body of [refused, reply({ status: "incomplete", incomplete_details: { reason: "content_filter" } })]) {
+      await expect(callTextProvider(openAi, request, answer(body))).rejects.toMatchObject({
+        message: "The provider refused the request.", routeFailureReason: "refusal", diagnosticCode: "provider_refusal",
+        providerResponseId: "resp_01", observedUsage: { inputTokens: 1000, outputTokens: 70 }
+      });
+    }
+  });
+
+  it.each(["max_messages", "steered", "reasoning_deadline_exceeded", ""])("fails a response left incomplete for '%s'", async (reason) => {
+    await expect(callTextProvider(openAi, request, answer(reply({ status: "incomplete", incomplete_details: reason ? { reason } : null }))))
+      .rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining("stopped before the response completed (incomplete:") });
+  });
+
+  it.each(["in_progress", "queued", "cancelled", ""])("fails a response with status '%s'", async (status) => {
+    await expect(callTextProvider(openAi, request, answer(reply({ status }))))
+      .rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining("stopped before the response completed") });
+  });
+
+  it.each([["server_error", 500, "provider_unavailable"], ["rate_limit_exceeded", 429, undefined], ["invalid_prompt", 502, undefined]])(
+    "fails a response that failed with '%s'", async (code, statusCode, routeFailureReason) => {
+      const thrown = await callTextProvider(openAi, request, answer(reply({
+        status: "failed", output: [], usage: null, error: { code, message: "The model failed to generate a response." }
+      }))).catch((error: unknown) => error);
+      expect(thrown).toBeInstanceOf(ProviderHttpError);
+      expect(thrown).toMatchObject({ statusCode, message: `Provider response failed: The model failed to generate a response. (${code})`, providerResponseId: "resp_01" });
+      expect((thrown as { routeFailureReason?: string }).routeFailureReason).toBe(routeFailureReason);
+      expect(thrown).not.toHaveProperty("observedUsage");
+    });
+
+  it("reports a rate limit with the delay the provider asked for", async () => {
+    const thrown = await callTextProvider(openAi, request, answer(
+      { error: { message: "Your request rate increased too quickly.", type: "rate_limit_error", param: null, code: "slow_down" } },
+      { status: 429, headers: { "retry-after": "7", "x-request-id": "req_02" } })).catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(ProviderHttpError);
+    expect(thrown).toMatchObject({
+      statusCode: 429, retryAfterMs: 7_000, providerResponseId: "req_02",
+      message: "Provider request failed (429): Your request rate increased too quickly. (rate_limit_error, slow_down)"
+    });
+    expect(thrown).not.toHaveProperty("routeFailureReason");
+  });
+
+  it.each([[503, "service_unavailable_error", "server_is_overloaded"], [500, "server_error", null]])(
+    "reports status %i as a provider that is unavailable", async (status, type, code) => {
+      await expect(callTextProvider(openAi, request, answer(
+        { error: { message: "Try again.", type, param: null, code } }, { status, headers: { "retry-after": "3" } })))
+        .rejects.toMatchObject({ statusCode: status, retryAfterMs: 3_000, routeFailureReason: "provider_unavailable" });
+    });
+
+  it.each([[401, "invalid_request_error", "invalid_api_key"], [404, "invalid_request_error", "model_not_found"], [400, "invalid_request_error", null]])(
+    "reports status %i with the provider's message", async (status, type, code) => {
+      const thrown = await callTextProvider(openAi, request, answer({ error: { message: "Rejected.", type, param: null, code } }, { status }))
+        .catch((error: unknown) => error);
+      expect(thrown).toMatchObject({ statusCode: status, retryAfterMs: null, message: `Provider request failed (${status}): Rejected. (${[type, code].filter(Boolean).join(", ")})` });
+      expect(thrown).not.toHaveProperty("routeFailureReason");
+    });
+
+  it("reports an error body that is not JSON", async () => {
+    const transport = createTestProviderTransport((async () => new Response("upstream gateway failure", { status: 502 })) as typeof fetch);
+    await expect(callTextProvider(openAi, request, transport))
+      .rejects.toMatchObject({ statusCode: 502, message: "Provider request failed (502): upstream gateway failure" });
+  });
+
+  it("refuses a prepared response contract", async () => {
+    const fetcher = vi.fn();
+    await expect(callTextProvider(openAi, { ...request, responseContract: { version: 1, mode: "json_object", operation: "story", streaming: false, forbidFormatFallback: true } } as never,
+      createTestProviderTransport(fetcher as unknown as typeof fetch))).rejects.toThrow("An OpenAI profile does not accept a prepared response contract.");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("lists the provider's models, which state no context window", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ object: "list", data: [
+      { id: "gpt-a", object: "model", created: 1_686_935_002, owned_by: "openai" },
+      { id: "gpt-b", object: "model", created: 1_686_935_003, owned_by: "system", shutdown_date: null },
+      { object: "model", created: 1, owned_by: "openai" }
+    ] }));
+    const models = await discoverModels(openAi, createTestProviderTransport(fetcher as typeof fetch));
+
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual(["https://api.openai.com/v1/models"]);
+    expect(fetcher.mock.calls[0]![1]?.headers).toMatchObject({ authorization: "Bearer test-key" });
+    expect(models).toEqual([
+      { id: "gpt-a", displayName: "gpt-a", loaded: false, instanceId: "gpt-a", contextLength: 0 },
+      { id: "gpt-b", displayName: "gpt-b", loaded: false, instanceId: "gpt-b", contextLength: 0 }
+    ]);
+  });
+
+  it("is a text provider type only", () => {
+    const input = { name: "OpenAI", providerType: "openai", baseUrl: "https://api.openai.com/v1" };
     expect(providerProfileInputSchema.safeParse(input).success).toBe(true);
     for (const providerRole of ["image", "embedding"]) {
       expect(providerProfileInputSchema.safeParse({ ...input, providerRole }).success).toBe(false);

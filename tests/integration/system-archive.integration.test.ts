@@ -330,6 +330,8 @@ integration("deterministic owner-wide System Archive export", () => {
         timeoutMs: 1234,
         retryLimit: 2,
         password: "must-not-export",
+        // Test prices: a Portable Setting that travels with the profile.
+        modelPrices: { "story-model": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" } },
         textExecutionOverrides: {
           parameters: { temperature: 0.23, max_tokens: 777 },
           conservativeContextWindowTokens: 12_345
@@ -889,6 +891,7 @@ integration("deterministic owner-wide System Archive export", () => {
       timeoutMs: 654321,
       authority: { configuration: {
         retryLimit: 2,
+        modelPrices: { "story-model": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" } },
         textExecutionOverrides: {
           parameters: { temperature: 0.23, max_tokens: 777 },
           conservativeContextWindowTokens: 12_345
@@ -2358,6 +2361,7 @@ integration("deterministic owner-wide System Archive export", () => {
       "SELECT configuration FROM provider_profiles WHERE owner_user_id=$1", [ownerUserId]
     )).resolves.toMatchObject({ rows: [{ configuration: {
       retryLimit: 2,
+      modelPrices: { "story-model": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" } },
       textExecutionOverrides: {
         parameters: { temperature: 0.23, max_tokens: 777 },
         conservativeContextWindowTokens: 12_345

@@ -284,7 +284,8 @@ function serializeProviderRequestInternal(
     responseContract,
     ...(options.responseFormat === undefined ? {} : { responseFormat: options.responseFormat }),
     frozenParameters: frozenOpenAiParameters,
-    ...(boundPreset ? { boundPreset: { candidate: boundPreset.candidate, remoteRouting: boundPreset.remoteRouting } } : {})
+    ...(boundPreset ? { boundPreset: { candidate: boundPreset.candidate, remoteRouting: boundPreset.remoteRouting } } : {}),
+    ...(request.promptCacheKey ? { promptCacheKey: request.promptCacheKey } : {})
   });
   const prepared = prepare(payload, options);
   if (lmStudioChatCompletions) return Object.freeze({ ...prepared, lmStudioChatCompletions: true });

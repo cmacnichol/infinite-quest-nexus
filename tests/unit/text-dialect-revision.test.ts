@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFrozenCacheMarkerModel, readFrozenDialectRevision } from "../../packages/application/src/memory/generation-context.js";
+import { readFrozenCacheMarkerModel, readFrozenDialectRevision, readFrozenPromptCacheLifetime } from "../../packages/application/src/memory/generation-context.js";
 import {
   CURRENT_TEXT_DIALECT_REVISION, FIRST_TEXT_DIALECT_REVISION, TEXT_DIALECT_REVISIONS, isTextDialectRevision,
   type TextDialectRevision
@@ -42,6 +42,14 @@ describe("frozen dialect revision", () => {
     }
     expect(readFrozenDialectRevision({ dialectRevision: 1 })).toBe(1);
     expect(readFrozenDialectRevision({ dialectRevision: 2 })).toBe(2);
+  });
+
+  it("reads a frozen five-minute cache lifetime, and one hour when the job froze none", () => {
+    for (const options of [undefined, null, "text", {}, { dialectRevision: 3 }]) expect(readFrozenPromptCacheLifetime(options)).toBeNull();
+    expect(readFrozenPromptCacheLifetime({ promptCacheLifetime: "5m" })).toBe("5m");
+    for (const promptCacheLifetime of ["1h", "30m", 300, null, undefined]) {
+      expect(() => readFrozenPromptCacheLifetime({ promptCacheLifetime })).toThrow(/not known to this build/);
+    }
   });
 
   it("refuses a revision this build does not know", () => {
@@ -136,8 +144,8 @@ describe("what revision 2 changes", () => {
     }
   });
 
-  it("leaves OpenAI-compatible, Manifest and Anthropic requests as they were", () => {
-    for (const providerType of ["openai_compatible", "manifest", "anthropic"] as const) {
+  it("leaves OpenAI-compatible, Manifest, Anthropic and OpenAI requests as they were", () => {
+    for (const providerType of ["openai_compatible", "manifest", "anthropic", "openai"] as const) {
       const target = { ...profile, providerType };
       for (const extra of [{}, { onChunk }, { recoveryInput: "Return valid JSON." }]) {
         expect(at(target, SECOND, extra), providerType).toEqual(at(target, 1, extra));
