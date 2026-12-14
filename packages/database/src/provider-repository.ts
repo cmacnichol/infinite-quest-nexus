@@ -24,6 +24,7 @@ import {
   type ProviderRole,
   type SafeProviderConfiguration
 } from "../../application/src/providers/index.js";
+import { withoutModelPrices } from "../../contracts/src/model-prices.js";
 import type { EncryptedCredential } from "../../story-engine/src/credentials.js";
 import type { DatabaseClient } from "./pool.js";
 import { sha256, stableStringify } from "../../domain/src/index.js";
@@ -590,7 +591,8 @@ export async function loadPrivateProviderCredentialRow(
     id: row.id, providerType: row.provider_type, providerRole: row.provider_role, baseUrl: row.base_url,
     defaultModel: row.default_model, textSelection, contextWindowTokens: row.context_window_tokens,
     maxOutputTokens: row.max_output_tokens, temperature: row.temperature, requestTimeoutMs: row.request_timeout_ms,
-    configuration: toSafeProviderConfiguration(row.configuration), enabled: row.enabled, encryptedCredential
+    // Prices change what a call costs, not the call, so a price edit leaves queued jobs valid.
+    configuration: withoutModelPrices(toSafeProviderConfiguration(row.configuration)), enabled: row.enabled, encryptedCredential
   }));
   return {
     ownerUserId,
