@@ -70,11 +70,15 @@ export type TextProviderProfile = {
   configuration?: Record<string, unknown>;
   /** The dialect revision frozen on the job this profile serves. Absent means the first revision. */
   dialectRevision?: TextDialectRevision;
+  /** The model whose listing had a cache-write price when the job was queued (frozen job input). */
+  cacheMarkerModel?: string;
 };
 
 export type ProviderRequest = {
   /** The dialect revision frozen on the job this request belongs to. Absent means the profile's, then the first. */
   dialectRevision?: TextDialectRevision;
+  /** The model whose listing had a cache-write price when the job was queued. Absent means the profile's, then none. */
+  cacheMarkerModel?: string;
   /** Corroborated invocation inventory, never inferred from failure metadata. */
   knownProviderNames?: readonly string[];
   systemPrompt: string;
@@ -152,6 +156,8 @@ export type ModelInventoryItem = {
   instanceId: string;
   contextLength: number;
   responseFormatAdvertisement?: { supportedParameters: readonly string[] | null; discoveredAt: string };
+  /** True when an OpenRouter listing gives the model a cache-write price: the model caches only when asked. */
+  promptCacheWritePriced?: boolean;
   workerCount?: number;
   workerAvailability?: Array<{
     type: string;

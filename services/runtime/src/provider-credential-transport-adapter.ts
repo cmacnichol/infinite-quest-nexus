@@ -58,6 +58,8 @@ export type RuntimeProviderDescriptor<R extends ProviderRole = ProviderRole> = R
   configuration: Readonly<Record<string, unknown>>;
   /** The dialect revision frozen on the job this provider serves; set by the job's executor, never stored on a profile. */
   dialectRevision?: TextDialectRevision;
+  /** The model the job froze as one whose listing has a cache-write price; set by the job's executor only. */
+  cacheMarkerModel?: string;
   /** Opaque execution revision; it changes when any route/credential input changes. */
   executionRevision?: string;
   /** Opaque authority revision for endpoint, owner-scoped role, enabled row, and credential material only. */
@@ -266,7 +268,8 @@ export function createRuntimeProviderAdapter(options: Readonly<{
                 id: value.id,
                 name: value.displayName,
                 ...(value.contextLength > 0 ? { contextWindowTokens: value.contextLength } : {}),
-                ...(value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {})
+                ...(value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {}),
+                ...(value.promptCacheWritePriced ? { promptCacheWritePriced: true } : {})
               }))
             }), request.refresh === true
           )).models
@@ -283,7 +286,8 @@ export function createRuntimeProviderAdapter(options: Readonly<{
             id: value.id,
             name: "displayName" in value ? value.displayName : value.name,
             ...(() => { const contextWindowTokens = "contextLength" in value ? value.contextLength : value.contextWindowTokens; return contextWindowTokens !== undefined && contextWindowTokens > 0 ? { contextWindowTokens } : {}; })(),
-            ...(request.providerRole === "text" && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {})
+            ...(request.providerRole === "text" && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {}),
+            ...(request.providerRole === "text" && "promptCacheWritePriced" in value && value.promptCacheWritePriced ? { promptCacheWritePriced: true } : {})
           }))
         };
       } catch (error) {

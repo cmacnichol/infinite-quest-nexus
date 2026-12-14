@@ -358,6 +358,25 @@ describe("prepared text executor stream durability", () => {
     })).resolves.toMatchObject({ content: "accepted" });
     expect(executeRevised).toHaveBeenCalledOnce();
 
+    // A job that also froze a cache marker model: a bound preset carries no marker, so both sides write the same body.
+    const marked = { ...request, dialectRevision: 4 as const, cacheMarkerModel: "model-a" };
+    const markedPrepared = serializeCheckedBoundFrozenPresetProviderRequest({
+      providerType: "openrouter", baseUrl: "", model: "model-a", contextWindowTokens: 65_536, maxOutputTokens, temperature: 0.2,
+      cacheMarkerModel: "model-a"
+    }, marked, { frozen, routeBasis, plan: reviewPlan, invocationKey, operation, trustedOperationPrompt }, {
+      inputLimit: 65_536 - expectedOutputTokens, count: (value) => Math.ceil(value.length / 3), output: request.budgetOutput
+    });
+    expect(markedPrepared.body).not.toContain("cache_control");
+    const executeMarked = vi.fn(async (sent: ProviderRequest) => {
+      expect(sent.preparedRequest?.body).toBe(markedPrepared.body);
+      return result();
+    });
+    const markedExecutor = createPreparedTextExecutor({ attempts: repository(vi.fn()), loadAuthority: async () => authority(executeMarked) });
+    await expect(markedExecutor.execute({ ...executionInput(vi.fn()), plan: reviewPlan, operation, request: marked, preparedRequest: markedPrepared,
+      routeBasis, frozenResponseContracts: frozen, invocationKey, trustedOperationPrompt
+    })).resolves.toMatchObject({ content: "accepted" });
+    expect(executeMarked).toHaveBeenCalledOnce();
+
     const oversizedRequest = { ...request, input: "Complete evidence. ".repeat(20_000) };
     await expect(executor.execute({ ...executionInput(vi.fn()), plan: reviewPlan, operation, request: oversizedRequest,
       preparedRequest, routeBasis, frozenResponseContracts: frozen, invocationKey, trustedOperationPrompt

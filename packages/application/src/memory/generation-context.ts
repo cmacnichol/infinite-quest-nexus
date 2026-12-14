@@ -91,6 +91,17 @@ export function readFrozenDialectRevision(contextOptions: unknown): TextDialectR
   return revision;
 }
 /**
+ * Reads the frozen `context_options.cacheMarkerModel` job input: the model whose OpenRouter listing had a cache-write
+ * price when the job was queued. Absent means no marker; a job from an earlier build has none. Throws on a value that
+ * is not a model ID.
+ */
+export function readFrozenCacheMarkerModel(contextOptions: unknown): string | null {
+  if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "cacheMarkerModel")) return null;
+  const model = (contextOptions as Record<string, unknown>).cacheMarkerModel;
+  if (typeof model !== "string" || !model.trim() || model.length > 500) throw new Error("The frozen cache marker model is malformed.");
+  return model;
+}
+/**
  * Reads the frozen `context_options.promptCacheLifetime` job input: the five-minute cache lifetime the job's Anthropic
  * profile had chosen when the job was queued. Absent means one hour, the default. Throws on any other value.
  */

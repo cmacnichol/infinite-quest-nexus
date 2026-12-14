@@ -166,6 +166,10 @@ services:
 
 A story request to an Anthropic profile marks the end of the world's rules and canon for Anthropic to cache, so the next turn of the campaign reads that part from the cache. **Prompt cache lifetime** in the profile's advanced settings is one hour by default, or five minutes. A one-hour cache costs more to write than a five-minute one and survives a longer pause between turns. Jobs queued by an earlier build send no marker. Usage records the tokens read from and written to the cache.
 
+### OpenRouter prompt cache markers
+
+Some models on OpenRouter, such as Claude, cache a prompt only when the request marks it. Nexus reads the model listing when a turn is queued: a model whose listing has a cache-write price gets a marker at the end of the world's rules and canon, with the upstream's default lifetime. A model that caches automatically gets no marker, and neither does a preset. If the listing cannot be read, the turn is sent without a marker. Usage records the tokens read from and written to the cache.
+
 ### Verified structured output for Anthropic
 
 Use a text profile of type **Anthropic** and select a concrete model. **Require verified schema** needs native text execution admission (`NATIVE_TEXT_EXECUTION_PLAN_ADMISSION`) and a verification record for each operation and delivery mode. Without admission, an Anthropic profile uses **Legacy JSON**.

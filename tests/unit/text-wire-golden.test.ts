@@ -27,8 +27,8 @@ import type { TextDialectRevision } from "../../packages/contracts/src/text-prov
  * A job keeps the dialect revision it was prepared with, so every revision is
  * pinned: the first block states no revision and records revision 1, the bytes
  * of every job prepared before revisions were recorded; the second block
- * records revision 2, the third revision 3. A new revision adds a block and
- * leaves the others as they are.
+ * records revision 2, the third revision 3 and the fourth revision 4. A new
+ * revision adds a block and leaves the others as they are.
  */
 const PROVIDER_TYPES = ["lmstudio", "openrouter", "openai_compatible", "manifest", "anthropic", "openai"] as const;
 
@@ -336,4 +336,50 @@ describe("text wire golden requests at dialect revision 3", () => {
       });
     }
   }
+});
+
+describe("text wire golden requests at dialect revision 4", () => {
+  for (const remote of [true, false]) {
+    for (const streaming of [false, true]) {
+      it(`bound preset openrouter: ${remote ? "remote preset" : "named model"}${streaming ? " streaming" : ""}`, async () => {
+        expect(await boundPreset(remote, streaming, 4)).toMatchSnapshot();
+      });
+    }
+  }
+
+  for (const providerType of PROVIDER_TYPES) {
+    for (const variant of CANONICAL_VARIANTS) {
+      it(`canonical ${providerType}: ${variant.name}`, async () => {
+        expect(await record(providerType, variant, false, 4)).toMatchSnapshot();
+      });
+    }
+    for (const variant of LEGACY_VARIANTS) {
+      it(`legacy ${providerType}: ${variant.name}`, async () => {
+        expect(await record(providerType, variant, true, 4)).toMatchSnapshot();
+      });
+    }
+  }
+
+  // OpenRouter, for a model the job froze as one whose listing has a cache-write price, and for one that caches
+  // automatically, which the cases above already pin without a frozen model.
+  const markedVariants: readonly Variant[] = [
+    { name: "story input", request: () => ({ input: storyInput }) },
+    { name: "story input streaming", request: () => ({ input: storyInput, onChunk }) },
+    { name: "story input recovery", request: () => ({ input: storyInput, recoveryInput: "Return valid JSON.", completeRejectedDraft: { content: draft, complete: true } }) },
+    { name: "story input json_schema contract", request: (type) => ({ input: storyInput, responseContract: contract("json_schema", false, type) }) },
+    { name: "plain", request: () => ({}) }
+  ];
+  for (const priced of [true, false]) {
+    for (const variant of markedVariants) {
+      it(`canonical openrouter: ${variant.name}, ${priced ? "cache-write price" : "automatic cache"}`, async () => {
+        const target = { ...profile("openrouter"), dialectRevision: 4 as const, ...(priced ? { cacheMarkerModel: "vendor/model-a" } : {}) };
+        expect(await dispatched(target, () => serializeProviderRequest(target, { ...base, ...variant.request("openrouter") } as never, variant.options)))
+          .toMatchSnapshot();
+      });
+    }
+  }
+  it("legacy openrouter: story input, cache-write price", async () => {
+    const target = { ...profile("openrouter"), dialectRevision: 4 as const, cacheMarkerModel: "vendor/model-a" };
+    expect(await dispatched(target, () => serializeLegacyProviderRequest(target, { ...base, input: storyInput } as ProviderRequest))).toMatchSnapshot();
+  });
 });

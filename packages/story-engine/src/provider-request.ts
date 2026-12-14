@@ -68,8 +68,20 @@ export type ProviderRequestSerializationOptions = Readonly<{
 /** The legacy body serializer deliberately needs no endpoint or credential data. */
 export type LegacyProviderRequestProfile = Readonly<Pick<
   TextProviderProfile,
-  "providerType" | "model" | "maxOutputTokens" | "temperature" | "dialectRevision" | "configuration"
+  "providerType" | "model" | "maxOutputTokens" | "temperature" | "dialectRevision" | "configuration" | "cacheMarkerModel"
 >>;
+
+/**
+ * Whether a request is written with a prompt cache marker for its model: the job froze this model as one whose
+ * listing has a cache-write price. The request states it at dispatch, the profile during planning.
+ */
+export function resolveCacheMarker(
+  profile: Pick<TextProviderProfile, "model" | "cacheMarkerModel">,
+  request: Pick<ProviderRequest, "cacheMarkerModel">
+): boolean {
+  const model = request.cacheMarkerModel ?? profile.cacheMarkerModel;
+  return model !== undefined && model === profile.model;
+}
 
 /**
  * The dialect revision a request is written in. The job's provider profile carries it through planning and the
@@ -260,6 +272,7 @@ function serializeProviderRequestInternal(
   const lmStudioChatCompletions = profile.providerType === "lmstudio" && responseContract?.mode === "json_schema";
   const payload = textWireFor(profile.providerType, responseContract?.mode === "json_schema").buildPayload({
     revision: resolveDialectRevision(profile, request),
+    cacheMarker: resolveCacheMarker(profile, request),
     profile,
     systemPrompt: request.systemPrompt,
     input: request.input,
@@ -514,6 +527,7 @@ export function serializeLegacyProviderRequest(
     .slice(0, Math.max(4_000, Math.min(80_000, profile.maxOutputTokens * 4)));
   return prepare(textWireFor(profile.providerType, false).buildLegacyPayload({
     revision: resolveDialectRevision(profile, request),
+    cacheMarker: resolveCacheMarker(profile, request),
     profile,
     request,
     rejectedResponse,

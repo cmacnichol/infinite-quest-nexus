@@ -648,6 +648,24 @@ describe("text provider adapters", () => {
     expect(Number.isNaN(Date.parse(model!.responseFormatAdvertisement!.discoveredAt))).toBe(false);
   });
 
+  it("marks an OpenRouter model whose listing has a cache-write price, and no model that caches automatically", async () => {
+    const openRouterProfile = { ...profile, providerType: "openrouter" as const, baseUrl: "https://openrouter.ai/api/v1" };
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ data: [
+      { id: "vendor/explicit", pricing: { prompt: "0.000003", completion: "0.000015", input_cache_read: "0.0000003", input_cache_write: "0.00000375" } },
+      { id: "vendor/hour-only", pricing: { prompt: "0.000003", input_cache_write_1h: "0.000006" } },
+      { id: "vendor/automatic", pricing: { prompt: "0.000002", input_cache_read: "0.0000005" } },
+      { id: "vendor/free-writes", pricing: { prompt: "0.000002", input_cache_write: "0" } },
+      { id: "vendor/malformed", pricing: { input_cache_write: "unknown" } }
+    ] }), { status: 200 }));
+    const models = await discoverModels(openRouterProfile, createTestProviderTransport(fetcher as typeof fetch));
+    expect(Object.fromEntries(models.map((model) => [model.id, model.promptCacheWritePriced ?? false]))).toEqual({
+      "vendor/explicit": true, "vendor/hour-only": true, "vendor/automatic": false, "vendor/free-writes": false, "vendor/malformed": false
+    });
+    // Another provider type is never marked, whatever its listing says.
+    const compatible = await discoverModels({ ...openRouterProfile, providerType: "openai_compatible" }, createTestProviderTransport(fetcher as typeof fetch));
+    expect(compatible.some((model) => model.promptCacheWritePriced)).toBe(false);
+  });
+
   it("detects LM Studio output exhaustion even when only token usage signals it", async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({
       response_id: "partial",
