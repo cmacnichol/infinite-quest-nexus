@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns, with structured output; its prompt caching is not built, and it is not tested against a live account. The OpenAI provider type sends turns that are not streamed, through the Responses API with `store: false`; it sends a prompt cache key per campaign; its streaming and structured output are not built, and it is not tested against a live account.
+Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns, with structured output; its prompt caching is not built, and it is not tested against a live account. The OpenAI provider type sends streamed and whole turns, through the Responses API with `store: false`; it sends a prompt cache key per campaign; its structured output is not built, and it is not tested against a live account. Streaming changed the bytes of a streamed OpenAI request, which now carries `stream: true`, without a new dialect revision: the OpenAI type reached main on 2026-12-13 and was in no deployed build, so no prepared job held the earlier bytes.
 
 ## Context
 

@@ -7,9 +7,9 @@ import { cacheTokenCounts, reportedTokenCount, totalInputTokens } from "../../pr
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { openAiResponsesWire } from "./openai-responses-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
-import { safeObservedIdentity, safeResponseIdentity } from "./stream.js";
+import { incompleteStreamError, readSseStream, safeObservedIdentity, safeResponseIdentity } from "./stream.js";
 
-/** OpenAI's Responses API (`POST /v1/responses`), stateless and without streaming. */
+/** OpenAI's Responses API (`POST /v1/responses`), stateless, streamed or whole. */
 
 const counting = textProviderCapabilities("openai")!.usage;
 
@@ -53,9 +53,73 @@ async function failure(response: Response): Promise<Error> {
   });
 }
 
-/** The status a failed response's error code would have had as an error response of its own. */
+/** The status a failed response's or an error event's code would have had as an error response of its own. */
 function failedResponseStatus(code: string): number {
-  return code === "rate_limit_exceeded" ? 429 : code === "server_error" ? 500 : 502;
+  return code === "rate_limit_exceeded" || code === "slow_down" ? 429
+    : code === "server_error" ? 500 : code === "server_is_overloaded" ? 503 : 502;
+}
+
+/**
+ * The failure an `error` event reports after the response began. Its `code` and `message` are top-level fields of
+ * the event; there is no nested error object.
+ */
+function streamFailure(event: Record<string, any>): Error {
+  const code = typeof event.code === "string" ? event.code.slice(0, 100) : "";
+  const message = typeof event.message === "string" && event.message.trim()
+    ? event.message.trim().slice(0, 2000) : "The provider reported an error.";
+  const status = failedResponseStatus(code);
+  return Object.assign(new ProviderHttpError(status, null, `Provider stream failed: ${message}${code ? ` (${code})` : ""}`),
+    status === 500 || status === 503 ? { routeFailureReason: "provider_unavailable" } : {});
+}
+
+/**
+ * Reads a streamed response. The terminal event (`response.completed`, `response.incomplete` or `response.failed`)
+ * carries the whole response, with its status and usage, so that response is read as a whole one would be; its
+ * text is the narration that was streamed. An `error` event, or a stream that closes without a terminal event,
+ * fails the request and keeps the text shown so far, the response id and any usage reported.
+ */
+async function streamedResponse(response: Response, profile: TextProviderProfile, request: ProviderRequest, url: string): Promise<Record<string, any>> {
+  // The events are also kept here, so a stream that breaks while it is read still reports its id and usage.
+  const records: Record<string, any>[] = [];
+  let content = "";
+  const terminal = () => records.findLast((record) => record.type !== "error" && record.type !== "response.created");
+  const evidence = () => {
+    const responseId = safeResponseIdentity(terminal()?.response?.id)
+      ?? safeResponseIdentity(records.find((record) => record.type === "response.created")?.response?.id);
+    const { reported, usage } = usageOf(terminal()?.response?.usage);
+    return {
+      partialContent: content,
+      ...(responseId ? { responseId, providerResponseId: responseId } : {}),
+      ...(reported ? { observedUsage: usage } : {})
+    };
+  };
+  let terminalSignal = false;
+  try {
+    ({ terminalSignal } = await readSseStream(response, async (delta, accumulated) => {
+      content = accumulated;
+      await request.onChunk!(delta, accumulated);
+    }, (document, state, eventName) => {
+      const event = openAiResponsesWire.interpretStream(document, state, eventName);
+      if (event?.record) records.push(event.record);
+      return event;
+    }, profile, "story generation", url));
+  } catch (error) {
+    throw error && typeof error === "object" ? Object.assign(error, evidence()) : error;
+  }
+  const reportedError = records.find((record) => record.type === "error");
+  const closing = terminal()?.response;
+  if (reportedError || !terminalSignal || !closing || typeof closing !== "object") {
+    throw Object.assign(reportedError ? streamFailure(reportedError) : incompleteStreamError(), evidence());
+  }
+  // The streamed text is what was shown; a refusal is kept from the response's own output.
+  const { refusal } = outputParts(closing.output);
+  return {
+    ...closing,
+    output: [{ type: "message", content: [
+      { type: "output_text", text: content },
+      ...(refusal === null ? [] : [{ type: "refusal", refusal }])
+    ] }]
+  };
 }
 
 /** The text and refusal parts of the response's message items. Reasoning and other items are not content. */
@@ -76,11 +140,13 @@ export async function callOpenAiResponses(profile: TextProviderProfile, request:
   const prepared = suppliedPreparedRequest(request)
     ?? (request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
   const url = openAiResponsesWire.endpoint(profile);
-  // The request is not streamed, so the profile's request timeout limits the whole of it.
-  const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal);
+  // For a streamed request the profile's request timeout is an idle limit; otherwise it limits the whole request.
+  const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
   await reportResponseHeaders(request, response);
   if (!response.ok) throw await failure(response);
-  const data = await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
+  const data = request.onChunk && response.headers.get("content-type")?.includes("event-stream")
+    ? await streamedResponse(response, profile, request, url)
+    : await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, true);
   const responseId = safeResponseIdentity(data.id) ?? "";
   const { reported, reasoningTokens, usage } = usageOf(data.usage);
   const { text, refusal } = outputParts(data.output);
