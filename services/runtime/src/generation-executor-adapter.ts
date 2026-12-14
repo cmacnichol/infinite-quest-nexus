@@ -11,7 +11,7 @@ import { recoverInterruptedStory } from "../../../packages/story-engine/src/inte
 import type { CastDiscoveryExecution } from "../../../packages/application/src/campaign-cast/discovery.js";
 import { applyAuthorizedFactFormatRepair, prepareFactFormatRepair } from "./fact-format-repair-adapter.js";
 import { generationReviewCheckpointSchema, type GenerationReviewCandidate } from "../../../packages/application/src/generation/review-checkpoint.js";
-import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView } from "../../../packages/application/src/memory/generation-context.js";
+import { assertGenerationBaseIdentityRecentWindowCompatibility, assertGenerationPointOfViewMarkers, canonicalEvidenceJson, generationJobNeedsNewerBinary, hasCapturedCast, hasGenerationCharacterAuthority, readFrozenContextLayout, readFrozenDialectRevision, readFrozenGenerationPointOfView, readFrozenPromptCacheLifetime } from "../../../packages/application/src/memory/generation-context.js";
 import { planGenerationPromptContext, storyDirection, type PromptCandidate } from "./generation-context-planner.js";
 export { planGenerationPromptContext } from "./generation-context-planner.js";
 import {
@@ -2201,6 +2201,7 @@ async function executeLoadedGeneration(
   let frozenPointOfView: { characterId: string | null } | null = null;
   let contextLayout: GenerationContextLayout | null = null;
   let dialectRevision: TextDialectRevision = FIRST_TEXT_DIALECT_REVISION;
+  let promptCacheLifetime: "5m" | null = null;
   try {
     frozenPointOfView = readFrozenGenerationPointOfView(job.context_options);
     // Checked before any stale re-resolve or provider call: a newer binary's job is held, never run here.
@@ -2208,6 +2209,7 @@ async function executeLoadedGeneration(
     needsNewerBinary = generationJobNeedsNewerBinary(markers);
     if (!needsNewerBinary) contextLayout = readFrozenContextLayout(job.context_options);
     if (!needsNewerBinary) dialectRevision = readFrozenDialectRevision(job.context_options);
+    if (!needsNewerBinary) promptCacheLifetime = readFrozenPromptCacheLifetime(job.context_options);
     if (!needsNewerBinary) assertGenerationPointOfViewMarkers(markers);
     if (!needsNewerBinary) assertGenerationBaseIdentityRecentWindowCompatibility(job.generation_base_identity, frozenStoryMemoryPolicySnapshot);
   } catch {
@@ -2506,7 +2508,8 @@ async function executeLoadedGeneration(
         temperature: routeBasis.parameters.temperature ?? 1,
         requestTimeoutMs: routeBasis.requestTimeoutMs,
         endpointIdentity: routeBasis.endpointReference,
-        configuration: {},
+        // The route basis holds no profile configuration; the cache lifetime the profile had chosen is frozen on the job.
+        configuration: promptCacheLifetime && providerType === "anthropic" ? { promptCacheLifetime } : {},
         execute: async () => { throw new Error("Frozen Story routes must use the prepared text executor."); }
       } satisfies GenerationTextProvider;
     });

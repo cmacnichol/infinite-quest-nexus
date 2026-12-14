@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFrozenDialectRevision } from "../../packages/application/src/memory/generation-context.js";
+import { readFrozenDialectRevision, readFrozenPromptCacheLifetime } from "../../packages/application/src/memory/generation-context.js";
 import {
   CURRENT_TEXT_DIALECT_REVISION, FIRST_TEXT_DIALECT_REVISION, TEXT_DIALECT_REVISIONS, isTextDialectRevision,
   type TextDialectRevision
@@ -41,6 +41,14 @@ describe("frozen dialect revision", () => {
     }
     expect(readFrozenDialectRevision({ dialectRevision: 1 })).toBe(1);
     expect(readFrozenDialectRevision({ dialectRevision: 2 })).toBe(2);
+  });
+
+  it("reads a frozen five-minute cache lifetime, and one hour when the job froze none", () => {
+    for (const options of [undefined, null, "text", {}, { dialectRevision: 3 }]) expect(readFrozenPromptCacheLifetime(options)).toBeNull();
+    expect(readFrozenPromptCacheLifetime({ promptCacheLifetime: "5m" })).toBe("5m");
+    for (const promptCacheLifetime of ["1h", "30m", 300, null, undefined]) {
+      expect(() => readFrozenPromptCacheLifetime({ promptCacheLifetime })).toThrow(/not known to this build/);
+    }
   });
 
   it("refuses a revision this build does not know", () => {
