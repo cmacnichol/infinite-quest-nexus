@@ -204,7 +204,8 @@ export function transportFailure(
     : profile.providerType === "openrouter" ? "OpenRouter"
       : profile.providerType === "openai_compatible" ? "OpenAI-compatible provider"
         : profile.providerType === "sogni" ? "Sogni"
-          : profile.providerType === "anthropic" ? "Anthropic" : "Manifest provider";
+          : profile.providerType === "anthropic" ? "Anthropic"
+            : profile.providerType === "openai" ? "OpenAI" : "Manifest provider";
   const transportCode = controlledTransportCode(codes, timedOut);
   const causeCategory = timedOut
     ? "timeout"

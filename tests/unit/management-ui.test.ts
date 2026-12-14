@@ -26,11 +26,20 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toContain('elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");');
   });
 
-  it("offers Anthropic as a text provider type with its own base URL", () => {
+  it("offers Anthropic and OpenAI as text provider types with their own base URLs", () => {
     expect(providerHtml).toContain('<option value="anthropic">Anthropic</option>');
+    expect(providerHtml).toContain('<option value="openai">OpenAI</option>');
     expect(providerScript).toContain('anthropic: "https://api.anthropic.com",');
-    expect(providerScript).toContain('if (option.value === "image" || option.value === "embedding") option.disabled = anthropic;');
+    expect(providerScript).toContain('openai: "https://api.openai.com/v1",');
+    expect(providerScript).toContain('const textOnly = anthropic || elements.providerType.value === "openai";');
+    expect(providerScript).toContain('if (option.value === "image" || option.value === "embedding") option.disabled = textOnly;');
     expect(providerScript).toContain('providerType === "anthropic" ? "Anthropic"');
+    expect(providerScript).toContain('providerType === "openai" ? "OpenAI"');
+  });
+  it("offers a temperature on an OpenAI profile only for a model that takes one, and checks again when the model changes", () => {
+    expect(providerScript).toContain('const model = elements.providerType.value === "openai" ? elements.providerDefaultModel.value.trim() : undefined;');
+    expect(providerScript).toContain('!providerSamplingSettings(elements.providerType.value, model).temperature');
+    expect(providerScript).toMatch(/function applyProfileModelContext\(\) \{[\s\S]*?syncTemperatureField\(\);\n  \}/u);
   });
   it("offers the Anthropic prompt cache lifetime, one hour unless five minutes is chosen", () => {
     expect(providerHtml).toMatch(/id="providerPromptCacheLifetimeField" class="hidden"[\s\S]*<select id="providerPromptCacheLifetime"><option value="1h">One hour<\/option><option value="5m">Five minutes<\/option><\/select>/u);

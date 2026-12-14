@@ -4,6 +4,7 @@ import { providerRoleSchema, providerTypeSchema } from "./generation.js";
 import { textModelSelectionSchema } from "./provider-selection.js";
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 import { continuityReviewExecutionPolicySchema } from "./continuity-review-execution.js";
+import { modelPricesSchema } from "./model-prices.js";
 
 export const CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY = Object.freeze({
   schemaVersion: "story-native-v1",
@@ -28,7 +29,9 @@ export const safeProviderConfigurationSchema = z.object({
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(), textExecutionOverrides: textExecutionOverridesSchema.optional(),
   continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
   /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
-  promptCacheLifetime: z.enum(["5m", "1h"]).optional()
+  promptCacheLifetime: z.enum(["5m", "1h"]).optional(),
+  /** Text profiles whose provider type takes entered prices: US dollars per token, by model id. */
+  modelPrices: modelPricesSchema.optional()
 }).strict();
 
 const responseFormatCapabilitySchema = z.object({
