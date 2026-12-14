@@ -308,6 +308,47 @@ function anthropicWireSchema(value: unknown): unknown {
   }));
 }
 
+const openAiWireSuffix = "-openai-wire";
+
+/**
+ * Keywords OpenAI's strict structured output does not list as supported. `oneOf` becomes `anyOf`; `uniqueItems` is
+ * left out and checked after decoding. Source: `docs/review/provider-api-sources/openai.md`, section 8.
+ */
+const OPENAI_UNLISTED_KEYWORDS: ReadonlySet<string> = new Set(["oneOf", "uniqueItems"]);
+const OPENAI_REJECTED_KEYWORDS: ReadonlySet<string> = new Set([
+  "allOf", "not", "dependentRequired", "dependentSchemas", "if", "then", "else", "patternProperties"
+]);
+
+/**
+ * The form of a schema that OpenAI's strict structured output accepts, for a schema that is not already in it:
+ * - an open object becomes an array of its key and value pairs, as in the Anthropic wire form, because every object
+ *   must set `additionalProperties: false`; `decodeOpenAiWireOutput` turns the pairs back into the object;
+ * - `oneOf` becomes `anyOf`, the only composition OpenAI lists;
+ * - `uniqueItems` is left out and checked after decoding.
+ * Every other limit (string lengths and patterns, number ranges, array sizes) is kept, because OpenAI enforces it.
+ */
+function openAiWireSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(openAiWireSchema);
+  if (value === null || typeof value !== "object") return value;
+  const schema = value as JsonSchema;
+  if (isOpenObject(schema)) {
+    const valueSchema = schema.additionalProperties && typeof schema.additionalProperties === "object"
+      ? openAiWireSchema(schema.additionalProperties) as JsonSchema : { type: "string" };
+    return {
+      type: "array",
+      description: "One object, written as a list of its key and value pairs.",
+      items: closed({ key: { type: "string" }, value: valueSchema })
+    };
+  }
+  return Object.fromEntries(Object.entries(schema).flatMap(([key, child]): Array<[string, unknown]> => {
+    if (key === "uniqueItems") return [];
+    if (key === "properties" && child && typeof child === "object") {
+      return [[key, Object.fromEntries(Object.entries(child).map(([name, property]) => [name, openAiWireSchema(property)]))]];
+    }
+    return [[key === "oneOf" ? "anyOf" : key, openAiWireSchema(child)]];
+  }));
+}
+
 function buildVersionedRegistry() {
   const registry = { ...baseVersionedRegistry };
   for (const operation of providerOutputSchemaOperationV2Schema.options) {
@@ -320,7 +361,11 @@ function buildVersionedRegistry() {
     // The pairs are turned back into objects after decoding, so a version that needs tracker objects keeps them.
     const anthropic = versions.map(schema => entry(schema.operation, schema.version + anthropicWireSuffix, schema.name + "_anthropic",
       anthropicWireSchema(schema.schema) as JsonSchema, schema.requiresOpenTrackerObjects));
-    registry[operation] = [...versions, ...compatible, ...anthropic];
+    // Only a version OpenAI cannot take as it is gets an OpenAI wire version; any other is sent unchanged.
+    const openAi = versions.filter(schema => openAiSchemaIssues(schema.schema).length > 0)
+      .map(schema => entry(schema.operation, schema.version + openAiWireSuffix, schema.name + "_openai",
+        openAiWireSchema(schema.schema) as JsonSchema, schema.requiresOpenTrackerObjects));
+    registry[operation] = [...versions, ...compatible, ...anthropic, ...openAi];
   }
   return deepFreeze(registry);
 }
@@ -335,7 +380,7 @@ export function lmStudioOutputSchemaVersions(operation: ProviderOutputSchemaOper
 }
 
 export function originalProviderSchemaVersion(version: string): string {
-  for (const suffix of [lmStudioGrammarSuffix, anthropicWireSuffix]) {
+  for (const suffix of [lmStudioGrammarSuffix, anthropicWireSuffix, openAiWireSuffix]) {
     if (version.endsWith(suffix)) return version.slice(0, -suffix.length);
   }
   return version;
@@ -388,12 +433,62 @@ export function anthropicSchemaIssues(schema: unknown): readonly string[] {
   return [...issues];
 }
 
+/** Whether the version is the form of a registered schema that OpenAI's strict structured output accepts. */
+export function isOpenAiWireSchemaVersion(version: string): boolean {
+  return version.endsWith(openAiWireSuffix);
+}
+
 /**
- * Turns the key and value pairs of an Anthropic wire version back into the objects of the original schema. A value
- * that is not in the wire form is left as it is, so the contract check reports it.
+ * The versions an OpenAI model can be sent for an operation, preferred first: each registered version as it is when
+ * OpenAI accepts it, otherwise its OpenAI wire version.
  */
-export function decodeAnthropicWireOutput(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): unknown {
-  if (!isAnthropicWireSchemaVersion(version)) return value;
+export function openAiOutputSchemaVersions(operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
+  return baseVersionedRegistry[operation].map(schema =>
+    findProviderOutputSchemaV2(operation, schema.version + openAiWireSuffix) ?? schema);
+}
+
+/**
+ * What OpenAI's strict structured output does not accept in a schema, as short descriptions. An empty list means
+ * the schema can be sent. Source: `docs/review/provider-api-sources/openai.md`, section 8.
+ */
+export function openAiSchemaIssues(schema: unknown): readonly string[] {
+  const issues = new Set<string>();
+  let properties = 0, enumValues = 0, depth = 0;
+  const walk = (node: unknown, path: string, level: number): void => {
+    if (Array.isArray(node)) { node.forEach((child, index) => walk(child, `${path}[${index}]`, level)); return; }
+    if (node === null || typeof node !== "object") return;
+    const item = node as JsonSchema;
+    const at = path || "the root";
+    for (const keyword of [...OPENAI_UNLISTED_KEYWORDS, ...OPENAI_REJECTED_KEYWORDS]) {
+      if (keyword in item) issues.add(`${keyword} at ${at}`);
+    }
+    if (item.type === "object" && item.additionalProperties !== false) issues.add(`an object that is not closed at ${at}`);
+    if (typeof item.$ref === "string" && !item.$ref.startsWith("#")) issues.add(`an external $ref at ${at}`);
+    if (Array.isArray(item.enum)) enumValues += item.enum.length;
+    const children = item.properties && typeof item.properties === "object" ? item.properties as Record<string, unknown> : null;
+    if (children) {
+      depth = Math.max(depth, level);
+      const required = Array.isArray(item.required) ? item.required : [];
+      if (Object.keys(children).some((name) => !required.includes(name))) issues.add(`a property that is not required at ${at}`);
+      properties += Object.keys(children).length;
+      for (const [name, property] of Object.entries(children)) walk(property, `${path}/${name}`, level + 1);
+    }
+    for (const [key, child] of Object.entries(item)) {
+      if (key !== "properties" && key !== "enum" && key !== "const" && key !== "default" && key !== "required") walk(child, `${path}/${key}`, level);
+    }
+  };
+  const root = schema && typeof schema === "object" && !Array.isArray(schema) ? schema as JsonSchema : null;
+  if (!root || root.type !== "object" || "anyOf" in root) issues.add("a root that is not an object");
+  walk(schema, "", 1);
+  // OpenAI's stated limits for one schema.
+  if (properties > 5_000) issues.add(`${properties} object properties, above the limit of 5000`);
+  if (depth > 10) issues.add(`${depth} levels of nesting, above the limit of 10`);
+  if (enumValues > 1_000) issues.add(`${enumValues} enum values, above the limit of 1000`);
+  return [...issues];
+}
+
+/** Turns the key and value pairs of a wire version's open objects back into the objects of the original schema. */
+function decodePairs(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): unknown {
   const decode = (schema: JsonSchema, candidate: unknown): unknown => {
     if (isOpenObject(schema)) {
       const pairs = Array.isArray(candidate) && candidate.every((pair) => pair && typeof pair === "object" && typeof (pair as { key?: unknown }).key === "string");
@@ -409,6 +504,19 @@ export function decodeAnthropicWireOutput(operation: ProviderOutputSchemaOperati
     return candidate;
   };
   return decode(getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(version)).schema, value);
+}
+
+/**
+ * Turns the key and value pairs of an Anthropic wire version back into the objects of the original schema. A value
+ * that is not in the wire form is left as it is, so the contract check reports it.
+ */
+export function decodeAnthropicWireOutput(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): unknown {
+  return isAnthropicWireSchemaVersion(version) ? decodePairs(operation, version, value) : value;
+}
+
+/** The same for an OpenAI wire version. Any other version, including one sent as it is, is returned unchanged. */
+export function decodeOpenAiWireOutput(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): unknown {
+  return isOpenAiWireSchemaVersion(version) ? decodePairs(operation, version, value) : value;
 }
 
 /** Apply exactly the nonblank constraint omitted from LM Studio's generated grammar. */
@@ -467,12 +575,26 @@ export function getProviderOutputSchemaV2(operation: ProviderOutputSchemaOperati
  * schema, after `decodeAnthropicWireOutput`. Any other version is not checked here.
  */
 export function validAnthropicOutputLimits(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): boolean {
-  if (!isAnthropicWireSchemaVersion(version)) return true;
+  return !isAnthropicWireSchemaVersion(version) || validOriginalLimits(operation, version, value);
+}
+
+/**
+ * Whether decoded output keeps the limit that an OpenAI wire version leaves out of the schema it sends: unique array
+ * items. The value is in the shape of the original schema, after `decodeOpenAiWireOutput`. Any other version is not
+ * checked here.
+ */
+export function validOpenAiOutputLimits(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): boolean {
+  return !isOpenAiWireSchemaVersion(version) || validOriginalLimits(operation, version, value);
+}
+
+function validOriginalLimits(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): boolean {
   const number = (limit: unknown): limit is number => typeof limit === "number";
   const valid = (schema: JsonSchema, candidate: unknown): boolean => {
     for (const union of [schema.anyOf, schema.oneOf]) {
       if (Array.isArray(union) && !union.some(branch => valid(branch as JsonSchema, candidate))) return false;
     }
+    // A branch of a union is told apart by its constants and its keys, so both are checked.
+    if ("const" in schema && (candidate === null || typeof candidate !== "object") && candidate !== schema.const) return false;
     if (typeof candidate === "string") {
       // JSON Schema counts the characters of a string, not its UTF-16 units.
       const length = [...candidate].length;
@@ -496,6 +618,7 @@ export function validAnthropicOutputLimits(operation: ProviderOutputSchemaOperat
     if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
       const properties = schema.properties && typeof schema.properties === "object" ? schema.properties as Record<string, JsonSchema> : {};
       const additional = schema.additionalProperties && typeof schema.additionalProperties === "object" ? schema.additionalProperties as JsonSchema : null;
+      if (schema.additionalProperties === false && Object.keys(candidate).some((key) => !properties[key])) return false;
       return Object.entries(candidate).every(([key, child]) => properties[key] ? valid(properties[key], child) : additional ? valid(additional, child) : true);
     }
     return true;

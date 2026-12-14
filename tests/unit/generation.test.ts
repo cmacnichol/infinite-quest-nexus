@@ -125,6 +125,14 @@ describe("generation contracts", () => {
       expect(result.success).toBe(true);
     });
 
+    it("refuses the automatic schema policy on Anthropic and OpenAI profiles, which take a verified schema only", () => {
+      for (const [providerType, baseUrl] of [["anthropic", "https://api.anthropic.com"], ["openai", "https://api.openai.com/v1"]]) {
+        const input = { name: "Text", providerType, baseUrl, configuration: { textResponseFormatPolicy: "auto" } };
+        expect(providerProfileInputSchema.safeParse(input).success, providerType).toBe(false);
+        expect(providerProfileInputSchema.safeParse({ ...input, configuration: { textResponseFormatPolicy: "required" } }).success, providerType).toBe(true);
+      }
+    });
+
     it("accepts the 30-second Sogni request-timeout default", () => {
       const result = providerProfileInputSchema.safeParse({
         name: "Sogni AI",

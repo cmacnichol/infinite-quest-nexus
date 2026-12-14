@@ -41,6 +41,12 @@ Facts marked "(2026-12-13)" below come from these pages. The streaming-events re
 - Secondary evidence, official SDK source: https://github.com/openai/openai-python/blob/main/src/openai/_streaming.py and the `types/responses/` event classes (`response_text_delta_event.py`, `response_completed_event.py`, `response_error_event.py`).
 - For the `prompt_cache_key` entry (issue 290): https://developers.openai.com/api/reference/resources/responses/methods/create.md (body parameters) and https://github.com/openai/openai-python/blob/main/src/openai/types/responses/response_create_params.py. Nexus sends a 64-character hexadecimal key; a live account has not confirmed whether the API enforces a shorter limit.
 
+### Page read on 2026-12-13 (structured output, issue 284)
+
+Facts marked "(2026-12-13, issue 284)" below come from this page, read in full (both halves of about 155,000 characters).
+
+- https://developers.openai.com/api/docs/guides/structured-outputs.md (sections "Supported schemas" and the streaming example)
+
 ## 1. Base URL, auth, headers
 
 | Item | Value | Source |
@@ -241,7 +247,21 @@ Source: structured-outputs.md (first 100,000 characters only).
 - Responses: `text: { format: { type: "json_schema", name, schema, strict: true } }`. `description` is optional.
 - Chat: `response_format: { type: "json_schema", json_schema: {...} }`. The guide says Responses is the focus; the exact Chat `json_schema` wrapper keys were not confirmed in the chunk read.
 - JSON mode: `text.format.type: "json_object"` (Responses) or `response_format: {type: "json_object"}` (Chat). Listed compatible models include `gpt-3.5-turbo`, `gpt-4-*`, `gpt-4o-*`, and compatible GPT-5 models. A requirement to mention JSON in the messages: not found in the docs as read.
-- Schema practice in examples: `"additionalProperties": false`; all properties in `required`; nullable types as `["string", "null"]`; recursion via `$ref`/`$defs`. The full list of supported schema keywords: not found in the docs as read.
+- Schema practice in examples: `"additionalProperties": false`; all properties in `required`; nullable types as `["string", "null"]`; recursion via `$ref`/`$defs`.
+
+**Supported schemas (2026-12-13, issue 284).** Source: structured-outputs.md, section "Supported schemas".
+- Supported types: `string`, `number`, `boolean`, `integer`, `object`, `array`, `enum`, `anyOf`.
+- Supported keywords: strings `minLength`, `maxLength`, `pattern`, `format`; numbers `multipleOf`, `maximum`, `exclusiveMaximum`, `minimum`, `exclusiveMinimum`; arrays `minItems`, `maxItems`. Fine-tuned models do not support these string, number and array keywords, nor `patternProperties`.
+- Unsupported composition: `allOf`, `not`, `dependentRequired`, `dependentSchemas`, `if`, `then`, `else`.
+- `oneOf` and `uniqueItems` are not mentioned. `const` is not listed as a keyword, but `const` values count toward the size limit below, so they are accepted in a schema.
+- The root must be an object and must not be `anyOf`.
+- "`additionalProperties: false` must always be set in objects."
+- "All fields or function parameters must be specified as `required`." An optional value stays in `required` and allows `null`.
+- For `anyOf`, each nested schema must itself be valid under this subset.
+- Definitions (`$defs` with `$ref`) and recursive schemas (`#` for root recursion) are supported.
+- Limits: up to 5000 object properties in total and up to 10 levels of nesting; up to 1000 enum values across all enum properties; for one string enum with more than 250 values, at most 15,000 characters in all; the total length of all property names, definition names, enum values and `const` values at most 120,000 characters.
+- An unsupported schema with `strict: true` returns an error. The guide's root-union examples check for HTTP 400 with code `invalid_json_schema`.
+- Streaming: a refusal streams as `response.refusal.delta` events (the guide's example). The refusal also appears as a `refusal` content part of the message in the final response.
 
 ## 9. Reasoning models
 
@@ -327,4 +347,4 @@ Pages searched for these are listed under "Pages read on 2026-12-13" above.
 - Which models require `max_completion_tokens` (Chat Completions only; not needed for the Responses adapter).
 - `OpenAI-Beta` and `Idempotency-Key` headers.
 - Developer vs system role preference (only the migrate guide's mapping).
-- Full structured-output schema keyword list and the JSON-mode message requirement.
+- Whether `oneOf` and `uniqueItems` are accepted in a strict schema (not mentioned), and the JSON-mode message requirement.

@@ -392,3 +392,113 @@ describe("Anthropic response contracts", () => {
       observedUsage: { inputTokens: 20, outputTokens: 9, totalTokens: 29 } });
   });
 });
+
+describe("OpenAI response contracts", () => {
+  const openAi: TextProviderProfile = { ...profile, providerType: "openai", baseUrl: "https://api.openai.com/v1", model: "gpt-test-model", apiKey: "test-key" };
+  function schemaContract(operation: "story" | "choices", version: string, streaming = false): any {
+    const schema = getProviderOutputSchemaV2(operation, version);
+    return {
+      version: 2, mode: "json_schema", operation, streaming, forbidFormatFallback: true,
+      schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
+      admission: { mode: "json_schema", basis: "model_verified", verification: {
+        version: 2, providerType: "openai", endpointIdentity: "endpoint", model: openAi.model, routeConfigHash: "a".repeat(64),
+        adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming,
+        verifiedAt: "2026-12-01T00:00:00.000Z", expiresAt: "2026-12-20T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true } },
+      authority: { kind: "model_verified", providerProfileId: "00000000-0000-4000-8000-000000000001", providerType: "openai", endpointIdentity: "endpoint",
+        model: openAi.model, providerConfigurationHash: "b".repeat(64), routeConfigHash: "a".repeat(64), verificationRegistryHash: "c".repeat(64) }
+    };
+  }
+  const usage = { input_tokens: 20, output_tokens: 9 };
+  const response = (content: unknown[], fields: Record<string, unknown> = {}) => ({ id: "resp_01", object: "response", status: "completed",
+    model: "gpt-test-model", error: null, incomplete_details: null,
+    output: [{ id: "msg_01", type: "message", role: "assistant", status: "completed", content }], usage, ...fields });
+  const text = (value: string) => ({ type: "output_text", text: value, annotations: [] });
+  const answering = (body: unknown, init?: ResponseInit) => vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(body, init));
+  const sent = (fetcher: ReturnType<typeof answering>) => JSON.parse(String(fetcher.mock.calls[0]![1]!.body));
+  const choices = { choices: ["Go north.", "Go south.", "Wait.", "Speak."], custom_action_suggestion: "Open the door." };
+
+  it("sends a registered schema OpenAI accepts as it is, strictly, in text.format, and returns output that passes the contract", async () => {
+    const contract = schemaContract("choices", "choices-v2");
+    const fetcher = answering(response([text(JSON.stringify(choices))]));
+    const result = await callTextProvider(openAi, { systemPrompt: "system", input: "input", responseContract: contract }, transport(fetcher as typeof fetch));
+
+    expect(sent(fetcher)).toEqual({
+      model: "gpt-test-model", instructions: "system", input: [{ role: "user", content: "input" }],
+      text: { format: { type: "json_schema", name: "infinite_quest_choices_v2", schema: contract.schema, strict: true } },
+      max_output_tokens: 4096, store: false
+    });
+    expect(JSON.parse(result.content)).toEqual(choices);
+    expect(result.preparedRequest?.body).toBe(String(fetcher.mock.calls[0]![1]!.body));
+  });
+
+  it("sends the OpenAI wire version of a schema with an open object and returns output in the original shape", async () => {
+    const contract = schemaContract("story", "story-native-v3-openai-wire");
+    const wireOutput = { narration_paragraphs: ["The door opens."], tracker_updates: [[{ key: "name", value: "Gold" }, { key: "value", value: "12" }]] };
+    const fetcher = answering(response([text(JSON.stringify(wireOutput))]));
+    const result = await callTextProvider(openAi, { systemPrompt: "system", input: "input", responseContract: contract }, transport(fetcher as typeof fetch));
+    expect(sent(fetcher).text.format).toMatchObject({ type: "json_schema", name: "infinite_quest_story_paragraphs_v3_openai", strict: true });
+    expect(JSON.parse(result.content)).toEqual({ narration_paragraphs: ["The door opens."], tracker_updates: [{ name: "Gold", value: "12" }] });
+  });
+
+  it("recovers from a rejected response with the rejected draft and a user message after it", async () => {
+    const fetcher = answering(response([text(JSON.stringify(choices))]));
+    await callTextProvider(openAi, {
+      systemPrompt: "system", input: "input", recoveryInput: "Return JSON that matches the schema.",
+      rejectedResponse: "{\"choices\":[]}", responseContract: schemaContract("choices", "choices-v2")
+    } as never, transport(fetcher as typeof fetch));
+    expect(sent(fetcher).input.at(-1)).toEqual({ role: "user", content: "Return JSON that matches the schema." });
+    expect(sent(fetcher)).toHaveProperty("text.format.strict", true);
+  });
+
+  it("does not decode a response cut at the output limit", async () => {
+    const fetcher = answering(response([text("{\"choices\":[\"a\"")], { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }));
+    const result = await callTextProvider(openAi, { systemPrompt: "s", input: "i", responseContract: schemaContract("choices", "choices-v2") }, transport(fetcher as typeof fetch));
+    expect(result).toMatchObject({ content: "{\"choices\":[\"a\"", outputLimited: true });
+  });
+
+  it.each([
+    ["an Anthropic wire version", () => schemaContract("choices", "choices-v2-anthropic-wire"), "is not a version OpenAI is sent"],
+    ["a registered version OpenAI does not accept as it is", () => schemaContract("story", "story-native-v3"), "features OpenAI does not accept"],
+    ["a version 1 contract", () => ({ ...contract("json_schema"), providerRoutingSlugs: [] }), "This provider adapter does not support prepared response contracts."],
+    ["a JSON-object contract", () => contract("json_object"), "This provider adapter does not support prepared response contracts."]
+  ])("refuses %s before anything is sent", async (_label, build, message) => {
+    const fetcher = answering({});
+    await expect(callTextProvider(openAi, { systemPrompt: "s", input: "i", responseContract: build() } as never, transport(fetcher as typeof fetch)))
+      .rejects.toThrow(message);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("reports a schema the provider rejects as an unsupported schema, without the provider's text", async () => {
+    const fetcher = answering({ error: { message: "Invalid schema for response_format 'x': too deep.", type: "invalid_request_error", param: "text.format.schema", code: "invalid_json_schema" } },
+      { status: 400, headers: { "x-request-id": "req_01" } });
+    const error: any = await callTextProvider(openAi, { systemPrompt: "s", input: "i", responseContract: schemaContract("choices", "choices-v2") }, transport(fetcher as typeof fetch))
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({
+      name: "PreparedResponseContractError", diagnosticCode: "provider_schema_unsupported", statusCode: 400, responseId: "req_01",
+      preparedRequest: { body: expect.any(String), payloadHash: expect.any(String) }
+    });
+    expect(error.message).not.toContain("too deep");
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("reports a refusal of a schema-bound request as a refusal", async () => {
+    const fetcher = answering(response([{ type: "refusal", refusal: "I can't help with that." }]));
+    const error: any = await callTextProvider(openAi, { systemPrompt: "s", input: "i", responseContract: schemaContract("choices", "choices-v2") }, transport(fetcher as typeof fetch))
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ name: "PreparedResponseContractError", diagnosticCode: "provider_refusal", responseId: "resp_01",
+      observedUsage: { inputTokens: 20, outputTokens: 9, totalTokens: 29 } });
+  });
+
+  it("reports a refusal in a streamed schema-bound response as a refusal", async () => {
+    const event = (type: string, body: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`;
+    const stream = event("response.created", { response: { id: "resp_02", status: "in_progress", output: [], usage: null } })
+      + event("response.refusal.delta", { item_id: "msg_01", output_index: 0, content_index: 0, delta: "I can't help with that." })
+      + event("response.completed", { response: response([{ type: "refusal", refusal: "I can't help with that." }], { id: "resp_02" }) });
+    const fetcher = vi.fn(async () => new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }));
+    const shown: string[] = [];
+    const error: any = await callTextProvider(openAi, { systemPrompt: "s", input: "i", onChunk: (delta: string) => { shown.push(delta); },
+      responseContract: schemaContract("choices", "choices-v2", true) }, transport(fetcher as unknown as typeof fetch)).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ name: "PreparedResponseContractError", diagnosticCode: "provider_refusal", responseId: "resp_02" });
+    expect(shown).toEqual([]);
+  });
+});

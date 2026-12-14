@@ -18,7 +18,7 @@ export type ResponseFormatEligibility = Readonly<{
 }>;
 
 /** Provider types that accept a version 2 response contract. */
-export const responseContractProviderTypeSchema = z.enum(["openrouter", "openai_compatible", "lmstudio", "anthropic"]) satisfies z.ZodType<ResponseContractProviderType>;
+export const responseContractProviderTypeSchema = z.enum(["openrouter", "openai_compatible", "lmstudio", "anthropic", "openai"]) satisfies z.ZodType<ResponseContractProviderType>;
 
 /** New-work admission is intentionally distinct from model verification evidence. */
 export const responseContractAdmissionSchema = z.discriminatedUnion("basis", [

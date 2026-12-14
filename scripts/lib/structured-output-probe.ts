@@ -2,6 +2,7 @@ import { Ajv } from "ajv";
 import {
   getProviderOutputSchemaV2,
   isAnthropicWireSchemaVersion,
+  isOpenAiWireSchemaVersion,
   originalProviderSchemaVersion,
   providerOutputSchemaOperationV2Schema,
   type ProviderOutputSchemaOperationV2
@@ -94,8 +95,13 @@ function characterProfile() {
 
 const SYNTHETIC_STORY_NARRATION = "A synthetic traveler studies a quiet marker.";
 
+/** Whether a wire version sends an object with free keys as key and value pairs with string values. */
+function sendsPairs(schemaVersion: string): boolean {
+  return isAnthropicWireSchemaVersion(schemaVersion) || isOpenAiWireSchemaVersion(schemaVersion);
+}
+
 /**
- * The synthetic story. An Anthropic wire version sends a tracker update as key and value pairs with string values,
+ * The synthetic story. An Anthropic or OpenAI wire version sends a tracker update as key and value pairs with string values,
  * so its tracker has string values only; the others carry a nested value to show that it survives.
  */
 function story(stringTrackerValues = false) {
@@ -114,10 +120,10 @@ function story(stringTrackerValues = false) {
 
 /** Wire-shaped synthetic story response for whichever schema version is being probed. */
 function storyWireResponse(schemaVersion: string = getProviderOutputSchemaV2("story").version): unknown {
-  const anthropic = isAnthropicWireSchemaVersion(schemaVersion);
-  const { narration, tracker_updates, ...fields } = story(anthropic);
-  // The Anthropic wire form of a tracker update is a list of its key and value pairs.
-  const rest = { ...fields, tracker_updates: anthropic
+  const pairs = sendsPairs(schemaVersion);
+  const { narration, tracker_updates, ...fields } = story(pairs);
+  // The Anthropic and OpenAI wire form of a tracker update is a list of its key and value pairs.
+  const rest = { ...fields, tracker_updates: pairs
     ? tracker_updates.map(update => Object.entries(update).map(([key, value]) => ({ key, value }))) : tracker_updates };
   return originalProviderSchemaVersion(schemaVersion) === "story-native-v3" ? { narration_paragraphs: [narration], ...rest } : { narration, ...rest };
 }
@@ -148,17 +154,17 @@ function responseFor(operation: ProbeOperation): unknown {
   }
 }
 export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?: string) {
-  const anthropic = schemaVersion !== undefined && isAnthropicWireSchemaVersion(schemaVersion);
+  const pairs = schemaVersion !== undefined && sendsPairs(schemaVersion);
   const response = operation === "story" ? storyWireResponse(schemaVersion)
-    // The Anthropic wire form of the reasons map is a list of key and value pairs.
-    : anthropic && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
+    // The Anthropic and OpenAI wire form of the reasons map is a list of key and value pairs.
+    : pairs && (operation === "event_trigger_before" || operation === "event_trigger_after") ? { activated_trigger_ids: [], reasons: [] }
     : responseFor(operation);
   return `Synthetic compatibility case. Produce this complete JSON shape for ${operation}: ${JSON.stringify(response)}`;
 }
 
 /**
  * Checks a response against a schema and the parser of its operation. `stringTrackerValues` is set for a response to
- * an Anthropic wire version, whose synthetic tracker has string values only.
+ * an Anthropic or OpenAI wire version, whose synthetic tracker has string values only.
  */
 export function validateResponse(
   operation: ProbeOperation, value: unknown, schema = getProviderOutputSchemaV2(operation).schema,

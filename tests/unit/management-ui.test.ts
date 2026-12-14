@@ -36,6 +36,10 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toContain('providerType === "anthropic" ? "Anthropic"');
     expect(providerScript).toContain('providerType === "openai" ? "OpenAI"');
   });
+  it("describes the schema an OpenAI profile is sent, and no longer says that it cannot ask for one", () => {
+    expect(providerScript).toContain("Nexus sends OpenAI a verified schema as strict structured output");
+    expect(providerScript).not.toContain("Nexus cannot yet ask OpenAI");
+  });
   it("offers a temperature on an OpenAI profile only for a model that takes one, and checks again when the model changes", () => {
     expect(providerScript).toContain('const model = elements.providerType.value === "openai" ? elements.providerDefaultModel.value.trim() : undefined;');
     expect(providerScript).toContain('!providerSamplingSettings(elements.providerType.value, model).temperature');
@@ -49,9 +53,11 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toContain('elements.providerPromptCacheLifetime.value = provider.configuration?.promptCacheLifetime === "5m" ? "5m" : "1h";');
     expect(providerScript).toContain('elements.providerPromptCacheLifetime.value = "1h";');
   });
-  it("does not offer the automatic schema policy for Anthropic, in the control or in the Model draft", () => {
-    expect(providerScript).toContain('if (option.value === "auto") option.disabled = anthropic;');
-    expect(providerScript).toContain('if (anthropic && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";');
+  it("does not offer the automatic schema policy for Anthropic or OpenAI, in the control or in the Model draft", () => {
+    expect(providerScript).toContain('const schemaOnly = textOnly;');
+    expect(providerScript).toContain('if (option.value === "auto") option.disabled = schemaOnly;');
+    expect(providerScript).toContain('if (schemaOnly && elements.providerResponseFormatPolicy.value === "auto") elements.providerResponseFormatPolicy.value = "required";');
+    expect(providerScript).toContain('if (schemaOnly && providerSelectionEditor?.mode === "model"');
     // A render restores the control from the Model draft, so the draft is replaced as well.
     expect(providerScript).toMatch(/providerSelectionEditor\.modelDraft\.responseFormatPolicy === "auto"\) \{\s+providerSelectionEditor = reduceSelectionEditor\(providerSelectionEditor, \{\s+type: "modelDraftChanged", modelId: providerSelectionEditor\.modelDraft\.modelId, responseFormatPolicy: "required"/u);
   });

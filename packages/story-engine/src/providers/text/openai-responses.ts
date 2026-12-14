@@ -1,6 +1,8 @@
+import { decodeOpenAiWireOutput, validOpenAiOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { ProviderHttpError, checkedJson, providerHttpError, responseIdleLimit } from "../../provider-http.js";
-import { serializeLegacyProviderRequest } from "../../provider-request.js";
+import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
+import { PreparedResponseContractError } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import { cacheTokenCounts, reportedTokenCount, totalInputTokens } from "../../provider-usage.js";
@@ -49,6 +51,9 @@ async function failure(response: Response): Promise<Error> {
   const requestId = safeResponseIdentity(response.headers.get("x-request-id"));
   return Object.assign(error, {
     ...(requestId ? { providerResponseId: requestId } : {}),
+    // OpenAI rejects a strict schema it cannot use with a 400 whose code is `invalid_json_schema`.
+    ...(response.status === 400 && (code === "invalid_json_schema" || /json_schema|text\.format/i.test(message))
+      ? { responseFormatDiagnosticCode: "provider_schema_unsupported" } : {}),
     ...(UNAVAILABLE_STATUSES.has(response.status) || UNAVAILABLE_TYPES.has(type) ? { routeFailureReason: "provider_unavailable" } : {})
   });
 }
@@ -135,10 +140,45 @@ function outputParts(output: unknown): { text: string; refusal: string | null } 
   return { text, refusal };
 }
 
+/**
+ * The content of a schema-bound response in the shape of the original schema: the key and value pairs of an OpenAI
+ * wire version become objects again. Content that is not JSON is returned as it is, for the contract check to reject.
+ */
+function contractContent(request: ProviderRequest, content: string): string {
+  const contract = request.responseContract;
+  if (contract?.version !== 2) return content;
+  let value: unknown;
+  try { value = JSON.parse(content); } catch { return content; }
+  const decoded = decodeOpenAiWireOutput(contract.operation, contract.schemaVersion, value);
+  // The schema OpenAI enforced leaves out limits it does not accept, so they are checked here.
+  if (!validOpenAiOutputLimits(contract.operation, contract.schemaVersion, decoded)) {
+    throw new Error("A completed OpenAI response breaks a limit of the original schema.");
+  }
+  return decoded === value ? content : JSON.stringify(decoded);
+}
+
 export async function callOpenAiResponses(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
-  if (request.responseContract) throw new Error("An OpenAI profile does not accept a prepared response contract.");
-  const prepared = suppliedPreparedRequest(request)
-    ?? (request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
+  const prepared = suppliedPreparedRequest(request) ?? (request.responseContract || request.canonicalBudgeting
+    ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
+  try {
+    return await sendOpenAiResponses(profile, request, transport, prepared);
+  } catch (error) {
+    if (!request.responseContract) throw error;
+    // A contract failure carries the prepared request and what the provider reported, for durable recovery.
+    const source = error && typeof error === "object" ? error as Record<string, any> : {};
+    throw new PreparedResponseContractError(error, prepared, {
+      responseId: safeResponseIdentity(source.responseId) ?? safeResponseIdentity(source.providerResponseId),
+      returnedModel: safeObservedIdentity(source.returnedModel),
+      partialContent: typeof source.partialContent === "string" ? source.partialContent : "",
+      diagnosticCode: source.responseFormatDiagnosticCode ?? source.diagnosticCode ?? null,
+      observedUsage: source.observedUsage ?? null
+    });
+  }
+}
+
+async function sendOpenAiResponses(
+  profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport, prepared: PreparedProviderRequest
+): Promise<ProviderResult> {
   const url = openAiResponsesWire.endpoint(profile);
   // For a streamed request the profile's request timeout is an idle limit; otherwise it limits the whole request.
   const response = await sendPreparedProviderRequest(profile, prepared, transport, request.abortSignal, undefined, Boolean(request.onChunk));
@@ -173,8 +213,13 @@ export async function callOpenAiResponses(profile: TextProviderProfile, request:
   }
   const returned = safeObservedIdentity(data.model);
   const finishReason = outputLimited ? incompleteReason : status;
+  let content = text.trim();
+  // A response cut at the output limit is not complete JSON, so it is not decoded.
+  if (!outputLimited) {
+    try { content = contractContent(request, content); } catch (error) { throw Object.assign(error as Error, evidence); }
+  }
   return {
-    content: text.trim(),
+    content,
     responseId,
     finishReason,
     outputLimited,

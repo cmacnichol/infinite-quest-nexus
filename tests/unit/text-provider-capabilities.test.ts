@@ -36,9 +36,10 @@ describe("text provider capability declarations", () => {
     expect(textProviderCapabilities("constructor")).toBeNull();
   });
 
-  it("accepts response contracts where the serializer did, and on Anthropic", () => {
+  it("accepts response contracts where the serializer did, and on Anthropic and OpenAI", () => {
     for (const providerType of providerTypeSchema.options) {
-      expect(acceptsResponseContracts(providerType)).toBe((CONTRACT_TYPES as readonly string[]).includes(providerType) || providerType === "anthropic");
+      expect(acceptsResponseContracts(providerType)).toBe((CONTRACT_TYPES as readonly string[]).includes(providerType)
+        || providerType === "anthropic" || providerType === "openai");
     }
   });
 
@@ -101,10 +102,12 @@ describe("text provider capability declarations", () => {
     expect(modelAcceptsSampling("sogni", "gpt-4o")).toBe(false);
   });
 
-  it("declares OpenAI as a Responses provider with no response contracts and input that includes the cache", () => {
+  it("declares OpenAI as a Responses provider with verified JSON Schema contracts and input that includes the cache", () => {
     expect(textProviderCapabilities("openai")).toMatchObject({
       dialects: { standard: "openai_responses", strictSchema: "openai_responses" },
-      sampling: { temperature: true, models: "openai_sampling_families" }, responseContracts: null, promptCache: "automatic",
+      sampling: { temperature: true, models: "openai_sampling_families" }, promptCache: "automatic",
+      // Only a JSON Schema contract is accepted, and only a verification record shows that a model accepts one.
+      responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
       usage: { inputIncludesCachedTokens: true }, chatCompletions: null
     });
   });

@@ -20,7 +20,7 @@ import {
 import { normalizeTextSelection, selectionCompatibilityId } from "../../../packages/contracts/src/provider-selection.js";
 import type { ProviderRequest, ProviderResult } from "../../../packages/story-engine/src/index.js";
 import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
-import { anthropicOutputSchemaVersions, getProviderOutputSchemaV2, selectProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
+import { anthropicOutputSchemaVersions, getProviderOutputSchemaV2, openAiOutputSchemaVersions, selectProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import type { ResponseFormatEligibilityV2Input } from "../../../packages/application/src/providers/response-format.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../../packages/contracts/src/provider-capability-identity.js";
 import type { ModelParameterAdvertisement, ResponseSchemaOperation } from "../../../packages/contracts/src/text-response-format.js";
@@ -73,8 +73,10 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
   if (profile.providerRole !== "text" || !capabilities) return undefined;
   const supportedProvider = profile.providerType === "openrouter" || profile.providerType === "openai_compatible" || profile.providerType === "lmstudio";
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
-  // LM Studio and Anthropic are verified by a probe against the version 2 schemas. Anthropic has no version 1 schemas.
-  const probedType = profile.providerType === "lmstudio" || profile.providerType === "anthropic" ? profile.providerType : null;
+  // LM Studio, Anthropic and OpenAI are verified by a probe against the version 2 schemas. Anthropic and OpenAI have no
+  // version 1 schemas.
+  const probedType = profile.providerType === "lmstudio" || profile.providerType === "anthropic" || profile.providerType === "openai"
+    ? profile.providerType : null;
   const useProbedV2 = probedType !== null && capabilities.nativeTextExecutionPlanAdmission
     && (profile.configuration.textResponseFormatPolicy === "required" || profile.configuration.textResponseFormatPolicy === undefined);
   const operations = ([
@@ -88,7 +90,8 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
         operation, schemaHash, streaming, now: capabilities.now?.() ?? new Date().toISOString()
       });
       const schema = selectProviderOutputSchemaV2(operation, candidate => eligible(candidate.schemaHash).status === "verified")
-        ?? (probedType === "anthropic" ? anthropicOutputSchemaVersions(operation)[0]! : getProviderOutputSchemaV2(operation));
+        ?? (probedType === "anthropic" ? anthropicOutputSchemaVersions(operation)[0]!
+          : probedType === "openai" ? openAiOutputSchemaVersions(operation)[0]! : getProviderOutputSchemaV2(operation));
       const result = eligible(schema.schemaHash);
       return { operation, streaming, status: result.status, reason: result.reason, schemaVersion: schema.version,
         schemaHash: schema.schemaHash, verifiedAt: result.verification?.verifiedAt ?? null, expiresAt: result.verification?.expiresAt ?? null };
