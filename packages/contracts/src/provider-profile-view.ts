@@ -28,6 +28,8 @@ export const safeProviderConfigurationSchema = z.object({
   embeddingDimensions: z.number().int().optional(), embeddingMaxRetries: z.number().int().optional(),
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(), textExecutionOverrides: textExecutionOverridesSchema.optional(),
   continuityReviewExecutionPolicy: continuityReviewExecutionPolicySchema.nullable().optional(),
+  /** Anthropic profiles: how long a cached prompt start lives. Absent: one hour. */
+  promptCacheLifetime: z.enum(["5m", "1h"]).optional(),
   /** Text profiles whose provider type takes entered prices: US dollars per token, by model id. */
   modelPrices: modelPricesSchema.optional()
 }).strict();

@@ -90,6 +90,15 @@ export function readFrozenDialectRevision(contextOptions: unknown): TextDialectR
   if (!isTextDialectRevision(revision)) throw new Error("The frozen dialect revision is not known to this build.");
   return revision;
 }
+/**
+ * Reads the frozen `context_options.promptCacheLifetime` job input: the five-minute cache lifetime the job's Anthropic
+ * profile had chosen when the job was queued. Absent means one hour, the default. Throws on any other value.
+ */
+export function readFrozenPromptCacheLifetime(contextOptions: unknown): "5m" | null {
+  if (!contextOptions || typeof contextOptions !== "object" || !Object.hasOwn(contextOptions, "promptCacheLifetime")) return null;
+  if ((contextOptions as Record<string, unknown>).promptCacheLifetime !== "5m") throw new Error("The frozen prompt cache lifetime is not known to this build.");
+  return "5m";
+}
 type FrozenPointOfViewMarkers = Readonly<{
   storyMemoryPolicy: StoryMemoryPolicySnapshot | null;
   baseIdentity: GenerationBaseIdentity;

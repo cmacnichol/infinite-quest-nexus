@@ -661,6 +661,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerResponseFormatPolicy.value = "required";
     elements.providerRequestTimeoutMinutes.value = "5";
     elements.providerTrackingConcurrency.value = "";
+    elements.providerPromptCacheLifetime.value = "1h";
     renderModelPrices({});
     applySogniConfiguration(SOGNI_DEFAULT_CONFIGURATION);
     elements.providerAdvancedSettings.open = false;
@@ -796,6 +797,8 @@ export function mountProviderEditor(root, ports) {
     elements.providerStreaming.disabled = sogni;
     if (sogni) elements.providerStreaming.checked = false;
     elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");
+    // Only an Anthropic request carries a cache marker with a lifetime.
+    elements.providerPromptCacheLifetimeField.classList.toggle("hidden", !anthropic);
     syncModelPrices();
     elements.providerRole.disabled = Boolean(editingProviderId) || sogni;
     for (const field of root.querySelectorAll(".text-model-setting")) {
@@ -862,6 +865,9 @@ export function mountProviderEditor(root, ports) {
     if (elements.providerRole.value === "text" && elements.providerTrackingConcurrency.value.trim() !== ""
       && Number.isSafeInteger(trackingConcurrency) && trackingConcurrency >= 1 && trackingConcurrency <= 1000) configuration.trackingConcurrency = trackingConcurrency;
     else delete configuration.trackingConcurrency;
+    // One hour is the default and is stored as no value, so a profile saved without a change keeps its configuration.
+    if (elements.providerType.value === "anthropic" && elements.providerPromptCacheLifetime.value === "5m") configuration.promptCacheLifetime = "5m";
+    else delete configuration.promptCacheLifetime;
     const modelPrices = modelPricesFromForm();
     if (modelPrices) configuration.modelPrices = modelPrices;
     else delete configuration.modelPrices;
@@ -1025,6 +1031,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerResponseFormatPolicy.value = provider.configuration?.textResponseFormatPolicy || "required";
     elements.providerRequestTimeoutMinutes.value = String(Number(provider.requestTimeoutMs || 300000) / 60000);
     elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";
+    elements.providerPromptCacheLifetime.value = provider.configuration?.promptCacheLifetime === "5m" ? "5m" : "1h";
     renderModelPrices(provider.configuration);
     applySogniConfiguration(provider.configuration, provider.providerType);
     elements.providerStreaming.checked = Boolean(provider.configuration?.streaming || provider.configuration?.streamingSupport);
