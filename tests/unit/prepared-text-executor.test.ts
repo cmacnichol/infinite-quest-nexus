@@ -396,8 +396,10 @@ describe("prepared text executor stream durability", () => {
     const frozen = { ...selected, selectionHash: frozenResponseContractsV2SelectionHash(selected) };
     const trustedOperationPrompt = "Check the final story.";
     const reviewPlan = deriveTextExecutionPlan(routeBasis, trustedOperationPrompt);
+    // A campaign turn carries its prompt cache key; the executor's rebuilt body must still match the reserved one.
     const request = { systemPrompt: reviewPlan.prompt, input: "A visitor asks to enter.", onChunk: vi.fn(),
-      ...(recovery ? { recoveryInput: "Return a complete valid replacement." } : {}), budgetOutput: { kind: "story_append" as const } };
+      ...(recovery ? { recoveryInput: "Return a complete valid replacement." } : {}), budgetOutput: { kind: "story_append" as const },
+      promptCacheKey: "b".repeat(64) };
     const expectedOutputTokens = Math.min(maxOutputTokens, 16_384);
     const preparedRequest = serializeCheckedBoundFrozenPresetProviderRequest({
       providerType: "openrouter", baseUrl: "", model: "@preset/review", contextWindowTokens: 65_536, maxOutputTokens, temperature: 0.2
@@ -439,15 +441,20 @@ describe("prepared text executor stream durability", () => {
     expect(bypassed.prepared.payloadHash).toBe(cached.prepared.payloadHash);
   });
 
-  it("forwards the OpenRouter session without changing the reserved body", async () => {
+  it("forwards the OpenRouter session and the prompt cache key without changing the reserved body", async () => {
     const execute = vi.fn(async (_request: ProviderRequest) => result());
     const executor = createPreparedTextExecutor({ attempts: repository(vi.fn()), loadAuthority: async () => authority(execute) });
     const input = executionInput(vi.fn());
-    await executor.execute({ ...input, request: { ...input.request, sessionKey: "a".repeat(64) } });
+    // An OpenAI turn's reserved body already holds the campaign's key; the executor sends it as reserved.
+    const body = JSON.stringify({ model: "model-a", prompt_cache_key: "b".repeat(64) });
+    const preparedRequest = { ...input.preparedRequest, body, payloadHash: hash(body) };
+    await executor.execute({ ...input, preparedRequest,
+      request: { ...input.request, sessionKey: "a".repeat(64), promptCacheKey: "b".repeat(64) } });
     expect(execute).toHaveBeenCalledOnce();
     expect(execute.mock.calls[0]![0]).toMatchObject({
       sessionKey: "a".repeat(64),
-      preparedRequest: { body: input.preparedRequest.body, payloadHash: input.preparedRequest.payloadHash }
+      promptCacheKey: "b".repeat(64),
+      preparedRequest: { body, payloadHash: hash(body) }
     });
   });
 

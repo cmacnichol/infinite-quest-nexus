@@ -96,7 +96,15 @@ const LEGACY_VARIANTS: readonly Variant[] = [
   { name: "response chain", request: () => ({ previousResponseId: "resp_1" }) }
 ];
 
-const base = { systemPrompt: "You are the narrator.", input: "{\"current_turn_input\":\"Open the door.\"}" };
+/**
+ * Every recorded request belongs to a campaign, as a story turn does, so it carries the campaign's prompt cache key.
+ * Only a dialect with a body field for it (OpenAI Responses) writes it; every other dialect's bytes are unchanged.
+ */
+const base = {
+  systemPrompt: "You are the narrator.",
+  input: "{\"current_turn_input\":\"Open the door.\"}",
+  promptCacheKey: "0123456789abcdef".repeat(4)
+};
 
 function capturingTransport(seen: Array<{ url: string; headers: unknown; body: unknown }>): ProviderTransport {
   return {
@@ -208,6 +216,12 @@ describe("text wire golden requests", () => {
         expect(await openAiSamplingRequest(legacy, recovery)).toMatchSnapshot();
       });
     }
+    // World authoring, cast discovery and a profile's test request have no campaign, so they send no key.
+    it(`${legacy ? "legacy" : "canonical"} openai: request without a campaign`, async () => {
+      const recorded = await record("openai", { name: "no campaign", request: () => ({ promptCacheKey: undefined }) }, legacy);
+      expect(JSON.parse(String((recorded as { body?: string }).body))).not.toHaveProperty("prompt_cache_key");
+      expect(recorded).toMatchSnapshot();
+    });
   }
 
   it("schema-bound openai: story", async () => {

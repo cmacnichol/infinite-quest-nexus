@@ -1650,6 +1650,49 @@ describe("Anthropic Messages", () => {
     expect(result.observedUsage).toEqual(result.usage);
   });
 
+  describe("entered model prices", () => {
+    // Test prices in US dollars per token: 3, 15, 0.30 and 3.75 per million tokens.
+    const price = { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" };
+    const priced = (prices: Record<string, unknown>): TextProviderProfile => ({ ...anthropic, configuration: { modelPrices: prices } });
+    const cached = message({ usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 5 } });
+
+    it("costs a call at the prices entered for its model, charging cache reads and writes apart from uncached input", async () => {
+      const result = await callTextProvider(priced({ "claude-test-model": price }), request, answer(cached));
+      // 10 uncached input, 900 read, 90 written, 5 output: no input token is charged twice.
+      expect(result.reportedCost).toEqual({ amount: "0.0007125", currency: "USD" });
+    });
+
+    it("sends the same request with and without prices", async () => {
+      const bodies: string[] = [];
+      const fetcher = (async (_url: string | URL | Request, init?: RequestInit) => { bodies.push(String(init?.body)); return Response.json(message()); }) as typeof fetch;
+      await callTextProvider(anthropic, request, createTestProviderTransport(fetcher));
+      await callTextProvider(priced({ "claude-test-model": price }), request, createTestProviderTransport(fetcher));
+      expect(bodies[1]).toBe(bodies[0]);
+    });
+
+    it("shows no cost without a price for the model, or for a cache use the model has no price for", async () => {
+      expect((await callTextProvider(priced({ "claude-other-model": price }), request, answer(cached))).reportedCost).toBeNull();
+      expect((await callTextProvider(priced({ "claude-test-model": { input: price.input, output: price.output } }), request, answer(cached))).reportedCost).toBeNull();
+      expect((await callTextProvider(priced({ "claude-test-model": { input: price.input, output: price.output } }), request, answer(message()))).reportedCost)
+        .toEqual({ amount: "0.000141", currency: "USD" });
+      expect((await callTextProvider(priced({ "claude-test-model": price }), request, answer(message({ usage: {} })))).reportedCost).toBeNull();
+    });
+
+    it("costs a failed call by the usage it reported", async () => {
+      await expect(callTextProvider(priced({ "claude-test-model": price }), request, answer(message({ stop_reason: "refusal", content: [] }))))
+        .rejects.toMatchObject({ routeFailureReason: "refusal", observedReportedCost: { amount: "0.000141", currency: "USD" } });
+    });
+
+    it("leaves a provider that reports its own cost unaffected", async () => {
+      const openrouter: TextProviderProfile = { ...profile, providerType: "openrouter", model: "vendor/model", configuration: { modelPrices: { "vendor/model": price } } };
+      const reply = (usage: Record<string, unknown>) => createTestProviderTransport((async () => Response.json({
+        id: "gen-1", choices: [{ message: { content: "{}" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, ...usage }
+      })) as typeof fetch);
+      expect((await callTextProvider(openrouter, request, reply({ cost: 0.0042 }))).reportedCost).toEqual({ amount: "0.0042", currency: "USD" });
+      expect((await callTextProvider(openrouter, request, reply({}))).reportedCost).toBeNull();
+    });
+  });
+
   it("joins the text blocks and ignores the other blocks", async () => {
     const result = await callTextProvider(anthropic, request, answer(message({
       content: [{ type: "thinking", thinking: "private" }, { type: "text", text: "{\"a\":" }, { type: "text", text: "1}" }]
@@ -1767,6 +1810,29 @@ describe("OpenAI Responses", () => {
     });
     expect(result.usage).toEqual({ inputTokens: 1000, outputTokens: 70, totalTokens: 1070, cachedInputTokens: 900, cacheWriteInputTokens: 50 });
     expect(result.observedUsage).toEqual(result.usage);
+  });
+
+  it("routes a campaign's turns to one prompt cache, and a repeat turn reads from it", async () => {
+    const sent: Array<{ body: Record<string, unknown>; headers: unknown }> = [];
+    const replies = [
+      reply({ usage: { input_tokens: 1200, input_tokens_details: { cached_tokens: 0 }, output_tokens: 70, total_tokens: 1270 } }),
+      reply({ usage: { input_tokens: 1250, input_tokens_details: { cached_tokens: 1152 }, output_tokens: 70, total_tokens: 1320 } }),
+      reply()
+    ];
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sent.push({ body: JSON.parse(String(init?.body)), headers: init?.headers });
+      return Response.json(replies[sent.length - 1]);
+    });
+    const transport = createTestProviderTransport(fetcher as typeof fetch);
+    const campaign = { promptCacheKey: "c".repeat(64), sessionKey: "a".repeat(64), canonicalBudgeting: true };
+    await callTextProvider(openAi, { ...request, ...campaign }, transport);
+    const repeat = await callTextProvider(openAi, { ...request, input: "input, next turn", ...campaign }, transport);
+    await callTextProvider(openAi, request, transport);
+
+    expect(sent.map(({ body }) => body.prompt_cache_key)).toEqual(["c".repeat(64), "c".repeat(64), undefined]);
+    expect(repeat.usage).toEqual({ inputTokens: 1250, outputTokens: 70, totalTokens: 1320, cachedInputTokens: 1152 });
+    // The OpenRouter session never reaches OpenAI.
+    for (const { headers } of sent) expect(JSON.stringify(headers)).not.toContain("a".repeat(64));
   });
 
   it("sends the profile's temperature only to a model of a family that takes one", async () => {

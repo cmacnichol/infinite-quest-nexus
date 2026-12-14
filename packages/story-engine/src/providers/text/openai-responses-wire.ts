@@ -15,7 +15,8 @@ type InputMessage = Readonly<{ role: "user" | "assistant"; content: string }>;
 
 /** The system prompt is the top-level `instructions`; the turn is a list of input messages. */
 function body(model: string, maxOutputTokens: number, systemPrompt: string, input: readonly InputMessage[],
-  temperature: number | undefined, streaming: boolean, format?: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  temperature: number | undefined, streaming: boolean, promptCacheKey: string | undefined,
+  format?: Readonly<Record<string, unknown>>): Record<string, unknown> {
   return {
     model,
     ...(systemPrompt ? { instructions: systemPrompt } : {}),
@@ -25,7 +26,9 @@ function body(model: string, maxOutputTokens: number, systemPrompt: string, inpu
     // Sent only to the models known to take it; any other model uses its default.
     ...(temperature !== undefined && modelAcceptsSampling("openai", model) ? { temperature } : {}),
     store: false,
-    ...(streaming ? { stream: true } : {})
+    ...(streaming ? { stream: true } : {}),
+    // One opaque key per campaign routes its turns to the same prompt cache; a request without a campaign sends none.
+    ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {})
   };
 }
 
@@ -56,12 +59,12 @@ export const openAiResponsesWire: TextWire = Object.freeze({
   dialect: "openai_responses",
   interpretStream: interpretOpenAiResponsesStream,
 
-  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, temperature, streaming, responseContract }) {
+  buildPayload({ profile, systemPrompt, input, recoveryInput, rejectedResponse, temperature, streaming, promptCacheKey, responseContract }) {
     return body(profile.model, profile.maxOutputTokens, systemPrompt, [
       { role: "user", content: input },
       ...(recoveryInput && rejectedResponse ? [{ role: "assistant" as const, content: rejectedResponse }] : []),
       ...(recoveryInput ? [{ role: "user" as const, content: recoveryInput }] : [])
-    ], temperature, streaming, contractFormat(responseContract));
+    ], temperature, streaming, promptCacheKey, contractFormat(responseContract));
   },
 
   buildLegacyPayload({ profile, request, rejectedResponse }) {
@@ -71,7 +74,7 @@ export const openAiResponsesWire: TextWire = Object.freeze({
         { role: "assistant" as const, content: rejectedResponse || "The previous response was incomplete or invalid." },
         { role: "user" as const, content: request.recoveryInput }
       ] : [])
-    ], request.recoveryInput ? 0.2 : profile.temperature, Boolean(request.onChunk));
+    ], request.recoveryInput ? 0.2 : profile.temperature, Boolean(request.onChunk), request.promptCacheKey);
   },
 
   endpoint(profile) {

@@ -1,5 +1,5 @@
 import { bindEditDialogDismissal, requestEditDismissal } from "@infinite-quest/client-web";
-import { createSelectionEditorState, providerReadinessForRole, providerSamplingSettings, reduceSelectionEditor, serializeSelectionEditorPatch } from "@infinite-quest/client-core";
+import { createSelectionEditorState, pricePerMillionTokens, pricePerToken, providerReadinessForRole, providerSamplingSettings, reduceSelectionEditor, serializeSelectionEditorPatch, takesEnteredPrices } from "@infinite-quest/client-core";
 import { nativePresetSupport } from "@infinite-quest/client-web";
 import markup from "./provider-editor.html?raw";
 
@@ -661,6 +661,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerResponseFormatPolicy.value = "required";
     elements.providerRequestTimeoutMinutes.value = "5";
     elements.providerTrackingConcurrency.value = "";
+    renderModelPrices({});
     applySogniConfiguration(SOGNI_DEFAULT_CONFIGURATION);
     elements.providerAdvancedSettings.open = false;
     elements.providerStreaming.checked = false;
@@ -797,6 +798,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerStreaming.disabled = sogni;
     if (sogni) elements.providerStreaming.checked = false;
     elements.providerTrackingConcurrencyField.classList.toggle("hidden", elements.providerRole.value !== "text");
+    syncModelPrices();
     elements.providerRole.disabled = Boolean(editingProviderId) || sogni;
     for (const field of root.querySelectorAll(".text-model-setting")) {
       field.classList.toggle("hidden", illustration);
@@ -862,6 +864,9 @@ export function mountProviderEditor(root, ports) {
     if (elements.providerRole.value === "text" && elements.providerTrackingConcurrency.value.trim() !== ""
       && Number.isSafeInteger(trackingConcurrency) && trackingConcurrency >= 1 && trackingConcurrency <= 1000) configuration.trackingConcurrency = trackingConcurrency;
     else delete configuration.trackingConcurrency;
+    const modelPrices = modelPricesFromForm();
+    if (modelPrices) configuration.modelPrices = modelPrices;
+    else delete configuration.modelPrices;
     if (nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter" && providerSelectionEditor) {
       const patch = serializeSelectionEditorPatch(providerSelectionEditor);
       const presetMode = providerSelectionEditor.mode === "preset";
@@ -919,6 +924,92 @@ export function mountProviderEditor(root, ports) {
     return sdkConfiguration;
   }
 
+  // Prices per model, for a provider type that lists none (`prices: "entered"` in its capability declaration).
+  // The form shows US dollars per million tokens; the profile stores US dollars per token, as a model list does.
+  function modelPricesApply() {
+    return takesEnteredPrices(elements.providerType.value) && (elements.providerRole.value === "text" || elements.providerRole.value === "intent");
+  }
+
+  function syncModelPrices() {
+    const shown = modelPricesApply();
+    elements.providerModelPrices.classList.toggle("hidden", !shown);
+    elements.providerModelPrices.setAttribute("aria-hidden", String(!shown));
+    for (const control of elements.providerModelPrices.querySelectorAll("input, button")) control.disabled = !shown;
+  }
+
+  function addModelPriceRow(model = "", price = {}) {
+    const row = document.createElement("div");
+    row.className = "fieldset-content provider-model-price";
+    const field = (label, key, value, required) => {
+      const wrapper = document.createElement("label");
+      const input = document.createElement("input");
+      input.dataset.modelPrice = key;
+      input.required = required;
+      input.value = value;
+      if (key === "model") {
+        input.maxLength = 500;
+        input.autocomplete = "off";
+      } else {
+        input.inputMode = "decimal";
+        input.pattern = "\\d{1,12}(\\.\\d{1,12})?";
+        input.title = "US dollars per million tokens";
+        if (!required) input.placeholder = "No price";
+      }
+      wrapper.append(label, input);
+      return wrapper;
+    };
+    const perMillion = value => typeof value === "string" ? pricePerMillionTokens(value) : "";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "button secondary";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => { row.remove(); checkModelPriceRows(); }, { signal });
+    row.append(
+      field("Model", "model", model, true),
+      field("Input per 1M tokens", "input", perMillion(price.input), true),
+      field("Output per 1M tokens", "output", perMillion(price.output), true),
+      field("Cache read per 1M tokens", "cacheRead", perMillion(price.cacheRead), false),
+      field("Cache write per 1M tokens", "cacheWrite", perMillion(price.cacheWrite), false),
+      remove
+    );
+    elements.providerModelPriceRows.append(row);
+    return row;
+  }
+
+  function renderModelPrices(configuration) {
+    elements.providerModelPriceRows.replaceChildren();
+    const prices = configuration?.modelPrices && typeof configuration.modelPrices === "object" ? configuration.modelPrices : {};
+    for (const [model, price] of Object.entries(prices)) addModelPriceRow(model, price);
+  }
+
+  /** A model has one price. A second row for it is invalid, so the form cannot be saved with both. */
+  function checkModelPriceRows() {
+    const seen = new Set();
+    for (const input of elements.providerModelPriceRows.querySelectorAll('[data-model-price="model"]')) {
+      const model = input.value.trim();
+      input.setCustomValidity(model && seen.has(model) ? "This model already has a price." : "");
+      seen.add(model);
+    }
+  }
+
+  function modelPricesFromForm() {
+    if (!modelPricesApply()) return null;
+    const prices = {};
+    for (const row of elements.providerModelPriceRows.querySelectorAll(".provider-model-price")) {
+      const value = key => row.querySelector(`[data-model-price="${key}"]`).value.trim();
+      const model = value("model");
+      const input = pricePerToken(value("input")), output = pricePerToken(value("output"));
+      if (!model || !input || !output) continue;
+      const price = { input, output };
+      for (const key of ["cacheRead", "cacheWrite"]) {
+        const entered = value(key) ? pricePerToken(value(key)) : null;
+        if (entered) price[key] = entered;
+      }
+      prices[model] = price;
+    }
+    return Object.keys(prices).length ? prices : null;
+  }
+
   function beginProviderEdit(provider) {
     invalidateInventory(true);
     const returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -936,6 +1027,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerResponseFormatPolicy.value = provider.configuration?.textResponseFormatPolicy || "required";
     elements.providerRequestTimeoutMinutes.value = String(Number(provider.requestTimeoutMs || 300000) / 60000);
     elements.providerTrackingConcurrency.value = provider.configuration?.trackingConcurrency ? String(provider.configuration.trackingConcurrency) : "";
+    renderModelPrices(provider.configuration);
     applySogniConfiguration(provider.configuration, provider.providerType);
     elements.providerStreaming.checked = Boolean(provider.configuration?.streaming || provider.configuration?.streamingSupport);
     elements.providerEnabled.checked = provider.enabled;
@@ -1327,6 +1419,14 @@ export function mountProviderEditor(root, ports) {
   });
 
   elements.providerSogniNetwork.addEventListener("change", applySogniWorkerAvailability);
+  elements.providerModelPriceRows.addEventListener("input", checkModelPriceRows, { signal });
+  elements.addProviderModelPrice.addEventListener("click", () => {
+    const current = elements.providerDefaultModel.value.trim();
+    const priced = [...elements.providerModelPriceRows.querySelectorAll('[data-model-price="model"]')].some(input => input.value.trim() === current);
+    const row = addModelPriceRow(priced ? "" : current);
+    checkModelPriceRows();
+    row.querySelector(priced || !current ? '[data-model-price="model"]' : '[data-model-price="input"]').focus();
+  }, { signal });
 
   elements.providerOutputTokens.addEventListener("input", () => { clampedOutput = null; });
   elements.providerContextTokens.addEventListener("input", () => { editableContext = null; });

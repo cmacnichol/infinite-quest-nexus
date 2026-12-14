@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns, with structured output; its prompt caching is not built, and it is not tested against a live account. The OpenAI provider type sends streamed and whole turns, through the Responses API with `store: false`, with structured output as a strict JSON Schema in `text.format`; its prompt cache key is not built, and it is not tested against a live account. Streaming changed the bytes of a streamed OpenAI request, which now carries `stream: true`, without a new dialect revision: the OpenAI type reached main on 2026-12-13 and was in no deployed build, so no prepared job held the earlier bytes.
+Accepted 2026-12-12. The adapter seam is built. The Anthropic provider type sends streamed and whole turns, with structured output; its prompt caching is not built, and it is not tested against a live account. The OpenAI provider type sends streamed and whole turns, through the Responses API with `store: false`, with structured output as a strict JSON Schema in `text.format`; it sends a prompt cache key per campaign, and it is not tested against a live account. Streaming changed the bytes of a streamed OpenAI request, which now carries `stream: true`, without a new dialect revision: the OpenAI type reached main on 2026-12-13 and was in no deployed build, so no prepared job held the earlier bytes.
 
 ## Context
 
@@ -45,6 +45,7 @@ Further rules:
 - Anthropic and OpenAI profiles accept a custom base URL. Only the first-party hosts are tested.
 - OpenAI does not document which models reject `temperature` and `top_p`. An OpenAI request carries the profile's temperature only for model names of the GPT-3.5 and GPT-4 families (`gpt-3.5`, `gpt-4`, `gpt-4o`, `gpt-4.1`, `gpt-4.5`, `chatgpt-4o`, and fine-tunes of them), which came before the reasoning models; every other model gets none, and the editor hides the setting for it. Leaving the optional parameter out cannot fail a request; sending it to a model that rejects it can. `top_p` is never sent. The rule is in `modelAcceptsSampling` and can widen when OpenAI documents support.
 - An OpenAI request puts the system prompt in `instructions` and the turn in `input` as messages, so a recovery replays the rejected draft as an assistant message, as on the other dialects.
+- An OpenAI request of a campaign carries `prompt_cache_key`: a SHA-256 hash of a fixed label and the saved owner and campaign identities, so it is the same on every turn and after a restart and reveals neither. It is derived like the OpenRouter session key but with its own label, so the two providers see different values. The key is in the hashed body, so every serializer of a campaign request receives it. Requests without a campaign (world authoring, cast discovery, a profile's test request) carry none, as they carry no OpenRouter session. The key was added to every dialect revision without a new revision, because the OpenAI type was in no deployed build, so no prepared job held OpenAI bytes to preserve.
 
 ## Alternatives considered
 

@@ -1233,14 +1233,17 @@ function boundFrozenPresetRequestBinding(
  * and must therefore produce identical body bytes. */
 export function serializeFrozenCampaignRequest(
   provider: GenerationTextProvider,
-  job: Pick<GenerationExecutionPayload, "orchestration_private">,
+  job: Pick<GenerationExecutionPayload, "orchestration_private"> & Partial<Pick<GenerationExecutionPayload, "owner_user_id" | "campaign_id">>,
   operation: StoryCostOperation,
   request: ProviderRequest,
   preboundPlan?: TextExecutionPlan
 ) {
   const executionPlan = preboundPlan ?? deriveCampaignTextExecutionPlan(job, request.systemPrompt);
+  // Dispatch writes the campaign's prompt cache key into the body, so a body rebuilt here for comparison carries it too.
+  const keyed = job.owner_user_id && job.campaign_id
+    ? { ...request, promptCacheKey: campaignPromptCacheKey({ owner_user_id: job.owner_user_id, campaign_id: job.campaign_id }) } : request;
   const preparedRequest = bindCampaignTextExecutionPlan(job,
-    bindCampaignResponseContract(job, operation, request, executionPlan), executionPlan);
+    bindCampaignResponseContract(job, operation, keyed, executionPlan), executionPlan);
   const presetBinding = boundFrozenPresetRequestBinding(job, operation, typeof request.onChunk === "function", request.systemPrompt, executionPlan);
   return presetBinding
     ? serializeBoundFrozenPresetProviderRequest({ ...provider, baseUrl: "" }, preparedRequest, presetBinding)
@@ -1266,7 +1269,8 @@ function prepareCheckedFrozenCampaignRequest(
     ...(preparedRequest.budgetOutput ? { budgetOutput: preparedRequest.budgetOutput } : {}),
     ...(preparedRequest.recoveryInput ? { recoveryInput: preparedRequest.recoveryInput } : {}),
     ...(preparedRequest.rejectedResponse ? { completeRejectedDraft: { content: preparedRequest.rejectedResponse, complete: true as const } } : {}),
-    ...(preparedRequest.onChunk ? { onChunk: preparedRequest.onChunk } : {})
+    ...(preparedRequest.onChunk ? { onChunk: preparedRequest.onChunk } : {}),
+    promptCacheKey: campaignPromptCacheKey(job)
   };
   const checkedOptions = {
     inputLimit: effectiveContextWindowTokens(provider, job) - effectiveRequestOutputTokens(effectiveMaxOutputTokens(provider, job), preparedRequest),
@@ -1678,6 +1682,16 @@ function campaignSessionKey(job: GenerationExecutionPayload): string {
   return sha256(`openrouter-session-v1|${job.owner_user_id}|${job.campaign_id}`);
 }
 
+/**
+ * The campaign's prompt cache key for a dialect that sends one in the body (OpenAI's `prompt_cache_key`). It is
+ * derived like the session key, from the saved owner and campaign identities, so it is the same for every turn and
+ * after a restart. Its own label makes it a different value from the session key, so two providers cannot match
+ * their records of one campaign.
+ */
+function campaignPromptCacheKey(job: Pick<GenerationExecutionPayload, "owner_user_id" | "campaign_id">): string {
+  return sha256(`openai-prompt-cache-v1|${job.owner_user_id}|${job.campaign_id}`);
+}
+
 export async function callCampaignTextProvider(
   dependencies: GenerationExecutorDependencies,
   provider: GenerationTextProvider,
@@ -1702,7 +1716,8 @@ export async function callCampaignTextProvider(
     ...(preparedRequest.budgetOutput ? { budgetOutput: preparedRequest.budgetOutput } : {}),
     ...(preparedRequest.recoveryInput ? { recoveryInput: preparedRequest.recoveryInput } : {}),
     ...(preparedRequest.rejectedResponse ? { completeRejectedDraft: { content: preparedRequest.rejectedResponse, complete: true as const } } : {}),
-    ...(preparedRequest.onChunk ? { onChunk: preparedRequest.onChunk } : {})
+    ...(preparedRequest.onChunk ? { onChunk: preparedRequest.onChunk } : {}),
+    promptCacheKey: campaignPromptCacheKey(job)
   };
   const checkedOptions = {
     inputLimit: effectiveContextWindowTokens(provider, job) - effectiveRequestOutputTokens(effectiveMaxOutputTokens(provider, job), preparedRequest),
@@ -1845,6 +1860,7 @@ export async function callCampaignTextProvider(
         ...firstOutput.request,
         ...(provider.dialectRevision === undefined ? {} : { dialectRevision: provider.dialectRevision }),
         sessionKey: campaignSessionKey(job),
+        promptCacheKey: campaignPromptCacheKey(job),
         canonicalBudgeting: true,
         effectiveContextWindowTokens: effectiveContextWindowTokens(provider, job)
       };
@@ -1993,6 +2009,7 @@ export async function callCampaignTextProvider(
       ...firstOutput.request,
       ...(provider.dialectRevision === undefined ? {} : { dialectRevision: provider.dialectRevision }),
       sessionKey: campaignSessionKey(job),
+      promptCacheKey: campaignPromptCacheKey(job),
       // Every generation operation is serialized and checked before transport.
       // The transport adapter sends these prepared bytes without rebuilding them.
       canonicalBudgeting: true,
