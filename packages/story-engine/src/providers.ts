@@ -100,6 +100,12 @@ export type ProviderRequest = {
   abortSignal?: AbortSignal;
   /** Opaque conversation key for OpenRouter's provider routing. Header-only: it never enters the hashed body. */
   sessionKey?: string;
+  /**
+   * Opaque campaign key for a dialect that routes its prompt cache by a body field (OpenAI's `prompt_cache_key`).
+   * Unlike `sessionKey` it enters the hashed body, so every serializer of a campaign request must receive it.
+   * Absent for a request without a campaign.
+   */
+  promptCacheKey?: string;
 };
 
 export type ProviderResult = {
