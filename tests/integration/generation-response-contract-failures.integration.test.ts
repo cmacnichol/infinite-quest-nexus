@@ -10,7 +10,7 @@ import { sceneCoverageReplayResultHash } from "../../packages/contracts/src/gene
 import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
-import { getProviderOutputSchemaV2, openAiOutputSchemaVersions, type ProviderOutputSchemaOperationV2 } from "../../packages/contracts/src/provider-output-schema.js";
+import { anthropicOutputSchemaVersions, getProviderOutputSchemaV2, openAiOutputSchemaVersions, type ProviderOutputSchemaOperationV2 } from "../../packages/contracts/src/provider-output-schema.js";
 import { createDatabasePool, initialOwnerId, type DatabasePool } from "../../packages/database/src/pool.js";
 import { migrateDatabase } from "../../packages/database/src/migrate.js";
 import { createPostgresGenerationExecutionRepository } from "../../packages/database/src/generation-execution-repository.js";
@@ -81,6 +81,11 @@ integration("response-contract provider failures", () => {
     );
     const transport = installIntegrationProviderTransport();
     server = createServer((request, response) => {
+      if (request.url === "/v1/models?limit=1000") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ data: [{ id: model, display_name: model }], has_more: false, last_id: model }));
+        return;
+      }
       if (request.url === "/v1/models" || request.url === "/models") {
         response.writeHead(200, { "content-type": "application/json" });
         if (plainModelList) {
@@ -134,11 +139,20 @@ integration("response-contract provider failures", () => {
           response.end(JSON.stringify({ object: "list", model, data: [{ object: "embedding", index: 0, embedding: [0.5, 0.5] }] }));
           return;
         }
-        if (request.url === "/v1/responses") {
+        if (request.url === "/v1/responses" || request.url === "/v1/messages") {
           requestBodies.push(body);
           const requestBody = JSON.parse(body);
           const { narration, ...details } = JSON.parse(successfulStory);
-          const text = requestBody.text?.format ? JSON.stringify({ narration_paragraphs: [narration], ...details }) : successfulStory;
+          const format = requestBody.text?.format ?? requestBody.output_config?.format;
+          const text = format ? JSON.stringify({ narration_paragraphs: [narration], ...details }) : successfulStory;
+          if (request.url === "/v1/messages") {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify({
+              id: "msg_1", type: "message", role: "assistant", model, content: [{ type: "text", text }],
+              stop_reason: "end_turn", usage: { input_tokens: 12, output_tokens: 5 }
+            }));
+            return;
+          }
           const result = {
             id: "resp_1", object: "response", model, status: "completed", store: false, error: null, incomplete_details: null,
             output: [{ id: "msg_1", type: "message", role: "assistant", status: "completed",
@@ -346,6 +360,11 @@ integration("response-contract provider failures", () => {
   }
 
   function v2Records(streaming = false, providerType: FixtureProvider = "openrouter", verifiedEndpointIdentity = endpointIdentity) {
+    const schemaFor = (operation: ProviderOutputSchemaOperationV2) => {
+      if (providerType === "openai") return openAiOutputSchemaVersions(operation)[0]!;
+      if (providerType === "anthropic") return anthropicOutputSchemaVersions(operation)[0]!;
+      return getProviderOutputSchemaV2(operation);
+    };
     const operations: readonly ProviderOutputSchemaOperationV2[] = [
       "story", "choices", "continuity_review", "rpg_assessment", "event_trigger_before", "event_trigger_after", "scene_coverage", "event_coverage"
     ];
@@ -353,7 +372,7 @@ integration("response-contract provider failures", () => {
       version: 2 as const, providerType, endpointIdentity: verifiedEndpointIdentity, model,
       routeConfigHash: capabilityRouteConfigHash({ textResponseFormatPolicy: "required", ...(streaming ? { streaming: true } : {}) }),
       adapterProtocol: "text-schema-adapter-v2" as const, operation,
-      schemaHash: (providerType === "openai" ? openAiOutputSchemaVersions(operation)[0]! : getProviderOutputSchemaV2(operation)).schemaHash, streaming: false,
+      schemaHash: schemaFor(operation).schemaHash, streaming: false,
       verifiedAt: verificationVerifiedAt, expiresAt: verificationExpiresAt, providerRoutingSlugs: providerType === "openrouter" ? ["verified-route"] : [], nativeOpenTrackerObjects: true
     }));
     return streaming ? [...base, { ...base[0]!, streaming: true }] : base;
@@ -439,7 +458,7 @@ integration("response-contract provider failures", () => {
     const workerGraph = createWorkerProviderApplicationComposition(pool, { credentialSecret, transport, schemaVerifications: verification.records, schemaVerificationDigest: verification.digest, clock: () => verificationNow });
     const collaborators = createGenerationExecutionCollaborators(pool, createApiIllustrationApplication(pool, workerGraph.illustration),
       options.useOpenRouterOrigin ? createApiMemoryApplication(pool, apiGraph.chronicle) : apiMemoryApplication(pool, credentialSecret), workerGraph.generation);
-    return { application, campaignId: imported.campaignId, providerId: provider.id, request, collaborators };
+    return { application, providers: apiGraph.generation, campaignId: imported.campaignId, providerId: provider.id, request, collaborators };
   }
 
   async function fixture(...args: Parameters<typeof prepareFixture>) {
@@ -654,6 +673,7 @@ integration("response-contract provider failures", () => {
   it.each([
     { providerType: "openai", native: false },
     { providerType: "anthropic", native: false },
+    { providerType: "anthropic", native: true },
     { providerType: "openai", native: true }
   ] as const)("rejects a saved Required $providerType profile before enqueue without verification (V2 admission $native)", async ({ providerType, native }) => {
     const { application, campaignId, providerId, request } = await prepareFixture(undefined, false, native, "model", { providerType, unverified: true });
@@ -669,25 +689,37 @@ integration("response-contract provider failures", () => {
   }, 60_000);
 
   it.each([
-    { policy: "legacy", streaming: false },
-    { policy: "required", streaming: false },
-    { policy: "required", streaming: true }
-  ] as const)("completes an OpenAI turn with $policy output (streaming $streaming)", async ({ policy, streaming }) => {
-    const value = await fixture(policy, streaming, policy === "required", "model", { providerType: "openai" });
+    { providerType: "openai", policy: "legacy", streaming: false, native: false },
+    { providerType: "openai", policy: "legacy", streaming: false, native: true },
+    { providerType: "openai", policy: "required", streaming: false, native: true },
+    { providerType: "openai", policy: "required", streaming: true, native: true },
+    { providerType: "anthropic", policy: "legacy", streaming: false, native: false },
+    { providerType: "anthropic", policy: "required", streaming: false, native: true }
+  ] as const)("completes a $providerType turn with $policy output (streaming $streaming, V2 admission $native)", async ({ providerType, policy, streaming, native }) => {
+    const value = await fixture(policy, streaming, native, "model", { providerType, unverified: policy === "legacy" });
+    // A restart with the opposite gate must still return the original job for the same request.
+    const restarted = createApiGenerationApplication(pool, value.providers, undefined, { installedCapability: "r3", enforceEnabled: true }, !native);
+    await expect(restarted.enqueueAppend({ ownerUserId, campaignId: value.campaignId }, value.request))
+      .resolves.toMatchObject({ id: value.job.id, duplicate: true });
     const before = await authority(value.campaignId);
     await executeOnce(value);
     const row = (await pool.query("SELECT status, orchestration_private->'queuedResponsePolicy' AS policy FROM generation_jobs WHERE id=$1", [value.job.id])).rows[0];
     expect(row.status).toBe("completed");
     expect(requestBodies).toHaveLength(1);
     const request = JSON.parse(requestBodies[0]!);
-    expect(request.store).toBe(false);
+    if (providerType === "openai") expect(request.store).toBe(false);
     expect(Boolean(request.stream)).toBe(streaming);
     if (policy === "required") {
-      expect(row.policy).toMatchObject({ version: 2, policy, authority: { providerType: "openai" } });
-      expect(request.text.format).toMatchObject({ type: "json_schema", strict: true, schema: openAiOutputSchemaVersions("story")[0]!.schema });
+      expect(row.policy).toMatchObject({ version: 2, policy, authority: { providerType } });
+      if (providerType === "openai") {
+        expect(request.text.format).toMatchObject({ type: "json_schema", strict: true, schema: openAiOutputSchemaVersions("story")[0]!.schema });
+      } else {
+        expect(request.output_config.format).toMatchObject({ type: "json_schema", schema: anthropicOutputSchemaVersions("story")[0]!.schema });
+      }
     } else {
       expect(row.policy).toBeNull();
       expect(request.text?.format).toBeUndefined();
+      expect(request.output_config?.format).toBeUndefined();
     }
     expect((await authority(value.campaignId)).accepted).toBe(before.accepted + 1);
   }, 60_000);

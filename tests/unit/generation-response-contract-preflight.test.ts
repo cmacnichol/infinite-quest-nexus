@@ -436,10 +436,10 @@ describe("generation response-contract production preflight collaborators", () =
     expect(listModels).not.toHaveBeenCalled();
   });
 
-  it("rejects an unsupported native adapter before inventory discovery", async () => {
+  it.each(["manifest", "openai", "anthropic"])("rejects a historical V1 job on %s before inventory discovery", async (providerType) => {
     const { result, listModels } = collaborators();
-    await expect(result.resolveResponseContracts!("owner", { ...profile, providerType: "manifest" } as never, queuedPolicy(), {
-      id: profile.id, providerType: "manifest", model: profile.model, endpointIdentity: profile.endpointIdentity,
+    await expect(result.resolveResponseContracts!("owner", { ...profile, providerType } as never, { ...queuedPolicy(), policy: "required" }, {
+      id: profile.id, providerType, model: profile.model, endpointIdentity: profile.endpointIdentity,
       configurationHash: queuedPolicy().providerConfigurationHash
     })).rejects.toMatchObject({ code: "response_contract_unsupported_adapter" });
     expect(listModels).not.toHaveBeenCalled();

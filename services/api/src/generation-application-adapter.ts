@@ -48,7 +48,7 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
     case "response_schema_v2_required":
       return generationHttpError("This provider needs V2 for structured output. Set NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true and verify the model, or choose Legacy JSON in Settings > Provider Profiles > Advanced model and provider settings > Structured output.", 409, { code: "response_schema_v2_required" });
     case "required_response_schema_unverified":
-      return generationHttpError("The selected model has no current verification for a required response schema and delivery mode. Verify the model in Provider Profiles or change its Structured output policy.", 409, { code: "required_response_schema_unverified" });
+      return generationHttpError("The selected model has no current verification for a required response schema and delivery mode. Load current records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, or choose Legacy JSON under Structured output in Provider Profiles.", 409, { code: "required_response_schema_unverified" });
     case "native_text_execution_unavailable":
       return generationHttpError("This OpenRouter preset requires native text execution, which is unavailable. Choose a concrete Model or enable native admission.", 409, { code: "native_text_execution_unavailable" });
     case "action_only_mode":
