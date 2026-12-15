@@ -51,6 +51,7 @@ describe("runtime source authoring request budget", () => {
     { discovered: undefined, saved: undefined, cap: undefined, expected: 32_768 },
     { discovered: 16_384, saved: undefined, cap: undefined, expected: 16_384 },
     { discovered: undefined, saved: undefined, cap: 8_192, expected: 8_192 },
+    { discovered: undefined, saved: undefined, cap: 65_536, expected: 32_768 },
     { discovered: 12_288, saved: undefined, cap: 16_384, expected: 12_288 },
     { discovered: undefined, saved: 10_240, cap: undefined, expected: 10_240 },
     { discovered: undefined, saved: 10_240, cap: null, expected: 32_768 }
@@ -106,7 +107,9 @@ describe("runtime source authoring request budget", () => {
       expect(budget.budget.countTokens(body) + candidate.maxOutputTokens).toBeLessThanOrEqual(expected);
     }
     expect(dispatched[1]!.body).toContain("Correct the cited facts.");
-    await expect(budget.executeInitial({ ...initialRequest, input: "source ".repeat(32_768) })).rejects.toThrow(/context|budget/i);
+    const oversized = { ...initialRequest, input: "source ".repeat(32_768) };
+    await expect(budget.executeInitial(oversized)).rejects.toThrow(/context|budget/i);
+    await expect(budget.executeRepair({ ...oversized, recoveryInput: "Correct the cited facts." })).rejects.toThrow(/context|budget/i);
     expect(execute).toHaveBeenCalledTimes(2);
     expect(provider.execute).not.toHaveBeenCalled();
   });

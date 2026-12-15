@@ -261,6 +261,14 @@ describe("preset execution-plan resolution", () => {
     await expect(resolveTextExecutionPlan(input({ profile: { ...profile, contextWindowTokens: undefined }, overrides: { conservativeContextWindowTokens: 8_000 }, ports }))).resolves.toMatchObject({ candidates: [expect.objectContaining({ contextWindowTokens: 8_000 })] });
   });
 
+  it("requires an explicit cap for a missing preset fallback and retains the tighter known route limit", async () => {
+    const request = input();
+    const ports = { ...request.ports, discoverModels: async () => [{ id: "openai/gpt-4.1", contextWindowTokens: 8_000 }] };
+    await expect(resolveTextExecutionPlan({ ...request, ports })).rejects.toThrow("conservative context cap");
+    const plan = await resolveTextExecutionPlan({ ...request, ports, overrides: { conservativeContextWindowTokens: 12_000 } });
+    expect(plan.candidates.map(candidate => candidate.contextWindowTokens)).toEqual([8_000, 8_000]);
+  });
+
   it("always applies an explicit conservative context cap, including with known model capacity", async () => {
     const resolved = await resolveTextExecutionPlan(input({ overrides: { conservativeContextWindowTokens: 8_000 } }));
 
