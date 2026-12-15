@@ -1,6 +1,7 @@
 import type { TextRouteCandidate } from "../../contracts/src/text-execution-plan.js";
 import { openRouterErrorTypeSchema, projectProviderFailureEvidence, type OpenRouterErrorType, type ProviderFailureEvidenceV1 } from "../../contracts/src/provider-failure.js";
 import { PreparedResponseContractError } from "./provider-response-format.js";
+import { matchesOpenAiModel } from "./providers/text/openai-model.js";
 import type { ReportedProviderCost } from "./providers.js";
 
 export type LogicalReservation =
@@ -255,8 +256,16 @@ export function classifyPresetRouteFailure(error: unknown): Readonly<PresetRoute
   };
 }
 
-function assertReturnedIdentity(candidate: TextRouteCandidate, value: Readonly<{ returnedModel?: string | null; returnedProviderRoute?: string | null }>): void {
-  if (value.returnedModel && value.returnedModel !== candidate.modelId) {
+type DispatchIdentity = Readonly<{ providerType: string; endpointIdentity?: string }>;
+
+function assertReturnedIdentity(
+  candidate: TextRouteCandidate, value: Readonly<{ returnedModel?: string | null; returnedProviderRoute?: string | null }>,
+  identity: DispatchIdentity | void
+): void {
+  const matches = identity?.providerType === "openai" || identity?.providerType === "openai_compatible"
+    ? matchesOpenAiModel(identity.endpointIdentity, candidate.modelId, value.returnedModel)
+    : !value.returnedModel || value.returnedModel === candidate.modelId;
+  if (!matches) {
     throw new PreparedRouteTerminalError("prepared_route_identity_mismatch", "invalid_identity", "The provider returned a model outside the frozen route candidate.", null, undefined, value);
   }
   const provider = value.returnedProviderRoute;
@@ -331,7 +340,7 @@ export async function executePresetRoutes<T extends Readonly<{
   logicalReservation: LogicalReservation;
   attempts: PhysicalAttemptRepository;
   prepareCandidate(candidate: TextRouteCandidate, candidateOrdinal: number): PreparedPhysicalRequest;
-  beforeDispatch?(candidate: TextRouteCandidate, candidateOrdinal: number): Promise<void>;
+  beforeDispatch?(candidate: TextRouteCandidate, candidateOrdinal: number): Promise<DispatchIdentity | void>;
   observeResult?(evidence: PhysicalAttemptResultEvidence): void;
   observeFinalizationFailure?(evidence: PhysicalAttemptFinalizationFailure, error: unknown): void;
   invoke(request: Readonly<{
@@ -377,14 +386,13 @@ export async function executePresetRoutes<T extends Readonly<{
     if (attempt.status !== "reserved") {
       throw new PreparedRouteTerminalError("prepared_route_unknown_outcome", "ambiguous_transport", "A dispatched physical attempt cannot be resent or advanced.", attempt.id);
     }
-    if (input.beforeDispatch) {
-      try {
-        await input.beforeDispatch(candidate, candidateOrdinal);
-      } catch (error) {
-        const failure = classifyPresetRouteFailure(error);
-        throw new PreparedRouteTerminalError("prepared_route_preflight_failed", failure.reason,
-          "The prepared route failed current dispatch authority checks.", attempt.id, { cause: error });
-      }
+    let identity: DispatchIdentity | void;
+    try {
+      identity = await input.beforeDispatch?.(candidate, candidateOrdinal);
+    } catch (error) {
+      const failure = classifyPresetRouteFailure(error);
+      throw new PreparedRouteTerminalError("prepared_route_preflight_failed", failure.reason,
+        "The prepared route failed current dispatch authority checks.", attempt.id, { cause: error });
     }
     const dispatchRemaining = input.totalDeadlineMs - (now() - startedAt);
     if (dispatchRemaining <= 0) {
@@ -444,10 +452,10 @@ export async function executePresetRoutes<T extends Readonly<{
         // Observability does not participate in attempt completion or routing.
       }
       // A preset-reference request delegates model/provider choice to OpenRouter.
-      // Concrete historical routes retain their exact returned-identity checks.
+      // A concrete route uses the endpoint authorized before dispatch.
       const remotePreset = input.candidates.length === 1 && input.planProvenance.preset
         && candidate.modelId === `@preset/${input.planProvenance.preset.slug}`;
-      if (!remotePreset) assertReturnedIdentity(candidate, value);
+      if (!remotePreset) assertReturnedIdentity(candidate, value, identity);
       finalizationPhase = "provider_attempt_finalization";
       const providerResponseId = value.providerResponseId ?? value.responseId ?? responseEvidence.providerResponseId;
       const completed = await input.attempts.complete(input.logicalReservation, attempt.id, {

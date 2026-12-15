@@ -1,7 +1,9 @@
+import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
 import type { classifyResponseFormatFailure } from "../../provider-response-format.js";
 import { ProviderHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { observedProviderUsage, reportedProviderCost } from "../../provider-usage.js";
 import type { TextProviderProfile } from "../../providers.js";
+import { matchesOpenAiModel } from "./openai-model.js";
 import { readSseFrames, type SseFrame } from "./sse-framer.js";
 import type { TextStreamInterpreter } from "./wire.js";
 
@@ -95,6 +97,19 @@ export function safeResponseIdentity(value: unknown): string | null {
 export function safeObservedIdentity(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 && value.length <= 256
     && !/[\u0000-\u001F\u007F-\u009F]/.test(value) ? value : null;
+}
+
+/** Keep a conflicting model even if another event echoed the request. Prefer the served snapshot over its alias. */
+export function observedOpenAiStreamModel(profile: TextProviderProfile, models: readonly unknown[]): string | null {
+  const endpoint = providerEndpointIdentity(profile.baseUrl);
+  let observed: string | null = null;
+  for (const value of models) {
+    if (value === undefined) continue;
+    const model = safeObservedIdentity(value);
+    if (!matchesOpenAiModel(endpoint, profile.model, model)) return model;
+    if (!observed || model !== profile.model) observed = model;
+  }
+  return observed;
 }
 
 export function responseContractEvidence(response?: Response, data?: Record<string, any>, partialContent = ""): ResponseContractEvidence {

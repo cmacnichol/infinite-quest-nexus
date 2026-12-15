@@ -389,8 +389,7 @@ describe("OpenAI smoke test", () => {
   });
   const usage = (cached: number) => ({ input_tokens: 12, input_tokens_details: { cached_tokens: cached, cache_write_tokens: 0 },
     output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 17 });
-  // The account answers an alias with the dated model it points at.
-  const response = (text: string, cached = 0) => ({ id: "resp_1", object: "response", model: "gpt-test-model-2026-01-01", status: "completed",
+  const response = (text: string, cached = 0) => ({ id: "resp_1", object: "response", model: "gpt-test-model", status: "completed",
     store: false, error: null, incomplete_details: null, usage: usage(cached),
     output: [{ id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }] });
   const event = (type: string, body: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`;

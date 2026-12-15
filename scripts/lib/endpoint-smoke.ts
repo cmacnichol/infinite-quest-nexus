@@ -9,6 +9,7 @@ import {
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import { CURRENT_TEXT_DIALECT_REVISION } from "../../packages/contracts/src/text-provider-capabilities.js";
+import { matchesOpenAiModel } from "../../packages/story-engine/src/providers/text/openai-model.js";
 import { failureDetail, usageDetail } from "./anthropic-smoke.js";
 import { syntheticRequestInput, validateResponse } from "./structured-output-probe.js";
 
@@ -110,8 +111,9 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
     input.report?.(step);
   };
   const outcome = (ok: boolean) => ok ? "passed" as const : "failed" as const;
-  const sameModel = (returned: string | null | undefined) => returned === input.model;
-  const modelDetail = (returned: string | null | undefined) => sameModel(returned) ? "" : `, returned model ${String(returned)}`;
+  const sameModel = (returned: string | null | undefined) => input.providerType === "openai_compatible"
+    ? matchesOpenAiModel(endpointIdentity, input.model, returned) : returned === input.model;
+  const modelDetail = (returned: string | null | undefined) => returned === input.model ? "" : `, returned model ${String(returned)}`;
   const expectsJson = input.providerType === "openai_compatible";
 
   try {

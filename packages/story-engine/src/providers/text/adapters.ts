@@ -1,3 +1,4 @@
+import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
 import { enteredModelPrice, enteredPriceCost, type ModelPrice } from "../../../../contracts/src/model-prices.js";
 import { effectiveRequestOutputTokens } from "../../provider-request.js";
 import { defaultProviderTransport, type ProviderTransport } from "../../provider-transport.js";
@@ -5,6 +6,7 @@ import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../..
 import { callAnthropicMessages } from "./anthropic-messages.js";
 import { callLmStudio } from "./lmstudio-native.js";
 import { callOpenAiCompatible } from "./openai-chat.js";
+import { matchesOpenAiModel } from "./openai-model.js";
 import { callOpenAiResponses } from "./openai-responses.js";
 import type { TextWire, TextWireDialect } from "./wire.js";
 import { textWireDialect, textWires } from "./wires.js";
@@ -38,10 +40,14 @@ export async function callTextProvider(
   profile = { ...profile, maxOutputTokens: effectiveRequestOutputTokens(profile.maxOutputTokens, request) };
   const price = enteredModelPrice(profile.providerType, profile.configuration, profile.model);
   if (!price) return textProviderAdapterFor(profile, request).execute(profile, request, transport);
+  const priceApplies = (returned: unknown) => profile.providerType !== "openai"
+    || matchesOpenAiModel(providerEndpointIdentity(profile.baseUrl), profile.model, returned);
   try {
     const result = await textProviderAdapterFor(profile, request).execute(profile, request, transport);
-    return result.reportedCost || result.usageReported === false ? result : { ...result, reportedCost: enteredPriceCost(price, result.usage) };
+    return result.reportedCost || result.usageReported === false || !priceApplies(result.returnedModel)
+      ? result : { ...result, reportedCost: enteredPriceCost(price, result.usage) };
   } catch (error) {
+    if (!priceApplies((error as { returnedModel?: unknown } | null)?.returnedModel)) throw error;
     throw withEnteredPriceCost(error, price);
   }
 }

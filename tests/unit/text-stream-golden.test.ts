@@ -576,7 +576,7 @@ describe("an OpenAI Responses stream", () => {
     expect(result.shown).toBe("The door opens — slowly.");
     expect(result.value).toMatchObject({
       content: "The door opens — slowly.", responseId: "resp_123", finishReason: "completed", outputLimited: false,
-      returnedModel: "gpt-test-model", usageReported: true,
+      returnedModel: "gpt-test-model-2026-01-01", usageReported: true,
       usage: { inputTokens: 40, outputTokens: 20, totalTokens: 60, cachedInputTokens: 32 },
       rawMetadata: { reasoningTokens: 12 }
     });
