@@ -36,6 +36,12 @@ describe("provider profile character tracking limit", () => {
     expect(providerScript).toContain('providerType === "anthropic" ? "Anthropic"');
     expect(providerScript).toContain('providerType === "openai" ? "OpenAI"');
   });
+  it("starts a new LM Studio profile on the loopback address and keeps no private network address", () => {
+    expect(providerScript).toContain('const DEFAULT_LM_STUDIO_BASE_URL = "http://localhost:1234";');
+    expect(providerScript).toContain("elements.providerBaseUrl.value = DEFAULT_LM_STUDIO_BASE_URL;");
+    expect(providerScript).toContain("lmstudio: DEFAULT_LM_STUDIO_BASE_URL,");
+    expect(providerScript).not.toMatch(/\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/u);
+  });
   it("describes the schema an OpenAI profile is sent, and no longer says that it cannot ask for one", () => {
     expect(providerScript).toContain("Nexus sends OpenAI a verified schema as strict structured output");
     expect(providerScript).not.toContain("Nexus cannot yet ask OpenAI");

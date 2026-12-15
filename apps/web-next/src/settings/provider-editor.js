@@ -111,7 +111,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerApiKey.value = "";
     invalidateInventory(true);
   }
-  const DEFAULT_LM_STUDIO_BASE_URL = "http://10.11.41.224:1234";
+  const DEFAULT_LM_STUDIO_BASE_URL = "http://localhost:1234";
   const providerPresetsApi = ports.presets;
   const openManagedModal = dialog => dialog.showModal();
   let baseline = "";
