@@ -12,6 +12,7 @@ import { providerRoleSchema, providerTypeSchema } from "./generation.js";
 import { textExecutionOverridesSchema } from "./text-execution-plan.js";
 import { continuityReviewExecutionPolicySchema } from "./continuity-review-execution.js";
 import { modelPricesSchema } from "./model-prices.js";
+import { trackingConcurrencySchema } from "./provider-profile-view.js";
 import { portableAcceptedGenerationPolicyProvenanceSchema } from "./campaign-generation-policy.js";
 import { worldSourceMaterialSchema } from "./world-library.js";
 
@@ -231,6 +232,8 @@ const safeProviderConfigurationSchema = z.object({
   generationTimeoutMs: z.number().finite().optional(),
   maximumAttempts: z.number().finite().optional(),
   retryLimit: nonnegativeSafeIntegerSchema.optional(),
+  // Absent from archives written before profiles could save it, which import unchanged.
+  trackingConcurrency: trackingConcurrencySchema.optional(),
   allowPrivateArtifactHosts: z.boolean().optional(),
   embeddingMaxInputTokens: z.number().int().optional(),
   embeddingMaxBatchItems: z.number().int().optional(),

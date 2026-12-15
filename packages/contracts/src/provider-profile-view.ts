@@ -11,6 +11,9 @@ export const CURRENT_STORY_RESPONSE_FORMAT_CAPABILITY_IDENTITY = Object.freeze({
   schemaHash: "10765575fa1c47721ba4f72f81d918edc2dbf6df288e952f84ae4f485bcc55d7"
 });
 
+/** Text profiles: how many character tracking requests this profile runs at once. Absent: they share the installation limit. */
+export const trackingConcurrencySchema = z.number().int().min(1).max(1000);
+
 export const safeProviderConfigurationSchema = z.object({
   streaming: z.boolean().optional(), streamingSupport: z.boolean().optional(), httpReferer: z.string().optional(),
   modelDiscoveryEnabled: z.boolean().optional(), network: z.enum(["fast", "relaxed"]).optional(),
@@ -22,8 +25,7 @@ export const safeProviderConfigurationSchema = z.object({
   defaultSampler: z.string().optional(), defaultScheduler: z.string().optional(), defaultPreviewCount: z.number().finite().optional(),
   pollIntervalMs: z.number().finite().optional(), maximumPollIntervalMs: z.number().finite().optional(), generationTimeoutMs: z.number().finite().optional(),
   maximumAttempts: z.number().finite().optional(), retryLimit: z.number().int().nonnegative().optional(),
-  /** Text profiles: how many character tracking requests this profile runs at once. Absent: they share the installation limit. */
-  trackingConcurrency: z.number().int().min(1).max(1000).optional(), allowPrivateArtifactHosts: z.boolean().optional(),
+  trackingConcurrency: trackingConcurrencySchema.optional(), allowPrivateArtifactHosts: z.boolean().optional(),
   embeddingMaxInputTokens: z.number().int().optional(), embeddingMaxBatchItems: z.number().int().optional(), embeddingMaxBatchTokens: z.number().int().optional(),
   embeddingDimensions: z.number().int().optional(), embeddingMaxRetries: z.number().int().optional(),
   textResponseFormatPolicy: z.enum(["legacy", "auto", "required"]).optional(), textExecutionOverrides: textExecutionOverridesSchema.optional(),

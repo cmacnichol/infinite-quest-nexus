@@ -12,6 +12,7 @@ import {
   systemArchiveAssetRecordV2Schema,
   systemRecordEnvelopeSchema
 } from "../../packages/contracts/src/system-archives.js";
+import { toSafeProviderConfiguration } from "../../packages/application/src/providers/use-cases.js";
 
 const sourceOwnerId = "11111111-1111-4111-8111-111111111111";
 const providerId = "22222222-2222-4222-8222-222222222222";
@@ -466,6 +467,32 @@ describe("System Archive contracts", () => {
     expect(() => systemRecordEnvelopeSchema.parse(provider({}))).not.toThrow();
     expect(() => systemRecordEnvelopeSchema.parse(provider({ modelPrices: { "model-a": { input: "3" } } }))).toThrow();
     expect(() => systemRecordEnvelopeSchema.parse(provider({ modelPrices }, "embedding"))).toThrow();
+  });
+
+  it("carries a saved tracking concurrency through export and import and accepts a profile from before it", () => {
+    const createdAt = "2026-08-25T12:00:00.123Z";
+    const provider = (configuration: Record<string, unknown>) => ({
+      domain: "providers", formatVersion: 3, sourceId: providerId,
+      record: {
+        ...validProviderRecord,
+        authority: {
+          providerType: "openai_compatible", providerRole: "text", defaultModel: "model-a", contextWindowTokens: 200_000, maxOutputTokens: 8_192,
+          temperature: 0.8, configuration, requestTimeoutMs: 300_000, enabled: true, isDefault: false, createdAt, updatedAt: createdAt
+        }
+      }
+    });
+    const configurationOf = (envelope: unknown) => (envelope as { record: { authority: { configuration: unknown } } }).record.authority.configuration;
+    for (const trackingConcurrency of [1, 4, 1000]) {
+      // Export projects the stored configuration onto the safe allowlist, then validates the envelope.
+      const exported = systemRecordEnvelopeSchema.parse(provider({ ...toSafeProviderConfiguration({ trackingConcurrency, retryLimit: 2 }) }));
+      // Import validates the archived JSON with the same strict schema and writes the configuration it parsed.
+      const imported = systemRecordEnvelopeSchema.parse(JSON.parse(JSON.stringify(exported)));
+      expect(configurationOf(imported)).toEqual({ trackingConcurrency, retryLimit: 2 });
+    }
+    expect(configurationOf(systemRecordEnvelopeSchema.parse(provider({ retryLimit: 2 })))).toEqual({ retryLimit: 2 });
+    for (const trackingConcurrency of [0, 1001, 1.5, "2", null]) {
+      expect(() => systemRecordEnvelopeSchema.parse(provider({ trackingConcurrency }))).toThrow();
+    }
   });
 
   it("rejects nested secret and capability aliases from version-two portable authority", () => {
