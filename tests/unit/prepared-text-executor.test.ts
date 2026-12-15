@@ -2,9 +2,17 @@ import { createHash, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { deriveTextExecutionPlan, textExecutionPlanHash, textExecutionRouteBasisHash, type TextExecutionPlan } from "../../packages/contracts/src/text-execution-plan.js";
-import { frozenResponseContractsV2SelectionHash } from "../../packages/contracts/src/generation-response-contract.js";
-import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
+import { bindFrozenResponseContractInvocationV2, frozenResponseContractsV2SelectionHash } from "../../packages/contracts/src/generation-response-contract.js";
+import type { DatabasePool } from "../../packages/database/src/pool.js";
+import { buildCastDiscoverySource } from "../../packages/domain/src/campaign-cast-discovery.js";
+import { prepareAuthoringResponseContractExecution, prepareDirectAuthoringTextExecution } from "../../services/runtime/src/authoring-text-execution-preparation.js";
+import { createCastDiscoveryExtractor, prepareCastDiscoveryExecution } from "../../services/runtime/src/campaign-cast-discovery-adapter.js";
+import { createIllustrationPromptRefinementAdapter } from "../../services/runtime/src/illustration-platform-adapter.js";
+import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
+import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
+import { getProviderOutputSchemaV2, lmStudioSchemaFormOf, responseContractOperationV2Schema } from "../../packages/contracts/src/provider-output-schema.js";
 import { serializeCheckedBoundFrozenPresetProviderRequest } from "../../packages/story-engine/src/provider-request.js";
+import { captureProviderFailure } from "../../packages/story-engine/src/provider-failure-diagnostics.js";
 import { PreparedResponseContractError } from "../../packages/story-engine/src/provider-response-format.js";
 import type {
   PhysicalAttemptRecord,
@@ -65,7 +73,7 @@ function repository(recordOutput: PhysicalAttemptRepository["recordOutput"], sum
         usageCoverage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, reportedCosts: [] };
     },
     async reserve(input) {
-      if (row) return row;
+      if (row?.candidateOrdinal === input.candidateOrdinal) return row;
       row = {
         id: `attempt-${input.candidateOrdinal}`, status: "reserved", logicalReservation: input.logicalReservation,
         planProvenance: input.planProvenance, candidateOrdinal: input.candidateOrdinal, candidate: input.candidate,
@@ -114,12 +122,17 @@ async function runPresetFixture(options: Readonly<{
   responseCache?: TextExecutionPlan["responseCache"];
   bypassResponseCache?: boolean;
   providerPolicy?: TextExecutionPlan["candidates"][number]["providerPolicy"];
+  fallback?: boolean;
+  profileId?: string;
 }>) {
   const maxOutputTokens = 8_000;
   const routeDraft = {
     version: 2 as const, selection: { kind: "openrouter_preset" as const, slug: "review" },
     preset: { slug: "review", versionId: "v1", configHash: hash("preset") },
-    candidates: [{ modelId: "model-a", providerPolicy: options.providerPolicy ?? { only: ["route-a"] }, contextWindowTokens: 65_536, maxOutputTokens }],
+    candidates: [
+      { modelId: "model-a", providerPolicy: options.providerPolicy ?? { only: ["route-a"] }, contextWindowTokens: 65_536, maxOutputTokens },
+      ...(options.fallback ? [{ modelId: "model-b", providerPolicy: { only: ["route-b"] }, contextWindowTokens: 65_536, maxOutputTokens }] : [])
+    ],
     presetSystemPrompt: "Review instructions.", parameters: { temperature: 0.2 }, endpointReference: "endpoint-a",
     ...(options.responseCache === undefined ? {} : { responseCache: options.responseCache }),
     credentialReference: "profile-a", profileRevision: "profile-v1", authorityRevision: "authority-v1",
@@ -153,18 +166,210 @@ async function runPresetFixture(options: Readonly<{
   }, request, { frozen, routeBasis, plan: reviewPlan, invocationKey, operation, trustedOperationPrompt }, {
     inputLimit: 65_536 - expectedOutputTokens, count: (value) => Math.ceil(value.length / 3), output: request.budgetOutput
   });
-  let prepared!: NonNullable<ProviderRequest["preparedRequest"]>;
-  const execute = vi.fn(async (sent: ProviderRequest) => {
-    prepared = sent.preparedRequest!;
-    return result();
-  });
-  const executor = createPreparedTextExecutor({ attempts: repository(vi.fn()), loadAuthority: async () => authority(execute) });
+  const sent: ProviderRequest[] = [];
+  const executor = createPreparedTextExecutor({ attempts: repository(vi.fn()), loadAuthority: async (_owner, _profile, model) => ({
+    ...authority(async (request) => {
+      sent.push(request);
+      if (options.fallback && model === "model-a") {
+        throw Object.assign(new Error("Busy"), { providerFailure: captureProviderFailure({
+          source: "http_error", httpStatus: 429, headers: null, body: {}, bodyStatus: "parsed", observedAt: new Date(),
+          knownProviderNames: [], successfulResponseStarted: false, emittedOutput: false
+        }) });
+      }
+      return { ...result(), returnedModel: model, returnedProviderRoute: model === "model-a" ? "route-a" : "route-b" };
+    }),
+    model,
+    ...(options.profileId ? { id: options.profileId } : {})
+  }) });
   await executor.execute({ ...executionInput(vi.fn()), plan: reviewPlan, operation, request, preparedRequest,
+    ...(options.profileId ? { providerProfileId: options.profileId } : {}),
     routeBasis, frozenResponseContracts: frozen, invocationKey, trustedOperationPrompt,
     ...(options.bypassResponseCache ? { bypassResponseCache: true } : {})
   });
-  return { prepared };
+  return { prepared: sent[0]!.preparedRequest!, sent, reviewPlan };
 }
+
+describe("frozen contracts in prepared dispatch", () => {
+  const ownerUserId = randomUUID(), model = "model-a";
+  function fixture(operation: "cast_suggestion" | "cast_discovery" | "illustration_prompt_refinement",
+    answer: unknown, providerType: "openai_compatible" | "openai" = "openai_compatible") {
+    const schema = providerType === "openai" ? getProviderOutputSchemaV2(operation)
+      : lmStudioSchemaFormOf(getProviderOutputSchemaV2(operation))!;
+    const calls: { url: string; body: string }[] = [];
+    const transport = createProviderTransport({
+      policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 443, servername: url.hostname }; } },
+      fetcher: async (url, init) => {
+        calls.push({ url: String(url), body: String(init?.body) });
+        return Response.json({ id: "response-a", model, ...(providerType === "openai"
+          ? { status: "completed", output: [{ type: "reasoning", text: "PRIVATE" }, { type: "message", content: [answer] }] }
+          : { choices: [{ message: answer, finish_reason: "stop" }] }) });
+      }
+    });
+    const profile = { providerType, baseUrl: "https://provider.test/v1", model, contextWindowTokens: 32_768,
+      maxOutputTokens: 2_048, temperature: 0.2 };
+    const execute = vi.fn((request: ProviderRequest) => callTextProvider(profile, request, transport));
+    const execution = { ...authority(execute), ...profile, id: randomUUID(), executionRevision: "profile-v1" };
+    const ports = {
+      resolvePreset: vi.fn(async () => { throw new Error("Unexpected preset"); }),
+      discoverModels: async () => [{ id: model, contextWindowTokens: profile.contextWindowTokens, maxOutputTokens: profile.maxOutputTokens }]
+    };
+    const responseFormatCapabilities = createProviderResponseFormatCapabilities({
+      now: () => Date.parse("2026-09-20T00:00:00Z"),
+      records: [{ version: 2, providerType, endpointIdentity: execution.endpointIdentity, model,
+        routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2", operation,
+        schemaHash: schema.schemaHash, streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z",
+        expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true }]
+    });
+    const attempts = repository(vi.fn());
+    const complete = vi.spyOn(attempts, "complete");
+    const executor = createPreparedTextExecutor({ attempts, loadAuthority: async () => execution });
+    const dispatch = vi.spyOn(executor, "execute");
+    const options = { ports, responseFormatCapabilities, nativePresetPlansEnabled: true, preparedExecutor: executor,
+      loadAuthority: async () => execution };
+    const prepare = { ownerUserId, execution, ports, responseFormatCapabilities };
+    async function suggest(repair = false) {
+      const authoring = await prepareDirectAuthoringTextExecution({ ownerUserId, execution, options,
+        operationPrompts: { castSuggestion: "Suggest.", castSuggestionRepair: "Repair." } });
+      return authoring!.execute({ operation: repair ? "castSuggestionRepair" : "castSuggestion",
+        request: { systemPrompt: "Ignored.", input: "A traveler.", ...(repair ? { recoveryInput: "Return the corrected answer." } : {}) } });
+    }
+    function checkDispatch() {
+      const input = dispatch.mock.calls[0]![0];
+      const request = execute.mock.calls[0]![0];
+      expect(request.responseContract).toEqual(bindFrozenResponseContractInvocationV2({
+        frozen: input.frozenResponseContracts!, routeBasis: input.routeBasis, plan: input.plan, invocationKey: input.invocationKey!,
+        operation: responseContractOperationV2Schema.parse(input.operation), trustedOperationPrompt: input.trustedOperationPrompt!
+      }));
+      expect(request.responseContract).toMatchObject({ schemaVersion: schema.version });
+      expect(calls).toEqual([{ url: profile.baseUrl + (providerType === "openai" ? "/responses" : "/chat/completions"),
+        body: input.preparedRequest!.body }]);
+      expect(request.preparedRequest!.payloadHash).toBe(hash(calls[0]!.body));
+      expect(ports.resolvePreset).not.toHaveBeenCalled();
+    }
+    return { prepare, executor, dispatch, complete, suggest, checkDispatch, transport };
+  }
+
+  it("keeps the checked contract with each preset candidate after a rejected request", async () => {
+    const { sent, reviewPlan } = await runPresetFixture({ fallback: true });
+    expect(sent).toHaveLength(2);
+    for (const [ordinal, request] of sent.entries()) {
+      const candidate = reviewPlan.candidates[ordinal]!;
+      const prepared = request.preparedRequest!;
+      expect(prepared.payloadHash).toBe(hash(prepared.body));
+      expect(JSON.parse(prepared.body)).toMatchObject({ model: candidate.modelId, provider: candidate.providerPolicy });
+      expect(request.responseContract).toMatchObject({ version: 2, operation: "continuity_review",
+        authority: { kind: "preset_trusted", planHash: reviewPlan.planHash, routeBasisHash: reviewPlan.routeBasisHash } });
+    }
+  });
+
+  it("rejects a preset credential swap even when the endpoint and revision match", async () => {
+    await expect(runPresetFixture({ profileId: "profile-b" })).rejects.toMatchObject({
+      code: "response_contract_identity_mismatch"
+    });
+  });
+
+  it("returns only validated fields when a reasoning answer repeats a JSON key", async () => {
+    const f = fixture("cast_suggestion", { content: "", reasoning_content: '{"seeds":"PRIVATE","seeds":[]}' });
+    try {
+      const result = await f.suggest();
+      expect(result.content).toBe('{"seeds":[]}');
+      expect(JSON.stringify(result)).not.toContain("PRIVATE");
+      f.checkDispatch();
+    } finally { await f.transport.close(); }
+  });
+
+  it("refuses a different prompt or provider type before the prepared call", async () => {
+    const f = fixture("cast_suggestion", { content: '{"seeds":[]}', reasoning_content: "PRIVATE" });
+    try {
+      const result = await f.suggest();
+      expect(result.content).toBe('{"seeds":[]}');
+      expect(JSON.stringify(result)).not.toContain("PRIVATE");
+      const input = f.dispatch.mock.calls[0]![0];
+      const execute = vi.fn();
+      const other = createPreparedTextExecutor({ attempts: repository(vi.fn()), loadAuthority: async () => ({
+        ...f.prepare.execution, execute, providerType: "openai"
+      }) });
+      await expect(other.execute({ ...input, trustedOperationPrompt: "Changed." })).rejects.toMatchObject({
+        code: "response_contract_identity_mismatch"
+      });
+      await expect(other.execute(input)).rejects.toMatchObject({ code: "prepared_route_preflight_failed" });
+      expect(execute).not.toHaveBeenCalled();
+    } finally { await f.transport.close(); }
+  });
+
+  it.each([false, true])("rejects blank compatible authoring fields with prepared evidence, repair=%s", async (repair) => {
+    const f = fixture("cast_suggestion", { content: JSON.stringify({ seeds: [{ name: " ", role: "Guide", concept: "A traveler." }] }),
+      reasoning_content: "PRIVATE" });
+    try {
+      const error = await f.suggest(repair).catch((error: unknown) => error);
+      const input = f.dispatch.mock.calls[0]![0];
+      expect(input.logicalReservation).toMatchObject({ operation: repair ? "repair" : "initial" });
+      expect(error).toMatchObject({ code: "prepared_route_terminal", cause: { name: "PreparedResponseContractError",
+        responseId: "response-a", preparedRequest: { body: input.preparedRequest!.body, payloadHash: input.preparedRequest!.payloadHash },
+        cause: { message: expect.stringContaining("breaks a limit") } } });
+      expect(JSON.stringify(error)).not.toContain("PRIVATE");
+      f.checkDispatch();
+    } finally { await f.transport.close(); }
+  });
+
+  it("rejects a blank character name before the compatible tracking extractor parses it", async () => {
+    const f = fixture("cast_discovery", { content: JSON.stringify({ version: 1, characters: [{ localKey: "a", name: " ",
+      aliases: [], existingCharacterId: null, identityEvidence: [{ paragraphId: "p1", quote: "A traveler." }], observations: [] }] }) });
+    try {
+      const scope = { ownerUserId, campaignId: randomUUID() };
+      const execution = await prepareCastDiscoveryExecution({ ...f.prepare, factPolicy: "strict" });
+      await expect(createCastDiscoveryExtractor({ executor: f.executor }).extract({
+        id: randomUUID(), scope, execution, chunkOrdinal: 0, chunkCount: 1, attempt: 1, leaseToken: randomUUID(), output: null,
+        source: buildCastDiscoverySource({ scope, turnId: randomUUID(), turnNumber: 1, narrationRevision: 0, timelineRevision: 0, narration: "A traveler." }),
+        identities: { revision: 0, characters: [], worldVersionId: randomUUID(), worldCharacters: [] }
+      })).rejects.toMatchObject({ diagnostic: "provider_failed" });
+      expect(f.complete.mock.calls[0]![2]).toMatchObject({ outcome: "failed", providerResponseId: "response-a" });
+      f.checkDispatch();
+    } finally { await f.transport.close(); }
+  });
+
+  it("rejects a blank compatible image prompt at the text provider boundary", async () => {
+    const f = fixture("illustration_prompt_refinement", { content: '{"image_prompt":" "}' });
+    try {
+      const prepared = await prepareAuthoringResponseContractExecution({ ...f.prepare, operationPrompts: { illustrationPromptRefinement: "Refine." } });
+      const adapter = createIllustrationPromptRefinementAdapter({} as DatabasePool, {
+        preparedTextExecutor: f.executor, loadTextExecution: vi.fn(), recordProviderHealth: vi.fn(async () => undefined),
+        buildRefinementInput: fiction => fiction, parseRefinedPrompt: value => value
+      });
+      await expect(adapter.refinePrompt({ ownerUserId, campaignId: randomUUID(), turnId: null, segmentId: randomUUID(),
+        promptJobId: randomUUID(), claimAttempt: 1, leaseOwner: "worker", providerProfileId: f.prepare.execution.id,
+        model, systemPrompt: "Ignored.", fictionText: "A traveler.", storyContext: "An empty road.",
+        textExecutionPlan: prepared.plans.illustrationPromptRefinement!, textExecutionContract: {
+          providerType: f.prepare.execution.providerType, requestConfiguration: {}, routeBasis: prepared.routeBasis,
+          frozenResponseContracts: prepared.frozenResponseContracts, trustedOperationPrompt: "Refine."
+        } })).rejects.toMatchObject({ cause: { name: "PreparedResponseContractError", cause: { message: expect.stringContaining("breaks a limit") } } });
+      f.checkDispatch();
+    } finally { await f.transport.close(); }
+  });
+
+  it.each(["openai", "openai_compatible"] as const)("retains %s refusal diagnostics without private output", async (providerType) => {
+    const f = fixture("cast_suggestion", providerType === "openai" ? { type: "refusal", refusal: "PRIVATE" }
+      : { content: "", reasoning_content: "PRIVATE", refusal: "PRIVATE" }, providerType);
+    try {
+      const error = await f.suggest().catch((error: unknown) => error);
+      expect(error).toMatchObject({ code: "prepared_route_terminal", reason: "refusal", providerResponseId: "response-a",
+        cause: { name: "PreparedResponseContractError", diagnosticCode: "provider_refusal", partialContent: "" } });
+      expect(JSON.stringify(error)).not.toContain("PRIVATE");
+      f.checkDispatch();
+    } finally { await f.transport.close(); }
+  });
+
+  it.each(["PRIVATE", '{"reasoning":"PRIVATE"}', '{"seeds":[]}'])("uses only a complete schema answer from the compatible reasoning field (%#)", async (reasoning) => {
+    const f = fixture("cast_suggestion", { content: "", reasoning_content: reasoning });
+    try {
+      const outcome = await f.suggest().catch((error: unknown) => error);
+      expect(JSON.stringify(outcome)).not.toContain("PRIVATE");
+      if (reasoning.includes("PRIVATE")) expect(outcome).toMatchObject({ cause: { name: "PreparedResponseContractError" } });
+      else expect(outcome).toMatchObject({ content: reasoning });
+      f.checkDispatch();
+    } finally { await f.transport.close(); }
+  });
+});
 
 describe("prepared text executor stream durability", () => {
   it("preserves advanced provider routing in the actual prepared transport body", async () => {
@@ -432,6 +637,8 @@ describe("prepared text executor stream durability", () => {
       expect(sent.preparedRequest?.payloadHash).toBe(preparedRequest.payloadHash);
       expect(JSON.parse(sent.preparedRequest!.body).max_tokens).toBe(expectedOutputTokens);
       const body = JSON.parse(sent.preparedRequest!.body);
+      expect(sent.responseContract).toMatchObject({ operation: "story", streaming: true,
+        authority: { kind: "preset_trusted", routeBasisHash: routeBasis.routeBasisHash, planHash: reviewPlan.planHash } });
       expect(body.model).toBe("@preset/review");
       expect(body.response_format).toMatchObject({ type: "json_schema", json_schema: { strict: true } });
       expect(body).not.toHaveProperty("provider");
@@ -472,6 +679,7 @@ describe("prepared text executor stream durability", () => {
     await executor.execute({ ...input, preparedRequest,
       request: { ...input.request, sessionKey: "a".repeat(64), promptCacheKey: "b".repeat(64) } });
     expect(execute).toHaveBeenCalledOnce();
+    expect(execute.mock.calls[0]![0]).not.toHaveProperty("responseContract");
     expect(execute.mock.calls[0]![0]).toMatchObject({
       sessionKey: "a".repeat(64),
       promptCacheKey: "b".repeat(64),

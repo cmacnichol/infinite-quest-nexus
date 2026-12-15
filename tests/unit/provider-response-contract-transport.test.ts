@@ -127,13 +127,34 @@ describe("prepared response-contract transport", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("pins verified v2 OpenRouter routes on the exact schema request", async () => {
+  function verifiedStoryContract(providerType: "openrouter" | "openai_compatible", streaming: boolean) {
     const schema = getProviderOutputSchemaV2("story");
-    const v2 = { version: 2 as const, mode: "json_schema" as const, admission: { mode: "json_schema" as const, basis: "model_verified" as const,
-      verification: { version: 2 as const, providerType: "openrouter" as const, endpointIdentity: "endpoint", model: profile.model, routeConfigHash: "a".repeat(64), adapterProtocol: "text-schema-adapter-v2" as const,
-        operation: "story" as const, schemaHash: schema.schemaHash, streaming: false, verifiedAt: "2026-09-18T00:00:00.000Z", expiresAt: "2026-10-18T00:00:00.000Z", providerRoutingSlugs: ["verified/route"], nativeOpenTrackerObjects: true } },
-      operation: "story" as const, streaming: false, forbidFormatFallback: true as const, schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
-      authority: { kind: "model_verified" as const, providerProfileId: "00000000-0000-4000-8000-000000000001", providerType: "openrouter" as const, endpointIdentity: "endpoint", model: profile.model, providerConfigurationHash: "b".repeat(64), routeConfigHash: "a".repeat(64), verificationRegistryHash: "c".repeat(64) } };
+    return { version: 2 as const, mode: "json_schema" as const, admission: { mode: "json_schema" as const, basis: "model_verified" as const,
+      verification: { version: 2 as const, providerType, endpointIdentity: "endpoint", model: profile.model, routeConfigHash: "a".repeat(64), adapterProtocol: "text-schema-adapter-v2" as const,
+        operation: "story" as const, schemaHash: schema.schemaHash, streaming, verifiedAt: "2026-09-18T00:00:00.000Z", expiresAt: "2026-10-18T00:00:00.000Z", providerRoutingSlugs: providerType === "openrouter" ? ["verified/route"] : [], nativeOpenTrackerObjects: true } },
+      operation: "story" as const, streaming, forbidFormatFallback: true as const, schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
+      authority: { kind: "model_verified" as const, providerProfileId: "00000000-0000-4000-8000-000000000001", providerType, endpointIdentity: "endpoint", model: profile.model, providerConfigurationHash: "b".repeat(64), routeConfigHash: "a".repeat(64), verificationRegistryHash: "c".repeat(64) } };
+  }
+
+  it("keeps a reasoning-only stream out of V2 content and failure evidence unless it answers the schema", async () => {
+    const onChunk = vi.fn();
+    const stream = sse([
+      'data: {"id":"stream-id","choices":[{"delta":{"reasoning_content":"PRIVATE"},"finish_reason":"stop"}]}\n\n',
+      "data: [DONE]\n\n"
+    ]);
+    const provider = transport(async () => new Response(stream, { headers: { "content-type": "text/event-stream" } }));
+    try {
+      const failure = await callTextProvider({ ...profile, providerType: "openai_compatible" }, {
+        systemPrompt: "system", input: "input", onChunk, responseContract: verifiedStoryContract("openai_compatible", true)
+      }, provider).catch((error: unknown) => error);
+      expect(failure).toMatchObject({ name: "PreparedResponseContractError", responseId: "stream-id", partialContent: "" });
+      expect(JSON.stringify(failure)).not.toContain("PRIVATE");
+      expect(onChunk).not.toHaveBeenCalled();
+    } finally { await provider.close(); }
+  });
+
+  it("pins verified v2 OpenRouter routes on the exact schema request", async () => {
+    const v2 = verifiedStoryContract("openrouter", false);
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ error: { code: "invalid_schema" } }), { status: 400 }));
     await expect(callTextProvider(profile, { systemPrompt: "system", input: "input", responseContract: v2 }, transport(fetcher as typeof fetch))).rejects.toThrow();
     const body = JSON.parse(String((fetcher.mock.calls[0]?.[1] as RequestInit).body));

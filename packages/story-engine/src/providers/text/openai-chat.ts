@@ -1,3 +1,5 @@
+import { Ajv } from "ajv";
+import { getProviderOutputSchemaV2 } from "../../../../contracts/src/provider-output-schema.js";
 import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
@@ -88,6 +90,21 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const readsReasoningField = Boolean(request.responseContract)
     && textProviderCapabilities(profile.providerType)?.responseContracts?.answerInReasoningField === true;
   const reasoningText = (value: unknown) => typeof value === "string" ? value : "";
+  // Only promote a complete V2 answer. Prose, unrelated JSON and invalid fields must never reach
+  // content, a streamed callback, or the partial response kept for recovery.
+  function reasoningAnswer(answer: string): string {
+    const contract = request.responseContract;
+    if (contract?.version !== 2) return answer;
+    let decoded: unknown;
+    try { decoded = JSON.parse(answer); } catch { decoded = null; }
+    const schema = getProviderOutputSchemaV2(contract.operation, contract.schemaVersion);
+    if (!reasoningValidator.validate(schema.schema, decoded)
+      || !validLmStudioOutputLimits(contract.operation, contract.schemaVersion, decoded)) {
+      throw new Error("The provider did not return a complete structured answer.");
+    }
+    // JSON.parse keeps the last value of a repeated key. Do not forward earlier, unchecked values.
+    return JSON.stringify(decoded);
+  }
   let response: Response | undefined;
   let evidence = responseContractEvidence();
   let emittedOutput = false;
@@ -170,15 +187,6 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const { finalData, allData } = streamed;
     let content = streamed.content;
     const refused = responseRefusal(finalData, allData);
-    if (readsReasoningField && !refused && !content.trim()) {
-      const answer = allData.map((item) => reasoningText(item.choices?.[0]?.delta?.reasoning_content)).join("");
-      if (answer.trim()) {
-        content = answer;
-        emittedOutput = true;
-        // The stream carried no content, so the answer reaches the caller in one piece.
-        await request.onChunk!(answer, answer);
-      }
-    }
     evidence = responseContractStreamEvidence(response, allData, finalData, content);
     if (profile.providerType === "openai_compatible") {
       evidence.returnedModel = observedOpenAiStreamModel(profile, allData.map(item => item.model));
@@ -206,6 +214,15 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
         : incompleteStreamError();
       Object.assign(error, { ...evidence, observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
       throw error;
+    }
+    if (readsReasoningField && !content.trim()) {
+      const answer = allData.map((item) => reasoningText(item.choices?.[0]?.delta?.reasoning_content)).join("");
+      if (answer.trim()) {
+        content = reasoningAnswer(answer);
+        emittedOutput = true;
+        // The stream carried no content, so the answer reaches the caller in one piece.
+        await request.onChunk!(content, content);
+      }
     }
     const usageObj = allData.findLast((item) => item.usage)?.usage || finalData.usage || {};
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
@@ -243,7 +260,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const messageContent = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
     ? contentValue.map((part: any) => part?.text || "").join("") : "";
   const content = readsReasoningField && !messageContent.trim() && reasoningText(choice.message?.reasoning_content).trim()
-    ? reasoningText(choice.message.reasoning_content) : messageContent;
+    ? reasoningAnswer(choice.message.reasoning_content) : messageContent;
   const finishReason = String(choice.finish_reason || "");
   return {
     content: completedContent(content, finishReason, data.usage).trim(),
@@ -283,3 +300,6 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     });
   }
 }
+
+// Only immutable catalog schemas are compiled and cached, never the provider's output or a supplied schema.
+const reasoningValidator = new Ajv({ strict: false, strictNumbers: true, ownProperties: true });

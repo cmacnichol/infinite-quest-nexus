@@ -1,8 +1,12 @@
+import { isDeepStrictEqual } from "node:util";
 import {
+  assertDirectResponseContractRouteBasisAuthority,
+  bindFrozenResponseContractInvocationV2,
+  deriveTextExecutionPlan,
   readTextExecutionRouteBasis,
   readTextExecutionPlan,
-  type ResponseContractOperationV2,
-  type ResponseInvocationKeyV2,
+  responseContractOperationV2Schema,
+  type PreparedResponseContractV2,
   type TextExecutionRouteBasis
 } from "@infinite-quest/contracts";
 import type { PhysicalAttemptRepository } from "../../../packages/story-engine/src/preset-route-execution.js";
@@ -10,14 +14,13 @@ import { executePresetRoutes, PreparedRouteTerminalError } from "../../../packag
 import {
   estimatedInputSafetyAllowanceTokens,
   effectiveRequestOutputTokens,
-  serializeCheckedBoundFrozenPresetProviderRequest,
+  prepareCheckedFrozenPresetCandidate,
   validateCompleteRejectedDraft,
   type BoundFrozenPresetProviderRequestBinding,
   type CanonicalProviderRequest
 } from "../../../packages/story-engine/src/provider-request.js";
 import { estimateStoryTokens } from "../../../packages/story-engine/src/token-estimate.js";
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../../packages/story-engine/src/providers.js";
-import type { FrozenResponseContractsV2 } from "../../../packages/contracts/src/generation-response-contract.js";
 import type { PreparedAuthoringTextExecutor } from "./authoring-text-execution-preparation.js";
 import type { RuntimeTextExecution } from "./provider-credential-transport-adapter.js";
 import type { TextProviderCapacity } from "./text-provider-capacity.js";
@@ -39,18 +42,23 @@ function canonicalRequest(request: ProviderRequest): CanonicalProviderRequest {
   };
 }
 
-function binding(input: Parameters<PreparedAuthoringTextExecutor["execute"]>[0], routeBasis: TextExecutionRouteBasis, candidateOrdinal: number): BoundFrozenPresetProviderRequestBinding {
-  if (!input.frozenResponseContracts || !input.invocationKey || !input.routeBasis || !input.trustedOperationPrompt) {
-    throw Object.assign(new Error("The prepared preset route is missing its frozen response-contract binding."), {
+function binding(input: Parameters<PreparedAuthoringTextExecutor["execute"]>[0], routeBasis: TextExecutionRouteBasis | null, candidateOrdinal: number): BoundFrozenPresetProviderRequestBinding {
+  if (!input.frozenResponseContracts || !input.invocationKey || !routeBasis || !input.trustedOperationPrompt) {
+    throw Object.assign(new Error("The prepared route is missing its frozen response-contract binding."), {
       code: "prepared_route_contract_unavailable"
     });
   }
+  if (routeBasis.credentialReference !== null && input.providerProfileId !== routeBasis.credentialReference) {
+    throw Object.assign(new Error("The provider profile does not match the frozen route credential."), {
+      code: "response_contract_identity_mismatch"
+    });
+  }
   return {
-    frozen: input.frozenResponseContracts as FrozenResponseContractsV2,
+    frozen: input.frozenResponseContracts,
     routeBasis,
     plan: input.plan,
-    invocationKey: input.invocationKey as ResponseInvocationKeyV2,
-    operation: input.operation as ResponseContractOperationV2,
+    invocationKey: input.invocationKey,
+    operation: responseContractOperationV2Schema.parse(input.operation),
     trustedOperationPrompt: input.trustedOperationPrompt,
     candidateOrdinal
   };
@@ -87,6 +95,17 @@ export function createPreparedTextExecutor(input: Readonly<{
       }
       const canonical = canonicalRequest(execution.request);
       const requestTimeoutMs = plan.requestTimeoutMs ?? 300_000;
+      // A physical attempt owns the binding used to read its answer. Never infer one from a body or response.
+      const contracts = new Map<number, PreparedResponseContractV2>();
+      function rememberContract(ordinal: number, contract: PreparedResponseContractV2) {
+        if (contract.streaming !== Boolean(execution.request.onChunk)
+          || (execution.request.responseContract && !isDeepStrictEqual(contract, execution.request.responseContract))) {
+          throw Object.assign(new Error("The request does not match its frozen response contract."), {
+            code: "response_contract_identity_mismatch"
+          });
+        }
+        contracts.set(ordinal, contract);
+      }
       const authorized = new Map<number, RuntimeTextExecution>();
       let result: Awaited<ReturnType<typeof executePresetRoutes<ProviderResult>>>;
       try {
@@ -106,12 +125,23 @@ export function createPreparedTextExecutor(input: Readonly<{
             if (candidateOrdinal !== 0 || !execution.preparedRequest) {
               throw Object.assign(new Error("The checked direct-model request is unavailable."), { code: "prepared_route_request_unavailable" });
             }
+            if (execution.frozenResponseContracts || execution.invocationKey) {
+              const invocation = binding(execution, routeBasis, candidateOrdinal);
+              const basis = assertDirectResponseContractRouteBasisAuthority(invocation.frozen.queuedPolicy, invocation.routeBasis);
+              if (deriveTextExecutionPlan(basis, invocation.trustedOperationPrompt).planHash !== plan.planHash
+                || execution.request.systemPrompt !== plan.prompt) {
+                throw Object.assign(new Error("The direct response-contract route or prompt changed."), {
+                  code: "response_contract_identity_mismatch"
+                });
+              }
+              rememberContract(candidateOrdinal, bindFrozenResponseContractInvocationV2(invocation));
+            }
             return execution.bypassResponseCache && execution.preparedRequest.responseCache
               ? Object.freeze({ ...execution.preparedRequest, responseCache: { ...execution.preparedRequest.responseCache, enabled: false } })
               : execution.preparedRequest;
           }
-          const prepared = serializeCheckedBoundFrozenPresetProviderRequest(
-            serializationProfile(candidate), canonical, binding(execution, routeBasis!, candidateOrdinal), {
+          const { preparedRequest: prepared, responseContract } = prepareCheckedFrozenPresetCandidate(
+            serializationProfile(candidate), canonical, binding(execution, routeBasis, candidateOrdinal), {
               inputLimit: candidate.contextWindowTokens - effectiveRequestOutputTokens(candidate.maxOutputTokens, canonical),
               count: estimateStoryTokens,
               countMode: "estimated",
@@ -126,6 +156,7 @@ export function createPreparedTextExecutor(input: Readonly<{
               code: "prepared_route_request_mismatch"
             });
           }
+          rememberContract(candidateOrdinal, responseContract);
           return execution.bypassResponseCache && prepared.responseCache
             ? Object.freeze({ ...prepared, responseCache: { ...prepared.responseCache, enabled: false } })
             : prepared;
@@ -140,7 +171,10 @@ export function createPreparedTextExecutor(input: Readonly<{
               code: "prepared_route_authority_revoked"
             });
           }
-          if (current.id !== execution.providerProfileId || current.providerRole !== "text"
+          const authority = contracts.get(candidateOrdinal)?.authority;
+          if ((authority?.kind === "model_verified" && (current.providerType !== authority.providerType || current.model !== authority.model))
+            || (authority?.kind === "preset_trusted" && current.providerType !== "openrouter")
+            || current.id !== execution.providerProfileId || current.providerRole !== "text"
             || current.authorityRevision !== plan.authorityRevision
             || (current.endpointIdentity ?? current.id) !== plan.endpointReference) {
             throw Object.assign(new Error("The provider endpoint or credential authority was revoked."), {
@@ -157,9 +191,11 @@ export function createPreparedTextExecutor(input: Readonly<{
           }
           const current = authorized.get(attempt.candidateOrdinal);
           if (!current) throw Object.assign(new Error("The prepared route lost its authority preflight."), { routeFailureReason: "authentication" });
+          const responseContract = contracts.get(attempt.candidateOrdinal);
           const onChunk = execution.request.onChunk;
           const value = await current.execute({
             ...execution.request,
+            ...(responseContract ? { responseContract } : {}),
             // Prepared bodies are frozen authority evidence. A provider must
             // reject the contract rather than retrying a downgraded body.
             responseFormatFallback: "forbid",
