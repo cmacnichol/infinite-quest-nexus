@@ -313,7 +313,21 @@ describe("generation response-contract production preflight collaborators", () =
     expect(readQueuedResponsePolicy(queued)?.policy).toBe("required");
   });
 
-  it.each(["lmstudio", "openai_compatible"] as const)("reports missing %s schema evidence separately from a profile edit", async (providerType) => {
+  it.each(["openai", "anthropic"] as const)("requires explicit Legacy JSON for %s without V2 admission", async (providerType) => {
+    const resolve = (policy?: string) => createQueuedResponsePolicyResolver({
+      loadQueuedTextProfile: async () => ({ ...profile, providerType, configuration: { textResponseFormatPolicy: policy } }),
+      responseFormatCapabilities: { registryDigest }
+    } as never)({} as never, {
+      ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
+      operationKind: "replace_latest", generationPolicy: { playMode: "legacy" }, storyMemoryPolicy: null
+    } as never);
+    for (const policy of ["required", "auto", undefined]) {
+      await expect(resolve(policy)).rejects.toMatchObject({ kind: "conflict", details: { reason: "response_schema_v2_required" } });
+    }
+    await expect(resolve("legacy")).resolves.toBeUndefined();
+  });
+
+  it.each(["lmstudio", "openai_compatible", "openai", "anthropic"] as const)("reports missing %s schema evidence separately from a profile edit", async (providerType) => {
     const localProfile = { ...profile, providerType, authorityRevision: "local-authority", configuration: { textResponseFormatPolicy: "required" } };
     const eligibilityV2 = vi.fn(() => ({ status: "unknown", reason: "missing_verification", verification: null }));
     const apiProviders = { loadQueuedTextProfile: vi.fn(async () => localProfile), responseFormatCapabilities: {
@@ -422,10 +436,10 @@ describe("generation response-contract production preflight collaborators", () =
     expect(listModels).not.toHaveBeenCalled();
   });
 
-  it("rejects an unsupported native adapter before inventory discovery", async () => {
+  it.each(["manifest", "openai", "anthropic"])("rejects a historical V1 job on %s before inventory discovery", async (providerType) => {
     const { result, listModels } = collaborators();
-    await expect(result.resolveResponseContracts!("owner", { ...profile, providerType: "manifest" } as never, queuedPolicy(), {
-      id: profile.id, providerType: "manifest", model: profile.model, endpointIdentity: profile.endpointIdentity,
+    await expect(result.resolveResponseContracts!("owner", { ...profile, providerType } as never, { ...queuedPolicy(), policy: "required" }, {
+      id: profile.id, providerType, model: profile.model, endpointIdentity: profile.endpointIdentity,
       configurationHash: queuedPolicy().providerConfigurationHash
     })).rejects.toMatchObject({ code: "response_contract_unsupported_adapter" });
     expect(listModels).not.toHaveBeenCalled();

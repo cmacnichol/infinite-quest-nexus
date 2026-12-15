@@ -94,6 +94,52 @@ async function openProviderAdvancedSettings(page: Page) {
   await expect(advanced).toHaveAttribute("open", "");
 }
 
+for (const nativeSupport of [false, true]) {
+  test(`OpenAI shows V2 admission ${nativeSupport ? "enabled" : "disabled"} and preserves the chosen policy`, async ({ page }) => {
+    const api = await installSettingsApi(page, { nativeSupport, initialProvider: {
+      ...providerFixture(), name: "OpenAI", providerType: "openai", baseUrl: "https://api.openai.com/v1",
+      defaultModel: "gpt-test", textSelection: { kind: "model", modelId: "gpt-test" },
+      configuration: { textResponseFormatPolicy: "required" }
+    } });
+    await page.goto(settingsUrl);
+    const edit = page.locator("#providerProfileList").getByRole("button", { name: "Edit" });
+    await edit.click();
+    const notice = page.locator("#providerTextSelectionSupport");
+    await expect(notice).toContainText(nativeSupport ? "V2 admission is enabled" : "V2 admission is disabled");
+    await expect(notice).toContainText(nativeSupport ? "verification records" : "NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true");
+    if (!nativeSupport) await expect(notice).toContainText("choose Legacy JSON");
+    await captureEvidence(page.locator("#providerDialog"), { path: `${screenshots}/openai-admission-${nativeSupport ? "enabled" : "disabled"}.png` });
+    await openProviderAdvancedSettings(page);
+    const policy = page.getByLabel("Structured output");
+    await expect(policy).toHaveValue("required");
+    if (!nativeSupport) {
+      await policy.selectOption("legacy");
+      await expect(notice).toContainText("Legacy JSON is selected");
+      await expect(notice).not.toContainText("blocked");
+    }
+    await page.locator("#saveProvider").click();
+    await expect(page.locator("#providerDialog")).toBeHidden();
+    expect(api.writes[0]).toMatchObject({ configuration: { textResponseFormatPolicy: nativeSupport ? "required" : "legacy" } });
+    await edit.click();
+    await openProviderAdvancedSettings(page);
+    await expect(policy).toHaveValue(nativeSupport ? "required" : "legacy");
+  });
+}
+
+test("Anthropic uses the same V2 guidance and OpenAI-compatible keeps its existing policy", async ({ page }) => {
+  await installSettingsApi(page, { nativeSupport: false });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(settingsUrl);
+  await page.getByRole("button", { name: "New provider profile" }).click();
+  await page.locator("#providerType").selectOption("anthropic");
+  const notice = page.locator("#providerTextSelectionSupport");
+  await expect(notice).toContainText("V2 admission is disabled");
+  expect(await notice.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await captureEvidence(notice, { path: `${screenshots}/anthropic-admission-mobile.png` });
+  await page.locator("#providerType").selectOption("openai_compatible");
+  await expect(page.locator("#providerTextSelectionSupport")).toBeHidden();
+});
+
 test("LM Studio exposes and persists its structured output policy", async ({ page }) => {
   const api = await installSettingsApi(page, { initialProvider: {
     ...providerFixture(), name: "Local LM Studio", providerType: "lmstudio",

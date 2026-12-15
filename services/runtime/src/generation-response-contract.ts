@@ -1,3 +1,4 @@
+import { acceptsResponseContractsV1 } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import {
   frozenResponseContractsSelectionHash,
   frozenResponseContractsV2SelectionHash,
@@ -184,7 +185,7 @@ export function assertQueuedResponseContractProfile(policy: QueuedResponsePolicy
 }
 
 export function assertResponseContractAdapter(profile: ResponseContractRuntimeProfile): void {
-  if (profile.providerType !== "openrouter" && profile.providerType !== "openai_compatible" && profile.providerType !== "lmstudio") {
+  if (!acceptsResponseContractsV1(profile.providerType)) {
     throw new ResponseContractPreflightError("response_contract_unsupported_adapter", "The selected provider adapter does not support response contracts.");
   }
 }

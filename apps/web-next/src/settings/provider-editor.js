@@ -426,12 +426,29 @@ export function mountProviderEditor(root, ports) {
     const candidate = elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
     elements.providerTextSelectionMode.classList.toggle("hidden", !eligible);
     elements.providerTextSelectionMode.hidden = !eligible;
-    elements.providerTextSelectionSupport.classList.toggle("hidden", !candidate || eligible);
-    elements.providerTextSelectionSupport.hidden = !candidate || eligible;
-    elements.providerTextSelectionSupport.textContent = nativeTextExecutionPlansSupportState === "loading"
-      ? "Checking whether this server supports native Model/Preset selection…"
-      : "This server does not advertise native text execution plans. The saved selection will be preserved when you save other settings.";
-    renderProviderSelectionEditor();
+    const needsV2 = elements.providerRole.value === "text" && ["openai", "anthropic"].includes(elements.providerType.value);
+    const showSupport = needsV2 || (candidate && !eligible);
+    const note = elements.providerTextSelectionSupport;
+    note.classList.toggle("hidden", !showSupport);
+    note.hidden = !showSupport;
+    if (!showSupport) return;
+    if (needsV2) {
+      note.textContent = nativeAdmissionNote(providerSelectionEditor.modelDraft.responseFormatPolicy);
+    } else {
+      note.textContent = nativeTextExecutionPlansSupportState === "loading"
+        ? "Checking whether this server supports native Model/Preset selection…"
+        : "This server does not advertise native text execution plans. The saved selection will be preserved when you save other settings.";
+    }
+  }
+
+  function nativeAdmissionNote(policy) {
+    if (nativeTextExecutionPlansSupportState === "loading") return "Checking native V2 admission…";
+    if (nativeTextExecutionPlansSupportState === "unknown") return "Could not check native V2 admission. Reload Settings to check before starting a turn.";
+    const enabled = nativeTextExecutionPlansSupportState === "supported";
+    const status = enabled ? "Native V2 admission is enabled." : "Native V2 admission is disabled.";
+    if (policy === "legacy") return status + " Legacy JSON is selected. New turns will run without a verified schema.";
+    if (enabled) return status + " Each operation and delivery mode needs current verification records for this model.";
+    return status + " New turns with Require verified schema are blocked. Set NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true and verify the model, or choose Legacy JSON under Advanced model and provider settings → Structured output.";
   }
 
   function setProviderSelectionState(event) {
@@ -500,6 +517,7 @@ export function mountProviderEditor(root, ports) {
 
   function renderProviderSelectionEditor() {
     if (!providerSelectionEditor || !elements.providerSelectionModel) return;
+    syncProviderSelectionSupport();
     const eligible = nativeTextExecutionPlansSupportState === "supported" && elements.providerRole.value === "text" && elements.providerType.value === "openrouter";
     const illustration = elements.providerRole.value === "image";
     const presetMode = providerSelectionEditor.mode === "preset";
@@ -821,7 +839,7 @@ export function mountProviderEditor(root, ports) {
     elements.providerSogniWebpFormat.hidden = !sogniSdk;
     elements.providerSogniWebpFormat.disabled = !sogniSdk;
     if (sogniRest && elements.providerSogniOutputFormat.value === "webp") elements.providerSogniOutputFormat.value = "png";
-    syncProviderSelectionSupport();
+    renderProviderSelectionEditor();
   }
 
   function isIllustrationProviderForm() {
@@ -1529,8 +1547,8 @@ export function mountProviderEditor(root, ports) {
   void ports.metadata(signal).then(metadata => {
     if (signal.aborted) return;
     nativeTextExecutionPlansSupportState = nativePresetSupport(metadata).state;
-    syncProviderSelectionSupport();
-  }).catch(() => { if (!signal.aborted) { nativeTextExecutionPlansSupportState = "unsupported"; syncProviderSelectionSupport(); } });
+    renderProviderSelectionEditor();
+  }).catch(() => { if (!signal.aborted) { nativeTextExecutionPlansSupportState = "unknown"; renderProviderSelectionEditor(); } });
   void loadProviders().catch(() => reportProviderListReadFailure("Provider profiles could not be loaded."));
   return {dispose() {
     controller.abort();

@@ -3,6 +3,7 @@ import { providerTypeSchema } from "../../packages/contracts/src/generation.js";
 import {
   TEXT_PROVIDER_TYPES,
   acceptsResponseContracts,
+  acceptsResponseContractsV1,
   modelAcceptsSampling,
   textProviderCapabilities,
   type ResponseContractProviderType
@@ -41,6 +42,7 @@ describe("text provider capability declarations", () => {
 
   it("accepts response contracts where the serializer did, and on Anthropic and OpenAI", () => {
     for (const providerType of providerTypeSchema.options) {
+      expect(acceptsResponseContractsV1(providerType)).toBe((CONTRACT_TYPES as readonly string[]).includes(providerType));
       expect(acceptsResponseContracts(providerType)).toBe((CONTRACT_TYPES as readonly string[]).includes(providerType)
         || providerType === "anthropic" || providerType === "openai");
     }
