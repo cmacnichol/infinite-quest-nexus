@@ -1,8 +1,7 @@
-import { decodeOpenAiWireOutput, validOpenAiOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
 import { ProviderHttpError, checkedJson, providerHttpError, responseIdleLimit } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
-import { PreparedResponseContractError } from "../../provider-response-format.js";
+import { PreparedResponseContractError, openAiContractContent } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import { cacheTokenCounts, reportedTokenCount, totalInputTokens } from "../../provider-usage.js";
@@ -140,23 +139,6 @@ function outputParts(output: unknown): { text: string; refusal: string | null } 
   return { text, refusal };
 }
 
-/**
- * The content of a schema-bound response in the shape of the original schema: the key and value pairs of an OpenAI
- * wire version become objects again. Content that is not JSON is returned as it is, for the contract check to reject.
- */
-function contractContent(request: ProviderRequest, content: string): string {
-  const contract = request.responseContract;
-  if (contract?.version !== 2) return content;
-  let value: unknown;
-  try { value = JSON.parse(content); } catch { return content; }
-  const decoded = decodeOpenAiWireOutput(contract.operation, contract.schemaVersion, value);
-  // The schema OpenAI enforced leaves out limits it does not accept, so they are checked here.
-  if (!validOpenAiOutputLimits(contract.operation, contract.schemaVersion, decoded)) {
-    throw new Error("A completed OpenAI response breaks a limit of the original schema.");
-  }
-  return decoded === value ? content : JSON.stringify(decoded);
-}
-
 export async function callOpenAiResponses(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
   const prepared = suppliedPreparedRequest(request) ?? (request.responseContract || request.canonicalBudgeting
     ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
@@ -216,7 +198,7 @@ async function sendOpenAiResponses(
   let content = text.trim();
   // A response cut at the output limit is not complete JSON, so it is not decoded.
   if (!outputLimited) {
-    try { content = contractContent(request, content); } catch (error) { throw Object.assign(error as Error, evidence); }
+    try { content = openAiContractContent(request.responseContract, content); } catch (error) { throw Object.assign(error as Error, evidence); }
   }
   return {
     content,

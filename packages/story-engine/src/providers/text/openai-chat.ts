@@ -1,10 +1,12 @@
 import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
-import { isLmStudioSchemaFormVersion, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
+import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
+import { preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
+import { isLmStudioSchemaFormVersion, isOpenAiWireSchemaVersion, stableJsonHash, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { captureOpenRouterErrorType, captureProviderFailure } from "../../provider-failure-diagnostics.js";
 import { checkedJson, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
-import { PreparedResponseContractError, classifyResponseFormatFailure } from "../../provider-response-format.js";
+import { PreparedResponseContractError, classifyResponseFormatFailure, openAiContractContent } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, ProviderResponseTooLargeError, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import { limitReason, observedProviderUsage, reportedCacheTokens, reportedProviderCost } from "../../provider-usage.js";
@@ -23,26 +25,59 @@ import {
   safeResponseIdentity
 } from "./stream.js";
 
+/** A body checksum alone cannot bind a supplied Chat request to the schema its decoder expects. */
+function assertStrictChatBinding(profile: TextProviderProfile, request: ProviderRequest): void {
+  const contract = request.responseContract;
+  if (contract?.version !== 2 || !isOpenAiWireSchemaVersion(contract.schemaVersion)) return;
+  if (profile.providerType !== "openai_compatible" || contract.authority.kind !== "model_verified"
+    || contract.authority.providerType !== profile.providerType || contract.authority.model !== profile.model
+    || contract.authority.endpointIdentity !== providerEndpointIdentity(profile.baseUrl)) {
+    throw new Error("The strict Chat request does not match the verified endpoint and model.");
+  }
+  // Direct calls already checked the contract during serialization. For a
+  // frozen call, check the supplied bytes without rebuilding the request.
+  if (!request.preparedRequest) return;
+  preparedResponseContractV2Schema.parse(contract);
+  const payload = JSON.parse(request.preparedRequest.body);
+  const format = payload.response_format;
+  const schema = format?.json_schema;
+  if (payload.model !== profile.model || (payload.stream ?? false) !== contract.streaming
+    || Boolean(request.onChunk) !== contract.streaming || format?.type !== "json_schema"
+    || schema?.strict !== true || schema.name !== contract.schemaName || !schema.schema
+    || stableJsonHash(schema.schema) !== contract.schemaHash) {
+    throw new Error("The prepared Chat request does not match the verified schema or delivery mode.");
+  }
+}
+
 /** OpenAI Chat Completions (`/v1/chat/completions`), as spoken by OpenRouter, Manifest and compatible servers. */
 
 export async function callOpenAiCompatible(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
   let prepared = suppliedPreparedRequest(request) ?? (request.responseContract
     ? checkedStoryRequest(profile, request)
     : request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
+  assertStrictChatBinding(profile, request);
   if (profile.providerType === "lmstudio" && !prepared.lmStudioChatCompletions) {
     throw new Error("The prepared request does not select LM Studio Chat Completions.");
   }
   const url = openAiChatWire.endpoint(profile);
   // The LM Studio form of a schema leaves limits out. Any profile can be sent that form: an OpenAI-compatible
   // profile falls back to it for a server that runs the same engine.
-  const validateStrings = (content: string) => {
+  const completedContent = (content: string, finishReason: string, usage: unknown) => {
+    if (limitReason([finishReason])) return content;
     const contract = request.responseContract;
-    if (contract?.version !== 2 || !isLmStudioSchemaFormVersion(contract.schemaVersion)) return;
+    if (profile.providerType === "openai_compatible") {
+      try { content = openAiContractContent(contract, content); }
+      catch (error) {
+        throw Object.assign(error as Error, { observedUsage: observedProviderUsage(usage), observedReportedCost: reportedProviderCost(usage) });
+      }
+    }
+    if (contract?.version !== 2 || !isLmStudioSchemaFormVersion(contract.schemaVersion)) return content;
     let value: unknown;
-    try { value = JSON.parse(content); } catch { return; }
+    try { value = JSON.parse(content); } catch { return content; }
     if (!validLmStudioOutputLimits(contract.operation, contract.schemaVersion, value)) {
       throw new Error("A completed LM Studio response breaks a limit that its schema form leaves out.");
     }
+    return content;
   };
   /**
    * A server may put the whole answer to a schema-bound request in the reasoning field and leave the content empty
@@ -170,7 +205,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     }
     const usageObj = allData.findLast((item) => item.usage)?.usage || finalData.usage || {};
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
-    if (!limitReason([finishReason])) validateStrings(content);
+    content = completedContent(content, finishReason, usageObj);
     const responseId = String(allData.map((item) => item.id).find(Boolean) || finalData.id || "");
     const modelInstanceId = String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
     return {
@@ -204,9 +239,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const content = readsReasoningField && !messageContent.trim() && reasoningText(choice.message?.reasoning_content).trim()
     ? reasoningText(choice.message.reasoning_content) : messageContent;
   const finishReason = String(choice.finish_reason || "");
-  if (!limitReason([finishReason])) validateStrings(content);
   return {
-    content: content.trim(),
+    content: completedContent(content, finishReason, data.usage).trim(),
     responseId: String(data.id || ""),
     finishReason,
     outputLimited: limitReason([finishReason]),

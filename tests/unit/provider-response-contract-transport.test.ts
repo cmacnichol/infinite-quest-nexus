@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import {
   callTextProvider,
   createProviderTransport,
@@ -7,7 +9,9 @@ import {
   type TextProviderProfile
 } from "../../packages/story-engine/src/providers.js";
 import { getProviderOutputSchema } from "../../packages/story-engine/src/provider-output-schema.js";
-import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
+import { serializeProviderRequest } from "../../packages/story-engine/src/provider-request.js";
+import { makeStructuredOutputStory } from "../fixtures/generation-validation/structured-output-cases.js";
+import { getProviderOutputSchemaV2, openAiOutputSchemaVersions, type ProviderOutputSchemaOperationV2 } from "../../packages/contracts/src/provider-output-schema.js";
 
 const profile: TextProviderProfile = {
   providerType: "openrouter", baseUrl: "https://openrouter.example/api/v1", model: "requested/model",
@@ -415,16 +419,17 @@ describe("Anthropic response contracts", () => {
 
 describe("OpenAI response contracts", () => {
   const openAi: TextProviderProfile = { ...profile, providerType: "openai", baseUrl: "https://api.openai.com/v1", model: "gpt-test-model", apiKey: "test-key" };
-  function schemaContract(operation: "story" | "choices", version: string, streaming = false): any {
+  function schemaContract(operation: ProviderOutputSchemaOperationV2, version: string, streaming = false, providerType = "openai"): any {
     const schema = getProviderOutputSchemaV2(operation, version);
+    const endpointIdentity = providerEndpointIdentity(providerType === "openai" ? openAi.baseUrl : compatible.baseUrl);
     return {
       version: 2, mode: "json_schema", operation, streaming, forbidFormatFallback: true,
       schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
       admission: { mode: "json_schema", basis: "model_verified", verification: {
-        version: 2, providerType: "openai", endpointIdentity: "endpoint", model: openAi.model, routeConfigHash: "a".repeat(64),
+        version: 2, providerType, endpointIdentity, model: openAi.model, routeConfigHash: "a".repeat(64),
         adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming,
         verifiedAt: "2026-12-01T00:00:00.000Z", expiresAt: "2026-12-20T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true } },
-      authority: { kind: "model_verified", providerProfileId: "00000000-0000-4000-8000-000000000001", providerType: "openai", endpointIdentity: "endpoint",
+      authority: { kind: "model_verified", providerProfileId: "00000000-0000-4000-8000-000000000001", providerType, endpointIdentity,
         model: openAi.model, providerConfigurationHash: "b".repeat(64), routeConfigHash: "a".repeat(64), verificationRegistryHash: "c".repeat(64) }
     };
   }
@@ -453,11 +458,105 @@ describe("OpenAI response contracts", () => {
 
   it("sends the OpenAI wire version of a schema with an open object and returns output in the original shape", async () => {
     const contract = schemaContract("story", "story-native-v3-openai-wire");
-    const wireOutput = { narration_paragraphs: ["The door opens."], tracker_updates: [[{ key: "name", value: "Gold" }, { key: "value", value: "12" }]] };
+    const { narration, ...fields } = makeStructuredOutputStory();
+    const wireOutput = { ...fields, narration_paragraphs: [narration], tracker_updates: [[{ key: "name", value: "Gold" }, { key: "value", value: "12" }]] };
     const fetcher = answering(response([text(JSON.stringify(wireOutput))]));
     const result = await callTextProvider(openAi, { systemPrompt: "system", input: "input", responseContract: contract }, transport(fetcher as typeof fetch));
     expect(sent(fetcher).text.format).toMatchObject({ type: "json_schema", name: "infinite_quest_story_paragraphs_v3_openai", strict: true });
-    expect(JSON.parse(result.content)).toEqual({ narration_paragraphs: ["The door opens."], tracker_updates: [{ name: "Gold", value: "12" }] });
+    expect(JSON.parse(result.content)).toEqual({ ...fields, narration_paragraphs: [narration], tracker_updates: [{ name: "Gold", value: "12" }] });
+  });
+
+  const compatible = { ...openAi, providerType: "openai_compatible" as const, baseUrl: "https://chat.example/v1" };
+  const strictContract = (operation: ProviderOutputSchemaOperationV2, streaming = false) =>
+    schemaContract(operation, openAiOutputSchemaVersions(operation)[0]!.version, streaming, compatible.providerType);
+
+  it.each([true, false])("rejects a strict Chat contract from a different endpoint before dispatch (prepared %s)", async prepared => {
+    const request = { systemPrompt: "system", input: "input", responseContract: strictContract("story") };
+    const fetcher = answering({});
+    const foreign = { ...compatible, baseUrl: "https://other.example/v1" };
+    await expect(callTextProvider(foreign, { ...request, ...(prepared ? { preparedRequest: serializeProviderRequest(compatible, request) } : {}) },
+      transport(fetcher))).rejects.toThrow(/verified endpoint/);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("rejects a checksummed Chat body for a different schema or delivery mode before dispatch", async () => {
+    const request = { systemPrompt: "system", input: "input", responseContract: strictContract("story") };
+    const fetcher = answering({});
+    for (const other of [
+      { ...request, responseContract: strictContract("event_trigger_before") },
+      { ...request, responseContract: strictContract("story", true), onChunk: vi.fn() }
+    ]) {
+      const preparedRequest = serializeProviderRequest(compatible, other);
+      await expect(callTextProvider(compatible, { ...request, preparedRequest }, transport(fetcher))).rejects.toThrow(/verified schema/);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("checks the strict Chat schema hash even when the supplied body names the verified version", async () => {
+    const request = { systemPrompt: "system", input: "input", responseContract: strictContract("story") };
+    const prepared = serializeProviderRequest(compatible, request);
+    const payload = JSON.parse(prepared.body);
+    payload.response_format.json_schema.schema.properties.tracker_updates.maxItems = 1;
+    const body = JSON.stringify(payload);
+    const preparedRequest = { ...prepared, body, payloadHash: createHash("sha256").update(body).digest("hex") };
+    const fetcher = answering({});
+    await expect(callTextProvider(compatible, { ...request, preparedRequest }, transport(fetcher))).rejects.toThrow(/verified schema/);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([openAi, compatible])("rejects repeated nested tracker keys on direct and prepared $providerType calls", async target => {
+    const { narration, ...fields } = makeStructuredOutputStory();
+    const value = { pairs: [{ key: "a", value: true }, { key: "a", value: false }] };
+    const content = JSON.stringify({ ...fields, narration_paragraphs: [narration], tracker_updates: [[{ key: "value", value }]] });
+    const request = { systemPrompt: "system", input: "input",
+      responseContract: schemaContract("story", openAiOutputSchemaVersions("story")[0]!.version, false, target.providerType) };
+    for (const prepared of [false, true]) {
+      const fetcher = answering(target === openAi ? response([text(content)]) : { choices: [{ message: { content }, finish_reason: "stop" }] });
+      await expect(callTextProvider(target, { ...request, ...(prepared ? { preparedRequest: serializeProviderRequest(target, request) } : {}) },
+        transport(fetcher))).rejects.toMatchObject({ name: "PreparedResponseContractError", cause: { message: expect.stringContaining("Repeated") } });
+      expect(fetcher).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each([true, false])("decodes typed tracker values on prepared strict Chat requests (streamed %s), including whole repair", async streaming => {
+    const responseContract = strictContract("story", streaming);
+    const { narration, ...fields } = makeStructuredOutputStory();
+    const wire = { ...fields, narration_paragraphs: [narration], tracker_updates: [[{ key: "value",
+      value: { pairs: [{ key: "history", value: [null, true, 2, { pairs: [] }] }] } }]] };
+    const content = JSON.stringify(wire);
+    const request = { systemPrompt: "system", input: "input", responseContract, ...(streaming ? { onChunk: vi.fn() }
+      : { recoveryInput: "Repair the draft.", completeRejectedDraft: { content: '{"choices":[]}', complete: true as const } }) };
+    const preparedRequest = serializeProviderRequest(compatible, request);
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.body).toBe(preparedRequest.body);
+      const body = JSON.parse(String(init?.body));
+      expect(body.response_format.json_schema).toEqual({ name: responseContract.schemaName, schema: responseContract.schema, strict: true });
+      if (!streaming) {
+        expect(body.messages.slice(-2)).toEqual([{ role: "assistant", content: '{"choices":[]}' }, { role: "user", content: "Repair the draft." }]);
+        return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+      }
+      return new Response(sse([content.slice(0, -10), content.slice(-10)].map((part, index) =>
+        `data: ${JSON.stringify({ choices: [{ delta: { content: part }, finish_reason: index ? "stop" : null }] })}\n\n`).concat("data: [DONE]\n\n")),
+      { headers: { "content-type": "text/event-stream" } });
+    });
+    const result = await callTextProvider(compatible, { ...request, preparedRequest }, transport(fetcher));
+    expect(JSON.parse(result.content)).toEqual({ ...wire, tracker_updates: [{ value: { history: [null, true, 2, {}] } }] });
+  });
+
+  it.each([
+    ["event_trigger_after", { activated_trigger_ids: [], reasons: [{ key: "t", value: 1 }] }],
+    ["event_trigger_before", { activated_trigger_ids: [], reasons: [{ key: "t", value: "A" }, { key: "t", value: "B" }] }],
+    ["story", { tracker_updates: [] }],
+    ["continuity_review", { version: "story-continuity-review-v1", verdict: "uncertain", findings: [{ kind: "omission",
+      category: "thread_loss", severity: "warning", expectedEvidenceIds: ["a".repeat(64), "a".repeat(64)], outputPath: "/narration", explanation: "Missing." }] }]
+  ] as const)("rejects invalid strict %s responses without retry, direct and prepared", async (operation, value) => {
+    const request = { systemPrompt: "system", input: "input", responseContract: strictContract(operation) };
+    for (const prepared of [false, true]) {
+      const fetcher = answering({ choices: [{ message: { content: JSON.stringify(value) }, finish_reason: "stop" }] });
+      await expect(callTextProvider(compatible, { ...request, ...(prepared ? { preparedRequest: serializeProviderRequest(compatible, request) } : {}) },
+        transport(fetcher))).rejects.toMatchObject({ name: "PreparedResponseContractError" });
+      expect(fetcher).toHaveBeenCalledOnce();
+    }
   });
 
   it("recovers from a rejected response with the rejected draft and a user message after it", async () => {

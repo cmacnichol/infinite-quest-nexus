@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { originalProviderSchemaVersion } from "./provider-output-schema.js";
+import { isOpenAiTrackerSchemaVersion, originalProviderSchemaVersion } from "./provider-output-schema.js";
 
 /** Frozen pre-Story-Memory identity retained for captured jobs and overrides. */
 export const LEGACY_STORY_PROMPT_PROTOCOL_VERSION = "story-v13-current-state-corrections";
@@ -25,9 +25,15 @@ export const STORY_OUTPUT_ENCODING_CONTRACT_V3 = [
   "When supplied narration must be preserved, return its paragraphs as separate items in the same order, with the same words."
 ].join("\n");
 
-/** Returns the v3 encoding contract only when the job's frozen story schema is story-native-v3; otherwise "" so v2 prompts stay byte-identical. */
+export function usesStoryParagraphs(storySchemaVersion: string | null | undefined): boolean {
+  return Boolean(storySchemaVersion && originalProviderSchemaVersion(storySchemaVersion) === STORY_PARAGRAPH_WIRE_SCHEMA_VERSION);
+}
+
+/** Only the new recursive wire version overrides earlier tracker examples. */
 export function storyOutputEncodingContract(storySchemaVersion: string | null | undefined): string {
-  return storySchemaVersion && originalProviderSchemaVersion(storySchemaVersion) === STORY_PARAGRAPH_WIRE_SCHEMA_VERSION ? STORY_OUTPUT_ENCODING_CONTRACT_V3 : "";
+  const paragraphs = usesStoryParagraphs(storySchemaVersion) ? STORY_OUTPUT_ENCODING_CONTRACT_V3 : "";
+  if (!storySchemaVersion || !isOpenAiTrackerSchemaVersion(storySchemaVersion)) return paragraphs;
+  return [paragraphs, "Tracker encoding (openai-wire-v2) takes precedence over earlier tracker_updates examples. For each permitted update, write an array of key and value pairs with unique keys. Preserve scalar types and arrays. Wrap each nested object in a pairs field containing its key and value pairs. Keep tracker_updates empty when no updates are allowed or needed."].filter(Boolean).join("\n");
 }
 
 /** Appends the encoding contract last, after every other composed instruction; a no-op when contract is "". */
