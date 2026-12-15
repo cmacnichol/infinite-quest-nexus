@@ -27,7 +27,7 @@ import { disabledContinuityReviewExecution, resolveContinuityReviewExecution } f
 import { resolveGenerationResponseContractsV2 } from "./generation-response-contract.js";
 import { queuedResponsePolicyV2Schema } from "../../../packages/contracts/src/generation-response-contract.js";
 import { continuityReviewExecutionPolicySchema } from "../../../packages/contracts/src/continuity-review-execution.js";
-import { textProviderCapabilities, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
+import { acceptsResponseContracts, acceptsResponseContractsV1, textProviderCapabilities, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 /** Whether only a verification record can show that a model of this provider type accepts a schema. */
 function verifiedByProbe(providerType: string): boolean {
@@ -180,6 +180,11 @@ export function createQueuedResponsePolicyResolver(
       };
     }
     if (policy === "legacy") return undefined;
+    // Only V1 contracts can be queued here. Native OpenAI and Anthropic require
+    // an explicitly selected Legacy policy or the verified V2 path above.
+    if (acceptsResponseContracts(profile.providerType) && !acceptsResponseContractsV1(profile.providerType)) {
+      throw new GenerationApplicationError("conflict", { reason: "response_schema_v2_required" });
+    }
     const effectiveContextWindowTokens = resolveEffectiveContextWindowTokens(profile.contextWindowTokens, scope.modelContextWindowTokens);
     const configurationHash = effectiveProviderConfigurationFingerprint({
       providerId: profile.id, providerType: profile.providerType, endpointIdentity: profile.endpointIdentity ?? "",

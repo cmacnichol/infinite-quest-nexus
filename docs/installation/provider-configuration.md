@@ -189,9 +189,18 @@ A story request to an Anthropic profile marks the end of the world's rules and c
 
 Some models on OpenRouter, such as Claude, cache a prompt only when the request marks it. Nexus reads the model listing when a turn is queued: a model whose listing has a cache-write price gets a marker at the end of the world's rules and canon, with the upstream's default lifetime. A model that caches automatically gets no marker, and neither does a preset. If the listing cannot be read, the turn is sent without a marker. Usage records the tokens read from and written to the cache.
 
+### Choosing structured output for OpenAI and Anthropic
+
+Open **Settings → Provider Profiles** and edit the story text profile. **Model Configuration** shows whether native V2 admission is enabled on the running server. New profiles default to **Require verified schema**. Saving a profile preserves that choice even when admission is disabled, the default for Compose.
+
+- To keep **Require verified schema**, set `NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true` and mount the reviewed records as `TEXT_SCHEMA_VERIFICATION_FILE` using the Compose override above with your registry filename. Recreate the app container. The records must cover the provider, endpoint, model, streaming setting and every required operation and delivery mode. The sections below describe how to generate them.
+- To run without verified schemas, open **Advanced model and provider settings → Structured output**, select **Legacy JSON** and save the profile.
+
+If admission is disabled or verification is missing, Nexus rejects a new turn that requires a schema before it queues a job. It never switches to Legacy JSON automatically. Jobs already queued keep their original policy. These instructions apply to the native **OpenAI** and **Anthropic** provider types. **OpenAI-compatible** also supports version 1 contracts.
+
 ### Verified structured output for Anthropic
 
-Use a text profile of type **Anthropic** and select a concrete model. **Require verified schema** needs native text execution admission (`NATIVE_TEXT_EXECUTION_PLAN_ADMISSION`) and a verification record for each operation and delivery mode. Without admission, an Anthropic profile uses **Legacy JSON**.
+Use a text profile of type **Anthropic** and select a concrete model. Follow the [structured output setup](#choosing-structured-output-for-openai-and-anthropic) above.
 
 Anthropic's schema output rejects a request whose schema has a string length limit, a pattern, a number range, an array size limit other than a minimum of 0 or 1, `oneOf`, or an object whose keys are not listed. Nexus therefore registers an Anthropic wire version of each schema, named with the suffix `-anthropic-wire`:
 
@@ -213,7 +222,7 @@ Nexus checks a schema before it sends the request. A schema that is not an Anthr
 
 ### Verified structured output for OpenAI
 
-Use a text profile of type **OpenAI** and select a concrete model. **Require verified schema** needs native text execution admission (`NATIVE_TEXT_EXECUTION_PLAN_ADMISSION`) and a verification record for each operation and delivery mode. Without admission, an OpenAI profile uses **Legacy JSON**. Nexus sends the schema in the request's `text.format` field with `strict: true`.
+Use a text profile of type **OpenAI** and select a concrete model. Follow the [structured output setup](#choosing-structured-output-for-openai-and-anthropic) above. Nexus sends the schema in the request's `text.format` field with `strict: true`.
 
 OpenAI's strict structured output keeps string lengths and patterns, number ranges and array sizes, but requires every object to list its keys and close them, and does not list `oneOf` or `uniqueItems` among the keywords it supports. Most schemas meet these rules and are sent as they are. Only the schemas for story turns, continuity review and the two event trigger checks do not, so Nexus registers an OpenAI wire version of those, named with the suffix `-openai-wire`:
 

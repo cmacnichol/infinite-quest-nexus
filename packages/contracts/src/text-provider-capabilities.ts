@@ -184,6 +184,11 @@ export function acceptsResponseContracts(providerType: string): providerType is 
   return textProviderCapabilities(providerType)?.responseContracts != null;
 }
 
+/** The original adapters also accept version 1 response contracts. */
+export function acceptsResponseContractsV1(providerType: string): providerType is ResponseContractV1ProviderType {
+  return providerType === "openrouter" || providerType === "openai_compatible" || providerType === "lmstudio";
+}
+
 /**
  * A dialect revision names the exact bytes the wire dialects write. A validated draft is bound to the hash of the
  * request that produced it, so a change to those bytes is a new revision, and a job keeps the revision it was

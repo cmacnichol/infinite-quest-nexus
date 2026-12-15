@@ -81,7 +81,7 @@
             <label><input id="providerSelectionModel" type="radio" name="providerSelectionMode" value="model" checked> Model</label>
             <label><input id="providerSelectionPreset" type="radio" name="providerSelectionMode" value="preset"> Preset</label>
           </fieldset>
-          <p id="providerTextSelectionSupport" class="text-model-setting provider-selection-support field-note hidden" aria-live="polite">This server does not advertise native text execution plans. Model/Preset selection is unavailable until the server is upgraded.</p>
+          <p id="providerTextSelectionSupport" class="text-model-setting provider-selection-support fieldset-note field-note hidden" aria-live="polite">This server does not advertise native text execution plans. Model/Preset selection is unavailable until the server is upgraded.</p>
           <label id="providerModelSelectionField" class="model-discovery-field" title="The model Nexus uses when a campaign does not request a model override.">
             <span class="field-label-row"><span>Default model</span><button id="refreshProviderModels" class="mini-icon-button" type="button" aria-label="Refresh models from endpoint" title="Refresh active and inactive models from this endpoint">↻</button></span>
             <input id="providerDefaultModel" readonly role="button" aria-haspopup="dialog" aria-controls="providerModelDialog" placeholder="Click to choose a model">

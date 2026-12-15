@@ -25,7 +25,7 @@ import type { ResponseFormatEligibilityV2Input } from "../../../packages/applica
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../../packages/contracts/src/provider-capability-identity.js";
 import type { ModelParameterAdvertisement, ResponseSchemaOperation } from "../../../packages/contracts/src/text-response-format.js";
 import { projectSafePresetDetail, projectSafePresetPage } from "../../../packages/contracts/src/provider-presets.js";
-import { textProviderCapabilities, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
+import { acceptsResponseContractsV1, textProviderCapabilities, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 type ApiRuntimeProviderAdapter = Readonly<{
   execution: Readonly<{
@@ -72,7 +72,7 @@ type ProviderApiComposition = Readonly<{
 
 function responseFormatCapability(profile: ProviderProfileView, model: string, advertisement: ModelParameterAdvertisement | null | undefined, capabilities: ProviderApiComposition["responseFormatCapabilities"]) {
   if (profile.providerRole !== "text" || !capabilities) return undefined;
-  const supportedProvider = profile.providerType === "openrouter" || profile.providerType === "openai_compatible" || profile.providerType === "lmstudio";
+  const supportedProvider = acceptsResponseContractsV1(profile.providerType);
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
   // A provider type whose declaration takes a probe as evidence (LM Studio, OpenAI-compatible, Anthropic and OpenAI) is
   // verified against the version 2 schemas, which the smoke and probe scripts record. Anthropic and OpenAI have no

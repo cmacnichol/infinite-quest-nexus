@@ -313,7 +313,21 @@ describe("generation response-contract production preflight collaborators", () =
     expect(readQueuedResponsePolicy(queued)?.policy).toBe("required");
   });
 
-  it.each(["lmstudio", "openai_compatible"] as const)("reports missing %s schema evidence separately from a profile edit", async (providerType) => {
+  it.each(["openai", "anthropic"] as const)("requires explicit Legacy JSON for %s without V2 admission", async (providerType) => {
+    const resolve = (policy?: string) => createQueuedResponsePolicyResolver({
+      loadQueuedTextProfile: async () => ({ ...profile, providerType, configuration: { textResponseFormatPolicy: policy } }),
+      responseFormatCapabilities: { registryDigest }
+    } as never)({} as never, {
+      ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
+      operationKind: "replace_latest", generationPolicy: { playMode: "legacy" }, storyMemoryPolicy: null
+    } as never);
+    for (const policy of ["required", "auto", undefined]) {
+      await expect(resolve(policy)).rejects.toMatchObject({ kind: "conflict", details: { reason: "response_schema_v2_required" } });
+    }
+    await expect(resolve("legacy")).resolves.toBeUndefined();
+  });
+
+  it.each(["lmstudio", "openai_compatible", "openai", "anthropic"] as const)("reports missing %s schema evidence separately from a profile edit", async (providerType) => {
     const localProfile = { ...profile, providerType, authorityRevision: "local-authority", configuration: { textResponseFormatPolicy: "required" } };
     const eligibilityV2 = vi.fn(() => ({ status: "unknown", reason: "missing_verification", verification: null }));
     const apiProviders = { loadQueuedTextProfile: vi.fn(async () => localProfile), responseFormatCapabilities: {
