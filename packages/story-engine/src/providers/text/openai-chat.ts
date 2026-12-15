@@ -1,6 +1,8 @@
 import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
 import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
-import { isLmStudioSchemaFormVersion, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
+import { providerEndpointIdentity } from "../../../../contracts/src/provider-capability-identity.js";
+import { preparedResponseContractV2Schema } from "../../../../contracts/src/text-response-format.js";
+import { isLmStudioSchemaFormVersion, isOpenAiWireSchemaVersion, stableJsonHash, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { captureOpenRouterErrorType, captureProviderFailure } from "../../provider-failure-diagnostics.js";
 import { checkedJson, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
@@ -23,12 +25,37 @@ import {
   safeResponseIdentity
 } from "./stream.js";
 
+/** A body checksum alone cannot bind a supplied Chat request to the schema its decoder expects. */
+function assertStrictChatBinding(profile: TextProviderProfile, request: ProviderRequest): void {
+  const contract = request.responseContract;
+  if (contract?.version !== 2 || !isOpenAiWireSchemaVersion(contract.schemaVersion)) return;
+  if (profile.providerType !== "openai_compatible" || contract.authority.kind !== "model_verified"
+    || contract.authority.providerType !== profile.providerType || contract.authority.model !== profile.model
+    || contract.authority.endpointIdentity !== providerEndpointIdentity(profile.baseUrl)) {
+    throw new Error("The strict Chat request does not match the verified endpoint and model.");
+  }
+  // Direct calls already checked the contract during serialization. For a
+  // frozen call, check the supplied bytes without rebuilding the request.
+  if (!request.preparedRequest) return;
+  preparedResponseContractV2Schema.parse(contract);
+  const payload = JSON.parse(request.preparedRequest.body);
+  const format = payload.response_format;
+  const schema = format?.json_schema;
+  if (payload.model !== profile.model || (payload.stream ?? false) !== contract.streaming
+    || Boolean(request.onChunk) !== contract.streaming || format?.type !== "json_schema"
+    || schema?.strict !== true || schema.name !== contract.schemaName || !schema.schema
+    || stableJsonHash(schema.schema) !== contract.schemaHash) {
+    throw new Error("The prepared Chat request does not match the verified schema or delivery mode.");
+  }
+}
+
 /** OpenAI Chat Completions (`/v1/chat/completions`), as spoken by OpenRouter, Manifest and compatible servers. */
 
 export async function callOpenAiCompatible(profile: TextProviderProfile, request: ProviderRequest, transport: ProviderTransport): Promise<ProviderResult> {
   let prepared = suppliedPreparedRequest(request) ?? (request.responseContract
     ? checkedStoryRequest(profile, request)
     : request.canonicalBudgeting ? checkedStoryRequest(profile, request) : serializeLegacyProviderRequest(profile, request));
+  assertStrictChatBinding(profile, request);
   if (profile.providerType === "lmstudio" && !prepared.lmStudioChatCompletions) {
     throw new Error("The prepared request does not select LM Studio Chat Completions.");
   }
