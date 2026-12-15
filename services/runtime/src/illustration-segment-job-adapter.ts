@@ -34,6 +34,7 @@ import { insertImageJob } from "./illustration-image-job-adapter.js";
 import type { IllustrationProviderCollaborators } from "./provider-application-composition.js";
 import { prepareAuthoringResponseContractExecution } from "./authoring-text-execution-preparation.js";
 import {
+  frozenResponseProviderType,
   textExecutionPlanSchema,
   textExecutionRouteBasisSchema,
   type FrozenResponseContractsV2,
@@ -43,7 +44,7 @@ import {
 import { deriveTextExecutionPlan } from "./provider-preset-resolution.js";
 import { bindFrozenResponseContractInvocationV2, readFrozenResponseContractsV2 } from "../../../packages/contracts/src/generation-response-contract.js";
 import { normalizeTextSelection } from "../../../packages/contracts/src/provider-selection.js";
-import { acceptsResponseContracts, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
+import type { ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 function promptContent(snapshot: Record<string, any> | undefined, key: string): string {
   const entry = snapshot?.[key];
@@ -180,7 +181,8 @@ function readIllustrationTextExecutionSnapshot(
   }
   const frozenResponseContracts = readFrozenResponseContractsV2(snapshot.frozenResponseContracts);
   if (snapshot.trustedOperationPrompt !== operationPrompt) throw new Error("The saved illustration text execution snapshot is invalid.");
-  if ((typeof snapshot.providerType !== "string" || !acceptsResponseContracts(snapshot.providerType))
+  const providerType = frozenResponseProviderType(frozenResponseContracts);
+  if (snapshot.providerType !== providerType
     || !snapshot.requestConfiguration || typeof snapshot.requestConfiguration !== "object"
     || Array.isArray(snapshot.requestConfiguration)) {
     throw new Error("The saved illustration text execution snapshot is invalid.");
@@ -204,7 +206,7 @@ function readIllustrationTextExecutionSnapshot(
   const requestConfiguration = requestConfigurationValue.httpReferer === undefined
     ? {}
     : { httpReferer: requestConfigurationValue.httpReferer };
-  return { version: 3, state: "prepared", ownerUserId: snapshot.ownerUserId, operationPrompt, providerType: snapshot.providerType, requestConfiguration, routeBasis, plan, frozenResponseContracts, trustedOperationPrompt: operationPrompt };
+  return { version: 3, state: "prepared", ownerUserId: snapshot.ownerUserId, operationPrompt, providerType, requestConfiguration, routeBasis, plan, frozenResponseContracts, trustedOperationPrompt: operationPrompt };
 }
 
 function validateIllustrationTextExecutionSnapshotForInsert(
@@ -262,6 +264,8 @@ export async function prepareIllustrationTextExecution(
       ports: options.ports,
       ...(options.responseFormatCapabilities === undefined ? {} : { responseFormatCapabilities: options.responseFormatCapabilities })
     });
+    const providerType = frozenResponseProviderType(prepared.frozenResponseContracts);
+    if (execution.providerType !== providerType) throw new Error("Illustration provider type does not match the frozen authority.");
     const plan = prepared.plans.illustrationPromptRefinement;
     if (!plan) throw new Error("Illustration refinement preparation did not produce a frozen route plan.");
     return {
@@ -269,7 +273,7 @@ export async function prepareIllustrationTextExecution(
       state: "prepared",
       ownerUserId,
       operationPrompt,
-      providerType: execution.providerType === "openai_compatible" ? "openai_compatible" : "openrouter",
+      providerType,
       requestConfiguration: typeof execution.configuration.httpReferer === "string" ? { httpReferer: execution.configuration.httpReferer } : {},
       routeBasis: prepared.routeBasis,
       plan,
@@ -1641,6 +1645,7 @@ export async function runIllustrationPromptJob(
       }
       if (current.id !== claimed.provider_profile_id
         || current.providerRole !== "text"
+        || (frozen.version === 3 && current.providerType !== frozen.providerType)
         || current.authorityRevision !== frozen.routeBasis.authorityRevision
         || (current.endpointIdentity ?? current.id) !== frozen.routeBasis.endpointReference) {
         throw Object.assign(new Error("The saved illustration text route no longer has current provider authority."), {

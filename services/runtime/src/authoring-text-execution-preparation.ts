@@ -86,7 +86,7 @@ export type DirectAuthoringTextPlanOptions = Readonly<{
   nativePresetPlansEnabled?: boolean;
   preparedExecutor?: PreparedAuthoringTextExecutor;
   /** Reloads only current owner/profile authority before each paid dispatch. */
-  loadAuthority?(input: Readonly<{ ownerUserId: string; providerProfileId: string }>): Promise<Pick<RuntimeTextExecution, "id" | "providerRole" | "authorityRevision" | "endpointIdentity">>;
+  loadAuthority?(input: Readonly<{ ownerUserId: string; providerProfileId: string }>): Promise<Pick<RuntimeTextExecution, "id" | "providerRole" | "providerType" | "authorityRevision" | "endpointIdentity">>;
   ports: TextExecutionPlanDiscoveryPorts;
   responseFormatCapabilities?: Pick<ProviderResponseFormatCapabilities, "registryDigest" | "now" | "eligibilityV2">;
 }>;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { physicalTextAccountingSchema } from "./physical-text-accounting.js";
-import { frozenResponseContractsV2Schema } from "./generation-response-contract.js";
+import { frozenResponseContractsV2Schema, frozenResponseProviderType } from "./generation-response-contract.js";
 import { authoringTextOperationV2Schema } from "./provider-output-schema.js";
 import { textExecutionPlanSchema, textExecutionRouteBasisSchema } from "./text-execution-plan.js";
 import { apiTimestampSchema } from "./http.js";
@@ -214,7 +214,9 @@ const authoringExecutionSnapshotV3Schema = authoringExecutionSnapshotV1Schema.ex
     .refine((plans) => Object.keys(plans).length > 0),
   trustedOperationPrompts: z.partialRecord(authoringTextOperationV2Schema, z.string().trim().min(1).max(200_000))
     .refine((prompts) => Object.keys(prompts).length > 0)
-}).strict();
+}).strict().refine((snapshot) => snapshot.providerType === frozenResponseProviderType(snapshot.frozenResponseContracts), {
+  path: ["providerType"], message: "Authoring provider type must match the frozen response authority."
+});
 
 /**
  * V1 is retained byte-for-byte and plan-only V2 stays explicit for historical

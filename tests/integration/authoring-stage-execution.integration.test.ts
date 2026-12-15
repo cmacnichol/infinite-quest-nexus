@@ -32,7 +32,7 @@ import { composePresetPrompt } from "../../packages/story-engine/src/preset-prom
 import { buildSourceExtractionPrompt, buildSourceWorldPrompt } from "../../packages/domain/src/authoring-prompts.js";
 import { assembleGeneratedWorld, generateTemplateWorld, generateWorldPreviewForOwner } from "../../services/runtime/src/provider-world-generation-adapter.js";
 import { createApiProviderApplicationComposition, createWorkerProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
-import { createProvider } from "../helpers/provider-application-fixtures.js";
+import { createProvider, openAiVerificationFixture } from "../helpers/provider-application-fixtures.js";
 import { currentIntegrationProviderTransport, installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
 import fixture from "../fixtures/authoring/reliability.json" with { type: "json" };
 
@@ -413,8 +413,14 @@ integration("durable authoring real repository and stage dispatcher", () => {
     await expect(repository.checkpoint(reclaimed, output!)).resolves.toBe(true);
     expect(executed).toHaveBeenCalledOnce();
     const denied = vi.fn();
-    const authorityChanged = createRuntimeAuthoringStageDispatcher({ execution: { text: async () => ({ ...ordinaryEdited, authorityRevision: "authority-model-revoked" }) } as never, sha256, preparedExecutor: { execute: denied } });
-    await expect(authorityChanged({ ...loaded, jobId: reclaimed.jobId, stageId: reclaimed.stageId, stageGeneration: reclaimed.stageGeneration, ownerUserId })).rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_unavailable" } });
+    for (const change of [{ authorityRevision: "authority-model-revoked" }, { providerType: "openai" }] as const) {
+      const authorityChanged = createRuntimeAuthoringStageDispatcher({
+        execution: { text: async () => ({ ...ordinaryEdited, ...change }), image: vi.fn(), embedding: vi.fn() },
+        sha256, preparedExecutor: { execute: denied }
+      });
+      await expect(authorityChanged({ ...loaded, jobId: reclaimed.jobId, stageId: reclaimed.stageId, stageGeneration: reclaimed.stageGeneration, ownerUserId }))
+        .rejects.toMatchObject({ authoringFailure: { code: "authoring_provider_unavailable" } });
+    }
     expect(denied).not.toHaveBeenCalled();
     expect((await repository.read({ ownerUserId }, job.id))!.status).toBe("awaiting_review");
 
@@ -586,6 +592,101 @@ integration("durable authoring real repository and stage dispatcher", () => {
       expect(provider.textSelection).toEqual({ kind: "openrouter_preset", slug: "authoring" });
     } finally {
       await new Promise<void>((resolveClose, rejectClose) => server.close((error) => error ? rejectClose(error) : resolveClose()));
+    }
+  });
+
+  it("replays OpenAI source extraction and repair as Responses from the saved authority", async () => {
+    const credentialSecret = "task-5c-responses-secret";
+    const model = "synthetic-text-model";
+    const bodies: string[] = [];
+    const transport = installIntegrationProviderTransport();
+    const server = createServer(async (request, response) => {
+      response.setHeader("content-type", "application/json");
+      if (request.url === "/v1/models") {
+        response.end(JSON.stringify({ data: [{ id: model, context_length: 32_768 }] }));
+        return;
+      }
+      if (request.url !== "/v1/responses" || request.headers.authorization !== "Bearer authoring-key") {
+        response.writeHead(400).end("{}");
+        return;
+      }
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      bodies.push(body);
+      const frame = JSON.parse(JSON.parse(body).input[0].content);
+      const evidenceId = bodies.length === 1 ? "evidence:" + "0".repeat(24) : frame.chunk.paragraphSpans[0].evidenceId;
+      const facts = [{ category: "character", subject: "Iris", predicate: "clothing", value: "blue coat",
+        provenance: "stated", citations: [{ evidenceId }] }];
+      response.end(JSON.stringify({ id: randomUUID(), model, status: "completed",
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify({ facts }) }] }] }));
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Authoring fixture did not bind.");
+      const baseUrl = "http://127.0.0.1:" + address.port + "/v1";
+      const profile = await createProvider(pool, {
+        name: "task-5c-openai-" + randomUUID(), providerType: "openai", providerRole: "text",
+        baseUrl, defaultModel: model, contextWindowTokens: 32_768, maxOutputTokens: 2_048,
+        temperature: 0, enabled: true, isDefault: true, apiKey: "authoring-key",
+        configuration: { textResponseFormatPolicy: "required", textExecutionOverrides: { conservativeContextWindowTokens: 32_768 } }
+      }, credentialSecret);
+      const graph = createWorkerProviderApplicationComposition(pool, {
+        credentialSecret, transport, nativeTextExecutionPlanAdmission: true,
+        ...openAiVerificationFixture(baseUrl, model, [
+          "world_outline", "world_seed_character", "standalone_character",
+          "source_extraction", "source_synthesis", "source_character"
+        ])
+      });
+      const application = createRuntimeAuthoringApplication(pool, sha256, { nativePresetPlansEnabled: true });
+      const worker = createRuntimeAuthoringWorkerApplication({
+        pool, providers: graph.worldGeneration, nativePresetPlansEnabled: true, sha256
+      });
+      const input = {
+        kind: "story_source", target: { kind: "new_world" }, idempotencyKey: randomUUID(),
+        name: "chapter.txt", text: "Iris wears a blue coat.", mode: "faithful",
+        boundaryParagraphId: "paragraph:0", instructions: "Keep cited facts."
+      } as const;
+      const job = await application.submit({ ownerUserId }, input);
+      expect(await worker.runNext({ workerId: "responses-plan", leaseSeconds: 60 })).toBe(true);
+      const { execution_snapshot: snapshot } = (await pool.query(
+        "SELECT execution_snapshot FROM authoring_jobs WHERE id=$1", [job.id]
+      )).rows[0];
+      const authority = { kind: "model_verified", providerType: "openai", providerProfileId: profile.id, model };
+      expect(snapshot).toMatchObject({ version: 3, providerType: "openai", frozenResponseContracts: {
+        queuedPolicy: { authority }, contracts: { "source_extraction:nonstream": { authority } }
+      } });
+      expect(JSON.stringify(snapshot)).not.toContain("authoring-key");
+      expect(await worker.runNext({ workerId: "responses-extraction", leaseSeconds: 60 })).toBe(true);
+      const attempts = await pool.query(
+        `SELECT request_body, outcome, logical_reservation->>'operation' AS operation
+           FROM prepared_text_physical_attempts WHERE logical_reservation->>'jobId'=$1 ORDER BY operation`, [job.id]
+      );
+      expect(bodies).toHaveLength(2);
+      expect(attempts.rows).toEqual(["initial", "repair"].map((operation, index) =>
+        ({ operation, request_body: bodies[index], outcome: "succeeded" })));
+      for (const body of bodies) {
+        expect(JSON.parse(body)).toMatchObject({ model, store: false, instructions: expect.any(String),
+          input: expect.any(Array), text: { format: { type: "json_schema", strict: true,
+            name: snapshot.frozenResponseContracts.contracts["source_extraction:nonstream"].schemaName } } });
+        expect(JSON.parse(body)).not.toHaveProperty("response_format");
+      }
+      expect(await application.get({ ownerUserId }, job.id)).toMatchObject({
+        kind: "story_source", source: { facts: [{ subject: "Iris" }] }
+      });
+
+      // The old writer could persist this mismatch. Reclaim must fail without changing the pinned authority.
+      const historical = await application.submit({ ownerUserId }, { ...input, idempotencyKey: randomUUID() });
+      await pool.query("UPDATE authoring_jobs SET execution_snapshot=$2::jsonb WHERE id=$1",
+        [historical.id, JSON.stringify({ ...snapshot, providerType: "openrouter" })]);
+      expect(await worker.runNext({ workerId: "responses-historical", leaseSeconds: 60 })).toBe(false);
+      expect(await application.get({ ownerUserId }, historical.id)).toMatchObject({
+        status: "failed", stages: [{ failure: { code: "authoring_provider_unavailable", retryable: false } }]
+      });
+      expect(bodies).toHaveLength(2);
+    } finally {
+      await new Promise<void>((closed) => server.close(() => closed()));
+      await transport.close();
     }
   });
 
