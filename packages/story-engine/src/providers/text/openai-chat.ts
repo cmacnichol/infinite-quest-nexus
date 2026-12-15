@@ -14,6 +14,7 @@ import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest
 import {
   incompleteStreamError,
   isStreamFailure,
+  observedOpenAiStreamModel,
   streamFailureError,
   readSseStream,
   responseContractEvidence,
@@ -143,7 +144,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
         await request.onChunk!(answer, answer);
       }
     }
-    evidence = responseContractStreamEvidence(profile, response, allData, finalData, content);
+    evidence = responseContractStreamEvidence(response, allData, finalData, content);
+    if (profile.providerType === "openai_compatible") {
+      evidence.returnedModel = observedOpenAiStreamModel(profile, allData.map(item => item.model));
+    }
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
     // A response can fail after it began: the error arrives inside the stream, under HTTP 200.
     const sseError = allData.find(isStreamFailure);

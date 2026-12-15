@@ -56,7 +56,9 @@ export async function readSseStream(
     const failure = transportFailure(profile, operation, url, idle?.signal.aborted ? idle.signal.reason : error,
       responseStartTimes.get(response) ?? Date.now());
     Object.assign(failure, {
-      ...responseContractStreamEvidence(profile, response, allData, finalData, accumulated),
+      ...responseContractStreamEvidence(response, allData, finalData, accumulated),
+      ...(profile.providerType === "openai_compatible"
+        ? { returnedModel: observedOpenAiStreamModel(profile, allData.map(item => item.model)) } : {}),
       partialContent: accumulated,
       observedUsage: observedProviderUsage(allData.findLast((item) => item.usage)?.usage ?? finalData.usage),
       observedReportedCost: reportedProviderCost(allData.findLast((item) => item.usage)?.usage ?? finalData.usage)
@@ -124,21 +126,17 @@ export function responseContractEvidence(response?: Response, data?: Record<stri
   };
 }
 
-export function responseContractStreamEvidence(
-  profile: TextProviderProfile, response: Response, data: Record<string, any>[], finalData: Record<string, any>, partialContent: string
-): ResponseContractEvidence {
+export function responseContractStreamEvidence(response: Response, data: Record<string, any>[], finalData: Record<string, any>, partialContent: string): ResponseContractEvidence {
   const first = (key: string) => data.map((item) => item[key]).find((value) => typeof value === "string" && value);
-  const evidence = responseContractEvidence(response, {
-    id: first("id") ?? finalData.id,
-    response_id: first("response_id") ?? finalData.response_id,
-    model: first("model") ?? finalData.model,
-    model_instance_id: first("model_instance_id") ?? finalData.model_instance_id,
-    provider: first("provider") ?? finalData.provider
-  }, partialContent);
-  if (profile.providerType === "openai_compatible") {
-    evidence.returnedModel = observedOpenAiStreamModel(profile, data.map(item => item.model));
-  }
-  return evidence;
+  return {
+    ...responseContractEvidence(response, {
+      id: first("id") ?? finalData.id,
+      response_id: first("response_id") ?? finalData.response_id,
+      model: first("model") ?? finalData.model,
+      model_instance_id: first("model_instance_id") ?? finalData.model_instance_id,
+      provider: first("provider") ?? finalData.provider
+    }, partialContent)
+  };
 }
 
 export function responseRefusal(data: Record<string, any> | undefined, allData: Record<string, any>[] = []): boolean {
