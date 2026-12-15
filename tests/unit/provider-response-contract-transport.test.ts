@@ -189,6 +189,26 @@ describe("prepared response-contract transport", () => {
     expect(error).toMatchObject({ diagnosticCode: "provider_refusal", responseId: "ordinary-stream", partialContent: "" });
   });
 
+  it("reads an LM Studio schema-bound answer from the reasoning field, but not past a refusal", async () => {
+    const lmStudio = { ...profile, providerType: "lmstudio" as const, baseUrl: "https://lm.example" };
+    const request = (onChunk: () => void) => ({ systemPrompt: "system", input: "input", onChunk, responseContract: { ...contract("json_schema", true), providerRoutingSlugs: [] } });
+    const stream = (...deltas: Record<string, unknown>[]) => vi.fn(async () => new Response(sse([
+      ...deltas.map(delta => `data: ${JSON.stringify({ id: "reasoning-stream", choices: [{ delta }] })}\n\n`),
+      `data: ${JSON.stringify({ id: "reasoning-stream", choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`, "data: [DONE]\n\n"
+    ]), { status: 200, headers: { "content-type": "text/event-stream" } }));
+    const answered = vi.fn();
+    await expect(callTextProvider(lmStudio, request(answered), transport(stream({ reasoning_content: "{" }, { reasoning_content: "}" }) as typeof fetch)))
+      .resolves.toMatchObject({ content: "{}" });
+    expect(answered.mock.calls).toEqual([["{}", "{}"]]);
+
+    const refused = vi.fn();
+    const fetcher = stream({ reasoning_content: "{}" }, { refusal: "I cannot help with that." });
+    await expect(callTextProvider(lmStudio, request(refused), transport(fetcher as typeof fetch)))
+      .rejects.toMatchObject({ name: "PreparedResponseContractError", diagnosticCode: "provider_refusal", partialContent: "" });
+    expect(refused).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it.each(["json_object", "json_schema"] as const)("classifies a structured SSE error event as refusal for %s", async (mode) => {
     const response = new Response(sse([`data: ${JSON.stringify({ id: "error-id", model: "error-model", provider: "error-route", type: "error", error: { code: "content_filter", message: "private error detail" } })}\n\n`]), { status: 200, headers: { "content-type": "text/event-stream" } });
     const { error, fetcher } = await failure(mode, response, { onChunk: () => undefined, responseContract: contract(mode, true) });

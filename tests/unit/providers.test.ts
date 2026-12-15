@@ -1121,6 +1121,88 @@ describe("text provider adapters", () => {
     });
   });
 
+  describe("Chat Completions refusals without a response contract", () => {
+    const chatProfiles = [
+      ["OpenAI-compatible", { ...profile, providerType: "openai_compatible", baseUrl: "https://compatible.test/v1" }],
+      ["OpenRouter", { ...profile, providerType: "openrouter", baseUrl: "https://openrouter.test/api/v1" }],
+      ["Manifest", { ...profile, providerType: "manifest", baseUrl: "https://manifest.test/v1" }]
+    ] as const satisfies readonly (readonly [string, TextProviderProfile])[];
+    const usage = { prompt_tokens: 40, completion_tokens: 3, total_tokens: 43 };
+    const whole = (choice: Record<string, unknown>) => async () => Response.json({ id: "chat-refused", model: "returned-model", choices: [choice], usage });
+    const streamed = (...events: Record<string, unknown>[]) => async () => new Response(
+      [...events.map((event) => `data: ${JSON.stringify({ id: "chat-refused", model: "returned-model", ...event })}\n\n`), "data: [DONE]\n\n"].join(""),
+      { headers: { "content-type": "text/event-stream" } });
+    const refusal = { message: "The provider refused the request.", routeFailureReason: "refusal", diagnosticCode: "provider_refusal",
+      responseId: "chat-refused", observedUsage: { inputTokens: 40, outputTokens: 3 } };
+
+    it.each(chatProfiles)("fails a whole %s answer with a message refusal or a content filter, in one request", async (_name, chatProfile) => {
+      for (const choice of [
+        { message: { role: "assistant", content: null, refusal: "I can't help with that." }, finish_reason: "stop" },
+        { message: { role: "assistant", content: "" }, finish_reason: "content_filter" }
+      ]) {
+        const fetcher = vi.fn(whole(choice));
+        await expect(callTextProvider(chatProfile, { systemPrompt: "system", input: "input" }, createTestProviderTransport(fetcher as typeof fetch)))
+          .rejects.toMatchObject({ ...refusal, partialContent: "" });
+        expect(fetcher).toHaveBeenCalledOnce();
+      }
+    });
+
+    it.each(chatProfiles)("fails a streamed %s answer with a delta refusal or a content filter, and keeps the text already shown", async (_name, chatProfile) => {
+      for (const events of [
+        [{ choices: [{ delta: { role: "assistant", refusal: "I can't" } }] }, { choices: [{ delta: { refusal: " help with that." }, finish_reason: "stop" }] }],
+        [{ choices: [{ delta: { role: "assistant", content: "{\"narration\":\"The door" } }] }, { choices: [{ delta: {}, finish_reason: "content_filter" }] }]
+      ] as Record<string, unknown>[][]) {
+        const fetcher = vi.fn(streamed(...events, { choices: [], usage }));
+        const shown: string[] = [];
+        const error = await callTextProvider(chatProfile, { systemPrompt: "system", input: "input", onChunk: (delta) => { shown.push(delta); } },
+          createTestProviderTransport(fetcher as typeof fetch)).then(() => null, (caught: unknown) => caught);
+        expect(error).toMatchObject({ ...refusal, partialContent: shown.join("") });
+        expect(fetcher).toHaveBeenCalledOnce();
+      }
+    });
+
+    it("fails an answer that has content but was stopped by the content filter, as the reference says content was omitted", async () => {
+      const fetcher = vi.fn(whole({ message: { role: "assistant", content: "{\"narration\":\"The door opens\"}" }, finish_reason: "content_filter" }));
+      await expect(callTextProvider(chatProfiles[0][1], { systemPrompt: "system", input: "input" }, createTestProviderTransport(fetcher as typeof fetch)))
+        .rejects.toMatchObject(refusal);
+    });
+
+    it.each<[string, { message: Record<string, unknown>; finish_reason: string }]>([
+      ["a null refusal", { message: { role: "assistant", content: "{}", refusal: null }, finish_reason: "stop" }],
+      ["no refusal field", { message: { role: "assistant", content: "{}" }, finish_reason: "stop" }],
+      ["an empty refusal", { message: { role: "assistant", content: "{}", refusal: "" }, finish_reason: "stop" }],
+      ...["eos_token", "stop_sequence", "abort", "recitation", "end_turn"].map((reason): [string, { message: Record<string, unknown>; finish_reason: string }] =>
+        [`the finish reason ${reason}`, { message: { role: "assistant", content: "{}" }, finish_reason: reason }])
+    ])("returns a whole answer with %s", async (_label, choice) => {
+      const result = await callTextProvider(chatProfiles[0][1], { systemPrompt: "system", input: "input" },
+        createTestProviderTransport(whole(choice) as typeof fetch));
+      expect(result).toMatchObject({ content: "{}", finishReason: choice.finish_reason });
+    });
+
+    it.each(chatProfiles)("returns a streamed %s answer whose chunks carry a null or empty refusal", async (_name, chatProfile) => {
+      const fetcher = streamed(
+        { choices: [{ delta: { role: "assistant", content: "{", refusal: null } }] },
+        { choices: [{ delta: { content: "}", refusal: "" }, finish_reason: "stop" }] }
+      );
+      await expect(callTextProvider(chatProfile, { systemPrompt: "system", input: "input", onChunk: () => undefined },
+        createTestProviderTransport(fetcher as typeof fetch))).resolves.toMatchObject({ content: "{}", finishReason: "stop" });
+    });
+
+    it("fails a refusal in the answer to the request sent again without response_format", async () => {
+      const sentBodies: string[] = [];
+      const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+        sentBodies.push(String(init?.body));
+        return sentBodies.length === 1
+          ? new Response(JSON.stringify({ error: { message: "response_format is unsupported" } }), { status: 400 })
+          : whole({ message: { role: "assistant", content: null, refusal: "I can't help with that." }, finish_reason: "stop" })();
+      });
+      await expect(callTextProvider(chatProfiles[0][1], { systemPrompt: "system", input: "input" }, createTestProviderTransport(fetcher as typeof fetch)))
+        .rejects.toMatchObject(refusal);
+      expect(sentBodies).toHaveLength(2);
+      expect(JSON.parse(sentBodies[1]!).response_format).toBeUndefined();
+    });
+  });
+
   describe("cached prompt tokens", () => {
     const openAiProfile: TextProviderProfile = { ...profile, providerType: "openai_compatible", baseUrl: "https://api.openai.com/v1" };
     const request = { systemPrompt: "system", input: "input" };

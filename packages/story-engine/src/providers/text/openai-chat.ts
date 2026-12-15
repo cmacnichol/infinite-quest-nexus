@@ -62,6 +62,16 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     knownProviderNames: request.knownProviderNames ?? [], successfulResponseStarted: response?.ok ?? false, emittedOutput,
     isOpenRouter: new URL(url).hostname === "openrouter.ai"
   });
+  /**
+   * A refusal (`refusal` on the message or a stream delta) or an answer withheld by a content filter (finish reason
+   * `content_filter`) fails every request, as the Responses adapter does: the content is not the answer, so it is not
+   * read as malformed output and repaired.
+   */
+  const refusalError = (usage: unknown) => Object.assign(
+    new Error(request.responseContract ? "Provider refused the prepared response contract." : "The provider refused the request."),
+    { ...evidence, routeFailureReason: "refusal", diagnosticCode: "provider_refusal",
+      ...(request.responseContract ? { responseFormatDiagnosticCode: "provider_refusal" } : {}),
+      observedUsage: observedProviderUsage(usage), observedReportedCost: reportedProviderCost(usage) });
   const send = async (preparedRequest: PreparedProviderRequest) => {
     const response = await sendPreparedProviderRequest(profile, preparedRequest, transport, request.abortSignal, request.sessionKey, Boolean(request.onChunk));
     await reportResponseHeaders(request, response);
@@ -123,7 +133,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     }, openAiChatWire.interpretStream, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError);
     const { finalData, allData } = streamed;
     let content = streamed.content;
-    if (readsReasoningField && !content.trim()) {
+    const refused = responseRefusal(finalData, allData);
+    if (readsReasoningField && !refused && !content.trim()) {
       const answer = allData.map((item) => reasoningText(item.choices?.[0]?.delta?.reasoning_content)).join("");
       if (answer.trim()) {
         content = answer;
@@ -148,12 +159,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       });
       throw error;
     }
-    if (request.responseContract && responseRefusal(finalData, allData)) {
-      const error = new Error("Provider refused the prepared response contract.");
-      Object.assign(error, { ...evidence, responseFormatDiagnosticCode: "provider_refusal",
-        observedUsage: observedProviderUsage(streamUsage), observedReportedCost: reportedProviderCost(streamUsage) });
-      throw error;
-    }
+    // The text streamed before a refusal stays in the error's partial content.
+    if (refused) throw refusalError(streamUsage);
     if (!streamed.terminalSignal) {
       const error = request.responseContract
         ? new Error("Provider stream ended before the prepared response contract completed.")
@@ -189,12 +196,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   }
   const data = await checkedJson(response, profile, "story generation", url, MAX_PROVIDER_JSON_RESPONSE_BYTES, Boolean(request.responseContract));
   evidence = responseContractEvidence(response, data);
-  if (request.responseContract && responseRefusal(data)) {
-    const error = new Error("Provider refused the prepared response contract.");
-    Object.assign(error, { ...evidence, responseFormatDiagnosticCode: "provider_refusal",
-      observedUsage: observedProviderUsage(data.usage), observedReportedCost: reportedProviderCost(data.usage) });
-    throw error;
-  }
+  if (responseRefusal(data)) throw refusalError(data.usage);
   const choice = data.choices?.[0] || {};
   const contentValue = choice.message?.content;
   const messageContent = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
@@ -225,7 +227,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   };
   } catch (error) {
     const source = error as Record<string, any>;
-    providerFailure = source.providerFailure ?? providerFailure ?? (source.responseFormatDiagnosticCode ? undefined : capture("transport_error", null, "absent"));
+    providerFailure = source.providerFailure ?? providerFailure ?? (source.responseFormatDiagnosticCode || source.diagnosticCode ? undefined : capture("transport_error", null, "absent"));
     if (!request.responseContract) {
       Object.assign(error as object, { providerFailure });
       throw error;
