@@ -15,7 +15,7 @@ import { createApiGenerationApplication, createApiIllustrationApplication } from
 import { createWorkerIllustrationApplication } from "../helpers/runtime-application-fixtures.js";
 import { enqueueAcceptedTurnIllustration, enqueueIllustration, enqueueWorldCover, getIllustrationConfig, getImageJob, getLatestWorldCoverJob, listCampaignImageJobs, retryImageJob, runImageJob, setIllustrationConfig } from "../helpers/illustration-job-fixtures.js";
 import { createWorld, getWorld, importLegacyStoryWithMemoryOff as importLegacyStory } from "../helpers/memory-aware-services.js";
-import { createProvider } from "../helpers/provider-application-fixtures.js";
+import { createProvider, openAiVerificationFixture } from "../helpers/provider-application-fixtures.js";
 import { listAssets, persistOriginalImage, queryAssets, readAssetDerivative, runAssetMetadataBackfill, selectTurnIllustration, selectWorldCover, updateAssetMetadata } from "../legacy-api/src/asset-service.js";
 import { getTurnIllustrationResolution, runIllustrationResolutionJob } from "../helpers/illustration-job-fixtures.js";
 import {
@@ -163,6 +163,7 @@ integration("independent illustration pipeline", () => {
   const refinementRequests: Array<Record<string, unknown>> = [];
   const sogniRequests: Array<{ body: Record<string, unknown>; idempotencyKey: string }> = [];
   const storyRequests: Array<Record<string, unknown>> = [];
+  const responsesBodies: string[] = [];
   const nativeRefinementRequestBodies: string[] = [];
   let nativeRefinementReportedCost: number | null = null;
   let nativeRefinementReturnedModel: string | null = null;
@@ -240,6 +241,10 @@ integration("independent illustration pipeline", () => {
         }
         if (request.url?.endsWith("/images/generations")) {
           imageRequests.push(parsed);
+          if (parsed.model === "independent-image-model" && request.headers.authorization !== "Bearer image-key") {
+            response.writeHead(401).end("{}");
+            return;
+          }
           if (parsed.model === "synthetic-text-only-model") {
             response.writeHead(422, { "content-type": "application/json" });
             response.end(JSON.stringify({ error: { message: "The selected model cannot generate images." } }));
@@ -260,6 +265,21 @@ integration("independent illustration pipeline", () => {
             imageResponseBarrier.signalStarted();
             void imageResponseBarrier.release.then(() => response.end(body));
           } else response.end(body);
+          return;
+        }
+        if (request.url === "/v1/responses") {
+          if (request.headers.authorization !== "Bearer refinement-key") {
+            response.writeHead(400).end("{}");
+            return;
+          }
+          responsesBodies.push(body);
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify({
+            id: crypto.randomUUID(), model: "synthetic-text-model", status: "completed",
+            output: [{ type: "message", role: "assistant", content: [{
+              type: "output_text", text: JSON.stringify({ image_prompt: "Mira raises a lantern on a fogbound road." })
+            }] }]
+          }));
           return;
         }
         if (parsed.response_format?.json_schema?.name === "infinite_quest_illustration_prompt_refinement_v1") {
@@ -2037,7 +2057,7 @@ integration("independent illustration pipeline", () => {
       authorityRevision: "native-illustration-authority", textSelection: { kind: "openrouter_preset", slug: "illustration-native" }, configuration: {}
     }));
     const loadAuthority = vi.fn(async ({ providerProfileId }: { ownerUserId: string; providerProfileId: string }) =>
-      ({ id: providerProfileId, providerRole: "text", authorityRevision: "native-illustration-authority", endpointIdentity: "native-illustration-endpoint" }));
+      ({ id: providerProfileId, providerRole: "text", providerType: "openrouter", authorityRevision: "native-illustration-authority", endpointIdentity: "native-illustration-endpoint" }));
     const native = {
       ...graph,
       execution: {
@@ -2206,6 +2226,22 @@ integration("independent illustration pipeline", () => {
     )).rejects.toThrow(/immutable/i);
     expect(prepared).toHaveBeenCalledTimes(preparedCallsBeforeDowngrade);
     expect(loadAuthority).toHaveBeenCalledTimes(authorityCallsBeforeDowngrade);
+
+    // Keep the revision and endpoint identical so only the current provider type can fence this dispatch.
+    const drift = (await pool.query(
+      `UPDATE illustration_prompt_jobs SET next_attempt_at=now()
+        WHERE id=(SELECT id FROM illustration_prompt_jobs WHERE campaign_id=$1 AND status='queued' ORDER BY id LIMIT 1)
+        RETURNING id`, [imported.campaignId]
+    )).rows[0];
+    await makeOnlyPromptClaimable(pool, drift.id);
+    loadAuthority.mockResolvedValueOnce({
+      id: textProviderId, providerRole: "text", providerType: "openai",
+      authorityRevision: "native-illustration-authority", endpointIdentity: "native-illustration-endpoint"
+    });
+    await expect(runNativeIllustrationPromptJob(pool, "native-type-drift", 30, ports.promptRefinement, ports.costs, native)).resolves.toBe(true);
+    expect(prepared).toHaveBeenCalledTimes(preparedCallsBeforeDowngrade);
+    expect((await pool.query("SELECT error_code FROM illustration_prompt_jobs WHERE id=$1", [drift.id])).rows)
+      .toEqual([{ error_code: "illustration_text_route_unavailable" }]);
     expect(JSON.stringify(await listCampaignIllustrationSegments(pool, imported.campaignId))).not.toContain("PRIVATE_NATIVE_ILLUSTRATION_PROMPT");
   });
 
@@ -2382,7 +2418,7 @@ integration("independent illustration pipeline", () => {
         // and credential authority are read at claim time.
         loadAuthority: async ({ ownerUserId: authorityOwnerId, providerProfileId }: { ownerUserId: string; providerProfileId: string }) => {
           const current = await graph.execution.text({ ownerUserId: authorityOwnerId }, providerProfileId, "text");
-          return { id: current.id, providerRole: current.providerRole, authorityRevision: current.authorityRevision!, endpointIdentity: current.endpointIdentity! };
+          return { id: current.id, providerRole: current.providerRole, providerType: current.providerType, authorityRevision: current.authorityRevision!, endpointIdentity: current.endpointIdentity! };
         }
       }
     } as never;
@@ -2509,6 +2545,97 @@ integration("independent illustration pipeline", () => {
     await expect(pool.query(
       "UPDATE illustration_prompt_jobs SET text_execution_snapshot='{}'::jsonb WHERE id=$1", [malformed.id]
     )).rejects.toThrow(/immutable/i);
+  });
+
+  it("replays OpenAI refinement as Responses and keeps the image profile separate", async () => {
+    const { campaignId } = await campaign();
+    const model = "synthetic-text-model";
+    const profile = await createProvider(pool, {
+      name: "OpenAI refinement " + crypto.randomUUID(), providerType: "openai", providerRole: "text",
+      baseUrl, defaultModel: model, contextWindowTokens: 8192, maxOutputTokens: 1024, temperature: 0,
+      enabled: true, apiKey: "refinement-key",
+      configuration: { textResponseFormatPolicy: "required", textExecutionOverrides: { conservativeContextWindowTokens: 8192 } }
+    }, credentialSecret);
+    const imageProfile = await createProvider(pool, {
+      name: "Independent image " + crypto.randomUUID(), providerType: "openai_compatible", providerRole: "image",
+      baseUrl, defaultModel: "independent-image-model", contextWindowTokens: 8192, maxOutputTokens: 1024,
+      enabled: true, apiKey: "image-key", temperature: 0, configuration: {}
+    }, credentialSecret);
+    await pool.query("UPDATE campaigns SET text_provider_profile_id=$2 WHERE id=$1", [campaignId, profile.id]);
+    await setIllustrationConfig(pool, campaignId, illustrationConfigSchema.parse({
+      enabled: true, sourcePolicy: "generate_only", providerProfileId: imageProfile.id, model: "independent-image-model",
+      segmentPromptMode: "ai_refined", segmentWordCount: 100, imagesPerSegment: 1, maxAttempts: 1
+    }));
+    const turn = (await pool.query("SELECT id FROM turns WHERE campaign_id=$1 ORDER BY turn_number DESC LIMIT 1", [campaignId])).rows[0];
+    await pool.query(
+      "UPDATE turns SET narration=repeat('Mira follows the lantern-lit road through the fog toward the observatory. ', 15) WHERE id=$1",
+      [turn.id]
+    );
+    const { illustration } = createWorkerProviderApplicationComposition(pool, {
+      credentialSecret, transport: currentIntegrationProviderTransport(), nativeTextExecutionPlanAdmission: true,
+      ...openAiVerificationFixture(baseUrl, model, ["illustration_prompt_refinement"])
+    });
+    await generateNativeIllustrationSegments(pool, turn.id, { mode: "missing" }, illustration);
+    const prompts = await pool.query(
+      "SELECT id, segment_id, provider_profile_id, text_execution_snapshot FROM illustration_prompt_jobs WHERE campaign_id=$1 ORDER BY id",
+      [campaignId]
+    );
+    const [valid, historical] = prompts.rows;
+    const authority = { providerType: "openai", providerProfileId: profile.id, kind: "model_verified", model };
+    expect(valid).toMatchObject({ provider_profile_id: profile.id, text_execution_snapshot: {
+      version: 3, state: "prepared", providerType: "openai", frozenResponseContracts: {
+        queuedPolicy: { authority }, contracts: { "illustration_prompt_refinement:nonstream": { authority } }
+      }
+    } });
+    expect(JSON.stringify(prompts.rows)).not.toContain("refinement-key");
+    const ports = createIllustrationWorkerPorts(pool, illustration);
+    const run = () => runNativeIllustrationPromptJob(pool, "responses-refinement", 30, ports.promptRefinement, ports.costs, illustration);
+    await makeOnlyPromptClaimable(pool, valid.id);
+    expect(await run()).toBe(true);
+    const attempts = await pool.query(
+      "SELECT request_body, outcome FROM prepared_text_physical_attempts WHERE logical_reservation->>'promptJobId'=$1", [valid.id]
+    );
+    expect(responsesBodies).toHaveLength(1);
+    expect(attempts.rows).toEqual([{ request_body: responsesBodies[0], outcome: "succeeded" }]);
+    expect(JSON.parse(responsesBodies[0]!)).toMatchObject({
+      model, store: false, instructions: expect.any(String), input: expect.any(Array),
+      text: { format: { type: "json_schema", strict: true, name: "infinite_quest_illustration_prompt_refinement_v1" } }
+    });
+    const image = (await pool.query(
+      `SELECT id, owner_user_id, provider_profile_id, requested_model, prompt, generation_revision, image_count,
+              size, aspect_ratio, quality, output_format, negative_prompt, remote_job_id
+         FROM image_jobs WHERE segment_id=$1`, [valid.segment_id]
+    )).rows[0];
+    expect(image).toMatchObject({ provider_profile_id: imageProfile.id, requested_model: "independent-image-model",
+      prompt: expect.stringContaining("Mira raises a lantern") });
+    const firstImage = imageRequests.length;
+    // Exercise credential selection and HTTP delivery independently of platform-specific asset publication.
+    await expect(ports.imageProvider.executeImage({
+      ownerUserId: image.owner_user_id, jobId: image.id, providerProfileId: image.provider_profile_id,
+      model: image.requested_model, prompt: image.prompt, generationRevision: image.generation_revision,
+      idempotencyKey: `${image.id}:${image.generation_revision}`, imageCount: image.image_count,
+      size: image.size, aspectRatio: image.aspect_ratio, quality: image.quality, outputFormat: image.output_format,
+      negativePrompt: image.negative_prompt, remoteJobId: image.remote_job_id
+    })).resolves.toMatchObject({ status: "completed", providerRole: "image", providerProfileId: imageProfile.id });
+    const delivered = imageRequests.slice(firstImage).filter((request) => request.model === "independent-image-model");
+    expect(delivered).toEqual([expect.objectContaining({ prompt: expect.stringContaining("Mira raises a lantern") })]);
+    expect(JSON.stringify(delivered)).not.toContain("refinement-key");
+    expect(responsesBodies[0]).not.toContain("image-key");
+
+    // Reproduce an old writer's inconsistent snapshot without disabling the immutability trigger.
+    await pool.query(
+      `WITH original AS (DELETE FROM illustration_prompt_jobs WHERE id=$1 RETURNING *)
+       INSERT INTO illustration_prompt_jobs (owner_user_id, campaign_id, turn_id, segment_id, provider_profile_id,
+         requested_model, max_attempts, prompt_snapshot, text_execution_snapshot)
+       SELECT owner_user_id, campaign_id, turn_id, segment_id, provider_profile_id, requested_model, max_attempts,
+         prompt_snapshot, jsonb_set(text_execution_snapshot, '{providerType}', '"openrouter"') FROM original`,
+      [historical.id]
+    );
+    expect(await run()).toBe(true);
+    expect((await pool.query("SELECT status, error_code FROM illustration_prompt_jobs WHERE segment_id=$1",
+      [historical.segment_id])).rows).toEqual([{ status: "fallback", error_code: "illustration_text_route_unavailable" }]);
+    expect(responsesBodies).toHaveLength(1);
+    await pool.query("UPDATE image_jobs SET status='cancelled' WHERE campaign_id=$1 AND status='queued'", [campaignId]);
   });
 
   it("dispatches generated and regenerated prompts through the composed shared executor and physical attempt repository", async () => {

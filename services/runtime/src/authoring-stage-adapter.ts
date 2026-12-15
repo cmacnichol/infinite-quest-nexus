@@ -97,16 +97,16 @@ export function createAuthoringExecutionSnapshot(
     if (execution.configuration.httpReferer !== undefined && typeof execution.configuration.httpReferer !== "string") {
       throw new Error("Authoring HTTP referer must be a string.");
     }
-    return {
+    return authoringExecutionSnapshotSchema.parse({
       ...base,
       version: 3,
-      providerType: execution.providerType === "openai_compatible" ? "openai_compatible" : "openrouter",
+      providerType: execution.providerType,
       requestConfiguration: textConfiguration,
       routeBasis: prepared.routeBasis,
       frozenResponseContracts: prepared.frozenResponseContracts,
       textExecutionPlans: { ...prepared.plans },
       trustedOperationPrompts: { ...prepared.trustedOperationPrompts }
-    } as AuthoringExecutionSnapshot;
+    });
   }
   return prepared && Object.keys(prepared).length > 0
     ? { ...base, version: 2, textExecutionPlans: { ...prepared } }
@@ -374,6 +374,7 @@ export function createRuntimeAuthoringStageDispatcher(options: Readonly<{
           throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });
         }
         if (authority.id !== snapshot.providerProfileId || authority.providerRole !== "text"
+          || authority.providerType !== snapshot.providerType
           || authority.authorityRevision !== routeBasis.authorityRevision
           || (authority.endpointIdentity ?? authority.id) !== routeBasis.endpointReference) {
           throw new AuthoringResponseError({ code: "authoring_provider_unavailable", stage: providerFailureStage(stage), retryable: true, issues: [] });

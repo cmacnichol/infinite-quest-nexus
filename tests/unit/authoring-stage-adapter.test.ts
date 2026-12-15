@@ -326,7 +326,7 @@ describe("executeAuthoringStage", () => {
       options: {
         nativePresetPlansEnabled: true,
         preparedExecutor: { execute },
-        loadAuthority: async () => ({ id: "text-1", providerRole: "text", authorityRevision: "authority-b" }),
+        loadAuthority: async () => ({ id: "text-1", providerRole: "text", providerType: "openrouter", authorityRevision: "authority-b" }),
         ports: {
           resolvePreset: async () => ({ slug: "story", name: "Story", versionId: "v1", version: 1, configHash: "a".repeat(64), config: { models: ["model-pinned"] }, systemPrompt: "Preset rules." }),
           discoverModels: async () => [{ id: "model-pinned", contextWindowTokens: 8192, maxOutputTokens: 1024 }]
@@ -358,7 +358,7 @@ describe("executeAuthoringStage", () => {
     };
     const options = {
       nativePresetPlansEnabled: true, preparedExecutor: { execute },
-      loadAuthority: async () => ({ id: profileId, providerRole: "text" as const, endpointIdentity: "native-endpoint", authorityRevision: "authority" }),
+      loadAuthority: async () => ({ id: profileId, providerRole: "text" as const, providerType: "openrouter" as const, endpointIdentity: "native-endpoint", authorityRevision: "authority" }),
       ports: { resolvePreset: getPreset, discoverModels },
       responseFormatCapabilities: createProviderResponseFormatCapabilities({ records: [verification], now: () => Date.parse("2026-09-20T00:00:00.000Z") })
     };

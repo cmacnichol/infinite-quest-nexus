@@ -1441,6 +1441,16 @@ export function createPostgresAuthoringRepository(
     async loadClaim(claim) {
       return (await withCurrentClaim(claim, async (client, job, stage) => {
       if (job.executionSnapshot === null || job.executionSnapshot === undefined) return null;
+      // An inconsistent immutable snapshot cannot be repaired by retrying or reselecting a provider.
+      const snapshot = authoringExecutionSnapshotSchema.safeParse(job.executionSnapshot);
+      if (!snapshot.success) {
+        throw Object.assign(new Error("The saved authoring execution snapshot is invalid."), {
+          authoringFailure: {
+            code: "authoring_provider_unavailable", retryable: false, issues: [],
+            stage: job.kind === "story_source" ? "source" : stage.stageKey === "world" ? "world" : "character"
+          }
+        });
+      }
       const parents = await client.query<{ stageKey: string; output: unknown }>(
         `SELECT parent.stage_key AS "stageKey", parent.output FROM authoring_job_stages child
           JOIN LATERAL jsonb_each_text(child.parent_generations) dependency ON true
@@ -1457,7 +1467,7 @@ export function createPostgresAuthoringRepository(
       if ((stage.stageKey === "source:synthesis" || stage.stageKey.startsWith("source:character:")) && !selection) return null;
       return {
         input,
-        snapshot: authoringExecutionSnapshotSchema.parse(job.executionSnapshot),
+        snapshot: snapshot.data,
         stageKey: stage.stageKey,
         parentOutputs: parents.rows.map((parent) => validateStageOutput(parent.stageKey, parent.output)),
         ...(job.kind === "story_source" && job.sourcePlan !== null && job.sourcePlan !== undefined ? { sourcePlan: job.sourcePlan } : {}),

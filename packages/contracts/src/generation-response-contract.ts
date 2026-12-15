@@ -342,6 +342,13 @@ export const frozenResponseContractsV2Schema = z.object({
   }
 });
 export type FrozenResponseContractsV2 = Readonly<z.infer<typeof frozenResponseContractsV2Schema>>;
+
+/** Only OpenRouter presets have implicit provider identity. Direct models pin it in the verified authority. */
+export function frozenResponseProviderType(frozen: FrozenResponseContractsV2) {
+  const authority = frozen.queuedPolicy.authority;
+  return authority.kind === "preset_trusted" ? "openrouter" : authority.providerType;
+}
+
 export function frozenResponseContractsV2SelectionHash(value: Readonly<Record<string, unknown>>): string {
   const { selectionHash: _selectionHash, ...selection } = value;
   return sha256Hex(canonicalJson(selection));

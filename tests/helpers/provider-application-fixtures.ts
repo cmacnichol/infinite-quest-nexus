@@ -1,3 +1,5 @@
+import { openAiOutputSchemaVersions, type ProviderOutputSchemaOperationV2, type SchemaVerificationV2 } from "@infinite-quest/contracts";
+import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import type { ProviderProfileInput } from "../../packages/contracts/src/generation.js";
 import { toSafeProviderConfiguration } from "../../packages/application/src/providers/index.js";
 import { initialOwnerId, type DatabaseClient, type DatabasePool } from "../../packages/database/src/pool.js";
@@ -8,6 +10,17 @@ import {
 } from "../../services/runtime/src/provider-application-composition.js";
 import { providerPromptProtocolVersion } from "../../services/runtime/src/provider-application-composition.js";
 import { currentIntegrationProviderTransport } from "../integration/provider-transport-test-helper.js";
+
+export function openAiVerificationFixture(baseUrl: string, model: string, operations: ProviderOutputSchemaOperationV2[]) {
+  const schemaVerifications = operations.map((operation): SchemaVerificationV2 => ({
+    version: 2, providerType: "openai", endpointIdentity: providerEndpointIdentity(baseUrl), model,
+    routeConfigHash: capabilityRouteConfigHash({ textResponseFormatPolicy: "required" }), adapterProtocol: "text-schema-adapter-v2",
+    operation, schemaHash: openAiOutputSchemaVersions(operation)[0]!.schemaHash, streaming: false,
+    verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z",
+    providerRoutingSlugs: [], nativeOpenTrackerObjects: true
+  }));
+  return { schemaVerifications, clock: () => Date.parse("2026-09-20T00:00:00.000Z") };
+}
 
 export function apiProviderGraph(pool: DatabasePool, credentialSecret: string) {
   return createApiProviderApplicationComposition(pool, {
