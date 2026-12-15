@@ -165,11 +165,11 @@ integration("the frozen context layout", () => {
     const profile = (providerType: string, configuration: object) => pool.query("UPDATE provider_profiles SET provider_type=$2, configuration=$3 WHERE id=$1", [providerProfileId, providerType, JSON.stringify(configuration)]);
     const replace = async () => (await application().enqueueReplacement((await campaign()).scope, generationRetryLatestRequestSchema.parse({ ...body(), expectedCurrentTurnNumber: 2 }))).id;
     try {
-      await profile("anthropic", { promptCacheLifetime: "5m" });
+      await profile("anthropic", { textResponseFormatPolicy: "legacy", promptCacheLifetime: "5m" });
       expect(await lifetime(await append(await campaign()))).toBe("5m");
       expect(await lifetime(await replace())).toBe("5m");
       // One hour is the default and is frozen as no value.
-      await profile("anthropic", { promptCacheLifetime: "1h" });
+      await profile("anthropic", { textResponseFormatPolicy: "legacy", promptCacheLifetime: "1h" });
       expect(await options(await append(await campaign()))).not.toHaveProperty("promptCacheLifetime");
       const request = generationRequestSchema.parse(body({ promptCacheLifetime: "5m" }, { promptCacheLifetime: "5m" }));
       expect(await options((await application().enqueueAppend((await campaign()).scope, request)).id)).not.toHaveProperty("promptCacheLifetime");
