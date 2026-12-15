@@ -21,8 +21,10 @@ export type TextProviderCapabilities = Readonly<{
     /** Modes the provider enforces while it decodes. Any other mode is a request in the prompt only. */
     enforcedModes: readonly TextResponseContractMode[];
     /**
-     * How support for a schema on one model is known before a verification record exists: the model list
-     * advertises parameters, or only a probe of the loaded model can tell.
+     * What shows that one model accepts a schema. `advertised_parameters`: the model list must advertise parameters,
+     * and a list that states none leaves support unknown. `probe`: a verification record written by a probe of the
+     * model is enough when the list states no parameters; a list that does state them must still name
+     * `requiredAdvertisedParameters`.
      */
     modelEvidence: "advertised_parameters" | "probe";
     /** Parameters a model must advertise, when it advertises any, before a schema may be sent. */
@@ -91,8 +93,11 @@ const TEXT_PROVIDER_CAPABILITIES = {
   openai_compatible: {
     dialects: chatCompletions,
     sampling: { temperature: true },
+    // `supported_parameters` is an OpenRouter field, not part of OpenAI's model list, so a server that follows the
+    // standard states no parameters and a verification record is the evidence (issue 334, 2026-12-15). A server whose
+    // list does state parameters and leaves out `response_format` is still refused.
     responseContracts: {
-      enforcedModes: ["json_object", "json_schema"], modelEvidence: "advertised_parameters",
+      enforcedModes: ["json_object", "json_schema"], modelEvidence: "probe",
       requiredAdvertisedParameters: ["response_format"], routedBySlug: false, answerInReasoningField: true
     },
     promptCache: "automatic",

@@ -633,7 +633,7 @@ describe("endpoint smoke test", () => {
     expect(result.records).toHaveLength(3);
   });
 
-  it("falls back to the LM Studio form of a schema when an OpenAI-compatible server refuses a keyword, and the record is admitted for a model that advertises the parameter", async () => {
+  it("falls back to the LM Studio form of a schema when an OpenAI-compatible server refuses a keyword, and the record is admitted unless the model list states parameters without the format", async () => {
     const { calls, fetcher } = chatServer({ refuseUniqueItems: true });
     const transport = smokeTransport(fetcher as typeof fetch);
     const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234/v1", operations: ["continuity_review", "choices"], transport });
@@ -648,15 +648,22 @@ describe("endpoint smoke test", () => {
     ]);
     expect(result.records.map(record => record.schemaHash)).toEqual([form.schemaHash, getProviderOutputSchemaV2("choices").schemaHash]);
 
-    // A record alone does not admit an OpenAI-compatible profile: its model list must also advertise the parameter.
+    // The record admits an OpenAI-compatible profile whose model list states no parameters, as a standard list does
+    // not. A list that states parameters must name the format.
     const capabilities = createProviderResponseFormatCapabilities({ records: result.records });
-    const eligibility = (supportedParameters: readonly string[] | null) => capabilities.eligibilityV2({
-      advertisement: supportedParameters ? { supportedParameters, discoveredAt: "2026-12-13T00:00:00.000Z" } : null,
-      providerType: "openai_compatible", endpointIdentity: result.records[0]!.endpointIdentity, model: MODEL, routeConfigHash: result.records[0]!.routeConfigHash,
+    const eligibility = (supportedParameters: readonly string[] | null, providerType: "openai_compatible" | "openrouter" = "openai_compatible", advertised = true) => capabilities.eligibilityV2({
+      advertisement: advertised ? { supportedParameters, discoveredAt: "2026-12-13T00:00:00.000Z" } : null,
+      providerType, endpointIdentity: result.records[0]!.endpointIdentity, model: MODEL, routeConfigHash: result.records[0]!.routeConfigHash,
       adapterProtocol: "text-schema-adapter-v2", operation: "continuity_review", schemaHash: form.schemaHash, streaming: false, now: "2026-12-14T00:00:00.000Z"
     });
     expect(eligibility(["response_format"])).toMatchObject({ status: "verified" });
-    expect(eligibility(null)).toMatchObject({ status: "unknown", reason: "missing_metadata" });
+    expect(eligibility(null)).toMatchObject({ status: "verified", verification: { schemaHash: form.schemaHash } });
+    expect(eligibility(null, "openai_compatible", false)).toMatchObject({ status: "verified" });
+    expect(eligibility(["temperature"])).toMatchObject({ status: "unsupported", reason: "not_advertised" });
+    expect(eligibility([])).toMatchObject({ status: "unsupported", reason: "not_advertised" });
+    // OpenRouter is unchanged: its model list is the evidence, and a list that states nothing leaves support unknown.
+    expect(eligibility(null, "openrouter")).toMatchObject({ status: "unknown", reason: "missing_metadata" });
+    expect(eligibility(null, "openrouter", false)).toMatchObject({ status: "unknown", reason: "missing_metadata" });
   });
 
   it("reports every version as failed when an OpenAI-compatible server passes none", async () => {

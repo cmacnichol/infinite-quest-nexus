@@ -16,6 +16,10 @@ The source synthesis and source character registries retain their original wire 
 
 LM Studio's grammar converter drops the pattern used for nonblank strings. Nexus registers compatible wire versions without that pattern and checks the original constraint after decoding provider JSON. The existing schema versions and the paragraph encoding rules retain their identities for previously frozen jobs.
 
+## Amendment 2026-12-15: OpenAI-compatible profiles
+
+The same evidence rule now applies to the OpenAI-compatible provider type (issue 334). Before, such a profile needed a verification record and a model list that advertised `response_format` in `supported_parameters`. That field is OpenRouter's; OpenAI's model list describes a model by `id`, `object`, `created` and `owned_by`, and names no parameters. The old rule therefore blocked every server that follows the standard, including LM Studio's compatible endpoint, although a probe of those servers passed every schema-bound request. A current record is now enough when the model list states no parameters. A list that states parameters and leaves out `response_format` remains a rejection. OpenRouter is unchanged: its model list must advertise `response_format` and `structured_outputs`. The capability declaration of each provider type carries the rule (`responseContracts.modelEvidence`).
+
 ## Consequences
 
 An operator verifies the schemas supported by a configured local model before requiring them. New text work can use those verified schemas without a second provider profile. Native chat remains available for compatibility and for operations without current verification under the automatic policy. The existing deadline, credential scope, destination policy and transactional turn acceptance apply to both routes.

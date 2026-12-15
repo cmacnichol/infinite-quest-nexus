@@ -35,6 +35,12 @@ An **OpenAI** profile sends requests to OpenAI's own Responses API. Requests are
 - **Refusals and cut-off responses.** A response that OpenAI refuses or stops with its content filter fails as a refusal, also when the response was bound to a schema. A response cut at the **Maximum output** is reported as cut off, as with other providers.
 - **Roles.** An OpenAI profile generates text. It cannot be an illustration or an embedding provider.
 
+## OpenAI-compatible
+
+An **OpenAI-compatible** profile sends Chat Completions requests to any server that speaks that API, such as LM Studio's compatible endpoint.
+
+- **Structured output.** With **Require verified schema**, Nexus sends a schema only when the operator's verification file has a current record for the model, operation and delivery mode. This needs native text execution admission. The smoke test writes these records; see [Smoke tests for LM Studio and OpenAI-compatible servers](../../installation/provider-configuration.md#smoke-tests-for-lm-studio-and-openai-compatible-servers). A record is enough when the server's model list states no parameters, as a list that follows OpenAI's standard does. When the list states parameters and leaves out `response_format`, the model is not sent a schema. The provider editor shows each operation with a current record as verified.
+
 ## Model prices
 
 Anthropic and OpenAI do not send a cost with a response and do not list prices with their models. An Anthropic or OpenAI profile therefore has a **Model prices** section, where you enter the prices of each model you use. With a price entered, the turn cost appears where it appears for a provider that reports cost, such as OpenRouter. Without one, Nexus records token counts and no cost.
