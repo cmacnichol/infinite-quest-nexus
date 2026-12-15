@@ -23,6 +23,7 @@ import {
 } from "../../scripts/lib/structured-output-probe.js";
 import { main as probeCli } from "../../scripts/probe-structured-output.js";
 import { runAnthropicSmoke } from "../../scripts/lib/anthropic-smoke.js";
+import { runOpenAiSmoke } from "../../scripts/lib/openai-smoke.js";
 import { createProviderTransport } from "../../packages/story-engine/src/providers.js";
 
 const options = {
@@ -376,6 +377,151 @@ describe("Anthropic smoke test", () => {
     await transport.close();
     expect(result.steps[2]).toMatchObject({ ok: false, detail: expect.stringContaining("breaks a limit of the original schema") });
     expect(result.records).toEqual([]);
+  });
+});
+
+describe("OpenAI smoke test", () => {
+  const smokeTransport = (fetcher: typeof fetch) => createProviderTransport({
+    fetcher,
+    policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 443, servername: url.hostname }; } }
+  });
+  const usage = (cached: number) => ({ input_tokens: 12, input_tokens_details: { cached_tokens: cached, cache_write_tokens: 0 },
+    output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 17 });
+  // The account answers an alias with the dated model it points at.
+  const response = (text: string, cached = 0) => ({ id: "resp_1", object: "response", model: "gpt-test-model-2026-01-01", status: "completed",
+    store: false, error: null, incomplete_details: null, usage: usage(cached),
+    output: [{ id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }] });
+  const event = (type: string, body: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`;
+  const stream = (text: string) => new Response([
+    event("response.created", { response: { ...response(""), status: "in_progress", output: [], usage: null } }),
+    event("response.output_text.delta", { item_id: "msg_1", output_index: 0, content_index: 0, delta: text }),
+    event("response.completed", { response: response(text) })
+  ].join(""), { headers: { "content-type": "text/event-stream" } });
+  const choices = { choices: ["Inspect the marker.", "Wait nearby.", "Follow the trail.", "Return to camp."], custom_action_suggestion: "Describe a careful next step." };
+  const base = { baseUrl: "https://api.openai.com/v1", model: "gpt-test-model", apiKey: "test-key", profileStreaming: true,
+    promptCacheKey: "a".repeat(64), now: () => new Date("2026-12-13T00:00:00.000Z") };
+  /** Answers like an account that caches: a keyed request reads the cache from its second arrival on. */
+  const account = (schemaText: (body: Record<string, any>) => string, cachedOnRepeat = 1_024) => {
+    const bodies: Record<string, any>[] = [];
+    let keyed = 0;
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      const text = body.text ? schemaText(body) : "The smoke test reached me.";
+      if (body.prompt_cache_key) return Response.json(response(text, keyed++ ? cachedOnRepeat : 0));
+      return body.stream ? stream(text) : Response.json(response(text));
+    });
+    return { bodies, fetcher };
+  };
+
+  it("sends a plain turn in each delivery mode, a repeated turn and one schema-bound request, and returns a record that the registry admits", async () => {
+    const { bodies, fetcher } = account(() => JSON.stringify(choices));
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runOpenAiSmoke({ ...base, operations: ["choices"], transport });
+    await transport.close();
+
+    const schema = getProviderOutputSchemaV2("choices");
+    expect(result.steps.map(step => [step.name, step.streaming, step.status])).toEqual([
+      ["turn", false, "passed"], ["turn", true, "passed"], ["cache write", false, "passed"], ["cache read", false, "passed"],
+      [schema.version, false, "passed"]
+    ]);
+    expect(result.steps[0]?.detail).toBe("stop reason completed, 12 input, 0 cached, 5 output tokens");
+    expect(result.steps[3]?.detail).toBe("stop reason completed, 12 input, 1024 cached, 5 output tokens");
+    expect(fetcher.mock.calls.every(call => String(call[0]) === "https://api.openai.com/v1/responses")).toBe(true);
+    expect(bodies.map(body => [Boolean(body.stream), body.prompt_cache_key, body.text?.format?.type])).toEqual([
+      [false, undefined, undefined], [true, undefined, undefined],
+      [false, "a".repeat(64), undefined], [false, "a".repeat(64), undefined], [false, undefined, "json_schema"]
+    ]);
+    // Both repeated turns send the same prompt, long enough for OpenAI to cache.
+    expect(bodies[3]).toEqual(bodies[2]);
+    expect(String(bodies[2]!.instructions).length).toBeGreaterThan(16_000);
+    expect(bodies[4]!.text.format).toMatchObject({ strict: true, name: schema.name });
+    expect(result.records).toEqual([expect.objectContaining({
+      version: 2, providerType: "openai", model: "gpt-test-model", operation: "choices", schemaHash: schema.schemaHash,
+      streaming: false, verifiedAt: "2026-12-13T00:00:00.000Z", expiresAt: "2027-01-12T00:00:00.000Z", providerRoutingSlugs: []
+    })]);
+
+    const path = join(tmpdir(), `openai-smoke-${crypto.randomUUID()}.json`);
+    await writeFile(path, JSON.stringify(result.records));
+    try {
+      const registry = loadSchemaVerificationFile(path, { now: () => Date.parse("2026-12-14T00:00:00.000Z") });
+      const record = result.records[0]!;
+      expect(createProviderResponseFormatCapabilities(registry).eligibilityV2({
+        advertisement: null, providerType: "openai", endpointIdentity: record.endpointIdentity, model: record.model, routeConfigHash: record.routeConfigHash,
+        adapterProtocol: "text-schema-adapter-v2", operation: "choices", schemaHash: schema.schemaHash, streaming: false, now: "2026-12-14T00:00:00.000Z"
+      })).toMatchObject({ status: "verified" });
+    } finally { await unlink(path); }
+  });
+
+  it("passes every operation when the provider returns the form it was shown, with the wire version where OpenAI needs one", async () => {
+    const { fetcher } = account(body => { const prompt = String(body.input[0].content); return prompt.slice(prompt.indexOf(": ") + 2); });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const operations = providerOutputSchemaOperationV2Schema.options;
+    const result = await runOpenAiSmoke({ ...base, operations, transport });
+    await transport.close();
+
+    const schemaSteps = result.steps.slice(4);
+    expect(schemaSteps.filter(step => step.status !== "passed")).toEqual([]);
+    expect(schemaSteps.map(step => [step.name, step.streaming])).toEqual(operations.flatMap(operation => {
+      const version = openAiOutputSchemaVersions(operation)[0]!.version;
+      return operation === "story" ? [[version, false], [version, true]] : [[version, false]];
+    }));
+    expect(schemaSteps.map(step => step.name).filter(name => name.endsWith("-openai-wire")).length).toBeGreaterThanOrEqual(5);
+    expect(result.records).toHaveLength(schemaSteps.length);
+  });
+
+  it("fails the repeated turn when OpenAI reports no cached tokens", async () => {
+    const { fetcher } = account(() => JSON.stringify(choices), 0);
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runOpenAiSmoke({ ...base, operations: [], transport });
+    await transport.close();
+    expect(result.steps.map(step => [step.name, step.status])).toEqual([["turn", "passed"], ["turn", "passed"], ["cache write", "passed"], ["cache read", "failed"]]);
+    expect(result.steps[3]?.detail).toContain("no cached tokens reported");
+  });
+
+  it("sends nothing more when the first plain turn fails, and reports the rest as not run", async () => {
+    const fetcher = vi.fn(async () => Response.json({ error: { message: "Incorrect API key provided: test-key.", type: "invalid_request_error", param: null, code: "invalid_api_key" } }, { status: 401 }));
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const reported: string[] = [];
+    const result = await runOpenAiSmoke({ ...base, operations: ["choices"], transport, report: step => reported.push(`${step.name}:${step.status}`) });
+    await transport.close();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(reported).toEqual(["turn:failed", "turn:not_run", "cache write:not_run", "cache read:not_run", `${getProviderOutputSchemaV2("choices").version}:not_run`]);
+    expect(result.steps[0]?.detail).toContain("HTTP 401");
+    expect(result.steps[0]?.detail).toContain("Incorrect API key provided: [key removed].");
+    expect(JSON.stringify(result)).not.toContain("test-key");
+    expect(result.records).toEqual([]);
+  });
+
+  it("sends nothing more when the first plain turn is answered by another model", async () => {
+    const fetcher = vi.fn(async () => Response.json({ ...response("Reached."), model: "other-model" }));
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runOpenAiSmoke({ ...base, operations: ["choices"], transport });
+    await transport.close();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result.steps.map(step => step.status)).toEqual(["failed", "not_run", "not_run", "not_run", "not_run"]);
+    expect(result.steps[0]?.detail).toContain("returned model other-model");
+  });
+
+  it("reports a rejected schema with what the provider said, and fails output that breaks the checks Nexus applies", async () => {
+    const rejecting = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.text) return Response.json({ error: { message: "Invalid schema for response_format.", type: "invalid_request_error", param: "text.format.schema", code: "invalid_json_schema" } }, { status: 400 });
+      return body.stream ? stream("Reached.") : Response.json(response("Reached.", 64));
+    });
+    let transport = smokeTransport(rejecting as typeof fetch);
+    const rejected = await runOpenAiSmoke({ ...base, operations: ["choices"], transport });
+    await transport.close();
+    expect(rejected.steps[4]).toMatchObject({ status: "failed", detail: expect.stringContaining("HTTP 400") });
+    expect(rejected.steps[4]?.detail).toContain("provider_schema_unsupported");
+    expect(rejected.records).toEqual([]);
+
+    const { fetcher } = account(() => JSON.stringify({ ...choices, choices: ["Only one."] }));
+    transport = smokeTransport(fetcher as typeof fetch);
+    const broken = await runOpenAiSmoke({ ...base, operations: ["choices"], transport });
+    await transport.close();
+    expect(broken.steps[4]?.status).toBe("failed");
+    expect(broken.records).toEqual([]);
   });
 });
 
