@@ -16,6 +16,7 @@ import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest
 import {
   incompleteStreamError,
   isStreamFailure,
+  observedOpenAiStreamModel,
   streamFailureError,
   readSseStream,
   responseContractEvidence,
@@ -179,6 +180,9 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       }
     }
     evidence = responseContractStreamEvidence(response, allData, finalData, content);
+    if (profile.providerType === "openai_compatible") {
+      evidence.returnedModel = observedOpenAiStreamModel(profile, allData.map(item => item.model));
+    }
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
     // A response can fail after it began: the error arrives inside the stream, under HTTP 200.
     const sseError = allData.find(isStreamFailure);
@@ -207,14 +211,16 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
     content = completedContent(content, finishReason, usageObj);
     const responseId = String(allData.map((item) => item.id).find(Boolean) || finalData.id || "");
-    const modelInstanceId = String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
+    const modelInstanceId = profile.providerType === "openai_compatible" ? evidence.returnedModel ?? ""
+      : String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
     return {
       content: content.trim(),
       responseId,
       finishReason,
       outputLimited: limitReason([finishReason]),
       modelInstanceId,
-      returnedModel: safeObservedIdentity(allData.map((item) => item.model).find(Boolean)) ?? safeObservedIdentity(finalData.model),
+      returnedModel: profile.providerType === "openai_compatible" ? evidence.returnedModel
+        : safeObservedIdentity(allData.map((item) => item.model).find(Boolean)) ?? safeObservedIdentity(finalData.model),
       returnedProviderRoute: safeObservedIdentity(allData.map((item) => item.provider).find(Boolean)) ?? safeObservedIdentity(finalData.provider),
       usage: {
         inputTokens: Number(usageObj.prompt_tokens || 0),
@@ -244,7 +250,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     responseId: String(data.id || ""),
     finishReason,
     outputLimited: limitReason([finishReason]),
-    modelInstanceId: String(data.model || profile.model),
+    modelInstanceId: profile.providerType === "openai_compatible" ? safeObservedIdentity(data.model) ?? "" : String(data.model || profile.model),
     returnedModel: safeObservedIdentity(data.model),
     returnedProviderRoute: safeObservedIdentity(data.provider),
     usage: {

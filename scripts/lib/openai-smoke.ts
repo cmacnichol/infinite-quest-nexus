@@ -7,6 +7,7 @@ import {
 } from "../../packages/contracts/src/provider-output-schema.js";
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
+import { matchesOpenAiModel } from "../../packages/story-engine/src/providers/text/openai-model.js";
 import { failureDetail, usageDetail } from "./anthropic-smoke.js";
 import { syntheticRequestInput, validateResponse } from "./structured-output-probe.js";
 
@@ -74,9 +75,8 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
     input.report?.(step);
   };
   const outcome = (ok: boolean) => ok ? "passed" as const : "failed" as const;
-  // The adapter reports a dated model name as the name that was asked for, so an exact match is expected.
-  const sameModel = (returned: string | null | undefined) => returned === input.model;
-  const modelDetail = (returned: string | null | undefined) => sameModel(returned) ? "" : `, returned model ${String(returned)}`;
+  const sameModel = (returned: string | null | undefined) => matchesOpenAiModel(endpointIdentity, input.model, returned);
+  const modelDetail = (returned: string | null | undefined) => returned === input.model ? "" : `, returned model ${String(returned)}`;
   // Set when the first request fails, by an error or by its checks: later requests would be billed for a run that cannot pass.
   let unreachable = false;
   const skipped = "not sent, because the first plain turn failed";

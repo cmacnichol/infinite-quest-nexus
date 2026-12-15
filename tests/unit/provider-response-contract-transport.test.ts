@@ -221,6 +221,20 @@ describe("prepared response-contract transport", () => {
     expect(error.message).not.toContain("private error detail");
   });
 
+  it("keeps the conflicting Chat model when the connection drops after an initial echo", async () => {
+    const frames = [profile.model, "sibling"].map(model => "data: " + JSON.stringify({
+      id: "stream-id", model, choices: [{ delta: { content: "part" } }]
+    }) + "\n\n");
+    const client = transport(async () => new Response(sse(frames, new Error("disconnected")), {
+      headers: { "content-type": "text/event-stream" }
+    }));
+    try {
+      await expect(callTextProvider({ ...profile, providerType: "openai_compatible" }, {
+        systemPrompt: "system", input: "input", onChunk: vi.fn(), responseContract: contract("json_object", true)
+      }, client)).rejects.toMatchObject({ responseId: "stream-id", returnedModel: "sibling", partialContent: "partpart" });
+    } finally { await client.close(); }
+  });
+
   it.each(["json_object", "json_schema"] as const)("fails a prepared stream after content on a generic SSE error event for %s", async (mode) => {
     const response = new Response(sse([
       `data: ${JSON.stringify({ id: "generic-id", model: "actual-model", provider: "actual-route", choices: [{ delta: { content: "partial" } }] })}\n\n`,

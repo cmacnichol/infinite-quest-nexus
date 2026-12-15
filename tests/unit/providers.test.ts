@@ -1905,12 +1905,45 @@ describe("OpenAI Responses", () => {
     });
     expect(result).toMatchObject({
       content: "{\"narration\":\"Done.\"}", responseId: "resp_01", finishReason: "completed", outputLimited: false,
-      returnedModel: "gpt-test-model", modelInstanceId: "gpt-test-model-2026-01-01", reportedCost: null, usageReported: true,
+      returnedModel: "gpt-test-model-2026-01-01", modelInstanceId: "gpt-test-model-2026-01-01", reportedCost: null, usageReported: true,
       rawMetadata: { model: "gpt-test-model-2026-01-01", status: "completed", reasoningTokens: 60 }
     });
     expect(result.usage).toEqual({ inputTokens: 1000, outputTokens: 70, totalTokens: 1070, cachedInputTokens: 900, cacheWriteInputTokens: 50 });
     expect(result.observedUsage).toEqual(result.usage);
   });
+
+  it.each([
+    ["gpt-4.1-mini", "gpt-4.1-mini-2025-04-14", true],
+    ["gpt-4.1-2025-04-14", "gpt-4.1", false],
+    ["gpt-4o", "gpt-4o-2024-08-06", true],
+    ["gpt-4o", "gpt-4o-2024-11-20", false],
+    ["gpt-5.4", "gpt-5.4-pro-2026-03-05", false],
+    ["gpt-5.4-pro", "gpt-5.4-pro-2026-03-05", true],
+    ["gpt-test-model", "gpt-test-model-2026-01-01", false]
+  ] as const)("checks prices in the documented alias direction from %s to %s", async (model, returned, matches) => {
+    const priced = { ...openAi, baseUrl: "https://api.openai.com/", model, configuration: { modelPrices: { [model]: { input: "0.01", output: "0.02" } } } };
+    const result = await callTextProvider(priced, request, answer(reply({ model: returned, usage: { input_tokens: 12, output_tokens: 5 } })));
+    expect(result.returnedModel).toBe(returned);
+    expect(result.reportedCost).toEqual(matches ? { amount: "0.22", currency: "USD" } : null);
+  });
+
+  it.each(["gpt-4.1", "gpt-4.1-2025-04-14", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14", "gpt-4.1-gateway", undefined])(
+    "preserves the served ID and only prices failed calls by the verified model (%s)", async (model) => {
+      const priced = { ...openAi, model: "gpt-4.1", configuration: { modelPrices: { "gpt-4.1": { input: "0.01", output: "0.02" } } } };
+      const response = reply({ model, status: "failed", output: [], usage: { input_tokens: 12, output_tokens: 5 } });
+      for (const streaming of [false, true]) {
+        const transport = streaming ? createTestProviderTransport(async () => new Response(
+          "data: " + JSON.stringify({ type: "response.failed", response }) + "\n\n",
+          { headers: { "content-type": "text/event-stream" } })) : answer(response);
+        const error = await callTextProvider(priced, { ...request, ...(streaming ? { onChunk: vi.fn() } : {}) }, transport)
+          .catch((failure: unknown) => failure);
+        expect(error).toMatchObject({ returnedModel: model ?? null, observedUsage: { inputTokens: 12, outputTokens: 5 } });
+        if (model === priced.model || model === "gpt-4.1-2025-04-14") {
+          expect(error).toMatchObject({ observedReportedCost: { amount: "0.22", currency: "USD" } });
+        } else expect(error).not.toHaveProperty("observedReportedCost");
+        await transport.close();
+      }
+    });
 
   it("routes a campaign's turns to one prompt cache, and a repeat turn reads from it", async () => {
     const sent: Array<{ body: Record<string, unknown>; headers: unknown }> = [];

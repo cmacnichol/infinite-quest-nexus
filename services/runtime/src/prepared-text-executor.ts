@@ -149,6 +149,7 @@ export function createPreparedTextExecutor(input: Readonly<{
             });
           }
           authorized.set(candidateOrdinal, current);
+          return { providerType: current.providerType, endpointIdentity: plan.endpointReference };
         },
         async invoke(attempt) {
           if (execution.currentClaim && !await execution.currentClaim()) {

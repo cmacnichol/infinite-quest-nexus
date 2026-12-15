@@ -8,7 +8,7 @@ import { cacheTokenCounts, reportedTokenCount, totalInputTokens } from "../../pr
 import type { ProviderRequest, ProviderResult, TextProviderProfile } from "../../providers.js";
 import { openAiResponsesWire } from "./openai-responses-wire.js";
 import { checkedStoryRequest, reportResponseHeaders, sendPreparedProviderRequest, suppliedPreparedRequest } from "./prepared.js";
-import { incompleteStreamError, readSseStream, safeObservedIdentity, safeResponseIdentity } from "./stream.js";
+import { incompleteStreamError, observedOpenAiStreamModel, readSseStream, safeObservedIdentity, safeResponseIdentity } from "./stream.js";
 
 /** OpenAI's Responses API (`POST /v1/responses`), stateless, streamed or whole. */
 
@@ -85,14 +85,21 @@ function streamFailure(event: Record<string, any>): Error {
 async function streamedResponse(response: Response, profile: TextProviderProfile, request: ProviderRequest, url: string): Promise<Record<string, any>> {
   // The events are also kept here, so a stream that breaks while it is read still reports its id and usage.
   const records: Record<string, any>[] = [];
+  const models: unknown[] = [];
   let content = "";
   const terminal = () => records.findLast((record) => record.type !== "error" && record.type !== "response.created");
+  const servedModel = () => {
+    // A terminal response is a complete response and must identify the model itself.
+    if (terminal() && !safeObservedIdentity(terminal()?.response?.model)) return null;
+    return observedOpenAiStreamModel(profile, models);
+  };
   const evidence = () => {
     const responseId = safeResponseIdentity(terminal()?.response?.id)
       ?? safeResponseIdentity(records.find((record) => record.type === "response.created")?.response?.id);
     const { reported, usage } = usageOf(terminal()?.response?.usage);
     return {
       partialContent: content,
+      returnedModel: servedModel(),
       ...(responseId ? { responseId, providerResponseId: responseId } : {}),
       ...(reported ? { observedUsage: usage } : {})
     };
@@ -104,6 +111,7 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
       await request.onChunk!(delta, accumulated);
     }, (document, state, eventName) => {
       const event = openAiResponsesWire.interpretStream(document, state, eventName);
+      if (event?.observedModel !== undefined) models.push(event.observedModel);
       if (event?.record) records.push(event.record);
       return event;
     }, profile, "story generation", url));
@@ -119,6 +127,7 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
   const { refusal } = outputParts(closing.output);
   return {
     ...closing,
+    model: servedModel(),
     output: [{ type: "message", content: [
       { type: "output_text", text: content },
       ...(refusal === null ? [] : [{ type: "refusal", refusal }])
@@ -174,7 +183,8 @@ async function sendOpenAiResponses(
   const { text, refusal } = outputParts(data.output);
   const status = typeof data.status === "string" ? data.status.slice(0, 100) : "";
   const incompleteReason = typeof data.incomplete_details?.reason === "string" ? data.incomplete_details.reason.slice(0, 100) : "";
-  const evidence = { responseId, providerResponseId: responseId || null, partialContent: text, ...(reported ? { observedUsage: usage } : {}) };
+  const returnedModel = safeObservedIdentity(data.model);
+  const evidence = { responseId, returnedModel, providerResponseId: responseId || null, partialContent: text, ...(reported ? { observedUsage: usage } : {}) };
   // The status says whether the content can be used, so it is read first.
   if (refusal !== null || (status === "incomplete" && incompleteReason === "content_filter")) {
     throw Object.assign(new Error("The provider refused the request."), { ...evidence, routeFailureReason: "refusal", diagnosticCode: "provider_refusal" });
@@ -193,7 +203,6 @@ async function sendOpenAiResponses(
     throw Object.assign(new ProviderHttpError(502, null,
       `Provider stopped before the response completed${detail ? ` (${detail})` : ""}.`), evidence);
   }
-  const returned = safeObservedIdentity(data.model);
   const finishReason = outputLimited ? incompleteReason : status;
   let content = text.trim();
   // A response cut at the output limit is not complete JSON, so it is not decoded.
@@ -205,15 +214,14 @@ async function sendOpenAiResponses(
     responseId,
     finishReason,
     outputLimited,
-    modelInstanceId: returned ?? profile.model,
-    // An alias answers with the dated model it points at. That is the requested model, not another one.
-    returnedModel: returned && returned.startsWith(`${profile.model}-`) ? profile.model : returned,
+    modelInstanceId: returnedModel ?? "",
+    returnedModel,
     returnedProviderRoute: null,
     usage,
     usageReported: reported,
     ...(reported ? { observedUsage: usage } : {}),
     reportedCost: null,
-    rawMetadata: { model: returned ?? "", status: finishReason, ...(reasoningTokens === null ? {} : { reasoningTokens }) },
+    rawMetadata: { model: returnedModel ?? "", status: finishReason, ...(reasoningTokens === null ? {} : { reasoningTokens }) },
     preparedRequest: { body: prepared.body, payloadHash: prepared.payloadHash }
   };
 }

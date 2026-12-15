@@ -16,6 +16,8 @@ import {
   type ProviderRequest,
   type ProviderResult
 } from "../../packages/story-engine/src/providers.js";
+import { runOpenAiSmoke } from "../../scripts/lib/openai-smoke.js";
+import { runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { createPreparedTextExecutor } from "../../services/runtime/src/prepared-text-executor.js";
 import { createSharedTextProviderCapacity } from "../../services/runtime/src/text-provider-capacity.js";
 
@@ -606,4 +608,112 @@ describe("prepared text executor stream durability", () => {
     expect(JSON.parse(sentBodies[0]!)).toEqual(JSON.parse(originalBody));
     expect(completions).toEqual([expect.objectContaining({ outcome: "failed" })]);
   });
+});
+
+describe("OpenAI served model evidence", () => {
+  const model = "gpt-4.1";
+  const official = "https://api.openai.com/v1";
+  const gateway = "https://gateway.test/v1";
+  const cases = [
+    [official, model, true],
+    [official, "gpt-4.1-2025-04-14", true],
+    [official, "gpt-4.1-mini", false],
+    [official, "gpt-4.1-mini-2025-04-14", false],
+    [official, "gpt-4.1-2099-01-01", false],
+    [official, "gpt-4.1-gateway", false],
+    [official, undefined, false],
+    [gateway, model, true],
+    [gateway, "gpt-4.1-2025-04-14", false]
+  ] as const;
+
+  for (const providerType of ["openai", "openai_compatible"] as const) {
+    it.each(cases)(providerType + " at %s serving %s checks both delivery modes against the frozen request", async (baseUrl, returned, matches) => {
+      const native = providerType === "openai";
+      const endpointIdentity = hash(baseUrl);
+      const frozen = new Map<boolean, string>();
+      const sent: string[] = [];
+      let phase: "whole" | "stream" | "replay" = "whole";
+      const transport = createProviderTransport({
+        policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 443, servername: url.hostname }; } },
+        fetcher: async (url, init) => {
+          if (String(url).endsWith("/models")) return Response.json({ data: [{ id: model }] });
+          const raw = String(init?.body);
+          const body = JSON.parse(raw);
+          const schema = native ? body.text : body.response_format?.type === "json_schema";
+          if (phase === "replay") sent.push(raw);
+          else if (schema && phase === "stream") frozen.set(Boolean(body.stream), raw);
+          const passWhole = phase === "stream" && !matches && !body.stream;
+          const served = schema && !passWhole ? returned : model;
+          const prompt = native ? body.input[0].content : body.messages.at(-1).content;
+          const text = schema ? prompt.slice(prompt.indexOf(": ") + 2) : "{}";
+          const headers = { "content-type": "text/event-stream" };
+          const event = (value: unknown) => "data: " + JSON.stringify(value) + "\n\n";
+          if (native) {
+            const response = { id: "resp_1", status: "completed", model: served,
+              usage: { input_tokens: 12, output_tokens: 5, input_tokens_details: { cached_tokens: schema ? 0 : 1 } },
+              output: [{ type: "message", content: [{ type: "output_text", text }] }] };
+            // A sibling in the opening event cannot be hidden by a closing event that echoes the request.
+            if (!body.stream) return Response.json(response);
+            const intermediate = served === "gpt-4.1-mini-2025-04-14" ? "response.in_progress"
+              : served === "gpt-4.1-gateway" ? "response.queued" : null;
+            const closing = intermediate || served === "gpt-4.1-mini" ? { ...response, model } : response;
+            return new Response(event({ type: "response.created", response: { id: response.id, model: intermediate ? model : served } })
+              + (intermediate ? event({ type: intermediate, response: { id: response.id, model: served } }) : "")
+              + event({ type: "response.output_text.delta", delta: text })
+              + event({ type: "response.completed", response: closing }), { headers });
+          }
+          const chat = { id: "chat_1", model: served, usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 } };
+          // The first Chat chunk may echo the request before another identifies the sibling.
+          const first = served === "gpt-4.1-mini" ? event({ id: chat.id, model, choices: [{ delta: { role: "assistant" } }] }) : "";
+          return body.stream ? new Response(first + event({ ...chat, choices: [{ delta: { content: text }, finish_reason: "stop" }] })
+            + "data: [DONE]\n\n", { headers }) : Response.json({ ...chat, choices: [{ message: { content: text }, finish_reason: "stop" }] });
+        }
+      });
+      try {
+        const smoke = { baseUrl, model, transport, profileStreaming: true, operations: ["story"] as const };
+        const probe = () => native
+          ? runOpenAiSmoke({ ...smoke, apiKey: "test-key", promptCacheKey: "a".repeat(64) })
+          : runEndpointSmoke({ ...smoke, providerType: "openai_compatible" });
+        const detail = "returned model " + (returned ?? "null");
+        if (!matches) {
+          const rejected = await probe();
+          expect(rejected.records).toEqual([]);
+          expect(rejected.steps).toContainEqual(expect.objectContaining({ streaming: false, status: "failed", detail: expect.stringContaining(detail) }));
+        }
+        // A failed whole probe can end a schema check early. Let it pass so the stream is tested independently.
+        phase = "stream";
+        const report = await probe();
+        if (matches) expect(report.records.map(record => [record.model, record.streaming])).toEqual([[model, false], [model, true]]);
+        else expect(report.records.filter(record => record.streaming)).toEqual([]);
+        expect(report.steps.at(-1)).toMatchObject({ streaming: true, status: matches ? "passed" : "failed" });
+        if (returned !== model) expect(report.steps.at(-1)?.detail).toContain(detail);
+        expect(frozen.size).toBe(2);
+        phase = "replay";
+        for (const [streaming, body] of frozen) {
+          const attempts = repository(vi.fn(async () => ({} as PhysicalAttemptRecord)));
+          const complete = vi.spyOn(attempts, "complete");
+          const executor = createPreparedTextExecutor({ attempts, loadAuthority: async () => ({
+            ...authority(request => callTextProvider({
+              providerType, baseUrl, model, contextWindowTokens: 32_768, maxOutputTokens: 4_096, temperature: 0,
+              configuration: { modelPrices: { [model]: { input: "0.01", output: "0.02" } } }
+            }, request, transport)), model, providerType, endpointIdentity
+          }) });
+          const input = executionInput(vi.fn());
+          const draft = { ...input.plan, selection: { kind: "model" as const, modelId: model }, endpointReference: endpointIdentity,
+            candidates: [{ ...input.plan.candidates[0]!, modelId: model }] };
+          const call = executor.execute({ ...input, plan: { ...draft, planHash: textExecutionPlanHash(draft) },
+            request: { systemPrompt: "System.", input: "Act.", ...(streaming ? { onChunk: vi.fn() } : {}) },
+            preparedRequest: { ...input.preparedRequest, body, payloadHash: hash(body) } });
+          if (matches) await expect(call).resolves.toMatchObject({ returnedModel: returned, modelInstanceId: returned });
+          else await expect(call).rejects.toMatchObject({ reason: "invalid_identity", returnedModel: returned ?? null });
+          expect(complete.mock.calls[0]?.[2]).toMatchObject({
+            outcome: matches ? "succeeded" : "failed", returnedModel: returned ?? null,
+            usage: { inputTokens: 12, outputTokens: 5 },
+            reportedCost: native && matches ? { amount: "0.22", currency: "USD" } : null
+          });
+        }
+        expect(sent).toEqual([...frozen.values()]);
+      } finally { await transport.close(); }
+    });
+  }
 });
