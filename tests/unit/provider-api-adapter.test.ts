@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createProviderApplicationAdapter } from "../../services/api/src/provider-application-adapter.js";
 import { providerEndpointIdentity } from "../../services/runtime/src/provider-capability-cache.js";
 import { lmStudioOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
+import { capabilityRouteConfigHash } from "../../packages/contracts/src/provider-capability-identity.js";
+import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 
 const owner = "00000000-0000-4000-8000-000000000001";
 const id = "00000000-0000-4000-8000-000000000002";
@@ -37,6 +39,34 @@ describe("provider API configuration boundary", () => {
     const [profile] = await value.adapter.list(owner);
     expect(profile?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
       operation: "story", streaming: true, status: "verified", schemaHash: story.schemaHash, schemaVersion: story.version
+    }));
+  });
+
+  it("shows a verified schema on an OpenAI-compatible profile whose server lists no parameters, and leaves OpenRouter unknown", async () => {
+    const story = lmStudioOutputSchemaVersions("story")[0]!;
+    const baseUrl = "http://server.test:1234/v1";
+    const configuration = { textResponseFormatPolicy: "required" };
+    const records = [false, true].map((streaming) => ({
+      version: 2 as const, providerType: "openai_compatible" as const, endpointIdentity: providerEndpointIdentity(baseUrl), model: "model",
+      routeConfigHash: capabilityRouteConfigHash(configuration), adapterProtocol: "text-schema-adapter-v2" as const, operation: "story" as const,
+      schemaHash: story.schemaHash, streaming, verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
+      providerRoutingSlugs: [], nativeOpenTrackerObjects: story.requiresOpenTrackerObjects
+    }));
+    const capabilities = createProviderResponseFormatCapabilities({ records, now: () => Date.parse("2026-12-15T00:00:00.000Z") });
+    const value = adapter({ ...capabilities, nativeTextExecutionPlanAdmission: true });
+    const health = { status: "healthy", consecutiveFailures: 0, lastCheckedAt: null };
+    value.application.listProfiles.mockResolvedValue([
+      { ...input, id, providerType: "openai_compatible", baseUrl, configuration, health },
+      { ...input, id, configuration, health }
+    ]);
+    const [compatible, openRouter] = await value.adapter.list(owner);
+    for (const streaming of [false, true]) {
+      expect(compatible?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
+        operation: "story", streaming, status: "verified", schemaVersion: story.version, schemaHash: story.schemaHash
+      }));
+    }
+    expect(openRouter?.responseFormatCapability?.operations).toContainEqual(expect.objectContaining({
+      operation: "story", streaming: false, status: "unknown", reason: "missing_metadata"
     }));
   });
 

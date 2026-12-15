@@ -25,6 +25,7 @@ import type { ResponseFormatEligibilityV2Input } from "../../../packages/applica
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../../packages/contracts/src/provider-capability-identity.js";
 import type { ModelParameterAdvertisement, ResponseSchemaOperation } from "../../../packages/contracts/src/text-response-format.js";
 import { projectSafePresetDetail, projectSafePresetPage } from "../../../packages/contracts/src/provider-presets.js";
+import { textProviderCapabilities, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
 
 type ApiRuntimeProviderAdapter = Readonly<{
   execution: Readonly<{
@@ -73,10 +74,11 @@ function responseFormatCapability(profile: ProviderProfileView, model: string, a
   if (profile.providerRole !== "text" || !capabilities) return undefined;
   const supportedProvider = profile.providerType === "openrouter" || profile.providerType === "openai_compatible" || profile.providerType === "lmstudio";
   const endpointIdentity = providerEndpointIdentity(profile.baseUrl);
-  // LM Studio, Anthropic and OpenAI are verified by a probe against the version 2 schemas. Anthropic and OpenAI have no
+  // A provider type whose declaration takes a probe as evidence (LM Studio, OpenAI-compatible, Anthropic and OpenAI) is
+  // verified against the version 2 schemas, which the smoke and probe scripts record. Anthropic and OpenAI have no
   // version 1 schemas.
-  const probedType = profile.providerType === "lmstudio" || profile.providerType === "anthropic" || profile.providerType === "openai"
-    ? profile.providerType : null;
+  const probedType = textProviderCapabilities(profile.providerType)?.responseContracts?.modelEvidence === "probe"
+    ? profile.providerType as ResponseContractProviderType : null;
   const useProbedV2 = probedType !== null && capabilities.nativeTextExecutionPlanAdmission
     && (profile.configuration.textResponseFormatPolicy === "required" || profile.configuration.textResponseFormatPolicy === undefined);
   const operations = ([

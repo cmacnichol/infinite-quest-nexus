@@ -14,9 +14,12 @@ import { textWireDialect } from "../../packages/story-engine/src/providers/text/
 
 const CONTRACT_TYPES = ["openrouter", "openai_compatible", "lmstudio"] as const satisfies readonly ResponseContractProviderType[];
 
-/** The rule as it was written against provider type names, before the declaration existed. */
+/**
+ * The rule as it was written against provider type names, before the declaration existed, with one change: since
+ * issue 334 an OpenAI-compatible model list that states no parameters no longer blocks a schema, as on LM Studio.
+ */
 function eligibilityBeforeDeclaration(providerType: string, supportedParameters: readonly string[] | null | undefined) {
-  if (providerType !== "lmstudio" && !supportedParameters) return "unknown:missing_metadata";
+  if (providerType === "openrouter" && !supportedParameters) return "unknown:missing_metadata";
   if (supportedParameters && !supportedParameters.includes("response_format")) return "unsupported:not_advertised";
   if (providerType === "openrouter" && !supportedParameters?.includes("structured_outputs")) return "unsupported:not_advertised";
   return supportedParameters ? "advertised:missing_verification" : "unknown:missing_verification";
@@ -86,6 +89,13 @@ describe("text provider capability declarations", () => {
   it("declares JSON Schema as the only mode LM Studio enforces", () => {
     expect(textProviderCapabilities("lmstudio")?.responseContracts?.enforcedModes).toEqual(["json_schema"]);
     expect(textProviderCapabilities("lmstudio")?.responseContracts?.modelEvidence).toBe("probe");
+  });
+
+  it("takes a verification record as the evidence on every contract type but OpenRouter, whose model list is the evidence", () => {
+    for (const providerType of TEXT_PROVIDER_TYPES) {
+      const contracts = textProviderCapabilities(providerType)?.responseContracts;
+      if (contracts) expect(contracts.modelEvidence, providerType).toBe(providerType === "openrouter" ? "advertised_parameters" : "probe");
+    }
   });
 
   it("offers a temperature setting on every text provider type that accepts one, and on no other", () => {

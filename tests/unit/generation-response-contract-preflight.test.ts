@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { effectiveProviderConfigurationFingerprint } from "../../packages/contracts/src/story-memory-policy.js";
 import { createQueuedResponsePolicyResolver } from "../../services/runtime/src/generation-api-composition.js";
 import { createGenerationExecutionCollaborators } from "../../services/runtime/src/generation-worker-composition.js";
-import { responseContractInvocationClosure } from "../../services/runtime/src/generation-response-contract.js";
+import { responseContractInvocationClosure, responseContractInvocationClosureV2 } from "../../services/runtime/src/generation-response-contract.js";
+import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
 import { createApiProviderApplicationComposition } from "../../services/runtime/src/provider-application-composition.js";
 import type { WorkerGenerationProviderCollaborators } from "../../services/runtime/src/provider-application-composition.js";
 import { readFrozenResponseContracts, readQueuedResponsePolicy, readQueuedResponsePolicyV2 } from "../../packages/contracts/src/generation-response-contract.js";
-import { getProviderOutputSchemaV2 } from "../../packages/contracts/src/provider-output-schema.js";
+import { getProviderOutputSchemaV2, lmStudioOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
 import { capabilityRouteConfigHash } from "../../services/runtime/src/provider-capability-cache.js";
 
 const profile = {
@@ -312,8 +313,8 @@ describe("generation response-contract production preflight collaborators", () =
     expect(readQueuedResponsePolicy(queued)?.policy).toBe("required");
   });
 
-  it("reports missing LM Studio schema evidence separately from a profile edit", async () => {
-    const localProfile = { ...profile, providerType: "lmstudio", authorityRevision: "local-authority", configuration: { textResponseFormatPolicy: "required" } };
+  it.each(["lmstudio", "openai_compatible"] as const)("reports missing %s schema evidence separately from a profile edit", async (providerType) => {
+    const localProfile = { ...profile, providerType, authorityRevision: "local-authority", configuration: { textResponseFormatPolicy: "required" } };
     const eligibilityV2 = vi.fn(() => ({ status: "unknown", reason: "missing_verification", verification: null }));
     const apiProviders = { loadQueuedTextProfile: vi.fn(async () => localProfile), responseFormatCapabilities: {
       registryDigest, now: () => "2026-12-02T00:00:00.000Z", eligibilityV2
@@ -326,7 +327,48 @@ describe("generation response-contract production preflight collaborators", () =
     await expect(createQueuedResponsePolicyResolver(apiProviders, true)({} as never, scope)).rejects.toMatchObject({
       kind: "conflict", details: { reason: "required_response_schema_unverified" }
     });
-    expect(eligibilityV2).toHaveBeenCalledWith(expect.objectContaining({ providerType: "lmstudio" }));
+    expect(eligibilityV2).toHaveBeenCalledWith(expect.objectContaining({ providerType }));
+  });
+
+  it("admits an OpenAI-compatible model on its records when the model list states no parameters, and sends the recorded schema form", async () => {
+    const configuration = { textResponseFormatPolicy: "required" as const };
+    const compatibleProfile = { ...profile, providerType: "openai_compatible", textSelection: { kind: "model" as const, modelId: profile.model },
+      executionRevision: "execution", authorityRevision: "authority", configuration };
+    const keys = responseContractInvocationClosureV2({ streamingPrimary: false, storyOnly: false, continuityReview: "off" });
+    // The smoke script records the LM Studio form of a schema when a server refuses the registered one.
+    const records = keys.map((key) => {
+      const [operation] = key.split(":") as [Parameters<typeof lmStudioOutputSchemaVersions>[0]];
+      const schema = lmStudioOutputSchemaVersions(operation)[0]!;
+      return { version: 2 as const, providerType: "openai_compatible" as const, endpointIdentity: profile.endpointIdentity, model: profile.model,
+        routeConfigHash: capabilityRouteConfigHash(configuration), adapterProtocol: "text-schema-adapter-v2" as const, operation,
+        schemaHash: schema.schemaHash, streaming: false, verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
+        providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects };
+    });
+    const capabilities = createProviderResponseFormatCapabilities({ records, now: () => Date.parse("2026-12-15T00:00:00.000Z") });
+    const resolve = (supportedParameters: readonly string[] | null) => createQueuedResponsePolicyResolver({
+      loadQueuedTextProfile: vi.fn(async () => compatibleProfile), responseFormatCapabilities: capabilities
+    } as never, true)({} as never, {
+      ownerUserId: "owner", campaignId: "campaign", providerProfileId: profile.id, requestedModel: profile.model,
+      operationKind: "append", generationPolicy: { playMode: "legacy" }, storyMemoryPolicy: null,
+      preparedTextExecution: {
+        providerProfileId: profile.id, selection: compatibleProfile.textSelection, executionRevision: "execution", authorityRevision: "authority",
+        endpointIdentity: profile.endpointIdentity, advertisement: { supportedParameters, discoveredAt: "2026-12-15T00:00:00.000Z" }
+      }
+    } as never);
+    const policy = await resolve(null);
+    expect(readQueuedResponsePolicyV2(policy)).toMatchObject({ admission: { basis: "model_verified" }, authority: { kind: "model_verified", providerType: "openai_compatible" } });
+    // A list that states parameters and leaves out the format still blocks.
+    await expect(resolve(["temperature"])).rejects.toMatchObject({ kind: "conflict", details: { reason: "required_response_schema_unverified" } });
+
+    // The worker reads the model list again; a model listed without parameters is sent the recorded form.
+    const worker = createGenerationExecutionCollaborators({} as never, {} as never, { generation: {} } as never, {
+      ...collaborators().providers, responseFormatCapabilities: capabilities,
+      responseFormatInventory: { listModels: vi.fn(async () => ({ models: [{ id: profile.model, responseFormatAdvertisement: { supportedParameters: null, discoveredAt: "2026-12-15T00:00:00.000Z" } }] })) }
+    } as never);
+    const frozen = await worker.resolveResponseContracts!("owner", compatibleProfile as never, policy!, {
+      id: profile.id, providerType: "openai_compatible", model: profile.model, endpointIdentity: profile.endpointIdentity, configurationHash: "a".repeat(64)
+    });
+    expect(frozen.contracts["story:nonstream"]).toMatchObject({ schemaVersion: lmStudioOutputSchemaVersions("story")[0]!.version });
   });
 
   it("uses the supplied composition client for queue-time profile loading without borrowing from the pool", async () => {
