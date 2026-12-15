@@ -500,10 +500,20 @@ export function serializeCheckedBoundFrozenPresetProviderRequest(
   binding: BoundFrozenPresetProviderRequestBinding,
   options: Omit<CheckedProviderRequestOptions, "responseContract">
 ): PreparedProviderRequest {
+  return prepareCheckedFrozenPresetCandidate(profile, request, binding, options).preparedRequest;
+}
+
+/** Keep the exact candidate binding beside the measured bytes, outside the persisted request. */
+export function prepareCheckedFrozenPresetCandidate(
+  profile: TextProviderProfile,
+  request: CanonicalProviderRequest,
+  binding: BoundFrozenPresetProviderRequestBinding,
+  options: Omit<CheckedProviderRequestOptions, "responseContract">
+): Readonly<{ preparedRequest: PreparedProviderRequest; responseContract: PreparedResponseContractV2 }> {
   const bound = bindFrozenPresetProviderRequest(profile, request, binding);
   const candidate = bound.candidate;
   const frozenProfile = frozenPresetProfile(profile, candidate, bound.plan.parameters);
-  return serializeCheckedProviderRequestWith(frozenProfile, request, options, (candidateProfile, candidateRequest, serializationOptions) => {
+  const preparedRequest = serializeCheckedProviderRequestWith(frozenProfile, request, options, (candidateProfile, candidateRequest, serializationOptions) => {
     if (serializationOptions?.responseContract) {
       throw new Error("Bound frozen preset serialization cannot accept a caller-supplied response contract.");
     }
@@ -511,6 +521,7 @@ export function serializeCheckedBoundFrozenPresetProviderRequest(
       contract: bound.contract, candidate, remoteRouting: candidate.modelId.startsWith("@preset/"), parameters: bound.plan.parameters, responseCache: bound.plan.responseCache
     });
   });
+  return { preparedRequest, responseContract: bound.contract };
 }
 
 /**
