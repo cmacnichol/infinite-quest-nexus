@@ -78,7 +78,7 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
   // The adapter reports a dated model name as the name that was asked for, so an exact match is expected.
   const sameModel = (returned: string | null | undefined) => returned === input.model;
   const modelDetail = (returned: string | null | undefined) => sameModel(returned) ? "" : `, returned model ${String(returned)}`;
-  // Set when the first request fails: the key, the model or the address is wrong, and every later request would fail too.
+  // Set when the first request fails, by an error or by its checks: later requests would be billed for a run that cannot pass.
   let unreachable = false;
   const skipped = "not sent, because the first plain turn failed";
 
@@ -92,6 +92,8 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
       }, input.transport);
       const ok = result.content.length > 0 && !result.outputLimited && sameModel(result.returnedModel) && (!streaming || chunks > 0);
       record("turn", streaming, outcome(ok), `${usageDetail(result)}${streaming ? `, ${chunks} chunks` : ""}${modelDetail(result.returnedModel)}`);
+      // An empty or cut answer, or one from another model, fails the turn without an error and stops the run the same way.
+      if (!streaming && !ok) unreachable = true;
     } catch (error) {
       record("turn", streaming, "failed", failureDetail(error));
       if (!streaming) unreachable = true;

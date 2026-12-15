@@ -493,6 +493,16 @@ describe("OpenAI smoke test", () => {
     expect(result.records).toEqual([]);
   });
 
+  it("sends nothing more when the first plain turn is answered by another model", async () => {
+    const fetcher = vi.fn(async () => Response.json({ ...response("Reached."), model: "other-model" }));
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runOpenAiSmoke({ ...base, operations: ["choices"], transport });
+    await transport.close();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result.steps.map(step => step.status)).toEqual(["failed", "not_run", "not_run", "not_run", "not_run"]);
+    expect(result.steps[0]?.detail).toContain("returned model other-model");
+  });
+
   it("reports a rejected schema with what the provider said, and fails output that breaks the checks Nexus applies", async () => {
     const rejecting = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
