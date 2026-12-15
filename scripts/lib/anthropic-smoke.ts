@@ -36,14 +36,14 @@ const PROFILE_ID = "00000000-0000-4000-8000-000000000001";
 const SYSTEM_PROMPT = "Return only the requested synthetic JSON. Preserve every nested tracker value exactly when present.";
 const THIRTY_DAYS_MS = 30 * 86_400_000;
 
-function usageDetail(result: Awaited<ReturnType<typeof callTextProvider>>): string {
+export function usageDetail(result: Awaited<ReturnType<typeof callTextProvider>>): string {
   const cached = result.usage.cachedInputTokens === undefined ? "" : `, ${result.usage.cachedInputTokens} cached`;
   return `stop reason ${result.finishReason || "missing"}, ${result.usage.inputTokens} input${cached}, ${result.usage.outputTokens} output tokens`
     + (result.usageReported === false ? " (usage not reported)" : "");
 }
 
 /** What a failed request reported: the status, the diagnostic code, and the provider's own message when there is one. */
-function failureDetail(error: unknown): string {
+export function failureDetail(error: unknown): string {
   const source = error && typeof error === "object" ? error as Record<string, unknown> : {};
   const cause = source.cause && typeof source.cause === "object" ? source.cause as Record<string, unknown> : {};
   const status = source.statusCode ?? cause.statusCode;
