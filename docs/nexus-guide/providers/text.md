@@ -71,6 +71,8 @@ A campaign can track characters with a different text profile than the one that 
 
 The choice applies to turns from then on. If the profile is later disabled, the select shows it as unavailable and new turns are not tracked until you enable it or choose another provider. The story is never sent to a different provider in its place.
 
+The number of tracking requests at once is a Portable Setting: it is kept with the profile in a System Archive and restored by System Import.
+
 The advertised loaded-model context length is used when available. A provider profile is user-owned and its key is encrypted before database persistence. The API never returns the stored key.
 
 ## OpenRouter saved presets
