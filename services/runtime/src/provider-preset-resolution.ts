@@ -33,7 +33,7 @@ export type TextExecutionPlanProfile = Readonly<{
   authorityRevision?: string;
   providerType: string;
   selection: TextModelSelection;
-  /** Legacy/default profile sizing is not evidence of an unknown route's capacity. */
+  /** Hard ceiling for all routes and conservative fallback for direct models only. */
   contextWindowTokens?: number;
   maxOutputTokens: number;
   requestTimeoutMs?: number;
@@ -49,7 +49,7 @@ export type TextExecutionPlanOverrides = Readonly<{
   /** Replaces the profile selection, including a preset; it does not select its first route. */
   selection?: TextModelSelection;
   parameters?: TextGenerationParameters;
-  /** Required when no discovered model capacity and no profile context cap are available. */
+  /** Required for unknown preset capacity, or unknown direct capacity without a profile cap. */
   conservativeContextWindowTokens?: number;
 }>;
 
@@ -123,11 +123,17 @@ function outputLimit(parameters: TextGenerationParameters, profileLimit: number,
   return Math.min(...limits);
 }
 
-function contextLimit(discovered: readonly TextModelLimit[], profile: TextExecutionPlanProfile, overrides: TextExecutionPlanOverrides): number {
+function contextLimit(
+  selection: TextModelSelection,
+  discovered: readonly TextModelLimit[],
+  profile: TextExecutionPlanProfile,
+  overrides: TextExecutionPlanOverrides
+): number {
   const limits = discovered.flatMap((model) => model.contextWindowTokens === undefined ? [] : [positiveInteger(model.contextWindowTokens, "Model contextWindowTokens")]);
   const unknownRouteCapacity = discovered.length === 0 || discovered.some((model) => model.contextWindowTokens === undefined);
-  if (unknownRouteCapacity) {
-    if (overrides.conservativeContextWindowTokens === undefined) throw new Error("A conservative context cap is required when model context capacity is unknown.");
+  const hasDirectProfileCap = selection.kind === "model" && profile.contextWindowTokens !== undefined;
+  if (unknownRouteCapacity && !hasDirectProfileCap && overrides.conservativeContextWindowTokens === undefined) {
+    throw new Error("A conservative context cap is required when model context capacity is unknown.");
   }
   if (overrides.conservativeContextWindowTokens !== undefined) limits.push(positiveInteger(overrides.conservativeContextWindowTokens, "conservativeContextWindowTokens"));
   if (profile.contextWindowTokens !== undefined) limits.push(positiveInteger(profile.contextWindowTokens, "Profile contextWindowTokens"));
@@ -202,11 +208,14 @@ async function resolvePlanInputs(input: Omit<ResolveTextExecutionPlansInput, "op
   // An omitted selected model is unknown capacity; unrelated inventory entries
   // cannot make a requested route safe.
   const selectedModels = ids.map((modelId) => byId.get(modelId) ?? { id: modelId });
-  const contextWindowTokens = contextLimit(selectedModels, profile, overrides);
+  const contextWindowTokens = contextLimit(selection, selectedModels, profile, overrides);
   const inherited = selection.kind === "openrouter_preset" ? parameterFields(config) : freeze({});
   const requestedParameters = effectiveParameters(profile, inherited, overrides);
   const providerPolicy = selection.kind === "openrouter_preset" ? config.provider ?? {} : {};
   const sharedMaxOutputTokens = Math.min(...ids.map((modelId) => outputLimit(requestedParameters, profile.maxOutputTokens, byId.get(modelId)?.maxOutputTokens)));
+  if (selection.kind === "model" && contextWindowTokens <= sharedMaxOutputTokens) {
+    throw new Error("The direct model context limit must leave room for input after reserving output.");
+  }
   const candidates = ids.map((modelId) => freeze({
     modelId,
     providerPolicy,

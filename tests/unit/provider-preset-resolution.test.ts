@@ -237,10 +237,36 @@ describe("preset execution-plan resolution", () => {
     expect(ports.discoverModels).toHaveBeenCalledOnce();
   });
 
-  it("requires an explicit conservative cap if discovered context capacity is unknown", async () => {
+  it("uses the saved limit only for an effective direct selection when capacity is missing", async () => {
+    const model = { kind: "model" as const, modelId: "openai/gpt-4.1" };
+    const ports = { resolvePreset: vi.fn(async () => preset), discoverModels: async () => [{ id: "other", contextWindowTokens: 50_000 }] };
+    const direct = await resolveTextExecutionPlan({ ...input(), profile, ports, overrides: { selection: model } });
+    expect(direct.candidates[0]).toMatchObject({ modelId: model.modelId, contextWindowTokens: profile.contextWindowTokens });
+    expect(ports.resolvePreset).not.toHaveBeenCalled();
+    await expect(resolveTextExecutionPlan({ ...input(), profile: { ...profile, selection: model }, ports,
+      overrides: { selection: profile.selection } })).rejects.toThrow("conservative context cap");
+    const { contextWindowTokens: _limit, ...uncapped } = profile;
+    await expect(resolveTextExecutionPlan({ ...input(), profile: uncapped, ports,
+      overrides: { selection: model } })).rejects.toThrow("conservative context cap");
+  });
+
+  it.each([1_999, 2_000])("rejects a direct limit of %i that leaves no input room after reserving output", async (contextWindowTokens) => {
+    await expect(resolveTextExecutionPlan({ ...input(), profile: { ...profile, contextWindowTokens,
+      selection: { kind: "model", modelId: "direct" } } })).rejects.toThrow(/room for input/);
+  });
+
+  it("requires an explicit conservative cap if preset context capacity is unknown", async () => {
     const ports = { resolvePreset: vi.fn(async () => ({ ...preset, config: { models: ["openai/gpt-4.1"] } })), discoverModels: vi.fn(async () => [{ id: "openai/gpt-4.1" }]) };
     await expect(resolveTextExecutionPlan(input({ ports }))).rejects.toThrow("conservative context cap");
     await expect(resolveTextExecutionPlan(input({ profile: { ...profile, contextWindowTokens: undefined }, overrides: { conservativeContextWindowTokens: 8_000 }, ports }))).resolves.toMatchObject({ candidates: [expect.objectContaining({ contextWindowTokens: 8_000 })] });
+  });
+
+  it("requires an explicit cap for a missing preset fallback and retains the tighter known route limit", async () => {
+    const request = input();
+    const ports = { ...request.ports, discoverModels: async () => [{ id: "openai/gpt-4.1", contextWindowTokens: 8_000 }] };
+    await expect(resolveTextExecutionPlan({ ...request, ports })).rejects.toThrow("conservative context cap");
+    const plan = await resolveTextExecutionPlan({ ...request, ports, overrides: { conservativeContextWindowTokens: 12_000 } });
+    expect(plan.candidates.map(candidate => candidate.contextWindowTokens)).toEqual([8_000, 8_000]);
   });
 
   it("always applies an explicit conservative context cap, including with known model capacity", async () => {

@@ -272,17 +272,17 @@ describe("illustration provider adapters", () => {
     }));
   });
 
-  it.each(["preset", "model"] as const)("dispatches the full frozen %s illustration contract with a typed one-field envelope and preserves local fiction validation", async (routeKind) => {
+  it.each(["preset", "model", "openai"] as const)("dispatches the full frozen %s illustration contract with a typed one-field envelope and preserves local fiction validation", async (routeKind) => {
     const provider = {
       id: providerProfileId, name: "Illustration text", providerRole: "text" as const,
-      providerType: "openrouter" as const, model: "illustration-model", contextWindowTokens: 8192,
+      providerType: routeKind === "openai" ? "openai" as const : "openrouter" as const, model: "illustration-model", contextWindowTokens: 8192,
       maxOutputTokens: 1024, temperature: 0.4, requestTimeoutMs: 30_000,
       endpointIdentity: "endpoint-illustration", executionRevision: "profile-1", authorityRevision: "authority-1",
       textSelection: routeKind === "preset" ? { kind: "openrouter_preset" as const, slug: "illustration" } : { kind: "model" as const, modelId: "illustration-model" }, configuration: {},
       execute: vi.fn(async () => { throw new Error("legacy execution must not run"); })
     };
     const verification: SchemaVerificationV2 = {
-      version: 2, providerType: "openrouter", endpointIdentity: "endpoint-illustration", model: "illustration-model",
+      version: 2, providerType: provider.providerType, endpointIdentity: "endpoint-illustration", model: "illustration-model",
       routeConfigHash: capabilityRouteConfigHash({}), adapterProtocol: "text-schema-adapter-v2",
       operation: "illustration_prompt_refinement", schemaHash: getProviderOutputSchemaV2("illustration_prompt_refinement").schemaHash,
       streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z",
@@ -298,10 +298,10 @@ describe("illustration provider adapters", () => {
       operationPrompts: { illustrationPromptRefinement: "Return one fiction-only image prompt." },
       ports: {
         resolvePreset,
-        discoverModels: async () => [{ id: "illustration-model", contextWindowTokens: 8192, maxOutputTokens: 1024,
+        discoverModels: async () => routeKind === "openai" ? [{ id: "illustration-model" }] : [{ id: "illustration-model", contextWindowTokens: 8192, maxOutputTokens: 1024,
           ...(routeKind === "model" ? { responseFormatAdvertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: "2026-09-20T00:00:00.000Z" } } : {}) }]
       },
-      ...(routeKind === "model" ? { responseFormatCapabilities: createProviderResponseFormatCapabilities({ records: [verification], now: () => Date.parse("2026-09-20T00:00:00.000Z") }) } : {})
+      ...(routeKind !== "preset" ? { responseFormatCapabilities: createProviderResponseFormatCapabilities({ records: [verification], now: () => Date.parse("2026-09-20T00:00:00.000Z") }) } : {})
     });
     const outputs = [
       '{"image_prompt":"Moonlit observatory, silver lens, cinematic fantasy illustration"}',
@@ -348,10 +348,12 @@ describe("illustration provider adapters", () => {
         claimAttempt: 4, leaseOwner: "illustration-worker-2", operation: "initial"
       }
     });
-    expect(body.response_format.json_schema.name).toBe(getProviderOutputSchemaV2("illustration_prompt_refinement").name);
-    expect(body.messages[0].content).toBe(routeKind === "preset" ? "Frozen illustration instructions.\n\nReturn one fiction-only image prompt." : "Return one fiction-only image prompt.");
-    expect(invocation.preparedRequest.budgetAudit).toMatchObject({ countMode: "estimated", outputReserveTokens: 1024 });
-    expect(invocation.frozenResponseContracts.contracts["illustration_prompt_refinement:nonstream"].admission.basis).toBe(routeKind === "model" ? "model_verified" : "preset_trusted");
+    const schemaName = routeKind === "openai" ? body.text.format.name : body.response_format.json_schema.name;
+    expect(schemaName).toBe(getProviderOutputSchemaV2("illustration_prompt_refinement").name);
+    expect(routeKind === "openai" ? body.instructions : body.messages[0].content).toBe(
+      routeKind === "preset" ? "Frozen illustration instructions.\n\nReturn one fiction-only image prompt." : "Return one fiction-only image prompt.");
+    expect(invocation.preparedRequest.budgetAudit).toMatchObject({ countMode: "estimated", inputLimit: 7168, outputReserveTokens: 1024 });
+    expect(invocation.frozenResponseContracts.contracts["illustration_prompt_refinement:nonstream"].admission.basis).toBe(routeKind === "preset" ? "preset_trusted" : "model_verified");
     expect(resolvePreset).toHaveBeenCalledTimes(routeKind === "preset" ? 1 : 0);
     expect(provider.execute).not.toHaveBeenCalled();
 

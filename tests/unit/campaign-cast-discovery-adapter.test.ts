@@ -35,14 +35,16 @@ async function claim(narration = "Mara waits.") {
   return { ...f, value };
 }
 describe("cast discovery runtime execution", () => {
-  it("requires exact direct-model schema verification and freezes its checked request", async () => {
+  it.each(["openrouter", "openai_compatible"] as const)("requires exact %s model verification and freezes its checked request", async (providerType) => {
     const f = fixture();
-    const execution = { ...f.execution, model: "frozen-model", textSelection: { kind: "model" as const, modelId: "frozen-model" } };
-    const ports = { ...f.ports, async discoverModels() { return [{ id: "frozen-model", contextWindowTokens: 32768, maxOutputTokens: 2048,
-      responseFormatAdvertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: "2026-09-20T00:00:00.000Z" } }]; } };
+    const execution = { ...f.execution, providerType, model: "frozen-model", textSelection: { kind: "model" as const, modelId: "frozen-model" } };
+    const ports = { ...f.ports, async discoverModels() {
+      return providerType === "openai_compatible" ? [{ id: "frozen-model" }] : [{ id: "frozen-model", contextWindowTokens: 32768, maxOutputTokens: 2048,
+        responseFormatAdvertisement: { supportedParameters: ["response_format", "structured_outputs"], discoveredAt: "2026-09-20T00:00:00.000Z" } }];
+    } };
     await expect(prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports })).rejects.toThrow();
     const responseFormatCapabilities = createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-09-20T00:00:00.000Z"), records: [{
-      version: 2, providerType: "openrouter", endpointIdentity: "endpoint", model: "frozen-model", routeConfigHash: capabilityRouteConfigHash({}),
+      version: 2, providerType, endpointIdentity: "endpoint", model: "frozen-model", routeConfigHash: capabilityRouteConfigHash({}),
       adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", schemaHash: getProviderOutputSchemaV2("cast_discovery").schemaHash,
       streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true
     }] });
@@ -51,6 +53,7 @@ describe("cast discovery runtime execution", () => {
     const execute = vi.fn<PreparedAuthoringTextExecutor["execute"]>(async () => result);
     await createCastDiscoveryExtractor({ executor: { execute } }).extract(c.value);
     expect(execute.mock.calls[0]![0].preparedRequest?.body).toContain("infinite_quest_cast_discovery_v1");
+    expect(execute.mock.calls[0]![0].preparedRequest?.budgetAudit).toMatchObject({ inputLimit: 30_720, outputReserveTokens: 2_048 });
     expect(f.ports.resolvePreset).not.toHaveBeenCalled();
     execute.mockClear();
     c.value.execution.plan = deriveTextExecutionPlan(saved.admission!.routeBasis, "Changed prompt with a valid new hash.");
