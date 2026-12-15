@@ -19,7 +19,9 @@ export const interpretOpenAiResponsesStream: TextStreamInterpreter = (data) => {
   if (type === "response.output_text.delta") {
     return typeof event.delta === "string" && event.delta ? { delta: event.delta } : null;
   }
-  if (TERMINAL_EVENTS.has(type)) return { record: event, terminal: true };
-  if (type === "response.created" || type === "error") return { record: event };
+  const observedModel = event?.response?.model;
+  if (type === "response.in_progress" || type === "response.queued") return { observedModel };
+  if (TERMINAL_EVENTS.has(type)) return { record: event, observedModel, terminal: true };
+  if (type === "response.created" || type === "error") return { record: event, observedModel };
   return null;
 };

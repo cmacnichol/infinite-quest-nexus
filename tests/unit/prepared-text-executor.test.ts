@@ -632,7 +632,7 @@ describe("OpenAI served model evidence", () => {
       const endpointIdentity = hash(baseUrl);
       const frozen = new Map<boolean, string>();
       const sent: string[] = [];
-      let replay = false;
+      let phase: "whole" | "stream" | "replay" = "whole";
       const transport = createProviderTransport({
         policy: { async approve(url) { return { url, origin: url.origin, address: "127.0.0.1", family: 4, port: 443, servername: url.hostname }; } },
         fetcher: async (url, init) => {
@@ -640,9 +640,10 @@ describe("OpenAI served model evidence", () => {
           const raw = String(init?.body);
           const body = JSON.parse(raw);
           const schema = native ? body.text : body.response_format?.type === "json_schema";
-          if (replay) sent.push(raw);
-          else if (schema) frozen.set(Boolean(body.stream), raw);
-          const served = schema ? returned : model;
+          if (phase === "replay") sent.push(raw);
+          else if (schema && phase === "stream") frozen.set(Boolean(body.stream), raw);
+          const passWhole = phase === "stream" && !matches && !body.stream;
+          const served = schema && !passWhole ? returned : model;
           const prompt = native ? body.input[0].content : body.messages.at(-1).content;
           const text = schema ? prompt.slice(prompt.indexOf(": ") + 2) : "{}";
           const headers = { "content-type": "text/event-stream" };
@@ -653,8 +654,11 @@ describe("OpenAI served model evidence", () => {
               output: [{ type: "message", content: [{ type: "output_text", text }] }] };
             // A sibling in the opening event cannot be hidden by a closing event that echoes the request.
             if (!body.stream) return Response.json(response);
-            const closing = served === "gpt-4.1-mini" ? { ...response, model } : response;
-            return new Response(event({ type: "response.created", response: { id: response.id, model: served } })
+            const intermediate = served === "gpt-4.1-mini-2025-04-14" ? "response.in_progress"
+              : served === "gpt-4.1-gateway" ? "response.queued" : null;
+            const closing = intermediate || served === "gpt-4.1-mini" ? { ...response, model } : response;
+            return new Response(event({ type: "response.created", response: { id: response.id, model: intermediate ? model : served } })
+              + (intermediate ? event({ type: intermediate, response: { id: response.id, model: served } }) : "")
               + event({ type: "response.output_text.delta", delta: text })
               + event({ type: "response.completed", response: closing }), { headers });
           }
@@ -667,13 +671,24 @@ describe("OpenAI served model evidence", () => {
       });
       try {
         const smoke = { baseUrl, model, transport, profileStreaming: true, operations: ["story"] as const };
-        const report = native
-          ? await runOpenAiSmoke({ ...smoke, apiKey: "test-key", promptCacheKey: "a".repeat(64) })
-          : await runEndpointSmoke({ ...smoke, providerType: "openai_compatible" });
-        expect(report.records.map(record => [record.model, record.streaming])).toEqual(matches ? [[model, false], [model, true]] : []);
-        if (returned !== model) expect(report.steps.at(-1)?.detail).toContain("returned model " + (returned ?? "null"));
+        const probe = () => native
+          ? runOpenAiSmoke({ ...smoke, apiKey: "test-key", promptCacheKey: "a".repeat(64) })
+          : runEndpointSmoke({ ...smoke, providerType: "openai_compatible" });
+        const detail = "returned model " + (returned ?? "null");
+        if (!matches) {
+          const rejected = await probe();
+          expect(rejected.records).toEqual([]);
+          expect(rejected.steps).toContainEqual(expect.objectContaining({ streaming: false, status: "failed", detail: expect.stringContaining(detail) }));
+        }
+        // A failed whole probe can end a schema check early. Let it pass so the stream is tested independently.
+        phase = "stream";
+        const report = await probe();
+        if (matches) expect(report.records.map(record => [record.model, record.streaming])).toEqual([[model, false], [model, true]]);
+        else expect(report.records.filter(record => record.streaming)).toEqual([]);
+        expect(report.steps.at(-1)).toMatchObject({ streaming: true, status: matches ? "passed" : "failed" });
+        if (returned !== model) expect(report.steps.at(-1)?.detail).toContain(detail);
         expect(frozen.size).toBe(2);
-        replay = true;
+        phase = "replay";
         for (const [streaming, body] of frozen) {
           const attempts = repository(vi.fn(async () => ({} as PhysicalAttemptRecord)));
           const complete = vi.spyOn(attempts, "complete");

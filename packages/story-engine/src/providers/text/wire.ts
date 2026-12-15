@@ -54,8 +54,8 @@ export type TextWireLegacyPayloadInput = Readonly<{
   responseFormat?: boolean;
 }>;
 
-/** What one stream event means: an event object to record, text to append, and whether it closes the stream. */
-export type TextStreamEvent = Readonly<{ record?: Record<string, any>; delta?: string; terminal?: boolean }>;
+/** A progress event can identify a model without the reader retaining its full payload. */
+export type TextStreamEvent = Readonly<{ record?: Record<string, any>; observedModel?: unknown; delta?: string; terminal?: boolean }>;
 
 /**
  * Reads one event document of a dialect's stream. It returns null for an event the dialect ignores and throws on

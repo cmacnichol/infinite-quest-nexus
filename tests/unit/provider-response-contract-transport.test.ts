@@ -123,6 +123,20 @@ describe("prepared response-contract transport", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("keeps the conflicting Chat model when the connection drops after an initial echo", async () => {
+    const frames = [profile.model, "sibling"].map(model => "data: " + JSON.stringify({
+      id: "stream-id", model, choices: [{ delta: { content: "part" } }]
+    }) + "\n\n");
+    const client = transport(async () => new Response(sse(frames, new Error("disconnected")), {
+      headers: { "content-type": "text/event-stream" }
+    }));
+    try {
+      await expect(callTextProvider({ ...profile, providerType: "openai_compatible" }, {
+        systemPrompt: "system", input: "input", onChunk: vi.fn(), responseContract: contract("json_object", true)
+      }, client)).rejects.toMatchObject({ responseId: "stream-id", returnedModel: "sibling", partialContent: "partpart" });
+    } finally { await client.close(); }
+  });
+
   it("pins verified v2 OpenRouter routes on the exact schema request", async () => {
     const schema = getProviderOutputSchemaV2("story");
     const v2 = { version: 2 as const, mode: "json_schema" as const, admission: { mode: "json_schema" as const, basis: "model_verified" as const,

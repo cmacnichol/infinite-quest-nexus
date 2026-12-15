@@ -86,12 +86,13 @@ function streamFailure(event: Record<string, any>): Error {
 async function streamedResponse(response: Response, profile: TextProviderProfile, request: ProviderRequest, url: string): Promise<Record<string, any>> {
   // The events are also kept here, so a stream that breaks while it is read still reports its id and usage.
   const records: Record<string, any>[] = [];
+  const models: unknown[] = [];
   let content = "";
   const terminal = () => records.findLast((record) => record.type !== "error" && record.type !== "response.created");
   const servedModel = () => {
     // A terminal response is a complete response and must identify the model itself.
     if (terminal() && !safeObservedIdentity(terminal()?.response?.model)) return null;
-    return observedOpenAiStreamModel(profile, records.map(record => record.response?.model));
+    return observedOpenAiStreamModel(profile, models);
   };
   const evidence = () => {
     const responseId = safeResponseIdentity(terminal()?.response?.id)
@@ -111,6 +112,7 @@ async function streamedResponse(response: Response, profile: TextProviderProfile
       await request.onChunk!(delta, accumulated);
     }, (document, state, eventName) => {
       const event = openAiResponsesWire.interpretStream(document, state, eventName);
+      if (event?.observedModel !== undefined) models.push(event.observedModel);
       if (event?.record) records.push(event.record);
       return event;
     }, profile, "story generation", url));
