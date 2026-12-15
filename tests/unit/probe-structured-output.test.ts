@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   decodeOpenAiWireOutput,
   getProviderOutputSchemaV2,
+  isOpenAiWireSchemaVersion,
   lmStudioOutputSchemaVersions,
   openAiOutputSchemaVersions,
   originalProviderSchemaVersion,
@@ -468,7 +469,7 @@ describe("OpenAI smoke test", () => {
       const version = openAiOutputSchemaVersions(operation)[0]!.version;
       return operation === "story" ? [[version, false], [version, true]] : [[version, false]];
     }));
-    expect(schemaSteps.map(step => step.name).filter(name => name.endsWith("-openai-wire")).length).toBeGreaterThanOrEqual(5);
+    expect(schemaSteps.map(step => step.name).filter(name => isOpenAiWireSchemaVersion(name)).length).toBeGreaterThanOrEqual(5);
     expect(result.records).toHaveLength(schemaSteps.length);
   });
 
@@ -537,7 +538,7 @@ describe("endpoint smoke test", () => {
   const base = { model: MODEL, profileStreaming: true, now: () => new Date("2026-12-13T00:00:00.000Z") };
 
   /** A server that speaks Chat Completions: a model list, and completions whole or streamed. */
-  const chatServer = (options: Readonly<{ rejectJsonObject?: boolean; reasoningField?: boolean; refuseUniqueItems?: boolean; text?: (body: Record<string, any>) => string }> = {}) => {
+  const chatServer = (options: Readonly<{ rejectJsonObject?: boolean; reasoningField?: boolean; refuseUniqueItems?: boolean; refuseSchema?: (body: Record<string, any>) => boolean; text?: (body: Record<string, any>) => string | undefined }> = {}) => {
     const calls: { url: string; body: Record<string, any> | null }[] = [];
     // A server that answers a schema-bound request in the reasoning field leaves the content empty.
     const completion = (text: string, inReasoning = false) => ({ id: "chatcmpl-1", object: "chat.completion", model: MODEL,
@@ -550,6 +551,9 @@ describe("endpoint smoke test", () => {
       if (String(url).endsWith("/models")) return Response.json({ object: "list", data: [{ id: MODEL, object: "model" }] });
       if (options.rejectJsonObject && body.response_format?.type === "json_object") {
         return Response.json({ error: "'response_format.type' must be 'json_schema' or 'text'" }, { status: 400 });
+      }
+      if (body.response_format?.type === "json_schema" && options.refuseSchema?.(body)) {
+        return Response.json({ error: { code: "invalid_json_schema" } }, { status: 400 });
       }
       if (options.refuseUniqueItems && JSON.stringify(body.response_format ?? {}).includes("uniqueItems")) {
         return Response.json({ error: "Error in iterating prediction stream: ValueError: Unimplemented keys: [\"uniqueItems\"]" }, { status: 400 });
@@ -666,13 +670,51 @@ describe("endpoint smoke test", () => {
     expect(eligibility(null, "openrouter", false)).toMatchObject({ status: "unknown", reason: "missing_metadata" });
   });
 
-  it("reports every version as failed when an OpenAI-compatible server passes none", async () => {
+  it.each([true, false])("qualifies one Story schema for every required delivery mode (streaming %s)", async profileStreaming => {
+    const strict = openAiOutputSchemaVersions("story")[0]!;
+    const { calls, fetcher } = chatServer({ refuseSchema: body => body.stream && body.response_format.json_schema.name !== strict.name });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runEndpointSmoke({ ...base, profileStreaming, providerType: "openai_compatible",
+      baseUrl: "http://server.test:1234/v1", operations: ["story"], transport });
+    await transport.close();
+    const expected = profileStreaming ? strict : getProviderOutputSchemaV2("story");
+    expect(result.records.map(record => [record.schemaHash, record.streaming])).toEqual(profileStreaming
+      ? [[strict.schemaHash, false], [strict.schemaHash, true]] : [[expected.schemaHash, false]]);
+    expect(calls.slice(6).map(call => Boolean(call.body?.stream))).toEqual(profileStreaming
+      ? [false, true, false, true, false, true] : [false]);
+    const capabilities = createProviderResponseFormatCapabilities(result);
+    for (const record of result.records) {
+      const eligibility = (endpointIdentity: string) => capabilities.eligibilityV2({
+        ...record, endpointIdentity, advertisement: null, now: "2026-12-14T00:00:00.000Z"
+      });
+      expect(eligibility(record.endpointIdentity).status).toBe("verified");
+      expect(eligibility("b".repeat(64)).status).not.toBe("verified");
+    }
+  });
+
+  it("does not retry or certify a schema after a streamed answer changes a tracker", async () => {
+    const { calls, fetcher } = chatServer({ text: body => {
+      if (!body.stream || body.response_format?.type !== "json_schema") return undefined;
+      const answer = JSON.parse(shown(body.messages.at(-1).content));
+      answer.tracker_updates = [];
+      return JSON.stringify(answer);
+    } });
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible",
+      baseUrl: "http://server.test:1234/v1", operations: ["story"], transport });
+    await transport.close();
+    expect(calls.slice(6)).toHaveLength(2);
+    expect(result.steps.at(-1)).toMatchObject({ status: "failed", streaming: true, detail: expect.stringContaining("story_parser") });
+    expect(result.records).toEqual([]);
+  });
+
+  it("stops after an accepted schema produces an invalid response", async () => {
     const { fetcher } = chatServer({ text: body => body.response_format?.type === "json_schema" ? "{}" : "{\"reached\": true}" });
     const transport = smokeTransport(fetcher as typeof fetch);
     const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234/v1", operations: ["continuity_review"], transport });
     await transport.close();
     expect(result.steps.slice(6).map(step => [step.name, step.status])).toEqual([
-      ["continuity-review-v2", "failed"], ["continuity-review-v2-lmstudio-grammar", "failed"]
+      ["continuity-review-v2", "failed"]
     ]);
     expect(result.records).toEqual([]);
   });
@@ -733,7 +775,7 @@ describe("synthetic responses for the version an OpenAI model is sent first", ()
         expect(new Ajv({ strict: false }).compile(schema.schema)(shown), schema.version).toBe(true);
         const decoded = decodeOpenAiWireOutput(operation, schema.version, shown);
         const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(schema.version)).schema;
-        expect(validateResponse(operation, decoded, original, { stringTrackerValues: schema.version.endsWith("-openai-wire") }), schema.version).toEqual({ ok: true });
+        expect(validateResponse(operation, decoded, original), schema.version).toEqual({ ok: true });
       }
     }
   });

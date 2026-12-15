@@ -354,6 +354,7 @@ describe("Anthropic wire versions", () => {
     expect(providerOutputSchemaVersionsV2("story").map((schema) => schema.version)).toEqual([
       "story-native-v3", "story-native-v2", "story-native-v3-lmstudio-grammar", "story-native-v2-lmstudio-grammar",
       "story-native-v3-anthropic-wire", "story-native-v2-anthropic-wire",
+      "story-native-v3-openai-wire-v2", "story-native-v2-openai-wire-v2",
       "story-native-v3-openai-wire", "story-native-v2-openai-wire"
     ]);
   });
@@ -383,6 +384,32 @@ describe("OpenAI wire versions", () => {
     }
     expect(openAiOutputSchemaVersions("choices")[0]).toBe(getProviderOutputSchemaV2("choices", "choices-v2"));
     expect(originalProviderSchemaVersion("story-native-v3-openai-wire")).toBe("story-native-v3");
+  });
+
+  it("reserves string-only tracker versions for frozen contracts and round trips recursive JSON in both Story encodings", () => {
+    for (const wire of openAiOutputSchemaVersions("story")) {
+      const original = originalProviderSchemaVersion(wire.version);
+      const prior = getProviderOutputSchemaV2("story", original + "-openai-wire");
+      expect(selectProviderOutputSchemaV2("story", candidate => candidate.schemaHash === prior.schemaHash)).toBeNull();
+      expect(findProviderOutputSchemaV2ByHash("story", prior.schemaHash)).toBe(prior);
+      expect(wire.schemaHash).not.toBe(prior.schemaHash);
+      expect(storyOutputEncodingContract(prior.version)).toBe(storyOutputEncodingContract(original));
+      const values = [null, true, false, 0, -2, 2.25, "2", [], { pairs: [] }, { pairs: [{ key: "pairs", value: [1] }] }];
+      const decoded = decodeOpenAiWireOutput("story", wire.version, { tracker_updates: [[{ key: "value", value: values }]] });
+      expect(decoded).toEqual({ tracker_updates: [{ value: [null, true, false, 0, -2, 2.25, "2", [], {}, { pairs: [1] }] }] });
+    }
+  });
+
+  it("rejects malformed or repeated pairs, including duplicates inside arrays", () => {
+    const version = openAiOutputSchemaVersions("story")[0]!.version;
+    const duplicate = [{ key: "a", value: "first" }, { key: "a", value: "last" }];
+    for (const update of [duplicate, { a: "unwrapped" }, [{ key: "a" }], [{ key: 1, value: true }],
+      [{ key: "a", value: [1, { pairs: duplicate }] }], [{ key: "a", value: { pairs: [], extra: 0 } }],
+      [{ key: "a", value: false, extra: true }], [{ key: "a", value: Infinity }]]) {
+      expect(() => decodeOpenAiWireOutput("story", version, { tracker_updates: [update] })).toThrow();
+    }
+    expect(() => decodeOpenAiWireOutput("story", "story-native-v3-openai-wire", { tracker_updates: [duplicate] })).toThrow(/Repeated/);
+    expect(() => decodeOpenAiWireOutput("event_trigger_after", "event-trigger-after-v1-openai-wire", { reasons: duplicate })).toThrow(/Repeated/);
   });
 
   it("names the rules a registered version breaks", () => {

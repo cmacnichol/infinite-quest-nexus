@@ -4,7 +4,7 @@ import { isLmStudioSchemaFormVersion, validLmStudioOutputLimits } from "../../..
 import { captureOpenRouterErrorType, captureProviderFailure } from "../../provider-failure-diagnostics.js";
 import { checkedJson, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
-import { PreparedResponseContractError, classifyResponseFormatFailure } from "../../provider-response-format.js";
+import { PreparedResponseContractError, classifyResponseFormatFailure, openAiContractContent } from "../../provider-response-format.js";
 import { MAX_PROVIDER_JSON_RESPONSE_BYTES, ProviderResponseTooLargeError, readBoundedResponseText } from "../../provider-response.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import { limitReason, observedProviderUsage, reportedCacheTokens, reportedProviderCost } from "../../provider-usage.js";
@@ -35,14 +35,22 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const url = openAiChatWire.endpoint(profile);
   // The LM Studio form of a schema leaves limits out. Any profile can be sent that form: an OpenAI-compatible
   // profile falls back to it for a server that runs the same engine.
-  const validateStrings = (content: string) => {
+  const completedContent = (content: string, finishReason: string, usage: unknown) => {
+    if (limitReason([finishReason])) return content;
     const contract = request.responseContract;
-    if (contract?.version !== 2 || !isLmStudioSchemaFormVersion(contract.schemaVersion)) return;
+    if (profile.providerType === "openai_compatible") {
+      try { content = openAiContractContent(contract, content); }
+      catch (error) {
+        throw Object.assign(error as Error, { observedUsage: observedProviderUsage(usage), observedReportedCost: reportedProviderCost(usage) });
+      }
+    }
+    if (contract?.version !== 2 || !isLmStudioSchemaFormVersion(contract.schemaVersion)) return content;
     let value: unknown;
-    try { value = JSON.parse(content); } catch { return; }
+    try { value = JSON.parse(content); } catch { return content; }
     if (!validLmStudioOutputLimits(contract.operation, contract.schemaVersion, value)) {
       throw new Error("A completed LM Studio response breaks a limit that its schema form leaves out.");
     }
+    return content;
   };
   /**
    * A server may put the whole answer to a schema-bound request in the reasoning field and leave the content empty
@@ -170,7 +178,7 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     }
     const usageObj = allData.findLast((item) => item.usage)?.usage || finalData.usage || {};
     const finishReason = String(allData.map((item) => item.choices?.[0]?.finish_reason).find(Boolean) || finalData.finish_reason || "");
-    if (!limitReason([finishReason])) validateStrings(content);
+    content = completedContent(content, finishReason, usageObj);
     const responseId = String(allData.map((item) => item.id).find(Boolean) || finalData.id || "");
     const modelInstanceId = String(allData.map((item) => item.model).find(Boolean) || finalData.model || profile.model);
     return {
@@ -204,9 +212,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   const content = readsReasoningField && !messageContent.trim() && reasoningText(choice.message?.reasoning_content).trim()
     ? reasoningText(choice.message.reasoning_content) : messageContent;
   const finishReason = String(choice.finish_reason || "");
-  if (!limitReason([finishReason])) validateStrings(content);
   return {
-    content: content.trim(),
+    content: completedContent(content, finishReason, data.usage).trim(),
     responseId: String(data.id || ""),
     finishReason,
     outputLimited: limitReason([finishReason]),

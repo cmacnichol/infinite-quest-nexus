@@ -1,8 +1,10 @@
-import { callTextProvider, discoverModels, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
+import { callTextProvider, discoverModels, ProviderHttpError, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
   getProviderOutputSchemaV2,
   lmStudioOutputSchemaVersions,
   lmStudioSchemaFormOf,
+  openAiOutputSchemaVersions,
+  originalProviderSchemaVersion,
   type ProviderOutputSchemaOperationV2,
   type ProviderOutputSchemaV2
 } from "../../packages/contracts/src/provider-output-schema.js";
@@ -70,13 +72,14 @@ function parsesAsJsonObject(content: string): boolean {
 /**
  * The versions a schema-bound request tries for an operation, preferred first. An OpenAI-compatible server is sent
  * the registered schema, then its LM Studio form when it has one, because such a server may run the engine LM Studio
- * does and refuse a keyword of the registered schema.
+ * does and refuse a keyword of the registered schema. Strict servers can require closed objects and anyOf.
  */
 function schemaVersions(providerType: EndpointSmokeProviderType, operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
   if (providerType === "lmstudio") return lmStudioOutputSchemaVersions(operation);
   const registered = getProviderOutputSchemaV2(operation);
   const fallback = lmStudioSchemaFormOf(registered);
-  return fallback ? [registered, fallback] : [registered];
+  const strict = openAiOutputSchemaVersions(operation)[0];
+  return [registered, ...(fallback ? [fallback] : []), ...(strict && strict !== registered ? [strict] : [])];
 }
 
 /**
@@ -180,13 +183,19 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
 
   for (const operation of input.operations) {
     const versions = schemaVersions(input.providerType, operation);
-    for (const streaming of operation === "story" ? [false, true] : [false]) {
-      if (stopped) { record(versions[0]?.version ?? operation, streaming, "not_run", skipped); continue; }
-      // A later version is tried only when the one before it did not pass, as a profile falls back. The versions that
-      // did not pass are named with the one that did; when none passes, each is reported as failed.
-      const refused: { version: string; detail: string }[] = [];
-      let passed = false;
-      for (const schema of versions) {
+    const modes = operation === "story" && input.profileStreaming ? [false, true] : [false];
+    if (stopped) {
+      for (const streaming of modes) record(versions[0]?.version ?? operation, streaming, "not_run", skipped);
+      continue;
+    }
+    // Admission requires one common schema for every mode, including whole
+    // repairs. A streamed refusal means rechecking the next form in both modes.
+    const failures: { version: string; streaming: boolean; detail: string }[] = [];
+    for (const schema of versions) {
+      const successes: { evidence: SchemaVerificationV2; detail: string }[] = [];
+      const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(schema.version)).schema;
+      let retry = false;
+      for (const streaming of modes) {
         const verifiedAt = now().toISOString();
         const evidence: SchemaVerificationV2 = {
           version: 2, providerType: input.providerType, endpointIdentity, model: input.model, routeConfigHash,
@@ -196,9 +205,10 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
         };
         let detail: string;
         try {
+          let chunks = 0;
           const result = await callTextProvider(profile, {
             systemPrompt: SCHEMA_SYSTEM_PROMPT, input: syntheticRequestInput(operation, schema.version),
-            ...(streaming ? { onChunk: () => undefined } : {}),
+            ...(streaming ? { onChunk: () => { chunks += 1; } } : {}),
             responseContract: {
               version: 2, mode: "json_schema", operation, streaming, forbidFormatFallback: true,
               schemaVersion: schema.version, schemaHash: schema.schemaHash, schemaName: schema.name, schema: schema.schema,
@@ -208,21 +218,36 @@ export async function runEndpointSmoke(input: EndpointSmokeInput): Promise<Endpo
             }
           }, input.transport);
           let validation: ReturnType<typeof validateResponse>;
-          try { validation = validateResponse(operation, JSON.parse(result.content), schema.schema); } catch { validation = { ok: false, reason: "not_json" }; }
-          passed = validation.ok && !result.outputLimited && sameModel(result.returnedModel);
-          detail = `${validation.ok ? "" : `${validation.reason}, `}${usageDetail(result)}${modelDetail(result.returnedModel)}`;
+          try { validation = validateResponse(operation, JSON.parse(result.content), original); } catch { validation = { ok: false, reason: "not_json" }; }
+          const reason = result.outputLimited ? "output_limit" : streaming && !chunks ? "missing_stream"
+            : validation.ok ? "" : validation.reason;
+          detail = `${reason ? `${reason}, ` : ""}${usageDetail(result)}${modelDetail(result.returnedModel)}`;
+          if (!reason && sameModel(result.returnedModel)) {
+            successes.push({ evidence, detail });
+            continue;
+          }
         } catch (error) {
           detail = failureDetail(error);
+          // A server may reject an unsupported schema as an invalid request.
+          // A bad answer, transport error or rate limit cannot qualify another form.
+          const cause = error instanceof Error ? error.cause : undefined;
+          retry = cause instanceof ProviderHttpError && (cause.statusCode === 400 || cause.statusCode === 422);
         }
-        if (passed) {
-          records.push(evidence);
-          record(schema.version, streaming, "passed", detail + refused.map(attempt => `; the server did not pass ${attempt.version} (${attempt.detail})`).join(""));
-          break;
-        }
-        refused.push({ version: schema.version, detail });
+        failures.push({ version: schema.version, streaming, detail });
+        break;
       }
-      if (!passed) for (const attempt of refused) record(attempt.version, streaming, "failed", attempt.detail);
+      if (successes.length === modes.length) {
+        const history = failures.map(attempt => `; the server did not pass ${attempt.version} (${attempt.detail})`).join("");
+        for (const { evidence, detail } of successes) {
+          records.push(evidence);
+          record(schema.version, evidence.streaming, "passed", detail + history);
+        }
+        failures.length = 0;
+        break;
+      }
+      if (!retry) break;
     }
+    for (const attempt of failures) record(attempt.version, attempt.streaming, "failed", attempt.detail);
   }
   return { steps, records };
 }

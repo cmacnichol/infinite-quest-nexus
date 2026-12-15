@@ -178,6 +178,9 @@ importers:
       '@sogni-ai/sogni-client':
         specifier: 5.70.0
         version: 5.70.0
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       archiver:
         specifier: ^8.0.0
         version: 8.0.0
@@ -233,9 +236,6 @@ importers:
       '@types/unzipper':
         specifier: 0.10.11
         version: 0.10.11
-      ajv:
-        specifier: 8.20.0
-        version: 8.20.0
       jszip:
         specifier: ^3.10.2
         version: 3.10.2

@@ -6,13 +6,33 @@ import {
   type PreparedResponseContractV2,
   type ResponseFormatDiagnosticCode
 } from "../../contracts/src/text-response-format.js";
-import { getProviderOutputSchemaV2 } from "../../contracts/src/provider-output-schema.js";
+import { Ajv } from "ajv";
+import { decodeOpenAiWireOutput, getProviderOutputSchemaV2, isOpenAiWireSchemaVersion, originalProviderSchemaVersion } from "../../contracts/src/provider-output-schema.js";
 import { getProviderOutputSchema } from "./provider-output-schema.js";
 import type { PhysicalAttemptUsage } from "./preset-route-execution.js";
 import { sha256, stableStringify } from "../../domain/src/text.js";
 
 export type AnyPreparedResponseContract = PreparedResponseContract | PreparedResponseContractV2;
 export { type PreparedResponseContract, type PreparedResponseContractV2, type ResponseFormatDiagnosticCode };
+
+// Compile only immutable catalog schemas. Ajv caches validators by schema identity.
+const openAiValidator = new Ajv({ strict: false, strictNumbers: true, ownProperties: true });
+
+/** Shared by Chat Completions and Responses, only after a complete, non-refused answer. */
+export function openAiContractContent(contract: AnyPreparedResponseContract | undefined, content: string): string {
+  if (contract?.version !== 2 || !isOpenAiWireSchemaVersion(contract.schemaVersion)) return content;
+  const { operation, schemaVersion } = contract;
+  const wire = getProviderOutputSchemaV2(operation, schemaVersion);
+  const original = getProviderOutputSchemaV2(operation, originalProviderSchemaVersion(schemaVersion));
+  let value: unknown;
+  try { value = JSON.parse(content); } catch { throw new Error("The strict response is not JSON."); }
+  // The decoder bounds recursion and rejects repeated keys before validation.
+  const decoded = decodeOpenAiWireOutput(operation, schemaVersion, value);
+  if (!openAiValidator.validate(wire.schema, value) || !openAiValidator.validate(original.schema, decoded)) {
+    throw new Error("The strict response violates its wire or original schema.");
+  }
+  return JSON.stringify(decoded);
+}
 
 /** Private transport evidence for durable recovery; the message never contains provider text. */
 export class PreparedResponseContractError extends Error {

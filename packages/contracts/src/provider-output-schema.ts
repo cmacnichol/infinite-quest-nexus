@@ -315,6 +315,27 @@ function anthropicWireSchema(value: unknown): unknown {
 }
 
 const openAiWireSuffix = "-openai-wire";
+const openAiTrackerSuffix = "-openai-wire-v2";
+
+// A nested array stays an array. A nested object has a closed wrapper, so even
+// an empty object and empty array (or an array of pairs) remain distinct.
+const trackerValueRef = { $ref: "#/$defs/trackerValue" };
+const trackerPairs = {
+  type: "array", description: "One object as key and value pairs. Use each key only once.",
+  items: closed({ key: string(), value: trackerValueRef })
+};
+const trackerValue = { anyOf: [
+  string(), { type: "number" }, { type: "integer" }, { type: "boolean" }, { type: "null" },
+  { type: "array", items: trackerValueRef }, closed({ pairs: trackerPairs })
+] };
+
+function openAiStorySchema(schema: JsonSchema): JsonSchema {
+  const properties = schema.properties as Record<string, JsonSchema>;
+  return {
+    ...schema, properties: { ...properties, tracker_updates: { ...properties.tracker_updates, items: trackerPairs } },
+    $defs: { trackerValue }
+  };
+}
 
 /**
  * Keywords OpenAI's strict structured output does not list as supported. `oneOf` becomes `anyOf`; `uniqueItems` is
@@ -371,7 +392,9 @@ function buildVersionedRegistry() {
     const openAi = versions.filter(schema => openAiSchemaIssues(schema.schema).length > 0)
       .map(schema => entry(schema.operation, schema.version + openAiWireSuffix, schema.name + "_openai",
         openAiWireSchema(schema.schema) as JsonSchema, schema.requiresOpenTrackerObjects));
-    registry[operation] = [...versions, ...compatible, ...anthropic, ...openAi];
+    const strictStory = operation === "story" ? versions.map(schema => entry(operation,
+      schema.version + openAiTrackerSuffix, schema.name + "_openai_v2", openAiStorySchema(schema.schema), true)) : [];
+    registry[operation] = [...versions, ...compatible, ...anthropic, ...strictStory, ...openAi];
   }
   return deepFreeze(registry);
 }
@@ -399,7 +422,7 @@ export function lmStudioOutputSchemaVersions(operation: ProviderOutputSchemaOper
 }
 
 export function originalProviderSchemaVersion(version: string): string {
-  for (const suffix of [lmStudioGrammarSuffix, anthropicWireSuffix, openAiWireSuffix]) {
+  for (const suffix of [lmStudioGrammarSuffix, anthropicWireSuffix, openAiWireSuffix, openAiTrackerSuffix]) {
     if (version.endsWith(suffix)) return version.slice(0, -suffix.length);
   }
   return version;
@@ -454,7 +477,11 @@ export function anthropicSchemaIssues(schema: unknown): readonly string[] {
 
 /** Whether the version is the form of a registered schema that OpenAI's strict structured output accepts. */
 export function isOpenAiWireSchemaVersion(version: string): boolean {
-  return version.endsWith(openAiWireSuffix);
+  return version.endsWith(openAiWireSuffix) || isOpenAiTrackerSchemaVersion(version);
+}
+
+export function isOpenAiTrackerSchemaVersion(version: string): boolean {
+  return version.endsWith(openAiTrackerSuffix);
 }
 
 /**
@@ -463,7 +490,8 @@ export function isOpenAiWireSchemaVersion(version: string): boolean {
  */
 export function openAiOutputSchemaVersions(operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
   return baseVersionedRegistry[operation].map(schema =>
-    findProviderOutputSchemaV2(operation, schema.version + openAiWireSuffix) ?? schema);
+    findProviderOutputSchemaV2(operation, schema.version + openAiTrackerSuffix)
+    ?? findProviderOutputSchemaV2(operation, schema.version + openAiWireSuffix) ?? schema);
 }
 
 /**
@@ -506,10 +534,36 @@ export function openAiSchemaIssues(schema: unknown): readonly string[] {
   return [...issues];
 }
 
+function decodeOpenAiPairs(candidate: unknown, recursive: boolean, depth = 0): Record<string, unknown> {
+  if (!Array.isArray(candidate)) throw new Error("Expected an array of OpenAI key and value pairs.");
+  const keys = new Set<string>();
+  return Object.fromEntries(candidate.map(pair => {
+    if (!pair || typeof pair !== "object" || Array.isArray(pair) || Object.keys(pair).length !== 2
+      || !Object.hasOwn(pair, "key") || typeof pair.key !== "string" || !Object.hasOwn(pair, "value")) {
+      throw new Error("Malformed OpenAI key and value pair.");
+    }
+    if (keys.has(pair.key)) throw new Error("Repeated OpenAI object key.");
+    keys.add(pair.key);
+    if (!recursive && typeof pair.value !== "string") throw new Error("Expected a string pair value.");
+    return [pair.key, recursive ? decodeTrackerValue(pair.value, depth + 1) : pair.value];
+  }));
+}
+
+function decodeTrackerValue(value: unknown, depth: number): unknown {
+  if (depth > 64) throw new Error("Tracker value exceeds the nesting limit.");
+  if (value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) return value;
+  if (Array.isArray(value)) return value.map(item => decodeTrackerValue(item, depth + 1));
+  if (typeof value === "object" && Object.keys(value).length === 1 && Object.hasOwn(value, "pairs")) {
+    return decodeOpenAiPairs((value as { pairs: unknown }).pairs, true, depth);
+  }
+  throw new Error("Malformed OpenAI tracker value.");
+}
+
 /** Turns the key and value pairs of a wire version's open objects back into the objects of the original schema. */
 function decodePairs(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): unknown {
   const decode = (schema: JsonSchema, candidate: unknown): unknown => {
     if (isOpenObject(schema)) {
+      if (isOpenAiWireSchemaVersion(version)) return decodeOpenAiPairs(candidate, isOpenAiTrackerSchemaVersion(version));
       const pairs = Array.isArray(candidate) && candidate.every((pair) => pair && typeof pair === "object" && typeof (pair as { key?: unknown }).key === "string");
       return pairs ? Object.fromEntries((candidate as Array<{ key: string; value: unknown }>).map((pair) => [pair.key, pair.value])) : candidate;
     }
@@ -576,7 +630,10 @@ export function selectProviderOutputSchemaV2(
   operation: ProviderOutputSchemaOperationV2,
   accepts: (schema: ProviderOutputSchemaV2) => boolean
 ): ProviderOutputSchemaV2 | null {
-  return versionedRegistry[operation].find(accepts) ?? null;
+  // Keep string-only OpenAI Story versions addressable by frozen jobs, but
+  // their old probes cannot certify nested tracker values for new work.
+  return versionedRegistry[operation].find(schema =>
+    !(operation === "story" && schema.version.endsWith(openAiWireSuffix)) && accepts(schema)) ?? null;
 }
 
 export function providerOutputSchemaVersionsV2(operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {

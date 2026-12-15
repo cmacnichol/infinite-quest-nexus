@@ -3,6 +3,7 @@ import {
   getProviderOutputSchemaV2,
   isAnthropicWireSchemaVersion,
   isOpenAiWireSchemaVersion,
+  isOpenAiTrackerSchemaVersion,
   originalProviderSchemaVersion,
   providerOutputSchemaOperationV2Schema,
   type ProviderOutputSchemaOperationV2
@@ -95,14 +96,13 @@ function characterProfile() {
 
 const SYNTHETIC_STORY_NARRATION = "A synthetic traveler studies a quiet marker.";
 
-/** Whether a wire version sends an object with free keys as key and value pairs with string values. */
+/** Whether a wire version sends an object with free keys as key and value pairs. */
 function sendsPairs(schemaVersion: string): boolean {
   return isAnthropicWireSchemaVersion(schemaVersion) || isOpenAiWireSchemaVersion(schemaVersion);
 }
 
 /**
- * The synthetic story. An Anthropic or OpenAI wire version sends a tracker update as key and value pairs with string values,
- * so its tracker has string values only; the others carry a nested value to show that it survives.
+ * Only the string-only legacy forms use a reduced tracker fixture.
  */
 function story(stringTrackerValues = false) {
   const tracker_updates = stringTrackerValues
@@ -121,10 +121,17 @@ function story(stringTrackerValues = false) {
 /** Wire-shaped synthetic story response for whichever schema version is being probed. */
 function storyWireResponse(schemaVersion: string = getProviderOutputSchemaV2("story").version): unknown {
   const pairs = sendsPairs(schemaVersion);
-  const { narration, tracker_updates, ...fields } = story(pairs);
+  const recursive = isOpenAiTrackerSchemaVersion(schemaVersion);
+  const { narration, tracker_updates, ...fields } = story(pairs && !recursive);
+  const encodeValue = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(encodeValue);
+    if (value && typeof value === "object") return { pairs: encodePairs(value) };
+    return value;
+  };
+  const encodePairs = (object: object) => Object.entries(object).map(([key, value]) => ({ key, value: encodeValue(value) }));
   // The Anthropic and OpenAI wire form of a tracker update is a list of its key and value pairs.
   const rest = { ...fields, tracker_updates: pairs
-    ? tracker_updates.map(update => Object.entries(update).map(([key, value]) => ({ key, value }))) : tracker_updates };
+    ? tracker_updates.map(encodePairs) : tracker_updates };
   return originalProviderSchemaVersion(schemaVersion) === "story-native-v3" ? { narration_paragraphs: [narration], ...rest } : { narration, ...rest };
 }
 
@@ -164,7 +171,7 @@ export function syntheticRequestInput(operation: ProbeOperation, schemaVersion?:
 
 /**
  * Checks a response against a schema and the parser of its operation. `stringTrackerValues` is set for a response to
- * an Anthropic or OpenAI wire version, whose synthetic tracker has string values only.
+ * a wire version whose synthetic tracker has string values only.
  */
 export function validateResponse(
   operation: ProbeOperation, value: unknown, schema = getProviderOutputSchemaV2(operation).schema,

@@ -49,6 +49,14 @@ Further rules:
 - An OpenAI request puts the system prompt in `instructions` and the turn in `input` as messages, so a recovery replays the rejected draft as an assistant message, as on the other dialects.
 - An OpenAI request of a campaign carries `prompt_cache_key`: a SHA-256 hash of a fixed label and the saved owner and campaign identities, so it is the same on every turn and after a restart and reveals neither. It is derived like the OpenRouter session key but with its own label, so the two providers see different values. The key is in the hashed body, so every serializer of a campaign request receives it. Requests without a campaign (world authoring, cast discovery, a profile's test request) carry none, as they carry no OpenRouter session. The key was added to every dialect revision without a new revision, because the OpenAI type was in no deployed build, so no prepared job held OpenAI bytes to preserve.
 
+### Amendment 2026-12-15 · Strict schemas on compatible Chat routes
+
+The [Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) places the schema in `response_format.json_schema`. Responses uses `text.format`. Both can use the same [strict subset](https://developers.openai.com/api/docs/guides/structured-outputs), including `anyOf`, local references and recursion. Each endpoint, provider type, model, configuration, operation and delivery mode needs its own evidence for the exact schema hash. A streaming Story profile needs the same version for the streamed turn and whole repairs.
+
+OpenAI Story versions ending in `-openai-wire-v2` describe each Game Tracker update as an array of unique key/value pairs. Values can be strings, numbers, integers, booleans, null, arrays of values or a closed object containing a `pairs` array of the same pairs. This preserves empty arrays, empty objects and nested values without string coercion. The decoder rejects repeated keys, malformed pairs and values deeper than 64 levels. Both transports check the complete wire response and the reconstructed original schema before the operation parser runs. Trigger reasons retain string values. Continuity review uses `anyOf` on the wire and restores the original exclusivity and uniqueness checks locally.
+
+The new Story version appends tracker encoding instructions that override the default object example while keeping the existing narration format. Frozen jobs retain their original schema, request bytes and dialect revision. A string-only OpenAI Story record cannot establish tracker fidelity for new work. The Anthropic wire form is unchanged.
+
 ### Dialect revisions
 
 | Revision | Change |

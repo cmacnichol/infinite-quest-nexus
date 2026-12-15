@@ -3,9 +3,10 @@ import { createServer, type Server } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { runEndpointSmoke } from "../../scripts/lib/endpoint-smoke.js";
 import { generationRequestSchema } from "../../packages/contracts/src/generation.js";
 import { toSafeProviderConfiguration } from "../../packages/application/src/providers/index.js";
-import { lmStudioOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
+import { lmStudioOutputSchemaVersions, openAiOutputSchemaVersions, openAiSchemaIssues, stableJsonHash } from "../../packages/contracts/src/provider-output-schema.js";
 import { capabilityRouteConfigHash, providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import type { SchemaVerificationV2 } from "../../packages/contracts/src/text-response-format.js";
 import { storyImportRequestSchema } from "../../packages/contracts/src/imports.js";
@@ -70,7 +71,7 @@ integration("response-contract composed generation workflow", () => {
       }
       if (request.url === "/v1/models" || request.url === "/models") {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ data: [{ id: "workflow-model" }] }));
+        response.end(JSON.stringify({ data: [{ id: "workflow-model" }, { id: "workflow-strict" }] }));
         return;
       }
       let body = "";
@@ -95,7 +96,35 @@ integration("response-contract composed generation workflow", () => {
           }
           return;
         }
-        if (JSON.parse(body).stream === true) {
+        const payload = JSON.parse(body);
+        if (request.url?.endsWith("/embeddings")) {
+          response.writeHead(404);
+          response.end();
+          return;
+        }
+        if (request.url?.endsWith("/chat/completions") && payload.model === "workflow-strict") {
+          const format = payload.response_format?.json_schema;
+          if (format && (format.strict !== true || openAiSchemaIssues(format.schema).length)) {
+            response.writeHead(400, { "content-type": "application/json" });
+            response.end(JSON.stringify({ error: { code: "invalid_json_schema", param: "response_format" } }));
+            return;
+          }
+          const prompt = payload.messages.at(-1).content;
+          const { narration, ...fields } = JSON.parse(storyResponse());
+          const content = !format ? '{"reached":true}' : prompt.startsWith("Synthetic compatibility case.")
+            ? prompt.slice(prompt.indexOf(": ") + 2)
+            : JSON.stringify({ narration_paragraphs: [narration], ...fields, tracker_updates: [[
+              { key: "name", value: "Observatory" }, { key: "value", value: "open" },
+              { key: "metadata", value: { pairs: [{ key: "history", value: [true, null, 2, { pairs: [] }] }] } }
+            ]] });
+          const message = { id: randomUUID(), model: payload.model, choices: [{
+            ...(payload.stream ? { delta: { content } } : { message: { content } }), finish_reason: "stop"
+          }] };
+          response.writeHead(200, { "content-type": payload.stream ? "text/event-stream" : "application/json" });
+          response.end(payload.stream ? `data: ${JSON.stringify(message)}\n\ndata: [DONE]\n\n` : JSON.stringify(message));
+          return;
+        }
+        if (payload.stream === true) {
           const { narration, ...fields } = JSON.parse(storyResponse());
           const content = JSON.stringify({ narration_paragraphs: [narration], ...fields });
           response.writeHead(200, { "content-type": "text/event-stream" });
@@ -179,7 +208,7 @@ integration("response-contract composed generation workflow", () => {
     return result.rows[0];
   }
 
-  async function assertLmStudioTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>, policy: "legacy" | "required" = "required", changeProfileAfterQueue = false) {
+  async function assertSchemaTurn(baseUrl: string, model: string, evidence: ReturnType<typeof loadSchemaVerificationFile>, policy: "legacy" | "required" = "required", changeProfileAfterQueue = false, providerType: "lmstudio" | "openai_compatible" = "lmstudio") {
     const liveTransport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: [new URL(baseUrl).hostname] }) });
     try {
       const options = { credentialSecret, transport: liveTransport, schemaVerifications: evidence.records,
@@ -187,7 +216,7 @@ integration("response-contract composed generation workflow", () => {
       const api = createApiProviderApplicationComposition(pool, options);
       const worker = createWorkerProviderApplicationComposition(pool, options);
       const { profile } = await api.application.createProfile({
-        ownerUserId, name: `Disposable LM Studio smoke ${randomUUID()}`, providerType: "lmstudio", providerRole: "text",
+        ownerUserId, name: `Disposable ${providerType} smoke ${randomUUID()}`, providerType, providerRole: "text",
         baseUrl, defaultModel: model, contextWindowTokens: 32768,
         maxOutputTokens: policy === "legacy" && model !== "workflow-model" ? 10_000 : 2048, temperature: 0,
         requestTimeoutMs: 240_000, configuration: toSafeProviderConfiguration({ textResponseFormatPolicy: policy, streaming: true }),
@@ -226,6 +255,20 @@ integration("response-contract composed generation workflow", () => {
         return;
       }
       expect(result.rows[0]).toMatchObject({ status: "completed", result_turn_id: expect.any(String), error_code: null });
+      if (providerType === "openai_compatible") {
+        const saved = await pool.query(`SELECT request_body FROM prepared_text_physical_attempts
+          WHERE logical_reservation->>'generationJobId'=$1`, [job.id]);
+        expect(saved.rows).toHaveLength(1);
+        const body = saved.rows[0].request_body;
+        expect(completions.at(-1)).toBe(body);
+        expect(JSON.parse(body).messages[0].content).toContain("Tracker encoding (openai-wire-v2)");
+        const accepted = await pool.query(`SELECT state_snapshot_private->'acceptedTrackerUpdateEvidence'->'updates' AS updates
+          FROM turns WHERE campaign_id=$1 AND id=$2`, [imported.campaignId, result.rows[0].result_turn_id]);
+        expect(accepted.rows[0].updates).toEqual([{ name: "Observatory", value: "open", metadata: { history: [true, null, 2, {}] } }]);
+        const sent = JSON.parse(body).response_format.json_schema;
+        expect(sent.strict).toBe(true);
+        expect(stableJsonHash(sent.schema)).toBe(evidence.records.find(record => record.operation === "story" && record.streaming)?.schemaHash);
+      }
       const attempts = await pool.query(`SELECT request_body::jsonb->>'stream' AS stream,
         request_body::jsonb->'response_format'->>'type' AS format
         FROM prepared_text_physical_attempts WHERE logical_reservation->>'generationJobId'=$1`, [job.id]);
@@ -242,16 +285,36 @@ integration("response-contract composed generation workflow", () => {
     }
   }
 
+  it("probes a strict Chat server, freezes the verified schema and commits the streamed turn", async () => {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
+    const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+    const model = "workflow-strict";
+    const transport = createProviderTransport({ policy: createProviderNetworkPolicy({ allowlist: ["127.0.0.1"] }) });
+    try {
+      const operations = ["story", "choices", "continuity_review", "rpg_assessment", "event_trigger_before",
+        "event_trigger_after", "scene_coverage", "event_coverage"] as const;
+      const { records, steps } = await runEndpointSmoke({
+        providerType: "openai_compatible", baseUrl, model, operations, profileStreaming: true, transport
+      });
+      expect(steps.filter(step => step.status !== "passed")).toEqual([]);
+      expect(records).toHaveLength(operations.length + 1);
+      for (const record of records) expect(record.schemaHash).toBe(openAiOutputSchemaVersions(record.operation)[0]?.schemaHash);
+      expect(steps.find(step => step.streaming && step.name.includes("openai-wire"))?.detail).toContain("HTTP 400");
+      await assertSchemaTurn(baseUrl, model, { records, digest: stableJsonHash(records) }, "required", false, "openai_compatible");
+    } finally { await transport.close(); }
+  }, 60_000);
+
   it("commits a Legacy JSON LM Studio turn with native admission enabled", async () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
-    await assertLmStudioTurn(`http://127.0.0.1:${address.port}`, "workflow-model", { records: [], digest: "a".repeat(64) }, "legacy");
+    await assertSchemaTurn(`http://127.0.0.1:${address.port}`, "workflow-model", { records: [], digest: "a".repeat(64) }, "legacy");
   });
 
   it("rejects a Legacy JSON LM Studio turn after its provider settings change", async () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The fixture did not bind.");
-    await assertLmStudioTurn(`http://127.0.0.1:${address.port}`, "workflow-model", { records: [], digest: "a".repeat(64) }, "legacy", true);
+    await assertSchemaTurn(`http://127.0.0.1:${address.port}`, "workflow-model", { records: [], digest: "a".repeat(64) }, "legacy", true);
   });
 
   it("accepts a verified streamed turn through the LM Studio adapter and commits once", async () => {
@@ -270,20 +333,20 @@ integration("response-contract composed generation workflow", () => {
         providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
       }));
     });
-    await assertLmStudioTurn(baseUrl, model, { records, digest: "a".repeat(64) });
+    await assertSchemaTurn(baseUrl, model, { records, digest: "a".repeat(64) });
   });
 
   it.skipIf(!process.env.IQ_LMSTUDIO_SMOKE_URL)("accepts a verified streamed turn through local LM Studio", async () => {
     const model = process.env.IQ_LMSTUDIO_SMOKE_MODEL;
     const evidenceFile = process.env.IQ_LMSTUDIO_SMOKE_EVIDENCE;
     if (!model || !evidenceFile) throw new Error("The live smoke requires a model and verification file.");
-    await assertLmStudioTurn(process.env.IQ_LMSTUDIO_SMOKE_URL!, model, loadSchemaVerificationFile(evidenceFile));
+    await assertSchemaTurn(process.env.IQ_LMSTUDIO_SMOKE_URL!, model, loadSchemaVerificationFile(evidenceFile));
   }, 270_000);
 
   it.skipIf(!process.env.IQ_LMSTUDIO_SMOKE_URL)("accepts a Legacy JSON turn through local LM Studio", async () => {
     const model = process.env.IQ_LMSTUDIO_SMOKE_MODEL;
     if (!model) throw new Error("The live smoke requires a model.");
-    await assertLmStudioTurn(process.env.IQ_LMSTUDIO_SMOKE_URL!, model, { records: [], digest: "a".repeat(64) }, "legacy");
+    await assertSchemaTurn(process.env.IQ_LMSTUDIO_SMOKE_URL!, model, { records: [], digest: "a".repeat(64) }, "legacy");
   }, 270_000);
 
   it("freezes an auto contract before the one composed primary dispatch and retains its completed durable invocation", async () => {

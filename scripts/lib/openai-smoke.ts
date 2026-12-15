@@ -1,7 +1,6 @@
 import { callTextProvider, type ProviderTransport, type TextProviderProfile } from "../../packages/story-engine/src/providers.js";
 import {
   getProviderOutputSchemaV2,
-  isOpenAiWireSchemaVersion,
   openAiOutputSchemaVersions,
   originalProviderSchemaVersion,
   type ProviderOutputSchemaOperationV2
@@ -152,7 +151,7 @@ export async function runOpenAiSmoke(input: OpenAiSmokeInput): Promise<OpenAiSmo
         }, input.transport);
         let validation: ReturnType<typeof validateResponse>;
         try {
-          validation = validateResponse(operation, JSON.parse(result.content), original, { stringTrackerValues: isOpenAiWireSchemaVersion(schema.version) });
+          validation = validateResponse(operation, JSON.parse(result.content), original);
         } catch { validation = { ok: false, reason: "not_json" }; }
         const ok = validation.ok && !result.outputLimited && sameModel(result.returnedModel);
         if (ok) records.push(evidence);
