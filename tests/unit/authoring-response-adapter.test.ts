@@ -361,6 +361,16 @@ describe("runAuthoringResponse", () => {
     expect(delay).toHaveBeenCalledWith(1_000);
   });
 
+  it("neither retries nor repairs a refusal from the Chat Completions adapter", async () => {
+    const refusal = Object.assign(new Error("The provider refused the request."), { routeFailureReason: "refusal", diagnosticCode: "provider_refusal" });
+    const request = vi.fn().mockRejectedValue(refusal);
+    const delay = vi.fn(async () => undefined);
+
+    await expect(runAuthoringResponse({ stage: "world", request, parse: JSON.parse, delay })).rejects.toBe(refusal);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(delay).not.toHaveBeenCalled();
+  });
+
   it("stops after two timeouts", async () => {
     const request = vi.fn().mockRejectedValue(timeoutError());
 
