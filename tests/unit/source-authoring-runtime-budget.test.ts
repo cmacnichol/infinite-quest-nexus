@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { getProviderOutputSchemaV2, type SchemaVerificationV2 } from "@infinite-quest/contracts";
+import { getProviderOutputSchemaV2, openAiOutputSchemaVersions, type SchemaVerificationV2 } from "@infinite-quest/contracts";
 import { logger } from "../../packages/logger/src/index.js";
 import { ProviderTransportError, type ProviderRequest, type ProviderResult } from "../../packages/story-engine/src/providers.js";
 import { serializeLegacyProviderRequest } from "../../packages/story-engine/src/provider-request.js";
@@ -20,7 +20,8 @@ import { createProviderResponseFormatCapabilities } from "../../services/runtime
 import {
   createRuntimeSourceAuthoringRequestBudget,
   resolveSourceAuthoringTextExecution,
-  resolveAuthoringContextWindowTokens
+  resolveAuthoringContextWindowTokens,
+  type NativeSourceAuthoringRequestExecution
 } from "../../services/runtime/src/source-authoring-budget.js";
 
 function execution(overrides: Partial<RuntimeTextExecution> = {}): RuntimeTextExecution {
@@ -46,6 +47,70 @@ const initialRequest: ProviderRequest = {
 };
 
 describe("runtime source authoring request budget", () => {
+  it.each([
+    { discovered: undefined, saved: undefined, cap: undefined, expected: 32_768 },
+    { discovered: 16_384, saved: undefined, cap: undefined, expected: 16_384 },
+    { discovered: undefined, saved: undefined, cap: 8_192, expected: 8_192 },
+    { discovered: 12_288, saved: undefined, cap: 16_384, expected: 12_288 },
+    { discovered: undefined, saved: 10_240, cap: undefined, expected: 10_240 },
+    { discovered: undefined, saved: 10_240, cap: null, expected: 32_768 }
+  ])("uses a $expected token window for OpenAI extraction and repair (saved $saved, request $cap)", async ({ discovered, saved, cap, expected }) => {
+    const provider = execution({
+      id: "11111111-1111-4111-8111-111111111111", providerType: "openai", model: "gpt-test-model",
+      endpointIdentity: "endpoint-1", executionRevision: "profile-1", authorityRevision: "authority-1",
+      contextWindowTokens: 32_768, maxOutputTokens: 2_048,
+      configuration: saved === undefined ? {} : { textExecutionOverrides: { conservativeContextWindowTokens: saved } }
+    });
+    const schema = openAiOutputSchemaVersions("source_extraction")[0]!;
+    const prepared = await prepareAuthoringResponseContractExecution({
+      ownerUserId: "owner-1", execution: provider,
+      operationPrompts: { sourceExtraction: "Extract cited facts.", sourceExtractionRepair: "Repair cited facts." },
+      ports: {
+        resolvePreset: async () => { throw new Error("Unexpected preset"); },
+        discoverModels: async () => [{ id: provider.model, ...(discovered === undefined ? {} : { contextWindowTokens: discovered }) }]
+      },
+      ...(cap === undefined ? {} : { textExecutionOverrides: cap === null ? null : { conservativeContextWindowTokens: cap } }),
+      responseFormatCapabilities: createProviderResponseFormatCapabilities({
+        now: () => Date.parse("2026-12-15T00:00:00Z"),
+        records: [{
+          version: 2, providerType: "openai", endpointIdentity: "endpoint-1", model: provider.model,
+          routeConfigHash: capabilityRouteConfigHash(provider.configuration), adapterProtocol: "text-schema-adapter-v2",
+          operation: "source_extraction", schemaHash: schema.schemaHash, streaming: false,
+          verifiedAt: "2026-12-14T00:00:00.000Z", expiresAt: "2027-01-13T00:00:00.000Z",
+          providerRoutingSlugs: [], nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects
+        }]
+      })
+    });
+    const candidate = prepared.routeBasis.candidates[0]!;
+    expect(candidate).toMatchObject({ contextWindowTokens: expected, maxOutputTokens: 2_048 });
+    const execute = vi.fn<NativeSourceAuthoringRequestExecution["executeInitial"]>(async () => ({
+      content: "{}", responseId: "fixture", finishReason: "stop", outputLimited: false, modelInstanceId: provider.model,
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, reportedCost: null, rawMetadata: {}
+    }));
+    const budget = createRuntimeSourceAuthoringRequestBudget(provider, candidate.contextWindowTokens, undefined, {
+      renderInitial: request => renderPreparedAuthoringRequest({ execution: provider, prepared, operation: "sourceExtraction", request }),
+      renderRepair: request => renderPreparedAuthoringRequest({ execution: provider, prepared, operation: "sourceExtractionRepair", request }),
+      prepareInitial: request => serializePreparedAuthoringRequest({ execution: provider, prepared, operation: "sourceExtraction", request }),
+      prepareRepair: request => serializePreparedAuthoringRequest({ execution: provider, prepared, operation: "sourceExtractionRepair", request }),
+      executeInitial: execute,
+      executeRepair: execute
+    });
+    await budget.executeInitial(initialRequest);
+    await budget.executeRepair({ ...initialRequest, recoveryInput: "Correct the cited facts.", rejectedResponse: '{"facts":[]}' });
+    const dispatched = execute.mock.calls.map(([, checked]) => checked);
+    expect(dispatched.map(({ body }) => JSON.parse(body).instructions)).toEqual(["Extract cited facts.", "Repair cited facts."]);
+    for (const { body, budgetAudit } of dispatched) {
+      expect(JSON.parse(body)).toMatchObject({ model: provider.model, max_output_tokens: 2_048,
+        text: { format: { type: "json_schema", name: schema.name, strict: true } } });
+      expect(budgetAudit).toMatchObject({ inputLimit: expected - 2_048, outputReserveTokens: 2_048 });
+      expect(budget.budget.countTokens(body) + candidate.maxOutputTokens).toBeLessThanOrEqual(expected);
+    }
+    expect(dispatched[1]!.body).toContain("Correct the cited facts.");
+    await expect(budget.executeInitial({ ...initialRequest, input: "source ".repeat(32_768) })).rejects.toThrow(/context|budget/i);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(provider.execute).not.toHaveBeenCalled();
+  });
+
   it("plans chunks from the schema-bearing body and dispatches the identical checked body", async () => {
     const provider = execution({
       id: "11111111-1111-4111-8111-111111111111",

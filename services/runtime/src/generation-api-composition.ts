@@ -411,12 +411,7 @@ function createQueuedTextExecutionPreparation(
                 ...(candidate.contextWindowTokens === undefined ? {} : { contextWindowTokens: candidate.contextWindowTokens }) }));
             }
           },
-          // Catalog advertisements need not include capacity. The selected
-          // profile cap remains the conservative, queue-frozen limit.
-          overrides: {
-            ...(profile.contextWindowTokens === undefined ? {} : { conservativeContextWindowTokens: profile.contextWindowTokens }),
-            ...(overrides ?? {})
-          }
+          ...(overrides === undefined ? {} : { overrides })
         });
         return {
           providerProfileId,
