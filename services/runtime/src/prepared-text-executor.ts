@@ -48,6 +48,11 @@ function binding(input: Parameters<PreparedAuthoringTextExecutor["execute"]>[0],
       code: "prepared_route_contract_unavailable"
     });
   }
+  if (routeBasis.credentialReference !== null && input.providerProfileId !== routeBasis.credentialReference) {
+    throw Object.assign(new Error("The provider profile does not match the frozen route credential."), {
+      code: "response_contract_identity_mismatch"
+    });
+  }
   return {
     frozen: input.frozenResponseContracts,
     routeBasis,
@@ -124,7 +129,7 @@ export function createPreparedTextExecutor(input: Readonly<{
               const invocation = binding(execution, routeBasis, candidateOrdinal);
               const basis = assertDirectResponseContractRouteBasisAuthority(invocation.frozen.queuedPolicy, invocation.routeBasis);
               if (deriveTextExecutionPlan(basis, invocation.trustedOperationPrompt).planHash !== plan.planHash
-                || execution.request.systemPrompt !== plan.prompt || execution.providerProfileId !== basis.credentialReference) {
+                || execution.request.systemPrompt !== plan.prompt) {
                 throw Object.assign(new Error("The direct response-contract route or prompt changed."), {
                   code: "response_contract_identity_mismatch"
                 });

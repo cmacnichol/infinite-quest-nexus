@@ -66,7 +66,8 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       || !validLmStudioOutputLimits(contract.operation, contract.schemaVersion, decoded)) {
       throw new Error("The provider did not return a complete structured answer.");
     }
-    return answer;
+    // JSON.parse keeps the last value of a repeated key. Do not forward earlier, unchecked values.
+    return JSON.stringify(decoded);
   }
   let response: Response | undefined;
   let evidence = responseContractEvidence();

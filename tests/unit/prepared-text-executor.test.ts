@@ -121,6 +121,7 @@ async function runPresetFixture(options: Readonly<{
   bypassResponseCache?: boolean;
   providerPolicy?: TextExecutionPlan["candidates"][number]["providerPolicy"];
   fallback?: boolean;
+  profileId?: string;
 }>) {
   const maxOutputTokens = 8_000;
   const routeDraft = {
@@ -175,9 +176,11 @@ async function runPresetFixture(options: Readonly<{
       }
       return { ...result(), returnedModel: model, returnedProviderRoute: model === "model-a" ? "route-a" : "route-b" };
     }),
-    model
+    model,
+    ...(options.profileId ? { id: options.profileId } : {})
   }) });
   await executor.execute({ ...executionInput(vi.fn()), plan: reviewPlan, operation, request, preparedRequest,
+    ...(options.profileId ? { providerProfileId: options.profileId } : {}),
     routeBasis, frozenResponseContracts: frozen, invocationKey, trustedOperationPrompt,
     ...(options.bypassResponseCache ? { bypassResponseCache: true } : {})
   });
@@ -255,6 +258,22 @@ describe("frozen contracts in prepared dispatch", () => {
       expect(request.responseContract).toMatchObject({ version: 2, operation: "continuity_review",
         authority: { kind: "preset_trusted", planHash: reviewPlan.planHash, routeBasisHash: reviewPlan.routeBasisHash } });
     }
+  });
+
+  it("rejects a preset credential swap even when the endpoint and revision match", async () => {
+    await expect(runPresetFixture({ profileId: "profile-b" })).rejects.toMatchObject({
+      code: "response_contract_identity_mismatch"
+    });
+  });
+
+  it("returns only validated fields when a reasoning answer repeats a JSON key", async () => {
+    const f = fixture("cast_suggestion", { content: "", reasoning_content: '{"seeds":"PRIVATE","seeds":[]}' });
+    try {
+      const result = await f.suggest();
+      expect(result.content).toBe('{"seeds":[]}');
+      expect(JSON.stringify(result)).not.toContain("PRIVATE");
+      f.checkDispatch();
+    } finally { await f.transport.close(); }
   });
 
   it("refuses a different prompt or provider type before the prepared call", async () => {
