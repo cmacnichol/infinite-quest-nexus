@@ -19,7 +19,7 @@ import {
   lmStudioOutputSchemaVersions,
   providerOutputSchemaVersionsV2,
   selectProviderOutputSchemaV2,
-  validLmStudioOutputStrings
+  validLmStudioOutputLimits
 } from "../../packages/contracts/src/provider-output-schema.js";
 import { storyOutputEncodingContract, storyTurnOutputSchema, STORY_PARAGRAPH_WIRE_SCHEMA_VERSION } from "../../packages/contracts/src/story-prompt.js";
 import { continuityReviewSchema } from "../../packages/contracts/src/story-continuity-review.js";
@@ -41,8 +41,27 @@ describe("provider output schema registry", () => {
     expect(schema.version).toBe("story-native-v3-lmstudio-grammar");
     expect(JSON.stringify(schema.schema)).not.toContain("\\\\S");
     expect(storyOutputEncodingContract(schema.version)).toBe(storyOutputEncodingContract(STORY_PARAGRAPH_WIRE_SCHEMA_VERSION));
-    expect(validLmStudioOutputStrings("story", schema.version, { choices: ["Wait quietly."] })).toBe(true);
-    expect(validLmStudioOutputStrings("story", schema.version, { choices: [" \t"] })).toBe(false);
+    expect(validLmStudioOutputLimits("story", schema.version, { choices: ["Wait quietly."] })).toBe(true);
+    expect(validLmStudioOutputLimits("story", schema.version, { choices: [" \t"] })).toBe(false);
+  });
+
+  it("sends LM Studio a continuity review schema without unique-items limits and checks them after decoding", () => {
+    const schema = lmStudioOutputSchemaVersions("continuity_review")[0]!;
+    expect(schema.version).toBe("continuity-review-v2-lmstudio-grammar");
+    expect(JSON.stringify(getProviderOutputSchemaV2("continuity_review").schema)).toContain("uniqueItems");
+    expect(JSON.stringify(schema.schema)).not.toContain("uniqueItems");
+    // Nothing else changes: with the keyword put back, the form is the original schema.
+    const original = getProviderOutputSchemaV2("continuity_review");
+    expect(JSON.stringify(schema.schema).length).toBeLessThan(JSON.stringify(original.schema).length);
+    expect(JSON.stringify(original.schema).replaceAll(/"uniqueItems":true,?/g, "").replaceAll(",}", "}")).toBe(JSON.stringify(schema.schema));
+
+    const omission = (ids: string[]) => ({ ...validContinuityReview, verdict: "uncertain", findings: [{ kind: "omission", category: "thread_loss",
+      severity: "warning", expectedEvidenceIds: ids, outputPath: "/narration", explanation: "A thread was dropped." }] });
+    const review = omission(["a".repeat(64), "a".repeat(64)]);
+    expect(validLmStudioOutputLimits("continuity_review", schema.version, omission(["a".repeat(64), "b".repeat(64)]))).toBe(true);
+    expect(validLmStudioOutputLimits("continuity_review", schema.version, review)).toBe(false);
+    // A version LM Studio is sent as it is has nothing left out, so nothing is checked here.
+    expect(validLmStudioOutputLimits("continuity_review", original.version, review)).toBe(true);
   });
 
   it.each(["source_synthesis", "source_character"] as const)("retains the original %s schema and can select a verified grammar version", operation => {

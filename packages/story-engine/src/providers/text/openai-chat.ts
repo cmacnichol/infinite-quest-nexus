@@ -1,5 +1,6 @@
 import type { OpenRouterErrorType, ProviderFailureEvidenceV1 } from "../../../../contracts/src/provider-failure.js";
-import { originalProviderSchemaVersion, validLmStudioOutputStrings } from "../../../../contracts/src/provider-output-schema.js";
+import { textProviderCapabilities } from "../../../../contracts/src/text-provider-capabilities.js";
+import { isLmStudioSchemaFormVersion, validLmStudioOutputLimits } from "../../../../contracts/src/provider-output-schema.js";
 import { captureOpenRouterErrorType, captureProviderFailure } from "../../provider-failure-diagnostics.js";
 import { checkedJson, providerHttpError, responseIdleLimit, responseStartTimes, transportFailure } from "../../provider-http.js";
 import { serializeLegacyProviderRequest, type PreparedProviderRequest } from "../../provider-request.js";
@@ -32,16 +33,25 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
     throw new Error("The prepared request does not select LM Studio Chat Completions.");
   }
   const url = openAiChatWire.endpoint(profile);
+  // The LM Studio form of a schema leaves limits out. Any profile can be sent that form: an OpenAI-compatible
+  // profile falls back to it for a server that runs the same engine.
   const validateStrings = (content: string) => {
     const contract = request.responseContract;
-    if (profile.providerType !== "lmstudio" || contract?.version !== 2
-      || originalProviderSchemaVersion(contract.schemaVersion) === contract.schemaVersion) return;
+    if (contract?.version !== 2 || !isLmStudioSchemaFormVersion(contract.schemaVersion)) return;
     let value: unknown;
     try { value = JSON.parse(content); } catch { return; }
-    if (!validLmStudioOutputStrings(contract.operation, contract.schemaVersion, value)) {
-      throw new Error("A completed LM Studio response violates a nonblank schema string constraint.");
+    if (!validLmStudioOutputLimits(contract.operation, contract.schemaVersion, value)) {
+      throw new Error("A completed LM Studio response breaks a limit that its schema form leaves out.");
     }
   };
+  /**
+   * A server may put the whole answer to a schema-bound request in the reasoning field and leave the content empty
+   * (LM Studio does for a reasoning model, whole and streamed). For a provider type that declares it, an empty
+   * content is then read from that field. The answer still has to pass the contract's checks.
+   */
+  const readsReasoningField = Boolean(request.responseContract)
+    && textProviderCapabilities(profile.providerType)?.responseContracts?.answerInReasoningField === true;
+  const reasoningText = (value: unknown) => typeof value === "string" ? value : "";
   let response: Response | undefined;
   let evidence = responseContractEvidence();
   let emittedOutput = false;
@@ -111,7 +121,17 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
       if (delta) emittedOutput = true;
       await request.onChunk!(delta, accumulated);
     }, openAiChatWire.interpretStream, profile, "story generation", url, Boolean(request.responseContract), observeStructuredError);
-    const { content, finalData, allData } = streamed;
+    const { finalData, allData } = streamed;
+    let content = streamed.content;
+    if (readsReasoningField && !content.trim()) {
+      const answer = allData.map((item) => reasoningText(item.choices?.[0]?.delta?.reasoning_content)).join("");
+      if (answer.trim()) {
+        content = answer;
+        emittedOutput = true;
+        // The stream carried no content, so the answer reaches the caller in one piece.
+        await request.onChunk!(answer, answer);
+      }
+    }
     evidence = responseContractStreamEvidence(response, allData, finalData, content);
     const streamUsage = allData.findLast((item) => item.usage)?.usage ?? finalData.usage;
     // A response can fail after it began: the error arrives inside the stream, under HTTP 200.
@@ -177,8 +197,10 @@ export async function callOpenAiCompatible(profile: TextProviderProfile, request
   }
   const choice = data.choices?.[0] || {};
   const contentValue = choice.message?.content;
-  const content = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
+  const messageContent = typeof contentValue === "string" ? contentValue : Array.isArray(contentValue)
     ? contentValue.map((part: any) => part?.text || "").join("") : "";
+  const content = readsReasoningField && !messageContent.trim() && reasoningText(choice.message?.reasoning_content).trim()
+    ? reasoningText(choice.message.reasoning_content) : messageContent;
   const finishReason = String(choice.finish_reason || "");
   if (!limitReason([finishReason])) validateStrings(content);
   return {

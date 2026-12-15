@@ -151,6 +151,25 @@ Pass operation names after the model to limit the probe. The default probes the 
 
 With native text execution admission enabled, the probe uses separately versioned LM Studio grammars for Nexus strings whose nonblank regex the local server cannot compile. Nexus still checks the original string constraint on the returned JSON. For deployments using the v1 Required path, set `LM_STUDIO_INCLUDE_LEGACY_SCHEMA=true` to also probe the historical wire schema. That schema can produce LM Studio's nonblank regex warning.
 
+The LM Studio form of a schema also leaves out `uniqueItems`, which LM Studio's MLX engine refuses ("Unimplemented keys"). Nexus checks uniqueness itself on the returned JSON. Only the continuity review schema uses the keyword.
+
+LM Studio's documentation says a schema-bound answer arrives in the message content. For a reasoning model the server can instead put the whole answer in the reasoning field and leave the content empty, whole and streamed. On a schema-bound request, an LM Studio or OpenAI-compatible profile reads an empty content from that field. The answer passes the same checks either way.
+
+### Smoke tests for LM Studio and OpenAI-compatible servers
+
+Two commands send real requests to a server you name and report what it accepted. Each lists the server's models, sends the request a story turn sends (whole and streamed), the request world authoring sends, one long prompt twice, and then one schema-bound request for each operation.
+
+```sh
+pnpm exec tsx scripts/smoke-lmstudio.ts http://host.docker.internal:1234 MODEL_ID > lmstudio-schema-verification.json
+pnpm exec tsx scripts/smoke-openai-compatible.ts http://host.docker.internal:1234/v1 MODEL_ID > compatible-schema-verification.json
+```
+
+The first tests a profile of type **LM Studio**; the second tests a profile of type **OpenAI-compatible** against any server that speaks Chat Completions, such as LM Studio's own compatible endpoint. Pass operation names after the model to limit the schema-bound requests, or `none` to send none. Set `LM_STUDIO_API_KEY` or `OPENAI_COMPATIBLE_API_KEY` if the server needs a key; it is never written to the output. Set `LM_STUDIO_STREAMING=false` or `OPENAI_COMPATIBLE_STREAMING=false` when the profile has streaming turned off, because a record binds that setting.
+
+Progress is written to the error stream, one line for each check: `ok`, `FAIL` with the reason, or `skip` when the request was not sent. If the first story turn fails, nothing else is sent. When a server refuses one form of a schema and passes another, the line names both. The command exits with a failure unless every check passed. The repeated prompt reports the cached tokens the server states; a server that states none still passes. The output holds a record for each schema-bound request that passed.
+
+An OpenAI-compatible server is sent the registered schema first and its LM Studio form only when the first is refused. A record for an OpenAI-compatible profile is used only when the server's model list also advertises `response_format` in `supported_parameters`. LM Studio's list advertises no parameters, so use a profile of type **LM Studio** for verified schemas on an LM Studio server; an OpenAI-compatible profile there uses Legacy JSON.
+
 For the combined Docker Compose role, layer a local override onto the deployment's existing Compose files. Bind only the reviewed registry file, read-only.
 
 ```yaml
