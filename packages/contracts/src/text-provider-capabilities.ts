@@ -29,6 +29,11 @@ export type TextProviderCapabilities = Readonly<{
     requiredAdvertisedParameters: readonly string[];
     /** Whether a schema verification is bound to named upstream routes. */
     routedBySlug: boolean;
+    /**
+     * Whether an answer to a contract may arrive in the reasoning field of a Chat Completions message with the
+     * content left empty, and is then read from there. A local server does this for a reasoning model.
+     */
+    answerInReasoningField: boolean;
   }> | null;
   /**
    * How the provider reuses a repeated prompt start: `automatic` needs nothing in the request, `explicit` needs
@@ -63,7 +68,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
   lmstudio: {
     dialects: { standard: "lmstudio_native", strictSchema: "openai_chat" },
     sampling: { temperature: true },
-    responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: ["response_format"], routedBySlug: false },
+    responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: ["response_format"], routedBySlug: false, answerInReasoningField: true },
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true },
     prices: "none",
@@ -74,7 +79,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
     sampling: { temperature: true },
     responseContracts: {
       enforcedModes: ["json_object", "json_schema"], modelEvidence: "advertised_parameters",
-      requiredAdvertisedParameters: ["response_format", "structured_outputs"], routedBySlug: true
+      requiredAdvertisedParameters: ["response_format", "structured_outputs"], routedBySlug: true, answerInReasoningField: false
     },
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true },
@@ -88,7 +93,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
     sampling: { temperature: true },
     responseContracts: {
       enforcedModes: ["json_object", "json_schema"], modelEvidence: "advertised_parameters",
-      requiredAdvertisedParameters: ["response_format"], routedBySlug: false
+      requiredAdvertisedParameters: ["response_format"], routedBySlug: false, answerInReasoningField: true
     },
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true },
@@ -111,7 +116,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
     sampling: { temperature: false },
     // Only a JSON Schema is enforced; there is no JSON-object mode. The model list does not say which models
     // accept a schema, so a verification record is the evidence.
-    responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
+    responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false, answerInReasoningField: false },
     promptCache: "explicit",
     // `input_tokens` counts only the tokens after the last cache breakpoint.
     usage: { inputIncludesCachedTokens: false },
@@ -126,7 +131,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
     sampling: { temperature: true, models: "openai_sampling_families" },
     // A strict JSON Schema in `text.format`. The model list says nothing about structured output, so a verification
     // record is the evidence. The JSON-object mode is not offered: a version 2 contract is a JSON Schema contract.
-    responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
+    responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false, answerInReasoningField: false },
     promptCache: "automatic",
     // `input_tokens` is the whole prompt; `cached_tokens` and `cache_write_tokens` are parts of it.
     usage: { inputIncludesCachedTokens: true },

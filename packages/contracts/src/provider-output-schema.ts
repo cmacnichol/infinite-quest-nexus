@@ -256,13 +256,19 @@ const baseVersionedRegistry: Readonly<Record<ProviderOutputSchemaOperationV2, re
 
 const lmStudioGrammarSuffix = "-lmstudio-grammar";
 
-/** The LM Studio grammar converter cannot compile the catalog's nonblank regex. */
-function replaceNonblankPattern(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(replaceNonblankPattern);
+/**
+ * The form of a schema that LM Studio compiles: its grammar converter cannot compile the catalog's nonblank regex,
+ * and its MLX engine rejects a request whose schema has `uniqueItems` ("Unimplemented keys", seen on a server on
+ * 2026-12-14). Both are left out and checked after decoding (`validLmStudioOutputLimits`).
+ */
+function lmStudioGrammarSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(lmStudioGrammarSchema);
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value)
-    .filter(([key, child]) => key !== "pattern" || child !== nonBlank)
-    .map(([key, child]) => [key, replaceNonblankPattern(child)]));
+    .filter(([key, child]) => key !== "uniqueItems" && (key !== "pattern" || child !== nonBlank))
+    .map(([key, child]) => [key, key === "properties" && child && typeof child === "object"
+      ? Object.fromEntries(Object.entries(child).map(([name, property]) => [name, lmStudioGrammarSchema(property)]))
+      : lmStudioGrammarSchema(child)]));
 }
 
 const anthropicWireSuffix = "-anthropic-wire";
@@ -354,7 +360,7 @@ function buildVersionedRegistry() {
   for (const operation of providerOutputSchemaOperationV2Schema.options) {
     const versions = baseVersionedRegistry[operation];
     const compatible = versions.flatMap(schema => {
-      const grammar = replaceNonblankPattern(schema.schema) as JsonSchema;
+      const grammar = lmStudioGrammarSchema(schema.schema) as JsonSchema;
       if (stableJsonHash(grammar) === schema.schemaHash) return [];
       return [entry(schema.operation, schema.version + lmStudioGrammarSuffix, schema.name + "_lmstudio", grammar, schema.requiresOpenTrackerObjects)];
     });
@@ -371,6 +377,19 @@ function buildVersionedRegistry() {
 }
 
 const versionedRegistry = buildVersionedRegistry();
+
+/** Whether the version is the form of a registered schema that LM Studio compiles. */
+export function isLmStudioSchemaFormVersion(version: string): boolean {
+  return version.endsWith(lmStudioGrammarSuffix);
+}
+
+/**
+ * The LM Studio form of a registered version, when it has one. A server reached through an OpenAI-compatible profile
+ * may run the same engine and refuse the registered schema, so that profile can fall back to this form.
+ */
+export function lmStudioSchemaFormOf(schema: ProviderOutputSchemaV2): ProviderOutputSchemaV2 | undefined {
+  return findProviderOutputSchemaV2(schema.operation, schema.version + lmStudioGrammarSuffix);
+}
 
 export function lmStudioOutputSchemaVersions(operation: ProviderOutputSchemaOperationV2): readonly ProviderOutputSchemaV2[] {
   const versions = baseVersionedRegistry[operation];
@@ -519,8 +538,21 @@ export function decodeOpenAiWireOutput(operation: ProviderOutputSchemaOperationV
   return isOpenAiWireSchemaVersion(version) ? decodePairs(operation, version, value) : value;
 }
 
-/** Apply exactly the nonblank constraint omitted from LM Studio's generated grammar. */
-export function validLmStudioOutputStrings(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): boolean {
+/**
+ * Whether decoded output keeps what the LM Studio form of a schema leaves out: nonblank strings, and unique array
+ * items. A version whose original has `uniqueItems` is checked against every limit of the original, as the Anthropic
+ * and OpenAI wire versions are; any other keeps the nonblank check it always had. A version that is not an LM Studio
+ * form leaves nothing out, so it is not checked here.
+ */
+export function validLmStudioOutputLimits(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): boolean {
+  if (!isLmStudioSchemaFormVersion(version)) return true;
+  if (!validLmStudioOutputStrings(operation, version, value)) return false;
+  const originalVersion = originalProviderSchemaVersion(version);
+  return !JSON.stringify(getProviderOutputSchemaV2(operation, originalVersion).schema).includes('"uniqueItems"')
+    || validOriginalLimits(operation, version, value);
+}
+
+function validLmStudioOutputStrings(operation: ProviderOutputSchemaOperationV2, version: string, value: unknown): boolean {
   const originalVersion = originalProviderSchemaVersion(version);
   if (originalVersion === version) return true;
   const original = getProviderOutputSchemaV2(operation, originalVersion);

@@ -309,3 +309,15 @@ Source: https://lmstudio.ai/docs/developer/openai-compat/structured-output
 - Engines: GGUF models use llama.cpp grammar-based sampling; MLX models use Outlines.
 - Caveat: "Not all models are capable of structured output, particularly LLMs below 7B parameters." The page says to check the model card.
 - Not stated: streaming with structured output (the example uses `stream: false`), schema keyword limits, and what `strict` changes.
+
+## Observed on a server (2026-12-14)
+
+Seen with `scripts/smoke-lmstudio.ts` and `scripts/smoke-openai-compatible.ts` against one LM Studio server and two MLX reasoning models. These are observations of one installation, not statements of the documentation.
+
+- Structured output on `/v1/chat/completions`: the JSON matched the schema but arrived in `choices[0].message.reasoning_content` with `content` empty, and in a stream as `delta.reasoning_content`. The same happened with the documentation's own example, with `strict` as a string, as a boolean and absent. The whole completion was counted as `completion_tokens_details.reasoning_tokens`.
+- A schema with `uniqueItems` was refused: HTTP 400, `Unimplemented keys: ["uniqueItems"]`. `oneOf`, `anyOf`, `pattern`, string lengths and array sizes were accepted.
+- `response_format` of type `json_object` was refused: HTTP 400, `'response_format.type' must be 'json_schema' or 'text'`.
+- Native chat with `store: false` worked, whole and streamed. Native `stats` held `input_tokens`, `total_output_tokens`, `reasoning_output_tokens`, `tokens_per_second` and `time_to_first_token_seconds`, and no cached-token field. A long prompt sent twice reported the same input tokens both times.
+- A streamed Chat Completions response ended with a usage chunk only when the request set `stream_options.include_usage`.
+- `/v1/models` entries held `id`, `object` and `owned_by` only: no context length and no `supported_parameters`.
+- The returned model name equalled the requested one on both APIs.
