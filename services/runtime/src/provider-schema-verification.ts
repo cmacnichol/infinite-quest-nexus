@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import type { SchemaVerification, SchemaVerificationV2 } from "@infinite-quest/contracts";
-import { acceptsResponseContracts, textProviderCapabilities } from "../../../packages/contracts/src/text-provider-capabilities.js";
+import { isNamedManifestModel } from "../../../packages/contracts/src/text-response-format.js";
+import { acceptsResponseContracts, acceptsResponseContractsV1, textProviderCapabilities } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import { providerOutputSchemaOperationV2Schema } from "../../../packages/contracts/src/provider-output-schema.js";
 
 const MAX_BYTES = 1_048_576;
@@ -14,7 +15,7 @@ const SHA256_HEX = /^[a-f0-9]{64}$/;
 const ROUTING_SLUG = /^[a-z0-9][a-z0-9._:/-]*$/i;
 const ALLOWED_RECORD_KEYS = new Set([
   "version", "providerType", "endpointIdentity", "model", "routeConfigHash", "adapterProtocol", "operation", "schemaHash",
-  "castEvidence", "streaming", "verifiedAt", "expiresAt", "providerRoutingSlugs", "nativeOpenTrackerObjects"
+  "manifestUpstreamHash", "castEvidence", "streaming", "verifiedAt", "expiresAt", "providerRoutingSlugs", "nativeOpenTrackerObjects"
 ]);
 export type SchemaVerificationRecord = SchemaVerification | SchemaVerificationV2;
 export type SchemaVerificationFile = Readonly<{ records: readonly SchemaVerificationRecord[]; digest: string }>;
@@ -60,11 +61,13 @@ function record(value: unknown, now: number): SchemaVerificationRecord {
   const v1Operation = item.operation === "story" || item.operation === "choices" || item.operation === "continuity_review";
   const v2Operation = providerOutputSchemaOperationV2Schema.safeParse(item.operation).success;
   if ((item.version !== 1 && item.version !== 2) || typeof item.providerType !== "string" || !acceptsResponseContracts(item.providerType)
-    // Anthropic and OpenAI accept only the version 2 schemas, so they have no version 1 record.
-    || (item.version === 1 && (item.adapterProtocol !== "text-schema-adapter-v1" || !v1Operation || item.providerType === "anthropic" || item.providerType === "openai"))
+    || (item.version === 1 && (item.adapterProtocol !== "text-schema-adapter-v1" || !v1Operation || !acceptsResponseContractsV1(item.providerType)))
     || (item.version === 2 && (item.adapterProtocol !== "text-schema-adapter-v2" || !v2Operation))
     || typeof item.streaming !== "boolean" || typeof item.nativeOpenTrackerObjects !== "boolean") return invalid();
   if (!isSha256Digest(item.endpointIdentity) || !isSha256Digest(item.routeConfigHash) || !isSha256Digest(item.schemaHash) || !isConcreteModel(item.model) || !isCanonicalTimestamp(item.verifiedAt) || !isCanonicalTimestamp(item.expiresAt)) return invalid();
+  if (item.providerType === "manifest"
+    ? !isNamedManifestModel(item.model) || item.visibleAnswer !== true || !isSha256Digest(item.manifestUpstreamHash)
+    : "manifestUpstreamHash" in item) return invalid();
   if (!Array.isArray(item.providerRoutingSlugs) || item.providerRoutingSlugs.length > MAX_ROUTING_SLUGS || item.providerRoutingSlugs.some((slug) => typeof slug !== "string" || slug.length === 0 || slug.length > MAX_ROUTING_SLUG_LENGTH || !ROUTING_SLUG.test(slug)) || new Set(item.providerRoutingSlugs).size !== item.providerRoutingSlugs.length) return invalid();
   if (textProviderCapabilities(item.providerType)?.responseContracts?.routedBySlug !== (item.providerRoutingSlugs.length !== 0)) return invalid();
   const verifiedAt = Date.parse(item.verifiedAt), expiresAt = Date.parse(item.expiresAt);
@@ -73,6 +76,7 @@ function record(value: unknown, now: number): SchemaVerificationRecord {
     version: item.version,
     ...(item.castEvidence === true ? { castEvidence: true } : {}),
     ...(item.visibleAnswer === true ? { visibleAnswer: true } : {}),
+    ...(item.providerType === "manifest" ? { manifestUpstreamHash: item.manifestUpstreamHash } : {}),
     providerType: item.providerType,
     endpointIdentity: item.endpointIdentity,
     model: item.model,

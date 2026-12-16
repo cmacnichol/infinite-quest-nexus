@@ -43,6 +43,24 @@ function rawFile(value: string) {
 function load(path: string | undefined) { return loadSchemaVerificationFile(path, { now: () => Date.parse(now) }); }
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 describe("schema verification file", () => {
+  it("binds Manifest verification to an observed upstream and one exact named operation", () => {
+    const record = { ...valid, version: 2, providerType: "manifest", model: "local/writer", providerRoutingSlugs: [],
+      adapterProtocol: "text-schema-adapter-v2", manifestUpstreamHash: "e".repeat(64), visibleAnswer: true } as const;
+    const capabilities = createProviderResponseFormatCapabilities(load(file([record])));
+    const input = { ...record, advertisement: null, now };
+    const result = capabilities.eligibilityV2(input);
+    expect(result).toMatchObject({ status: "verified", verification: { manifestUpstreamHash: record.manifestUpstreamHash } });
+    expect(result.verification).not.toHaveProperty("visibleAnswer");
+    for (const change of [{ model: "auto" }, { model: "other/writer" }, { endpointIdentity: "other" }, { streaming: true },
+      { operation: "choices" as const }, { schemaHash: "other" }, { routeConfigHash: "other" }, { now: valid.expiresAt }]) {
+      expect(capabilities.eligibilityV2({ ...input, ...change }).status).not.toBe("verified");
+    }
+    for (const change of [{ model: "auto" }, { manifestUpstreamHash: undefined }, { manifestUpstreamHash: "bad" },
+      { visibleAnswer: undefined }, { providerType: "openai_compatible" }, { version: 1, adapterProtocol: "text-schema-adapter-v1" }]) {
+      expect(() => load(file([{ ...record, ...change }]))).toThrow("TEXT_SCHEMA_VERIFICATION_FILE is invalid.");
+    }
+  });
+
   it("loads native cast evidence only for a nonstream tracking check and requires the semantic probe", () => {
     const record = { ...valid, version: 2, providerType: "openai", providerRoutingSlugs: [], model: "gpt-4o",
       adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", schemaHash: openAiOutputSchemaVersions("cast_discovery")[1]!.schemaHash } as const;

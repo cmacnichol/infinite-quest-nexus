@@ -104,7 +104,7 @@ const TEXT_PROVIDER_CAPABILITIES = {
   manifest: {
     dialects: chatCompletions,
     sampling: { temperature: true },
-    responseContracts: null,
+    responseContracts: { enforcedModes: ["json_schema"], modelEvidence: "probe", requiredAdvertisedParameters: [], routedBySlug: false },
     promptCache: "automatic",
     usage: { inputIncludesCachedTokens: true },
     prices: "reported",
@@ -149,7 +149,7 @@ export type ResponseContractProviderType = {
 }[TextProviderType];
 
 /** Provider types that accept a version 1 response contract. Later provider types accept only version 2. */
-export type ResponseContractV1ProviderType = Exclude<ResponseContractProviderType, "anthropic" | "openai">;
+export type ResponseContractV1ProviderType = Exclude<ResponseContractProviderType, "anthropic" | "openai" | "manifest">;
 
 export const TEXT_PROVIDER_TYPES = Object.freeze(Object.keys(TEXT_PROVIDER_CAPABILITIES)) as readonly TextProviderType[];
 
