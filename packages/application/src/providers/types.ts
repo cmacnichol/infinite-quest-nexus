@@ -252,7 +252,6 @@ export type ProviderResolutionRequest<R extends DirectProviderRole = DirectProvi
 export type EmbeddingResolutionRequest = OwnerScope & Readonly<{
   selectedProviderProfileId?: string | null;
   model?: string;
-  allowTextFallback?: boolean;
 }>;
 
 export type DirectProviderResolution<R extends DirectProviderRole = DirectProviderRole> =
@@ -270,22 +269,13 @@ export type DirectProviderResolution<R extends DirectProviderRole = DirectProvid
       resolvedRole: null;
     }>;
 
-/** The only cross-role resolution: a caller must observe and accept the explicit source. */
+/** Chronicle requires an explicit embedding-role profile and model. */
 export type EmbeddingProviderResolution =
   | Readonly<{
       status: "resolved";
       requestedRole: "embedding";
       resolvedRole: "embedding";
       source: "dedicated_embedding";
-      providerProfileId: string;
-      providerType: ProviderType;
-      model: string;
-    }>
-  | Readonly<{
-      status: "resolved";
-      requestedRole: "embedding";
-      resolvedRole: "text";
-      source: "text_fallback";
       providerProfileId: string;
       providerType: ProviderType;
       model: string;

@@ -82,16 +82,21 @@ export function createChronicleEmbeddingProviderPort(
 ): ChronicleEmbeddingProviderPort {
   return {
     resolve: async (database, scope) => {
+      const unavailable = { status: "unconfigured", resolutionSource: "none", resolvedRole: null } as const;
+      if (!scope.selectedProviderProfileId || !scope.model?.trim() || scope.model.trim().startsWith("@preset/")) {
+        return unavailable;
+      }
       const resolution = await dependencies.resolveEmbeddingProvider(
         database,
         scope.ownerUserId,
         scope.campaignId,
-        scope.selectedProviderProfileId ?? null,
+        scope.selectedProviderProfileId,
         scope.model,
       );
-      return resolution.status === "resolved" && scope.model
-        ? { ...resolution, model: scope.model }
-        : resolution;
+      return resolution.status === "resolved" && resolution.resolvedRole === "embedding"
+        && resolution.providerProfileId === scope.selectedProviderProfileId && resolution.model === scope.model
+        ? resolution
+        : unavailable;
     },
     load: (_database, scope) => dependencies.loadEmbeddingExecution(
       scope.ownerUserId,

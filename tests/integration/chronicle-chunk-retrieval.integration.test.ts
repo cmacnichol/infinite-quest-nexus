@@ -162,14 +162,14 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
     );
   }
 
-  async function configuredFixture(label: string, providerRole: "embedding" | "text" = "embedding") {
+  async function configuredFixture(label: string) {
     const fixture = await campaignFixture(label);
     const provider = await pool.query<{ id: string }>(
       `INSERT INTO provider_profiles
          (owner_user_id,name,provider_type,provider_role,base_url,default_model)
-       VALUES ($1,$2,'openai_compatible',$3,'http://fixture.invalid/v1','chunk-embed-v1')
+       VALUES ($1,$2,'openai_compatible','embedding','http://fixture.invalid/v1','chunk-embed-v1')
        RETURNING id`,
-      [ownerUserId, `${label} provider`, providerRole]
+      [ownerUserId, `${label} provider`]
     );
     const providerId = provider.rows[0]!.id;
     await pool.query(
@@ -185,7 +185,6 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
   function transaction(
     providerId: string,
     queries: string[],
-    providerRole: "embedding" | "text" = "embedding",
     configuredDimensions: number | null = 2,
     embedBatches: string[][] = [],
     responseVector: (document: string, index: number) => number[] = () => [1, 0]
@@ -196,8 +195,8 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
           return requested.selectedProviderProfileId === providerId
             ? {
                 status: "resolved" as const,
-                resolutionSource: providerRole === "embedding" ? "dedicated_embedding" as const : "text_fallback" as const,
-                resolvedRole: providerRole,
+                resolutionSource: "dedicated_embedding" as const,
+                resolvedRole: "embedding" as const,
                 providerProfileId: providerId,
                 providerType: "openai_compatible",
                 model: "chunk-embed-v1"
@@ -272,7 +271,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
     const readQueries = async (query: string) => {
       const queries: string[] = [];
       const embedBatches: string[][] = [];
-      const context = await transaction(providerId, queries, "embedding", 2, embedBatches).loadGenerationContext(pool, {
+      const context = await transaction(providerId, queries, 2, embedBatches).loadGenerationContext(pool, {
         ...fixture, operationKind: "append", expectedTurnNumber: 3, query, storyMemoryPolicy
       });
       expect(embedBatches.length).toBeLessThanOrEqual(1);
@@ -305,7 +304,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       castContext: true, promptProtocol: "story-v17-campaign-cast", providerConfigurationFingerprint: "a".repeat(64) } as const;
     const queries: string[] = [];
     const embedBatches: string[][] = [];
-    await transaction(providerId, queries, "embedding", 2, embedBatches).loadGenerationContext(pool, {
+    await transaction(providerId, queries, 2, embedBatches).loadGenerationContext(pool, {
       ...fixture, operationKind: "append", expectedTurnNumber: 3,
       query: "Inspect the inscription without derived memory.", storyMemoryPolicy
     });
@@ -335,7 +334,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       castContext: true, promptProtocol: "story-v17-campaign-cast", providerConfigurationFingerprint: "a".repeat(64) } as const;
     const queries: string[] = [];
     const embedBatches: string[][] = [];
-    await transaction(providerId, queries, "embedding", 2, embedBatches).loadGenerationContext(pool, {
+    await transaction(providerId, queries, 2, embedBatches).loadGenerationContext(pool, {
       ...fixture, operationKind: "replace_latest", expectedTurnNumber: 2,
       query: "Replace the crossing narration.", storyMemoryPolicy
     });
@@ -1440,8 +1439,8 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
     expect(chunkRankStatements).toEqual([]);
   });
 
-  it("bounds legacy chronological coverage with a text-role embedding provider while still spanning long history", async () => {
-    const { fixture, providerId } = await configuredFixture("long legacy campaign", "text");
+  it("bounds legacy chronological coverage with a dedicated embedding provider while still spanning long history", async () => {
+    const { fixture, providerId } = await configuredFixture("long legacy campaign");
     await pool.query(
       "UPDATE campaign_memory_configs SET retrieval_implementation='legacy_hybrid' WHERE campaign_id=$1",
       [fixture.campaignId]
@@ -1464,7 +1463,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
     await pool.query("UPDATE campaigns SET active_turn_number=$2 WHERE id=$1", [fixture.campaignId, turnCount]);
 
     const embeddingQueries: string[] = [];
-    const preview = await transaction(providerId, embeddingQueries, "text").buildContextPreview(pool, {
+    const preview = await transaction(providerId, embeddingQueries).buildContextPreview(pool, {
       ...fixture,
       request: { budgetTokens: 32_000, compression: "auto" as const, query: "passage", recentTurns: 8 }
     });
@@ -1491,7 +1490,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       effectiveImplementation: "legacy_hybrid",
       effectiveMode: "lexical_only",
       fallbackCode: "semantic_retrieval_unavailable",
-      provider: { resolutionSource: "text_fallback", resolvedRole: "text" },
+      provider: { resolutionSource: "dedicated_embedding", resolvedRole: "embedding" },
       queryVectorPath: "provider_only",
       providerCallOutcome: "succeeded",
       queryEmbeddingRequests: 1
@@ -1570,8 +1569,8 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       failure: "returns an all-zero vector",
       embed: async () => ({ embeddings: [[0, 0]], responseId: "zero-vector", usage: {}, reportedCost: null })
     }
-  ])("uses the complete legacy path when an eligible text provider $failure for a ready chunk query", async ({ failure, embed }) => {
-    const { fixture, providerId } = await configuredFixture(`text provider runtime fallback ${failure}`, "text");
+  ])("uses the complete legacy path when an embedding provider $failure for a ready chunk query", async ({ failure, embed }) => {
+    const { fixture, providerId } = await configuredFixture(`embedding provider runtime fallback ${failure}`);
     const memory = await parent(fixture, {
       turnId: null,
       kind: "campaign_summary",
@@ -1599,7 +1598,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       embeddings: {
         async resolve(_database, requested) {
           return requested.selectedProviderProfileId === providerId
-            ? { status: "resolved" as const, resolutionSource: "text_fallback" as const, resolvedRole: "text" as const, providerProfileId: providerId, providerType: "openai_compatible", model: "chunk-embed-v1" }
+            ? { status: "resolved" as const, resolutionSource: "dedicated_embedding" as const, resolvedRole: "embedding" as const, providerProfileId: providerId, providerType: "openai_compatible", model: "chunk-embed-v1" }
             : { status: "unconfigured" as const, resolutionSource: "none" as const, resolvedRole: null };
         },
         async load() {
@@ -1665,7 +1664,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
         effectiveImplementation: "legacy_hybrid",
         effectiveMode: "lexical_only",
         fallbackCode: "semantic_retrieval_unavailable",
-        provider: { resolutionSource: "text_fallback", resolvedRole: "text" },
+        provider: { resolutionSource: "dedicated_embedding", resolvedRole: "embedding" },
         queryVectorPath: "provider_only",
         providerCallOutcome: "failed",
         queryEmbeddingRequests: 1,
@@ -1686,7 +1685,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
   });
 
   it("excludes a stale mixed-dimension chunk from inference before Legacy fallback embeds the query", async () => {
-    const { fixture, providerId } = await configuredFixture("stale chunk dimension inference", "text");
+    const { fixture, providerId } = await configuredFixture("stale chunk dimension inference");
     const memory = await parent(fixture, {
       turnId: null,
       kind: "campaign_summary",
@@ -1729,8 +1728,8 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
         async resolve() {
           return {
             status: "resolved" as const,
-            resolutionSource: "text_fallback" as const,
-            resolvedRole: "text" as const,
+            resolutionSource: "dedicated_embedding" as const,
+            resolvedRole: "embedding" as const,
             providerProfileId: providerId,
             providerType: "openai_compatible",
             model: "chunk-embed-v1"
@@ -1800,7 +1799,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       effectiveImplementation: "legacy_hybrid",
       effectiveMode: "lexical_only",
       fallbackCode: "chunk_index_not_ready",
-      provider: { resolutionSource: "text_fallback", resolvedRole: "text" },
+      provider: { resolutionSource: "dedicated_embedding", resolvedRole: "embedding" },
       queryVectorPath: "provider_only",
       providerCallOutcome: "failed",
       queryEmbeddingRequests: 1,
@@ -1826,7 +1825,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
     });
     await pool.query("UPDATE campaigns SET active_turn_number=1 WHERE id=$1", [fixture.campaignId]);
     const queries: string[] = [];
-    const generation = transaction(providerId, queries, "embedding", 2, [], (_, index) => index ? [1, 0, 0] : [1, 0]);
+    const generation = transaction(providerId, queries, 2, [], (_, index) => index ? [1, 0, 0] : [1, 0]);
     const request = { ...fixture, request: { budgetTokens: 4096, compression: "auto" as const, query: "Search the archive.", recentTurns: 1 } };
     const preview = await generation.buildContextPreview(pool, request);
     expect(queries.length).toBeGreaterThan(1);
@@ -1853,7 +1852,7 @@ integration("PostgreSQL Chronicle chunk retrieval", () => {
       vector: [1, 0]
     });
     const queries: string[] = [];
-    const generation = transaction(providerId, queries, "embedding", null);
+    const generation = transaction(providerId, queries, null);
     const request = {
       ...fixture,
       request: { budgetTokens: 4_096, compression: "auto" as const, query: "amber lantern", recentTurns: 1 }

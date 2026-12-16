@@ -346,8 +346,7 @@ describe("API server security and CORS headers", () => {
     await app.close();
   });
 
-  it("requests embedding inventory when a text provider is used as the embedding fallback", async () => {
-    const ownerUserId = "11111111-1111-4111-8111-111111111111";
+  it("rejects embedding inventory through a text profile, including refresh requests", async () => {
     const providerProfileId = "66666666-6666-4666-8666-666666666666";
     const listModels = vi.fn().mockResolvedValue({
       providerProfileId,
@@ -369,19 +368,13 @@ describe("API server security and CORS headers", () => {
       url: `/api/v1/providers/${providerProfileId}/models?providerRole=embedding`
     });
 
-    expect(response.statusCode).toBe(200);
-    expect(listModels).toHaveBeenCalledWith({
-      ownerUserId,
-      providerProfileId,
-      providerRole: "embedding",
-      refresh: false
-    });
+    expect(response.statusCode).toBe(400);
     const refreshed = await app.inject({
       method: "GET",
       url: `/api/v1/providers/${providerProfileId}/models?providerRole=embedding&refresh=true`
     });
-    expect(refreshed.statusCode).toBe(200);
-    expect(listModels).toHaveBeenLastCalledWith({ ownerUserId, providerProfileId, providerRole: "embedding", refresh: true });
+    expect(refreshed.statusCode).toBe(400);
+    expect(listModels).not.toHaveBeenCalled();
     const invalidRefresh = await app.inject({ method: "GET", url: `/api/v1/providers/${providerProfileId}/models?refresh=invalid` });
     expect(invalidRefresh.statusCode).toBe(400);
     await app.close();

@@ -1047,7 +1047,7 @@ async function applyContextSemanticRelevance(
   });
   auditTrace = auditTraceFromResolution(resolution);
   if (resolution.status === "unconfigured") return {
-    retrieval: { mode: "lexical", semanticAvailable: false, fallbackReason: "provider_unavailable" },
+    retrieval: { mode: "lexical_fallback", semanticAvailable: false, fallbackReason: "provider_unavailable" },
     providerFingerprint: null,
     costIds: [],
     auditTrace

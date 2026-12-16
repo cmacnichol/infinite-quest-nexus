@@ -1,3 +1,4 @@
+import { eligibleEmbeddingProfileSql } from "./chronicle-embedding-compatibility.js";
 import { normalizeStoryEvidenceSource, verifyStoryEvidenceSpan, STORY_EVIDENCE_NORMALIZATION_VERSION } from "../../domain/src/story-evidence-spans.js";
 import { randomUUID } from "node:crypto";
 import type {
@@ -203,8 +204,9 @@ async function loadConfig(
     `SELECT embedding_enabled, embedding_provider_profile_id, embedding_model, embedding_batch_size,
             embedding_document_prefix, embedding_query_prefix, retrieval_implementation,
             retrieval_shadow_enabled
-       FROM campaign_memory_configs
-      WHERE campaign_id = $1 AND owner_user_id = $2`,
+       FROM campaign_memory_configs config
+      WHERE campaign_id = $1 AND owner_user_id = $2
+        AND (NOT config.embedding_enabled OR (${eligibleEmbeddingProfileSql("config")}))`,
     [scope.campaignId, scope.ownerUserId]
   );
   return result.rows[0] ?? null;
@@ -223,7 +225,8 @@ export async function enqueuePostgresChronicleChunkIndex(
        FROM campaigns c
        JOIN campaign_memory_configs config
          ON config.campaign_id = c.id AND config.owner_user_id = c.owner_user_id
-      WHERE c.id = $1 AND c.owner_user_id = $2 AND c.world_version_id = $3`,
+      WHERE c.id = $1 AND c.owner_user_id = $2 AND c.world_version_id = $3
+        AND (NOT config.embedding_enabled OR (${eligibleEmbeddingProfileSql("config")}))`,
     [scope.campaignId, scope.ownerUserId, scope.worldVersionId]
   );
   const config = eligibility.rows[0];
@@ -463,7 +466,7 @@ export function createPostgresChronicleChunkParentPort(pool: DatabasePool): Chro
         ? await pool.query<ChunkCapabilityRow>(
           `SELECT context_window_tokens,request_timeout_ms,configuration
              FROM provider_profiles
-            WHERE id=$1 AND owner_user_id=$2 AND provider_role IN ('text','embedding') AND enabled=true`,
+            WHERE id=$1 AND owner_user_id=$2 AND provider_role='embedding' AND enabled=true`,
           [config.embedding_provider_profile_id, scope.ownerUserId]
         )
         : null;

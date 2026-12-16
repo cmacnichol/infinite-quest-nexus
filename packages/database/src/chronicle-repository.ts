@@ -18,11 +18,10 @@ import type {
 import { MEMORY_PUBLIC_FAILURE_MESSAGE } from "../../application/src/memory/index.js";
 import { toSafeProviderConfiguration } from "../../application/src/providers/index.js";
 import { MAX_CONTINUITY_OPEN_THREADS } from "../../contracts/src/story-prompt.js";
-import { textModelSelectionSchema } from "../../contracts/src/provider-selection.js";
+import { findEnabledEmbeddingProfile } from "./provider-repository.js";
 import {
   CHRONICLE_RETRIEVAL_VERSION,
   chronicleHealthSchema,
-  DEFAULT_EMBEDDING_MODEL,
   type CampaignEmbeddingConfig,
   type ChronicleHealth
 } from "../../contracts/src/memory.js";
@@ -32,7 +31,6 @@ import {
   buildAcceptedTurnFictionMemory,
   buildCanonicalChronicleFacts,
   chronicleContentHash,
-  embeddingEligibility,
   modelAwareEmbeddingPrefixes,
   providerModelFingerprint,
   sanitizeChronicleFictionString,
@@ -51,6 +49,7 @@ import { loadChronicleEntityCatalog } from "./chronicle-entity-catalog.js";
 import { enqueuePostgresChronicleChunkIndex } from "./chronicle-chunk-repository.js";
 import { applyPostgresStateCorrection, projectStateCorrection } from "./chronicle-state-correction-repository.js";
 import {
+  eligibleEmbeddingProfileSql,
   CHRONICLE_HEALTH_COMPATIBLE_EMBEDDING_SQL,
   CHRONICLE_HEALTH_EMBEDDING_IDENTITY_SQL
 } from "./chronicle-embedding-compatibility.js";
@@ -111,8 +110,8 @@ export type ChronicleTransactionEmbeddingResult = Readonly<{
 export type ChronicleTransactionEmbeddingResolution =
   | Readonly<{
       status: "resolved";
-      resolutionSource: "dedicated_embedding" | "text_fallback";
-      resolvedRole: "embedding" | "text";
+      resolutionSource: "dedicated_embedding";
+      resolvedRole: "embedding";
       providerProfileId: string;
       providerType: string;
       model: string;
@@ -206,7 +205,7 @@ function iso(value: Date | null): string | null {
 }
 
 function configView(row?: EmbeddingConfigRow): EmbeddingConfigView {
-  const model = row?.embedding_model || DEFAULT_EMBEDDING_MODEL;
+  const model = row?.embedding_model ?? "";
   const prefixes = modelAwareEmbeddingPrefixes(
     model,
     row?.embedding_document_prefix ?? null,
@@ -712,62 +711,14 @@ export function createPostgresChronicleGenerationTransactionPort(
   }
 
   return {
+    // Compatibility hook for campaign creation, branching and imports. Only an explicit save enables embeddings.
     async autoEnableCampaignEmbedding(database, scope) {
-      const client = transactionClient(database);
-      await requireCampaign(client, scope);
-      const resolution = await dependencies.embeddings.resolve(client, {
-        ownerUserId: scope.ownerUserId,
-        campaignId: scope.campaignId,
-        selectedProviderProfileId: null
-      });
-      if (resolution.status !== "resolved") return loadConfig(client, scope);
-      const providerProfileId = resolution.providerProfileId;
-      const provider = await client.query<{ default_model: string }>(
-        `SELECT default_model FROM provider_profiles
-          WHERE id = $1 AND owner_user_id = $2 AND enabled = true
-            AND provider_role IN ('embedding','text')`,
-        [providerProfileId, scope.ownerUserId]
-      );
-      const model = provider.rows[0]?.default_model?.trim() || DEFAULT_EMBEDDING_MODEL;
-      const saved = await client.query<EmbeddingConfigRow>(
-        `INSERT INTO campaign_memory_configs (
-           campaign_id, owner_user_id, embedding_enabled, embedding_provider_profile_id, embedding_model,
-           embedding_batch_size, embedding_document_prefix, embedding_query_prefix
-         ) VALUES ($1,$2,true,$3,$4,16,null,null)
-         ON CONFLICT (campaign_id) DO UPDATE SET
-           embedding_enabled = EXCLUDED.embedding_enabled,
-           embedding_provider_profile_id = EXCLUDED.embedding_provider_profile_id,
-           embedding_model = EXCLUDED.embedding_model,
-           embedding_batch_size = EXCLUDED.embedding_batch_size,
-           embedding_document_prefix = EXCLUDED.embedding_document_prefix,
-           embedding_query_prefix = EXCLUDED.embedding_query_prefix,
-           updated_at = now()
-         RETURNING embedding_enabled, embedding_provider_profile_id, embedding_model, embedding_batch_size,
-                   embedding_document_prefix, embedding_query_prefix, retrieval_implementation,
-                   retrieval_shadow_enabled`,
-        [scope.campaignId, scope.ownerUserId, providerProfileId, model]
-      );
-      await client.query(
-        `INSERT INTO chronicle_jobs (owner_user_id, campaign_id, job_type)
-         VALUES ($1,$2,'embed_campaign')
-         ON CONFLICT (campaign_id, job_type) WHERE status IN ('queued', 'running')
-         DO UPDATE SET work_version = chronicle_jobs.work_version + 1, updated_at = now()`,
-        [scope.ownerUserId, scope.campaignId]
-      );
-      const config = configView(saved.rows[0]);
-      if (config.retrievalImplementation === "chunked_hybrid" || config.retrievalShadowEnabled) {
-        await enqueuePostgresChronicleChunkIndex(client, scope);
-      }
-      return config;
+      return loadConfig(transactionClient(database), scope);
     },
     async enqueueEmbeddingReindex(database, scope) {
       const client = transactionClient(database);
-      const config = await loadConfig(client, scope);
-      if (!embeddingEligibility({
-        enabled: config.enabled,
-        providerProfileId: config.providerProfileId ?? null,
-        model: config.model ?? null
-      }).eligible) return null;
+      const config = await loadConfig(client, scope, true);
+      if (!config.enabled) return null;
       const result = await client.query<{ id: string }>(
         `INSERT INTO chronicle_jobs (owner_user_id, campaign_id, job_type)
          VALUES ($1,$2,'embed_campaign')
@@ -866,7 +817,11 @@ async function requireCampaign(
   return worldVersionId;
 }
 
-async function loadConfig(pool: DatabasePool | DatabaseClient, scope: CampaignMemoryScope): Promise<EmbeddingConfigView> {
+async function loadConfig(
+  pool: DatabasePool | DatabaseClient,
+  scope: CampaignMemoryScope,
+  forExecution = false
+): Promise<EmbeddingConfigView> {
   await requireCampaign(pool, scope);
   const result = await pool.query<EmbeddingConfigRow>(
     `SELECT embedding_enabled, embedding_provider_profile_id, embedding_model, embedding_batch_size,
@@ -875,80 +830,12 @@ async function loadConfig(pool: DatabasePool | DatabaseClient, scope: CampaignMe
        FROM campaign_memory_configs WHERE campaign_id = $1 AND owner_user_id = $2`,
     [scope.campaignId, scope.ownerUserId]
   );
-  return configView(result.rows[0]);
-}
-
-type EnabledProviderCandidate = Readonly<{
-  id: string;
-  is_default: boolean;
-}>;
-
-function preferredProviderId(candidates: readonly EnabledProviderCandidate[]): string | null {
-  if (candidates.length === 1 || candidates[0]?.is_default) return candidates[0]?.id ?? null;
-  return null;
-}
-
-async function resolvePermittedEmbeddingProviderId(
-  database: DatabasePool | DatabaseClient,
-  scope: CampaignMemoryScope,
-  selectedProviderProfileId: string | null,
-): Promise<string | null> {
-  const dedicated = await database.query<EnabledProviderCandidate>(
-    `SELECT id, is_default FROM provider_profiles
-      WHERE owner_user_id = $1 AND provider_role = 'embedding' AND enabled = true
-      ORDER BY is_default DESC, name, id`,
-    [scope.ownerUserId]
-  );
-  if (selectedProviderProfileId) {
-    const selected = await database.query<{
-      provider_role: string;
-      default_model: string;
-      text_selection: unknown;
-    }>(
-      `SELECT provider_role,default_model,text_selection FROM provider_profiles
-        WHERE id = $1 AND owner_user_id = $2 AND enabled = true`,
-      [selectedProviderProfileId, scope.ownerUserId]
-    );
-    const selectedRow = selected.rows[0];
-    const role = selectedRow?.provider_role;
-    if (!selectedRow || (role !== "embedding" && role !== "text")) {
-      throw invalid("Select an enabled embedding provider. Text fallback is available only when no embedding provider is enabled.");
-    }
-    const selection = textModelSelectionSchema.safeParse(selectedRow.text_selection);
-    if (role === "text" && (
-      (selection.success && selection.data.kind === "openrouter_preset")
-      || selectedRow.default_model.trim().startsWith("@preset/")
-    )) {
-      throw invalid("A text preset cannot be used as an embedding provider.");
-    }
-    if (role === "text" && dedicated.rows.length) {
-      throw invalid("Select an enabled embedding provider. Text fallback is available only when no embedding provider is enabled.");
-    }
-    return selectedProviderProfileId;
+  const config = configView(result.rows[0]);
+  if (forExecution && config.enabled && (!config.model?.trim() || config.model.trim().startsWith("@preset/")
+    || !await findEnabledEmbeddingProfile(pool, scope.ownerUserId, config.providerProfileId))) {
+    return { ...config, enabled: false };
   }
-  if (dedicated.rows.length) return preferredProviderId(dedicated.rows);
-
-  const campaign = await database.query<{ text_provider_profile_id: string | null }>(
-    `SELECT text_provider_profile_id FROM campaigns
-      WHERE id = $1 AND owner_user_id = $2`,
-    [scope.campaignId, scope.ownerUserId]
-  );
-  const campaignTextProviderId = campaign.rows[0]?.text_provider_profile_id;
-  if (campaignTextProviderId) {
-    const selectedText = await database.query<{ id: string }>(
-      `SELECT id FROM provider_profiles
-        WHERE id = $1 AND owner_user_id = $2 AND provider_role = 'text' AND enabled = true`,
-      [campaignTextProviderId, scope.ownerUserId]
-    );
-    if (selectedText.rows[0]) return selectedText.rows[0].id;
-  }
-  const text = await database.query<EnabledProviderCandidate>(
-    `SELECT id, is_default FROM provider_profiles
-      WHERE owner_user_id = $1 AND provider_role = 'text' AND enabled = true
-      ORDER BY is_default DESC, name, id`,
-    [scope.ownerUserId]
-  );
-  return preferredProviderId(text.rows);
+  return config;
 }
 
 export function createPostgresChronicleConfigurationRepository(pool: DatabasePool): MemoryConfigurationRepository {
@@ -961,13 +848,12 @@ export function createPostgresChronicleConfigurationRepository(pool: DatabasePoo
           throw invalid("A text preset cannot be used as an embedding model.");
         }
         const previous = await loadConfig(client, scope);
-        const providerProfileId = await resolvePermittedEmbeddingProviderId(
-          client,
-          scope,
-          input.providerProfileId
-        );
-        if (input.enabled && !providerProfileId) {
-          throw invalid("Add a text or embedding provider before enabling semantic memory.");
+        const providerProfileId = input.providerProfileId;
+        if (input.enabled && (!providerProfileId || !input.model.trim())) {
+          throw invalid("Select an enabled embedding profile and model.");
+        }
+        if (providerProfileId && !await findEnabledEmbeddingProfile(client, scope.ownerUserId, providerProfileId)) {
+          throw invalid("Select an enabled embedding profile.");
         }
         const result = await client.query<EmbeddingConfigRow>(
           `INSERT INTO campaign_memory_configs (
@@ -988,7 +874,7 @@ export function createPostgresChronicleConfigurationRepository(pool: DatabasePoo
            RETURNING embedding_enabled, embedding_provider_profile_id, embedding_model, embedding_batch_size,
                      embedding_document_prefix, embedding_query_prefix, retrieval_implementation,
                      retrieval_shadow_enabled`,
-          [scope.campaignId, scope.ownerUserId, input.enabled, providerProfileId, input.model,
+          [scope.campaignId, scope.ownerUserId, input.enabled, providerProfileId, input.model.trim(),
             input.batchSize, input.documentPrefix ?? null, input.queryPrefix ?? null,
             input.retrievalImplementation ?? "legacy_hybrid", input.retrievalShadowEnabled ?? false]
         );
@@ -1055,22 +941,8 @@ export function createPostgresChronicleJobRepository(pool: DatabasePool): Chroni
   return {
     enqueueChronicleReindex: (scope) => enqueue(scope, "reindex_campaign"),
     async enqueueEmbeddingReindex(scope) {
-      const config = await loadConfig(pool, scope);
-      if (!config.enabled || !config.model) return null;
-      const providerProfileId = await resolvePermittedEmbeddingProviderId(
-        pool,
-        scope,
-        config.providerProfileId ?? null
-      );
-      if (!providerProfileId) return null;
-      if (providerProfileId !== config.providerProfileId) {
-        await pool.query(
-          `UPDATE campaign_memory_configs
-              SET embedding_provider_profile_id = $3, updated_at = now()
-            WHERE campaign_id = $1 AND owner_user_id = $2`,
-          [scope.campaignId, scope.ownerUserId, providerProfileId]
-        );
-      }
+      const config = await loadConfig(pool, scope, true);
+      if (!config.enabled) return null;
       return enqueue(scope, "embed_campaign");
     },
     async getJob(scope) {
@@ -1185,12 +1057,22 @@ async function semanticHealth(
     ? await pool.query<MetricsProviderRow>(
       `SELECT id, name, provider_type, configuration, enabled, health_status
          FROM provider_profiles
-        WHERE id = $1 AND owner_user_id = $2 AND provider_role IN ('embedding','text')`,
+        WHERE id = $1 AND owner_user_id = $2 AND provider_role = 'embedding'`,
       [config.embedding_provider_profile_id, scope.ownerUserId]
     )
     : { rows: [] as MetricsProviderRow[] };
   const provider = providerResult.rows[0];
-  const providerConfiguration = toSafeProviderConfiguration(provider?.configuration);
+  if (!provider?.enabled || !config.embedding_model.trim() || config.embedding_model.trim().startsWith("@preset/")) {
+    return chronicleHealthSchema.parse({
+      ...disabledBase,
+      enabled: true,
+      providerProfileId: config.embedding_provider_profile_id,
+      providerHealth: "unavailable",
+      status: "provider_unavailable",
+      message: "Select an enabled embedding profile and model. Chronicle is using lexical retrieval."
+    });
+  }
+  const providerConfiguration = toSafeProviderConfiguration(provider.configuration);
   const configuredDimensions = providerConfiguration.embeddingDimensions ?? null;
   const currentProviderFingerprint = provider
     ? providerModelFingerprint({
@@ -1332,7 +1214,7 @@ async function semanticHealth(
         : `Semantic indexing is running${total ? `: ${completed} of ${total} memories processed` : ""}.`
     });
   }
-  if (!provider || !provider.enabled || provider.health_status === "unavailable") {
+  if (provider.health_status === "unavailable") {
     return chronicleHealthSchema.parse({
       ...base,
       status: "provider_unavailable",
@@ -1614,6 +1496,7 @@ export function createPostgresChronicleEmbeddingBatchPort(
              FROM campaign_memory_configs memory_config
             WHERE memory_config.campaign_id = $1 AND memory_config.owner_user_id = $2
               AND memory_config.embedding_enabled = true
+              AND ${eligibleEmbeddingProfileSql("memory_config")}
             FOR SHARE OF memory_config`,
           [scope.campaignId, scope.ownerUserId]
         );
@@ -1779,7 +1662,7 @@ export function createPostgresChronicleWorkerRetrievalPort(pool: DatabasePool): 
       const active = await createPostgresChronicleWorkerStatePort(pool).loadClaimedJob(scope);
       if (!active) throw notFound("Chronicle job lease");
       const cursor = parseCursor(request.cursor);
-      const config = await loadConfig(pool, scope);
+      const config = await loadConfig(pool, scope, true);
       const effectiveBatchLimit = Math.min(request.batchLimit, config.batchSize ?? request.batchLimit);
       const result = await pool.query<ChronicleMemoryRow>(
         `SELECT id, ordinal, content, token_estimate, memory_kind,

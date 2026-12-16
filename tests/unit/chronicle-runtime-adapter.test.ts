@@ -374,20 +374,24 @@ describe("Chronicle runtime adapters", () => {
       "embed-v1"
     );
     expect(load.mock.calls[0]).not.toContain("image");
-    await expect(port.resolve(database, {
-      ownerUserId: "owner-1", campaignId: "campaign-1", model: "campaign-configured-model"
-    }))
+    const unconfigured = { status: "unconfigured", resolutionSource: "none", resolvedRole: null };
+    const selection = { ownerUserId: "owner-1", campaignId: "campaign-1", model: "embed-v1" };
+    await expect(port.resolve(database, selection)).resolves.toEqual(unconfigured);
+    expect(resolveEmbeddingProvider).not.toHaveBeenCalled();
+    await expect(port.resolve(database, { ...selection, selectedProviderProfileId: "embedding-profile" }))
       .resolves.toEqual({
         status: "resolved",
         resolutionSource: "dedicated_embedding",
         resolvedRole: "embedding",
         providerProfileId: "embedding-profile",
         providerType: "openai-compatible",
-        model: "campaign-configured-model"
+        model: "embed-v1"
       });
-    expect(resolveEmbeddingProvider).toHaveBeenCalledWith(
-      database, "owner-1", "campaign-1", null, "campaign-configured-model"
-    );
+    expect(resolveEmbeddingProvider).toHaveBeenCalledWith(database, "owner-1", "campaign-1", "embedding-profile", "embed-v1");
+    await expect(port.resolve(database, { ...selection, selectedProviderProfileId: "different-profile" }))
+      .resolves.toEqual(unconfigured);
+    await expect(port.resolve(database, { ...selection, selectedProviderProfileId: "embedding-profile", model: "different-model" }))
+      .resolves.toEqual(unconfigured);
     const prefixes = { documentPrefix: "search_document: ", queryPrefix: "search_query: ", automatic: true };
     await expect(port.fingerprint(provider, prefixes)).resolves.toEqual(expect.stringMatching(/^[a-f0-9]{64}$/));
   });
@@ -433,7 +437,7 @@ describe("Chronicle runtime adapters", () => {
     expect(JSON.stringify(provider)).not.toContain("must-not-project");
   });
 
-  it("preserves dedicated, text-fallback, and unconfigured embedding resolution provenance", async () => {
+  it("rejects legacy text fallback at the Chronicle provider boundary", async () => {
     const resolveEmbedding = vi.fn()
       .mockResolvedValueOnce({
         status: "resolved",
@@ -468,37 +472,17 @@ describe("Chronicle runtime adapters", () => {
     } as never);
     const database = { transaction: "accepted-turn" } as never;
     const scope = {
-      ownerUserId: "owner-1",
-      campaignId: "campaign-1",
-      model: "campaign-configured-model"
+      ownerUserId: "owner-1", campaignId: "campaign-1", selectedProviderProfileId: "embedding-profile", model: "embed-model"
     };
-
-    await expect(bindings.embeddings.resolve(database, scope)).resolves.toEqual({
-      status: "resolved",
-      resolutionSource: "dedicated_embedding",
-      resolvedRole: "embedding",
-      providerProfileId: "embedding-profile",
-      providerType: "openrouter",
-      model: "campaign-configured-model"
+    await expect(bindings.embeddings.resolve(database, scope)).resolves.toMatchObject({
+      status: "resolved", resolutionSource: "dedicated_embedding", resolvedRole: "embedding", model: "embed-model"
     });
-    await expect(bindings.embeddings.resolve(database, scope)).resolves.toEqual({
-      status: "resolved",
-      resolutionSource: "text_fallback",
-      resolvedRole: "text",
-      providerProfileId: "text-profile",
-      providerType: "openrouter",
-      model: "campaign-configured-model"
-    });
-    await expect(bindings.embeddings.resolve(database, scope)).resolves.toEqual({
-      status: "unconfigured",
-      resolutionSource: "none",
-      resolvedRole: null
-    });
+    const unavailable = { status: "unconfigured", resolutionSource: "none", resolvedRole: null };
+    await expect(bindings.embeddings.resolve(database, { ...scope, selectedProviderProfileId: "text-profile", model: "text-model" }))
+      .resolves.toEqual(unavailable);
+    await expect(bindings.embeddings.resolve(database, scope)).resolves.toEqual(unavailable);
     expect(resolveEmbedding).toHaveBeenNthCalledWith(1, {
-      ownerUserId: "owner-1",
-      selectedProviderProfileId: null,
-      model: "campaign-configured-model",
-      allowTextFallback: true
+      ownerUserId: "owner-1", selectedProviderProfileId: "embedding-profile", model: "embed-model"
     });
   });
 

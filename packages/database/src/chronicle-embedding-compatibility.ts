@@ -1,5 +1,14 @@
 import { CHRONICLE_EMBEDDING_PROTOCOL_VERSION } from "../../domain/src/chronicle-memory-helpers.js";
 
+/** Fence both queued work and commits against disabled or legacy cross-role selections. */
+export function eligibleEmbeddingProfileSql(config: "config" | "memory_config"): string {
+  return `btrim(${config}.embedding_model) <> ''
+    AND btrim(${config}.embedding_model) NOT LIKE '@preset/%'
+    AND EXISTS (SELECT 1 FROM provider_profiles p
+                 WHERE p.id = ${config}.embedding_provider_profile_id AND p.owner_user_id = ${config}.owner_user_id
+                   AND p.provider_role = 'embedding' AND p.enabled)`;
+}
+
 function embeddingIdentitySql(
   prefix: "" | "chunk.",
   providerProfileExpression: string,

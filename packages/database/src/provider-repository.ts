@@ -7,7 +7,6 @@ import {
 import {
   normalizeTextSelection,
   selectionCompatibilityId,
-  textModelSelectionSchema,
   type TextModelSelection
 } from "../../contracts/src/provider-selection.js";
 import {
@@ -26,7 +25,7 @@ import {
 } from "../../application/src/providers/index.js";
 import { withoutModelPrices } from "../../contracts/src/model-prices.js";
 import type { EncryptedCredential } from "../../story-engine/src/credentials.js";
-import type { DatabaseClient } from "./pool.js";
+import type { DatabaseClient, DatabasePool } from "./pool.js";
 import { sha256, stableStringify } from "../../domain/src/index.js";
 
 type ProviderRow = {
@@ -64,10 +63,18 @@ function httpError(message: string, statusCode: number): Error {
   return Object.assign(new Error(message), { statusCode });
 }
 
-function isTextPresetSelection(row: Pick<ProviderRow, "default_model" | "text_selection">): boolean {
-  const selection = textModelSelectionSchema.safeParse(row.text_selection);
-  if (selection.success && selection.data.kind === "openrouter_preset") return true;
-  return row.default_model.trim().startsWith("@preset/");
+export async function findEnabledEmbeddingProfile(
+  database: DatabaseClient | DatabasePool,
+  ownerUserId: string,
+  providerProfileId: string | null | undefined
+) {
+  if (!providerProfileId) return undefined;
+  const result = await database.query<Pick<ProviderRow, "id" | "provider_type">>(
+    `SELECT id, provider_type FROM provider_profiles
+      WHERE id = $1 AND owner_user_id = $2 AND provider_role = 'embedding' AND enabled = true`,
+    [providerProfileId, ownerUserId]
+  );
+  return result.rows[0];
 }
 
 function iso(value: Date | string): string {
@@ -385,7 +392,7 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
           merged.contextWindowTokens, merged.maxOutputTokens, merged.temperature,
           merged.requestTimeoutMs, JSON.stringify(merged.configuration), merged.enabled, merged.isDefault]
       );
-      await invalidateEmbeddingProfile(client, command.ownerUserId, row.id);
+      if (row.provider_role === "embedding") await invalidateEmbeddingProfile(client, command.ownerUserId, row.id);
       return profileView(result.rows[0]!);
     },
 
@@ -477,52 +484,15 @@ export function createPostgresProviderRepositories(client: DatabaseClient): Post
   const resolution: ProviderResolutionPort = {
     resolveDirect: (request) => resolve(request.ownerUserId, request.providerRole, request.selectedProviderProfileId, request.model),
     async resolveEmbedding(request): Promise<EmbeddingProviderResolution> {
-      if (request.model?.trim().startsWith("@preset/")) {
-        throw httpError("A text preset cannot be used for embedding fallback.", 400);
-      }
-      const dedicated = await client.query<Pick<ProviderRow, "id" | "provider_type" | "default_model" | "is_default">>(
-        `SELECT id,provider_type,default_model,is_default FROM provider_profiles
-          WHERE owner_user_id=$1 AND provider_role='embedding' AND enabled=true
-          ORDER BY is_default DESC,name,id`,
-        [request.ownerUserId]
-      );
-      let row = request.selectedProviderProfileId
-        ? dedicated.rows.find((value) => value.id === request.selectedProviderProfileId)
-        : dedicated.rows.length === 1 || dedicated.rows[0]?.is_default ? dedicated.rows[0] : undefined;
-      if (row) {
-        const model = request.model?.trim() || row.default_model.trim();
-        if (!model) throw httpError("Select an embedding model for this provider profile.", 400);
-        return { status: "resolved", requestedRole: "embedding", resolvedRole: "embedding", source: "dedicated_embedding", providerProfileId: row.id, providerType: row.provider_type, model };
-      }
-      const selectedTextFallbackAllowed = Boolean(
-        request.selectedProviderProfileId && request.allowTextFallback && dedicated.rows.length === 0
-      );
-      if (request.selectedProviderProfileId && !selectedTextFallbackAllowed) {
-        throw httpError("Enabled embedding provider profile not found.", 400);
-      }
-      if (request.allowTextFallback) {
-        const fallback = await resolve(
-          request.ownerUserId,
-          "text",
-          selectedTextFallbackAllowed ? request.selectedProviderProfileId : undefined,
-          request.model,
-        );
-        if (fallback.status === "resolved") {
-          const profile = await client.query<Pick<ProviderRow, "default_model" | "text_selection">>(
-            `SELECT default_model,text_selection FROM provider_profiles
-              WHERE id=$1 AND owner_user_id=$2 AND provider_role='text' AND enabled=true`,
-            [fallback.providerProfileId, request.ownerUserId]
-          );
-          if (profile.rows[0] && isTextPresetSelection(profile.rows[0])) {
-            if (request.selectedProviderProfileId || request.model?.trim()) {
-              throw httpError("A text preset cannot be used for embedding fallback.", 400);
-            }
-            return { status: "unconfigured", requestedRole: "embedding", resolvedRole: null, source: "none" };
-          }
-          return { ...fallback, requestedRole: "embedding", source: "text_fallback" };
-        }
-      }
-      return { status: "unconfigured", requestedRole: "embedding", resolvedRole: null, source: "none" };
+      const model = request.model?.trim();
+      const row = model && !model.startsWith("@preset/")
+        ? await findEnabledEmbeddingProfile(client, request.ownerUserId, request.selectedProviderProfileId)
+        : undefined;
+      if (!row || !model) return { status: "unconfigured", requestedRole: "embedding", resolvedRole: null, source: "none" };
+      return {
+        status: "resolved", requestedRole: "embedding", resolvedRole: "embedding",
+        source: "dedicated_embedding", providerProfileId: row.id, providerType: row.provider_type, model
+      };
     }
   };
 

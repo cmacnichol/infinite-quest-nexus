@@ -74,7 +74,7 @@ export type RuntimeTextExecution = RuntimeProviderDescriptor<"text" | "intent"> 
   ): Promise<ProviderResult>;
 }>;
 
-export type RuntimeEmbeddingExecution = RuntimeProviderDescriptor<"embedding" | "text"> & Readonly<{
+export type RuntimeEmbeddingExecution = RuntimeProviderDescriptor<"embedding"> & Readonly<{
   embed(documents: readonly string[]): Promise<EmbeddingResult>;
 }>;
 
@@ -95,8 +95,8 @@ export type RuntimeProviderExecutionPort = Readonly<{
   embedding(
     scope: Readonly<{ ownerUserId: string }>,
     providerProfileId: string,
-    providerRole: "embedding" | "text",
-    model?: string,
+    providerRole: "embedding",
+    model: string,
   ): Promise<RuntimeEmbeddingExecution>;
   image(
     scope: Readonly<{ ownerUserId: string }>,
@@ -232,6 +232,9 @@ export function createRuntimeProviderAdapter(options: Readonly<{
       if (row.providerRole !== providerRole) {
         throw Object.assign(new Error(`Enabled ${providerRole} provider profile not found.`), { statusCode: 404 });
       }
+      if (providerRole === "embedding" && (!model?.trim() || model.trim().startsWith("@preset/"))) {
+        throw Object.assign(new Error("Select an embedding model."), { statusCode: 400 });
+      }
       const selectedModel = model.trim() || row.defaultModel.trim();
       if (!selectedModel) throw Object.assign(new Error("Select a model for this provider profile."), { statusCode: 400 });
       return {
@@ -252,8 +255,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
   const inventory: ProviderModelInventoryPort = {
     async listModels(request) {
       const row = await load(request.ownerUserId, request.providerProfileId);
-      const usesTextEmbeddingFallback = row.providerRole === "text" && request.providerRole === "embedding";
-      if (row.providerRole !== request.providerRole && !usesTextEmbeddingFallback) {
+      if (row.providerRole !== request.providerRole) {
         throw Object.assign(new Error(`Enabled ${request.providerRole} provider profile not found.`), { statusCode: 404 });
       }
       try {
@@ -397,10 +399,13 @@ export function createRuntimeProviderAdapter(options: Readonly<{
     },
     async embedding(scope, providerProfileId, providerRole, model) {
       const row = await load(scope.ownerUserId, providerProfileId);
-      if (row.providerRole !== providerRole) {
-        throw Object.assign(new Error(`Enabled ${providerRole} provider profile not found.`), { statusCode: 404 });
+      if (providerRole !== "embedding" || row.providerRole !== "embedding") {
+        throw Object.assign(new Error("Enabled embedding provider profile not found."), { statusCode: 404 });
       }
-      const selectedModel = model?.trim() || row.defaultModel;
+      const selectedModel = model?.trim();
+      if (!selectedModel || selectedModel.startsWith("@preset/")) {
+        throw Object.assign(new Error("Select an embedding model."), { statusCode: 400 });
+      }
       return Object.freeze({
         ...descriptor(row, providerRole, selectedModel),
         embed: (documents: readonly string[]) => callEmbeddingProvider(
