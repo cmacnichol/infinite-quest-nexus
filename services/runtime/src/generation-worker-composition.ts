@@ -14,7 +14,7 @@ import type { DatabasePool } from "../../../packages/database/src/pool.js";
 import { withTransaction } from "../../../packages/database/src/pool.js";
 import { getProviderOutputSchema } from "../../../packages/story-engine/src/provider-output-schema.js";
 import { sha256, stableStringify } from "../../../packages/domain/src/text.js";
-import type { ModelParameterAdvertisement } from "../../../packages/contracts/src/text-response-format.js";
+import { modelParameterNames, type ModelParameterAdvertisement } from "../../../packages/contracts/src/text-response-format.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
 import {
   assertQueuedResponseContractProfile,
@@ -39,10 +39,7 @@ function boundedAdvertisement(value: unknown): ModelParameterAdvertisement | nul
   if (!value || typeof value !== "object") return null;
   const record = value as Readonly<{ supportedParameters?: unknown; discoveredAt?: unknown }>;
   if (typeof record.discoveredAt !== "string" || record.discoveredAt.length > 64) return null;
-  if (record.supportedParameters === null) return { supportedParameters: null, discoveredAt: record.discoveredAt };
-  if (!Array.isArray(record.supportedParameters) || record.supportedParameters.length > 64
-    || !record.supportedParameters.every((entry) => typeof entry === "string" && entry.length > 0 && entry.length <= 128)) return null;
-  return { supportedParameters: [...new Set(record.supportedParameters)].sort(), discoveredAt: record.discoveredAt };
+  return { supportedParameters: modelParameterNames(record.supportedParameters)?.sort() ?? null, discoveredAt: record.discoveredAt };
 }
 
 export type WorkerGenerationCompositionFactories = Readonly<{

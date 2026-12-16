@@ -390,6 +390,7 @@ function typedOpenAiLiterals(value: unknown): unknown {
 }
 
 const OPENAI_FORMATS = new Set(["date-time", "time", "date", "duration", "email", "hostname", "ipv4", "ipv6", "uuid"]);
+const OPENAI_FINE_TUNE = /^ft:/i;
 const FINE_TUNE_LIMITS = ["minLength", "maxLength", "pattern", "format", "minimum", "maximum", "multipleOf", "minItems", "maxItems"];
 
 function buildVersionedRegistry() {
@@ -514,13 +515,18 @@ export function openAiOutputSchemaVersions(operation: ProviderOutputSchemaOperat
     ?? findProviderOutputSchemaV2(operation, schema.version + openAiWireSuffix) ?? schema);
 }
 
+/** Only reject the operation outright when no registered OpenAI version can satisfy the model's constraints. */
+export function openAiFineTuneRejectsOperation(operation: ProviderOutputSchemaOperationV2, model: string): boolean {
+  return OPENAI_FINE_TUNE.test(model) && openAiOutputSchemaVersions(operation).every(candidate => openAiSchemaIssues(candidate.schema, { model }).length > 0);
+}
+
 /**
  * What OpenAI's strict structured output does not accept in a schema, as short descriptions. An empty list means
  * the schema can be sent. Source: `docs/review/provider-api-sources/openai.md`, section 8.
  */
 export function openAiSchemaIssues(schema: unknown, options: { model?: string; frozen?: boolean } = {}): readonly string[] {
   const issues = new Set<string>();
-  const fineTuned = /^ft:/i.test(options.model ?? "");
+  const fineTuned = OPENAI_FINE_TUNE.test(options.model ?? "");
   const length = (value: unknown) => typeof value === "string" ? Array.from(value).length : 0;
   let characters = 0;
   let properties = 0, enumValues = 0, depth = 0;

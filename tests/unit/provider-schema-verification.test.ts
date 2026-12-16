@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadSchemaVerificationFile } from "../../services/runtime/src/provider-schema-verification.js";
 import { createProviderResponseFormatCapabilities } from "../../services/runtime/src/provider-response-format-capabilities.js";
-import { getProviderOutputSchemaV2, openAiOutputSchemaVersions } from "../../packages/contracts/src/provider-output-schema.js";
+import { getProviderOutputSchemaV2, openAiOutputSchemaVersions, openAiSchemaIssues, stableJsonHash } from "../../packages/contracts/src/provider-output-schema.js";
 import { resolveResponseContractAdmission } from "../../packages/application/src/providers/response-format.js";
 const now = "2026-09-18T12:00:00.000Z";
 const digest = "a".repeat(64);
@@ -94,6 +94,36 @@ describe("schema verification file", () => {
     expect(eligible(getProviderOutputSchemaV2("choices").schemaHash)).toMatchObject({ status: "unknown", reason: "missing_verification" });
     expect(() => load(file([{ ...valid, providerType: "anthropic", providerRoutingSlugs: [] }]))).toThrow("TEXT_SCHEMA_VERIFICATION_FILE is invalid.");
   });
+  it("rejects restricted strict schemas even with exact file evidence for the fine-tune", () => {
+    const model = "ft:gpt-4.1-mini:example:writer";
+    const schema = openAiOutputSchemaVersions("choices")[0]!;
+    const record = { ...valid, version: 2, providerType: "openai", model, adapterProtocol: "text-schema-adapter-v2",
+      operation: "choices", schemaHash: schema.schemaHash, providerRoutingSlugs: [], nativeOpenTrackerObjects: false } as const;
+    const capabilities = createProviderResponseFormatCapabilities(load(file([record])));
+    expect(capabilities.eligibilityV2({ ...record, advertisement: null, now }))
+      .toMatchObject({ status: "unsupported", reason: "schema_incompatible", verification: null });
+    expect(capabilities.eligibilityV2({ ...record, advertisement: null, now, model: "gpt-4.1-mini" }))
+      .toMatchObject({ status: "unknown", reason: "missing_verification" });
+  });
+
+  it("keeps a compatible strict shape eligible at the admission boundary only with the exact fine-tune's evidence", () => {
+    // All current catalog entries contain restricted keywords. Test an unconstrained shape without registering it.
+    const schema = { type: "object", properties: { covered: { type: "boolean" } }, required: ["covered"], additionalProperties: false };
+    const model = "ft:gpt-4.1-mini:example:writer";
+    expect(openAiSchemaIssues(schema, { model })).toEqual([]);
+    const admission = (verifiedModel: string) => resolveResponseContractAdmission({
+      selection: { kind: "model", modelId: model },
+      directEligibility: () => ({ status: "verified", reason: "verified", verification: {
+        ...valid, version: 2, providerType: "openai", model: verifiedModel, adapterProtocol: "text-schema-adapter-v2",
+        operation: "scene_coverage", schemaHash: stableJsonHash(schema), providerRoutingSlugs: [], nativeOpenTrackerObjects: false
+      } })
+    });
+    expect(() => admission("gpt-4.1-mini")).toThrow(/does not match the selected model/);
+    expect(() => admission("ft:gpt-4.1-mini:example:other")).toThrow(/does not match the selected model/);
+    expect(admission(model)).toMatchObject({ basis: "model_verified", mode: "json_schema",
+      verification: { model, operation: "scene_coverage", schemaHash: stableJsonHash(schema) } });
+  });
+
   it("loads a version 2 OpenAI record for a schema sent as it is or as a wire version, and rejects a version 1 OpenAI record", () => {
     for (const [operation, schema] of [["choices", getProviderOutputSchemaV2("choices", "choices-v2")], ["story", openAiOutputSchemaVersions("story")[0]!],
       ["continuity_review", openAiOutputSchemaVersions("continuity_review")[0]!],

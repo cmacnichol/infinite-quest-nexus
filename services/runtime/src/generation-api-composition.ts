@@ -19,7 +19,7 @@ import { resolveTextExecutionRouteBasis } from "./provider-preset-resolution.js"
 import { STORY_PRESET_ROUTE_PROTOCOL_V2 } from "../../../packages/contracts/src/text-execution-plan.js";
 import { normalizeTextSelection } from "../../../packages/contracts/src/provider-selection.js";
 import { normalizeNewTextResponsePolicy, resolveResponseContractAdmission } from "../../../packages/application/src/providers/response-format.js";
-import { getProviderOutputSchemaV2, selectProviderOutputSchemaV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
+import { getProviderOutputSchemaV2, openAiFineTuneRejectsOperation, selectProviderOutputSchemaV2, type ProviderOutputSchemaV2 } from "../../../packages/contracts/src/provider-output-schema.js";
 import { capabilityRouteConfigHash } from "./provider-capability-cache.js";
 import { responseContractInvocationClosureV2 } from "./generation-response-contract.js";
 import { resolveEffectiveTextExecutionOverrides } from "./text-execution-overrides.js";
@@ -28,6 +28,14 @@ import { resolveGenerationResponseContractsV2 } from "./generation-response-cont
 import { queuedResponsePolicyV2Schema } from "../../../packages/contracts/src/generation-response-contract.js";
 import { continuityReviewExecutionPolicySchema } from "../../../packages/contracts/src/continuity-review-execution.js";
 import { acceptsResponseContracts, acceptsResponseContractsV1, textProviderCapabilities, type ResponseContractProviderType } from "../../../packages/contracts/src/text-provider-capabilities.js";
+
+function unavailableSchema(providerType: string, model: string, operation: ProviderOutputSchemaV2["operation"]): GenerationApplicationError {
+  if (providerType === "openai" && openAiFineTuneRejectsOperation(operation, model)) {
+    return new GenerationApplicationError("conflict", { reason: "required_response_schema_incompatible", operation });
+  }
+  return new GenerationApplicationError("conflict", { reason: verifiedByProbe(providerType)
+    ? "required_response_schema_unverified" : "provider_profile_changed_refresh_required" });
+}
 
 /** Whether only a verification record can show that a model of this provider type accepts a schema. */
 function verifiedByProbe(providerType: string): boolean {
@@ -84,10 +92,13 @@ export function createQueuedResponsePolicyResolver(
         || preparedTextExecution.endpointIdentity !== (profile.endpointIdentity ?? profile.id)) {
         throw new GenerationApplicationError("conflict", { reason: "provider_profile_changed_refresh_required" });
       }
+      // A dedicated reviewer already froze its own contracts. Only the default review path calls the writer.
+      const reviewer = preparedTextExecution.continuityReviewExecution;
       const invocationKeys = responseContractInvocationClosureV2({
         streamingPrimary: profile.configuration.streaming === true || profile.configuration.streamingSupport === true,
         storyOnly: scope.generationPolicy.playMode === "story_only",
-        continuityReview: scope.storyMemoryPolicy?.policy.continuityReview ?? "off"
+        continuityReview: reviewer?.enabled && reviewer.primary?.responseContracts.contracts["continuity_review:nonstream"]
+          ? "off" : scope.storyMemoryPolicy?.policy.continuityReview ?? "off"
       });
       if (selection.kind === "openrouter_preset") {
         const routeBasis = preparedTextExecution.routeBasis;
@@ -140,8 +151,7 @@ export function createQueuedResponsePolicyResolver(
           const current = eligibility(operation, streaming, schema);
           return current.status === "verified" && Boolean(current.verification);
         }));
-        if (!selected) throw new GenerationApplicationError("conflict", { reason: verifiedByProbe(profile.providerType)
-          ? "required_response_schema_unverified" : "provider_profile_changed_refresh_required" });
+        if (!selected) throw unavailableSchema(profile.providerType, selection.modelId, operation);
         chosenSchemas.set(operation, selected);
       }
       const admission = resolveResponseContractAdmission({
@@ -345,8 +355,7 @@ function createQueuedTextExecutionPreparation(
                   const result = eligible(candidate);
                   return result.status === "verified" && Boolean(result.verification);
                 });
-                if (!schema) throw new GenerationApplicationError("conflict", { reason: verifiedByProbe(defaultProfile.providerType)
-                  ? "required_response_schema_unverified" : "provider_profile_changed_refresh_required" });
+                if (!schema) throw unavailableSchema(defaultProfile.providerType, reviewerSelection.modelId, "continuity_review");
                 return resolveResponseContractAdmission({ selection: reviewerSelection, directEligibility: () => eligible(schema) });
               })();
             const routeConfigHash = capabilityRouteConfigHash(defaultProfile.configuration);

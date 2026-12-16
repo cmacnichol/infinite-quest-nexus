@@ -256,6 +256,23 @@ describe("direct authoring v2 response contracts", () => {
     expect(reservations[0].invocationId).not.toBe(reservations[1].invocationId);
   });
 
+  it("explains an incompatible fine-tuned OpenAI operation before any authoring dispatch", async () => {
+    const model = "ft:gpt-4.1-mini:example:author";
+    const provider = { ...execution({ kind: "model", modelId: model }), providerType: "openai" as const, model, configuration: {} };
+    const execute = vi.fn(async () => providerResult());
+    await expect(prepareDirectAuthoringTextExecution({
+      ownerUserId: "owner-1", execution: provider, operationPrompts: { worldOutline: "Create a world." },
+      options: {
+        nativePresetPlansEnabled: true, preparedExecutor: { execute },
+        loadAuthority: async () => ({ id: PROFILE_ID, providerRole: "text", authorityRevision: "authority-revision", endpointIdentity: ENDPOINT_ID }),
+        ports: { ...discoveryPorts(), discoverModels: async () => [{ id: model, contextWindowTokens: 16_384, maxOutputTokens: 2_048 }] },
+        responseFormatCapabilities: createProviderResponseFormatCapabilities()
+      } as never
+    })).rejects.toThrow(/world_outline.*fine-tuned OpenAI/);
+    expect(execute).not.toHaveBeenCalled();
+    expect(provider.execute).not.toHaveBeenCalled();
+  });
+
   it("blocks an unsupported inherited Model before either execution seam runs", async () => {
     const preparedExecute = vi.fn(async () => providerResult());
     const provider = execution(undefined);

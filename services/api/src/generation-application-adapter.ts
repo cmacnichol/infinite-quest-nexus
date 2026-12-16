@@ -47,6 +47,9 @@ export function mapGenerationApplicationError(error: GenerationApplicationError)
       return generationHttpError("The selected text provider changed while this generation was being prepared. Refresh and try again.", 409, { code: "provider_profile_changed_refresh_required" });
     case "response_schema_v2_required":
       return generationHttpError("This provider needs V2 for structured output. Set NATIVE_TEXT_EXECUTION_PLAN_ADMISSION=true and verify the model, or choose Legacy JSON in Settings > Provider Profiles > Advanced model and provider settings > Structured output.", 409, { code: "response_schema_v2_required" });
+    case "required_response_schema_incompatible":
+      return generationHttpError(`The strict ${details.operation} schema uses constraints that fine-tuned OpenAI models do not support. Choose a model that supports this operation.`, 409,
+        { code: "required_response_schema_incompatible", operation: details.operation });
     case "required_response_schema_unverified":
       return generationHttpError("The selected model has no current verification for a required response schema and delivery mode. Load current records through TEXT_SCHEMA_VERIFICATION_FILE and restart the app, or choose Legacy JSON under Structured output in Provider Profiles.", 409, { code: "required_response_schema_unverified" });
     case "native_text_execution_unavailable":

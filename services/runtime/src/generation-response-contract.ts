@@ -1,3 +1,4 @@
+import { generationStagePolicy } from "../../../packages/domain/src/campaign-generation-policy.js";
 import { acceptsResponseContractsV1 } from "../../../packages/contracts/src/text-provider-capabilities.js";
 import {
   frozenResponseContractsSelectionHash,
@@ -63,17 +64,13 @@ export function responseContractInvocationClosureV2(input: Readonly<{
   storyOnly: boolean;
   continuityReview: "off" | "observe" | "enforce";
 }>): readonly ResponseInvocationKeyV2[] {
-  return [
-    "story:nonstream",
-    ...(input.streamingPrimary ? ["story:stream" as const] : []),
-    ...(input.storyOnly ? ["choices:nonstream" as const] : []),
-    ...(input.continuityReview === "off" ? [] : ["continuity_review:nonstream" as const]),
-    "rpg_assessment:nonstream",
-    "event_trigger_before:nonstream",
-    "event_trigger_after:nonstream",
-    "scene_coverage:nonstream",
-    "event_coverage:nonstream"
-  ];
+  const stages = generationStagePolicy(input.storyOnly ? "story_only" : "legacy");
+  const keys: ResponseInvocationKeyV2[] = [...responseContractInvocationClosure(input)];
+  if (stages.allowRpgAssessment) keys.push("rpg_assessment:nonstream");
+  if (stages.allowEventEvaluation) keys.push("event_trigger_before:nonstream", "event_trigger_after:nonstream");
+  if (stages.allowSceneCoverage) keys.push("scene_coverage:nonstream");
+  if (stages.allowEventEvaluation) keys.push("event_coverage:nonstream");
+  return keys;
 }
 
 function v2OperationForKey(key: ResponseInvocationKeyV2): Readonly<{ operation: Parameters<typeof getProviderOutputSchemaV2>[0]; streaming: boolean }> {
@@ -128,7 +125,9 @@ export function resolveGenerationResponseContractsV2(input: Readonly<{
         selection: { kind: "model", modelId: input.queuedPolicy.authority.model } satisfies TextModelSelection,
         directEligibility: () => {
           const eligibility = input.eligible?.(operation, streaming, schema);
-          if (!eligibility) throw new ResponseContractPreflightError("response_contract_unavailable", `The required response contract is unavailable for ${key}.`);
+          if (eligibility?.status !== "verified" || !eligibility.verification) {
+            throw new ResponseContractPreflightError("response_contract_unavailable", `The direct model does not have a verified response contract for ${key}.`);
+          }
           return eligibility;
         }
       });

@@ -11,17 +11,16 @@ import type {
   TextModelSelection,
   TextResponseFormatPolicy
 } from "@infinite-quest/contracts";
-import { openAiOutputSchemaVersions, openAiSchemaIssues, textProviderCapabilities } from "@infinite-quest/contracts";
+import { modelParameterNames, openAiOutputSchemaVersions, openAiSchemaIssues, textProviderCapabilities } from "@infinite-quest/contracts";
 
 /**
  * What a model's advertised parameters rule out before any verification record is consulted. The provider type's
  * capability declaration says whether a model list is the evidence and which parameters a model must advertise.
  */
-function advertisementBlocks(providerType: ResponseContractProviderType, advertisement: ModelParameterAdvertisement | null):
+function advertisementBlocks(providerType: ResponseContractProviderType, advertised: readonly string[] | null):
   { status: "unknown"; reason: "missing_metadata"; verification: null } | { status: "unsupported"; reason: "not_advertised"; verification: null } | null {
   const contracts = textProviderCapabilities(providerType)?.responseContracts;
   if (!contracts) return { status: "unsupported", reason: "not_advertised", verification: null };
-  const advertised = advertisement?.supportedParameters;
   if (!advertised) return contracts.modelEvidence === "advertised_parameters" ? { status: "unknown", reason: "missing_metadata", verification: null } : null;
   return contracts.requiredAdvertisedParameters.every((parameter) => advertised.includes(parameter)) ? null : { status: "unsupported", reason: "not_advertised", verification: null };
 }
@@ -42,7 +41,8 @@ function verifiedAnswer<T extends SchemaVerification | SchemaVerificationV2>(rec
 
 export function resolveResponseFormatEligibility(input: ResponseFormatEligibilityInput): ResponseFormatEligibility {
   if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
-  const blocked = advertisementBlocks(input.providerType, input.advertisement);
+  const advertised = modelParameterNames(input.advertisement?.supportedParameters);
+  const blocked = advertisementBlocks(input.providerType, advertised);
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
@@ -52,7 +52,7 @@ export function resolveResponseFormatEligibility(input: ResponseFormatEligibilit
     && verification.streaming === input.streaming && (input.operation !== "story" || verification.nativeOpenTrackerObjects));
   const matching = matches.find((verification) => Date.parse(verification.verifiedAt) <= Date.parse(input.now)
     && Date.parse(verification.expiresAt) > Date.parse(input.now));
-  if (!matching) return { status: input.advertisement?.supportedParameters ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
+  if (!matching) return { status: advertised ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
   const { visibleAnswer: _provenance, ...verification } = matching;
   return { status: "verified", reason: "verified", verification };
 }
@@ -93,7 +93,8 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
     }
   }
   if (!input.model.trim() || !input.endpointIdentity.trim() || /(^|[/:@])(auto|default|preset)(?:$|[/:@])/i.test(input.model.trim())) return { status: "unknown", reason: "unresolved_model", verification: null };
-  const blocked = advertisementBlocks(input.providerType, input.advertisement);
+  const advertised = modelParameterNames(input.advertisement?.supportedParameters);
+  const blocked = advertisementBlocks(input.providerType, advertised);
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
@@ -103,7 +104,7 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
     && verification.streaming === input.streaming && (input.operation !== "story" || verification.nativeOpenTrackerObjects));
   const matching = matches.find((verification) => Date.parse(verification.verifiedAt) <= Date.parse(input.now)
     && Date.parse(verification.expiresAt) > Date.parse(input.now));
-  if (!matching) return { status: input.advertisement?.supportedParameters ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
+  if (!matching) return { status: advertised ? "advertised" : "unknown", reason: matches.length ? "expired" : "missing_verification", verification: null };
   const { visibleAnswer: _provenance, ...verification } = matching;
   return { status: "verified", reason: "verified", verification };
 }

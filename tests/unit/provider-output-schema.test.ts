@@ -382,6 +382,21 @@ describe("OpenAI wire versions", () => {
     expect(openAiOutputSchemaVersions("source_extraction")[0]).toBe(getProviderOutputSchemaV2("source_extraction"));
   });
 
+  it("reports fine-tune restrictions on nested fields without removing any constraints", () => {
+    for (const property of [
+      { type: "string", minLength: 1, maxLength: 2, pattern: "^a", format: "uuid" },
+      { type: "number", minimum: 0, maximum: 10, multipleOf: 2 },
+      { type: "array", minItems: 1, maxItems: 2, items: { type: "string" } }
+    ]) {
+      const schema = { type: "object", properties: { field: property }, required: ["field"], additionalProperties: false };
+      expect(openAiSchemaIssues(schema, { model: "gpt-4.1-mini" })).toEqual([]);
+      const issues = openAiSchemaIssues(schema, { model: "ft:gpt-4.1-mini:example:writer" });
+      for (const keyword of Object.keys(property).filter(key => key !== "type" && key !== "items")) {
+        expect(issues).toContain(`fine-tuned models do not support ${keyword} at /field`);
+      }
+    }
+  });
+
   it("counts property, definition, enum and constant characters and validates formats", () => {
     const check = (property: unknown) => openAiSchemaIssues({ type: "object", properties: { a: property },
       required: ["a"], additionalProperties: false, $defs: { b: { type: "string", const: "x" } } });
