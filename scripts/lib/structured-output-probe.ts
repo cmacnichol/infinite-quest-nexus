@@ -246,7 +246,7 @@ export function validateResponse(
   } catch { return { ok: false, reason: "application_parser" }; }
 }
 
-function verification(operation: ProbeOperation, schemaVersion: string, streaming: boolean, input: ProbeInput, endpointIdentity: string, routeConfigHash: string, verifiedAt: string): SchemaVerificationV2 {
+function verification(operation: ProbeOperation, schemaVersion: string, streaming: boolean, input: Pick<ProbeInput, "model" | "route">, endpointIdentity: string, routeConfigHash: string, verifiedAt: string): SchemaVerificationV2 {
   const schema = getProviderOutputSchemaV2(operation, schemaVersion);
   return Object.freeze({ version: 2, providerType: "openrouter", endpointIdentity, model: input.model, routeConfigHash,
     adapterProtocol: "text-schema-adapter-v2", operation, schemaHash: schema.schemaHash, streaming, verifiedAt,
@@ -254,9 +254,9 @@ function verification(operation: ProbeOperation, schemaVersion: string, streamin
     nativeOpenTrackerObjects: schema.requiresOpenTrackerObjects });
 }
 
-function contract(operation: ProbeOperation, schemaVersion: string, streaming: boolean, input: ProbeInput, endpointIdentity: string, routeConfigHash: string) {
+export function openRouterProbeContract(operation: ProbeOperation, schemaVersion: string, streaming: boolean, input: Pick<ProbeInput, "model" | "route">, endpointIdentity: string, routeConfigHash: string, verifiedAt: string) {
   const schema = getProviderOutputSchemaV2(operation, schemaVersion);
-  const evidence = verification(operation, schemaVersion, streaming, input, endpointIdentity, routeConfigHash, input.priceObservedAt);
+  const evidence = verification(operation, schemaVersion, streaming, input, endpointIdentity, routeConfigHash, verifiedAt);
   return {
     version: 2 as const, mode: "json_schema" as const,
     admission: { mode: "json_schema" as const, basis: "model_verified" as const,
@@ -275,7 +275,7 @@ export function providerRequestForPreparedProbe(request: PreparedProbeRequest, r
   return {
     systemPrompt: "Return only the requested synthetic JSON. Preserve every nested tracker value exactly when present.", input: syntheticRequestInput(request.operation, request.schemaVersion),
     ...(request.streaming ? { onChunk: () => undefined } : {}),
-    responseContract: contract(request.operation, request.schemaVersion, request.streaming, input, providerEndpointIdentity(OPENROUTER_BASE_URL), routeConfigHash)
+    responseContract: openRouterProbeContract(request.operation, request.schemaVersion, request.streaming, input, providerEndpointIdentity(OPENROUTER_BASE_URL), routeConfigHash, input.priceObservedAt)
   };
 }
 
@@ -290,7 +290,7 @@ export function prepareStructuredOutputProbe(input: ProbeInput): StructuredOutpu
   const requests = tuples.map(({ operation, streaming }): PreparedProbeRequest => {
     const schema = getProviderOutputSchemaV2(operation, operation === "cast_discovery"
       ? castFactPolicyOutputSchemaVersion[input.castPolicy ?? "strict"] : undefined);
-    const prepared = serializeProviderRequest(profile, { systemPrompt: "Return only the requested synthetic JSON. Preserve every nested tracker value exactly when present.", input: syntheticRequestInput(operation, schema.version), ...(streaming ? { onChunk: () => undefined } : {}), responseContract: contract(operation, schema.version, streaming, input, endpointIdentity, routeConfigHash) });
+    const prepared = serializeProviderRequest(profile, { systemPrompt: "Return only the requested synthetic JSON. Preserve every nested tracker value exactly when present.", input: syntheticRequestInput(operation, schema.version), ...(streaming ? { onChunk: () => undefined } : {}), responseContract: openRouterProbeContract(operation, schema.version, streaming, input, endpointIdentity, routeConfigHash, input.priceObservedAt) });
     return Object.freeze({ scenario: "A", operation, streaming, model: input.model, route: input.route, body: prepared.body,
       payloadHash: prepared.payloadHash, bodyByteCount: Buffer.byteLength(prepared.body, "utf8"),
       schemaVersion: schema.version, schemaHash: schema.schemaHash,
@@ -330,8 +330,7 @@ export async function runStructuredOutputProbe(plan: StructuredOutputProbePlan, 
       let content: unknown; try { content = JSON.parse(result.content); } catch { throw new Error("invalid_json"); }
       const validated = request.validate(content); if (!validated.ok) throw new Error(validated.reason);
       const verifiedAt = options.now ?? new Date().toISOString();
-      const record = verification(request.operation, request.schemaVersion, request.streaming, { ...DEFAULT_STRUCTURED_OUTPUT_PROBE,
-        model: request.model, route: request.route, priceObservedAt: verifiedAt }, plan.endpointIdentity, plan.routeConfigHash, verifiedAt);
+      const record = verification(request.operation, request.schemaVersion, request.streaming, request, plan.endpointIdentity, plan.routeConfigHash, verifiedAt);
       records.push(request.operation === "cast_discovery" ? { ...record, castEvidence: true } : record);
       observations.push({ call: index + 1, operation: request.operation, streaming: request.streaming, status: "qualified", returnedModel, returnedProviderRoute });
     } catch (error) { observations.push({ call: index + 1, operation: request.operation, streaming: request.streaming, status: "failed", returnedModel, returnedProviderRoute }); return { proposedRecords: [], failure: { call: index + 1, reason: safeFailureReason(error) }, observations, currentWorkerInvocationCoverage: CURRENT_WORKER_TUPLES }; }
