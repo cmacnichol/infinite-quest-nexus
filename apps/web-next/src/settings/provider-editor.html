@@ -14,7 +14,7 @@
           <h3 id="textProviderReadinessTitle">Story text</h3>
           <p><span>Health</span><strong data-readiness-health>Unknown</strong></p>
           <p><span>Model inventory</span><strong data-readiness-inventory>Not checked</strong></p>
-          <p><span>Structured output</span><strong data-readiness-capability>Not verified</strong></p>
+          <p><span>Structured output</span><strong data-readiness-capability>Not verified</strong><span data-readiness-gaps></span></p>
           <p class="provider-readiness-state" data-readiness-state>Not configured</p>
           <button id="checkTextProviderInventory" class="button secondary compact-button" type="button" data-readiness-check="text">Check model inventory</button>
         </section>
@@ -237,6 +237,7 @@
       </div>
       <div class="provider-model-picker-tools">
         <label title="Filters the endpoint inventory by display name, base model ID, or loaded instance ID.">Filter models<input id="providerModelFilter" type="search" placeholder="Search by model name or ID"></label>
+        <label id="providerModelOperationField" hidden>Check operation<select id="providerModelOperation"></select></label>
         <button id="refreshProviderModelDialog" class="button secondary" type="button">↻ Refresh endpoint</button>
       </div>
       <div id="providerModelPickerStatus" class="status">Refresh the endpoint to browse its model inventory.</div>

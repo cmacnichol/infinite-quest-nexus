@@ -66,6 +66,30 @@ main[data-page="settings"] { padding: var(--edge, 32px); max-width: 1440px; marg
 .settings-owner-editor .provider-dialog-header { position: sticky; inset-block-start: calc(-1 * clamp(.75rem, 2vw, 2rem)); z-index: 2; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--rule); padding-block: .5rem; margin: 0; }
 .settings-owner-editor .provider-dialog-header h2 { margin: 0; }
 
+.settings-owner-editor #providerResponseFormatCapability { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.settings-owner-editor #providerResponseFormatCapability details > div { padding-block: .5rem; border-top: 1px solid var(--rule); color: var(--text-primary); }
+.settings-owner-editor #providerResponseFormatCapability code { display: block; color: var(--text-secondary); font-size: .8rem; }
+.settings-owner-editor .provider-model-dialog { width: min(48rem, 95vw); }
+.settings-owner-editor .provider-model-dialog .section-heading { flex-wrap: nowrap; align-items: start; margin-block-start: 0; }
+.settings-owner-editor .provider-model-dialog .section-heading > div { flex: 1; }
+.settings-owner-editor .provider-model-dialog :is(h2, p) { margin-block: 0 .5rem; }
+.settings-owner-editor :is(.provider-model-picker-tools, .provider-custom-model-row) { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.settings-owner-editor .provider-model-dialog label { flex: 1 1 11rem; }
+.settings-owner-editor .provider-model-dialog :is(input, select) { width: 100%; box-sizing: border-box; }
+.settings-owner-editor .provider-model-dialog .status { margin-block: .75rem; }
+.settings-owner-editor .provider-model-picker-list { max-height: 43dvh; overflow: auto; margin-block-end: 1rem; }
+.settings-owner-editor .provider-model-picker-list h3 { margin-block: .6rem; font-size: 1rem; }
+.settings-owner-editor .provider-model-choice { display: flex; justify-content: space-between; align-items: start; gap: .75rem; text-align: left; width: 100%; overflow-wrap: anywhere; }
+.settings-owner-editor .provider-model-choice.selected { border-inline-start: .25rem solid var(--accent); }
+.settings-owner-editor .provider-model-choice :is(.model-meta, .provider-model-state) { color: var(--text-secondary); font-size: .875rem; }
+.settings-owner-editor .provider-model-state { flex-shrink: 0; }
+.settings-owner-editor .provider-model-state.active { color: var(--accent); outline: none; }
+.settings-owner-editor .provider-model-retirement { color: var(--accent); font-size: .875rem; }
+@media (max-width: 620px) {
+  .settings-owner-editor .provider-model-picker-list { max-height: none; }
+  .settings-owner-editor .provider-model-picker-tools label { flex-basis: 9rem; }
+}
+
 .settings-campaign-editor { display: grid; gap: 1rem; }
 .settings-campaign-panels { display: grid; gap: 1.5rem; min-width: 0; }
 .settings-campaign-panels > section { border-top: 1px solid var(--rule); padding-top: 1rem; min-width: 0; }
