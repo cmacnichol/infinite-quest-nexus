@@ -41,7 +41,13 @@ const explanations = {
   invalid: "The provider rejected the request."
 } as const;
 
+export const manifestCodeSchema = z.enum([
+  "M001", "M002", "M003", "M004", "M005", "M100", "M101", "M102", "M200", "M201", "M202", "M203", "M204",
+  "M300", "M301", "M302", "M303", "M500", "manifest_auth", "PLAN_LIMIT_REQUESTS", "fallback_exhausted"
+]);
+
 export const providerRejectionSchema = z.strictObject({
+  manifestCode: manifestCodeSchema.optional(),
   reason: z.enum(Object.keys(explanations) as (keyof typeof explanations)[]),
   keyword: providerRejectionKeyword.optional(),
   type: providerRejectionSignal.optional(),
@@ -53,7 +59,7 @@ export type ProviderRejection = z.infer<typeof providerRejectionSchema>;
 export function providerRejectionMessage(value: unknown): string | null {
   const detail = providerRejectionSchema.safeParse(value).data;
   if (!detail) return null;
-  const label = [...new Set([detail.type, detail.code])].filter(Boolean).join(", ");
+  const label = [...new Set([detail.manifestCode, detail.type, detail.code])].filter(Boolean).join(", ");
   const reason = detail.keyword ? "Unsupported schema keyword: " + detail.keyword + "." : explanations[detail.reason];
   return (reason + (label ? " (" + label + ")" : "")).slice(0, 180);
 }
@@ -72,7 +78,7 @@ const publicFields = {
 };
 
 /** Closed public vocabulary; provider identity and account counters stay private. */
-export const providerFailureProjectionSchema = z.strictObject(publicFields)
+export const providerFailureProjectionSchema = z.strictObject({ ...publicFields, manifestCode: manifestCodeSchema.optional() })
   .refine((value) => (value.retryAfterMs === null) === (value.retryAt === null), {
     message: "Retry delay and timestamp must both be present or both be null."
   })
@@ -119,12 +125,19 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function sharedFailureFields(source: Record<string, unknown>) {
+  return {
+    version: source.version, source: source.source, httpStatus: source.httpStatus, upstreamStatus: source.upstreamStatus,
+    reason: source.reason, limitSource: source.limitSource, retryAfterMs: source.retryAfterMs, retryAt: source.retryAt
+  };
+}
+
 /** Select named fields before validation, so unknown/private keys cannot propagate. */
 export function projectProviderFailure(value: unknown): ProviderFailureProjectionV1 | null {
   const source = asRecord(value);
+  const manifestCode = providerRejectionSchema.safeParse(source.rejection).data?.manifestCode;
   const parsed = providerFailureProjectionSchema.safeParse({
-    version: source.version, source: source.source, httpStatus: source.httpStatus, upstreamStatus: source.upstreamStatus,
-    reason: source.reason, limitSource: source.limitSource, retryAfterMs: source.retryAfterMs, retryAt: source.retryAt
+    ...sharedFailureFields(source), ...(manifestCode ? { manifestCode } : {})
   });
   return parsed.success ? parsed.data : null;
 }
@@ -132,7 +145,7 @@ export function projectProviderFailure(value: unknown): ProviderFailureProjectio
 /** Selects only recognized evidence fields, including the nested counter object. */
 export function projectProviderFailureEvidence(value: unknown): ProviderFailureEvidenceV1 | null {
   const source = asRecord(value);
-  const publicValue = projectProviderFailure(source);
+  const publicValue = providerFailureProjectionSchema.safeParse(sharedFailureFields(source)).data;
   if (!publicValue) return null;
   const rateLimit = asRecord(source.rateLimit);
   const rejection = providerRejectionSchema.safeParse(source.rejection).data;

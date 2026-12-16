@@ -322,7 +322,16 @@ export function generationProviderFailurePresentation(value: unknown, nowMs: num
   if (!parsed.success) return null;
   const failure = parsed.data;
   const details: string[] = [];
-  if (failure.reason === "rate_limit") {
+  if (failure.manifestCode) {
+    const code = failure.manifestCode;
+    const guidance = code === "M203" ? " Too many requests are in progress. Wait for some to finish."
+      : code === "M201" ? " The gateway request rate was exceeded."
+      : code === "M202" ? " Too many requests came from this IP address."
+      : code === "M302" ? " Refresh the model list with the same harness key."
+      : code === "fallback_exhausted" ? " All configured fallback routes failed."
+      : "";
+    details.push("Manifest " + code + "." + guidance);
+  } else if (failure.reason === "rate_limit") {
     details.push(failure.limitSource === "upstream_provider" || failure.limitSource === "upstream_provider_shared_pool"
       ? "An upstream provider reported a rate limit."
       : failure.limitSource === "unknown"
