@@ -1718,6 +1718,7 @@ export function mountProviderEditor(root, ports) {
       openrouter: "https://openrouter.ai/api/v1",
       anthropic: "https://api.anthropic.com",
       openai: "https://api.openai.com/v1",
+      manifest: "https://app.manifest.build/v1",
       sogni: "https://api.sogni.ai",
       sogni_sdk: "https://api.sogni.ai"
     };

@@ -140,6 +140,34 @@ test("Anthropic uses the same V2 guidance and OpenAI-compatible keeps its existi
   await expect(page.locator("#providerTextSelectionSupport")).toBeHidden();
 });
 
+test("Manifest suggests the cloud URL for new profiles and preserves a saved gateway", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1080 });
+  const gateway = "http://10.20.30.40:2099/v1";
+  const api = await installSettingsApi(page, { initialProvider: {
+    ...providerFixture(), name: "Manifest gateway", providerType: "manifest", baseUrl: gateway,
+    defaultModel: "auto", textSelection: { kind: "model", modelId: "auto" }
+  } });
+  await page.goto(settingsUrl);
+  const baseUrl = page.locator("#providerBaseUrl");
+  const dialog = page.locator("#providerDialog");
+  await page.locator("#providerProfileList").getByRole("button", { name: "Edit" }).click();
+  await expect(baseUrl).toHaveValue(gateway);
+  await captureEvidence(dialog.getByRole("group", { name: "Connection Settings" }), { path: `${screenshots}/manifest-self-hosted.png` });
+  await page.locator("#saveProvider").click();
+  await expect(dialog).toBeHidden();
+  expect(api.writes[0]).toMatchObject({ baseUrl: gateway });
+
+  await page.getByRole("button", { name: "New provider profile" }).click();
+  await page.locator("#providerName").fill("Manifest Cloud");
+  await page.locator("#providerType").selectOption("manifest");
+  await expect(baseUrl).toHaveValue("https://app.manifest.build/v1");
+  expect(await baseUrl.evaluate(input => input.scrollWidth <= input.clientWidth)).toBe(true);
+  await captureEvidence(dialog.getByRole("group", { name: "Connection Settings" }), { path: `${screenshots}/manifest-cloud.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await baseUrl.evaluate(input => input.scrollWidth <= input.clientWidth)).toBe(true);
+  await captureEvidence(dialog.getByRole("group", { name: "Connection Settings" }), { path: `${screenshots}/manifest-cloud-mobile.png` });
+});
+
 test("LM Studio exposes and persists its structured output policy", async ({ page }) => {
   const api = await installSettingsApi(page, { initialProvider: {
     ...providerFixture(), name: "Local LM Studio", providerType: "lmstudio",
