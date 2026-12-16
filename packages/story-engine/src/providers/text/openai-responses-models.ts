@@ -17,6 +17,10 @@ export class ProviderModelInventoryError extends Error {
   }
 }
 
+function inventoryId(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
 /** Compatible gateways also return a bare array or LM Studio style model records. */
 export async function openAiModelRows(profile: TextProviderProfile, transport: ProviderTransport): Promise<Record<string, any>[]> {
   const compatible = profile.providerType === "openai_compatible";
@@ -37,15 +41,28 @@ export async function openAiModelRows(profile: TextProviderProfile, transport: P
   const rows: unknown[] | undefined = compatible && Array.isArray(data) ? data
     : compatible && Array.isArray(data?.models) ? data.models
     : Array.isArray(data?.data) ? data.data : undefined;
-  const valid = rows?.filter((item): item is Record<string, any> => {
-    if (!item || typeof item !== "object") return false;
+  if (!rows) throw new ProviderModelInventoryError("invalid_model_list");
+  const valid: Record<string, any>[] = [];
+  for (const item of rows) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const model = item as Record<string, any>;
-    if (compatible && Array.isArray(model.loaded_instances)
-      && model.loaded_instances.some((instance: unknown) => !instance || typeof instance !== "object")) return false;
-    const id = compatible ? model.id || model.key || model.loaded_instances?.[0]?.id : model.id;
-    return typeof id === "string" && Boolean(id.trim());
-  });
-  if (!valid || (rows?.length && !valid.length)) throw new ProviderModelInventoryError("invalid_model_list");
+    const id = inventoryId(model.id);
+    if (!compatible) {
+      if (id) valid.push(model);
+      continue;
+    }
+    const key = inventoryId(model.key);
+    const loaded = Array.isArray(model.loaded_instances) ? model.loaded_instances : [];
+    const instances = loaded.flatMap((instance: unknown) => {
+      if (!instance || typeof instance !== "object" || Array.isArray(instance)) return [];
+      const instanceId = inventoryId("id" in instance ? instance.id : undefined) ?? key ?? id;
+      return instanceId ? [{ ...instance, id: instanceId }] : [];
+    });
+    if (id || key || instances.length) {
+      valid.push({ ...model, id, key, instance_id: inventoryId(model.instance_id), loaded_instances: instances });
+    }
+  }
+  if (rows.length && !valid.length) throw new ProviderModelInventoryError("invalid_model_list");
   return valid;
 }
 

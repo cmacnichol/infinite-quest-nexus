@@ -14,6 +14,7 @@ import type { GenerationExecutionPayload } from "../../../packages/database/src/
 import { castContextExplanationSchema, type CastContextPreviewRequest } from "../../../packages/contracts/src/memory.js";
 import { withTransaction, type DatabasePool } from "../../../packages/database/src/pool.js";
 import type { RuntimeConfig } from "../../../packages/database/src/config.js";
+import { providerExecutionRevision } from "../../../packages/database/src/provider-repository.js";
 import { resolveStoryMemoryPolicySnapshot } from "../../../packages/database/src/story-memory-policy-repository.js";
 import { resolveGenerationAuthoritySnapshot } from "../../../packages/database/src/generation-authority.js";
 import { loadPostgresChronicleGenerationAuthorityContext } from "../../../packages/database/src/chronicle-generation-context.js";
@@ -69,7 +70,7 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
       campaign.character_tracking ?? null).castContext) return disabled("Character tracking for this campaign does not send supporting characters to the story.");
     const enrollment = (await client.query("SELECT capability,review_mode FROM campaign_story_memory_enrollments WHERE campaign_id=$1 AND owner_user_id=$2", [campaignId, ownerUserId])).rows[0];
     if (!enrollment) return disabled("Story Memory is off for this campaign.");
-    const providerRow = (await client.query(`SELECT id,name,provider_type,default_model,text_selection,context_window_tokens,max_output_tokens,temperature,request_timeout_ms,configuration,updated_at
+    const providerRow = (await client.query(`SELECT id,name,provider_type,default_model,text_selection,context_window_tokens,max_output_tokens,temperature,request_timeout_ms,configuration
       FROM provider_profiles WHERE owner_user_id=$1 AND provider_role='text' AND enabled=true
       AND ($2::uuid IS NULL OR id=$2) ORDER BY is_default DESC,name,id LIMIT 1`, [ownerUserId, campaign.text_provider_profile_id])).rows[0];
     const selectedModel = providerRow?.text_selection?.kind === "model" ? providerRow.text_selection.modelId : providerRow?.default_model;
@@ -77,16 +78,18 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
     const cached = (await client.query(`SELECT orchestration_private->'textExecutionRouteBasis' AS basis,
       orchestration_private->'frozenResponseContracts' AS contracts, orchestration_private->'continuityReviewExecution' AS reviewer
       FROM generation_jobs WHERE owner_user_id=$1 AND campaign_id=$2 AND provider_profile_id=$3
-        AND created_at >= $4 AND orchestration_private ? 'frozenResponseContracts'
-      ORDER BY created_at DESC LIMIT 1`, [ownerUserId, campaignId, providerRow.id, providerRow.updated_at])).rows[0];
+        AND orchestration_private ? 'frozenResponseContracts'
+      ORDER BY created_at DESC LIMIT 1`, [ownerUserId, campaignId, providerRow.id])).rows[0];
     let frozenJob: Pick<GenerationExecutionPayload, "orchestration_private"> | undefined;
     let reviewer: ReturnType<typeof continuityReviewExecutionSnapshotSchema.parse>["primary"] | undefined;
     if (cached?.basis && cached.contracts) {
+      // Health writes advance updated_at. Only a change to execution inputs invalidates the route.
+      const revision = await providerExecutionRevision(client, ownerUserId, providerRow.id);
       try {
         const basis = readTextExecutionRouteBasis(cached.basis), contracts = readFrozenResponseContractsV2(cached.contracts);
         const selectionMatches = basis.selection.kind === "model" ? basis.selection.modelId === selectedModel
           : providerRow.text_selection?.kind === "openrouter_preset" && basis.selection.slug === providerRow.text_selection.slug;
-        if (basis.credentialReference === providerRow.id && contracts.queuedPolicy.providerProfileId === providerRow.id && selectionMatches) {
+        if (basis.profileRevision === revision && basis.credentialReference === providerRow.id && contracts.queuedPolicy.providerProfileId === providerRow.id && selectionMatches) {
           frozenJob = { orchestration_private: { textExecutionRouteBasis: basis, frozenResponseContracts: contracts } };
           if (cached.reviewer) reviewer = continuityReviewExecutionSnapshotSchema.parse(cached.reviewer).primary;
         }
@@ -152,7 +155,7 @@ export function createCastContextPreview(pool: DatabasePool, config: Pick<Runtim
         reviewer ? reviewer.effectiveContextWindowTokens - reviewer.effectiveOutputTokens : inputLimit, policy.contextProtocol,
         // The preview drops trackers exactly when the next turn's policy would.
         trackersInactive);
-      return plan.castExplanation ? castContextExplanationSchema.parse({ ...plan.castExplanation, note: "Estimate using configured limits and locally available route settings. Final provider routing, verified output format, action assessment, and new story state may change selection." }) : disabled("No character context was selected.");
+      return plan.castExplanation ? castContextExplanationSchema.parse({ ...plan.castExplanation, note: `Estimate using configured limits ${frozenJob ? "and the saved route" : "without a matching saved route"}. Final provider routing, verified output format, action assessment, and new story state may change selection.` }) : disabled("No character context was selected.");
     } catch (error) {
       if (error instanceof Error && error.name === "ContextBudgetError") return disabled("The current story authority exceeds the available context budget.");
       throw error;

@@ -1560,19 +1560,24 @@ export function mountProviderEditor(root, ports) {
   function applyProfileModelContext() {
     const selectedValue = elements.providerDefaultModel.value.trim();
     const model = discoveredProfileModels.find((item) => profileModelValue(item) === selectedValue);
-    const contextLength = Number(model?.contextLength || 0);
-    if (contextLength > 0) {
+    const advertised = Number(model?.contextLength || 0);
+    const minimum = Number(elements.providerContextTokens.min);
+    const contextLength = Math.min(advertised, Number(elements.providerContextTokens.max));
+    if (contextLength >= minimum) {
       if (editableContext === null) editableContext = elements.providerContextTokens.value;
       elements.providerContextTokens.value = String(contextLength);
       elements.providerContextTokens.readOnly = true;
-      elements.providerContextSource.textContent = `Locked to ${number(contextLength)} tokens advertised by ${model.displayName}.`;
+      elements.providerContextSource.textContent = advertised > contextLength
+        ? `Using the profile maximum of ${number(contextLength)} tokens. ${model.displayName} advertises ${number(advertised)}.`
+        : `Locked to ${number(contextLength)} tokens advertised by ${model.displayName}.`;
       elements.providerContextSource.className = "field-note api-supplied";
       constrainProviderOutputReserve(contextLength);
     } else {
       elements.providerContextTokens.readOnly = false;
       elements.providerOutputTokens.setCustomValidity("");
-      elements.providerContextSource.textContent = model
-        ? "The endpoint did not advertise a context length for this model; enter it manually."
+      elements.providerContextSource.textContent = advertised > 0
+        ? `The advertised ${number(advertised)} tokens are below the profile minimum of ${number(minimum)}. Check the limit or choose another model.`
+        : model ? "The endpoint did not advertise a context length for this model; enter it manually."
         : "Choose a listed model to apply its advertised context length.";
       elements.providerContextSource.className = contextLength ? "field-note api-supplied" : "field-note manual-entry";
     }

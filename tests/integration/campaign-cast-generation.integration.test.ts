@@ -1,3 +1,4 @@
+import { providerExecutionRevision } from "../../packages/database/src/provider-repository.js";
 import { resolveGenerationResponseContractsV2 } from "../../services/runtime/src/generation-response-contract.js";
 import { createCastContextPreview } from "../../services/runtime/src/campaign-cast-context-preview.js";
 import { randomUUID } from "node:crypto";
@@ -171,13 +172,15 @@ integration("campaign cast composed generation", () => {
       await pool.query("UPDATE provider_profiles SET provider_type='openrouter',text_selection=$2,default_model='@preset/preview' WHERE id=$1", [providerProfileId, JSON.stringify({ kind: "openrouter_preset", slug: "preview" })]);
       expect((await preview(scope.ownerUserId, scope.campaignId, { query: "Mara", inputMode: "action" })).disabledReason).toContain("locally saved");
       const queued = await commands().enqueueAppend(scope, generationRequestSchema.parse({ action: "Wait.", providerProfileId, model: "@preset/preview", idempotencyKey: randomUUID(), context: { budgetTokens: 32000 } }));
+      const profileRevision = await withTransaction(pool, client => providerExecutionRevision(client, scope.ownerUserId, providerProfileId));
+      if (!profileRevision) throw new Error("Missing execution revision for the preview fixture.");
       const draft = { version: 2 as const, selection: { kind: "openrouter_preset" as const, slug: "preview" }, preset: { slug: "preview", versionId: "v1", configHash: "a".repeat(64) },
         candidates: [{ modelId: "cast-test", providerPolicy: {}, contextWindowTokens: 32768, maxOutputTokens: 4096 }], presetSystemPrompt: "Private preset canary.",
-        parameters: {}, endpointReference: "private-endpoint", credentialReference: providerProfileId, profileRevision: "v1", authorityRevision: "v1", requestTimeoutMs: 5000, protocolVersion: "story-openrouter-preset-v2", routeBasisHash: "0".repeat(64) };
+        parameters: {}, endpointReference: "private-endpoint", credentialReference: providerProfileId, profileRevision, authorityRevision: "v1", requestTimeoutMs: 5000, protocolVersion: "story-openrouter-preset-v2", routeBasisHash: "0".repeat(64) };
       const routeBasis = { ...draft, routeBasisHash: textExecutionRouteBasisHash(draft) };
       const contracts = resolveGenerationResponseContractsV2({ queuedPolicy: { version: 2, policy: "required", providerProfileId,
         admission: { mode: "json_schema", basis: "preset_trusted" }, authority: { kind: "preset_trusted", routeBasisHash: routeBasis.routeBasisHash,
-          selection: routeBasis.selection, endpointReference: routeBasis.endpointReference, credentialReference: providerProfileId, authorityRevision: "v1", profileRevision: "v1" },
+          selection: routeBasis.selection, endpointReference: routeBasis.endpointReference, credentialReference: providerProfileId, authorityRevision: "v1", profileRevision },
         operationClosureVersion: 2, invocationKeys: ["story:nonstream"] }, capabilityEvidenceHash: "a".repeat(64), routeProtocolVersion: routeBasis.protocolVersion });
       await pool.query("UPDATE generation_jobs SET orchestration_private=$2 WHERE id=$1", [queued.id, JSON.stringify({ textExecutionRouteBasis: routeBasis, frozenResponseContracts: contracts })]);
       const cachedPreview = await preview(scope.ownerUserId, scope.campaignId, { query: "Mara", inputMode: "action" });

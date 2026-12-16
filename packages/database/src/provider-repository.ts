@@ -538,6 +538,13 @@ export type PrivateProviderCredentialRow = Readonly<{
   encryptedCredential: EncryptedCredential | null;
 }>;
 
+/** Compare execution inputs without exposing private credential data to preview callers. */
+export async function providerExecutionRevision(
+  database: DatabaseClient, ownerUserId: string, providerProfileId: string
+): Promise<string | undefined> {
+  return (await loadPrivateProviderCredentialRow(database, ownerUserId, providerProfileId))?.executionRevision;
+}
+
 export async function loadPrivateProviderCredentialRow(
   database: DatabaseClient,
   ownerUserId: string,
