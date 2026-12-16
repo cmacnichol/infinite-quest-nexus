@@ -45,7 +45,7 @@ describe("cast discovery runtime execution", () => {
     await expect(prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports })).rejects.toThrow();
     const responseFormatCapabilities = createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-09-20T00:00:00.000Z"), records: [{
       version: 2, providerType, endpointIdentity: "endpoint", model: "frozen-model", routeConfigHash: capabilityRouteConfigHash({}),
-      adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", schemaHash: getProviderOutputSchemaV2("cast_discovery").schemaHash,
+      adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", castEvidence: true as const, schemaHash: getProviderOutputSchemaV2("cast_discovery").schemaHash,
       streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], visibleAnswer: true as const, nativeOpenTrackerObjects: true
     }] });
     const saved = await prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports, responseFormatCapabilities });
@@ -78,7 +78,7 @@ describe("cast discovery runtime execution", () => {
     const direct = (verified: string[], factPolicy?: "strict" | "sentence_v2") => prepareCastDiscoveryExecution({ ownerUserId: id, execution, ports, ...(factPolicy ? { factPolicy } : {}),
       responseFormatCapabilities: createProviderResponseFormatCapabilities({ now: () => Date.parse("2026-09-20T00:00:00.000Z"), records: verified.map(version => ({
         version: 2, providerType: "openrouter", endpointIdentity: "endpoint", model: "frozen-model", routeConfigHash: capabilityRouteConfigHash({}),
-        adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", schemaHash: getProviderOutputSchemaV2("cast_discovery", version).schemaHash,
+        adapterProtocol: "text-schema-adapter-v2", operation: "cast_discovery", castEvidence: true as const, schemaHash: getProviderOutputSchemaV2("cast_discovery", version).schemaHash,
         streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true })) }) });
     const older = await direct(["cast-discovery-v1"]), newer = await direct(["cast-discovery-v1", "cast-discovery-v2"]);
     expect(older.admission).not.toHaveProperty("factPolicy");

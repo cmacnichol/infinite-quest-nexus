@@ -110,7 +110,7 @@ export function resolveResponseFormatEligibilityV2(input: ResponseFormatEligibil
   if (blocked) return blocked;
   if (input.operation === "story" && input.nativeOpenTrackerObjects === false) return { status: "unsupported", reason: "schema_incompatible", verification: null };
   const matches = input.verifications.filter((verification) => verifiedAnswer(verification) && verification.providerType === input.providerType
-    && (input.providerType !== "openai" || input.operation !== "cast_discovery" || verification.castEvidence === true)
+    && (input.operation !== "cast_discovery" || verification.castEvidence === true)
     && matchesEndpoint(input, verification.endpointIdentity)
     && verification.model === input.model
     && verification.routeConfigHash === input.routeConfigHash && verification.adapterProtocol === input.adapterProtocol

@@ -53,7 +53,7 @@ integration("readers for the tracking R2 to R4 formats", () => {
   }
 
   const capability = (schemaVersion: string) => ({ version: 2 as const, providerType: "openrouter" as const, endpointIdentity: "endpoint", model: "fixture", routeConfigHash: capabilityRouteConfigHash({}),
-    adapterProtocol: "text-schema-adapter-v2" as const, operation: "cast_discovery" as const, schemaHash: getProviderOutputSchemaV2("cast_discovery", schemaVersion).schemaHash,
+    adapterProtocol: "text-schema-adapter-v2" as const, operation: "cast_discovery" as const, castEvidence: true as const, schemaHash: getProviderOutputSchemaV2("cast_discovery", schemaVersion).schemaHash,
     streaming: false, verifiedAt: "2026-09-19T00:00:00.000Z", expiresAt: "2027-09-19T00:00:00.000Z", providerRoutingSlugs: [], nativeOpenTrackerObjects: true });
 
   /** A frozen admission, as an accepted turn stores it. */
