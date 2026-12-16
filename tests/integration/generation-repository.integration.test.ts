@@ -433,7 +433,7 @@ integration("PostgreSQL generation command repository", () => {
     const imported = await campaign();
     const native = await app.enqueueAppend({ ownerUserId, campaignId: imported.campaignId }, generationRequestSchema.parse({ ...appendRequest("Use the direct model."), model: "direct-model" }));
     expect(presetCalls).toBe(0);
-    expect(modelCalls).toBe(3);
+    expect(modelCalls).toBe(2);
     // Native preflight freezes the same model from the listing it already read.
     await expect(pool.query("SELECT context_options->>'cacheMarkerModel' AS model FROM generation_jobs WHERE id=$1", [native.id]))
       .resolves.toMatchObject({ rows: [{ model: "direct-model" }] });
@@ -442,7 +442,7 @@ integration("PostgreSQL generation command repository", () => {
       .rejects.toMatchObject({ kind: "not_found", details: { campaignId: foreignCampaignId } });
     expect(profileCalls).toBe(4);
     expect(presetCalls).toBe(0);
-    expect(modelCalls).toBe(3);
+    expect(modelCalls).toBe(2);
     const foreignOwner = await pool.query<{ id: string }>("INSERT INTO users (display_name) VALUES ('Native preflight foreign owner') RETURNING id");
     const foreignWorld = await pool.query<{ id: string }>("INSERT INTO worlds (owner_user_id,title) VALUES ($1,'Native preflight foreign world') RETURNING id", [foreignOwner.rows[0]!.id]);
     const foreignVersion = await pool.query<{ id: string }>("INSERT INTO world_versions (world_id,owner_user_id,version_number,content) VALUES ($1,$2,1,'{}'::jsonb) RETURNING id", [foreignWorld.rows[0]!.id, foreignOwner.rows[0]!.id]);
@@ -451,7 +451,7 @@ integration("PostgreSQL generation command repository", () => {
       .rejects.toMatchObject({ kind: "not_found", details: { campaignId: foreignCampaign.rows[0]!.id } });
     expect(profileCalls).toBe(4);
     expect(presetCalls).toBe(0);
-    expect(modelCalls).toBe(3);
+    expect(modelCalls).toBe(2);
   });
 
   it("preflights an owner-default preset when the campaign has no provider binding", async () => {
@@ -609,7 +609,7 @@ integration("PostgreSQL generation command repository", () => {
       selection: { kind: "model", modelId: "concrete-model" }, parameters: { temperature: 0.35 },
       candidates: [{ contextWindowTokens: 32_768, maxOutputTokens: 4_096 }]
     } }] });
-    expect(metadataCalls).toEqual(["preset:inherited", "models", "preset:typed", "models", "preset:typed", "models", "preset:typed", "models", "models", "models"]);
+    expect(metadataCalls).toEqual(["preset:inherited", "models", "preset:typed", "models", "preset:typed", "models", "preset:typed", "models", "models"]);
 
     const legacy = await app.enqueueAppend({ ownerUserId, campaignId: legacyCampaign.campaignId }, generationRequestSchema.parse({
       ...appendRequest("Freeze the exact legacy preset alias."), providerProfileId: nativeProvider.id, model: "@preset/legacy"
@@ -619,7 +619,7 @@ integration("PostgreSQL generation command repository", () => {
     )).resolves.toMatchObject({ rows: [{ basis: {
       selection: { kind: "openrouter_preset", slug: "legacy" }, preset: { slug: "legacy" }, presetSystemPrompt: "legacy system prompt"
     } }] });
-    expect(metadataCalls).toEqual(["preset:inherited", "models", "preset:typed", "models", "preset:typed", "models", "preset:typed", "models", "models", "models", "preset:legacy", "models"]);
+    expect(metadataCalls).toEqual(["preset:inherited", "models", "preset:typed", "models", "preset:typed", "models", "preset:typed", "models", "models", "preset:legacy", "models"]);
     await app.cancel({ ownerUserId, jobId: inherited.id });
     await app.cancel({ ownerUserId, jobId: typed.id });
     await app.cancel({ ownerUserId, jobId: requested.id });

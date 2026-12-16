@@ -1,4 +1,5 @@
 import type { TextDialectRevision } from "../../../packages/contracts/src/text-provider-capabilities.js";
+import { openAiProbeIdentity, providerBaseUrlSchema } from "../../../packages/contracts/src/provider-endpoint.js";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   ProviderHealthDiagnosticCode,
@@ -11,6 +12,7 @@ import type {
   ProviderRole,
   ProviderRuntimeLeasePort
 } from "../../../packages/application/src/providers/index.js";
+import { isExplicitResponseModel } from "../../../packages/application/src/providers/response-format.js";
 import { normalizeTextSelection, withoutModelPrices, type TextModelSelection } from "@infinite-quest/contracts";
 import type { DatabaseClient } from "../../../packages/database/src/pool.js";
 import {
@@ -29,6 +31,7 @@ import {
   discoverOpenRouterPresets,
   encryptCredential,
   pollImageProvider,
+  ProviderModelInventoryError,
   submitImageProvider,
   type EmbeddingResult,
   type ImageProviderPollResult,
@@ -55,6 +58,7 @@ export type RuntimeProviderDescriptor<R extends ProviderRole = ProviderRole> = R
   requestTimeoutMs: number;
   /** Opaque hash of the effective non-secret provider destination. */
   endpointIdentity?: string;
+  apiRootIdentity?: string;
   configuration: Readonly<Record<string, unknown>>;
   /** The dialect revision frozen on the job this provider serves; set by the job's executor, never stored on a profile. */
   dialectRevision?: TextDialectRevision;
@@ -120,6 +124,7 @@ export type RuntimeProviderAdapter = Readonly<{
 }>;
 
 function diagnostic(error: unknown): ProviderHealthDiagnosticCode {
+  if (error instanceof ProviderModelInventoryError) return "invalid_response";
   const message = error instanceof Error ? `${error.name} ${error.message}`.toLowerCase() : "";
   if (/401|403|auth|credential|token/.test(message)) return "authentication_failed";
   if (/429|rate.?limit/.test(message)) return "rate_limited";
@@ -147,6 +152,9 @@ export function createRuntimeProviderAdapter(options: Readonly<{
   async function load(ownerUserId: string, providerProfileId: string) {
     const row = await loadPrivateProviderCredentialRow(options.database, ownerUserId, providerProfileId);
     if (!row) throw Object.assign(new Error("Enabled provider profile not found."), { statusCode: 404 });
+    if (!providerBaseUrlSchema.safeParse(row.baseUrl).success) {
+      throw Object.assign(new Error("Replace the invalid provider base URL before using this profile."), { statusCode: 400 });
+    }
     return row;
   }
 
@@ -197,6 +205,7 @@ export function createRuntimeProviderAdapter(options: Readonly<{
       temperature: row.temperature,
       requestTimeoutMs: row.requestTimeoutMs,
       endpointIdentity: providerEndpointIdentity(row.baseUrl),
+      ...openAiProbeIdentity(row.providerType, row.baseUrl),
       // Prices are read from the profile when a call is made (`transportProfile`); they are no part of a job's identity.
       configuration: Object.freeze({ ...withoutModelPrices(row.configuration) })
       , executionRevision: row.executionRevision
@@ -293,12 +302,23 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           }))
         };
       } catch (error) {
+        if (error instanceof ProviderModelInventoryError && error.code !== "invalid_model_list") {
+          // A restricted list says nothing about generation health. Do not cache
+          // this result, or report a successful inventory to a refresh caller.
+          if (!request.refresh && request.providerRole === "text" && isExplicitResponseModel(request.directModel ?? "")
+            && (row.providerType === "openai" || row.providerType === "openai_compatible")
+            && row.contextWindowTokens > 0 && row.maxOutputTokens > 0) {
+            return { providerProfileId: request.providerProfileId, providerRole: request.providerRole, models: [] };
+          }
+          throw error;
+        }
         await options.health.recordHealth({
           ownerUserId: request.ownerUserId,
           providerProfileId: request.providerProfileId,
           outcome: "failed",
           diagnosticCode: diagnostic(error)
         });
+        if (error instanceof ProviderModelInventoryError) throw error;
         throw Object.assign(new Error("Provider model inventory is unavailable."), { statusCode: 502 });
       }
     },
@@ -368,7 +388,8 @@ export function createRuntimeProviderAdapter(options: Readonly<{
           ...(candidate.providerRole === "text" && value.responseFormatAdvertisement ? { responseFormatAdvertisement: value.responseFormatAdvertisement } : {})
         }))
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof ProviderModelInventoryError) throw error;
       throw Object.assign(new Error("Provider model inventory is unavailable."), { statusCode: 502 });
     }
   }

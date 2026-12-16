@@ -293,7 +293,8 @@ function createInternals(
         const inventory = await base.runtime.inventory.listModels({
           ownerUserId: input.ownerUserId,
           providerProfileId: input.providerProfileId,
-          providerRole: "text"
+          providerRole: "text",
+          ...(input.modelIds.length === 1 ? { directModel: input.modelIds[0]! } : {})
         });
         const requested = new Set(input.modelIds);
         return inventory.models.filter((model) => requested.has(model.id));

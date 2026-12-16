@@ -11,7 +11,7 @@ import { createProvider } from "../helpers/provider-application-fixtures.js";
 import { createApiGenerationApplication } from "../helpers/runtime-application-fixtures.js";
 import { enqueueChronicleReindex, importLegacyStoryWithMemoryOff as importLegacyStory, runNextChronicle, setCampaignEmbeddingConfig } from "../helpers/memory-aware-services.js";
 import { runGenerationJob } from "../helpers/generation-worker-harness.js";
-import { installIntegrationProviderTransport } from "./provider-transport-test-helper.js";
+import { installIntegrationProviderTransport, serveModelList } from "./provider-transport-test-helper.js";
 import { estimatedInputSafetyAllowanceTokens } from "../../packages/story-engine/src/provider-request.js";
 import { estimateStoryTokens } from "../../packages/story-engine/src/token-estimate.js";
 import { logger } from "../../packages/logger/src/index.js";
@@ -73,6 +73,7 @@ integration("generation budget grows the actual provider Chronicle context", () 
     ownerUserId = await initialOwnerId(pool);
     const transport = installIntegrationProviderTransport();
     server = createServer((request, response) => {
+      if (serveModelList(request, response, "deterministic-budget-growth")) return;
       let body = "";
       request.setEncoding("utf8");
       request.on("data", (chunk) => { body += chunk; });

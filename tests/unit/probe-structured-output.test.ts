@@ -416,6 +416,21 @@ describe("OpenAI smoke test", () => {
     return { bodies, fetcher };
   };
 
+  it("uses one Responses gateway for equivalent base URLs and rejects unsafe URLs without dispatch", async () => {
+    const { fetcher } = account(() => JSON.stringify(choices));
+    const transport = smokeTransport(fetcher as typeof fetch);
+    try {
+      const probe = (baseUrl: string) => runOpenAiSmoke({ ...base, baseUrl, operations: ["choices"], transport });
+      await expect(probe("https://user:private@gateway.test/prefix#private")).rejects.toThrow("without credentials");
+      expect(fetcher).not.toHaveBeenCalled();
+      const direct = await probe("https://gateway.test/prefix");
+      const versioned = await probe("https://gateway.test/prefix/v1/");
+      expect(direct.records).toHaveLength(1);
+      expect(direct.records).toEqual(versioned.records);
+      expect(fetcher.mock.calls.every(([url]) => String(url) === "https://gateway.test/prefix/v1/responses")).toBe(true);
+    } finally { await transport.close(); }
+  });
+
   it("sends a plain turn in each delivery mode, a repeated turn and one schema-bound request, and returns a record that the registry admits", async () => {
     const { bodies, fetcher } = account(() => JSON.stringify(choices));
     const transport = smokeTransport(fetcher as typeof fetch);
@@ -572,6 +587,46 @@ describe("endpoint smoke test", () => {
     });
     return { calls, fetcher };
   };
+
+  it("uses one compatible gateway for model discovery, Chat and verification", async () => {
+    const { calls, fetcher } = chatServer();
+    const transport = smokeTransport(fetcher as typeof fetch);
+    try {
+      const probe = (baseUrl: string) => runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl, operations: ["choices"], transport });
+      await expect(probe("https://gateway.test/prefix?key=private")).rejects.toThrow("without credentials");
+      expect(fetcher).not.toHaveBeenCalled();
+      const direct = await probe("https://gateway.test/prefix/");
+      const versioned = await probe("https://gateway.test/prefix/v1");
+      expect(direct.records).toHaveLength(1);
+      expect(direct.records).toEqual(versioned.records);
+      expect([...new Set(calls.map(call => call.url))]).toEqual([
+        "https://gateway.test/prefix/v1/models", "https://gateway.test/prefix/v1/chat/completions"
+      ]);
+    } finally { await transport.close(); }
+  });
+
+  it.each([403, 404])("reports HTTP %i for restricted listings and still verifies a direct model", async status => {
+    const { fetcher } = chatServer();
+    fetcher.mockResolvedValueOnce(new Response("private fixture", { status }));
+    const transport = smokeTransport(fetcher as typeof fetch);
+    try {
+      const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test",
+        operations: ["choices"], transport });
+      expect(result.steps[0]).toMatchObject({ name: "models", status: "failed", detail: expect.stringContaining(`HTTP ${status}`) });
+      expect(result.steps[0]?.detail).not.toContain("private");
+      expect(result.steps.slice(1).every(step => step.status === "passed")).toBe(true);
+      expect(result.records).toHaveLength(1);
+    } finally { await transport.close(); }
+  });
+
+  it("prints the context limit for a compatible gateway that advertises max_model_len", async () => {
+    const { fetcher } = chatServer();
+    fetcher.mockResolvedValueOnce(Response.json({ data: [{ id: MODEL, max_model_len: 49152 }] }));
+    const transport = smokeTransport(fetcher as typeof fetch);
+    const result = await runEndpointSmoke({ ...base, providerType: "openai_compatible", baseUrl: "http://server.test:1234", operations: [], transport });
+    await transport.close();
+    expect(result.steps[0]?.detail).toBe("1 listed, model not loaded, context length 49152");
+  });
 
   it("checks an OpenAI-compatible server: models, the turns Nexus sends, a repeated prompt and one schema-bound request", async () => {
     const { calls, fetcher } = chatServer();

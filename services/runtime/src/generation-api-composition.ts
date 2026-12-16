@@ -128,6 +128,7 @@ export function createQueuedResponsePolicyResolver(
         advertisement: preparedTextExecution.advertisement,
         providerType: profile.providerType as ResponseContractProviderType,
         endpointIdentity: profile.endpointIdentity ?? "",
+        apiRootIdentity: profile.apiRootIdentity,
         model: selection.modelId,
         routeConfigHash,
         adapterProtocol: "text-schema-adapter-v2",
@@ -299,6 +300,16 @@ function createQueuedTextExecutionPreparation(
           ? {}
           : { requestOverrides: scope.requestedTextExecutionOverrides })
       });
+      // The reviewer and writer can share a single list on the same profile.
+      // A restricted list is deliberately never cached across queue requests.
+      let directInventory: ReturnType<typeof providers.responseFormatInventory.listModels> | undefined;
+      const listForPreparation = (ownerUserId: string, id: string) => {
+        const request = { ownerUserId, providerProfileId: id, providerRole: "text" as const };
+        if (selection.kind !== "model" || ownerUserId !== scope.ownerUserId || id !== providerProfileId) {
+          return providers.responseFormatInventory.listModels(request);
+        }
+        return directInventory ??= providers.responseFormatInventory.listModels({ ...request, directModel: selection.modelId });
+      };
       const reviewerAdvertisements = new Map<string, NonNullable<Awaited<ReturnType<typeof providers.responseFormatInventory.listModels>>["models"][number]["responseFormatAdvertisement"]>>();
       const reviewMode = campaign.rows[0].continuityReviewMode ?? "off";
       const rawReviewerPolicy = reviewMode === "off" ? undefined : defaultProfile.configuration.continuityReviewExecutionPolicy;
@@ -324,7 +335,7 @@ function createQueuedTextExecutionPreparation(
             resolvePreset: async ({ ownerUserId, providerProfileId: id, slug }) =>
               (await providers.responseFormatInventory.getPreset({ ownerUserId, providerProfileId: id, slug })).preset,
             discoverModels: async ({ ownerUserId, providerProfileId: id, modelIds }) => {
-              const inventory = await providers.responseFormatInventory.listModels({ ownerUserId, providerProfileId: id, providerRole: "text" });
+              const inventory = await listForPreparation(ownerUserId, id);
               for (const model of inventory.models) if (model.responseFormatAdvertisement) reviewerAdvertisements.set(model.id, model.responseFormatAdvertisement);
               return inventory.models.filter((model) => modelIds.includes(model.id)).map((model) => ({ id: model.id,
                 ...(model.contextWindowTokens === undefined ? {} : { contextWindowTokens: model.contextWindowTokens }) }));
@@ -345,6 +356,7 @@ function createQueuedTextExecutionPreparation(
                   advertisement,
                   providerType: defaultProfile.providerType as ResponseContractProviderType,
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
+                  apiRootIdentity: defaultProfile.apiRootIdentity,
                   model: reviewerSelection.modelId,
                   routeConfigHash,
                   adapterProtocol: "text-schema-adapter-v2",
@@ -389,6 +401,7 @@ function createQueuedTextExecutionPreparation(
                 return providers.responseFormatCapabilities.eligibilityV2({ advertisement,
                   providerType: defaultProfile.providerType as ResponseContractProviderType,
                   endpointIdentity: defaultProfile.endpointIdentity ?? "",
+                  apiRootIdentity: defaultProfile.apiRootIdentity,
                   model: reviewerSelection.kind === "model" ? reviewerSelection.modelId : `@preset/${reviewerSelection.slug}`,
                   routeConfigHash, adapterProtocol: "text-schema-adapter-v2", operation: "continuity_review",
                   schemaHash: schema.schemaHash, streaming: false, now: providers.responseFormatCapabilities.now() });
@@ -399,9 +412,7 @@ function createQueuedTextExecutionPreparation(
         })
         : undefined;
       if (selection.kind === "model") {
-        const inventory = await providers.responseFormatInventory.listModels({
-          ownerUserId: scope.ownerUserId, providerProfileId, providerRole: "text"
-        });
+        const inventory = await listForPreparation(scope.ownerUserId, providerProfileId);
         const selected = inventory.models.find((candidate) => candidate.id === selection.modelId);
         // A direct Model has no preset provenance, but it still needs the
         // same immutable execution snapshot as a preset.  This canonical
@@ -419,9 +430,8 @@ function createQueuedTextExecutionPreparation(
           },
           ports: {
             resolvePreset: async () => { throw new Error("A direct Model must not resolve a preset."); },
-            discoverModels: async ({ ownerUserId, providerProfileId: id, modelIds }) => {
-              const discovered = await providers.responseFormatInventory.listModels({ ownerUserId, providerProfileId: id, providerRole: "text" });
-              return discovered.models.filter((candidate) => modelIds.includes(candidate.id)).map((candidate) => ({ id: candidate.id,
+            discoverModels: async ({ modelIds }) => {
+              return inventory.models.filter((candidate) => modelIds.includes(candidate.id)).map((candidate) => ({ id: candidate.id,
                 ...(candidate.contextWindowTokens === undefined ? {} : { contextWindowTokens: candidate.contextWindowTokens }) }));
             }
           },

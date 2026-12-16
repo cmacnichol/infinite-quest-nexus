@@ -6,6 +6,7 @@ import { z } from "zod";
 import { buildServer } from "../../services/api/src/server.js";
 import { inertStorageServerOptions as serverOptions, testWorldCampaignApplication } from "../helpers/build-server-options.js";
 import { createProviderApplicationAdapter } from "../../services/api/src/provider-application-adapter.js";
+import { ProviderModelInventoryError } from "../../packages/story-engine/src/providers/text/openai-responses-models.js";
 import type { RuntimeConfig } from "../../packages/database/src/config.js";
 import type { DatabasePool } from "../../packages/database/src/pool.js";
 import { logger } from "../../packages/logger/src/index.js";
@@ -344,6 +345,25 @@ describe("API server security and CORS headers", () => {
     expect(response.headers["cache-control"]).toBe("no-store");
 
     await app.close();
+  });
+
+  it("exposes only typed upstream model listing failures", async () => {
+    const id = "66666666-6666-4666-8666-666666666666";
+    const failure = new ProviderModelInventoryError("model_list_forbidden");
+    const listModels = vi.fn().mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(Object.assign(new Error("private"), { name: failure.name, statusCode: 502, expose: true }));
+    const providers = createProviderApplicationAdapter({
+      application: { listProfiles: vi.fn().mockResolvedValue([{ id, providerRole: "text" }]), listModels },
+      runtime: {}, transaction: vi.fn()
+    } as never);
+    const app = await buildServer(serverOptions({ config: makeConfig(), pool: mockPool, providers }));
+    try {
+      const options = { method: "GET" as const, url: `/api/v1/providers/${id}/models?refresh=true` };
+      const response = await app.inject(options);
+      expect(response.statusCode).toBe(502);
+      expect(response.json()).toMatchObject({ code: failure.code, message: expect.stringContaining("HTTP 403") });
+      expect((await app.inject(options)).body).not.toContain("private");
+    } finally { await app.close(); }
   });
 
   it("rejects embedding inventory through a text profile, including refresh requests", async () => {

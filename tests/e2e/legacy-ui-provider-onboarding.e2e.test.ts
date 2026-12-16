@@ -225,6 +225,32 @@ async function openNewProvider(page: Page) {
   await page.getByRole("button", { name: "New provider profile" }).click();
   await expect(page.locator("#providerDialog")).toBeVisible();
 }
+test("provider editor rejects unsafe gateway roots before discovery or save", async ({ page }) => {
+  const api = await installProviderApi(page);
+  await openNewProvider(page);
+  await page.locator("#providerName").fill("Gateway");
+  await page.locator("#providerType").selectOption("openai_compatible");
+  const base = page.locator("#providerBaseUrl");
+  const warning = page.locator("#providerBaseUrlWarning");
+  await base.fill("https://a.test/?x=1");
+  await page.locator("#refreshProviderModels").click();
+  await expect(page.locator("#providerModelDialog")).not.toBeVisible();
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText("without credentials");
+  await expect(base).toHaveAttribute("aria-invalid", "true");
+  await captureEvidence(page.locator("#providerDialog"), { path: "test-results/phase2a/gateway-validation.png" });
+  await base.fill("https://owner:synthetic@gateway.example.test/v1");
+  await page.locator("#saveProvider").click();
+  await expect(base).toBeFocused();
+  await expect(warning).not.toContainText("synthetic");
+  expect(api.getInventoryCalls()).toBe(0);
+  expect(api.writes).toEqual([]);
+  await base.fill("https://gateway.example.test/tenant/v1/");
+  await expect(warning).toBeHidden();
+  await selectDiscoveredModel(page, /Synthetic story model/);
+  await expect.poll(() => api.getInventoryCalls()).toBe(1);
+});
+
 test("provider profiles keep endpoint credentials scoped to their selected role", async ({ page }) => {
   const api = await installProviderApi(page);
   await openNewProvider(page);

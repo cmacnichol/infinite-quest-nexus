@@ -1,18 +1,74 @@
-import { checkedJson, headers, openAiRoot, providerFetch } from "../../provider-http.js";
+import { checkedJson, ProviderHttpError, headers, openAiRoot, providerFetch } from "../../provider-http.js";
 import type { ProviderTransport } from "../../provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "../../providers.js";
+
+const listingMessages = {
+  invalid_model_list: "Provider returned an invalid model list.",
+  model_list_forbidden: "Access to the model list is forbidden (HTTP 403).",
+  model_list_not_found: "The model list endpoint was not found (HTTP 404)."
+} as const;
+
+export class ProviderModelInventoryError extends Error {
+  readonly statusCode = 502;
+  constructor(readonly code: keyof typeof listingMessages) {
+    super(listingMessages[code]);
+    this.name = "ProviderModelInventoryError";
+  }
+}
+
+function inventoryId(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+/** Compatible gateways also return a bare array or LM Studio style model records. */
+export async function openAiModelRows(profile: TextProviderProfile, transport: ProviderTransport): Promise<Record<string, any>[]> {
+  const compatible = profile.providerType === "openai_compatible";
+  const url = `${openAiRoot(profile.baseUrl)}/models`;
+  const response = await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport);
+  // Only an HTTP response from the listing endpoint can indicate a restricted list.
+  // Network policy, transport and credential failures must propagate.
+  const data = await checkedJson(response, profile, "model discovery", url).catch(error => {
+    if (error instanceof ProviderHttpError && !error.authenticationRejected) {
+      if (response.status === 403) throw new ProviderModelInventoryError("model_list_forbidden");
+      if (response.status === 404) throw new ProviderModelInventoryError("model_list_not_found");
+    }
+    throw error;
+  });
+  if (data?.error != null || (data?.object !== undefined && data.object !== "list")) {
+    throw new ProviderModelInventoryError("invalid_model_list");
+  }
+  const rows: unknown[] | undefined = compatible && Array.isArray(data) ? data
+    : compatible && Array.isArray(data?.models) ? data.models
+    : Array.isArray(data?.data) ? data.data : undefined;
+  if (!rows) throw new ProviderModelInventoryError("invalid_model_list");
+  const valid: Record<string, any>[] = [];
+  for (const item of rows) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const model = item as Record<string, any>;
+    const id = inventoryId(model.id);
+    if (!compatible) {
+      if (id) valid.push(model);
+      continue;
+    }
+    const key = inventoryId(model.key);
+    const loaded = Array.isArray(model.loaded_instances) ? model.loaded_instances : [];
+    const instances = loaded.flatMap((instance: unknown) => {
+      if (!instance || typeof instance !== "object" || Array.isArray(instance)) return [];
+      const instanceId = inventoryId("id" in instance ? instance.id : undefined) ?? key ?? id;
+      return instanceId ? [{ ...instance, id: instanceId }] : [];
+    });
+    if (id || key || instances.length) {
+      valid.push({ ...model, id, key, instance_id: inventoryId(model.instance_id), loaded_instances: instances });
+    }
+  }
+  if (rows.length && !valid.length) throw new ProviderModelInventoryError("invalid_model_list");
+  return valid;
+}
 
 /**
  * OpenAI's model list (`GET /v1/models`), one page with no paging. Each model has only `id`, `object`, `created` and
  * `owned_by`: no context window, output limit or price, so the profile states the context window itself.
  */
 export async function discoverOpenAiModels(profile: TextProviderProfile, transport: ProviderTransport): Promise<ModelInventoryItem[]> {
-  const url = `${openAiRoot(profile.baseUrl)}/models`;
-  const data = await checkedJson(
-    await providerFetch(profile, "model discovery", url, { headers: headers(profile, url) }, transport),
-    profile, "model discovery", url);
-  return (Array.isArray(data.data) ? data.data : []).flatMap((model: any) => {
-    const id = typeof model?.id === "string" ? model.id : "";
-    return id ? [{ id, displayName: id, loaded: false, instanceId: id, contextLength: 0 }] : [];
-  });
+  return (await openAiModelRows(profile, transport)).map(({ id }) => ({ id, displayName: id, loaded: false, instanceId: id, contextLength: 0 }));
 }

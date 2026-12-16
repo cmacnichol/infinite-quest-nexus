@@ -3,13 +3,22 @@ import { checkedJson, headers, lmStudioRoot, openAiRoot, providerFetch } from ".
 import { defaultProviderTransport, type ProviderTransport } from "./provider-transport.js";
 import type { ModelInventoryItem, TextProviderProfile } from "./providers.js";
 import { discoverAnthropicModels } from "./providers/text/anthropic-messages-models.js";
-import { discoverOpenAiModels } from "./providers/text/openai-responses-models.js";
+import { discoverOpenAiModels, openAiModelRows } from "./providers/text/openai-responses-models.js";
 import { textWireDialect } from "./providers/text/wires.js";
 
 /** Model inventory for text profiles, and the LM Studio load step that depends on it. */
 
 export function inventoryRows(data: Record<string, any> | any[]): any[] {
   return Array.isArray(data) ? data : Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
+}
+
+/** A loaded instance may have a smaller usable window than the model maximum. */
+function inventoryContextLength(model: Record<string, unknown>, instance?: Record<string, any>): number {
+  const lengths = [
+    instance?.config?.context_length, instance?.context_length, instance?.max_model_len,
+    model.loaded_context_length, model.context_length, model.max_model_len, model.max_context_length
+  ];
+  return lengths.find((value): value is number => Number.isSafeInteger(value) && value > 0) ?? 0;
 }
 
 export function inventoryItems(models: any[], advertiseResponseFormat = false): ModelInventoryItem[] {
@@ -24,14 +33,14 @@ export function inventoryItems(models: any[], advertiseResponseFormat = false): 
       displayName: String(model.display_name || model.name || model.key || model.id || ""),
       loaded: true,
       instanceId: String(instance.id || model.key || model.id || ""),
-      contextLength: Number(instance.config?.context_length || instance.context_length || model.max_context_length || 0), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+      contextLength: inventoryContextLength(model, instance), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
     }));
     return [{
       id: String(model.id || model.key || ""),
       displayName: String(model.name || model.display_name || model.id || model.key || ""),
       loaded: Boolean(model.loaded),
       instanceId: String(model.instance_id || model.id || model.key || ""),
-      contextLength: Number(model.context_length || model.max_context_length || model.loaded_context_length || 0), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
+      contextLength: inventoryContextLength(model), ...(advertiseResponseFormat ? { responseFormatAdvertisement } : {})
     }];
   }).filter((model: ModelInventoryItem) => model.id);
 }
@@ -70,6 +79,7 @@ export async function discoverModels(
   const dialect = textWireDialect(profile.providerType, false);
   if (dialect === "anthropic_messages") return discoverAnthropicModels(profile, transport);
   if (dialect === "openai_responses") return discoverOpenAiModels(profile, transport);
+  if (profile.providerType === "openai_compatible") return inventoryItems(await openAiModelRows(profile, transport), true);
   const url = profile.providerType === "lmstudio"
     ? `${lmStudioRoot(profile.baseUrl)}/api/v1/models`
     : `${openAiRoot(profile.baseUrl)}/models`;

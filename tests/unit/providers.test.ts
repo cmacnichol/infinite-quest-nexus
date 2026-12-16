@@ -612,6 +612,49 @@ describe("text provider adapters", () => {
     ]);
   });
 
+  it.each(["openai", "openai_compatible"] as const)("rejects malformed %s inventories without confusing them with a valid empty list", async (providerType) => {
+    const discover = (body: string) => discoverModels({ ...profile, providerType },
+      createTestProviderTransport(async () => new Response(body)));
+    for (const bad of [
+      "<html>private</html>", "null", "{}", '{"data":[],"error":"login"}', '{"object":"completion","data":[]}',
+      '{"data":"private"}', '{"data":[null]}', '{"data":[{"id":17}]}', '{"data":[{"loaded_instances":[null]}]}'
+    ]) {
+      await expect(discover(bad)).rejects.toThrow("invalid model list");
+    }
+    await expect(discover('{"data":[]}')).resolves.toEqual([]);
+    for (const listing of ['[{"id":"one"}]', '{"models":[{"key":"one"}]}']) {
+      if (providerType === "openai") await expect(discover(listing)).rejects.toThrow("invalid model list");
+      else await expect(discover(listing)).resolves.toMatchObject([{ id: "one" }]);
+    }
+  });
+
+  it("never coerces malformed compatible IDs or loaded instances to model identifiers", async () => {
+    const discover = (data: unknown[]) => discoverModels({ ...profile, providerType: "openai_compatible" },
+      createTestProviderTransport(async () => Response.json({ data })));
+    await expect(discover([{ loaded_instances: [{ id: "valid" }, { id: 42 }] }]))
+      .resolves.toMatchObject([{ id: "valid", instanceId: "valid" }]);
+    await expect(discover([{ id: "real", key: {}, loaded_instances: [{}] }, { id: " ", key: "fallback", instance_id: 42 }]))
+      .resolves.toMatchObject([{ id: "real", instanceId: "real" }, { id: "fallback", instanceId: "fallback" }]);
+    await expect(discover([{ loaded_instances: [{ id: 42 }] }])).rejects.toThrow("invalid model list");
+  });
+
+  it("uses positive whole context lengths from compatible plain and loaded model listings", async () => {
+    const fetcher = vi.fn(async () => Response.json({ data: [
+      { id: "omlx", max_model_len: 32768 },
+      { id: "missing" },
+      { id: "invalid", context_length: -7, max_context_length: "8192", max_model_len: 1.5 },
+      { id: "fallback", context_length: true, max_model_len: 8192 },
+      { id: "loaded", max_model_len: 65536, loaded_instances: [
+        { id: "loaded-1", config: { context_length: 4096 } },
+        { id: "loaded-2", config: { context_length: -1 }, max_model_len: 16384 },
+        { id: "loaded-3" }
+      ] }
+    ] }));
+    const models = await discoverModels({ ...profile, providerType: "openai_compatible" },
+      createTestProviderTransport(fetcher as typeof fetch));
+    expect(models.map((model) => model.contextLength)).toEqual([32768, 0, 0, 8192, 4096, 16384, 65536]);
+  });
+
   it("uses the advertised loaded context length and instance ID from model inventory", async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({
       models: [{ key: "model-key", display_name: "Model Name", loaded_instances: [{ id: "instance-7", config: { context_length: 196608 } }] }]
