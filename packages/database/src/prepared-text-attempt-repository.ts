@@ -1,3 +1,6 @@
+import { continuityReviewCheckpointSchema, continuityReviewReservationId, isContinuityReviewReservation } from "../../application/src/memory/continuity-review-checkpoint.js";
+import { continuityReviewExecutionSnapshotSchema } from "../../contracts/src/continuity-review-execution.js";
+import { sha256Hex } from "../../contracts/src/hash.js";
 import { manifestRoutingSchema } from "../../contracts/src/manifest-routing.js";
 import type {
   LogicalReservation,
@@ -174,7 +177,44 @@ async function hasDispatchBudget(client: DatabaseClient, value: LogicalReservati
   return row.dispatched < 2;
 }
 
-async function hasLiveReservation(client: DatabaseClient, value: LogicalReservation, beforeDispatch = false): Promise<boolean> {
+// Dedicated reviewers record dispatch in the review checkpoint, outside the writer invocation ledger.
+async function liveReviewer(client: DatabaseClient, value: Extract<LogicalReservation, { kind: "story" }>,
+  pending?: Parameters<PhysicalAttemptRepository["reserve"]>[0], lock = false) {
+  const result = await client.query<{
+    campaign_id: string; provider_profile_id: string; review: unknown; execution: unknown;
+    payload_hash: string | null; plan_hash: string | null; requested_model: string | null;
+  }>(`SELECT job.campaign_id, job.provider_profile_id, job.orchestration_private->'continuityReview' AS review,
+       job.orchestration_private->'continuityReviewExecution' AS execution, attempt.request_payload_hash AS payload_hash,
+       attempt.plan_hash, attempt.requested_model
+     FROM generation_jobs job
+     LEFT JOIN prepared_text_physical_attempts attempt ON attempt.owner_user_id=job.owner_user_id
+       AND attempt.logical_kind='story' AND attempt.reservation_key=$4 AND attempt.candidate_ordinal=0
+     WHERE job.id=$1 AND job.owner_user_id=$2 AND job.lease_owner=$3 AND job.lease_expires_at>now()
+       AND job.status IN ('assessing','generating','validating','committing')
+     ${lock ? "FOR UPDATE OF job" : ""}`,
+    [value.generationJobId, value.ownerUserId, value.workerId, reservationKey(value)]);
+  const row = result.rows[0];
+  if (!row) return null;
+  const checkpoint = continuityReviewCheckpointSchema.safeParse(row.review);
+  const execution = continuityReviewExecutionSnapshotSchema.safeParse(row.execution);
+  if (!checkpoint.success || checkpoint.data.version !== 2 || checkpoint.data.status !== "dispatched"
+    || !execution.success || !execution.data.enabled || checkpoint.data.binding.reviewerExecutionSnapshotHash !== execution.data.snapshotHash) return null;
+  const review = checkpoint.data;
+  const active = review.attempts?.at(-1);
+  if (!active || active.reservationStatus !== "dispatched" || active.outcome !== null || active.cycleId !== review.cycleId
+    || active.requestHash !== review.reviewRequestHash
+    || value.invocationId !== continuityReviewReservationId(active.route, review.bindingHash, review.cycleId)) return null;
+  const route = execution.data[active.route];
+  if (route?.providerType !== "anthropic" || route.routeBasis.credentialReference !== row.provider_profile_id
+    || route.routeBasis.candidates[0]?.modelId !== (pending ? pending.candidate.modelId : row.requested_model)
+    || active.routePlanHash !== (pending ? pending.planProvenance.planHash : row.plan_hash)
+    || active.requestHash !== (pending ? pending.request.payloadHash : row.payload_hash)
+    || (pending && (pending.candidateOrdinal !== 0 || sha256Hex(pending.request.body) !== active.requestHash))) return null;
+  return row;
+}
+
+async function hasLiveReservation(client: DatabaseClient, value: LogicalReservation, beforeDispatch = false,
+  pending?: Parameters<PhysicalAttemptRepository["reserve"]>[0]): Promise<boolean> {
   if (value.kind === "direct") return true;
   if (value.kind === "cast_discovery") {
     const parent = (await client.query("SELECT campaign_id FROM campaign_cast_discovery_jobs WHERE id=$1 AND owner_user_id=$2", [value.jobId, value.ownerUserId])).rows[0];
@@ -201,6 +241,7 @@ async function hasLiveReservation(client: DatabaseClient, value: LogicalReservat
     return Boolean(result.rows[0]);
   }
   if (value.kind === "story") {
+    if (isContinuityReviewReservation(value.invocationId)) return Boolean(await liveReviewer(client, value, pending));
     const result = await client.query(
       `SELECT 1 FROM generation_jobs job
         WHERE job.id=$1 AND job.owner_user_id=$2 AND job.lease_owner=$3
@@ -291,6 +332,13 @@ async function lockCampaignCostAttribution(
   );
   if (!lockedCampaign.rows[0]) return null;
   if (reservation.kind === "story") {
+    if (isContinuityReviewReservation(reservation.invocationId)) {
+      const reviewer = await liveReviewer(client, reservation, undefined, true);
+      return reviewer?.campaign_id === campaignId && reviewer.provider_profile_id === providerProfileId ? {
+        campaignId, providerProfileId, providerType: profile.rows[0].provider_type,
+        generationJobId: reservation.generationJobId, turnId: null, category: "story", operation: "story_continuity_review"
+      } : null;
+    }
     const locked = await client.query<{
       campaign_id: string; provider_profile_id: string; operation: string;
     }>(
@@ -386,7 +434,7 @@ export function createPostgresPreparedTextAttemptRepository(pool: DatabasePool):
     },
     async reserve(input) {
       return withTransaction(pool, async (client) => {
-        if (!await hasLiveReservation(client, input.logicalReservation, true)) return null;
+        if (!await hasLiveReservation(client, input.logicalReservation, true, input)) return null;
         const key = reservationKey(input.logicalReservation);
         const existing = await client.query<AttemptRow>(
           `SELECT id,status,logical_reservation,plan_hash,requested_preset_slug,requested_preset_version_id,

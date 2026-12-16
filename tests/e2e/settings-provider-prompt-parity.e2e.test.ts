@@ -9,6 +9,13 @@ const mode = process.env.VITE_UI_COMPONENTS === "web-awesome" ? "web-awesome" : 
 const folder = "test-results/review-assets/settings-panel";
 const fixture = quietLeafApiPayloads();
 const template = { ...PROMPT_TEMPLATE_CATALOG.story_system, effectiveSource: "shipped", effectiveContent: "Fixture instructions." };
+async function selectCustomModel(page: Page, model: string) {
+  await page.locator("#providerDefaultModel").click();
+  await expect(page.locator("#providerModelFilter")).toBeFocused();
+  await page.locator("#providerCustomModel").fill(model);
+  await page.locator("#applyCustomProviderModel").click();
+}
+
 async function api(page: Page) {
   const requests: string[] = [];
   const writes: Record<string, unknown>[] = [];
@@ -173,10 +180,12 @@ test(`${mode} enters, edits and clears model prices on an Anthropic profile`, as
   await page.locator("#providerType").selectOption("anthropic");
   await expect(prices).toBeVisible();
   await page.locator("#providerName").fill("Anthropic fixture");
+  await page.locator("#providerAdvancedSettings > summary").click();
+  await page.locator("#providerPromptCacheLifetime").selectOption("5m");
+  await page.locator("#providerTrackingConcurrency").fill("2");
+  await page.locator("#providerAdvancedSettings > summary").click();
   await page.locator("#providerApiKey").fill("local-fixture-key");
-  await page.locator("#providerDefaultModel").click();
-  await page.locator("#providerCustomModel").fill("fixture-model");
-  await page.locator("#applyCustomProviderModel").click();
+  await selectCustomModel(page, "fixture-model");
   await expect(page.locator("#providerModelDialog")).toBeHidden();
   // A new row starts with the default model.
   await page.getByRole("button",{name:"Add model price"}).click();
@@ -185,31 +194,76 @@ test(`${mode} enters, edits and clears model prices on an Anthropic profile`, as
   await prices.getByLabel("Input per 1M tokens").fill("3");
   await prices.getByLabel("Output per 1M tokens").fill("15");
   await prices.getByLabel("Cache read per 1M tokens").fill("0.30");
-  await prices.getByLabel("Cache write per 1M tokens").fill("3.75");
+  const shortWrite = prices.getByLabel("5m cache write per 1M tokens");
+  const longWrite = prices.getByLabel("1h cache write per 1M tokens");
+  await expect(shortWrite).toHaveValue("");
+  await expect(longWrite).toHaveValue("");
+  await expect(prices.getByLabel("Cache write per 1M tokens", {exact:true})).toHaveCount(0);
+  await shortWrite.fill("3.75");
+  await longWrite.fill("6");
   await captureEvidence(prices, {path:`${folder}/${mode}-provider-model-prices.png`});
   await page.locator("#saveProvider").click();
   await expect.poll(()=>writes.length).toBe(1);
   expect((writes[0]!.configuration as Record<string, unknown>).modelPrices).toEqual({
-    "fixture-model": {input:"0.000003",output:"0.000015",cacheRead:"0.0000003",cacheWrite:"0.00000375"}
+    "fixture-model": {input:"0.000003",output:"0.000015",cacheRead:"0.0000003",cacheWrite5m:"0.00000375",cacheWrite1h:"0.000006"}
   });
   await expect(page.locator("#providerDialog")).toBeHidden();
 
   await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
   await expect(prices.getByLabel("Cache read per 1M tokens")).toHaveValue("0.3");
+  await expect(shortWrite).toHaveValue("3.75");
+  await expect(longWrite).toHaveValue("6");
+  await page.setViewportSize({width:390,height:900});
+  await expect.poll(() => prices.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const row = prices.locator(".provider-model-price");
+  await row.evaluate(el => el.scrollIntoView({block:"center"}));
+  await captureEvidence(row, {path:`${folder}/${mode}-provider-model-prices-mobile.png`});
   await prices.getByLabel("Output per 1M tokens").fill("16");
-  await prices.getByLabel("Cache write per 1M tokens").fill("");
+  await shortWrite.fill("");
   await page.locator("#saveProvider").click();
   await expect.poll(()=>writes.length).toBe(2);
   expect((writes[1]!.configuration as Record<string, unknown>).modelPrices).toEqual({
-    "fixture-model": {input:"0.000003",output:"0.000016",cacheRead:"0.0000003"}
+    "fixture-model": {input:"0.000003",output:"0.000016",cacheRead:"0.0000003",cacheWrite1h:"0.000006"}
   });
+  expect(writes[1]!.configuration).toMatchObject({promptCacheLifetime:"5m",trackingConcurrency:2});
   await expect(page.locator("#providerDialog")).toBeHidden();
 
   await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
+  await expect(shortWrite).toHaveValue("");
+  await expect(longWrite).toHaveValue("6");
   await prices.getByRole("button",{name:"Remove"}).click();
   await page.locator("#saveProvider").click();
   await expect.poll(()=>writes.length).toBe(3);
   expect(writes[2]!.configuration).not.toHaveProperty("modelPrices");
+});
+
+test(`${mode} keeps Anthropic rates out of a new OpenAI profile when switching provider types`, async ({page}) => {
+  const {writes} = await api(page);
+  await page.goto(base + "/app/settings?section=providers");
+  await page.getByRole("button",{name:"New provider profile"}).click();
+  const prices = page.locator("#providerModelPrices");
+  const add = prices.getByRole("button",{name:"Add model price"});
+  await page.locator("#providerType").selectOption("anthropic");
+  await add.click();
+  await prices.getByLabel("5m cache write per 1M tokens").fill("9");
+
+  await page.locator("#providerType").selectOption("openai");
+  await expect(prices.getByLabel("5m cache write per 1M tokens")).toHaveCount(0);
+  await page.locator("#providerName").fill("OpenAI fixture");
+  await selectCustomModel(page, "gpt-4o");
+  await add.click();
+  await prices.getByLabel("Input per 1M tokens").fill("1");
+  await prices.getByLabel("Output per 1M tokens").fill("2");
+  const write = prices.getByLabel("Cache write per 1M tokens", {exact:true});
+  await expect(write).toHaveValue("");
+  await write.fill("0");
+  await page.locator("#saveProvider").click();
+  await expect(page.locator("#providerDialog")).toBeHidden();
+  expect((writes[0]!.configuration as Record<string, unknown>).modelPrices).toEqual({
+    "gpt-4o": {input:"0.000001",output:"0.000002",cacheWrite:"0"}
+  });
+  await page.locator("#providerProfileList").getByRole("button",{name:"Edit",exact:true}).click();
+  await expect(write).toHaveValue("0");
 });
 
 test(`${mode} changes the embedding default and deletes only the selected profile`, async ({page}) => {

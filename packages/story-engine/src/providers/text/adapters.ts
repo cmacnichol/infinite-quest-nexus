@@ -44,6 +44,8 @@ export async function callTextProvider(
     const result = await textProviderAdapterFor(profile, request).execute(profile, request, transport);
     return withListedPrice(profile, result, transport, request.abortSignal);
   }
+  // Anthropic prices the native usage while the per-lifetime counts and actual outbound markers are available.
+  if (profile.providerType === "anthropic") return callAnthropicMessages(profile, request, transport);
   const price = enteredModelPrice(profile.providerType, profile.configuration, profile.model);
   if (!price) return textProviderAdapterFor(profile, request).execute(profile, request, transport);
   const priceApplies = (returned: unknown) => profile.providerType !== "openai"

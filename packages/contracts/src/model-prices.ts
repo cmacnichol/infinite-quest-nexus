@@ -19,7 +19,9 @@ export const modelPriceSchema = z.object({
   /** Tokens read from the prompt cache. Absent: a call that reads the cache has no cost. */
   cacheRead: tokenPriceSchema.optional(),
   /** Tokens written to the prompt cache. Absent: a call that writes the cache has no cost. */
-  cacheWrite: tokenPriceSchema.optional()
+  cacheWrite: tokenPriceSchema.optional(),
+  cacheWrite5m: tokenPriceSchema.optional(),
+  cacheWrite1h: tokenPriceSchema.optional()
 }).strict();
 
 export const MAX_MODEL_PRICES = 200;
@@ -75,17 +77,26 @@ export function enteredModelPrice(providerType: string, configuration: unknown, 
  * cache, so no token is charged twice. A call that used the cache in a way the model has no price for has no cost,
  * rather than a guessed one.
  */
-export function enteredPriceCost(price: ModelPrice, usage: Partial<PricedUsage>): Readonly<{ amount: string; currency: "USD" }> | null {
+export function enteredPriceCost(price: ModelPrice, usage: Partial<PricedUsage>,
+  writes?: Readonly<{ fiveMinutes: number; oneHour: number }>): Readonly<{ amount: string; currency: "USD" }> | null {
   if (usage.inputTokens === undefined || usage.outputTokens === undefined) return null;
   const read = usage.cachedInputTokens ?? 0, written = usage.cacheWriteInputTokens ?? 0;
   const counts = [usage.inputTokens, usage.outputTokens, read, written];
   if (!counts.every((count) => Number.isSafeInteger(count) && count >= 0)) return null;
   const uncached = usage.inputTokens - read - written;
   if (uncached < 0) return null;
-  if ((read > 0 && price.cacheRead === undefined) || (written > 0 && price.cacheWrite === undefined)) return null;
+  if (read > 0 && price.cacheRead === undefined) return null;
+  if (writes) {
+    if (![writes.fiveMinutes, writes.oneHour].every(count => Number.isSafeInteger(count) && count >= 0)
+      || writes.fiveMinutes + writes.oneHour !== written
+      || (writes.fiveMinutes > 0 && price.cacheWrite5m === undefined)
+      || (writes.oneHour > 0 && price.cacheWrite1h === undefined)) return null;
+  } else if (written > 0 && price.cacheWrite === undefined) return null;
   const charge = (tokens: number, perToken: string | undefined) => perToken === undefined ? 0n : BigInt(tokens) * scaled(perToken, PRICE_DECIMALS);
   const total = charge(uncached, price.input) + charge(usage.outputTokens, price.output)
-    + charge(read, price.cacheRead) + charge(written, price.cacheWrite);
+    + charge(read, price.cacheRead) + (writes
+      ? charge(writes.fiveMinutes, price.cacheWrite5m) + charge(writes.oneHour, price.cacheWrite1h)
+      : charge(written, price.cacheWrite));
   return { amount: decimal(total, PRICE_DECIMALS), currency: "USD" };
 }
 

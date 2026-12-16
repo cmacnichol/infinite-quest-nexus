@@ -500,6 +500,18 @@ describe("a repeat Anthropic turn at dialect revision 3", () => {
   const turn = (usage: Record<string, unknown>) => messageStart({ ...usage, output_tokens: 1 }) + textBlockStart() + textDelta("The door opens.")
     + blockStop() + messageDelta("end_turn", { output_tokens: 15 }) + messageStop;
 
+  it("prices both reported write lifetimes on completed and interrupted Messages streams", async () => {
+    const request = { systemPrompt: "System", input: "Input", onChunk: () => undefined };
+    const profile = { ...anthropic, configuration: { modelPrices: { [anthropic.model]: {
+      input: "0.001", output: "0.002", cacheWrite5m: "0.003", cacheWrite1h: "0.006"
+    } } } };
+    const usage = { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 90,
+      cache_creation: { ephemeral_5m_input_tokens: 60, ephemeral_1h_input_tokens: 30 } };
+    expect((await callTextProvider(profile, request, answering(turn(usage)))).reportedCost).toEqual({ amount: "0.4", currency: "USD" });
+    await expect(callTextProvider(profile, request, answering(messageStart(usage) + textBlockStart())))
+      .rejects.toMatchObject({ observedReportedCost: { amount: "0.372", currency: "USD" } });
+  });
+
   it("preserves explicit gateway charges from completed and interrupted Messages streams", async () => {
     const request = { systemPrompt: "System", input: "Input", onChunk: () => undefined };
     const charge = { amount: "0.01", currency: "USD" };

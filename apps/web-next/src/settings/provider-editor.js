@@ -1189,6 +1189,13 @@ export function mountProviderEditor(root, ports) {
     for (const control of elements.providerModelPrices.querySelectorAll("input, button")) control.disabled = !shown;
   }
 
+  function cachePriceFields() {
+    const writes = elements.providerType.value === "anthropic"
+      ? [["cacheWrite5m", "5m cache write"], ["cacheWrite1h", "1h cache write"]]
+      : [["cacheWrite", "Cache write"]];
+    return [["cacheRead", "Cache read"], ...writes];
+  }
+
   function addModelPriceRow(model = "", price = {}) {
     const row = document.createElement("div");
     row.className = "fieldset-content provider-model-price";
@@ -1220,8 +1227,7 @@ export function mountProviderEditor(root, ports) {
       field("Model", "model", model, true),
       field("Input per 1M tokens", "input", perMillion(price.input), true),
       field("Output per 1M tokens", "output", perMillion(price.output), true),
-      field("Cache read per 1M tokens", "cacheRead", perMillion(price.cacheRead), false),
-      field("Cache write per 1M tokens", "cacheWrite", perMillion(price.cacheWrite), false),
+      ...cachePriceFields().map(([key, label]) => field(`${label} per 1M tokens`, key, perMillion(price[key]), false)),
       remove
     );
     elements.providerModelPriceRows.append(row);
@@ -1253,7 +1259,7 @@ export function mountProviderEditor(root, ports) {
       const input = pricePerToken(value("input")), output = pricePerToken(value("output"));
       if (!model || !input || !output) continue;
       const price = { input, output };
-      for (const key of ["cacheRead", "cacheWrite"]) {
+      for (const [key] of cachePriceFields()) {
         const entered = value(key) ? pricePerToken(value(key)) : null;
         if (entered) price[key] = entered;
       }
@@ -1728,6 +1734,8 @@ export function mountProviderEditor(root, ports) {
     clearResponseFormatCapability();
   });
   elements.providerType.addEventListener("change", () => {
+    // A new profile's draft model prices belong to the previous provider type.
+    if (!editingProviderId) renderModelPrices({});
     if (!editingProviderId && compatibleChat()) applyChatSetup("unknown");
     else if (!editingProviderId && providerSelectionEditor?.mode === "model") {
       setProviderSelectionState({ type: "modelDraftChanged", modelId: "", responseFormatPolicy: elements.providerType.value === "manifest" ? "legacy" : "required" });

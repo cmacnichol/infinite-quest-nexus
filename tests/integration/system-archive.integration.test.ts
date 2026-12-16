@@ -2251,6 +2251,16 @@ integration("deterministic owner-wide System Archive export", () => {
           JSON.stringify({ modelPrices })],
       );
     }
+    const anthropicConfiguration = {
+      retryLimit: 2, promptCacheLifetime: "5m",
+      modelPrices: { "claude-test": { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite5m: "0.00000375", cacheWrite1h: "0.000006" } }
+    };
+    await pool.query(
+      `INSERT INTO provider_profiles (owner_user_id,name,provider_type,provider_role,base_url,default_model,text_selection,configuration)
+       VALUES ($1,'Portable Anthropic','anthropic','text','https://portable.invalid','claude-test',
+               '{"kind":"model","modelId":"claude-test"}'::jsonb,$2::jsonb)`,
+      [ownerUserId, JSON.stringify(anthropicConfiguration)]
+    );
     const sentinel = "second-final-capability-sentinel";
     const artifactUrlSentinel = "artifact-url-authority-sentinel";
     const providerResponseSentinel = "provider-response-authority-sentinel";
@@ -2382,6 +2392,9 @@ integration("deterministic owner-wide System Archive export", () => {
       default_model: modelId, text_selection: { kind: "model", modelId },
       configuration: { modelPrices }, enabled: false, encrypted_api_key: null
     })) });
+    await expect(pool.query(
+      "SELECT configuration FROM provider_profiles WHERE owner_user_id=$1 AND name='Portable Anthropic'", [ownerUserId]
+    )).resolves.toMatchObject({ rows: [{ configuration: anthropicConfiguration }] });
     await expect(pool.query(
       "SELECT requested_model,resolved_model FROM provider_cost_events WHERE campaign_id=$1", [campaignId],
     )).resolves.toMatchObject({ rows: [{ requested_model: models[1], resolved_model: models[2] }] });

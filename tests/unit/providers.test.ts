@@ -2108,15 +2108,60 @@ describe("Anthropic Messages", () => {
   });
 
   describe("entered model prices", () => {
-    // Test prices in US dollars per token: 3, 15, 0.30 and 3.75 per million tokens.
-    const price = { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite: "0.00000375" };
+    // Test prices in US dollars per token: 3, 15, 0.30, 3.75 and 6 per million tokens.
+    const price = { input: "0.000003", output: "0.000015", cacheRead: "0.0000003", cacheWrite5m: "0.00000375", cacheWrite1h: "0.000006" };
     const priced = (prices: Record<string, unknown>): TextProviderProfile => ({ ...anthropic, configuration: { modelPrices: prices } });
     const cached = message({ usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 5 } });
 
+    it.each(["other-model", "claude-test-model-other"])("omits calculated charges for the unrelated model %s", async model => {
+      const profile = priced({ "claude-test-model": price });
+      const unpriced = await callTextProvider(profile, request, answer(message({ model })));
+      expect(unpriced.reportedCost).toBeNull();
+      expect(unpriced.returnedModel).toBe(model);
+      const explicit = await callTextProvider(profile, request, answer(message({ model, usage: { ...message().usage, cost: 0.01 } })));
+      expect(explicit.reportedCost).toEqual({ amount: "0.01", currency: "USD" });
+      await expect(callTextProvider(profile, request, answer(message({ model, stop_reason: "refusal" }))))
+        .rejects.not.toHaveProperty("observedReportedCost", expect.anything());
+    });
+
+    it("prices both reported Anthropic write lifetimes even when the request has no marker", async () => {
+      const usage = { ...cached.usage, cache_creation: { ephemeral_5m_input_tokens: 60, ephemeral_1h_input_tokens: 30 } };
+      const result = await callTextProvider(priced({ "claude-test-model": price }), request, answer(message({ usage })));
+      expect(result.reportedCost).toEqual({ amount: "0.00078", currency: "USD" });
+      expect(result.observedUsage).toEqual({ inputTokens: 1000, outputTokens: 5, totalTokens: 1005, cachedInputTokens: 900, cacheWriteInputTokens: 90 });
+    });
+
     it("costs a call at the prices entered for its model, charging cache reads and writes apart from uncached input", async () => {
-      const result = await callTextProvider(priced({ "claude-test-model": price }), request, answer(cached));
+      const result = await callTextProvider(priced({ "claude-test-model": price }), { ...request, dialectRevision: 3 }, answer(cached));
       // 10 uncached input, 900 read, 90 written, 5 output: no input token is charged twice.
-      expect(result.reportedCost).toEqual({ amount: "0.0007125", currency: "USD" });
+      expect(result.reportedCost).toEqual({ amount: "0.000915", currency: "USD" });
+    });
+
+    it("prefers reported lifetimes over the sent marker and accepts an absent aggregate", async () => {
+      const usage = { input_tokens: 10, output_tokens: 5, cache_creation: { ephemeral_5m_input_tokens: 90, ephemeral_1h_input_tokens: 0 } };
+      const profile = priced({ "claude-test-model": { input: price.input, output: price.output, cacheWrite5m: price.cacheWrite5m } });
+      const result = await callTextProvider(profile, { ...request, dialectRevision: 3 }, answer(message({ usage })));
+      expect(result.usage.cacheWriteInputTokens).toBe(90);
+      expect(result.reportedCost).toEqual({ amount: "0.0004425", currency: "USD" });
+      expect((await callTextProvider(profile, { ...request, dialectRevision: 3 }, answer(message({
+        usage: { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 90 }
+      })))).reportedCost).toBeNull();
+    });
+
+    it("does not infer a price from a missing marker, an unrelated rate or inconsistent usage", async () => {
+      const profile = priced({ "claude-test-model": price });
+      expect((await callTextProvider(profile, request, answer(cached))).reportedCost).toBeNull();
+      const oldRate = { input: price.input, output: price.output, cacheRead: price.cacheRead, cacheWrite: "0.1" };
+      expect((await callTextProvider(priced({ "claude-test-model": oldRate }), { ...request, dialectRevision: 3 }, answer(cached))).reportedCost).toBeNull();
+      for (const cache_creation of [
+        { ephemeral_5m_input_tokens: 89, ephemeral_1h_input_tokens: 0 },
+        { ephemeral_5m_input_tokens: 90 },
+        { ephemeral_5m_input_tokens: -10, ephemeral_1h_input_tokens: 100 },
+        { ephemeral_5m_input_tokens: "90", ephemeral_1h_input_tokens: 0 }
+      ]) {
+        const response = message({ usage: { ...cached.usage, cache_creation } });
+        expect((await callTextProvider(profile, { ...request, dialectRevision: 3 }, answer(response))).reportedCost).toBeNull();
+      }
     });
 
     it("sends the same request with and without prices", async () => {

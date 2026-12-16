@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generationJobSnapshotSchema, generationRequestSchema, generationRetryLatestRequestSchema, generationStreamSnapshotSchema } from "../../packages/contracts/src/generation.js";
+import { createPostgresPreparedTextAttemptRepository } from "../../packages/database/src/prepared-text-attempt-repository.js";
 import { providerEndpointIdentity } from "../../packages/contracts/src/provider-capability-identity.js";
 import { sceneCoverageReplayResultHash } from "../../packages/contracts/src/generation-response-contract.js";
 import { deriveTextExecutionPlan, textExecutionRouteBasisHash } from "../../packages/contracts/src/text-execution-plan.js";
@@ -157,10 +158,12 @@ integration("response-contract provider failures", () => {
           const format = requestBody.text?.format ?? requestBody.output_config?.format;
           const text = format ? JSON.stringify({ narration_paragraphs: [narration], ...details }) : successfulStory;
           if (request.url === "/v1/messages") {
+            const review = format?.schema?.properties?.verdict !== undefined;
+            const answer = review ? JSON.stringify({ version: "story-continuity-review-v1", verdict: "pass", findings: [] }) : text;
             response.writeHead(200, { "content-type": "application/json" });
             response.end(JSON.stringify({
-              id: "msg_1", type: "message", role: "assistant", model, content: [{ type: "text", text }],
-              stop_reason: "end_turn", usage: { input_tokens: 12, output_tokens: 5 }
+              id: review ? "msg_review" : "msg_1", type: "message", role: "assistant", model, content: [{ type: "text", text: answer }],
+              stop_reason: "end_turn", usage: responseUsage ?? { input_tokens: 12, output_tokens: 5 }
             }));
             return;
           }
@@ -1920,6 +1923,54 @@ integration("response-contract provider failures", () => {
     expect(row.rows[0]).toMatchObject({ status: "recoverable", errorCode: "response_contract_unavailable" });
     expect(row.rows[0]!.orchestrationPrivate.responseContractInvocations).toHaveLength(24);
     expect(requestBodies).toHaveLength(callsBefore);
+  }, 60_000);
+
+  it("prices Anthropic writes from the frozen five-minute Story and one-hour review after a profile edit", async () => {
+    scenario = "success";
+    responseUsage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 100 };
+    const prepared = await prepareFixture("required", false, true, "model", { providerType: "anthropic", storyOnly: true, continuity: "enforce" });
+    const update = (configuration: Record<string, unknown>) => pool.query(
+      "UPDATE provider_profiles SET configuration=configuration || $2::jsonb WHERE id=$1 AND owner_user_id=$3",
+      [prepared.providerId, JSON.stringify(configuration), ownerUserId]);
+    await update({ promptCacheLifetime: "5m", continuityReviewExecutionPolicy: {
+      version: 1, primary: { selection: { kind: "model", modelId: model } }, maximumAutomaticFallbacks: 0
+    }, modelPrices: { [model]: {
+      input: "0.001", output: "0.002", cacheWrite5m: "0.003", cacheWrite1h: "0.006"
+    } } });
+    const job = await prepared.application.enqueueAppend({ ownerUserId, campaignId: prepared.campaignId }, prepared.request);
+    ownedJobIds.push(job.id);
+    await update({ promptCacheLifetime: "1h" });
+    const executor = prepared.collaborators.preparedTextExecutor!;
+    const attempts = createPostgresPreparedTextAttemptRepository(pool);
+    let checkedReservation = false;
+    const guarded: typeof executor = { ...executor, async execute(input) {
+      if (input.operation === "story_continuity_review" && input.logicalReservation?.kind === "story") {
+        const logicalReservation = input.logicalReservation;
+        const reservation = { logicalReservation, candidateOrdinal: 0, candidate: input.plan.candidates[0]!,
+          planProvenance: { planHash: input.plan.planHash, preset: null }, request: input.preparedRequest! };
+        expect(await attempts.reserve({ ...reservation, logicalReservation: { ...logicalReservation, workerId: randomUUID() } })).toBeNull();
+        expect(await attempts.reserve({ ...reservation, logicalReservation: { ...logicalReservation,
+          invocationId: logicalReservation.invocationId.replace("primary", "fallback") } })).toBeNull();
+        expect(await attempts.reserve({ ...reservation, request: { ...reservation.request, body: "{}" } })).toBeNull();
+        checkedReservation = true;
+      }
+      return executor.execute(input);
+    } };
+    await executeOnce({ ...prepared, job, collaborators: { ...prepared.collaborators, preparedTextExecutor: guarded } });
+    expect(checkedReservation).toBe(true);
+    expect((await pool.query(`SELECT status, orchestration_private#>>'{continuityReview,verdict}' AS verdict
+      FROM generation_jobs WHERE id=$1 AND owner_user_id=$2`, [job.id, ownerUserId])).rows)
+      .toEqual([{ status: "completed", verdict: "pass" }]);
+    expect(requestBodies).toHaveLength(2);
+    expect(JSON.parse(requestBodies[0]!).messages[0].content[0].cache_control).toEqual({ type: "ephemeral" });
+    expect(JSON.parse(requestBodies[1]!).system[0].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+    const ledger = () => pool.query(`SELECT operation,amount::float8 AS amount FROM provider_cost_events
+      WHERE generation_job_id=$1 AND owner_user_id=$2 AND campaign_id=$3
+        AND operation IN ('story_generation','story_continuity_review') ORDER BY operation`, [job.id, ownerUserId, prepared.campaignId]);
+    const expected = [{ operation: "story_continuity_review", amount: 0.62 }, { operation: "story_generation", amount: 0.32 }];
+    expect((await ledger()).rows).toEqual(expected);
+    await update({ modelPrices: {} });
+    expect((await ledger()).rows).toEqual(expected);
   }, 60_000);
 
   it("binds native v2 preset continuity review and repair to their own exact schemas and frozen prompt", async () => {

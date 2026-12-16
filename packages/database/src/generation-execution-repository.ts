@@ -8,7 +8,7 @@ import { applyCastBoundaryChange } from "./campaign-cast-lifecycle.js";
 import { ensureStartingCharacterCastRow } from "./campaign-cast-repository.js";
 import { assertPointOfViewCharacter, POINT_OF_VIEW_UNAVAILABLE_MESSAGE, PointOfViewError, pointOfViewRecoveryMetadata } from "./point-of-view-repository.js";
 import { enqueueCastDiscoveryWithClient, type CastDiscoveryExecution } from "./campaign-cast-job-repository.js";
-import { assertContinuityReviewCommit, assertGenerationReviewAcceptance, bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, type ContinuityReviewCheckpoint } from "../../application/src/memory/continuity-review-checkpoint.js";
+import { assertContinuityReviewCommit, assertGenerationReviewAcceptance, bindManifestToProducingRequest, validatedChoiceRequestHashes, continuityReviewCheckpointSchema, continuityReviewReservationId, type ContinuityReviewCheckpoint } from "../../application/src/memory/continuity-review-checkpoint.js";
 import { generationReviewCheckpointSchema, generationReviewFindingsHash, type GenerationReviewCheckpoint } from "../../application/src/generation/review-checkpoint.js";
 import type { GenerationFailureDiagnostic } from "../../contracts/src/generation-review.js";
 import { storyMemoryPolicySnapshotSchema, castContextVersionForProtocol, type StoryMemoryPolicySnapshot } from "../../contracts/src/story-memory-policy.js";
@@ -235,7 +235,7 @@ async function completedReviewerPhysicalAttempt(
        FROM prepared_text_physical_attempts
       WHERE owner_user_id=$1 AND logical_kind='story' AND logical_reservation->>'generationJobId'=$2
         AND logical_reservation->>'invocationId'=$3`, [
-    scope.ownerUserId, scope.jobId, `continuity-review:${routeName}:${review.data.bindingHash}${review.data.cycleId ? `:${review.data.cycleId}` : ""}`
+    scope.ownerUserId, scope.jobId, continuityReviewReservationId(routeName, review.data.bindingHash, review.data.cycleId)
   ]);
   const attempt = result.rows[0];
   const semanticOutcome = review.data.verdict !== "unavailable";
@@ -262,7 +262,20 @@ async function completedReviewerPhysicalAttempt(
     ? attempt.requestedPresetSlug !== preset.slug || attempt.requestedPresetVersionId !== preset.versionId || attempt.requestedPresetConfigHash !== preset.configHash
     : attempt.requestedPresetSlug !== null || attempt.requestedPresetVersionId !== null || attempt.requestedPresetConfigHash !== null) return false;
   try {
-    const wire = JSON.parse(attempt.requestBody) as { messages?: Array<{ role?: unknown; content?: unknown }>; response_format?: { type?: unknown; json_schema?: { name?: unknown; strict?: unknown; schema?: unknown } } };
+    const wire = JSON.parse(attempt.requestBody) as {
+      system?: string | { type: string; text: string }[];
+      output_config?: { format?: { type?: string; schema?: unknown } };
+      messages?: Array<{ role?: unknown; content?: unknown }>;
+      response_format?: { type?: unknown; json_schema?: { name?: unknown; strict?: unknown; schema?: unknown } };
+    };
+    if (route.providerType === "anthropic") {
+      const system = wire.system;
+      const prompt = typeof system === "string" ? system
+        : Array.isArray(system) && system.length === 1 && system[0]?.type === "text" ? system[0].text : undefined;
+      const format = wire.output_config?.format;
+      return typeof prompt === "string" && attempt.planHash === deriveTextExecutionPlan(route.routeBasis, prompt).planHash
+        && contract.mode === "json_schema" && format?.type === "json_schema" && stableJsonHash(format.schema) === contract.schemaHash;
+    }
     const systemPrompt = wire.messages?.find((message) => message?.role === "system")?.content;
     if (typeof systemPrompt !== "string") return false;
     const prefix = route.routeBasis.presetSystemPrompt ? `${route.routeBasis.presetSystemPrompt}\n\n` : "";
